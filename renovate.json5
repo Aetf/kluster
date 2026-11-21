@@ -553,6 +553,9 @@
         'docker.io/qbittorrentofficial/qbittorrent-nox',
       ],
       versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$',
+      prBodyNotes: [
+        'This moves qBittorrent. Re-read `src/app/upgrade.cpp` and `src/base/preferences.cpp` at the new release: a migration that moves or renames a key `owned_settings` in `src/kluster/components/apps/qbittorrent/__init__.py` sets, or one of the keys it replaces, moves with it there. Re-read `Utils::APIKey::isValid` in `src/base/utils/apikey.cpp` too: a key in another form moves `QBITTORRENT_API_KEY_FORM` and its parts in `src/kluster/conventions/sealed.py`, and the key is drawn again. Re-read `processRequest` and `isAuthNeeded` in `src/webui/webapplication.cpp` too: a new exemption from the sign-in is a setting `owned_settings` turns off.',
+      ],
     },
     {
       // The images built in `docker/` (framework/ci.md §4), tagged with their
@@ -573,13 +576,15 @@
       versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
     },
     {
-      // golinks, tagged with the date and short hash of the upstream commit
-      // it is built from, since upstream publishes no releases: the date read
-      // as year, month and day, as emailproxy's calendar is, and the hash
-      // passed over with the fingerprint. Two commits of one day compare
-      // equal, so the later one is moved to by hand.
+      // golinks and seedwatch, each tagged with the date and short hash of
+      // the upstream commit it is built from, since neither upstream
+      // publishes releases: the date read as year, month and day, as
+      // emailproxy's calendar is, and the hash passed over with the
+      // fingerprint. Two commits of one day compare equal, so the later one
+      // is moved to by hand.
       matchDepNames: [
         'ghcr.io/aetf/golinks',
+        'ghcr.io/aetf/seedwatch',
       ],
       versioning: 'regex:^(?<major>\\d{4})(?<minor>\\d{2})(?<patch>\\d{2})-[0-9a-f]{7}-[0-9a-f]{12}$',
     },
@@ -640,15 +645,16 @@
       versioning: 'regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
     },
     {
-      // The patches of emailproxy, golinks and the OCI SDK runtime,
-      // re-enabled: a release on emailproxy's calendar within a month, a
-      // golinks commit within a month, an `oci` patch release. Each is a new
-      // version, published once its conf's bump merges, and a pin that waited
-      // for the next minor would leave that image unrun. The operands'
-      // versionings read no patch.
+      // The patches of emailproxy, golinks, seedwatch and the OCI SDK
+      // runtime, re-enabled: a release on emailproxy's calendar within a
+      // month, a golinks or seedwatch commit within a month, an `oci` patch
+      // release. Each is a new version, published once its conf's bump
+      // merges, and a pin that waited for the next minor would leave that
+      // image unrun. The operands' versionings read no patch.
       matchDepNames: [
         'ghcr.io/aetf/emailproxy',
         'ghcr.io/aetf/golinks',
+        'ghcr.io/aetf/seedwatch',
         'ghcr.io/aetf/oci-sdk',
       ],
       matchUpdateTypes: [

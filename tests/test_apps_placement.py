@@ -195,7 +195,12 @@ def handed_a_client(kind: type) -> bool:
 
 
 def _namespaces_below(monitor: Recorder, urn: str) -> frozenset[str]:
-    """Every namespace a registration below the component at `urn` declares, through any chain of parents."""
+    """Every namespace a registration below the component at `urn` declares, through any chain of parents.
+
+    A component that declares none runs in a namespace another declares, as
+    seedwatch runs in qBittorrent's: it is read in the namespaces its own
+    registrations are in.
+    """
 
     def below(request: Any) -> bool:
         parent = request.parent
@@ -205,10 +210,17 @@ def _namespaces_below(monitor: Recorder, urn: str) -> frozenset[str]:
             parent = monitor.registrations[parent].parent
         return False
 
-    return frozenset(
+    declared = frozenset(
         str(request.object['metadata']['name'])
         for request in monitor.registrations.values()
         if request.type == NAMESPACE and below(request)
+    )
+    if declared:
+        return declared
+    return frozenset(
+        str(request.object['metadata']['namespace'])
+        for request in monitor.registrations.values()
+        if below(request) and 'metadata' in request.object and 'namespace' in request.object['metadata']
     )
 
 
@@ -309,7 +321,8 @@ def test_every_application_is_declared_by_its_helper_module(program: Program) ->
 
     A package the run did not reach renders nowhere here, and every relation
     below would pass without it; so would a component that declares no
-    namespace, since the relations find a component's pods by its namespaces.
+    namespace and has nothing in one, since the relations find a component's
+    pods by its namespaces.
     """
     missing = sorted(
         f'{application.package}: tests/{application.module}.py '
