@@ -709,3 +709,17 @@ still notices sits outside the key. The budget's alerts go to mailboxes
 the key does not hold, so a cap raised by mistake arrives there as spend;
 a holder that also rewrites the alert rules, which the same grant allows,
 is answered by the account's bill.
+
+The kube-apiserver's public port fails the second clause. Every
+application namespace's egress block denies its pods the API's port at a
+node's identity, the path a call to `kubernetes.default` takes
+(declarative/workloads.md §1). The balancer publishes the same port at
+its public IPv4, which the block names no part of, and a pod reaches it
+there as anyone on the internet does (§2.9). **That an application pod
+reaches the API at the balancer is accepted.** The port authenticates
+before it acts, so what a pod gains there is what the roles bound to the
+account whose token it carries grant, as they would grant anyone on the
+internet holding that token, and a pod whose account holds no role reads none of the
+cluster's objects. A deny of that address would be no simple
+configuration change: the address is not reserved, so a rule naming it
+goes stale when the balancer is replaced.

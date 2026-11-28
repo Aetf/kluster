@@ -720,13 +720,22 @@ class Reach:
 
 @dataclass(frozen=True, kw_only=True)
 class ApiClients:
-    """A namespace's exception to the kube-apiserver's deny: some of its pods call the API, and why.
+    """A namespace's exception to the deny of the API's port on a node: some of its pods call the API, and why.
 
-    The application base denies the API's port to every application pod
-    (`application_namespace`). In a namespace that declares this, a pod
+    The application base denies every application pod the API's port at a
+    node's identity (`application_namespace`), which is where a call to
+    `kubernetes.default` arrives. In a namespace that declares this, a pod
     carrying `conventions.API_CLIENT_LABEL` is let through to that port on
     a node and to no other port there; every other pod in the namespace is
     denied it still. Without this declaration the label opens nothing.
+
+    The deny holds the API's path inside the cluster, not the API: the
+    balancer publishes the same port at its public IPv4, which is neither
+    a node's identity nor private space, and a pod reaches it there as the
+    internet does (architecture.md §3.2). What a pod gains at either is
+    what the roles bound to its account grant, and a pod whose account
+    holds no role reads none of the cluster's objects; that the balancer's port stays
+    open to a pod is accepted (threat-model.md §4).
     """
 
     #: Which of the namespace's pods call the API, and for what.
@@ -783,10 +792,11 @@ def application_namespace(
         probes arrive, and how a host-network pod on that node does.
     -   **An egress block** (`_egress_block`), which leaves a pod's egress
         open except toward private space outside the cluster
-        (`in_denied_space`), toward a node's own listeners, which are the
-        management plane, and toward the kube-apiserver. `reaches` and
+        (`in_denied_space`) and toward a node's own listeners, which are
+        the management plane, the API's port among them. `reaches` and
         `api_clients` are the namespace's exceptions to it, each with its
-        reason.
+        reason. The balancer's public address stands outside it, the API's
+        port there included (`ApiClients`).
 
     Default-deny on ingress is stated rather than left to follow from the
     ingress rules being there, because imposing it is what that policy is
@@ -852,7 +862,7 @@ def _egress_block(
     api_clients: ApiClients | None,
     opts: pulumi.ResourceOptions | None,
 ) -> crds.cilium.v2.CiliumNetworkPolicy:
-    """The policy that denies an application's pods private space outside the cluster, a node's listeners and the API.
+    """The policy denying an application's pods private space outside the cluster and a node's listeners, the API's too.
 
     Deny rules alone, because a deny outranks every allow, whichever policy
     states it
@@ -954,7 +964,7 @@ def _egress_block(
             ),
             crds.cilium.v2.CiliumNetworkPolicySpecsArgs(
                 description=(
-                    'Deny the kube-apiserver to every pod in the namespace'
+                    "Deny the API's port on a node to every pod in the namespace"
                     + ('.' if api_clients is None else f' but the ones labelled as its clients: {api_clients.reason}.')
                 ),
                 endpoint_selector=api_denied,

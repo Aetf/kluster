@@ -610,11 +610,14 @@ belongs to — this section holds the cluster-level statements).
     every node's management ports. So every application namespace
     carries an egress block beside its
     default-deny (cluster-infra.md §2, workloads.md §1): private space
-    outside the pod, Service and `lan` pool ranges, a node's listeners
-    and the kube-apiserver are denied, and what a workload calls there is
-    declared on its namespace with the reason and carved out of the
-    deny. Egress elsewhere stays open. Its residuals: a platform
-    namespace and a pod on the host network are outside it; a home
+    outside the pod, Service and `lan` pool ranges and a node's
+    listeners, the API's port among them, are denied, and what a workload
+    calls there is declared on its namespace with the reason and carved
+    out of the deny. Egress elsewhere stays open. Its residuals: a
+    platform namespace and a pod on the host network are outside it; the
+    balancer's public 6443 (§3.2) is reachable from a pod as from the
+    internet, where a pod gains what the roles bound to its account
+    grant, and that is accepted (threat-model.md §4); a home
     machine's global IPv6 address, out of the delegated prefix, which
     only the `physical` run reads and the block names no part of, stays
     reachable on any port from a pod on the

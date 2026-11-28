@@ -29,7 +29,7 @@ Every app is a `Component` subclass (putils, RFC-001) that owns:
 | DNS | `expose` declares, for each name the exposure publishes, one CNAME to the cluster anchor, proxied exactly where its row is, in the zone whose identifier the `dns` stack exports (dns.md §5); the split-horizon rewrite a row implies is applied by the `dns` stack from the same declaration, not by this one (dns.md §3) | dns.md |
 | Secrets | SealedSecret first choice, `template.data` pattern | cluster-infra.md §1.1 |
 | Placement | the constraints a node fact forces or the component declares, through `Constraints` (`kluster.lib.k8s`), each built from the declaration that implies it: the home site, for a component that declares it keeps working while the uplink is down, and for a pod that mounts the NAS, reaches a home address, answers on the worker's own address or leaves by bulk egress, which the application base derives from what the component declares: the requirement, the device its exposure relays to, the reaches its namespace declares, a raw port the site forwards to the worker (`SiteForward`) and bulk egress through `declared_constraints` (`kluster.components.apps`), which takes the exposure and the namespace themselves, and the NAS through the claim (`NasClaim.constraints`); an architecture, where an image lacks one; and a pod kept to one node by the device it requests, or by the volume it mounts once bound, stated with no affinity, since the scheduler reads the request and the volume from the pod itself (`kept`). An audience on `lan` holds nothing. A pod its `Constraints` hold or keep runs at the held priority, and one they hold at home stays on its node while the control plane cannot reach the node. Where a pod runs is the scheduler's, and an assumed placement lives in a plan alone (nodes.md §1.1) | architecture.md §1.1, §3.6 |
-| Network policy | per-namespace default-deny + explicit allows, part of the component. `application_namespace` declares two policies. The default-deny: every pod in the namespace admits the namespace's own pods and the `ingress` entity, the identity of what a Gateway's Envoy forwards, and no other peer but the pod's own node, which Cilium admits whatever the policies say; another peer is admitted by a policy the component declares beside it, as `expose` does for a raw port's clients. The default-deny is on ingress alone. The egress block: deny rules alone, with default-deny off, which deny every pod private space outside the pod, Service and `lan` pool ranges, a node's listeners and the kube-apiserver, and leave the rest of its egress open; a reach (`Reach`) and the namespace's API clients (`ApiClients`) are its exceptions, declared on the namespace as below. Restricting egress to an allow-list is the component's: its first egress rule switches its pods to default-deny on egress, so that policy carries the allow to the cluster's DNS too, and the block still applies beneath it, since a deny outranks every allow | architecture.md §4.1, cluster-infra.md §2 |
+| Network policy | per-namespace default-deny + explicit allows, part of the component. `application_namespace` declares two policies. The default-deny: every pod in the namespace admits the namespace's own pods and the `ingress` entity, the identity of what a Gateway's Envoy forwards, and no other peer but the pod's own node, which Cilium admits whatever the policies say; another peer is admitted by a policy the component declares beside it, as `expose` does for a raw port's clients. The default-deny is on ingress alone. The egress block: deny rules alone, with default-deny off, which deny every pod private space outside the pod, Service and `lan` pool ranges and a node's listeners, the API's port among them, and leave the rest of its egress open, the balancer's public 6443 included; a reach (`Reach`) and the namespace's API clients (`ApiClients`) are its exceptions, declared on the namespace as below. Restricting egress to an allow-list is the component's: its first egress rule switches its pods to default-deny on egress, so that policy carries the allow to the cluster's DNS too, and the block still applies beneath it, since a deny outranks every allow | architecture.md §4.1, cluster-infra.md §2 |
 | Monitoring | scrape/dashboard labels per the legacy conventions (`release`, `grafana_dashboard`) so VictoriaMetrics/grafana pick them up | cluster-infra.md §1 |
 
 What a component may **not** do: hostPort, hostNetwork, `externalIPs`
@@ -52,18 +52,23 @@ argument, a `LooserLevel` carrying the reason. No workload in the
 design holds one today.
 
 An application's reach to private space outside the cluster, and a
-pod's reach to the kube-apiserver, are declared on its namespace with the
-reason, and the base denies both otherwise (cluster-infra.md §2). A reach
-names one address, a port and its transports, and is refused where it is
-written unless the address is private space the base denies; it opens
-that port at that address and nothing beside it, which is where
-physical/gateway.md §4.2 rule 3 leaves what a workload may call at home.
+pod's reach to the API's port on a node, are declared on its namespace
+with the reason, and the base denies both otherwise (cluster-infra.md
+§2). A reach names one address, a port and its transports, and is
+refused where it is written unless the address is private space the
+base denies; it opens that port at that address and nothing beside it,
+which is where physical/gateway.md §4.2 rule 3 leaves what a workload
+may call at home.
 A namespace whose pods call the API declares `api_clients`, and the pods
 that call it carry `conventions.API_CLIENT_LABEL`; without the
 declaration the label opens nothing, and a labelled pod reaches the API's
-port on a node and no other port there. The device relay declares its
-device as its namespace's reach, and the database shape declares its
-instances and its restore drill as API clients (rfc-008 §4.1, §4.3).
+port on a node and no other port there. That deny holds the API's path
+inside the cluster: the balancer publishes the same port at its public
+IPv4, which a pod reaches as the internet does. What a pod gains at
+either is what the roles bound to its account grant, and that the
+balancer's port stays open to a pod is accepted (threat-model.md §4). The device relay declares its device as its
+namespace's reach, and the database shape declares its instances and
+its restore drill as API clients (rfc-008 §4.1, §4.3).
 
 A pod that sends mail through the cluster's relay carries
 `conventions.MAIL_SENDER_LABEL`, which its own component puts on it: the
