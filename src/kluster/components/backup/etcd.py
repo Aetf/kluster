@@ -9,7 +9,8 @@ step's error exits non-zero (`cmd/talos-backup/main.go` and
 `cmd/talos-backup/service/service.go` at v0.1.0, cluster/storage.md §5). So a run
 that succeeded is an object uploaded, and the scheduled-job family's rules on
 its row (`conventions.schedule.ETCD_SNAPSHOT`) are what notices the snapshots
-stopping. The object is named `<prefix>/<cluster>-<RFC 3339 UTC>.snap.age`,
+stopping. Each call of the upload is tried again by its own S3 client where it
+fails on the network or on B2's side (`UPLOAD_ATTEMPTS`). The object is named `<prefix>/<cluster>-<RFC 3339 UTC>.snap.age`,
 fixed-width, so name order is time order; the bucket hides it
 `ETCD_SNAPSHOT_RETENTION_DAYS` after its upload (`etcd_scope`).
 
@@ -64,7 +65,9 @@ encrypted to beside the escrowed backup generations
 opens nothing an escrowed generation does not. It reaches B2 through the
 backup bucket's shell client, `shell/b2.sh`, which the metrics stores' scripts
 source too, since its image carries no interpreter but busybox; the image is
-`etcd-age`, built by this repository (`docker/etcd-age.conf`).
+`etcd-age`, built by this repository (`docker/etcd-age.conf`). The client tries
+a call that fails again for up to two minutes, so a lookup or a connection
+that fails once costs the run nothing (`shell/b2.sh`).
 
 **The scheduler places it too** (`kluster.lib.k8s.UNCONSTRAINED`): nothing
 about a node holds it, and on a control plane its scratch etcd draws on the
@@ -103,6 +106,7 @@ __all__ = (
     'TALOS_SECRET_DIR',
     'TALOS_SERVICE_ACCOUNT',
     'TALOS_SERVICE_ACCOUNT_API_VERSION',
+    'UPLOAD_ATTEMPTS',
     'VERIFY_CLIENT_PORT',
     'VERIFY_CPU',
     'VERIFY_CPU_REQUEST',
@@ -180,6 +184,20 @@ PROCESS_MEMORY_MIB = 128
 #: error that names it, rather than on the limit.
 MEMORY_REQUEST = '128Mi'
 MEMORY = f'{_WORK_SIZE_MIB + PROCESS_MEMORY_MIB}Mi'
+
+#: How many times `talos-backup`'s S3 client tries each call of the upload,
+#: the first among them, which its SDK reads from `AWS_MAX_ATTEMPTS`
+#: (`config/env_config.go` at the release v0.1.0 builds with). The SDK's
+#: standard retryer tries again a connection that fails or is reset, a lookup
+#: that fails for any reason but a name that does not exist, a throttle and a
+#: 500, 502, 503 or 504, and nothing else B2 refuses; before the k-th retry it waits a random time
+#: under 2^k seconds, and 20 seconds from the fifth on (`aws/retry`,
+#: `retryable_error.go`, `jitter_backoff.go`, `standard.go`). So ten tries wait
+#: between 100 and 130 seconds in all, the two minutes the shell client's
+#: calls retry for (`shell/b2.sh`), well inside the run's deadline of 15
+#: minutes. The SDK logs no retry: a call that runs out of tries fails the run
+#: with its last error.
+UPLOAD_ATTEMPTS = 10
 
 #: The pod's CPU. A run is shorter than the metrics' scrape interval, so no
 #: rate of it has been read; the most CPU time a scrape saw a run hold is
@@ -278,9 +296,11 @@ _VERIFY_HOUR = 4
 def cronjob_spec(*, image: ImagePin, recipients: Sequence[str]) -> k8s.batch.v1.CronJobSpecArgs:
     """The snapshot every hour, its row's period, one run at a time, cut off at its row's deadline.
 
-    `recipients` are the age recipients the snapshot is encrypted to. A
-    failed run is left to the next hour's: every snapshot is whole on its
-    own, so a missed one costs its hour and nothing after it.
+    `recipients` are the age recipients the snapshot is encrypted to. A call
+    of the upload that fails is tried again inside the run
+    (`UPLOAD_ATTEMPTS`), and a run that fails all the same is left to the
+    next hour's: every snapshot is whole on its own, so a missed one costs
+    its hour and nothing after it.
     """
     return k8s.batch.v1.CronJobSpecArgs(
         schedule=f'{_MINUTE} * * * *',
@@ -309,6 +329,7 @@ def _environment(recipients: Sequence[str]) -> list[k8s.core.v1.EnvVarArgs]:
         'S3_PREFIX': conventions.ETCD_SNAPSHOT_PREFIX,
         'CLUSTER_NAME': conventions.CLUSTER_NAME,
         'AGE_X25519_PUBLIC_KEY': ','.join(recipients),
+        'AWS_MAX_ATTEMPTS': str(UPLOAD_ATTEMPTS),
     }
     return [
         *(k8s.core.v1.EnvVarArgs(name=name, value=value) for name, value in settings.items()),
@@ -438,9 +459,11 @@ class EtcdSnapshots(Component, pulumi_type='kluster:backup:EtcdSnapshots'):
 def verify_cronjob_spec(*, image: ImagePin) -> k8s.batch.v1.CronJobSpecArgs:
     """The restore-verify daily, its row's period, one run at a time, cut off at its row's deadline.
 
-    A failed run is left to the next day's: what it found holds for every
-    snapshot after it until it is repaired, and the failed alert has
-    reported it.
+    A call to the bucket that fails is tried again inside the run
+    (`shell/b2.sh`), so a run fails on what it found or on a bucket that
+    stayed out of reach for minutes. A failed run is left to the next day's:
+    what it found holds for every snapshot after it until it is repaired,
+    and the failed alert has reported it.
     """
     return k8s.batch.v1.CronJobSpecArgs(
         schedule=f'{_VERIFY_MINUTE} {_VERIFY_HOUR} * * *',

@@ -1852,7 +1852,11 @@ behind, and a rebuild would restore it only as far as its last success
    newest of the alert's job is the last of its name, and
    `mise x -- kubectl -n monitoring logs job/<run> --all-containers` says
    where it stopped. Each line before the failure names the step it
-   starts.
+   starts. A `Warning: Problem … Retrying in <n> seconds` line is a call
+   to the bucket or to the store tried again (the shell client's,
+   `components/backup/shell/b2.sh`), and a call is tried for two minutes
+   before its step fails, so a run that failed on the network met an
+   outage at least that long.
 3. **A run cut off at its deadline.**
    `mise x -- kubectl -n monitoring describe job <run>` reads
    `DeadlineExceeded`, and the run's log ends partway through the
@@ -1901,7 +1905,8 @@ behind, and a rebuild would restore it only as far as its last success
 7. **A store that does not restore** sits in `Init`, one of its two
    restore containers failing: `mise x -- kubectl -n monitoring logs <pod> -c
    restore-check`, then `-c restore`. The first fails where the bucket
-   or the key does not answer; the second where `vmrestore` refuses the
+   or the key does not answer within the two minutes a call is tried;
+   the second where `vmrestore` refuses the
    backup, which it does for one whose last run was cut off part way.
    The store does not start meanwhile, by design: an empty store would
    start over the history the bucket holds. vmagent queues what it
@@ -2223,8 +2228,11 @@ nothing from the ones that failed.
    `Pulumi.k8s-base.yaml`, and apply `k8s-base` through the merge
    chain. An `AccessDenied` is an object name outside `etcd/`, the one
    prefix the key writes, which is the run's `S3_PREFIX` against
-   `conventions.ETCD_SNAPSHOT_PREFIX`. An unfinished upload a failed run
-   leaves is cancelled by the bucket (storage.md §4).
+   `conventions.ETCD_SNAPSHOT_PREFIX`. A connection error, a lookup that
+   failed, a throttle or a 5xx is B2 out of reach for the two minutes
+   the client tries each call (`components.backup.etcd.UPLOAD_ATTEMPTS`),
+   and the next hour's run takes the next snapshot. An unfinished upload
+   a failed run leaves is cancelled by the bucket (storage.md §4).
 8. **A run cut off at its deadline.**
    `mise x -- kubectl -n etcd-backup describe job <run>` reads
    `DeadlineExceeded`. A run streams one snapshot of the database and
@@ -2284,6 +2292,9 @@ restore.
    line a failed run writes, `FAILED <step>: …`, which names the object.
    The steps below go by that step. A run that passed ends in
    `ok: <object>, taken <n> minutes ago, at revision <r> with <k> keys, …`.
+   A `Warning: Problem … Retrying in <n> seconds` line is a call to the
+   bucket tried again (`components/backup/shell/b2.sh`), for two minutes
+   before its step fails.
    A run the kernel stopped writes no `FAILED` line, and
    `mise x -- kubectl -n etcd-backup get pods -l job-name=<run> -o jsonpath='{.items[*].status.containerStatuses[*].state.terminated.reason}'`
    reads `OOMKilled`: the processes, the scratch etcd's above all,
@@ -2303,7 +2314,11 @@ restore.
    `credentials derived b2-reader seal`, the identity with
    `credentials derived etcd-drill-age-identity generate`, which draws a
    new identity and writes its recipient, the two committed together.
-4. **`FAILED authorize`.** B2 refused the reader key or did not answer.
+4. **`FAILED authorize`.** B2 refused the reader key or did not answer
+   within the two minutes the call is tried. The `curl:` line each try
+   writes above it tells the two apart: `returned error: 401` is a
+   refusal, and a lookup or connection error is B2 out of reach, which a
+   run the next day reads again.
    A refused key is a key the cluster holds that differs from what
    `physical` holds, `backup_keys['etcd-reader']`, which a `physical`
    apply that replaced the key leaves behind: seal it again with
@@ -2311,8 +2326,8 @@ restore.
    and apply `k8s-base` through the merge chain. A line above it that
    names no bucket, or more than one, is a key restricted otherwise than
    `physical` declares it.
-5. **`FAILED list`** is B2 not answering the listing; a run the next
-   day reads it again. **`FAILED stale`**: no snapshot under `etcd/` is
+5. **`FAILED list`** is B2 not answering the listing within the two
+   minutes the call is tried; a run the next day reads it again. **`FAILED stale`**: no snapshot under `etcd/` is
    named for a time inside the snapshot job's own `max_age`, an hour and
    a half. That is §7.1's finding read off the bucket, and its alerts
    fire too; go there. A listing that is empty altogether reads the
