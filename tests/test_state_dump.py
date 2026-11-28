@@ -5,9 +5,10 @@ parts worth pinning are the ones a silent change would break: that the three
 B2 calls come in order and carry what B2 validates against, that a failing
 step ends the run rather than uploading a truncated object, and that an
 archive `pg_restore` cannot read, or one holding no stack checkpoint, never
-becomes an object at all. Every case
-runs the script as the box runs it (`state_dump_box`): as a file, through its
-shebang, with the tools it calls faked on `PATH`.
+becomes an object at all, and that a B2 call that fails once is tried again.
+Every case runs the script as the box runs it (`state_dump_box`): as a file,
+through its shebang, with the tools it calls faked on `PATH`, or with a real
+`curl` against B2 on the loopback where the case is about a retry.
 
 The same standard reaches the wiring, which is why the later sections read
 the Butane template. Where the archive is spooled, where the listing gets its
@@ -23,16 +24,20 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 import subprocess as sp
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
+import image_busybox
 import process_sessions
 import pytest
 from state_dump_box import (
     ACCOUNT,
     ARCHIVE,
+    AUTHORIZE,
     CHECKPOINT,
     CHECKPOINT_BAK,
     CIPHERTEXT,
@@ -47,12 +52,20 @@ from state_dump_box import (
     SERVING,
     SHEBANG,
     UNOPENED,
+    UPLOAD,
     UPLOAD_TARGET,
+    UPLOAD_URL,
     Box,
+    Closed,
+    Cut,
+    Stand,
+    Step,
     block,
     box_tools,
     key,
+    pinned_curl,
     rows,
+    standing,
 )
 
 from kluster.lib.state_backend import readiness, render, settings, state
@@ -215,6 +228,92 @@ def test_a_refused_b2_call_stops_the_run_with_what_b2_said(tmp_path: Path) -> No
     assert ran.returncode != 0
     assert 'bad_auth_token' in ran.stderr
     assert len(box.of('curl')) == 2, 'nothing is uploaded after a refusal'
+    _left_nothing_behind(box)
+
+
+# -- a B2 call that fails is tried again -----------------------------------------
+#
+# Under a real `curl` against B2 on the loopback (`state_dump_box.Stand`),
+# since what a retry does is `curl`'s own. A retry waits a hundredth of a
+# second rather than `curl`'s doubling from one, so no case waits on a clock;
+# the bound on a run is the box's stop-loss, which nothing asserts on.
+
+#: The delay between tries the cases run under, in seconds.
+DELAY = '0.01'
+
+
+@pytest.fixture(scope='module', name='curl')
+def curl_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> list[str]:
+    return pinned_curl(image_busybox.cache_directory(request.config, tmp_path_factory))
+
+
+@pytest.fixture(name='stand')
+def stand_fixture() -> Iterator[Stand]:
+    with standing() as stand:
+        yield stand
+
+
+def _against(stand: Stand, **env: str) -> dict[str, str]:
+    """The seams that point a run at `stand`, under the case's delay unless `env` names another."""
+    return {'STATE_DUMP_B2_API': stand.address, 'STATE_DUMP_RETRY_DELAY': DELAY, **env}
+
+
+#: A call whose first try fails, by what fails it. A connection closed
+#: unanswered is no error `curl` calls transient, so only `--retry-all-errors`
+#: tries it again. A cut-off answer has already written half of itself, which
+#: the second try's answer replaces only in a file of `curl`'s own; captured
+#: from standard output, the two would run together and the upload URL would
+#: not parse.
+FIRST_TRIES = {
+    'the authorization, its connection closed unanswered': (AUTHORIZE, Closed(), f'Basic {BASIC}'),
+    'the upload URL, its answer cut off part way': (
+        UPLOAD_URL,
+        Cut(json.dumps(UPLOAD_TARGET).encode()),
+        ACCOUNT['authorizationToken'],
+    ),
+}
+
+
+@pytest.mark.parametrize(('path', 'failure', 'authorization'), FIRST_TRIES.values(), ids=FIRST_TRIES.keys())
+def test_a_b2_call_whose_first_try_fails_is_answered_by_its_second_and_the_dump_is_uploaded(
+    tmp_path: Path, curl: list[str], stand: Stand, path: str, failure: Step, authorization: str
+) -> None:
+    """One failed try costs the night nothing, and the journal says it was retried.
+
+    Both tries carry the call's credential, which `curl` read once on
+    standard input (`-H @-`), and the line `curl` writes before it waits is
+    in the run's log, the box's only trace.
+    """
+    stand.steps[path].insert(0, failure)
+    box = Box(tmp_path, curl=curl)
+
+    ran = box.run(env=_against(stand))
+
+    assert ran.returncode == 0, ran.stderr
+    assert [request.authorization for request in stand.taken(path)] == [authorization] * 2
+    assert [request.body for request in stand.taken(UPLOAD)] == [CIPHERTEXT]
+    assert 'Retrying in' in ran.stderr, ran.stderr
+    _left_nothing_behind(box)
+
+
+def test_a_b2_call_that_keeps_failing_stops_the_run_once_its_retry_time_is_spent(
+    tmp_path: Path, curl: list[str], stand: Stand
+) -> None:
+    """A B2 that never answers fails the run, saying so, after more than one try and before anything is uploaded.
+
+    The count `--retry` is handed is past any the time allows, so a call
+    whose tries were bounded by the count alone would still be retrying at
+    the run's stop-loss.
+    """
+    stand.steps[AUTHORIZE] = [Closed()]
+    box = Box(tmp_path, curl=curl)
+
+    ran = box.run(env=_against(stand, STATE_DUMP_RETRY_TIME='1', STATE_DUMP_RETRY_DELAY='0.1'))
+
+    assert ran.returncode != 0
+    assert 'b2_authorize_account still failed after 1 s of tries' in ran.stderr, ran.stderr
+    assert len(stand.taken(AUTHORIZE)) > 1
+    assert [request.path for request in stand.requests if request.path != AUTHORIZE] == []
     _left_nothing_behind(box)
 
 
