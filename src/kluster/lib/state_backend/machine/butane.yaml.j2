@@ -459,10 +459,13 @@ systemd:
     # container has stopped answering waits forever, and so does a socket
     # nothing closes. Untimed, one hang is the last dump this box ever takes,
     # because a timer does not start a service that is still running. The
-    # budget is the script's own deadlines -- 120 s for each of the two B2
-    # control calls and 600 s for the upload -- plus pg_dump, the listing and
-    # age on this shape's single OCPU, so anything past half an hour is a hang
-    # and not a slow dump. It is the unit that carries it rather than each
+    # budget is the script's own bounds -- a B2 call that keeps failing is
+    # tried for 120 s and ends within one try more, 240 s for each of the two
+    # control calls and 720 s for the upload, 20 minutes for the three -- plus
+    # pg_dump, the listing and age on this shape's single OCPU. So anything
+    # past half an hour is a hang and not a slow dump, and a run whose B2
+    # calls keep failing ends before then with its own failure, which names
+    # the call. It is the unit that carries the budget rather than each
     # subprocess: expiry here kills the whole cgroup, where a deadline inside
     # the script would leave the `podman exec` it gave up on still running.
     #

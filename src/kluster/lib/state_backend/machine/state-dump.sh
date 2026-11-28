@@ -33,6 +33,29 @@
 # Every stage announces itself before it starts. The journal is this box's
 # only trace, and a run that hangs says where it hangs only if the stage
 # said so first.
+#
+# **A B2 call that fails is tried again, by `curl` itself, for up to
+# `RETRY_TIME` seconds**, in the form the cluster's backup client states for
+# its own calls (`components/backup/shell/b2.sh`, whose header has the whole
+# reasoning). The box sources nothing of this repository, so `b2()` below
+# writes that form out again. B2 is across the internet from the box, and a
+# lookup that fails, a connection refused, reset or timed out, an answer cut
+# off and a 5xx are the network's or B2's moment rather than a finding, while
+# a run that fails on one leaves a day without a dump. So every call hands
+# `curl` `--retry` with `--retry-all-errors`, under `--fail-with-body`:
+# `--retry` alone tries again only what `curl` counts transient, and
+# `--retry-all-errors` adds every other error, an empty reply and an answer
+# cut off among them, and with them B2's refusals, which therefore stop the
+# run once the time is spent rather than at once. `--retry-max-time` is that
+# time, and the count `--retry` takes is set past any the time allows, so the
+# time is the one bound. Between tries `curl` waits a second, doubling each
+# time (`RETRY_DELAY` 0 is `curl`'s own backoff), and says so first, in a
+# `Warning: Problem … Retrying in <n> seconds` line on standard error that
+# reaches the journal; the calls run under `--no-progress-meter` because `-s`
+# mutes that line. `curl` throws away what a failed try wrote only where it
+# writes to a file of its own, so every answer is written with `-o` to a file
+# of its own in the run's spool directory, and read from there: captured from
+# standard output, a cut-off answer and the next try's would run together.
 
 set -euo pipefail
 
@@ -48,7 +71,6 @@ set -euo pipefail
 # with a `bucketId` query parameter, accepts the POST with a JSON body that
 # `upload` sends (both operations' reference pages).
 NATIVE_API_PATH='b2api/v4'
-AUTHORIZE_URL="https://api.backblazeb2.com/$NATIVE_API_PATH/b2_authorize_account"
 CONTAINER='pgstate'
 
 # Where the archive and its ciphertext sit while the run needs them. Not
@@ -59,13 +81,29 @@ CONTAINER='pgstate'
 # too, and plain `yes` hands it a private /var/tmp instead of the host's
 # (butane.yaml.j2).
 #
-# Seams for the suite, which runs this file on a workstation where the last
-# two paths do not exist and where the spool is a directory of the case's own.
-# The unit sets none of them: it spools to the host's /var/tmp, and it reads
-# the template's recipients file and the age that `age-install.service` pins.
+# Seams for the suite, which runs this file on a workstation where the
+# recipients file and age do not exist, where the spool is a directory of the
+# case's own, where B2 is a stand-in on the loopback, and where a retry waits
+# a hundredth of a second rather than `curl`'s backoff and a call that keeps
+# failing gives up within a second. The unit sets none of them: it spools to
+# the host's /var/tmp, it reads the template's recipients file and the age that
+# `age-install.service` pins, it authorizes at the host B2 documents
+# `b2_authorize_account` under -- the one host the script knows before B2
+# names the account's own -- and its calls retry for two minutes.
 SPOOL=${STATE_DUMP_SPOOL:-/var/tmp}
 RECIPIENTS=${STATE_DUMP_RECIPIENTS:-/etc/kluster/age-recipients.txt}
 AGE=${STATE_DUMP_AGE:-/opt/bin/age}
+B2_API=${STATE_DUMP_B2_API:-https://api.backblazeb2.com}
+RETRY_TIME=${STATE_DUMP_RETRY_TIME:-120}
+RETRY_DELAY=${STATE_DUMP_RETRY_DELAY:-0}
+AUTHORIZE_URL="$B2_API/$NATIVE_API_PATH/b2_authorize_account"
+
+# Past any count of tries `RETRY_TIME` allows, so the time is the one bound
+# (the header). A failing call ends within `RETRY_TIME` and one try more,
+# under its own `--max-time`: 240 s for each control call and 720 s for the
+# upload, 20 minutes for the three, which the unit's `TimeoutStartSec=`
+# leaves room for (butane.yaml.j2).
+RETRY_COUNT=1000
 
 # Where the state is: the table Pulumi's Postgres backend keeps it in -- the
 # backend's default name, since the connection string names no `table=`
@@ -174,11 +212,16 @@ dump() {
   rm -f "$archive"
 }
 
-# One B2 call, `b2 <deadline> <authorization> <curl argument>...`, where
-# `<authorization>` is the `Authorization` header's value rather than the
-# whole header line. All three of them are JSON-in/JSON-out under a deadline,
-# the upload included; curl's `--fail-with-body` keeps B2's error document,
-# whose `code` is the diagnosis a bare status would lose.
+# One B2 call, `b2 <answer> <deadline> <authorization> <curl argument>...`,
+# which writes B2's answer to the file `<answer>`, each try cut off after
+# `<deadline>` seconds and the call tried again for up to `RETRY_TIME` (the
+# header). `<authorization>` is the `Authorization` header's value rather than
+# the whole header line. All three calls are JSON-in/JSON-out, the upload
+# included; curl's `--fail-with-body` keeps B2's error document in the answer's
+# file, whose `code` is the diagnosis a bare status would lose. A call that
+# keeps failing stops the run naming its operation, with that document where
+# the last try got one, and otherwise with `curl`'s exit, beside what `curl`
+# said on standard error just before.
 #
 # **No credential is ever an argument** (credentials.md §4): an argument is in
 # the process table, which every account on the box reads through `/proc`. So
@@ -187,47 +230,57 @@ dump() {
 # which `-H @-` reads headers from, and the shell's own here-string writes it
 # there. Standard input is therefore spoken for, and no curl argument a caller
 # passes may read it (`--data @-`, `-T -`): `-H @-` has already read it to its
-# end, so the request would go out with an empty body. Every other tool that
-# touches the key takes it on standard input too.
+# end, so the request would go out with an empty body. `curl` reads it once,
+# as it parses its arguments, and every try sends what it read. Every other
+# tool that touches the key takes it on standard input too, and the answers
+# that carry B2's tokens are files in the run's spool directory, which
+# `mktemp -d` made the run's own.
 b2() {
-  local deadline=$1 authorization=$2
-  shift 2
-  local answer
-  if ! answer=$(curl -sS --fail-with-body --max-time "$deadline" -H @- "$@" <<< "Authorization: $authorization"); then
-    die "B2 refused: $answer"
-  fi
-  printf '%s' "$answer"
+  local answer=$1 deadline=$2 authorization=$3
+  shift 3
+  # The operation, named by the URL's last segment without its query: every
+  # caller ends its arguments with the URL.
+  local url=${!#} call status=0
+  call=${url%%\?*}
+  call=${call##*/}
+  curl --no-progress-meter --fail-with-body --max-time "$deadline" \
+    --retry "$RETRY_COUNT" --retry-all-errors --retry-max-time "$RETRY_TIME" --retry-delay "$RETRY_DELAY" \
+    -o "$answer" -H @- "$@" <<< "Authorization: $authorization" || status=$?
+  # 22 is `curl`'s exit for an HTTP error, whose body `--fail-with-body` kept.
+  if (( status == 22 )) && [[ -s $answer ]]; then die "B2 refused $call: $(< "$answer")"; fi
+  (( status == 0 )) || die "$call still failed after ${RETRY_TIME} s of tries (curl exit $status)"
 }
 
 upload() {
-  local path=$1 name=$2
-  local basic account api_url token target upload_url upload_token sha1 encoded
+  local spool=$1 path=$2 name=$3
+  local basic api_url token upload_url upload_token sha1 encoded
+  local account="$spool/b2-account.json" target="$spool/b2-upload-url.json"
 
   # HTTP basic authentication, as B2 documents `b2_authorize_account`: the key
   # id and the key, joined by a colon and base64-encoded. `printf` is the
   # shell's own, and jq reads the pair on its standard input.
   log 'authorizing with B2'
   basic=$(printf '%s:%s' "$B2_KEY_ID" "$B2_KEY" | jq -Rr '@base64')
-  account=$(b2 120 "Basic $basic" "$AUTHORIZE_URL")
-  api_url=$(jq -er '.apiInfo.storageApi.apiUrl' <<< "$account")
-  token=$(jq -er '.authorizationToken' <<< "$account")
+  b2 "$account" 120 "Basic $basic" "$AUTHORIZE_URL"
+  api_url=$(jq -er '.apiInfo.storageApi.apiUrl' < "$account")
+  token=$(jq -er '.authorizationToken' < "$account")
 
   # Addressed by id: the writeFiles-only key cannot resolve a bucket name.
   log 'asking B2 for an upload URL'
-  target=$(b2 120 "$token" -H 'Content-Type: application/json' \
+  b2 "$target" 120 "$token" -H 'Content-Type: application/json' \
     --data "$(jq -cn --arg id "$B2_BUCKET_ID" '{bucketId: $id}')" \
-    "$api_url/$NATIVE_API_PATH/b2_get_upload_url")
-  upload_url=$(jq -er '.uploadUrl' <<< "$target")
-  upload_token=$(jq -er '.authorizationToken' <<< "$target")
+    "$api_url/$NATIVE_API_PATH/b2_get_upload_url"
+  upload_url=$(jq -er '.uploadUrl' < "$target")
+  upload_token=$(jq -er '.authorizationToken' < "$target")
 
   # The object name is percent-encoded with its slashes kept: they are the
   # object's path separator in B2, and `@uri` alone would encode them too.
   encoded=$(jq -rn --arg name "$name" '$name | @uri' | sed 's|%2F|/|g')
   sha1=$(sha1sum "$path" | cut -d ' ' -f 1)
   log "uploading $(stat -c %s "$path") bytes as $name"
-  b2 600 "$upload_token" -H "X-Bz-File-Name: $encoded" \
+  b2 "$spool/b2-uploaded.json" 600 "$upload_token" -H "X-Bz-File-Name: $encoded" \
     -H 'Content-Type: application/octet-stream' -H "X-Bz-Content-Sha1: $sha1" \
-    --data-binary "@$path" "$upload_url" > /dev/null
+    --data-binary "@$path" "$upload_url"
 }
 
 main() {
@@ -239,7 +292,7 @@ main() {
   spool=$(mktemp -d "$SPOOL/state-dump.XXXXXX")
   trap 'rm -rf "$spool"' EXIT
   dump "$spool" "$spool/state.dump.age"
-  upload "$spool/state.dump.age" "$name"
+  upload "$spool" "$spool/state.dump.age" "$name"
   log "uploaded $name"
 }
 

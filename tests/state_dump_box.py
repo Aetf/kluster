@@ -5,8 +5,9 @@ repository ships, so the seam a case gets is the one the box has: `PATH`. A
 `Box` runs the script as an executable -- its shebang, not `bash <path>` --
 with a `PATH` holding one directory of this module's making and nothing
 else. In it are a `podman`, an `age` and a `curl` that answer as the case
-configured, and, under its own name, every other tool the script starts,
-each handing over to the real one. Every one of them records its argv and
+configured -- or, for a case about a retry, a real `curl` against B2 on the
+loopback (`Stand`) -- and, under its own name, every other tool the script
+starts, each handing over to the real one. Every one of them records its argv and
 what it was wired to before it does anything else, so the record holds
 every tool the run started by construction rather than by a list: a tool
 the directory does not hold is not found and never starts, and the shell
@@ -26,21 +27,31 @@ unit relies on are read off the script's text instead
 
 from __future__ import annotations
 
+import contextlib
+import copy
+import io
 import json
 import os
 import re
 import shlex
 import shutil
 import subprocess as sp
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
+import tarfile
+import threading
+from collections.abc import Generator, Sequence
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path, PurePosixPath
+from typing import Any, override
+from urllib.parse import urlsplit
 
+import image_busybox
 import pinned_tools
 import process_sessions
 import pytest
 
 from kluster.lib.state_backend import render, settings
+from kluster.lib.versions import ImagePin
 
 SCRIPT = Path(render.__file__).with_name(render.MACHINE) / render.DUMP_SCRIPT
 
@@ -289,6 +300,9 @@ while (( $# )); do
     cp "${2#@}" "$call/sent"
     ls "$(dirname "${2#@}")" > "$call/beside"
   fi
+  # `-o` writes the answer to its file rather than to standard output, as
+  # curl does, an error document `--fail-with-body` keeps included.
+  if [[ $1 == -o || $1 == --output ]]; then exec > "$2"; fi
   shift
 done
 if [[ -n $FAKE_CURL_REFUSES && $url == *"$FAKE_CURL_REFUSES"* ]]; then
@@ -321,6 +335,177 @@ case $url in
 esac
 """,
 }
+
+
+# -- B2 on the loopback, and a real curl to reach it ---------------------------
+#
+# What a retry does is `curl`'s own -- which errors it tries again, whether it
+# throws away what a failed try wrote, whether it says so before it waits, and
+# when it stops -- so the fake above, which makes no retry, cannot hold one. A
+# case that does runs a real `curl` against `Stand`, through the script's
+# `STATE_DUMP_B2_API` seam. The box's `curl` is Fedora CoreOS's, which nothing
+# here pins; the one a case runs is the cluster's curl image's
+# (`versions:image-metrics-bucket`), read out of the image by its digest and run
+# through the image's loader, so the curl a case holds is a pinned one rather
+# than whichever a host has.
+
+#: The pin of the image whose `curl` a case runs, the cluster's curl image.
+CURL_PIN = 'metrics-bucket'
+
+#: What is read out of that image: `curl`, and the directory of the libraries
+#: it loads, beside the loader its binary names.
+CURL = '/usr/bin/curl'
+CURL_LIBRARIES = '/usr/lib'
+
+
+def _read_curl(image: ImagePin, into: Path) -> None:
+    """`CURL`, its loader and `CURL_LIBRARIES`, read out of `image` under `into` at their own paths, every link followed inside the image."""
+    loader = image_busybox.interpreter(image_busybox.in_image(image, 'cat', CURL))
+    assert loader is not None, f'{CURL} of {image} names no loader'
+    archive = image_busybox.in_image(image, 'tar', '-c', '-h', '-f', '-', CURL, loader, CURL_LIBRARIES)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(into, filter='data')
+
+
+def pinned_curl(cache: Path) -> list[str]:
+    """The command that runs the curl image's `curl` on the host: its loader, handed its libraries and the binary."""
+    image = image_busybox.pinned(CURL_PIN)
+    files = image_busybox.cached(
+        cache, f'{image.digest.removeprefix("sha256:")}-state-dump-curl', lambda into: _read_curl(image, into)
+    )
+
+    def here(path: str) -> Path:
+        return files / PurePosixPath(path).relative_to('/')
+
+    binary = here(CURL)
+    loader = image_busybox.interpreter(binary.read_bytes())
+    assert loader is not None, f'{CURL} of {image} names no loader'
+    return [str(here(loader)), '--library-path', str(here(CURL_LIBRARIES)), str(binary)]
+
+
+#: The paths of B2's native API the script calls, on `Stand`.
+AUTHORIZE = '/b2api/v4/b2_authorize_account'
+UPLOAD_URL = '/b2api/v4/b2_get_upload_url'
+UPLOAD = '/b2api/v4/b2_upload_file'
+
+
+@dataclass(frozen=True)
+class Closed:
+    """A request whose connection is closed before any answer: `curl`'s empty reply."""
+
+
+@dataclass(frozen=True)
+class Cut:
+    """An answer of `body` cut off part way: its length announced in full, half of it sent, the connection closed."""
+
+    body: bytes
+
+
+#: One step of a path's script: an answer of the bytes, or one of the failures.
+Step = bytes | Closed | Cut
+
+
+@dataclass(frozen=True)
+class Request:
+    """One request `Stand` took: its path, its `Authorization` header, and its body."""
+
+    path: str
+    authorization: str | None
+    body: bytes
+
+
+@dataclass
+class Stand:
+    """B2's three calls on the loopback, each path answered by the next of its steps, its last for every request after.
+
+    The authorization answers `ACCOUNT` with the stand's own address as the
+    account's API host, and the upload URL answers `UPLOAD_TARGET` with an
+    upload URL on the stand, so a run that reaches the stand once reaches it
+    for every call. A path with no steps is answered with a 404.
+    """
+
+    address: str
+    steps: dict[str, list[Step]] = field(default_factory=dict)
+    requests: list[Request] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        account = copy.deepcopy(ACCOUNT)
+        account['apiInfo']['storageApi']['apiUrl'] = self.address
+        target = {**UPLOAD_TARGET, 'uploadUrl': f'{self.address}{UPLOAD}'}
+        self.steps |= {
+            AUTHORIZE: [json.dumps(account).encode()],
+            UPLOAD_URL: [json.dumps(target).encode()],
+            UPLOAD: [b'{"fileId": "4_z"}'],
+        }
+
+    def step(self, request: Request) -> Step | None:
+        self.requests.append(request)
+        steps = self.steps.get(request.path)
+        if not steps:
+            return None
+        return steps.pop(0) if len(steps) > 1 else steps[0]
+
+    def taken(self, path: str) -> list[Request]:
+        """The requests `path` took, in order."""
+        return [request for request in self.requests if request.path == path]
+
+
+class _Server(ThreadingHTTPServer):
+    """The loopback server, and the stand its handler answers from."""
+
+    stand: Stand
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+
+    def _answer(self) -> None:
+        # The request is read whole before anything is answered, so a closed
+        # connection is the one the step closes, not a reset of an unread body.
+        body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        assert isinstance(self.server, _Server)
+        step = self.server.stand.step(Request(urlsplit(self.path).path, self.headers.get('Authorization'), body))
+        if isinstance(step, Closed):
+            self.close_connection = True
+            return
+        if step is None:
+            self.send_error(404)
+            return
+        answer = step.body if isinstance(step, Cut) else step
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(answer)))
+        self.end_headers()
+        if isinstance(step, Cut):
+            _ = self.wfile.write(answer[: len(answer) // 2])
+            self.close_connection = True
+        else:
+            _ = self.wfile.write(answer)
+
+    def do_GET(self) -> None:
+        self._answer()
+
+    def do_POST(self) -> None:
+        self._answer()
+
+    @override
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@contextlib.contextmanager
+def standing() -> Generator[Stand]:
+    """A `Stand` serving on the loopback for the length of the block."""
+    server = _Server(('127.0.0.1', 0), _Handler)
+    host, port = server.server_address[:2]
+    server.stand = Stand(address=f'http://{host!s}:{port}')
+    serving = threading.Thread(target=server.serve_forever, daemon=True)
+    serving.start()
+    try:
+        yield server.stand
+    finally:
+        server.shutdown()
+        server.server_close()
+        serving.join(timeout=5)
 
 
 @dataclass(frozen=True)
@@ -383,7 +568,9 @@ class Box:
         age: int = 0,
         refuses: str = '',
         recipients: str = 'age1aaa\n\n  age1bbb  \n',
+        curl: Sequence[str] | None = None,
     ) -> None:
+        """`curl`, where given, is the command a run reaches as `curl` in place of the fake (`pinned_curl`)."""
         self.bin: Path = root / 'bin'
         self.record: Path = root / 'calls'
         #: Where the script makes its run's directory. Empty between runs: the
@@ -394,6 +581,8 @@ class Box:
         self.spool.mkdir()
         for tool, body in FAKES.items():
             recorded(self.bin / tool, tool, self.record, body)
+        if curl is not None:
+            recorded(self.bin / 'curl', 'curl', self.record, f'exec {shlex.join(curl)} "$@"\n')
         recipients_file = root / 'age-recipients.txt'
         _ = recipients_file.write_text(recipients)
         self.env: dict[str, str] = {
