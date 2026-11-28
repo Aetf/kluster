@@ -148,9 +148,9 @@ LB_POOL_LABEL = f'{LABEL_DOMAIN}/lb-pool'
 
 #: The label a pod carries to call the kube-apiserver from an application's
 #: namespace, as the one-entry mapping a pod's template carries. The
-#: application base denies the API to every pod there that does not carry it,
-#: and to every pod of a namespace that declares no API clients
-#: (`kluster.lib.k8s.ApiClients`), so on its own it opens nothing.
+#: application base denies the API's port on a node to every pod there that
+#: does not carry it, and to every pod of a namespace that declares no API
+#: clients (`kluster.lib.k8s.ApiClients`), so on its own it opens nothing.
 API_CLIENT_LABEL: Mapping[str, str] = MappingProxyType({f'{LABEL_DOMAIN}/api-client': 'true'})
 
 #: The label a pod carries to send mail through the cluster's relay
