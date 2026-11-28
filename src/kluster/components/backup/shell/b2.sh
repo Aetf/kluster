@@ -41,15 +41,46 @@
 # by every process on the node that sees its PID, while its environment and the
 # files under `WORK` are readable by its own user alone. So the key and the
 # tokens B2 hands back are written, by the shell's own `printf`, into header
-# files under `WORK`, which `curl` reads with `-H @<file>`; every other tool
-# takes them on its standard input. The files are the user's own alone.
+# files under `WORK`, which `curl` reads with `-H @<file>`, and the answers
+# that carry the tokens are written there by `curl`; every other tool takes
+# them on its standard input. The files are the user's own alone.
 #
-# Every call gives up after `CALL_TIMEOUT` seconds, and every function fails,
-# naming what it could not read, where B2 does not answer.
+# **A call that fails is tried again, by `curl` itself, for up to
+# `RETRY_TIME` seconds.** The bucket is across the internet from every node,
+# so a lookup that fails, a connection refused, reset or timed out, an answer
+# cut off and a 5xx are the network's or B2's moment rather than a finding,
+# and a run that fails on one waits a whole period for the next. Every call
+# here goes through `fetch`, which hands `curl` `--retry` with
+# `--retry-all-errors`, under `--fail`. `--retry` alone tries again only what
+# `curl` counts transient, a timeout, a failed lookup, a 408, a 429 and the
+# 5xx of an overloaded server or gateway (`--retry` in `curl`'s manual);
+# `--retry-all-errors` adds every other error, a connection closed or
+# reset and an answer cut off among them, and with them B2's refusals, a wrong
+# key's 401 and a missing file's 404, which therefore fail once the time is
+# spent rather than at once. `--retry-max-time` is that time, and the count
+# `--retry` takes as well is set past any the time allows, so the time is the
+# one bound. Each try is still cut off after `CALL_TIMEOUT` seconds, so a call
+# that keeps failing ends within `RETRY_TIME` and one try more, three minutes,
+# a fraction of the deadline of every job that sources this (the shortest,
+# `conventions.schedule.ETCD_RESTORE_VERIFY`'s, is 20 minutes): a run whose
+# calls keep failing ends with its own failure, which names the call, and not
+# at its deadline. Between tries `curl` waits a second, doubling each time
+# (`RETRY_DELAY` unset, which hands it `--retry-delay 0`), and says so before
+# it waits, in a `Warning: Problem … Retrying in <n> seconds` line on standard
+# error; the calls run under `--no-progress-meter` because `-s` mutes that
+# line. `curl` throws away what a failed try wrote only where it writes to a
+# file of its own (`--retry-all-errors` in `curl`'s manual), so every answer
+# is written to a file under `WORK`, and read from there.
+#
+# Every function fails, naming what it could not read, where B2 does not
+# answer within that time.
 
 umask 077
 B2_API=${B2_API:-https://api.backblazeb2.com}
 CALL_TIMEOUT=${CALL_TIMEOUT:-60}
+RETRY_TIME=${RETRY_TIME:-120}
+RETRY_DELAY=${RETRY_DELAY:-0}
+RETRY_COUNT=1000
 B2_VERSION=v4
 
 # json_field NAME: the string value under NAME in the JSON object on stdin,
@@ -76,13 +107,25 @@ json_buckets() {
 	tr '\n\r\t' '   ' | sed -n 's/.*"buckets" *: *\[\([^]]*\)\].*/\1/p' | tr '}' '\n' | sed -n 's/^[ ,]*{//p'
 }
 
+# fetch FILE CURL ARGUMENT...: what `curl` receives for its arguments, written
+# to FILE, each try cut off after `CALL_TIMEOUT` seconds and the call tried
+# again for up to `RETRY_TIME`. The consumers' own calls go through it too:
+# `backup-check.sh`'s read of its store's rows.
+fetch() {
+	file=$1
+	shift
+	curl --no-progress-meter --fail --max-time "$CALL_TIMEOUT" \
+		--retry "$RETRY_COUNT" --retry-all-errors --retry-max-time "$RETRY_TIME" --retry-delay "$RETRY_DELAY" \
+		-o "$file" "$@"
+}
+
 # b2_call HEADERS URL [CURL OPTION...]: the body B2 answers URL with, the
 # headers read from the file HEADERS.
 b2_call() {
 	headers=$1
 	url=$2
 	shift 2
-	curl -sS --fail --max-time "$CALL_TIMEOUT" -H "@$headers" "$@" "$url"
+	fetch "$WORK/b2-answer" -H "@$headers" "$@" "$url" && cat "$WORK/b2-answer"
 }
 
 # b2_authorize: authorize the key, setting B2_API_URL, B2_DOWNLOAD_URL,
@@ -166,8 +209,8 @@ b2_newest() {
 
 # b2_fetch_id ID FILE: the contents of the file whose id is ID, written to FILE.
 b2_fetch_id() {
-	if ! b2_call "$WORK/b2-account" "$B2_DOWNLOAD_URL/b2api/$B2_VERSION/b2_download_file_by_id" \
-		--data "{\"fileId\":\"$1\"}" -o "$2"; then
+	if ! fetch "$2" -H "@$WORK/b2-account" --data "{\"fileId\":\"$1\"}" \
+		"$B2_DOWNLOAD_URL/b2api/$B2_VERSION/b2_download_file_by_id"; then
 		echo "the backup bucket did not return the file $1" >&2
 		return 1
 	fi

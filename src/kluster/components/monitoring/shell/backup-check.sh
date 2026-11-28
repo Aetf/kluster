@@ -15,7 +15,8 @@ set -eu
 . "${0%/*}/b2.sh"
 
 echo "reading how many rows $STORE holds"
-metrics=$(curl -sS --fail --max-time "$CALL_TIMEOUT" "$STORE/metrics")
+fetch "$WORK/metrics" "$STORE/metrics"
+metrics=$(cat "$WORK/metrics")
 rows=$(printf '%s\n' "$metrics" | awk '/^vm_rows\{type="storage\// { n += $2 } END { printf "%.0f", n }')
 
 echo "reading the rows the last backup recorded at $RECORD"
