@@ -63,14 +63,18 @@ configuration alone, and `seal` is the step that writes the sealed copy once
 the cluster's controller runs, reading the value back out of the stack that
 holds it rather than asking for it again.
 
-Two rows are sealed and nothing else (`SEALED_RECORDS`): alertmanager's
-webhook id and the mail relay's DKIM key, whose only consumers are in the
-cluster, so the seal is the whole of their delivery. The webhook's row takes
-the id alone, and refuses one outside the alphabet Home Assistant draws ids
-from (`WEBHOOK_ID`), a whole URL among them: the cluster composes the URL
-around the id. The DKIM key is not made
-here at all: it is carried from the legacy cluster, and its row refuses a key
-whose public half is not the one the `dns` stack publishes.
+**A row whose only consumers are in the cluster is sealed and nothing
+else**, so the seal is the whole of its delivery. One made outside this
+system is recorded (`SEALED_RECORDS`): `record` prints where it comes from,
+takes it, checks it and seals it. Of those, alertmanager's webhook id is
+taken alone, and refused outside the alphabet Home Assistant draws ids from
+(`WEBHOOK_ID`), a whole URL among them, since the cluster composes the URL
+around the id; and the mail relay's DKIM key is not made here at all but
+carried from the legacy cluster, and refused where its public half is not
+the one the `dns` stack publishes. One that nothing outside makes is drawn
+(`SEALED_DRAWS`): `generate` draws it in the form its consumer takes and
+seals it, so no person types or holds it, and running it again is the
+rotation. qBittorrent's API key is one.
 
 **Which stack takes a row is not an argument.** The credential authenticates
 against one thing, and the stack that talks to that thing is the only consumer
@@ -93,10 +97,12 @@ import getpass
 import hashlib
 import logging
 import re
+import secrets
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import ClassVar
 
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
@@ -608,6 +614,9 @@ class SealedRecord:
     reads it.
     """
 
+    #: The verb that takes and seals it: `credentials derived <member> record`.
+    verb: ClassVar[str] = 'record'
+
     #: The `credentials derived <member> record` row name, which is also the
     #: name this row carries in the slot map.
     member: str
@@ -764,6 +773,79 @@ SEALED_RECORDS: dict[str, SealedRecord] = {
 }
 
 
+@dataclass(frozen=True)
+class SealedDraw:
+    """One §3 row this system draws, whose only delivery is a value sealed to the cluster.
+
+    Nothing outside makes it and nobody types it: `generate` draws it in the
+    form its consumer takes and seals it, written where the stack its sealed
+    value names reads it. It is never read back; a lost one costs a fresh
+    draw, which is also how it is rotated. Where the consumer keeps it once
+    the Secret has handed it over is the row's `kept`.
+    """
+
+    #: The verb that draws and seals it: `credentials derived <member> generate`.
+    verb: ClassVar[str] = 'generate'
+
+    #: The row name, which is also the name this row carries in the slot map.
+    member: str
+    #: The §3 "Credential" cell, verbatim.
+    register: str
+    title: str
+    #: How the value is drawn, for the command's help.
+    drawn: str
+    sealed: conventions.sealed.SealedValue
+    #: Draws a fresh value, by data key of `sealed`.
+    draw: Callable[[], Mapping[str, str]]
+    #: Where the consumer keeps the value beyond the Secret, for the
+    #: command's help: what a leak has to be judged against.
+    kept: str
+
+
+def qbittorrent_api_key() -> dict[str, str]:
+    """A fresh qBittorrent API key, by the data key it is sealed under, in the form the server takes."""
+    (key,) = conventions.sealed.QBITTORRENT_API_KEY.keys
+    alphabet = conventions.sealed.QBITTORRENT_API_KEY_ALPHABET
+    drawn = ''.join(secrets.choice(alphabet) for _ in range(conventions.sealed.QBITTORRENT_API_KEY_LENGTH))
+    return {key: f'{conventions.sealed.QBITTORRENT_API_KEY_PREFIX}{drawn}'}
+
+
+#: The rows drawn here whose delivery is a seal alone, by member.
+SEALED_DRAWS: dict[str, SealedDraw] = {
+    draw.member: draw
+    for draw in (
+        SealedDraw(
+            member='qbittorrent-api-key',
+            register='qbittorrent API key',
+            title="qBittorrent's API key",
+            drawn=(
+                f'drawn with `secrets`: {conventions.sealed.QBITTORRENT_API_KEY_PREFIX} and '
+                f'{conventions.sealed.QBITTORRENT_API_KEY_LENGTH} characters of the alphabet the server draws its own '
+                'keys from'
+            ),
+            sealed=conventions.sealed.QBITTORRENT_API_KEY,
+            draw=qbittorrent_api_key,
+            kept="The server holds it in the clear in its profile, and so in the profile's backups.",
+        ),
+    )
+}
+
+
+def generate_sealed(draw: SealedDraw, *, sealer: sealing.Sealer) -> None:
+    """Find the stack that declares the row, then draw the value and seal it into it.
+
+    The declaring stack is found first (`sealing.Sealer.stack`), so a machine
+    that could not write the ciphertext refuses before anything is drawn. The
+    run holds the value in this process, on `kubeseal`'s standard input and
+    as ciphertext the cluster alone opens. Its consumer may keep it further,
+    as the row's `kept` says: qBittorrent's server holds its key in the clear
+    in its profile, and so in the profile's backups.
+    """
+    _ = sealer.stack(draw.sealed)
+    log.info('drawing %s', draw.title)
+    sealer.deliver(draw.sealed, draw.draw())
+
+
 def record_sealed(
     record: SealedRecord,
     *,
@@ -891,6 +973,7 @@ __all__ = (
     'BGP',
     'DEVICES',
     'GITHUB_ADMIN',
+    'SEALED_DRAWS',
     'SEALED_RECORDS',
     'STDIN',
     'WEBHOOK_ID',
@@ -903,13 +986,16 @@ __all__ = (
     'NoSingleSecret',
     'NotAWebhookId',
     'RecordMissing',
+    'SealedDraw',
     'SealedRecord',
     'UnknownFields',
     'announce',
     'borrow',
     'deliver',
+    'generate_sealed',
     'is_a_webhook_id',
     'matches_published_dkim',
+    'qbittorrent_api_key',
     'record_sealed',
     'seal',
 )

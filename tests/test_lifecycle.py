@@ -19,7 +19,7 @@ import os
 import re
 import shutil
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -1741,23 +1741,40 @@ def test_a_rows_first_record_creates_its_stack_rather_than_being_refused_for_its
     assert set(backend.config) == {field.key for field in device.fields}
 
 
-# -- a sealed row's `record` finds its declaring stack first ------------------
+# -- a sealed row finds its declaring stack first -----------------------------
 #
 # The stack the sealed copy is written into is not the row's own -- `k8s-base`
 # for the session password and alertmanager's webhook, `apps` for the DKIM
 # key -- and it is found before the console steps too (`sealing.Sealer.stack`),
-# on the environment a `credentials` run builds.
+# and before a drawn row draws anything, on the environment a `credentials` run
+# builds.
 
-#: Every row sealed to the cluster by its `record`: the device row whose
-#: configuration is sealed too, and the rows whose seal is the whole delivery.
+#: Every row sealed to the cluster by its `record` or its `generate`: the
+#: device row whose configuration is sealed too, and the rows whose seal is
+#: the whole delivery.
 SEALED_ROWS = (
     *(member for member, device in devices.DEVICES.items() if device.sealed is not None),
     *devices.SEALED_RECORDS,
+    *devices.SEALED_DRAWS,
 )
 
 
-def _sealed_row(member: str) -> devices.Device | devices.SealedRecord:
-    return devices.DEVICES[member] if member in devices.DEVICES else devices.SEALED_RECORDS[member]
+def _sealed_row(member: str) -> devices.Device | devices.SealedRecord | devices.SealedDraw:
+    if member in devices.DEVICES:
+        return devices.DEVICES[member]
+    return devices.SEALED_RECORDS[member] if member in devices.SEALED_RECORDS else devices.SEALED_DRAWS[member]
+
+
+def _undrawn() -> Mapping[str, str]:
+    """A draw that fails the case if it runs: the declaring stack was refused, so there is nothing to seal."""
+    raise AssertionError('a value was drawn before the declaring stack was found')
+
+
+def _unshown(member: str, caplog: pytest.LogCaptureFixture) -> None:
+    """None of the row's console steps reached the log, for a row that has any."""
+    row = _sealed_row(member)
+    if not isinstance(row, devices.SealedDraw):
+        _unprinted(row, caplog)
 
 
 def _declaring_stack(member: str) -> str:
@@ -1773,11 +1790,13 @@ def _kubeseal_unstarted(args: Sequence[str], *, stdin: str | None) -> str:
 
 
 def _record_sealed_row(member: str, *, open_stack: Callable[[str], pulumi_config.Stack]) -> None:
-    """`derived <member> record`, as the command runs it once the sealer is built from `physical`."""
+    """`derived <member> record`, or `generate` for a drawn row, as the command runs it once the sealer is built from `physical`."""
     sealer = sealing.Sealer(certificate='', open_stack=open_stack, run=_kubeseal_unstarted)
     if member in devices.DEVICES:
         device = devices.DEVICES[member]
         _ = devices.deliver(device, stack=open_stack(device.stack), prompt=_refuse, sealer=sealer)
+    elif member in devices.SEALED_DRAWS:
+        devices.generate_sealed(replace(devices.SEALED_DRAWS[member], draw=_undrawn), sealer=sealer)
     else:
         devices.record_sealed(devices.SEALED_RECORDS[member], sealer=sealer, prompt=_refuse)
 
@@ -1823,7 +1842,7 @@ def test_recording_a_sealed_row_whose_declaring_stack_has_no_passphrase_is_refus
 
     assert refused.value.label == escrow.PASSPHRASE
     assert started == []
-    _unprinted(_sealed_row(member), caplog)
+    _unshown(member, caplog)
 
 
 @needs_age
@@ -1858,4 +1877,4 @@ def test_recording_a_sealed_row_before_its_declaring_stack_exists_is_refused_bef
     assert refused.value.stack == _declaring_stack(member)
     assert backend.stacks == []
     assert backend.config == {}
-    _unprinted(_sealed_row(member), caplog)
+    _unshown(member, caplog)

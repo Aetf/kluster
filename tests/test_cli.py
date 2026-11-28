@@ -118,6 +118,9 @@ def expected(path: list[str]) -> str | None:
             # key under the escrowed CA: each drawn and delivered by its own
             # function in `derived.py`, under the mint rows' convention.
             return f'derived.{row}'.replace('-', '_')
+        case ['derived', row, 'generate'] if row in devices.SEALED_DRAWS:
+            # A row drawn here whose one delivery is a seal.
+            return 'devices.generate_sealed'
         case ['derived', row, 'generate'] if escrow.rows()[row].single:
             # A backup generation: escrowed where the escrow has none, and its
             # public half written into the committed recipients file.
@@ -300,6 +303,7 @@ class Dispatch:
             (cli.devices, 'deliver', ()),
             (cli.devices, 'seal', None),
             (cli.devices, 'record_sealed', None),
+            (cli.devices, 'generate_sealed', None),
             # The cluster a seal is made to: its certificate is fetched with the
             # kubeconfig in `physical`'s state, which a dispatch test has none of.
             (cli.sealing, 'cluster_sealer', cli.sealing.Sealer(certificate='', open_stack=_no_stack)),
@@ -389,6 +393,8 @@ def test_the_walk_finds_every_register_row() -> None:
         assert (['derived', member, 'seal'] in found) == (device.sealed is not None)
     for member in devices.SEALED_RECORDS:
         assert ['derived', member, 'record'] in found
+    for member in devices.SEALED_DRAWS:
+        assert ['derived', member, 'generate'] in found
     for row, label in escrow.rows().items():
         # The verb an escrowed row carries follows from its origin: a value
         # drawn here is generated, one made in a console is recorded, and
