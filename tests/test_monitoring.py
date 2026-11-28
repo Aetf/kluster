@@ -57,7 +57,7 @@ from renovate_text import effective, package_rules, scalar
 from section_numbers import sections
 
 from kluster import conventions
-from kluster.components.apps.database import Drill, Resources, database
+from kluster.components.apps.database import Drill, Resources, database, drill_job
 from kluster.components.monitoring import (
     DATASOURCES_DIGEST_ENV,
     RECEIVER,
@@ -2964,12 +2964,6 @@ async def _apps_program(*beside: Callable[[], object]) -> Recorder:
     return monitor
 
 
-@pytest_asyncio.fixture(scope='module', loop_scope='module')
-async def apps() -> Recorder:
-    """The `apps` program as its stack file holds it."""
-    return await _apps_program()
-
-
 #: The type the provider registers a Kubernetes provider under, which every
 #: program that declares a CronJob opens.
 KUBERNETES_PROVIDER = 'pulumi:providers:kubernetes'
@@ -2988,13 +2982,21 @@ def _cronjobs(*monitors: Recorder) -> dict[tuple[str, str], dict[str, Any]]:
 
 
 #: A cron line's period, by which of its fields hold a value rather than `*`:
-#: the minute alone is hourly, the minute and the hour daily, and those and a
-#: day of the week weekly (crontab(5)).
+#: the minute alone is hourly, the minute and the hour daily, those and a day
+#: of the week weekly, and those and a day of the month monthly (crontab(5)).
+#: A month's period is its longest, 31 days: the most a run on one day of the
+#: month waits for the next, so a job held to it is never reported stale for
+#: a month of fewer days.
 CRON_PERIODS: dict[tuple[bool, ...], dt.timedelta] = {
     (True, False, False, False, False): dt.timedelta(hours=1),
     (True, True, False, False, False): dt.timedelta(days=1),
     (True, True, False, False, True): dt.timedelta(weeks=1),
+    (True, True, True, False, False): dt.timedelta(days=31),
 }
+
+#: The days every month has: a cron line that names a later day skips the
+#: months without it, so that no one period spells it.
+_DAYS_EVERY_MONTH_HAS = 28
 
 
 def _period(schedule: str) -> dt.timedelta:
@@ -3003,6 +3005,8 @@ def _period(schedule: str) -> dt.timedelta:
     assert all(field == '*' or field.isdigit() for field in fields), schedule
     shape = tuple(field != '*' for field in fields)
     assert shape in CRON_PERIODS, f'{schedule!r} is no cron line of a single period'
+    day = fields[2]
+    assert day == '*' or int(day) <= _DAYS_EVERY_MONTH_HAS, f'{schedule!r} skips the months without day {day}'
     return CRON_PERIODS[shape]
 
 
@@ -3036,7 +3040,7 @@ WIRED_NAMESPACE = 'a-namespace'
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def wired() -> Recorder:
-    """The `apps` program as `apps` runs it, and beside it a database, which declares a CronJob and its rules itself."""
+    """The `apps` program as its stack file holds it, and beside it a database, which declares a CronJob and its rules itself."""
     return await _apps_program(lambda: _WiredDatabase('wired'))
 
 
@@ -3089,20 +3093,25 @@ def test_every_cronjob_a_program_declares_is_watched_by_the_family_and_every_fam
     assert set(watched) == cronjobs
 
 
-def test_each_cronjob_runs_at_its_rows_period_and_is_cut_off_at_its_rows_deadline(applied: Run, apps: Recorder) -> None:
+def test_each_cronjob_runs_at_its_rows_period_and_is_cut_off_at_its_rows_deadline(
+    applied: Run, wired: Recorder
+) -> None:
     """The period is what the stale alert is held to and the deadline what the failed one waits for.
 
     A run is cut off at the deadline, which `Forbid` would otherwise let hold
     every later run back, so the failed alert finds the run either succeeded
     or failed by then. A run starts no later than the row's starting
     deadline, which the row holds inside its slack with the deadline, and a
-    CronJob whose row has none sets none.
+    CronJob whose row has none sets none. Beside the rows of
+    `SCHEDULED_JOBS`, the drill of the database wired beside `apps`, a
+    monthly job, is held to its row.
     """
-    rows = {(job.namespace, job.cronjob): job for job in schedule.SCHEDULED_JOBS}
+    drill = drill_job(WIRED_NAMESPACE, 'a-database')
+    rows = {(job.namespace, job.cronjob): job for job in (*schedule.SCHEDULED_JOBS, drill)}
 
-    # A CronJob whose component declares its rules beside it holds its job's
-    # facts there, and that component's tests hold the CronJob to them.
-    for key, spec in _cronjobs(applied.monitor, apps).items():
+    # Any other CronJob whose component declares its rules beside it holds its
+    # job's facts there, and that component's tests hold the CronJob to them.
+    for key, spec in _cronjobs(applied.monitor, wired).items():
         row = rows.get(key)
         if row is None:
             continue
