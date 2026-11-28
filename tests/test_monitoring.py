@@ -3217,6 +3217,134 @@ def test_a_cronjobs_series_carries_the_namespace_its_rows_rules_select_it_by(app
         assert (series['namespace'], series['cronjob']) == (job.namespace, job.cronjob)
 
 
+#: The type the database shape declares a database's archive under.
+OBJECT_STORE = 'crds:barmancloud.cnpg.io/v1:ObjectStore'
+
+#: The prefix kube-state-metrics names a custom resource's series with where
+#: its configuration sets none (`Resource.GetMetricNamePrefix` in
+#: `pkg/customresourcestate/config.go` at kube-state-metrics v2.19.1).
+CUSTOM_RESOURCE_PREFIX = 'kube_customresource'
+
+
+def _at(value: Any, path: Sequence[str]) -> Any:
+    """What a path of kube-state-metrics' configuration reaches in an object: `None` where it reaches nothing."""
+    for part in path:
+        if not isinstance(value, Mapping):
+            return None
+        value = cast('Mapping[str, Any]', value).get(part)
+    return value
+
+
+def _number(value: Any) -> float:
+    """A field as kube-state-metrics reads a series' value from it: a number, or an RFC 3339 string as its Unix time."""
+    if isinstance(value, str):
+        return dt.datetime.fromisoformat(value).timestamp()
+    return float(value)
+
+
+def _custom_resource_series(
+    state: Mapping[str, Any], obj: Mapping[str, Any]
+) -> list[tuple[str, dict[str, str], float]]:
+    """The series kube-state-metrics publishes off one object under its custom-resource state: name, labels and value.
+
+    kube-state-metrics' semantics at v2.19.1 (`pkg/customresourcestate/
+    registry_factory.go`, `docs/metrics/extend/customresourcestate-metrics.md`):
+    a gauge whose path reaches a map yields a series per entry, labelled with
+    the entry's key under `labelFromKey` and valued at `valueFrom` inside it,
+    an entry lacking it yielding none; the resource's `labelsFromPath` are
+    read from the object's root, a path reaching nothing adding no label;
+    and every series carries the resource's group, version and kind.
+    """
+    if not state.get('enabled'):
+        return []
+    group, version = str(obj['apiVersion']).split('/')
+    kind = str(obj['kind'])
+    found: list[tuple[str, dict[str, str], float]] = []
+    for resource in state['config']['spec']['resources']:
+        if resource['groupVersionKind'] != {'group': group, 'version': version, 'kind': kind}:
+            continue
+        base = {
+            label: str(value)
+            for label, path in resource.get('labelsFromPath', {}).items()
+            if (value := _at(obj, path)) is not None
+        }
+        base |= {'customresource_group': group, 'customresource_version': version, rules.KIND_LABEL: kind}
+        prefix = resource.get('metricNamePrefix', CUSTOM_RESOURCE_PREFIX)
+        for metric in resource['metrics']:
+            name = f'{prefix}_{metric["name"]}' if prefix else metric['name']
+            gauge = metric['each']['gauge']
+            reached = _at(obj, gauge['path'])
+            entries = cast('Mapping[str, Any]', reached).items() if isinstance(reached, Mapping) else [(None, reached)]
+            for key, entry in entries:
+                value = _at(entry, gauge.get('valueFrom', []))
+                if value is None:
+                    continue
+                labels = dict(base) | ({gauge['labelFromKey']: key} if key is not None else {})
+                found.append((name, labels, _number(value)))
+    return found
+
+
+def _selects(rule: Mapping[str, Any], name: str, labels: Mapping[str, str]) -> bool:
+    """Whether a rule's expression reads a series: a selector of its name whose every equality the labels hold."""
+    return any(
+        selector.name == name and _equalities(selector) <= set(labels.items())
+        for selector in _vector_selectors(rule['expr'])
+    )
+
+
+def test_a_database_the_program_declares_yields_the_series_its_class_reads_its_last_base_backup_from(
+    applied: Run, wired: Recorder
+) -> None:
+    """A database's store, as the plugin records its base backups on it, yields series its class's rule alone reads.
+
+    The store kube-state-metrics reads is the one the database shape declares,
+    with the status the Barman Cloud plugin writes (`api/v1/objectstore_types.go`
+    at plugin-barman-cloud v0.14.0): a server name with a successful base
+    backup, and an earlier generation's with a failure alone. Its series reach
+    the store through kube-state-metrics' scrape, which keeps the labels it
+    publishes. The backup's series carries its server name; the failure yields
+    none, and the store's creation stands beside it.
+    """
+    ksm = _values(applied)['kube-state-metrics']
+    (store,) = [
+        declared.inputs
+        for declared in wired.of_type(OBJECT_STORE)
+        if declared.inputs['metadata']['namespace'] == WIRED_NAMESPACE
+    ]
+    created, backed_up = '2026-11-01T03:00:00Z', '2026-11-03T03:00:12Z'
+    obj = {
+        **store,
+        'metadata': {**store['metadata'], 'creationTimestamp': created},
+        'status': {
+            'serverRecoveryWindow': {
+                'a-database-g1': {
+                    'firstRecoverabilityPoint': '2026-11-02T03:00:09Z',
+                    'lastSuccessfulBackupTime': backed_up,
+                },
+                'a-database-g0': {'lastFailedBackupTime': '2026-11-01T03:00:05Z'},
+            }
+        },
+    }
+    endpoint = _kube_state_metrics_endpoint(applied)
+    assert endpoint.get('honorLabels')
+    published: dict[str, tuple[dict[str, str], float]] = {}
+    for name, labels, value in _custom_resource_series(ksm['customResourceState'], obj):
+        scraped = _relabel({**KUBE_STATE_METRICS_TARGET, **labels}, endpoint.get('metricRelabelConfigs', []))
+        assert scraped is not None, name
+        assert name not in published, f'{name} published twice'
+        published[name] = (scraped, value)
+    freshness = [rule for rule in _declared_rules(applied) if rule['alert'] == 'BackupStale']
+
+    assert set(published) == {rules.BASE_BACKUP_TIME, rules.BASE_BACKUP_STORE_CREATED}
+    assert published[rules.BASE_BACKUP_TIME][0][rules.SERVER_LABEL] == 'a-database-g1'
+    assert published[rules.BASE_BACKUP_TIME][1] == dt.datetime.fromisoformat(backed_up).timestamp()
+    assert published[rules.BASE_BACKUP_STORE_CREATED][1] == dt.datetime.fromisoformat(created).timestamp()
+    for name, (labels, _) in published.items():
+        assert (labels['namespace'], labels['name']) == (WIRED_NAMESPACE, store['metadata']['name']), name
+        reading = [rule['labels'][rules.CLASS_LABEL] for rule in freshness if _selects(rule, name, labels)]
+        assert reading == [backup.STANDARD.name], name
+
+
 def _row(
     *, period: dt.timedelta, deadline: dt.timedelta, starting_deadline: dt.timedelta | None = None
 ) -> schedule.ScheduledJob:

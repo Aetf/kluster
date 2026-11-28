@@ -91,14 +91,18 @@ from kluster.lib.monitoring.selectors import JOB_LABEL, selectors
 __all__ = (
     'ALERT_GROUPS',
     'BACKUP_SYNC_TIME',
+    'BASE_BACKUP_STORE_CREATED',
+    'BASE_BACKUP_TIME',
     'CLASS_LABEL',
     'HEARTBEAT',
     'HEARTBEAT_REPEAT',
     'HEARTBEAT_TIMER',
     'IMPORTED',
+    'KIND_LABEL',
     'KUBECONFIG_COPY',
     'READING_GROUPS',
     'SCRAPER_DOWN',
+    'SERVER_LABEL',
     'SLO_ALERTS',
     'TARGET_DOWN_PENDING',
     'TIER_LABEL',
@@ -133,20 +137,51 @@ HEARTBEAT_REPEAT = dt.timedelta(minutes=10)
 #: it (operations.md §4).
 HEARTBEAT_TIMER = backup.max_age(HEARTBEAT_REPEAT)
 
-#: The series a backup's freshness is read from: the time of each VolSync
-#: source's last sync, `.status.lastSyncTime`, one series per source. Each
-#: carries the source's `namespace` and `name`, which the rule keeps apart, and
-#: its retention class in `CLASS_LABEL`; a series without the first two folds
-#: every source of a class into one, stale only when the class's newest backup
-#: is. kube-state-metrics publishes it from the source object, since VolSync's
-#: own metrics carry neither the time nor the class (rfc-008 §4.2), and its
-#: configuration for that, the producer of this name and these labels, is
-#: rfc-008 §10 slice 24's. Until it runs the family evaluates over no series,
-#: which is the state it is designed to start from (rfc-007 §7.2).
+#: The series a volume's backup freshness is read from: the time of each
+#: VolSync source's last sync, `.status.lastSyncTime`, one series per source.
+#: Each carries the source's `namespace` and `name`, which the rule keeps
+#: apart, and its retention class in `CLASS_LABEL`; a series without the first
+#: two folds every source of a class into one, stale only when the class's
+#: newest backup is. kube-state-metrics publishes it from the source object,
+#: since VolSync's own metrics carry neither the time nor the class (rfc-008
+#: §4.2), and its configuration for that, the producer of this name and these
+#: labels, is rfc-008 §10 slice 24's. Until it runs the family reads no series
+#: of it, which is the state it is designed to start from (rfc-007 §7.2).
 BACKUP_SYNC_TIME = 'kube_customresource_volsync_last_sync_time_seconds'
 
-#: The label carrying a backup source's retention class on `BACKUP_SYNC_TIME`.
+#: The series a database's backup freshness is read from: the time of the last
+#: successful base backup of each server name in a database's `ObjectStore`,
+#: `.status.serverRecoveryWindow.<server>.lastSuccessfulBackupTime`, which the
+#: Barman Cloud plugin writes from the archive's catalog after each base backup
+#: and each pass of its retention (`internal/cnpgi/instance/recovery_window.go`
+#: at plugin-barman-cloud v0.14.0). One series per server name, under
+#: `SERVER_LABEL`: a store keeps the entry of a generation it no longer
+#: archives, and the rule reads the newest of a store's entries. Each carries
+#: the store's `namespace` and `name`, and its retention class in
+#: `CLASS_LABEL`, which the database shape labels the store with.
+#: kube-state-metrics publishes it (`custom_resources`), since the plugin's own
+#: metrics are served by each instance and carry no class.
+BASE_BACKUP_TIME = 'kube_customresource_barman_last_successful_backup_time_seconds'
+
+#: When a database's `ObjectStore` was created, under the same labels as
+#: `BASE_BACKUP_TIME` but the server name: what the rule reads where the store
+#: holds no successful base backup, so a database whose base backups never
+#: succeed is reported as one whose base backups stopped.
+BASE_BACKUP_STORE_CREATED = 'kube_customresource_barman_object_store_created'
+
+#: The label carrying a backup's retention class on `BACKUP_SYNC_TIME`,
+#: `BASE_BACKUP_TIME` and `BASE_BACKUP_STORE_CREATED`.
 CLASS_LABEL = 'class'
+
+#: The label carrying the server name on `BASE_BACKUP_TIME`.
+SERVER_LABEL = 'server'
+
+#: The label kube-state-metrics gives every series it publishes off a custom
+#: resource, the resource's kind ("`customresource_kind` common labels are
+#: reserved", `docs/metrics/extend/customresourcestate-metrics.md` at
+#: kube-state-metrics v2.19.1): what keeps a volume's source and a database's
+#: store of one namespace and name apart.
+KIND_LABEL = 'customresource_kind'
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -332,13 +367,19 @@ READING_GROUPS: Sequence[RuleGroup] = tuple(
 
 
 def _freshness(retention: backup.RetentionClass) -> AlertRule:
-    """The backup-freshness rule for one retention class: a source whose last sync is older than the class allows."""
+    """The backup-freshness rule for one retention class: a backup whose last success is older than the class allows.
+
+    A backup is a VolSync source or a database's store, each its own series,
+    and the newest of its series is its last success: for a store, its newest
+    base backup over every server name, or its creation where it has none.
+    """
+    selector = f'{{{CLASS_LABEL}="{retention.name}"}}'
+    last = ' or '.join(
+        f'{metric}{selector}' for metric in (BACKUP_SYNC_TIME, BASE_BACKUP_TIME, BASE_BACKUP_STORE_CREATED)
+    )
     return AlertRule(
         alert='BackupStale',
-        expr=(
-            f'time() - max by (namespace, name) ({BACKUP_SYNC_TIME}{{{CLASS_LABEL}="{retention.name}"}}) '
-            f'> {retention.max_age}'
-        ),
+        expr=f'time() - max by (namespace, name, {KIND_LABEL}) ({last}) > {retention.max_age}',
         tier=Tier.ACTIONABLE,
         summary='A backup is older than its retention class allows',
         playbook=Playbook('docs/cluster/storage.md', '5'),

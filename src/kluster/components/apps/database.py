@@ -22,7 +22,12 @@ One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
     backup bucket at `conventions.barman_repo_path` of its namespace and its
     server name, through an `ObjectStore` whose credential is the namespace's
     sealed writer key of the barman family (`conventions.sealed.writer_key`),
-    and a `ScheduledBackup` on its retention class's schedule. The plugin's
+    and a `ScheduledBackup` on its retention class's schedule. **The
+    backup-freshness family watches it**: the store carries its retention
+    class as `conventions.RETENTION_LABEL`, and kube-state-metrics publishes
+    the last successful base backup the plugin records on it under that
+    class (`components.monitoring.custom_resources`), so a base backup older
+    than the class allows raises `BackupStale`. The plugin's
     sidecar in each instance and each recovery is held to
     `SIDECAR_RESOURCES`. **The server name carries a generation**
     (`server_name`): barman refuses to archive a new cluster into a server's
@@ -710,8 +715,10 @@ def _store(
     namespace: str,
     opts: pulumi.ResourceOptions | None,
 ) -> crds.barmancloud.v1.ObjectStore:
-    """The archive in the bucket: the namespace's path of the barman layout, kept by the class's window.
+    """The archive in the bucket: the namespace's path of the barman layout, kept by the class's window, labelled with the class.
 
+    The label is what the backup-freshness family reads the class of the
+    store's last base backup from (`components.monitoring.custom_resources`).
     The destination is the namespace's directory, and each server name is a
     directory under it, so a server's archive is `barman_repo_path` of the
     namespace and the server name. The server name is the plugin's parameter
@@ -724,7 +731,7 @@ def _store(
     namespace_path = conventions.barman_repo_path(namespace, '').rstrip('/')
     return b.ObjectStore(
         f'{resource_name}-store',
-        metadata=k8s.meta.v1.ObjectMetaArgs(name=secret, namespace=namespace),
+        metadata=k8s.meta.v1.ObjectMetaArgs(name=secret, namespace=namespace, labels={RETENTION_LABEL: retention.name}),
         spec=b.ObjectStoreSpecArgs(
             configuration=b.ObjectStoreSpecConfigurationArgs(
                 destination_path=f's3://{conventions.BUCKET_BACKUP}/{namespace_path}',

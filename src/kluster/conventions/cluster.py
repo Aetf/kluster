@@ -174,9 +174,10 @@ API_CLIENT_LABEL: Mapping[str, str] = MappingProxyType({f'{LABEL_DOMAIN}/api-cli
 #: ([Aetf/kluster-ops#889](https://github.com/Aetf/kluster-ops/issues/889)).
 MAIL_SENDER_LABEL: Mapping[str, str] = MappingProxyType({f'{LABEL_DOMAIN}/mail-sender': 'true'})
 
-#: The label a restic source carries its retention class's name under.
-#: VolSync's own metrics carry no class, so a series that needs one takes it
-#: from here (declarative/workloads.md §3).
+#: The label carrying a retention class's name, on every object a backup is
+#: taken or kept by under that class: a series of the backup's that needs its
+#: class takes it from here, since neither VolSync's own metrics nor the
+#: Barman Cloud plugin's carry one (declarative/workloads.md §3).
 RETENTION_LABEL = f'{LABEL_DOMAIN}/retention'
 
 #: The fields of a namespace's sealed writer key: restic's own names for an S3
