@@ -3643,19 +3643,21 @@ unless the entry says otherwise.
     `gateway-health` reports a subnet whose network does not opt in to
     UPnP, a network that opts in and §4.2 rule 8 does not name, or the
     controller's database not answering the query (§1.6 reading 10).
-    The opt-in is each network's own setting, `upnp_lan_enabled` on its
-    network object, and the server LAN's is held in the console (§4.2
-    rule 8):
-    -   **The server LAN does not opt in**: in the console, turn on the
-        `Default` network's own UPnP setting, `upnp_lan_enabled` on its
-        network object. Where the console shows it has not been read:
-        it is a setting of the network itself, not of the WAN's UPnP
-        panel, whose save writes the site's UPnP settings, which are the
-        census's. Those are left as they are. The weekly drift run's
-        refreshed preview shows a console change to them, and
+    The opt-in is `upnp_lan_enabled` on each network's object, set from
+    the WAN's UPnP panel, and the server LAN's is held in the console
+    (§4.2 rule 8):
+    -   **The server LAN does not opt in**: in the console, open
+        Settings → Internet → Internet 1 → Advanced (Manual) → UPnP,
+        and add `Default` to the LAN networks it answers, with NAT Port
+        Mapping Protocol and Secure Mode on beneath it. The save writes
+        `upnp_lan_enabled` on each network chosen, and the site's UPnP
+        settings, which are the census's, so the panel is saved at the
+        census's values: UPnP, NAT-PMP and secure mode on, toward
+        Internet 1, the primary WAN. The weekly drift run's refreshed
+        preview shows a save that left them otherwise, and
         `pulumi up --refresh` puts them back (framework/ci.md §3.2).
-    -   **Another network opts in**: turn that network's own UPnP setting
-        off the same way. On the cluster network the weekly drift run's
+    -   **Another network opts in**: take that network out of the same
+        panel's LAN networks. On the cluster network the weekly drift run's
         refreshed preview shows the change as well, and it is put back in
         the console: `up --refresh` would update the network, which the
         pinned provider writes whole, sending the fields it does not
@@ -3683,7 +3685,8 @@ unless the entry says otherwise.
         service that stopped. A `miniupnpd` that does not run is the
         controller's provisioning log's to explain, an opted-in network
         or the WAN missing. One that runs logs the request it refused,
-        on secure mode or its access list's port bounds. A diff on the
+        on secure mode or on port 0, the one port its access list
+        denies (§4.1). A diff on the
         UPnP block in the weekly drift run's refreshed preview is a
         console change to the site's switches, which `pulumi up
         --refresh` puts back (framework/ci.md §3.2), and a server LAN that
@@ -3797,19 +3800,10 @@ Each item names when it was read.
     neighbor discovery and the DHCPv6 client; it held no custom rule.
     The other direction, the device's own traffic toward the WAN, is
     `UBIOS_LOCAL_WAN_USER`, which ends in an unconditional `ACCEPT` in
-    both families. The device runs no UPnP or NAT-PMP service, and its
-    `nat` table holds no DNAT but the DNS redirects. Read on 2026-11-22
-    ([Aetf/kluster-ops#881](https://github.com/Aetf/kluster-ops/issues/881#issuecomment-7071914936)).
-    §4.2 rule 8 turns the controller's UPnP and NAT-PMP service on,
-    answering the server LAN, whose opt-in is held in the console, and
-    with it the device's port-mapping daemon,
-    `miniupnpd`, which listens on `br0` and adds, for each mapping a
-    device there asks for, a DNAT, a masquerade of the device's flows
-    from the mapped port, and a filter admission, in `MINIUPNPD` chains
-    of its own. That it listens on `br0` alone, where the jumps to its
-    chains sit, the filter rule a mapped packet from `eth8` meets, and
-    whether an IPv6 chain is hooked are the first apply's that declares
-    the service to read.
+    both families. The device's `nat` table held no DNAT but the DNS
+    redirects, read on 2026-11-22
+    ([Aetf/kluster-ops#881](https://github.com/Aetf/kluster-ops/issues/881#issuecomment-7071914936));
+    the port-mapping daemon's DNATs are an item below.
     The gateway's ZeroTier member runs in the device's own network
     namespace and holds the WAN address itself, and §4.2 rule 7 is the
     `External → Gateway` allow of UDP to the one port its daemon binds,
@@ -3820,6 +3814,27 @@ Each item names when it was read.
     `RELATED,ESTABLISHED` accept, as a `-p udp` match on a port set whose
     one member is `UDM_PORT`. Read on 2026-11-25
     ([Aetf/kluster-ops#881](https://github.com/Aetf/kluster-ops/issues/881#issuecomment-7169872306)).
+-   **The port-mapping daemon listens on the server LAN's bridge, and
+    its access list denies port 0 alone.** §4.2 rule 8's UPnP and
+    NAT-PMP service answers the server LAN through the device's
+    port-mapping daemon, `miniupnpd`. Its configuration,
+    `/run/miniupnpd.conf`, is the controller's: UPnP, NAT-PMP and
+    secure mode on, `ext_ifname=eth8`, and one
+    `listening_ip`, `br0`, the server LAN's bridge. An opted-in network
+    is a listening interface of the daemon. Its access list is two
+    `deny` lines on the server LAN's subnet, one for external port 0
+    and one for internal port 0, and no line allows a subnet, so a
+    request on any other port passes it. For each mapping a device on
+    `br0` asks for, the daemon adds a DNAT, a masquerade of the
+    device's flows from the mapped port (`MINIUPNPD-POSTROUTING`), and
+    a filter admission, in `MINIUPNPD` chains of its own, and records
+    the lease in `/run/upnp.leases`. The filter chain is hooked from
+    `UBIOS_FORWARD_JUMP` as `-i eth8 ! -o eth8`, so it admits what
+    arrives from the WAN. `ip6tables` holds a `MINIUPNPD` chain hooked
+    the same way, which holds the pinholes a server-LAN device asks
+    for. No lease names the legacy qbittorrent's peer port, and no
+    forward exists for it. Read on 2026-11-26
+    ([Aetf/kluster-ops#881](https://github.com/Aetf/kluster-ops/issues/881#issuecomment-7205718982)).
 -   **From the cluster zone to the gateway itself, the zone policy
     admits every packet.** `INPUT` first passes every packet through two
     firmware chains that are no zone policy: `ALIEN`, which drops a
@@ -4216,18 +4231,17 @@ leg itself, and the controller stores the shape with the flag off (read
 
     **Declared only once qbittorrent runs on the worker**, which the
     optional `qbittorrentOnWorker` key says. Until qbittorrent's own
-    migration wave the legacy qbittorrent on the homelab host holds
-    the peer port's WAN side, by the UPnP lease the legacy qbittorrent
-    asks for (rule 8). A forward declared beside the lease stands with
-    it, since the gateway's port-mapping daemon does not refuse a
-    mapping on a forward's port (rule 7), so which of the two answers
-    the port is the order of their chains, and nothing reports it. So
-    with
+    migration wave the client is the legacy qbittorrent, which binds
+    the peer port on the homelab host, and nothing holds the port at
+    the WAN address: no lease and no forward names it (§4.1). So with
     the key unset — every apply before that wave, the gateway cutover
-    window's included — no forward is declared, and the port is left
-    to its holder. Moving it is a step of Wave D
-    (cluster/migration.md §2): read the console for what holds the
-    port, clear it, set the key, apply.
+    window's included — no forward is declared. Once one is, a mapping
+    a server-LAN device asks for on the port stands beside it, since
+    the gateway's port-mapping daemon does not refuse a mapping on a
+    forward's port (rule 7), so which of the two answers the port is
+    the order of their chains, and nothing reports it. Moving the port
+    to the worker is a step of Wave D (cluster/migration.md §2): read
+    the console for what holds the port, clear it, set the key, apply.
 7.  **External → Gateway: ZeroTier's UDP to the gateway's overlay
     member**, both families, on `conventions.overlay.UDM_PORT` alone,
     the one port its daemon binds (§1), with no address on
@@ -4279,8 +4293,13 @@ leg itself, and the controller stores the shape with the flag off (read
     `ipv6_pd_auto_prefixid_enabled`, `dhcpd_conflict_checking` and
     `lte_lan_enabled`, all on today. Upstream's own record of it is
     [filipowm/terraform-provider-unifi#201](https://github.com/filipowm/terraform-provider-unifi/issues/201).
-    So the opt-in is set by hand in the console, once, and
-    `gateway-health` reads that the networks the service answers are
+    So the opt-in is set by hand in the console, once, on the WAN's
+    panel: Settings → Internet → Internet 1 → Advanced (Manual) → UPnP,
+    which takes the LAN networks it answers, with NAT Port Mapping
+    Protocol and Secure Mode beneath it. Its save writes
+    `upnp_lan_enabled` on each network chosen and the site's UPnP
+    settings, the block the census owns, so the panel is saved at the
+    census's values. `gateway-health` reads that the networks the service answers are
     the ones this rule names, the server LAN and no other (§1.6). A
     mismatch is a finding the daily check mails, naming §3's "UPnP
     answers other networks than rule 8 names".
@@ -4316,9 +4335,13 @@ leg itself, and the controller stores the shape with the flag off (read
     the rest of the list is deleted.
 
     The IoT and container VLANs' network objects are the console's,
-    opted in nowhere, and the same reading answers for them. The controller writes the opted-in networks' subnets
-    into the port-mapping daemon's access list, which is where an
-    opt-in there would show. **Secure mode** holds every UPnP request
+    opted in nowhere, and the same reading answers for them. On the
+    device an opt-in is a bridge the port-mapping daemon listens on:
+    its configuration names each opted-in network as a `listening_ip`,
+    `br0` for the server LAN, and its access list denies port 0 and
+    no other (§4.1). What holds a request to its requester is the
+    protocol and the mode, not the list. **Secure mode** holds every
+    UPnP request
     to the requester's own address, and NAT-PMP maps only to its sender
     in any mode. **NAT-PMP is on because its mappings lapse**: ZeroTier
     asks NAT-PMP first, for a 600 s lifetime renewed every 300 s, so a
@@ -4343,8 +4366,9 @@ leg itself, and the controller stores the shape with the flag off (read
     names it (`PortMapping` in `components/gateway/unifi.py`) because
     it holds a port at the WAN address, which rule 7's relation reads.
     Every other device on the server LAN may map ports for itself as
-    well. What it opens is its own, and why that exposure is accepted is
-    threat-model.md §2.9–§2.10.
+    well, and over IPv6 ask for a pinhole, which the daemon's IPv6
+    chain holds (§4.1). What it opens is its own, and why that exposure
+    is accepted is threat-model.md §2.9–§2.10.
 
     **A lapsed mapping** goes unreported by the host: its daemon keeps
     pushing the last mapped address after the gateway stops holding it,
@@ -4390,7 +4414,8 @@ leg itself, and the controller stores the shape with the flag off (read
     Home Assistant's reservation is the console's and no row (rule 1).
 
 Nothing else is declared. The WAN address also answers on whatever a
-device on the server LAN maps for itself through rule 8, for as long as
+device on the server LAN maps for itself through rule 8, and such a
+device's IPv6 address on whatever pinhole it asks for, for as long as
 the device renews the mapping. Those mappings are run-time state of the
 device's port-mapping daemon, not controller objects: no preview shows
 them, and the census does not list them. A custom policy on a pair this
