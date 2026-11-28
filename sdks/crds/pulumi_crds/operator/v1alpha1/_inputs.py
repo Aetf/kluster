@@ -496,10 +496,6 @@ __all__ = [
     'VLDistributedSpecZoneCommonVlagentSpecHostAliasesArgsDict',
     'VLDistributedSpecZoneCommonVlagentSpecHostAliasesPatchArgs',
     'VLDistributedSpecZoneCommonVlagentSpecHostAliasesPatchArgsDict',
-    'VLDistributedSpecZoneCommonVlagentSpecHost_aliasesArgs',
-    'VLDistributedSpecZoneCommonVlagentSpecHost_aliasesArgsDict',
-    'VLDistributedSpecZoneCommonVlagentSpecHost_aliasesPatchArgs',
-    'VLDistributedSpecZoneCommonVlagentSpecHost_aliasesPatchArgsDict',
     'VLDistributedSpecZoneCommonVlagentSpecImageArgs',
     'VLDistributedSpecZoneCommonVlagentSpecImageArgsDict',
     'VLDistributedSpecZoneCommonVlagentSpecImagePatchArgs',
@@ -1708,10 +1704,6 @@ __all__ = [
     'VLDistributedSpecZonesVlagentSpecHostAliasesArgsDict',
     'VLDistributedSpecZonesVlagentSpecHostAliasesPatchArgs',
     'VLDistributedSpecZonesVlagentSpecHostAliasesPatchArgsDict',
-    'VLDistributedSpecZonesVlagentSpecHost_aliasesArgs',
-    'VLDistributedSpecZonesVlagentSpecHost_aliasesArgsDict',
-    'VLDistributedSpecZonesVlagentSpecHost_aliasesPatchArgs',
-    'VLDistributedSpecZonesVlagentSpecHost_aliasesPatchArgsDict',
     'VLDistributedSpecZonesVlagentSpecImageArgs',
     'VLDistributedSpecZonesVlagentSpecImageArgsDict',
     'VLDistributedSpecZonesVlagentSpecImagePatchArgs',
@@ -2942,10 +2934,6 @@ __all__ = [
     'VMDistributedSpecZoneCommonVmagentSpecHostAliasesArgsDict',
     'VMDistributedSpecZoneCommonVmagentSpecHostAliasesPatchArgs',
     'VMDistributedSpecZoneCommonVmagentSpecHostAliasesPatchArgsDict',
-    'VMDistributedSpecZoneCommonVmagentSpecHost_aliasesArgs',
-    'VMDistributedSpecZoneCommonVmagentSpecHost_aliasesArgsDict',
-    'VMDistributedSpecZoneCommonVmagentSpecHost_aliasesPatchArgs',
-    'VMDistributedSpecZoneCommonVmagentSpecHost_aliasesPatchArgsDict',
     'VMDistributedSpecZoneCommonVmagentSpecHpaArgs',
     'VMDistributedSpecZoneCommonVmagentSpecHpaArgsDict',
     'VMDistributedSpecZoneCommonVmagentSpecHpaBehaviourArgs',
@@ -4238,10 +4226,6 @@ __all__ = [
     'VMDistributedSpecZonesVmagentSpecHostAliasesArgsDict',
     'VMDistributedSpecZonesVmagentSpecHostAliasesPatchArgs',
     'VMDistributedSpecZonesVmagentSpecHostAliasesPatchArgsDict',
-    'VMDistributedSpecZonesVmagentSpecHost_aliasesArgs',
-    'VMDistributedSpecZonesVmagentSpecHost_aliasesArgsDict',
-    'VMDistributedSpecZonesVmagentSpecHost_aliasesPatchArgs',
-    'VMDistributedSpecZonesVmagentSpecHost_aliasesPatchArgsDict',
     'VMDistributedSpecZonesVmagentSpecHpaArgs',
     'VMDistributedSpecZonesVmagentSpecHpaArgsDict',
     'VMDistributedSpecZonesVmagentSpecHpaBehaviourArgs',
@@ -5920,7 +5904,6 @@ class VLDistributedSpecZoneCommonVlagentSpecArgsDict(TypedDict):
     extra_envs_from: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecExtraEnvsFromArgsDict']]]]]
     host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHostAliasesArgsDict']]]]]
     host_network: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHost_aliasesArgsDict']]]]]
     image: NotRequired[pulumi.Input[Optional['VLDistributedSpecZoneCommonVlagentSpecImageArgsDict']]]
     image_pull_secrets: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecImagePullSecretsArgsDict']]]]]
     init_containers: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecInitContainersArgsDict']]]]]
@@ -5978,7 +5961,6 @@ class VLDistributedSpecZoneCommonVlagentSpecArgs:
                  extra_envs_from: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecExtraEnvsFromArgs']]]] = None,
                  host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHostAliasesArgs']]]] = None,
                  host_network: pulumi.Input[Optional[_builtins.bool]] = None,
-                 host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHost_aliasesArgs']]]] = None,
                  image: pulumi.Input[Optional['VLDistributedSpecZoneCommonVlagentSpecImageArgs']] = None,
                  image_pull_secrets: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecImagePullSecretsArgs']]]] = None,
                  init_containers: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecInitContainersArgs']]]] = None,
@@ -6046,8 +6028,6 @@ class VLDistributedSpecZoneCommonVlagentSpecArgs:
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -6252,15 +6232,6 @@ class VLDistributedSpecZoneCommonVlagentSpecArgs:
     @host_network.setter
     def host_network(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "host_network", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHost_aliasesArgs']]]]:
-        return pulumi.get(self, "host_aliases")
-
-    @host_aliases.setter
-    def host_aliases(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHost_aliasesArgs']]]]):
-        pulumi.set(self, "host_aliases", value)
 
     @_builtins.property
     @pulumi.getter
@@ -18029,71 +18000,6 @@ class VLDistributedSpecZoneCommonVlagentSpecHostAliasesPatchArgs:
         pulumi.set(self, "ip", value)
 
 
-class VLDistributedSpecZoneCommonVlagentSpecHost_aliasesArgsDict(TypedDict):
-    ip: pulumi.Input[_builtins.str]
-    hostnames: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-
-@pulumi.input_type
-class VLDistributedSpecZoneCommonVlagentSpecHost_aliasesArgs:
-    def __init__(__self__, *,
-                 ip: pulumi.Input[_builtins.str],
-                 hostnames: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> pulumi.Input[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-    @ip.setter
-    def ip(self, value: pulumi.Input[_builtins.str]):
-        pulumi.set(self, "ip", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        return pulumi.get(self, "hostnames")
-
-    @hostnames.setter
-    def hostnames(self, value: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]):
-        pulumi.set(self, "hostnames", value)
-
-
-class VLDistributedSpecZoneCommonVlagentSpecHost_aliasesPatchArgsDict(TypedDict):
-    hostnames: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    ip: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-
-@pulumi.input_type
-class VLDistributedSpecZoneCommonVlagentSpecHost_aliasesPatchArgs:
-    def __init__(__self__, *,
-                 hostnames: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
-                 ip: pulumi.Input[Optional[_builtins.str]] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        return pulumi.get(self, "hostnames")
-
-    @hostnames.setter
-    def hostnames(self, value: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]):
-        pulumi.set(self, "hostnames", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> pulumi.Input[Optional[_builtins.str]]:
-        return pulumi.get(self, "ip")
-
-    @ip.setter
-    def ip(self, value: pulumi.Input[Optional[_builtins.str]]):
-        pulumi.set(self, "ip", value)
-
-
 class VLDistributedSpecZoneCommonVlagentSpecImageArgsDict(TypedDict):
     pull_policy: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     repository: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -25235,7 +25141,6 @@ class VLDistributedSpecZoneCommonVlagentSpecPatchArgsDict(TypedDict):
     extra_envs_from: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecExtraEnvsFromPatchArgsDict']]]]]
     host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHostAliasesPatchArgsDict']]]]]
     host_network: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHost_aliasesPatchArgsDict']]]]]
     image: NotRequired[pulumi.Input[Optional['VLDistributedSpecZoneCommonVlagentSpecImagePatchArgsDict']]]
     image_pull_secrets: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecImagePullSecretsPatchArgsDict']]]]]
     init_containers: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecInitContainersPatchArgsDict']]]]]
@@ -25293,7 +25198,6 @@ class VLDistributedSpecZoneCommonVlagentSpecPatchArgs:
                  extra_envs_from: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecExtraEnvsFromPatchArgs']]]] = None,
                  host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHostAliasesPatchArgs']]]] = None,
                  host_network: pulumi.Input[Optional[_builtins.bool]] = None,
-                 host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHost_aliasesPatchArgs']]]] = None,
                  image: pulumi.Input[Optional['VLDistributedSpecZoneCommonVlagentSpecImagePatchArgs']] = None,
                  image_pull_secrets: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecImagePullSecretsPatchArgs']]]] = None,
                  init_containers: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecInitContainersPatchArgs']]]] = None,
@@ -25361,8 +25265,6 @@ class VLDistributedSpecZoneCommonVlagentSpecPatchArgs:
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -25567,15 +25469,6 @@ class VLDistributedSpecZoneCommonVlagentSpecPatchArgs:
     @host_network.setter
     def host_network(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "host_network", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHost_aliasesPatchArgs']]]]:
-        return pulumi.get(self, "host_aliases")
-
-    @host_aliases.setter
-    def host_aliases(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZoneCommonVlagentSpecHost_aliasesPatchArgs']]]]):
-        pulumi.set(self, "host_aliases", value)
 
     @_builtins.property
     @pulumi.getter
@@ -39607,7 +39500,6 @@ class VLDistributedSpecZonesVlagentSpecArgsDict(TypedDict):
     extra_envs_from: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecExtraEnvsFromArgsDict']]]]]
     host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHostAliasesArgsDict']]]]]
     host_network: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHost_aliasesArgsDict']]]]]
     image: NotRequired[pulumi.Input[Optional['VLDistributedSpecZonesVlagentSpecImageArgsDict']]]
     image_pull_secrets: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecImagePullSecretsArgsDict']]]]]
     init_containers: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecInitContainersArgsDict']]]]]
@@ -39665,7 +39557,6 @@ class VLDistributedSpecZonesVlagentSpecArgs:
                  extra_envs_from: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecExtraEnvsFromArgs']]]] = None,
                  host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHostAliasesArgs']]]] = None,
                  host_network: pulumi.Input[Optional[_builtins.bool]] = None,
-                 host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHost_aliasesArgs']]]] = None,
                  image: pulumi.Input[Optional['VLDistributedSpecZonesVlagentSpecImageArgs']] = None,
                  image_pull_secrets: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecImagePullSecretsArgs']]]] = None,
                  init_containers: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecInitContainersArgs']]]] = None,
@@ -39733,8 +39624,6 @@ class VLDistributedSpecZonesVlagentSpecArgs:
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -39939,15 +39828,6 @@ class VLDistributedSpecZonesVlagentSpecArgs:
     @host_network.setter
     def host_network(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "host_network", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHost_aliasesArgs']]]]:
-        return pulumi.get(self, "host_aliases")
-
-    @host_aliases.setter
-    def host_aliases(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHost_aliasesArgs']]]]):
-        pulumi.set(self, "host_aliases", value)
 
     @_builtins.property
     @pulumi.getter
@@ -51716,71 +51596,6 @@ class VLDistributedSpecZonesVlagentSpecHostAliasesPatchArgs:
         pulumi.set(self, "ip", value)
 
 
-class VLDistributedSpecZonesVlagentSpecHost_aliasesArgsDict(TypedDict):
-    ip: pulumi.Input[_builtins.str]
-    hostnames: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-
-@pulumi.input_type
-class VLDistributedSpecZonesVlagentSpecHost_aliasesArgs:
-    def __init__(__self__, *,
-                 ip: pulumi.Input[_builtins.str],
-                 hostnames: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> pulumi.Input[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-    @ip.setter
-    def ip(self, value: pulumi.Input[_builtins.str]):
-        pulumi.set(self, "ip", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        return pulumi.get(self, "hostnames")
-
-    @hostnames.setter
-    def hostnames(self, value: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]):
-        pulumi.set(self, "hostnames", value)
-
-
-class VLDistributedSpecZonesVlagentSpecHost_aliasesPatchArgsDict(TypedDict):
-    hostnames: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    ip: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-
-@pulumi.input_type
-class VLDistributedSpecZonesVlagentSpecHost_aliasesPatchArgs:
-    def __init__(__self__, *,
-                 hostnames: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
-                 ip: pulumi.Input[Optional[_builtins.str]] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        return pulumi.get(self, "hostnames")
-
-    @hostnames.setter
-    def hostnames(self, value: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]):
-        pulumi.set(self, "hostnames", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> pulumi.Input[Optional[_builtins.str]]:
-        return pulumi.get(self, "ip")
-
-    @ip.setter
-    def ip(self, value: pulumi.Input[Optional[_builtins.str]]):
-        pulumi.set(self, "ip", value)
-
-
 class VLDistributedSpecZonesVlagentSpecImageArgsDict(TypedDict):
     pull_policy: NotRequired[pulumi.Input[Optional[_builtins.str]]]
     repository: NotRequired[pulumi.Input[Optional[_builtins.str]]]
@@ -58922,7 +58737,6 @@ class VLDistributedSpecZonesVlagentSpecPatchArgsDict(TypedDict):
     extra_envs_from: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecExtraEnvsFromPatchArgsDict']]]]]
     host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHostAliasesPatchArgsDict']]]]]
     host_network: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHost_aliasesPatchArgsDict']]]]]
     image: NotRequired[pulumi.Input[Optional['VLDistributedSpecZonesVlagentSpecImagePatchArgsDict']]]
     image_pull_secrets: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecImagePullSecretsPatchArgsDict']]]]]
     init_containers: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecInitContainersPatchArgsDict']]]]]
@@ -58980,7 +58794,6 @@ class VLDistributedSpecZonesVlagentSpecPatchArgs:
                  extra_envs_from: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecExtraEnvsFromPatchArgs']]]] = None,
                  host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHostAliasesPatchArgs']]]] = None,
                  host_network: pulumi.Input[Optional[_builtins.bool]] = None,
-                 host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHost_aliasesPatchArgs']]]] = None,
                  image: pulumi.Input[Optional['VLDistributedSpecZonesVlagentSpecImagePatchArgs']] = None,
                  image_pull_secrets: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecImagePullSecretsPatchArgs']]]] = None,
                  init_containers: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecInitContainersPatchArgs']]]] = None,
@@ -59048,8 +58861,6 @@ class VLDistributedSpecZonesVlagentSpecPatchArgs:
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -59254,15 +59065,6 @@ class VLDistributedSpecZonesVlagentSpecPatchArgs:
     @host_network.setter
     def host_network(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "host_network", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHost_aliasesPatchArgs']]]]:
-        return pulumi.get(self, "host_aliases")
-
-    @host_aliases.setter
-    def host_aliases(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['VLDistributedSpecZonesVlagentSpecHost_aliasesPatchArgs']]]]):
-        pulumi.set(self, "host_aliases", value)
 
     @_builtins.property
     @pulumi.getter
@@ -74051,7 +73853,6 @@ class VMDistributedSpecZoneCommonVmagentSpecArgsDict(TypedDict):
     extra_envs_from: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecExtraEnvsFromArgsDict']]]]]
     host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHostAliasesArgsDict']]]]]
     host_network: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHost_aliasesArgsDict']]]]]
     hpa: NotRequired[pulumi.Input[Optional['VMDistributedSpecZoneCommonVmagentSpecHpaArgsDict']]]
     image: NotRequired[pulumi.Input[Optional['VMDistributedSpecZoneCommonVmagentSpecImageArgsDict']]]
     image_pull_secrets: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecImagePullSecretsArgsDict']]]]]
@@ -74113,7 +73914,6 @@ class VMDistributedSpecZoneCommonVmagentSpecArgs:
                  extra_envs_from: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecExtraEnvsFromArgs']]]] = None,
                  host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHostAliasesArgs']]]] = None,
                  host_network: pulumi.Input[Optional[_builtins.bool]] = None,
-                 host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHost_aliasesArgs']]]] = None,
                  hpa: pulumi.Input[Optional['VMDistributedSpecZoneCommonVmagentSpecHpaArgs']] = None,
                  image: pulumi.Input[Optional['VMDistributedSpecZoneCommonVmagentSpecImageArgs']] = None,
                  image_pull_secrets: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecImagePullSecretsArgs']]]] = None,
@@ -74185,8 +73985,6 @@ class VMDistributedSpecZoneCommonVmagentSpecArgs:
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -74399,15 +74197,6 @@ class VMDistributedSpecZoneCommonVmagentSpecArgs:
     @host_network.setter
     def host_network(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "host_network", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHost_aliasesArgs']]]]:
-        return pulumi.get(self, "host_aliases")
-
-    @host_aliases.setter
-    def host_aliases(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHost_aliasesArgs']]]]):
-        pulumi.set(self, "host_aliases", value)
 
     @_builtins.property
     @pulumi.getter
@@ -86212,71 +86001,6 @@ class VMDistributedSpecZoneCommonVmagentSpecHostAliasesPatchArgs:
         pulumi.set(self, "ip", value)
 
 
-class VMDistributedSpecZoneCommonVmagentSpecHost_aliasesArgsDict(TypedDict):
-    ip: pulumi.Input[_builtins.str]
-    hostnames: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-
-@pulumi.input_type
-class VMDistributedSpecZoneCommonVmagentSpecHost_aliasesArgs:
-    def __init__(__self__, *,
-                 ip: pulumi.Input[_builtins.str],
-                 hostnames: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> pulumi.Input[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-    @ip.setter
-    def ip(self, value: pulumi.Input[_builtins.str]):
-        pulumi.set(self, "ip", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        return pulumi.get(self, "hostnames")
-
-    @hostnames.setter
-    def hostnames(self, value: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]):
-        pulumi.set(self, "hostnames", value)
-
-
-class VMDistributedSpecZoneCommonVmagentSpecHost_aliasesPatchArgsDict(TypedDict):
-    hostnames: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    ip: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-
-@pulumi.input_type
-class VMDistributedSpecZoneCommonVmagentSpecHost_aliasesPatchArgs:
-    def __init__(__self__, *,
-                 hostnames: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
-                 ip: pulumi.Input[Optional[_builtins.str]] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        return pulumi.get(self, "hostnames")
-
-    @hostnames.setter
-    def hostnames(self, value: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]):
-        pulumi.set(self, "hostnames", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> pulumi.Input[Optional[_builtins.str]]:
-        return pulumi.get(self, "ip")
-
-    @ip.setter
-    def ip(self, value: pulumi.Input[Optional[_builtins.str]]):
-        pulumi.set(self, "ip", value)
-
-
 class VMDistributedSpecZoneCommonVmagentSpecHpaArgsDict(TypedDict):
     behaviour: NotRequired[pulumi.Input[Optional['VMDistributedSpecZoneCommonVmagentSpecHpaBehaviourArgsDict']]]
     max_replicas: NotRequired[pulumi.Input[Optional[_builtins.int]]]
@@ -95893,7 +95617,6 @@ class VMDistributedSpecZoneCommonVmagentSpecPatchArgsDict(TypedDict):
     extra_envs_from: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecExtraEnvsFromPatchArgsDict']]]]]
     host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHostAliasesPatchArgsDict']]]]]
     host_network: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHost_aliasesPatchArgsDict']]]]]
     hpa: NotRequired[pulumi.Input[Optional['VMDistributedSpecZoneCommonVmagentSpecHpaPatchArgsDict']]]
     image: NotRequired[pulumi.Input[Optional['VMDistributedSpecZoneCommonVmagentSpecImagePatchArgsDict']]]
     image_pull_secrets: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecImagePullSecretsPatchArgsDict']]]]]
@@ -95955,7 +95678,6 @@ class VMDistributedSpecZoneCommonVmagentSpecPatchArgs:
                  extra_envs_from: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecExtraEnvsFromPatchArgs']]]] = None,
                  host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHostAliasesPatchArgs']]]] = None,
                  host_network: pulumi.Input[Optional[_builtins.bool]] = None,
-                 host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHost_aliasesPatchArgs']]]] = None,
                  hpa: pulumi.Input[Optional['VMDistributedSpecZoneCommonVmagentSpecHpaPatchArgs']] = None,
                  image: pulumi.Input[Optional['VMDistributedSpecZoneCommonVmagentSpecImagePatchArgs']] = None,
                  image_pull_secrets: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecImagePullSecretsPatchArgs']]]] = None,
@@ -96027,8 +95749,6 @@ class VMDistributedSpecZoneCommonVmagentSpecPatchArgs:
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -96241,15 +95961,6 @@ class VMDistributedSpecZoneCommonVmagentSpecPatchArgs:
     @host_network.setter
     def host_network(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "host_network", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHost_aliasesPatchArgs']]]]:
-        return pulumi.get(self, "host_aliases")
-
-    @host_aliases.setter
-    def host_aliases(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZoneCommonVmagentSpecHost_aliasesPatchArgs']]]]):
-        pulumi.set(self, "host_aliases", value)
 
     @_builtins.property
     @pulumi.getter
@@ -109665,7 +109376,6 @@ class VMDistributedSpecZonesVmagentSpecArgsDict(TypedDict):
     extra_envs_from: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecExtraEnvsFromArgsDict']]]]]
     host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHostAliasesArgsDict']]]]]
     host_network: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHost_aliasesArgsDict']]]]]
     hpa: NotRequired[pulumi.Input[Optional['VMDistributedSpecZonesVmagentSpecHpaArgsDict']]]
     image: NotRequired[pulumi.Input[Optional['VMDistributedSpecZonesVmagentSpecImageArgsDict']]]
     image_pull_secrets: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecImagePullSecretsArgsDict']]]]]
@@ -109727,7 +109437,6 @@ class VMDistributedSpecZonesVmagentSpecArgs:
                  extra_envs_from: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecExtraEnvsFromArgs']]]] = None,
                  host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHostAliasesArgs']]]] = None,
                  host_network: pulumi.Input[Optional[_builtins.bool]] = None,
-                 host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHost_aliasesArgs']]]] = None,
                  hpa: pulumi.Input[Optional['VMDistributedSpecZonesVmagentSpecHpaArgs']] = None,
                  image: pulumi.Input[Optional['VMDistributedSpecZonesVmagentSpecImageArgs']] = None,
                  image_pull_secrets: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecImagePullSecretsArgs']]]] = None,
@@ -109799,8 +109508,6 @@ class VMDistributedSpecZonesVmagentSpecArgs:
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -110013,15 +109720,6 @@ class VMDistributedSpecZonesVmagentSpecArgs:
     @host_network.setter
     def host_network(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "host_network", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHost_aliasesArgs']]]]:
-        return pulumi.get(self, "host_aliases")
-
-    @host_aliases.setter
-    def host_aliases(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHost_aliasesArgs']]]]):
-        pulumi.set(self, "host_aliases", value)
 
     @_builtins.property
     @pulumi.getter
@@ -121826,71 +121524,6 @@ class VMDistributedSpecZonesVmagentSpecHostAliasesPatchArgs:
         pulumi.set(self, "ip", value)
 
 
-class VMDistributedSpecZonesVmagentSpecHost_aliasesArgsDict(TypedDict):
-    ip: pulumi.Input[_builtins.str]
-    hostnames: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-
-@pulumi.input_type
-class VMDistributedSpecZonesVmagentSpecHost_aliasesArgs:
-    def __init__(__self__, *,
-                 ip: pulumi.Input[_builtins.str],
-                 hostnames: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> pulumi.Input[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-    @ip.setter
-    def ip(self, value: pulumi.Input[_builtins.str]):
-        pulumi.set(self, "ip", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        return pulumi.get(self, "hostnames")
-
-    @hostnames.setter
-    def hostnames(self, value: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]):
-        pulumi.set(self, "hostnames", value)
-
-
-class VMDistributedSpecZonesVmagentSpecHost_aliasesPatchArgsDict(TypedDict):
-    hostnames: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]]
-    ip: NotRequired[pulumi.Input[Optional[_builtins.str]]]
-
-@pulumi.input_type
-class VMDistributedSpecZonesVmagentSpecHost_aliasesPatchArgs:
-    def __init__(__self__, *,
-                 hostnames: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]] = None,
-                 ip: pulumi.Input[Optional[_builtins.str]] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]:
-        return pulumi.get(self, "hostnames")
-
-    @hostnames.setter
-    def hostnames(self, value: pulumi.Input[Optional[Sequence[pulumi.Input[_builtins.str]]]]):
-        pulumi.set(self, "hostnames", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> pulumi.Input[Optional[_builtins.str]]:
-        return pulumi.get(self, "ip")
-
-    @ip.setter
-    def ip(self, value: pulumi.Input[Optional[_builtins.str]]):
-        pulumi.set(self, "ip", value)
-
-
 class VMDistributedSpecZonesVmagentSpecHpaArgsDict(TypedDict):
     behaviour: NotRequired[pulumi.Input[Optional['VMDistributedSpecZonesVmagentSpecHpaBehaviourArgsDict']]]
     max_replicas: NotRequired[pulumi.Input[Optional[_builtins.int]]]
@@ -131507,7 +131140,6 @@ class VMDistributedSpecZonesVmagentSpecPatchArgsDict(TypedDict):
     extra_envs_from: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecExtraEnvsFromPatchArgsDict']]]]]
     host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHostAliasesPatchArgsDict']]]]]
     host_network: NotRequired[pulumi.Input[Optional[_builtins.bool]]]
-    host_aliases: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHost_aliasesPatchArgsDict']]]]]
     hpa: NotRequired[pulumi.Input[Optional['VMDistributedSpecZonesVmagentSpecHpaPatchArgsDict']]]
     image: NotRequired[pulumi.Input[Optional['VMDistributedSpecZonesVmagentSpecImagePatchArgsDict']]]
     image_pull_secrets: NotRequired[pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecImagePullSecretsPatchArgsDict']]]]]
@@ -131569,7 +131201,6 @@ class VMDistributedSpecZonesVmagentSpecPatchArgs:
                  extra_envs_from: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecExtraEnvsFromPatchArgs']]]] = None,
                  host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHostAliasesPatchArgs']]]] = None,
                  host_network: pulumi.Input[Optional[_builtins.bool]] = None,
-                 host_aliases: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHost_aliasesPatchArgs']]]] = None,
                  hpa: pulumi.Input[Optional['VMDistributedSpecZonesVmagentSpecHpaPatchArgs']] = None,
                  image: pulumi.Input[Optional['VMDistributedSpecZonesVmagentSpecImagePatchArgs']] = None,
                  image_pull_secrets: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecImagePullSecretsPatchArgs']]]] = None,
@@ -131641,8 +131272,6 @@ class VMDistributedSpecZonesVmagentSpecPatchArgs:
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -131855,15 +131484,6 @@ class VMDistributedSpecZonesVmagentSpecPatchArgs:
     @host_network.setter
     def host_network(self, value: pulumi.Input[Optional[_builtins.bool]]):
         pulumi.set(self, "host_network", value)
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHost_aliasesPatchArgs']]]]:
-        return pulumi.get(self, "host_aliases")
-
-    @host_aliases.setter
-    def host_aliases(self, value: pulumi.Input[Optional[Sequence[pulumi.Input['VMDistributedSpecZonesVmagentSpecHost_aliasesPatchArgs']]]]):
-        pulumi.set(self, "host_aliases", value)
 
     @_builtins.property
     @pulumi.getter

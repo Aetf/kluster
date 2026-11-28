@@ -37,7 +37,7 @@ from tqdm import tqdm
 from kluster.lib import stack_environment, workstation
 from kluster.lib.versions import ChartPin, ProjectFile
 from kluster.scripts import manual_run
-from kluster.scripts.update_crds import pins
+from kluster.scripts.update_crds import pins, spellings
 from kluster.scripts.update_crds.pins import SourceTree
 from kluster.scripts.update_crds.values import ValuePaths, read_chart
 
@@ -548,10 +548,11 @@ def select_crds(documents: Iterable[str]) -> list[Definition]:
 
     Pure, so what it decides is testable without the network: keep only CRDs,
     drop the groups `pins.DROPPED_GROUPS` names, drop the `status` a cluster
-    would have written, and keep the first definition of any name — the same
-    CRD can legitimately arrive from two sources, and the bundle holds each
-    once. Ordered by name, so the bundle is a function of what was selected and
-    not of the order the sources were fetched in.
+    would have written, drop each property whose Python name another property
+    of its schema takes (`spellings`), and keep the first definition of any
+    name — the same CRD can legitimately arrive from two sources, and the
+    bundle holds each once. Ordered by name, so the bundle is a function of
+    what was selected and not of the order the sources were fetched in.
     """
     yaml = _yaml()
     selected: dict[str, Definition] = {}
@@ -563,6 +564,7 @@ def select_crds(documents: Iterable[str]) -> list[Definition]:
             if crd.group in pins.DROPPED_GROUPS or crd.name in selected:
                 continue
             _ = crd.document.pop('status', None)
+            spellings.drop_extra_spellings(crd.document, definition=crd.name)
             selected[crd.name] = crd
     return [selected[name] for name in sorted(selected)]
 

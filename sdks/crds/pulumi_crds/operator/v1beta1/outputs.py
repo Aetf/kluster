@@ -100,8 +100,6 @@ __all__ = [
     'VMAgentSpecGlobalScrapeRelabelConfigsPatch',
     'VMAgentSpecHostAliases',
     'VMAgentSpecHostAliasesPatch',
-    'VMAgentSpecHost_aliases',
-    'VMAgentSpecHost_aliasesPatch',
     'VMAgentSpecHpa',
     'VMAgentSpecHpaBehaviour',
     'VMAgentSpecHpaBehaviourPatch',
@@ -477,8 +475,6 @@ __all__ = [
     'VMAlertSpecExtraEnvsFromSecretRefPatch',
     'VMAlertSpecHostAliases',
     'VMAlertSpecHostAliasesPatch',
-    'VMAlertSpecHost_aliases',
-    'VMAlertSpecHost_aliasesPatch',
     'VMAlertSpecImage',
     'VMAlertSpecImagePatch',
     'VMAlertSpecImagePullSecrets',
@@ -1077,8 +1073,6 @@ __all__ = [
     'VMAlertmanagerSpecGossipConfigTls_server_configPatch',
     'VMAlertmanagerSpecHostAliases',
     'VMAlertmanagerSpecHostAliasesPatch',
-    'VMAlertmanagerSpecHost_aliases',
-    'VMAlertmanagerSpecHost_aliasesPatch',
     'VMAlertmanagerSpecImage',
     'VMAlertmanagerSpecImagePatch',
     'VMAlertmanagerSpecImagePullSecrets',
@@ -1251,8 +1245,6 @@ __all__ = [
     'VMClusterSpecVminsertExtraEnvsFromSecretRefPatch',
     'VMClusterSpecVminsertHostAliases',
     'VMClusterSpecVminsertHostAliasesPatch',
-    'VMClusterSpecVminsertHost_aliases',
-    'VMClusterSpecVminsertHost_aliasesPatch',
     'VMClusterSpecVminsertImage',
     'VMClusterSpecVminsertImagePatch',
     'VMClusterSpecVminsertImagePullSecrets',
@@ -1347,8 +1339,6 @@ __all__ = [
     'VMClusterSpecVmselectExtraStorageNodesPatch',
     'VMClusterSpecVmselectHostAliases',
     'VMClusterSpecVmselectHostAliasesPatch',
-    'VMClusterSpecVmselectHost_aliases',
-    'VMClusterSpecVmselectHost_aliasesPatch',
     'VMClusterSpecVmselectImage',
     'VMClusterSpecVmselectImagePatch',
     'VMClusterSpecVmselectImagePullSecrets',
@@ -1465,8 +1455,6 @@ __all__ = [
     'VMClusterSpecVmstorageExtraEnvsFromSecretRefPatch',
     'VMClusterSpecVmstorageHostAliases',
     'VMClusterSpecVmstorageHostAliasesPatch',
-    'VMClusterSpecVmstorageHost_aliases',
-    'VMClusterSpecVmstorageHost_aliasesPatch',
     'VMClusterSpecVmstorageHpa',
     'VMClusterSpecVmstorageHpaBehaviour',
     'VMClusterSpecVmstorageHpaBehaviourPatch',
@@ -3220,8 +3208,6 @@ __all__ = [
     'VMSingleSpecGlobalScrapeRelabelConfigsPatch',
     'VMSingleSpecHostAliases',
     'VMSingleSpecHostAliasesPatch',
-    'VMSingleSpecHost_aliases',
-    'VMSingleSpecHost_aliasesPatch',
     'VMSingleSpecImage',
     'VMSingleSpecImagePatch',
     'VMSingleSpecImagePullSecrets',
@@ -4321,7 +4307,6 @@ class VMAgentSpec(dict):
                  global_scrape_relabel_configs: Optional[Sequence['outputs.VMAgentSpecGlobalScrapeRelabelConfigs']] = None,
                  host_aliases: Optional[Sequence['outputs.VMAgentSpecHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMAgentSpecHost_aliases']] = None,
                  hpa: Optional['outputs.VMAgentSpecHpa'] = None,
                  ignore_namespace_selectors: Optional[_builtins.bool] = None,
                  image: Optional['outputs.VMAgentSpecImage'] = None,
@@ -4472,8 +4457,6 @@ class VMAgentSpec(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if ignore_namespace_selectors is not None:
@@ -4809,11 +4792,6 @@ class VMAgentSpec(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMAgentSpecHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -8089,8 +8067,6 @@ class VMAgentSpecGlobalScrapeMetricRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -8110,10 +8086,6 @@ class VMAgentSpecGlobalScrapeMetricRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -8163,17 +8135,7 @@ class VMAgentSpecGlobalScrapeMetricRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -8211,8 +8173,6 @@ class VMAgentSpecGlobalScrapeMetricRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -8232,10 +8192,6 @@ class VMAgentSpecGlobalScrapeMetricRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -8285,17 +8241,7 @@ class VMAgentSpecGlobalScrapeMetricRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -8333,8 +8279,6 @@ class VMAgentSpecGlobalScrapeRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -8354,10 +8298,6 @@ class VMAgentSpecGlobalScrapeRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -8407,17 +8347,7 @@ class VMAgentSpecGlobalScrapeRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -8455,8 +8385,6 @@ class VMAgentSpecGlobalScrapeRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -8476,10 +8404,6 @@ class VMAgentSpecGlobalScrapeRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -8529,17 +8453,7 @@ class VMAgentSpecGlobalScrapeRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -8566,47 +8480,6 @@ class VMAgentSpecHostAliases(dict):
 
 @pulumi.output_type
 class VMAgentSpecHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VMAgentSpecHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VMAgentSpecHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -10950,8 +10823,6 @@ class VMAgentSpecInlineRelabelConfig(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -10971,10 +10842,6 @@ class VMAgentSpecInlineRelabelConfig(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -11024,17 +10891,7 @@ class VMAgentSpecInlineRelabelConfig(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -11072,8 +10929,6 @@ class VMAgentSpecInlineRelabelConfigPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -11093,10 +10948,6 @@ class VMAgentSpecInlineRelabelConfigPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -11146,17 +10997,7 @@ class VMAgentSpecInlineRelabelConfigPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -12903,8 +12744,6 @@ class VMAgentSpecNodeScrapeRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -12924,10 +12763,6 @@ class VMAgentSpecNodeScrapeRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -12977,17 +12812,7 @@ class VMAgentSpecNodeScrapeRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -13025,8 +12850,6 @@ class VMAgentSpecNodeScrapeRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -13046,10 +12869,6 @@ class VMAgentSpecNodeScrapeRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -13099,17 +12918,7 @@ class VMAgentSpecNodeScrapeRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -13512,7 +13321,6 @@ class VMAgentSpecPatch(dict):
                  global_scrape_relabel_configs: Optional[Sequence['outputs.VMAgentSpecGlobalScrapeRelabelConfigsPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VMAgentSpecHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMAgentSpecHost_aliasesPatch']] = None,
                  hpa: Optional['outputs.VMAgentSpecHpaPatch'] = None,
                  ignore_namespace_selectors: Optional[_builtins.bool] = None,
                  image: Optional['outputs.VMAgentSpecImagePatch'] = None,
@@ -13663,8 +13471,6 @@ class VMAgentSpecPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if ignore_namespace_selectors is not None:
@@ -13997,11 +13803,6 @@ class VMAgentSpecPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMAgentSpecHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -14861,8 +14662,6 @@ class VMAgentSpecPodScrapeRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -14882,10 +14681,6 @@ class VMAgentSpecPodScrapeRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -14935,17 +14730,7 @@ class VMAgentSpecPodScrapeRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -14983,8 +14768,6 @@ class VMAgentSpecPodScrapeRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -15004,10 +14787,6 @@ class VMAgentSpecPodScrapeRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -15057,17 +14836,7 @@ class VMAgentSpecPodScrapeRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -15377,8 +15146,6 @@ class VMAgentSpecProbeScrapeRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -15398,10 +15165,6 @@ class VMAgentSpecProbeScrapeRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -15451,17 +15214,7 @@ class VMAgentSpecProbeScrapeRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -15499,8 +15252,6 @@ class VMAgentSpecProbeScrapeRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -15520,10 +15271,6 @@ class VMAgentSpecProbeScrapeRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -15573,17 +15320,7 @@ class VMAgentSpecProbeScrapeRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -16413,8 +16150,6 @@ class VMAgentSpecRemoteWriteInlineUrlRelabelConfig(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -16434,10 +16169,6 @@ class VMAgentSpecRemoteWriteInlineUrlRelabelConfig(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -16487,17 +16218,7 @@ class VMAgentSpecRemoteWriteInlineUrlRelabelConfig(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -16535,8 +16256,6 @@ class VMAgentSpecRemoteWriteInlineUrlRelabelConfigPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -16556,10 +16275,6 @@ class VMAgentSpecRemoteWriteInlineUrlRelabelConfigPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -16609,17 +16324,7 @@ class VMAgentSpecRemoteWriteInlineUrlRelabelConfigPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -17837,8 +17542,6 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesInput_relabel_configs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -17858,10 +17561,6 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesInput_relabel_configs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -17911,17 +17610,7 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesInput_relabel_configs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -17959,8 +17648,6 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesInput_relabel_configsPatch(dict
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -17980,10 +17667,6 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesInput_relabel_configsPatch(dict
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -18033,17 +17716,7 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesInput_relabel_configsPatch(dict
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -18081,8 +17754,6 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesOutput_relabel_configs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -18102,10 +17773,6 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesOutput_relabel_configs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -18155,17 +17822,7 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesOutput_relabel_configs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -18203,8 +17860,6 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesOutput_relabel_configsPatch(dic
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -18224,10 +17879,6 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesOutput_relabel_configsPatch(dic
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -18277,17 +17928,7 @@ class VMAgentSpecRemoteWriteStreamAggrConfigRulesOutput_relabel_configsPatch(dic
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -19889,8 +19530,6 @@ class VMAgentSpecScrapeClassesMetricRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -19910,10 +19549,6 @@ class VMAgentSpecScrapeClassesMetricRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -19963,17 +19598,7 @@ class VMAgentSpecScrapeClassesMetricRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -20011,8 +19636,6 @@ class VMAgentSpecScrapeClassesMetricRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -20032,10 +19655,6 @@ class VMAgentSpecScrapeClassesMetricRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -20085,17 +19704,7 @@ class VMAgentSpecScrapeClassesMetricRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -20638,8 +20247,6 @@ class VMAgentSpecScrapeClassesRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -20659,10 +20266,6 @@ class VMAgentSpecScrapeClassesRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -20712,17 +20315,7 @@ class VMAgentSpecScrapeClassesRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -20760,8 +20353,6 @@ class VMAgentSpecScrapeClassesRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -20781,10 +20372,6 @@ class VMAgentSpecScrapeClassesRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -20834,17 +20421,7 @@ class VMAgentSpecScrapeClassesRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -21647,8 +21224,6 @@ class VMAgentSpecScrapeConfigRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -21668,10 +21243,6 @@ class VMAgentSpecScrapeConfigRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -21721,17 +21292,7 @@ class VMAgentSpecScrapeConfigRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -21769,8 +21330,6 @@ class VMAgentSpecScrapeConfigRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -21790,10 +21349,6 @@ class VMAgentSpecScrapeConfigRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -21843,17 +21398,7 @@ class VMAgentSpecScrapeConfigRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -22163,8 +21708,6 @@ class VMAgentSpecServiceScrapeRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -22184,10 +21727,6 @@ class VMAgentSpecServiceScrapeRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -22237,17 +21776,7 @@ class VMAgentSpecServiceScrapeRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -22285,8 +21814,6 @@ class VMAgentSpecServiceScrapeRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -22306,10 +21833,6 @@ class VMAgentSpecServiceScrapeRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -22359,17 +21882,7 @@ class VMAgentSpecServiceScrapeRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -24217,8 +23730,6 @@ class VMAgentSpecStaticScrapeRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -24238,10 +23749,6 @@ class VMAgentSpecStaticScrapeRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -24291,17 +23798,7 @@ class VMAgentSpecStaticScrapeRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -24339,8 +23836,6 @@ class VMAgentSpecStaticScrapeRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -24360,10 +23855,6 @@ class VMAgentSpecStaticScrapeRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -24413,17 +23904,7 @@ class VMAgentSpecStaticScrapeRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -25042,8 +24523,6 @@ class VMAgentSpecStreamAggrConfigRulesInput_relabel_configs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -25063,10 +24542,6 @@ class VMAgentSpecStreamAggrConfigRulesInput_relabel_configs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -25116,17 +24591,7 @@ class VMAgentSpecStreamAggrConfigRulesInput_relabel_configs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -25164,8 +24629,6 @@ class VMAgentSpecStreamAggrConfigRulesInput_relabel_configsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -25185,10 +24648,6 @@ class VMAgentSpecStreamAggrConfigRulesInput_relabel_configsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -25238,17 +24697,7 @@ class VMAgentSpecStreamAggrConfigRulesInput_relabel_configsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -25286,8 +24735,6 @@ class VMAgentSpecStreamAggrConfigRulesOutput_relabel_configs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -25307,10 +24754,6 @@ class VMAgentSpecStreamAggrConfigRulesOutput_relabel_configs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -25360,17 +24803,7 @@ class VMAgentSpecStreamAggrConfigRulesOutput_relabel_configs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -25408,8 +24841,6 @@ class VMAgentSpecStreamAggrConfigRulesOutput_relabel_configsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -25429,10 +24860,6 @@ class VMAgentSpecStreamAggrConfigRulesOutput_relabel_configsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -25482,17 +24909,7 @@ class VMAgentSpecStreamAggrConfigRulesOutput_relabel_configsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -27293,7 +26710,6 @@ class VMAlertSpec(dict):
                  extra_envs_from: Optional[Sequence['outputs.VMAlertSpecExtraEnvsFrom']] = None,
                  host_aliases: Optional[Sequence['outputs.VMAlertSpecHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMAlertSpecHost_aliases']] = None,
                  image: Optional['outputs.VMAlertSpecImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMAlertSpecImagePullSecrets']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -27390,8 +26806,6 @@ class VMAlertSpec(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -27609,11 +27023,6 @@ class VMAlertSpec(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMAlertSpecHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -28725,47 +28134,6 @@ class VMAlertSpecHostAliases(dict):
 
 @pulumi.output_type
 class VMAlertSpecHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VMAlertSpecHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VMAlertSpecHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -31984,7 +31352,6 @@ class VMAlertSpecPatch(dict):
                  extra_envs_from: Optional[Sequence['outputs.VMAlertSpecExtraEnvsFromPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VMAlertSpecHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMAlertSpecHost_aliasesPatch']] = None,
                  image: Optional['outputs.VMAlertSpecImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMAlertSpecImagePullSecretsPatch']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -32082,8 +31449,6 @@ class VMAlertSpecPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -32301,11 +31666,6 @@ class VMAlertSpecPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMAlertSpecHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -53238,7 +52598,6 @@ class VMAlertmanagerSpec(dict):
                  gossip_config: Optional['outputs.VMAlertmanagerSpecGossipConfig'] = None,
                  host_aliases: Optional[Sequence['outputs.VMAlertmanagerSpecHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMAlertmanagerSpecHost_aliases']] = None,
                  image: Optional['outputs.VMAlertmanagerSpecImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMAlertmanagerSpecImagePullSecrets']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -53357,8 +52716,6 @@ class VMAlertmanagerSpec(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -53629,11 +52986,6 @@ class VMAlertmanagerSpec(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMAlertmanagerSpecHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -56501,47 +55853,6 @@ class VMAlertmanagerSpecHostAliasesPatch(dict):
 
 
 @pulumi.output_type
-class VMAlertmanagerSpecHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VMAlertmanagerSpecHost_aliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
 class VMAlertmanagerSpecImage(dict):
     @staticmethod
     def __key_warning(key: str):
@@ -58133,7 +57444,6 @@ class VMAlertmanagerSpecPatch(dict):
                  gossip_config: Optional['outputs.VMAlertmanagerSpecGossipConfigPatch'] = None,
                  host_aliases: Optional[Sequence['outputs.VMAlertmanagerSpecHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMAlertmanagerSpecHost_aliasesPatch']] = None,
                  image: Optional['outputs.VMAlertmanagerSpecImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMAlertmanagerSpecImagePullSecretsPatch']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -58252,8 +57562,6 @@ class VMAlertmanagerSpecPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -58524,11 +57832,6 @@ class VMAlertmanagerSpecPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMAlertmanagerSpecHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -64469,7 +63772,6 @@ class VMClusterSpecVminsert(dict):
                  extra_envs_from: Optional[Sequence['outputs.VMClusterSpecVminsertExtraEnvsFrom']] = None,
                  host_aliases: Optional[Sequence['outputs.VMClusterSpecVminsertHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMClusterSpecVminsertHost_aliases']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VMClusterSpecVminsertImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMClusterSpecVminsertImagePullSecrets']] = None,
@@ -64541,8 +63843,6 @@ class VMClusterSpecVminsert(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -64701,11 +64001,6 @@ class VMClusterSpecVminsert(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMClusterSpecVminsertHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -65262,47 +64557,6 @@ class VMClusterSpecVminsertHostAliases(dict):
 
 @pulumi.output_type
 class VMClusterSpecVminsertHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VMClusterSpecVminsertHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VMClusterSpecVminsertHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -66918,7 +66172,6 @@ class VMClusterSpecVminsertPatch(dict):
                  extra_envs_from: Optional[Sequence['outputs.VMClusterSpecVminsertExtraEnvsFromPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VMClusterSpecVminsertHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMClusterSpecVminsertHost_aliasesPatch']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VMClusterSpecVminsertImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMClusterSpecVminsertImagePullSecretsPatch']] = None,
@@ -66990,8 +66243,6 @@ class VMClusterSpecVminsertPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -67150,11 +66401,6 @@ class VMClusterSpecVminsertPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMClusterSpecVminsertHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -69108,7 +68354,6 @@ class VMClusterSpecVmselect(dict):
                  extra_storage_nodes: Optional[Sequence['outputs.VMClusterSpecVmselectExtraStorageNodes']] = None,
                  host_aliases: Optional[Sequence['outputs.VMClusterSpecVmselectHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMClusterSpecVmselectHost_aliases']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VMClusterSpecVmselectImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMClusterSpecVmselectImagePullSecrets']] = None,
@@ -69187,8 +68432,6 @@ class VMClusterSpecVmselect(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -69364,11 +68607,6 @@ class VMClusterSpecVmselect(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMClusterSpecVmselectHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -69955,47 +69193,6 @@ class VMClusterSpecVmselectHostAliases(dict):
 
 @pulumi.output_type
 class VMClusterSpecVmselectHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VMClusterSpecVmselectHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VMClusterSpecVmselectHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -71500,7 +70697,6 @@ class VMClusterSpecVmselectPatch(dict):
                  extra_storage_nodes: Optional[Sequence['outputs.VMClusterSpecVmselectExtraStorageNodesPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VMClusterSpecVmselectHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMClusterSpecVmselectHost_aliasesPatch']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VMClusterSpecVmselectImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMClusterSpecVmselectImagePullSecretsPatch']] = None,
@@ -71579,8 +70775,6 @@ class VMClusterSpecVmselectPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -71756,11 +70950,6 @@ class VMClusterSpecVmselectPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMClusterSpecVmselectHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -75112,7 +74301,6 @@ class VMClusterSpecVmstorage(dict):
                  extra_envs_from: Optional[Sequence['outputs.VMClusterSpecVmstorageExtraEnvsFrom']] = None,
                  host_aliases: Optional[Sequence['outputs.VMClusterSpecVmstorageHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMClusterSpecVmstorageHost_aliases']] = None,
                  hpa: Optional['outputs.VMClusterSpecVmstorageHpa'] = None,
                  image: Optional['outputs.VMClusterSpecVmstorageImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMClusterSpecVmstorageImagePullSecrets']] = None,
@@ -75190,8 +74378,6 @@ class VMClusterSpecVmstorage(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -75361,11 +74547,6 @@ class VMClusterSpecVmstorage(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMClusterSpecVmstorageHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -75905,47 +75086,6 @@ class VMClusterSpecVmstorageHostAliases(dict):
 
 @pulumi.output_type
 class VMClusterSpecVmstorageHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VMClusterSpecVmstorageHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VMClusterSpecVmstorageHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -79627,7 +78767,6 @@ class VMClusterSpecVmstoragePatch(dict):
                  extra_envs_from: Optional[Sequence['outputs.VMClusterSpecVmstorageExtraEnvsFromPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VMClusterSpecVmstorageHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMClusterSpecVmstorageHost_aliasesPatch']] = None,
                  hpa: Optional['outputs.VMClusterSpecVmstorageHpaPatch'] = None,
                  image: Optional['outputs.VMClusterSpecVmstorageImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMClusterSpecVmstorageImagePullSecretsPatch']] = None,
@@ -79705,8 +78844,6 @@ class VMClusterSpecVmstoragePatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -79876,11 +79013,6 @@ class VMClusterSpecVmstoragePatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMClusterSpecVmstorageHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -84809,8 +83941,6 @@ class VMNodeScrapeSpecMetricRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -84830,10 +83960,6 @@ class VMNodeScrapeSpecMetricRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -84883,17 +84009,7 @@ class VMNodeScrapeSpecMetricRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -84931,8 +84047,6 @@ class VMNodeScrapeSpecMetricRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -84952,10 +84066,6 @@ class VMNodeScrapeSpecMetricRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -85005,17 +84115,7 @@ class VMNodeScrapeSpecMetricRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -85702,8 +84802,6 @@ class VMNodeScrapeSpecRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -85723,10 +84821,6 @@ class VMNodeScrapeSpecRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -85776,17 +84870,7 @@ class VMNodeScrapeSpecRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -85824,8 +84908,6 @@ class VMNodeScrapeSpecRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -85845,10 +84927,6 @@ class VMNodeScrapeSpecRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -85898,17 +84976,7 @@ class VMNodeScrapeSpecRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -89078,8 +88146,6 @@ class VMPodScrapeSpecPodMetricsEndpointsMetricRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -89099,10 +88165,6 @@ class VMPodScrapeSpecPodMetricsEndpointsMetricRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -89152,17 +88214,7 @@ class VMPodScrapeSpecPodMetricsEndpointsMetricRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -89200,8 +88252,6 @@ class VMPodScrapeSpecPodMetricsEndpointsMetricRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -89221,10 +88271,6 @@ class VMPodScrapeSpecPodMetricsEndpointsMetricRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -89274,17 +88320,7 @@ class VMPodScrapeSpecPodMetricsEndpointsMetricRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -89971,8 +89007,6 @@ class VMPodScrapeSpecPodMetricsEndpointsRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -89992,10 +89026,6 @@ class VMPodScrapeSpecPodMetricsEndpointsRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -90045,17 +89075,7 @@ class VMPodScrapeSpecPodMetricsEndpointsRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -90093,8 +89113,6 @@ class VMPodScrapeSpecPodMetricsEndpointsRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -90114,10 +89132,6 @@ class VMPodScrapeSpecPodMetricsEndpointsRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -90167,17 +89181,7 @@ class VMPodScrapeSpecPodMetricsEndpointsRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -92964,8 +91968,6 @@ class VMProbeSpecMetricRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -92985,10 +91987,6 @@ class VMProbeSpecMetricRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -93038,17 +92036,7 @@ class VMProbeSpecMetricRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -93086,8 +92074,6 @@ class VMProbeSpecMetricRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -93107,10 +92093,6 @@ class VMProbeSpecMetricRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -93160,17 +92142,7 @@ class VMProbeSpecMetricRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -94089,8 +93061,6 @@ class VMProbeSpecTargetsIngressRelabelingConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -94110,10 +93080,6 @@ class VMProbeSpecTargetsIngressRelabelingConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -94163,17 +93129,7 @@ class VMProbeSpecTargetsIngressRelabelingConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -94211,8 +93167,6 @@ class VMProbeSpecTargetsIngressRelabelingConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -94232,10 +93186,6 @@ class VMProbeSpecTargetsIngressRelabelingConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -94285,17 +93235,7 @@ class VMProbeSpecTargetsIngressRelabelingConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -94657,8 +93597,6 @@ class VMProbeSpecTargetsKubernetesRelabelingConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -94678,10 +93616,6 @@ class VMProbeSpecTargetsKubernetesRelabelingConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -94731,17 +93665,7 @@ class VMProbeSpecTargetsKubernetesRelabelingConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -94779,8 +93703,6 @@ class VMProbeSpecTargetsKubernetesRelabelingConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -94800,10 +93722,6 @@ class VMProbeSpecTargetsKubernetesRelabelingConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -94853,17 +93771,7 @@ class VMProbeSpecTargetsKubernetesRelabelingConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -95227,8 +94135,6 @@ class VMProbeSpecTargetsStaticConfigRelabelingConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -95248,10 +94154,6 @@ class VMProbeSpecTargetsStaticConfigRelabelingConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -95301,17 +94203,7 @@ class VMProbeSpecTargetsStaticConfigRelabelingConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -95349,8 +94241,6 @@ class VMProbeSpecTargetsStaticConfigRelabelingConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -95370,10 +94260,6 @@ class VMProbeSpecTargetsStaticConfigRelabelingConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -95423,17 +94309,7 @@ class VMProbeSpecTargetsStaticConfigRelabelingConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -95517,8 +94393,6 @@ class VMProbeSpecTargetsStaticRelabelingConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -95538,10 +94412,6 @@ class VMProbeSpecTargetsStaticRelabelingConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -95591,17 +94461,7 @@ class VMProbeSpecTargetsStaticRelabelingConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -95639,8 +94499,6 @@ class VMProbeSpecTargetsStaticRelabelingConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -95660,10 +94518,6 @@ class VMProbeSpecTargetsStaticRelabelingConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -95713,17 +94567,7 @@ class VMProbeSpecTargetsStaticRelabelingConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -129647,8 +128491,6 @@ class VMScrapeConfigSpecMetricRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -129668,10 +128510,6 @@ class VMScrapeConfigSpecMetricRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -129721,17 +128559,7 @@ class VMScrapeConfigSpecMetricRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -129769,8 +128597,6 @@ class VMScrapeConfigSpecMetricRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -129790,10 +128616,6 @@ class VMScrapeConfigSpecMetricRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -129843,17 +128665,7 @@ class VMScrapeConfigSpecMetricRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -139286,8 +138098,6 @@ class VMScrapeConfigSpecRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -139307,10 +138117,6 @@ class VMScrapeConfigSpecRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -139360,17 +138166,7 @@ class VMScrapeConfigSpecRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -139408,8 +138204,6 @@ class VMScrapeConfigSpecRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -139429,10 +138223,6 @@ class VMScrapeConfigSpecRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -139482,17 +138272,7 @@ class VMScrapeConfigSpecRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -145676,8 +144456,6 @@ class VMServiceScrapeSpecEndpointsMetricRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -145697,10 +144475,6 @@ class VMServiceScrapeSpecEndpointsMetricRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -145750,17 +144524,7 @@ class VMServiceScrapeSpecEndpointsMetricRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -145798,8 +144562,6 @@ class VMServiceScrapeSpecEndpointsMetricRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -145819,10 +144581,6 @@ class VMServiceScrapeSpecEndpointsMetricRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -145872,17 +144630,7 @@ class VMServiceScrapeSpecEndpointsMetricRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -146549,8 +145297,6 @@ class VMServiceScrapeSpecEndpointsRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -146570,10 +145316,6 @@ class VMServiceScrapeSpecEndpointsRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -146623,17 +145365,7 @@ class VMServiceScrapeSpecEndpointsRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -146671,8 +145403,6 @@ class VMServiceScrapeSpecEndpointsRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -146692,10 +145422,6 @@ class VMServiceScrapeSpecEndpointsRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -146745,17 +145471,7 @@ class VMServiceScrapeSpecEndpointsRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -149318,7 +148034,6 @@ class VMSingleSpec(dict):
                  global_scrape_relabel_configs: Optional[Sequence['outputs.VMSingleSpecGlobalScrapeRelabelConfigs']] = None,
                  host_aliases: Optional[Sequence['outputs.VMSingleSpecHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMSingleSpecHost_aliases']] = None,
                  ignore_namespace_selectors: Optional[_builtins.bool] = None,
                  image: Optional['outputs.VMSingleSpecImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMSingleSpecImagePullSecrets']] = None,
@@ -149458,8 +148173,6 @@ class VMSingleSpec(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if ignore_namespace_selectors is not None:
             pulumi.set(__self__, "ignore_namespace_selectors", ignore_namespace_selectors)
         if image is not None:
@@ -149767,11 +148480,6 @@ class VMSingleSpec(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMSingleSpecHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter(name="ignoreNamespaceSelectors")
@@ -151989,8 +150697,6 @@ class VMSingleSpecGlobalScrapeMetricRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -152010,10 +150716,6 @@ class VMSingleSpecGlobalScrapeMetricRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -152063,17 +150765,7 @@ class VMSingleSpecGlobalScrapeMetricRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -152111,8 +150803,6 @@ class VMSingleSpecGlobalScrapeMetricRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -152132,10 +150822,6 @@ class VMSingleSpecGlobalScrapeMetricRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -152185,17 +150871,7 @@ class VMSingleSpecGlobalScrapeMetricRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -152233,8 +150909,6 @@ class VMSingleSpecGlobalScrapeRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -152254,10 +150928,6 @@ class VMSingleSpecGlobalScrapeRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -152307,17 +150977,7 @@ class VMSingleSpecGlobalScrapeRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -152355,8 +151015,6 @@ class VMSingleSpecGlobalScrapeRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -152376,10 +151034,6 @@ class VMSingleSpecGlobalScrapeRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -152429,17 +151083,7 @@ class VMSingleSpecGlobalScrapeRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -152466,47 +151110,6 @@ class VMSingleSpecHostAliases(dict):
 
 @pulumi.output_type
 class VMSingleSpecHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VMSingleSpecHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VMSingleSpecHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -152677,8 +151280,6 @@ class VMSingleSpecInlineRelabelConfig(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -152698,10 +151299,6 @@ class VMSingleSpecInlineRelabelConfig(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -152751,17 +151348,7 @@ class VMSingleSpecInlineRelabelConfig(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -152799,8 +151386,6 @@ class VMSingleSpecInlineRelabelConfigPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -152820,10 +151405,6 @@ class VMSingleSpecInlineRelabelConfigPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -152873,17 +151454,7 @@ class VMSingleSpecInlineRelabelConfigPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -154630,8 +153201,6 @@ class VMSingleSpecNodeScrapeRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -154651,10 +153220,6 @@ class VMSingleSpecNodeScrapeRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -154704,17 +153269,7 @@ class VMSingleSpecNodeScrapeRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -154752,8 +153307,6 @@ class VMSingleSpecNodeScrapeRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -154773,10 +153326,6 @@ class VMSingleSpecNodeScrapeRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -154826,17 +153375,7 @@ class VMSingleSpecNodeScrapeRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -155218,7 +153757,6 @@ class VMSingleSpecPatch(dict):
                  global_scrape_relabel_configs: Optional[Sequence['outputs.VMSingleSpecGlobalScrapeRelabelConfigsPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VMSingleSpecHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMSingleSpecHost_aliasesPatch']] = None,
                  ignore_namespace_selectors: Optional[_builtins.bool] = None,
                  image: Optional['outputs.VMSingleSpecImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMSingleSpecImagePullSecretsPatch']] = None,
@@ -155358,8 +153896,6 @@ class VMSingleSpecPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if ignore_namespace_selectors is not None:
             pulumi.set(__self__, "ignore_namespace_selectors", ignore_namespace_selectors)
         if image is not None:
@@ -155667,11 +154203,6 @@ class VMSingleSpecPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMSingleSpecHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter(name="ignoreNamespaceSelectors")
@@ -156306,8 +154837,6 @@ class VMSingleSpecPodScrapeRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -156327,10 +154856,6 @@ class VMSingleSpecPodScrapeRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -156380,17 +154905,7 @@ class VMSingleSpecPodScrapeRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -156428,8 +154943,6 @@ class VMSingleSpecPodScrapeRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -156449,10 +154962,6 @@ class VMSingleSpecPodScrapeRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -156502,17 +155011,7 @@ class VMSingleSpecPodScrapeRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -156822,8 +155321,6 @@ class VMSingleSpecProbeScrapeRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -156843,10 +155340,6 @@ class VMSingleSpecProbeScrapeRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -156896,17 +155389,7 @@ class VMSingleSpecProbeScrapeRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -156944,8 +155427,6 @@ class VMSingleSpecProbeScrapeRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -156965,10 +155446,6 @@ class VMSingleSpecProbeScrapeRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -157018,17 +155495,7 @@ class VMSingleSpecProbeScrapeRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -157998,8 +156465,6 @@ class VMSingleSpecScrapeClassesMetricRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -158019,10 +156484,6 @@ class VMSingleSpecScrapeClassesMetricRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -158072,17 +156533,7 @@ class VMSingleSpecScrapeClassesMetricRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -158120,8 +156571,6 @@ class VMSingleSpecScrapeClassesMetricRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -158141,10 +156590,6 @@ class VMSingleSpecScrapeClassesMetricRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -158194,17 +156639,7 @@ class VMSingleSpecScrapeClassesMetricRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -158747,8 +157182,6 @@ class VMSingleSpecScrapeClassesRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -158768,10 +157201,6 @@ class VMSingleSpecScrapeClassesRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -158821,17 +157250,7 @@ class VMSingleSpecScrapeClassesRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -158869,8 +157288,6 @@ class VMSingleSpecScrapeClassesRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -158890,10 +157307,6 @@ class VMSingleSpecScrapeClassesRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -158943,17 +157356,7 @@ class VMSingleSpecScrapeClassesRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -159756,8 +158159,6 @@ class VMSingleSpecScrapeConfigRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -159777,10 +158178,6 @@ class VMSingleSpecScrapeConfigRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -159830,17 +158227,7 @@ class VMSingleSpecScrapeConfigRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -159878,8 +158265,6 @@ class VMSingleSpecScrapeConfigRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -159899,10 +158284,6 @@ class VMSingleSpecScrapeConfigRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -159952,17 +158333,7 @@ class VMSingleSpecScrapeConfigRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -160272,8 +158643,6 @@ class VMSingleSpecServiceScrapeRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -160293,10 +158662,6 @@ class VMSingleSpecServiceScrapeRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -160346,17 +158711,7 @@ class VMSingleSpecServiceScrapeRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -160394,8 +158749,6 @@ class VMSingleSpecServiceScrapeRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -160415,10 +158768,6 @@ class VMSingleSpecServiceScrapeRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -160468,17 +158817,7 @@ class VMSingleSpecServiceScrapeRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -160937,8 +159276,6 @@ class VMSingleSpecStaticScrapeRelabelTemplate(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -160958,10 +159295,6 @@ class VMSingleSpecStaticScrapeRelabelTemplate(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -161011,17 +159344,7 @@ class VMSingleSpecStaticScrapeRelabelTemplate(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -161059,8 +159382,6 @@ class VMSingleSpecStaticScrapeRelabelTemplatePatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -161080,10 +159401,6 @@ class VMSingleSpecStaticScrapeRelabelTemplatePatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -161133,17 +159450,7 @@ class VMSingleSpecStaticScrapeRelabelTemplatePatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -162406,8 +160713,6 @@ class VMSingleSpecStreamAggrConfigRulesInput_relabel_configs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -162427,10 +160732,6 @@ class VMSingleSpecStreamAggrConfigRulesInput_relabel_configs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -162480,17 +160781,7 @@ class VMSingleSpecStreamAggrConfigRulesInput_relabel_configs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -162528,8 +160819,6 @@ class VMSingleSpecStreamAggrConfigRulesInput_relabel_configsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -162549,10 +160838,6 @@ class VMSingleSpecStreamAggrConfigRulesInput_relabel_configsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -162602,17 +160887,7 @@ class VMSingleSpecStreamAggrConfigRulesInput_relabel_configsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -162650,8 +160925,6 @@ class VMSingleSpecStreamAggrConfigRulesOutput_relabel_configs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -162671,10 +160944,6 @@ class VMSingleSpecStreamAggrConfigRulesOutput_relabel_configs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -162724,17 +160993,7 @@ class VMSingleSpecStreamAggrConfigRulesOutput_relabel_configs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -162772,8 +161031,6 @@ class VMSingleSpecStreamAggrConfigRulesOutput_relabel_configsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -162793,10 +161050,6 @@ class VMSingleSpecStreamAggrConfigRulesOutput_relabel_configsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -162846,17 +161099,7 @@ class VMSingleSpecStreamAggrConfigRulesOutput_relabel_configsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -166997,8 +165240,6 @@ class VMStaticScrapeSpecTargetEndpointsMetricRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -167018,10 +165259,6 @@ class VMStaticScrapeSpecTargetEndpointsMetricRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -167071,17 +165308,7 @@ class VMStaticScrapeSpecTargetEndpointsMetricRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -167119,8 +165346,6 @@ class VMStaticScrapeSpecTargetEndpointsMetricRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -167140,10 +165365,6 @@ class VMStaticScrapeSpecTargetEndpointsMetricRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -167193,17 +165414,7 @@ class VMStaticScrapeSpecTargetEndpointsMetricRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -167860,8 +166071,6 @@ class VMStaticScrapeSpecTargetEndpointsRelabelConfigs(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -167881,10 +166090,6 @@ class VMStaticScrapeSpecTargetEndpointsRelabelConfigs(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -167934,17 +166139,7 @@ class VMStaticScrapeSpecTargetEndpointsRelabelConfigs(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
@@ -167982,8 +166177,6 @@ class VMStaticScrapeSpecTargetEndpointsRelabelConfigsPatch(dict):
                  replacement: Optional[_builtins.str] = None,
                  separator: Optional[_builtins.str] = None,
                  source_labels: Optional[Sequence[_builtins.str]] = None,
-                 source_labels: Optional[Sequence[_builtins.str]] = None,
-                 target_label: Optional[_builtins.str] = None,
                  target_label: Optional[_builtins.str] = None):
         if action is not None:
             pulumi.set(__self__, "action", action)
@@ -168003,10 +166196,6 @@ class VMStaticScrapeSpecTargetEndpointsRelabelConfigsPatch(dict):
             pulumi.set(__self__, "separator", separator)
         if source_labels is not None:
             pulumi.set(__self__, "source_labels", source_labels)
-        if source_labels is not None:
-            pulumi.set(__self__, "source_labels", source_labels)
-        if target_label is not None:
-            pulumi.set(__self__, "target_label", target_label)
         if target_label is not None:
             pulumi.set(__self__, "target_label", target_label)
 
@@ -168056,17 +166245,7 @@ class VMStaticScrapeSpecTargetEndpointsRelabelConfigsPatch(dict):
         return pulumi.get(self, "source_labels")
 
     @_builtins.property
-    @pulumi.getter
-    def source_labels(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "source_labels")
-
-    @_builtins.property
     @pulumi.getter(name="targetLabel")
-    def target_label(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "target_label")
-
-    @_builtins.property
-    @pulumi.getter
     def target_label(self) -> Optional[_builtins.str]:
         return pulumi.get(self, "target_label")
 
