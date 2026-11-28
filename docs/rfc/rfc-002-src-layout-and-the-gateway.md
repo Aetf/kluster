@@ -146,6 +146,18 @@
     which the firmware assigns. §10.1's `SiteNetwork.vlan_id` is a
     required `int`, `0` for the untagged LAN. The design is
     [physical/gateway.md](../physical/gateway.md) §1 and §4.2.
+*   **Updated:** 2026-11-28 — §10.5's third reader, the cluster side
+    declaring a `local` persistent volume per volume with node affinity
+    on the node label, is no declaration in what is built. Each row's
+    volume is provisioned through a storage class of its own,
+    `cloud-block-<row>`, a `local-path` pool at the row's mount whose
+    `allowedTopologies` allows one topology, `NODE_VOLUME_LABEL` with
+    the row's name, which only the volume's node carries; the scheduler
+    places a consumer that selects no node there. The label is still the
+    reason that reader is named, and it is what §10.5's third
+    consequence calls the persistent volume's node-affinity label: the
+    class's topology rather than a volume's node affinity. The design is
+    [cluster/storage.md](../cluster/storage.md) §6.
 *   **Created:** 2026-08-28
 *   **Authority:** the style rules (`docs/style/`) are what this document
     obeys; where they are silent, a rule proposed here is marked **new rule**.
