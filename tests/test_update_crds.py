@@ -29,7 +29,7 @@ import sys
 from collections.abc import Callable, Generator, Iterable, Mapping
 from importlib import resources
 from pathlib import Path
-from typing import TextIO, cast
+from typing import Any, TextIO, cast
 
 import helm_repository
 import pinned_tools
@@ -52,7 +52,7 @@ from tqdm import tqdm
 
 from kluster.lib import source_files
 from kluster.lib.versions import CHART, MANIFEST, SOURCE, ChartPin, Floor, ProjectFile, Versions
-from kluster.scripts.update_crds import cli, pins, record, sources, values
+from kluster.scripts.update_crds import cli, pins, record, sources, spellings, values
 from kluster.scripts.update_crds.values import (
     CustomResourceSpec,
     MissingDefinition,
@@ -145,6 +145,85 @@ def test_select_crds_orders_by_name() -> None:
 def test_select_crds_tolerates_empty_documents() -> None:
     """A rendered chart whose values disabled everything is a stream of nothing."""
     assert sources.select_crds(['---\n# Source: chart/templates/empty.yaml\n---\n']) == []
+
+
+def _with_spec(properties: str, *, required: str = '') -> str:
+    """`CRD` serving one version whose spec holds `properties`, YAML indented to sit under the spec's `properties:`."""
+    return (
+        CRD
+        + """  versions:
+  - name: v1
+    served: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+"""
+        + required
+        + """            properties:
+"""
+        + properties
+    )
+
+
+def _spec_properties(crd: sources.Definition) -> dict[str, object]:
+    return crd.document['spec']['versions'][0]['schema']['openAPIV3Schema']['properties']['spec']
+
+
+def test_select_crds_drops_the_underscore_spelling_of_a_camel_case_property() -> None:
+    """`host_aliases` takes the Python name `hostAliases` takes, so the bundle keeps the camelCase one alone.
+
+    Nested schemas are read too: a relabel config's twins sit in the `items` of an array.
+    """
+    document = _with_spec(
+        """              hostAliases: {type: array}
+              host_aliases: {type: array}
+              relabelConfigs:
+                type: array
+                items:
+                  type: object
+                  required: [source_labels]
+                  properties:
+                    sourceLabels: {type: array}
+                    source_labels: {type: array}
+""",
+        required='            required: [host_aliases, hostAliases]\n',
+    )
+
+    (selected,) = sources.select_crds([document])
+
+    spec = cast('dict[str, Any]', _spec_properties(selected))
+    assert list(spec['properties']) == ['hostAliases', 'relabelConfigs']
+    assert spec['required'] == ['hostAliases']
+    relabel = spec['properties']['relabelConfigs']['items']
+    assert list(relabel['properties']) == ['sourceLabels']
+    assert 'required' not in relabel
+
+
+def test_select_crds_keeps_an_underscore_property_no_other_property_shares_a_name_with() -> None:
+    """Alertmanager's own spellings (`webhook_configs`) are the only spelling of their field, and stay."""
+    document = _with_spec(
+        """              webhook_configs: {type: array}
+              sendResolved: {type: boolean}
+"""
+    )
+
+    (selected,) = sources.select_crds([document])
+
+    assert list(cast('dict[str, Any]', _spec_properties(selected))['properties']) == ['webhook_configs', 'sendResolved']
+
+
+def test_select_crds_refuses_a_shared_python_name_with_no_one_camel_case_spelling_to_keep() -> None:
+    document = _with_spec(
+        """              podIP: {type: string}
+              podIp: {type: string}
+"""
+    )
+
+    with pytest.raises(spellings.Ambiguous, match=r'widgets\.example\.com.*podIP, podIp.*pod_ip'):
+        _ = sources.select_crds([document])
 
 
 @pytest.mark.parametrize(

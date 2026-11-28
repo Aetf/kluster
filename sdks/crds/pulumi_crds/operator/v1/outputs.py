@@ -51,8 +51,6 @@ __all__ = [
     'VLAgentSpecExtraEnvsFromSecretRefPatch',
     'VLAgentSpecHostAliases',
     'VLAgentSpecHostAliasesPatch',
-    'VLAgentSpecHost_aliases',
-    'VLAgentSpecHost_aliasesPatch',
     'VLAgentSpecImage',
     'VLAgentSpecImagePatch',
     'VLAgentSpecImagePullSecrets',
@@ -230,8 +228,6 @@ __all__ = [
     'VLClusterSpecVlinsertExtraEnvsFromSecretRefPatch',
     'VLClusterSpecVlinsertHostAliases',
     'VLClusterSpecVlinsertHostAliasesPatch',
-    'VLClusterSpecVlinsertHost_aliases',
-    'VLClusterSpecVlinsertHost_aliasesPatch',
     'VLClusterSpecVlinsertImage',
     'VLClusterSpecVlinsertImagePatch',
     'VLClusterSpecVlinsertImagePullSecrets',
@@ -334,8 +330,6 @@ __all__ = [
     'VLClusterSpecVlselectExtraStorageNodesPatch',
     'VLClusterSpecVlselectHostAliases',
     'VLClusterSpecVlselectHostAliasesPatch',
-    'VLClusterSpecVlselectHost_aliases',
-    'VLClusterSpecVlselectHost_aliasesPatch',
     'VLClusterSpecVlselectImage',
     'VLClusterSpecVlselectImagePatch',
     'VLClusterSpecVlselectImagePullSecrets',
@@ -424,8 +418,6 @@ __all__ = [
     'VLClusterSpecVlstorageExtraEnvsFromSecretRefPatch',
     'VLClusterSpecVlstorageHostAliases',
     'VLClusterSpecVlstorageHostAliasesPatch',
-    'VLClusterSpecVlstorageHost_aliases',
-    'VLClusterSpecVlstorageHost_aliasesPatch',
     'VLClusterSpecVlstorageHpa',
     'VLClusterSpecVlstorageHpaBehaviour',
     'VLClusterSpecVlstorageHpaBehaviourPatch',
@@ -579,8 +571,6 @@ __all__ = [
     'VLSingleSpecExtraEnvsFromSecretRefPatch',
     'VLSingleSpecHostAliases',
     'VLSingleSpecHostAliasesPatch',
-    'VLSingleSpecHost_aliases',
-    'VLSingleSpecHost_aliasesPatch',
     'VLSingleSpecImage',
     'VLSingleSpecImagePatch',
     'VLSingleSpecImagePullSecrets',
@@ -737,8 +727,6 @@ __all__ = [
     'VMAnomalySpecExtraEnvsFromSecretRefPatch',
     'VMAnomalySpecHostAliases',
     'VMAnomalySpecHostAliasesPatch',
-    'VMAnomalySpecHost_aliases',
-    'VMAnomalySpecHost_aliasesPatch',
     'VMAnomalySpecImage',
     'VMAnomalySpecImagePatch',
     'VMAnomalySpecImagePullSecrets',
@@ -955,8 +943,6 @@ __all__ = [
     'VTClusterSpecInsertExtraEnvsFromSecretRefPatch',
     'VTClusterSpecInsertHostAliases',
     'VTClusterSpecInsertHostAliasesPatch',
-    'VTClusterSpecInsertHost_aliases',
-    'VTClusterSpecInsertHost_aliasesPatch',
     'VTClusterSpecInsertImage',
     'VTClusterSpecInsertImagePatch',
     'VTClusterSpecInsertImagePullSecrets',
@@ -1052,8 +1038,6 @@ __all__ = [
     'VTClusterSpecSelectExtraStorageNodesPatch',
     'VTClusterSpecSelectHostAliases',
     'VTClusterSpecSelectHostAliasesPatch',
-    'VTClusterSpecSelectHost_aliases',
-    'VTClusterSpecSelectHost_aliasesPatch',
     'VTClusterSpecSelectImage',
     'VTClusterSpecSelectImagePatch',
     'VTClusterSpecSelectImagePullSecrets',
@@ -1142,8 +1126,6 @@ __all__ = [
     'VTClusterSpecStorageExtraEnvsFromSecretRefPatch',
     'VTClusterSpecStorageHostAliases',
     'VTClusterSpecStorageHostAliasesPatch',
-    'VTClusterSpecStorageHost_aliases',
-    'VTClusterSpecStorageHost_aliasesPatch',
     'VTClusterSpecStorageHpa',
     'VTClusterSpecStorageHpaBehaviour',
     'VTClusterSpecStorageHpaBehaviourPatch',
@@ -1297,8 +1279,6 @@ __all__ = [
     'VTSingleSpecExtraEnvsFromSecretRefPatch',
     'VTSingleSpecHostAliases',
     'VTSingleSpecHostAliasesPatch',
-    'VTSingleSpecHost_aliases',
-    'VTSingleSpecHost_aliasesPatch',
     'VTSingleSpecImage',
     'VTSingleSpecImagePatch',
     'VTSingleSpecImagePullSecrets',
@@ -1602,7 +1582,6 @@ class VLAgentSpec(dict):
                  extra_envs_from: Optional[Sequence['outputs.VLAgentSpecExtraEnvsFrom']] = None,
                  host_aliases: Optional[Sequence['outputs.VLAgentSpecHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VLAgentSpecHost_aliases']] = None,
                  image: Optional['outputs.VLAgentSpecImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VLAgentSpecImagePullSecrets']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -1680,8 +1659,6 @@ class VLAgentSpec(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -1854,11 +1831,6 @@ class VLAgentSpec(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VLAgentSpecHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -3508,47 +3480,6 @@ class VLAgentSpecHostAliases(dict):
 
 @pulumi.output_type
 class VLAgentSpecHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VLAgentSpecHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VLAgentSpecHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -5608,7 +5539,6 @@ class VLAgentSpecPatch(dict):
                  extra_envs_from: Optional[Sequence['outputs.VLAgentSpecExtraEnvsFromPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VLAgentSpecHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VLAgentSpecHost_aliasesPatch']] = None,
                  image: Optional['outputs.VLAgentSpecImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VLAgentSpecImagePullSecretsPatch']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -5686,8 +5616,6 @@ class VLAgentSpecPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -5857,11 +5785,6 @@ class VLAgentSpecPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VLAgentSpecHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -12127,7 +12050,6 @@ class VLClusterSpecVlinsert(dict):
                  extra_envs_from: Optional[Sequence['outputs.VLClusterSpecVlinsertExtraEnvsFrom']] = None,
                  host_aliases: Optional[Sequence['outputs.VLClusterSpecVlinsertHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VLClusterSpecVlinsertHost_aliases']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VLClusterSpecVlinsertImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VLClusterSpecVlinsertImagePullSecrets']] = None,
@@ -12195,8 +12117,6 @@ class VLClusterSpecVlinsert(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -12345,11 +12265,6 @@ class VLClusterSpecVlinsert(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VLClusterSpecVlinsertHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -12849,47 +12764,6 @@ class VLClusterSpecVlinsertHostAliases(dict):
 
 @pulumi.output_type
 class VLClusterSpecVlinsertHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VLClusterSpecVlinsertHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VLClusterSpecVlinsertHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -14381,7 +14255,6 @@ class VLClusterSpecVlinsertPatch(dict):
                  extra_envs_from: Optional[Sequence['outputs.VLClusterSpecVlinsertExtraEnvsFromPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VLClusterSpecVlinsertHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VLClusterSpecVlinsertHost_aliasesPatch']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VLClusterSpecVlinsertImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VLClusterSpecVlinsertImagePullSecretsPatch']] = None,
@@ -14449,8 +14322,6 @@ class VLClusterSpecVlinsertPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -14599,11 +14470,6 @@ class VLClusterSpecVlinsertPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VLClusterSpecVlinsertHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -17197,7 +17063,6 @@ class VLClusterSpecVlselect(dict):
                  extra_storage_nodes: Optional[Sequence['outputs.VLClusterSpecVlselectExtraStorageNodes']] = None,
                  host_aliases: Optional[Sequence['outputs.VLClusterSpecVlselectHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VLClusterSpecVlselectHost_aliases']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VLClusterSpecVlselectImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VLClusterSpecVlselectImagePullSecrets']] = None,
@@ -17266,8 +17131,6 @@ class VLClusterSpecVlselect(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -17419,11 +17282,6 @@ class VLClusterSpecVlselect(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VLClusterSpecVlselectHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -17943,47 +17801,6 @@ class VLClusterSpecVlselectHostAliases(dict):
 
 @pulumi.output_type
 class VLClusterSpecVlselectHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VLClusterSpecVlselectHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VLClusterSpecVlselectHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -19476,7 +19293,6 @@ class VLClusterSpecVlselectPatch(dict):
                  extra_storage_nodes: Optional[Sequence['outputs.VLClusterSpecVlselectExtraStorageNodesPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VLClusterSpecVlselectHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VLClusterSpecVlselectHost_aliasesPatch']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VLClusterSpecVlselectImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VLClusterSpecVlselectImagePullSecretsPatch']] = None,
@@ -19545,8 +19361,6 @@ class VLClusterSpecVlselectPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -19698,11 +19512,6 @@ class VLClusterSpecVlselectPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VLClusterSpecVlselectHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -21658,7 +21467,6 @@ class VLClusterSpecVlstorage(dict):
                  future_retention: Optional[_builtins.str] = None,
                  host_aliases: Optional[Sequence['outputs.VLClusterSpecVlstorageHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VLClusterSpecVlstorageHost_aliases']] = None,
                  hpa: Optional['outputs.VLClusterSpecVlstorageHpa'] = None,
                  image: Optional['outputs.VLClusterSpecVlstorageImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VLClusterSpecVlstorageImagePullSecrets']] = None,
@@ -21738,8 +21546,6 @@ class VLClusterSpecVlstorage(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -21914,11 +21720,6 @@ class VLClusterSpecVlstorage(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VLClusterSpecVlstorageHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -22458,47 +22259,6 @@ class VLClusterSpecVlstorageHostAliases(dict):
 
 @pulumi.output_type
 class VLClusterSpecVlstorageHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VLClusterSpecVlstorageHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VLClusterSpecVlstorageHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -26183,7 +25943,6 @@ class VLClusterSpecVlstoragePatch(dict):
                  future_retention: Optional[_builtins.str] = None,
                  host_aliases: Optional[Sequence['outputs.VLClusterSpecVlstorageHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VLClusterSpecVlstorageHost_aliasesPatch']] = None,
                  hpa: Optional['outputs.VLClusterSpecVlstorageHpaPatch'] = None,
                  image: Optional['outputs.VLClusterSpecVlstorageImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VLClusterSpecVlstorageImagePullSecretsPatch']] = None,
@@ -26263,8 +26022,6 @@ class VLClusterSpecVlstoragePatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -26439,11 +26196,6 @@ class VLClusterSpecVlstoragePatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VLClusterSpecVlstorageHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -29022,7 +28774,6 @@ class VLSingleSpec(dict):
                  future_retention: Optional[_builtins.str] = None,
                  host_aliases: Optional[Sequence['outputs.VLSingleSpecHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VLSingleSpecHost_aliases']] = None,
                  image: Optional['outputs.VLSingleSpecImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VLSingleSpecImagePullSecrets']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -29099,8 +28850,6 @@ class VLSingleSpec(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -29268,11 +29017,6 @@ class VLSingleSpec(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VLSingleSpecHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -29807,47 +29551,6 @@ class VLSingleSpecHostAliases(dict):
 
 @pulumi.output_type
 class VLSingleSpecHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VLSingleSpecHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VLSingleSpecHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -31569,7 +31272,6 @@ class VLSingleSpecPatch(dict):
                  future_retention: Optional[_builtins.str] = None,
                  host_aliases: Optional[Sequence['outputs.VLSingleSpecHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VLSingleSpecHost_aliasesPatch']] = None,
                  image: Optional['outputs.VLSingleSpecImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VLSingleSpecImagePullSecretsPatch']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -31646,8 +31348,6 @@ class VLSingleSpecPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -31815,11 +31515,6 @@ class VLSingleSpecPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VLSingleSpecHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -35625,7 +35320,6 @@ class VMAnomalySpec(dict):
                  extra_envs_from: Optional[Sequence['outputs.VMAnomalySpecExtraEnvsFrom']] = None,
                  host_aliases: Optional[Sequence['outputs.VMAnomalySpecHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMAnomalySpecHost_aliases']] = None,
                  image: Optional['outputs.VMAnomalySpecImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMAnomalySpecImagePullSecrets']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -35710,8 +35404,6 @@ class VMAnomalySpec(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -35905,11 +35597,6 @@ class VMAnomalySpec(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMAnomalySpecHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -37878,47 +37565,6 @@ class VMAnomalySpecHostAliases(dict):
 
 @pulumi.output_type
 class VMAnomalySpecHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VMAnomalySpecHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VMAnomalySpecHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -40856,7 +40502,6 @@ class VMAnomalySpecPatch(dict):
                  extra_envs_from: Optional[Sequence['outputs.VMAnomalySpecExtraEnvsFromPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VMAnomalySpecHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VMAnomalySpecHost_aliasesPatch']] = None,
                  image: Optional['outputs.VMAnomalySpecImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VMAnomalySpecImagePullSecretsPatch']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -40941,8 +40586,6 @@ class VMAnomalySpecPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -41130,11 +40773,6 @@ class VMAnomalySpecPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VMAnomalySpecHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -47584,7 +47222,6 @@ class VTClusterSpecInsert(dict):
                  extra_envs_from: Optional[Sequence['outputs.VTClusterSpecInsertExtraEnvsFrom']] = None,
                  host_aliases: Optional[Sequence['outputs.VTClusterSpecInsertHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VTClusterSpecInsertHost_aliases']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VTClusterSpecInsertImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VTClusterSpecInsertImagePullSecrets']] = None,
@@ -47651,8 +47288,6 @@ class VTClusterSpecInsert(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -47799,11 +47434,6 @@ class VTClusterSpecInsert(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VTClusterSpecInsertHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -48298,47 +47928,6 @@ class VTClusterSpecInsertHostAliases(dict):
 
 @pulumi.output_type
 class VTClusterSpecInsertHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VTClusterSpecInsertHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VTClusterSpecInsertHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -49828,7 +49417,6 @@ class VTClusterSpecInsertPatch(dict):
                  extra_envs_from: Optional[Sequence['outputs.VTClusterSpecInsertExtraEnvsFromPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VTClusterSpecInsertHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VTClusterSpecInsertHost_aliasesPatch']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VTClusterSpecInsertImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VTClusterSpecInsertImagePullSecretsPatch']] = None,
@@ -49895,8 +49483,6 @@ class VTClusterSpecInsertPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -50043,11 +49629,6 @@ class VTClusterSpecInsertPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VTClusterSpecInsertHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -52270,7 +51851,6 @@ class VTClusterSpecSelect(dict):
                  extra_storage_nodes: Optional[Sequence['outputs.VTClusterSpecSelectExtraStorageNodes']] = None,
                  host_aliases: Optional[Sequence['outputs.VTClusterSpecSelectHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VTClusterSpecSelectHost_aliases']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VTClusterSpecSelectImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VTClusterSpecSelectImagePullSecrets']] = None,
@@ -52339,8 +51919,6 @@ class VTClusterSpecSelect(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -52492,11 +52070,6 @@ class VTClusterSpecSelect(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VTClusterSpecSelectHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -53016,47 +52589,6 @@ class VTClusterSpecSelectHostAliases(dict):
 
 @pulumi.output_type
 class VTClusterSpecSelectHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VTClusterSpecSelectHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VTClusterSpecSelectHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -54549,7 +54081,6 @@ class VTClusterSpecSelectPatch(dict):
                  extra_storage_nodes: Optional[Sequence['outputs.VTClusterSpecSelectExtraStorageNodesPatch']] = None,
                  host_aliases: Optional[Sequence['outputs.VTClusterSpecSelectHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VTClusterSpecSelectHost_aliasesPatch']] = None,
                  hpa: Optional[Mapping[str, Any]] = None,
                  image: Optional['outputs.VTClusterSpecSelectImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VTClusterSpecSelectImagePullSecretsPatch']] = None,
@@ -54618,8 +54149,6 @@ class VTClusterSpecSelectPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -54771,11 +54300,6 @@ class VTClusterSpecSelectPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VTClusterSpecSelectHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -56731,7 +56255,6 @@ class VTClusterSpecStorage(dict):
                  future_retention: Optional[_builtins.str] = None,
                  host_aliases: Optional[Sequence['outputs.VTClusterSpecStorageHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VTClusterSpecStorageHost_aliases']] = None,
                  hpa: Optional['outputs.VTClusterSpecStorageHpa'] = None,
                  image: Optional['outputs.VTClusterSpecStorageImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VTClusterSpecStorageImagePullSecrets']] = None,
@@ -56811,8 +56334,6 @@ class VTClusterSpecStorage(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -56987,11 +56508,6 @@ class VTClusterSpecStorage(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VTClusterSpecStorageHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -57531,47 +57047,6 @@ class VTClusterSpecStorageHostAliases(dict):
 
 @pulumi.output_type
 class VTClusterSpecStorageHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VTClusterSpecStorageHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VTClusterSpecStorageHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -61256,7 +60731,6 @@ class VTClusterSpecStoragePatch(dict):
                  future_retention: Optional[_builtins.str] = None,
                  host_aliases: Optional[Sequence['outputs.VTClusterSpecStorageHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VTClusterSpecStorageHost_aliasesPatch']] = None,
                  hpa: Optional['outputs.VTClusterSpecStorageHpaPatch'] = None,
                  image: Optional['outputs.VTClusterSpecStorageImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VTClusterSpecStorageImagePullSecretsPatch']] = None,
@@ -61336,8 +60810,6 @@ class VTClusterSpecStoragePatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if hpa is not None:
             pulumi.set(__self__, "hpa", hpa)
         if image is not None:
@@ -61512,11 +60984,6 @@ class VTClusterSpecStoragePatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VTClusterSpecStorageHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -64093,7 +63560,6 @@ class VTSingleSpec(dict):
                  future_retention: Optional[_builtins.str] = None,
                  host_aliases: Optional[Sequence['outputs.VTSingleSpecHostAliases']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VTSingleSpecHost_aliases']] = None,
                  image: Optional['outputs.VTSingleSpecImage'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VTSingleSpecImagePullSecrets']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -64168,8 +63634,6 @@ class VTSingleSpec(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -64333,11 +63797,6 @@ class VTSingleSpec(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VTSingleSpecHost_aliases']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter
@@ -64862,47 +64321,6 @@ class VTSingleSpecHostAliases(dict):
 
 @pulumi.output_type
 class VTSingleSpecHostAliasesPatch(dict):
-    def __init__(__self__, *,
-                 hostnames: Optional[Sequence[_builtins.str]] = None,
-                 ip: Optional[_builtins.str] = None):
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-        if ip is not None:
-            pulumi.set(__self__, "ip", ip)
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> Optional[_builtins.str]:
-        return pulumi.get(self, "ip")
-
-
-@pulumi.output_type
-class VTSingleSpecHost_aliases(dict):
-    def __init__(__self__, *,
-                 ip: _builtins.str,
-                 hostnames: Optional[Sequence[_builtins.str]] = None):
-        pulumi.set(__self__, "ip", ip)
-        if hostnames is not None:
-            pulumi.set(__self__, "hostnames", hostnames)
-
-    @_builtins.property
-    @pulumi.getter
-    def ip(self) -> _builtins.str:
-        return pulumi.get(self, "ip")
-
-    @_builtins.property
-    @pulumi.getter
-    def hostnames(self) -> Optional[Sequence[_builtins.str]]:
-        return pulumi.get(self, "hostnames")
-
-
-@pulumi.output_type
-class VTSingleSpecHost_aliasesPatch(dict):
     def __init__(__self__, *,
                  hostnames: Optional[Sequence[_builtins.str]] = None,
                  ip: Optional[_builtins.str] = None):
@@ -66449,7 +65867,6 @@ class VTSingleSpecPatch(dict):
                  future_retention: Optional[_builtins.str] = None,
                  host_aliases: Optional[Sequence['outputs.VTSingleSpecHostAliasesPatch']] = None,
                  host_network: Optional[_builtins.bool] = None,
-                 host_aliases: Optional[Sequence['outputs.VTSingleSpecHost_aliasesPatch']] = None,
                  image: Optional['outputs.VTSingleSpecImagePatch'] = None,
                  image_pull_secrets: Optional[Sequence['outputs.VTSingleSpecImagePullSecretsPatch']] = None,
                  init_containers: Optional[Sequence[Mapping[str, Any]]] = None,
@@ -66524,8 +65941,6 @@ class VTSingleSpecPatch(dict):
             pulumi.set(__self__, "host_aliases", host_aliases)
         if host_network is not None:
             pulumi.set(__self__, "host_network", host_network)
-        if host_aliases is not None:
-            pulumi.set(__self__, "host_aliases", host_aliases)
         if image is not None:
             pulumi.set(__self__, "image", image)
         if image_pull_secrets is not None:
@@ -66689,11 +66104,6 @@ class VTSingleSpecPatch(dict):
     @pulumi.getter(name="hostNetwork")
     def host_network(self) -> Optional[_builtins.bool]:
         return pulumi.get(self, "host_network")
-
-    @_builtins.property
-    @pulumi.getter
-    def host_aliases(self) -> Optional[Sequence['outputs.VTSingleSpecHost_aliasesPatch']]:
-        return pulumi.get(self, "host_aliases")
 
     @_builtins.property
     @pulumi.getter

@@ -96826,20 +96826,6 @@ spec:
                 type: array
               hostNetwork:
                 type: boolean
-              host_aliases:
-                items:
-                  properties:
-                    hostnames:
-                      items:
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    ip:
-                      type: string
-                  required:
-                  - ip
-                  type: object
-                type: array
               image:
                 properties:
                   pullPolicy:
@@ -98235,20 +98221,6 @@ spec:
                     type: array
                   hostNetwork:
                     type: boolean
-                  host_aliases:
-                    items:
-                      properties:
-                        hostnames:
-                          items:
-                            type: string
-                          type: array
-                          x-kubernetes-list-type: atomic
-                        ip:
-                          type: string
-                      required:
-                      - ip
-                      type: object
-                    type: array
                   hpa:
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
@@ -99035,20 +99007,6 @@ spec:
                     type: array
                   hostNetwork:
                     type: boolean
-                  host_aliases:
-                    items:
-                      properties:
-                        hostnames:
-                          items:
-                            type: string
-                          type: array
-                          x-kubernetes-list-type: atomic
-                        ip:
-                          type: string
-                      required:
-                      - ip
-                      type: object
-                    type: array
                   hpa:
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
@@ -99756,20 +99714,6 @@ spec:
                     type: array
                   hostNetwork:
                     type: boolean
-                  host_aliases:
-                    items:
-                      properties:
-                        hostnames:
-                          items:
-                            type: string
-                          type: array
-                          x-kubernetes-list-type: atomic
-                        ip:
-                          type: string
-                      required:
-                      - ip
-                      type: object
-                    type: array
                   hpa:
                     properties:
                       behaviour:
@@ -102428,20 +102372,6 @@ spec:
                         type: array
                       hostNetwork:
                         type: boolean
-                      host_aliases:
-                        items:
-                          properties:
-                            hostnames:
-                              items:
-                                type: string
-                              type: array
-                              x-kubernetes-list-type: atomic
-                            ip:
-                              type: string
-                          required:
-                          - ip
-                          type: object
-                        type: array
                       hpa:
                         properties:
                           behaviour:
@@ -104433,13 +104363,7 @@ spec:
                                         items:
                                           type: string
                                         type: array
-                                      source_labels:
-                                        items:
-                                          type: string
-                                        type: array
                                       targetLabel:
-                                        type: string
-                                      target_label:
                                         type: string
                                     type: object
                                   type: array
@@ -104546,13 +104470,7 @@ spec:
                                         items:
                                           type: string
                                         type: array
-                                      source_labels:
-                                        items:
-                                          type: string
-                                        type: array
                                       targetLabel:
-                                        type: string
-                                      target_label:
                                         type: string
                                     type: object
                                   type: array
@@ -108018,20 +107936,6 @@ spec:
                             type: array
                           hostNetwork:
                             type: boolean
-                          host_aliases:
-                            items:
-                              properties:
-                                hostnames:
-                                  items:
-                                    type: string
-                                  type: array
-                                  x-kubernetes-list-type: atomic
-                                ip:
-                                  type: string
-                              required:
-                              - ip
-                              type: object
-                            type: array
                           image:
                             properties:
                               pullPolicy:
@@ -112053,20 +111957,6 @@ spec:
                               type: array
                             hostNetwork:
                               type: boolean
-                            host_aliases:
-                              items:
-                                properties:
-                                  hostnames:
-                                    items:
-                                      type: string
-                                    type: array
-                                    x-kubernetes-list-type: atomic
-                                  ip:
-                                    type: string
-                                required:
-                                - ip
-                                type: object
-                              type: array
                             image:
                               properties:
                                 pullPolicy:
@@ -114882,20 +114772,6 @@ spec:
                 type: array
               hostNetwork:
                 type: boolean
-              host_aliases:
-                items:
-                  properties:
-                    hostnames:
-                      items:
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    ip:
-                      type: string
-                  required:
-                  - ip
-                  type: object
-                type: array
               image:
                 properties:
                   pullPolicy:
@@ -116300,13 +116176,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -116336,13 +116206,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -116362,20 +116226,6 @@ spec:
                 type: array
               hostNetwork:
                 type: boolean
-              host_aliases:
-                items:
-                  properties:
-                    hostnames:
-                      items:
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    ip:
-                      type: string
-                  required:
-                  - ip
-                  type: object
-                type: array
               hpa:
                 properties:
                   behaviour:
@@ -116775,13 +116625,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -117091,13 +116935,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -117231,13 +117069,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -117326,13 +117158,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -117481,13 +117307,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -117648,13 +117468,7 @@ spec:
                                       items:
                                         type: string
                                       type: array
-                                    source_labels:
-                                      items:
-                                        type: string
-                                      type: array
                                     targetLabel:
-                                      type: string
-                                    target_label:
                                       type: string
                                   type: object
                                 type: array
@@ -117692,13 +117506,7 @@ spec:
                                       items:
                                         type: string
                                       type: array
-                                    source_labels:
-                                      items:
-                                        type: string
-                                      type: array
                                     targetLabel:
-                                      type: string
-                                    target_label:
                                       type: string
                                   type: object
                                 type: array
@@ -118008,13 +117816,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -118112,13 +117914,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -118265,13 +118061,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -118370,13 +118160,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -118693,13 +118477,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -118811,13 +118589,7 @@ spec:
                                 items:
                                   type: string
                                 type: array
-                              source_labels:
-                                items:
-                                  type: string
-                                type: array
                               targetLabel:
-                                type: string
-                              target_label:
                                 type: string
                             type: object
                           type: array
@@ -118855,13 +118627,7 @@ spec:
                                 items:
                                   type: string
                                 type: array
-                              source_labels:
-                                items:
-                                  type: string
-                                type: array
                               targetLabel:
-                                type: string
-                              target_label:
                                 type: string
                             type: object
                           type: array
@@ -122418,20 +122184,6 @@ spec:
                 type: array
               hostNetwork:
                 type: boolean
-              host_aliases:
-                items:
-                  properties:
-                    hostnames:
-                      items:
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    ip:
-                      type: string
-                  required:
-                  - ip
-                  type: object
-                type: array
               image:
                 properties:
                   pullPolicy:
@@ -123747,20 +123499,6 @@ spec:
                 type: array
               hostNetwork:
                 type: boolean
-              host_aliases:
-                items:
-                  properties:
-                    hostnames:
-                      items:
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    ip:
-                      type: string
-                  required:
-                  - ip
-                  type: object
-                type: array
               image:
                 properties:
                   pullPolicy:
@@ -125250,20 +124988,6 @@ spec:
                 type: array
               hostNetwork:
                 type: boolean
-              host_aliases:
-                items:
-                  properties:
-                    hostnames:
-                      items:
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    ip:
-                      type: string
-                  required:
-                  - ip
-                  type: object
-                type: array
               image:
                 properties:
                   pullPolicy:
@@ -127093,20 +126817,6 @@ spec:
                 type: array
               hostNetwork:
                 type: boolean
-              host_aliases:
-                items:
-                  properties:
-                    hostnames:
-                      items:
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    ip:
-                      type: string
-                  required:
-                  - ip
-                  type: object
-                type: array
               hpa:
                 properties:
                   behaviour:
@@ -128974,20 +128684,6 @@ spec:
                     type: array
                   hostNetwork:
                     type: boolean
-                  host_aliases:
-                    items:
-                      properties:
-                        hostnames:
-                          items:
-                            type: string
-                          type: array
-                          x-kubernetes-list-type: atomic
-                        ip:
-                          type: string
-                      required:
-                      - ip
-                      type: object
-                    type: array
                   hpa:
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
@@ -129728,20 +129424,6 @@ spec:
                     type: array
                   hostNetwork:
                     type: boolean
-                  host_aliases:
-                    items:
-                      properties:
-                        hostnames:
-                          items:
-                            type: string
-                          type: array
-                          x-kubernetes-list-type: atomic
-                        ip:
-                          type: string
-                      required:
-                      - ip
-                      type: object
-                    type: array
                   hpa:
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
@@ -130634,20 +130316,6 @@ spec:
                     type: array
                   hostNetwork:
                     type: boolean
-                  host_aliases:
-                    items:
-                      properties:
-                        hostnames:
-                          items:
-                            type: string
-                          type: array
-                          x-kubernetes-list-type: atomic
-                        ip:
-                          type: string
-                      required:
-                      - ip
-                      type: object
-                    type: array
                   hpa:
                     properties:
                       behaviour:
@@ -133553,20 +133221,6 @@ spec:
                         type: array
                       hostNetwork:
                         type: boolean
-                      host_aliases:
-                        items:
-                          properties:
-                            hostnames:
-                              items:
-                                type: string
-                              type: array
-                              x-kubernetes-list-type: atomic
-                            ip:
-                              type: string
-                          required:
-                          - ip
-                          type: object
-                        type: array
                       hpa:
                         properties:
                           behaviour:
@@ -135558,13 +135212,7 @@ spec:
                                         items:
                                           type: string
                                         type: array
-                                      source_labels:
-                                        items:
-                                          type: string
-                                        type: array
                                       targetLabel:
-                                        type: string
-                                      target_label:
                                         type: string
                                     type: object
                                   type: array
@@ -135671,13 +135319,7 @@ spec:
                                         items:
                                           type: string
                                         type: array
-                                      source_labels:
-                                        items:
-                                          type: string
-                                        type: array
                                       targetLabel:
-                                        type: string
-                                      target_label:
                                         type: string
                                     type: object
                                   type: array
@@ -139143,20 +138785,6 @@ spec:
                             type: array
                           hostNetwork:
                             type: boolean
-                          host_aliases:
-                            items:
-                              properties:
-                                hostnames:
-                                  items:
-                                    type: string
-                                  type: array
-                                  x-kubernetes-list-type: atomic
-                                ip:
-                                  type: string
-                              required:
-                              - ip
-                              type: object
-                            type: array
                           hpa:
                             properties:
                               behaviour:
@@ -143419,20 +143047,6 @@ spec:
                               type: array
                             hostNetwork:
                               type: boolean
-                            host_aliases:
-                              items:
-                                properties:
-                                  hostnames:
-                                    items:
-                                      type: string
-                                    type: array
-                                    x-kubernetes-list-type: atomic
-                                  ip:
-                                    type: string
-                                required:
-                                - ip
-                                type: object
-                              type: array
                             hpa:
                               properties:
                                 behaviour:
@@ -146391,13 +146005,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -146504,13 +146112,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -147028,13 +146630,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -147146,13 +146742,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -147655,13 +147245,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -147798,13 +147382,7 @@ spec:
                               items:
                                 type: string
                               type: array
-                            source_labels:
-                              items:
-                                type: string
-                              type: array
                             targetLabel:
-                              type: string
-                            target_label:
                               type: string
                           type: object
                         type: array
@@ -147880,13 +147458,7 @@ spec:
                                 items:
                                   type: string
                                 type: array
-                              source_labels:
-                                items:
-                                  type: string
-                                type: array
                               targetLabel:
-                                type: string
-                              target_label:
                                 type: string
                             type: object
                           type: array
@@ -147957,13 +147529,7 @@ spec:
                               items:
                                 type: string
                               type: array
-                            source_labels:
-                              items:
-                                type: string
-                              type: array
                             targetLabel:
-                              type: string
-                            target_label:
                               type: string
                           type: object
                         type: array
@@ -148006,13 +147572,7 @@ spec:
                               items:
                                 type: string
                               type: array
-                            source_labels:
-                              items:
-                                type: string
-                              type: array
                             targetLabel:
-                              type: string
-                            target_label:
                               type: string
                           type: object
                         type: array
@@ -153175,13 +152735,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -154552,13 +154106,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -155529,13 +155077,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -155642,13 +155184,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -156431,13 +155967,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -156467,13 +155997,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -156493,20 +156017,6 @@ spec:
                 type: array
               hostNetwork:
                 type: boolean
-              host_aliases:
-                items:
-                  properties:
-                    hostnames:
-                      items:
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    ip:
-                      type: string
-                  required:
-                  - ip
-                  type: object
-                type: array
               ignoreNamespaceSelectors:
                 type: boolean
               image:
@@ -156562,13 +156072,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -156878,13 +156382,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -156989,13 +156487,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -157084,13 +156576,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -157312,13 +156798,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -157416,13 +156896,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -157569,13 +157043,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -157674,13 +157142,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -157793,13 +157255,7 @@ spec:
                       items:
                         type: string
                       type: array
-                    source_labels:
-                      items:
-                        type: string
-                      type: array
                     targetLabel:
-                      type: string
-                    target_label:
                       type: string
                   type: object
                 type: array
@@ -158014,13 +157470,7 @@ spec:
                                 items:
                                   type: string
                                 type: array
-                              source_labels:
-                                items:
-                                  type: string
-                                type: array
                               targetLabel:
-                                type: string
-                              target_label:
                                 type: string
                             type: object
                           type: array
@@ -158058,13 +157508,7 @@ spec:
                                 items:
                                   type: string
                                 type: array
-                              source_labels:
-                                items:
-                                  type: string
-                                type: array
                               targetLabel:
-                                type: string
-                              target_label:
                                 type: string
                             type: object
                           type: array
@@ -158741,13 +158185,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -158852,13 +158290,7 @@ spec:
                             items:
                               type: string
                             type: array
-                          source_labels:
-                            items:
-                              type: string
-                            type: array
                           targetLabel:
-                            type: string
-                          target_label:
                             type: string
                         type: object
                       type: array
@@ -159854,20 +159286,6 @@ spec:
                     type: array
                   hostNetwork:
                     type: boolean
-                  host_aliases:
-                    items:
-                      properties:
-                        hostnames:
-                          items:
-                            type: string
-                          type: array
-                          x-kubernetes-list-type: atomic
-                        ip:
-                          type: string
-                      required:
-                      - ip
-                      type: object
-                    type: array
                   hpa:
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
@@ -160601,20 +160019,6 @@ spec:
                     type: array
                   hostNetwork:
                     type: boolean
-                  host_aliases:
-                    items:
-                      properties:
-                        hostnames:
-                          items:
-                            type: string
-                          type: array
-                          x-kubernetes-list-type: atomic
-                        ip:
-                          type: string
-                      required:
-                      - ip
-                      type: object
-                    type: array
                   hpa:
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
@@ -161324,20 +160728,6 @@ spec:
                     type: array
                   hostNetwork:
                     type: boolean
-                  host_aliases:
-                    items:
-                      properties:
-                        hostnames:
-                          items:
-                            type: string
-                          type: array
-                          x-kubernetes-list-type: atomic
-                        ip:
-                          type: string
-                      required:
-                      - ip
-                      type: object
-                    type: array
                   hpa:
                     properties:
                       behaviour:
@@ -162514,20 +161904,6 @@ spec:
                 type: array
               hostNetwork:
                 type: boolean
-              host_aliases:
-                items:
-                  properties:
-                    hostnames:
-                      items:
-                        type: string
-                      type: array
-                      x-kubernetes-list-type: atomic
-                    ip:
-                      type: string
-                  required:
-                  - ip
-                  type: object
-                type: array
               image:
                 properties:
                   pullPolicy:
