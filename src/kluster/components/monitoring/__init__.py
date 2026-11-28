@@ -84,6 +84,13 @@ each control plane by a node scrape of the component's own
 (`etcd_scrape_spec`). A row a store ignores for any reason raises
 `MetricsDropped` (`rules`).
 
+**kube-state-metrics publishes a database's last base backup**
+(`custom_resources`): the time the Barman Cloud plugin records on each
+database's `ObjectStore`, under the retention class the store is labelled
+with, which the backup-freshness family reads under the class's reach
+(`rules`), so a database is watched from its declaration on. It reads the
+stores in every namespace, under a grant the chart adds to its role.
+
 **The control planes are read by `kluster.lib.monitoring.readings`**, each
 reading defined once: its recording rule and the SLO alerts over it are rule
 groups of their own (`rules.READING_GROUPS`), and the `Control planes`
@@ -187,7 +194,15 @@ import pulumi_random as random
 
 from kluster import conventions
 from kluster.components.backup import s3_endpoint
-from kluster.components.monitoring import dashboard, memory, oci_metrics, rules, state_backend, stores
+from kluster.components.monitoring import (
+    custom_resources,
+    dashboard,
+    memory,
+    oci_metrics,
+    rules,
+    state_backend,
+    stores,
+)
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.operator_updates import marked_spec, marked_values
 from kluster.components.monitoring.stores import Store, stack_fullname
@@ -635,6 +650,9 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
         'kube-state-metrics': {
             **UNCONSTRAINED.pod_fields_json(),
             'vmScrape': {'spec': {'endpoints': [dict(KUBE_STATE_METRICS_ENDPOINT)]}},
+            # The series it publishes off custom resources, a database's
+            # last base backup among them, and its grant to read them.
+            **custom_resources.values(),
         },
     }
 

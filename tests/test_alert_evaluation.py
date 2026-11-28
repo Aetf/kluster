@@ -19,7 +19,7 @@ silent in some check.
 
 Where a family is derived from rows, its cases are derived from the same rows:
 a CronJob's series for each row of `conventions.schedule.SCHEDULED_JOBS`, a
-backup source for each retention class, and a target for each job the
+VolSync source and a database's store for each retention class, and a target for each job the
 scrape-target family watches, read off its declared rules. Times inside a case
 are the row's own: its period, its deadline and its `max_age`.
 
@@ -60,10 +60,14 @@ from kluster.components.monitoring import EVALUATION_INTERVAL
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
     BACKUP_SYNC_TIME,
+    BASE_BACKUP_STORE_CREATED,
+    BASE_BACKUP_TIME,
     CLASS_LABEL,
     HEARTBEAT,
+    KIND_LABEL,
     KUBECONFIG_COPY,
     SCRAPER_DOWN,
+    SERVER_LABEL,
     TARGET_DOWN_PENDING,
     TIER_LABEL,
     target_down,
@@ -484,11 +488,58 @@ def nodes(group: Group) -> Iterator[Case]:
 
 # -- backup-freshness ---------------------------------------------------------------
 
+#: The labels kube-state-metrics gives each series it publishes off a
+#: database's store, beside those of its configuration
+#: (`components.monitoring.custom_resources.OBJECT_STORE`).
+OBJECT_STORE = {
+    'customresource_group': 'barmancloud.cnpg.io',
+    'customresource_version': 'v1',
+    KIND_LABEL: 'ObjectStore',
+}
 
-def _source(name: str, retention: backup.RetentionClass, syncs: Sequence[dt.timedelta], until: dt.timedelta) -> Series:
+#: The same for a VolSync source.
+REPLICATION_SOURCE = {
+    'customresource_group': 'volsync.backube',
+    'customresource_version': 'v1alpha1',
+    KIND_LABEL: 'ReplicationSource',
+}
+
+
+def _source(
+    name: str,
+    retention: backup.RetentionClass,
+    syncs: Sequence[dt.timedelta],
+    until: dt.timedelta,
+    kind: Labels = REPLICATION_SOURCE,
+) -> Series:
     """A backup source of the class, in the namespace `app`, that synced at each of `syncs`."""
-    labels = {'namespace': 'app', 'name': name, CLASS_LABEL: retention.name, **KSM}
+    labels = {'namespace': 'app', 'name': name, CLASS_LABEL: retention.name, **kind, **KSM}
     return series(BACKUP_SYNC_TIME, labels, {at: timestamp(at) for at in syncs}, until, BACKUP_CLOCK)
+
+
+def _store(
+    name: str, retention: backup.RetentionClass, backups: Mapping[str, Sequence[dt.timedelta]], until: dt.timedelta
+) -> list[Series]:
+    """A database's store of the class, in the namespace `app`, created at the case's start, and its base backups.
+
+    kube-state-metrics publishes its creation, and a series per server name
+    with a successful base backup, whose value is that backup's time.
+    """
+    labels = {'namespace': 'app', 'name': name, CLASS_LABEL: retention.name, **OBJECT_STORE, **KSM}
+    start = dt.timedelta(0)
+    return [
+        series(BASE_BACKUP_STORE_CREATED, labels, {start: timestamp(start)}, until, BACKUP_CLOCK),
+        *(
+            series(
+                BASE_BACKUP_TIME,
+                {**labels, SERVER_LABEL: server},
+                {at: timestamp(at) for at in times},
+                until,
+                BACKUP_CLOCK,
+            )
+            for server, times in backups.items()
+        ),
+    ]
 
 
 def _every(period: dt.timedelta, until: dt.timedelta) -> list[dt.timedelta]:
@@ -496,20 +547,29 @@ def _every(period: dt.timedelta, until: dt.timedelta) -> list[dt.timedelta]:
 
 
 def backup_freshness(group: Group) -> Iterator[Case]:
-    """For each retention class, a source that stops syncing beside one that keeps syncing.
+    """For each retention class, a source that stops syncing beside one that keeps syncing; and the same of databases.
 
-    Every class's sources are written in every case, the classes apart from
-    the case's own syncing throughout, so a rule that read another class's
-    sources would fire on them.
+    A database's store whose base backups stop, one whose base backups never
+    succeed, which its creation stands in for, and one that keeps on beside
+    the entry of an earlier generation it no longer archives; with a VolSync
+    source of the stopped store's namespace and name syncing throughout, which
+    the rule keeps apart from it by kind. Every class's backups are written in
+    every case, the classes apart from the case's own backing up throughout,
+    so a rule that read another class's would fire on them.
     """
     for retention in backup.RETENTION_CLASSES:
         rule = group.rule('BackupStale', **{CLASS_LABEL: retention.name})
         age = backup.max_age(retention.period)
         until = age + 2 * BACKUP_CLOCK
+        before, after = age - 2 * BACKUP_CLOCK, age + 2 * BACKUP_CLOCK
         others = [
-            _source(f'{other.name}-data', other, _every(other.period / 2, until), until)
+            one
             for other in backup.RETENTION_CLASSES
             if other != retention
+            for one in (
+                _source(f'{other.name}-data', other, _every(other.period / 2, until), until),
+                *_store(f'{other.name}-db', other, {f'{other.name}-db-g0': _every(other.period / 2, until)}, until),
+            )
         ]
         yield Case(
             f'{retention.name}: one source stops syncing, another keeps on',
@@ -519,9 +579,33 @@ def backup_freshness(group: Group) -> Iterator[Case]:
                 *others,
             ],
             [
-                Check(age - 2 * BACKUP_CLOCK, rule['alert']),
-                Check(age + 2 * BACKUP_CLOCK, rule['alert'], [Alert(rule, {'namespace': 'app', 'name': 'stopped'})]),
+                Check(before, rule['alert']),
+                Check(
+                    after,
+                    rule['alert'],
+                    [Alert(rule, {'namespace': 'app', 'name': 'stopped', KIND_LABEL: 'ReplicationSource'})],
+                ),
             ],
+            BACKUP_CLOCK,
+        )
+        stale = [
+            Alert(rule, {'namespace': 'app', 'name': name, KIND_LABEL: 'ObjectStore'}) for name in ('never', 'stopped')
+        ]
+        yield Case(
+            f'{retention.name}: base backups stop on one database, never succeed on another, and keep on on a third',
+            [
+                *_store('stopped', retention, {'stopped-g0': [dt.timedelta(0)]}, until),
+                _source('stopped', retention, _every(retention.period / 2, until), until),
+                *_store('never', retention, {}, until),
+                *_store(
+                    'running',
+                    retention,
+                    {'running-g0': [dt.timedelta(0)], 'running-g1': _every(retention.period / 2, until)},
+                    until,
+                ),
+                *others,
+            ],
+            [Check(before, rule['alert']), Check(after, rule['alert'], stale)],
             BACKUP_CLOCK,
         )
 
