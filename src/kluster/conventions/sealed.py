@@ -33,6 +33,7 @@ says what a prefix on every name would otherwise have to.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -62,6 +63,11 @@ __all__ = (
     'ETCD_WRITER_KEY',
     'NAMESPACE_WRITER_KEYS',
     'OCI_METRICS',
+    'QBITTORRENT_API_KEY',
+    'QBITTORRENT_API_KEY_ALPHABET',
+    'QBITTORRENT_API_KEY_FORM',
+    'QBITTORRENT_API_KEY_LENGTH',
+    'QBITTORRENT_API_KEY_PREFIX',
     'READER_KEYS_BY_SCOPE',
     'STATE_UPKEEP_BUNDLE',
     'VALUES',
@@ -334,6 +340,41 @@ AUTHELIA_STORAGE_KEY = SealedValue(
 )
 
 
+#: qBittorrent's API key, which seedwatch sends as `Authorization: Bearer`
+#: and the server's interface holds as `WebUI\APIKey`: the one thing that admits a request to the
+#: server's API without a sign-in. Drawn here, in the form below,
+#: and sealed by `credentials derived qbittorrent-api-key generate`, so no
+#: person types or holds it. Strict, in the server's namespace, because one
+#: Secret reads it under one name, and both pods read it from that Secret: the
+#: server's init container, which writes it into the profile, and seedwatch.
+QBITTORRENT_API_KEY = SealedValue(
+    name='qbittorrent-api-key',
+    namespace='qbittorrent',
+    keys=('api-key',),
+    stack=STACK_NAMES.apps,
+    sealed_by=SealingCommand('qbittorrent-api-key', 'generate'),
+)
+
+#: What a qBittorrent API key starts with, and how many characters follow:
+#: the server takes a key of exactly that prefix and length, and drops any
+#: other without a word, so that every request bearing it is refused
+#: (`Utils::APIKey::isValid`, `src/base/utils/apikey.cpp` at the pinned
+#: release).
+QBITTORRENT_API_KEY_PREFIX = 'qbt_'
+QBITTORRENT_API_KEY_LENGTH = 28
+
+#: The characters a key is drawn from after its prefix: the alphabet the
+#: server's own generator draws from (`Utils::Password::generate`), none of
+#: which its settings store quotes.
+QBITTORRENT_API_KEY_ALPHABET = '23456789ABCDEFGHIJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz'
+
+#: A key as it is drawn, which the draw produces and the server's settings
+#: merge refuses anything but.
+QBITTORRENT_API_KEY_FORM = re.compile(
+    f'{re.escape(QBITTORRENT_API_KEY_PREFIX)}[{QBITTORRENT_API_KEY_ALPHABET}]{{{QBITTORRENT_API_KEY_LENGTH}}}'
+)
+
+
 #: The stack that declares what reads a backed namespace's writer keys, for
 #: each namespace where that is not `apps`: a namespace the platform holds,
 #: whose consumers `k8s-base` declares beside the rest of that namespace -- the
@@ -413,6 +454,7 @@ VALUES: Mapping[str, SealedValue] = MappingProxyType(
             ETCD_DRILL_IDENTITY,
             DKIM_EXIM,
             AUTHELIA_STORAGE_KEY,
+            QBITTORRENT_API_KEY,
             *NAMESPACE_WRITER_KEYS,
         )
     }

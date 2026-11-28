@@ -283,6 +283,18 @@ _ORDER = """when to run what:
          legacy cluster is gone it is held nowhere else; losing it costs a
          new key under a new selector, and no data.
 
+  drawing qBittorrent's API key
+    credentials derived qbittorrent-api-key generate
+         Once, after k8s-base runs the sealed-secrets controller and ahead
+         of the merge that wires qBittorrent into apps, and again after the
+         cluster is rebuilt. Draws the key in the form the server takes,
+         seals it to the cluster, and writes the ciphertext into the apps
+         stack's config; commit Pulumi.apps.yaml. It is never read back,
+         so running it again is the rotation: the next apps apply changes
+         the Secret, and Reloader rolls the server and seedwatch, which
+         read the key at their start alone. The server also holds it in
+         the clear in its profile, and so in the profile's backups.
+
   after the cluster is rebuilt
     credentials derived authelia-storage-key seal
          Authelia's storage encryption key is escrowed, so its Secret is
@@ -1614,7 +1626,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
         sealed_verbs = sealed_row.add_subparsers(dest='action', required=True, metavar='<verb>')
         sealed_take = sealed_verbs.add_parser(
-            'record',
+            sealed_record.verb,
             help=f"seal what is {sealed_record.taken} into the {sealed_record.sealed.stack} stack's config",
             description=(
                 "Print the steps that produce it, take its value without echoing it, fetch the cluster's "
@@ -1637,6 +1649,32 @@ def build_parser() -> argparse.ArgumentParser:
                 ),
             )
         _add_bundle_dir(sealed_take)
+
+    # The rows drawn here whose one consumer is in the cluster: nothing outside
+    # makes them, and `generate` seals what it draws.
+    for sealed_draw in devices.SEALED_DRAWS.values():
+        drawn_row = rows.add_parser(
+            sealed_draw.member,
+            help=f'{sealed_draw.title}, drawn here and sealed to the cluster',
+            description=(
+                f'{sealed_draw.title} is {sealed_draw.drawn}. Its one consumer is in the cluster, so this side '
+                f'seals it and writes the ciphertext where the {sealed_draw.sealed.stack} stack reads it. '
+                f'{sealed_draw.kept}'
+            ),
+        )
+        drawn_verbs = drawn_row.add_subparsers(dest='action', required=True, metavar='<verb>')
+        drawing = drawn_verbs.add_parser(
+            sealed_draw.verb,
+            help=f"draw it and seal it into the {sealed_draw.sealed.stack} stack's config",
+            description=(
+                f"Hold the {sealed_draw.sealed.stack} stack to exist, fetch the cluster's sealing certificate with "
+                "the kubeconfig in the physical stack's state, draw a fresh value, seal it with kubeseal, and write "
+                f"the ciphertext in the clear into the {sealed_draw.sealed.stack} stack's config, reading it back. "
+                'Then commit the config. Running it again is the rotation, and is the seal again after a rebuild of '
+                'the cluster: the value cannot be read back, so each run draws a fresh one.'
+            ),
+        )
+        _add_bundle_dir(drawing)
 
     # The escrowed rows: the secrets no provider mints, whose ciphertexts are
     # committed and open with the one recovery key the kit holds. Which verbs a
@@ -2334,13 +2372,19 @@ def main(argv: list[str] | None = None) -> int:
                 device = devices.DEVICES[member]
                 open_stack = _opener(args, store, registry)
                 devices.seal(device, stack=open_stack(device.stack), sealer=_sealer(open_stack))
-            case ('derived', member, 'record') if member in devices.SEALED_RECORDS:
+            case ('derived', member, verb) if member in devices.SEALED_RECORDS and (
+                verb == devices.SEALED_RECORDS[member].verb
+            ):
                 sealed_record = devices.SEALED_RECORDS[member]
                 devices.record_sealed(
                     sealed_record,
                     sealer=_sealer(_opener(args, store, registry)),
                     given={field.name: getattr(args, field.dest) for field in sealed_record.fields},
                 )
+            case ('derived', member, verb) if member in devices.SEALED_DRAWS and (
+                verb == devices.SEALED_DRAWS[member].verb
+            ):
+                devices.generate_sealed(devices.SEALED_DRAWS[member], sealer=_sealer(_opener(args, store, registry)))
             # The escrowed rows. generate -> escrow -> push: the value reaches
             # the slot the map names for it in the same run, and the push lives
             # here rather than in the registry so that opening an escrow never

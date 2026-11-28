@@ -961,9 +961,26 @@ def _sealed_record(member: str) -> Row:
     return Row(
         register=record.register,
         source=Manual(
-            record.title, record.console, command=f'credentials derived {record.member} record', taken=record.taken
+            record.title,
+            record.console,
+            command=f'credentials derived {record.member} {record.verb}',
+            taken=record.taken,
         ),
         targets=(SealedSecret(record.sealed),),
+    )
+
+
+def _sealed_draw(member: str) -> Row:
+    """A §3 row drawn here whose one delivery is a seal (`devices.SEALED_DRAWS`), from that table.
+
+    Minted, for the reason the etcd drill identity is: asking again draws a
+    different value, which is the rotation, and nothing holds it to push.
+    """
+    draw = devices.SEALED_DRAWS[member]
+    return Row(
+        register=draw.register,
+        source=Minted(f'credentials derived {draw.member} {draw.verb}'),
+        targets=(SealedSecret(draw.sealed),),
     )
 
 
@@ -1423,6 +1440,7 @@ ROWS: dict[str, Row] = {
     ),
     'alert-webhook': _sealed_record('alert-webhook'),
     'dkim-exim': _sealed_record('dkim-exim'),
+    'qbittorrent-api-key': _sealed_draw('qbittorrent-api-key'),
     derived.DRILL_CREDENTIALS_ROW: Row(
         register='Drill-environment credentials',
         # One row over five secrets, the way each ZeroTier row is one cell
