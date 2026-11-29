@@ -18,8 +18,7 @@ NAS, which the home site alone reaches (`NasClaim.constraints`). The GPU it
 transcodes on keeps it to the node offering it
 (`kluster.components.apps.GPU_HOLD`). Its data claim is handed both, so its
 mover binds it on a home node that offers the GPU. Its rollout is
-`Recreate`: the server's database is SQLite, one process's, and the GPU is
-one device, which a second pod would wait for.
+`Recreate`: the server's database is SQLite, one process's.
 
 **What it keeps, and where** (rfc-008 §4.2):
 
@@ -111,11 +110,12 @@ for discovery on `DISCOVERY_PORT` on every IPv4 address of the pod; the port
 is fixed in the server's code, so an exposure whose discovery row states
 another is refused.
 
-**The server transcodes on the A380**, requesting one
-`kluster.components.gpu.GPU_RESOURCE`, which the device plugin offers from
-the GPU bound to the worker. The render node reaches the container with the
-ownership and mode it has on the node, where udev gives every render node
-mode 0666 (systemd's `50-udev-default.rules`), so the pod's user opens it.
+**The server transcodes on the A380**, through the namespace's request of
+the GPU (`kluster.components.gpu.gpu_request`), which the device plugin
+serves from the GPU bound to the worker. The render node reaches the
+container with the ownership and mode it has on the node, where udev gives
+every render node mode 0666 (systemd's `50-udev-default.rules`), so the
+pod's user opens it.
 
 The image is `jellyfin/jellyfin`, pinned as `versions:image-jellyfin`, and
 the init containers run the same image. Its image config names no user, so
@@ -133,7 +133,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import GPU_HOLD, Backend, Exposed, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
-from kluster.components.gpu import GPU_RESOURCE
+from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Held, Port, Route
@@ -336,6 +336,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
     derived: NasClaim
     media: NasClaim
     network: k8s.core.v1.ConfigMap
+    gpu: GpuRequest
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
     exposed: Exposed
@@ -373,6 +374,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
         # claims take the plain name, and wait for the namespace through opts.
         namespace = self.namespace.namespace.metadata.name
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
+        self.gpu = gpu_request(f'{name}-gpu', namespace=namespace, opts=self.child_opts())
 
         self.derived = nas_claim(
             f'{name}-derived', 'derived', NAS_DERIVED, namespace=NAME, read_only=False, opts=in_namespace
@@ -449,6 +451,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
             # configuration from.
             enable_service_links=False,
             **self.data.constraints.pod_fields(),
+            **self.gpu.pod_fields(),
             host_aliases=issuer_aliases(issuer),
             security_context=k8s.core.v1.PodSecurityContextArgs(
                 run_as_non_root=True,
@@ -498,9 +501,8 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                     startup_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10, failure_threshold=60),
                     readiness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10, timeout_seconds=5),
                     liveness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=30, timeout_seconds=10),
-                    resources=k8s.core.v1.ResourceRequirementsArgs(
-                        requests={'cpu': '200m', 'memory': '512Mi', GPU_RESOURCE: '1'},
-                        limits={'cpu': '4', 'memory': '4Gi', GPU_RESOURCE: '1'},
+                    resources=self.gpu.resources(
+                        requests={'cpu': '200m', 'memory': '512Mi'}, limits={'cpu': '4', 'memory': '4Gi'}
                     ),
                     security_context=_container_security(),
                     volume_mounts=[

@@ -313,7 +313,7 @@ def test_the_pod_is_handed_no_variable_under_the_servers_prefix_but_its_own(decl
 
 
 def test_the_server_never_runs_beside_itself(declared: Recorder) -> None:
-    """Its database is one process's and the GPU one device, so a rollout stops the old pod before it starts the new one."""
+    """Its database is one process's, so a rollout stops the old pod before it starts the new one."""
     (deployment,) = in_namespace(declared, DEPLOYMENT)
 
     assert deployment['spec']['strategy']['type'] == 'Recreate'

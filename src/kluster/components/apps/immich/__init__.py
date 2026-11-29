@@ -16,16 +16,21 @@ the ported ciphertexts are sealed to it (declarative/workloads.md §5):
 **The server runs at the home site, and the machine-learning service beside
 the GPU.** The library is on the NAS, which the home site alone reaches, so
 the server states the NAS claim's constraints (`NasClaim.constraints`). Both
-the server and the machine-learning service request the GPU, one
-`kluster.components.gpu.GPU_RESOURCE` each, the server for ffmpeg's QSV
-transcodes and the service for OpenVINO, which keeps each to the node offering
-it (`kluster.components.apps.GPU_HOLD`); the service's cache claim keeps it there
-too, and is handed the GPU's hold, so that the destination of a move of the
-claim, which binds it in the service's stead, binds it on a node offering the
-GPU (cluster/storage.md §3.1). The component declares nothing else that holds
-it to a site (`kluster.lib.k8s.UNCONSTRAINED`), so the scheduler places the
-database, its Redis and the watchdog. Each rollout is `Recreate`, since the
-GPU is one device a second pod would wait for.
+the server and the machine-learning service use the GPU, through the
+namespace's one request of it (`kluster.components.gpu.gpu_request`), the
+server for ffmpeg's QSV transcodes and the service for OpenVINO, which keeps
+each to the node offering it (`kluster.components.apps.GPU_HOLD`); the
+service's cache claim keeps it there too, and is handed the GPU's hold, so
+that the destination of a move of the claim, which binds it in the service's
+stead, binds it on a node offering the GPU (cluster/storage.md §3.1). The
+component declares nothing else that holds it to a site
+(`kluster.lib.k8s.UNCONSTRAINED`), so the scheduler places the database, its
+Redis and the watchdog. The server's rollout is `Recreate`, since it
+migrates the database as it starts, which a predecessor still serving would
+run against (`_STOP_FIRST`). The service's and Redis's rollouts start the
+successor beside its predecessor, the Deployment's default: the GPU is shared
+among the containers that request it (`kluster.components.gpu.gpu_values`),
+so the service's successor starts while its predecessor still holds it.
 
 **What it keeps, and where** (rfc-008 §4.2):
 
@@ -127,7 +132,7 @@ from kluster.components.apps import (
 from kluster.components.apps.database import Database, Drill, Recovery, Resources, database
 from kluster.components.apps.immich import watchdog
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
-from kluster.components.gpu import GPU_RESOURCE
+from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.backup import PRECIOUS
 from kluster.conventions.routes import Exposure, Held, Proxied, Route
 from kluster.conventions.sso import Client, Issuer, redirect_uris
@@ -271,15 +276,12 @@ _DATABASE_GIB = 5
 
 #: What each workload asks for and is held to (rfc-008 §6.1): the server's and
 #: the service's memory from what each runs at and its 30-day peak, the
-#: database's and Redis's together 1.1 GiB and 2 GiB.
-_SERVER_RESOURCES = k8s.core.v1.ResourceRequirementsArgs(
-    requests={'cpu': '1', 'memory': '2Gi', GPU_RESOURCE: '1'},
-    limits={'cpu': '8', 'memory': '5Gi', GPU_RESOURCE: '1'},
-)
-_ML_RESOURCES = k8s.core.v1.ResourceRequirementsArgs(
-    requests={'cpu': '500m', 'memory': '1Gi', GPU_RESOURCE: '1'},
-    limits={'cpu': '6', 'memory': '5Gi', GPU_RESOURCE: '1'},
-)
+#: database's and Redis's together 1.1 GiB and 2 GiB. The server and the
+#: service are given the GPU beside these, by the namespace's request of it.
+_SERVER_REQUESTS = {'cpu': '1', 'memory': '2Gi'}
+_SERVER_LIMITS = {'cpu': '8', 'memory': '5Gi'}
+_ML_REQUESTS = {'cpu': '500m', 'memory': '1Gi'}
+_ML_LIMITS = {'cpu': '6', 'memory': '5Gi'}
 _DATABASE_RESOURCES = Resources(
     requests={'cpu': '250m', 'memory': '1Gi'},
     limits={'cpu': '2', 'memory': '1792Mi'},
@@ -294,6 +296,18 @@ _EXPORTER_RESOURCES = k8s.core.v1.ResourceRequirementsArgs(
     requests={'cpu': '10m', 'memory': '16Mi'},
     limits={'cpu': '100m', 'memory': '64Mi'},
 )
+
+#: The server's rollout, which stops the old pod before it starts the new one.
+#: The server migrates the database as it starts: its bootstrap runs the
+#: migrations, updates the vector extension and drops the ones it no longer
+#: uses, all inside `withLock(DatabaseLock.Migrations)`
+#: (`server/src/services/database.service.ts`, `onBootstrap`, at the pinned
+#: v3.3.3). That lock is a Postgres advisory lock held for the bootstrap alone
+#: (`acquireLock` in `server/src/repositories/database.repository.ts`), so it
+#: keeps a second start out and not a server already serving. A successor of
+#: another version started beside its predecessor would change the schema
+#: under it.
+_STOP_FIRST = k8s.apps.v1.DeploymentStrategyArgs(type='Recreate')
 
 #: The libraries the instance preloads: pgvecto.rs's and VectorChord's, as the
 #: legacy instance does.
@@ -565,9 +579,15 @@ def _secret_env(name: str, selector: k8s.core.v1.SecretKeySelectorArgs) -> k8s.c
 
 
 def _server(
-    image: ImagePin, *, library: NasClaim, config: pulumi.Input[str], constraints: Constraints, issuer: Issuer
+    image: ImagePin,
+    *,
+    library: NasClaim,
+    config: pulumi.Input[str],
+    constraints: Constraints,
+    issuer: Issuer,
+    gpu: GpuRequest,
 ) -> k8s.core.v1.PodSpecArgs:
-    """The server's pod: the library at `MEDIA`, the configuration at `CONFIG_FILE`, the database, Redis and the service by name, the issuer at its alias."""
+    """The server's pod: the library at `MEDIA`, the configuration at `CONFIG_FILE`, the database, Redis and the service by name, the issuer at its alias, the GPU."""
     # The operator's Secret of the owner's credential (CloudNativePG's
     # `<cluster>-app`).
     owner = f'{DATABASE}-app'
@@ -596,7 +616,7 @@ def _server(
         startup_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=10, timeout_seconds=10, failure_threshold=30),
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=10, timeout_seconds=5, failure_threshold=3),
         liveness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=30, timeout_seconds=10, failure_threshold=6),
-        resources=_SERVER_RESOURCES,
+        resources=gpu.resources(requests=_SERVER_REQUESTS, limits=_SERVER_LIMITS),
         security_context=_container_security(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='library', mount_path=MEDIA),
@@ -607,6 +627,7 @@ def _server(
         automount_service_account_token=False,
         enable_service_links=False,
         **(constraints & library.constraints & GPU_HOLD).pod_fields(),
+        **gpu.pod_fields(),
         host_aliases=issuer_aliases(issuer),
         security_context=_pod_security(USER),
         containers=[container],
@@ -626,8 +647,8 @@ def _server(
     )
 
 
-def _machine_learning(image: ImagePin, cache: Claim) -> k8s.core.v1.PodSpecArgs:
-    """The machine-learning service's pod: its models on their claim, placed as the claim records."""
+def _machine_learning(image: ImagePin, cache: Claim, gpu: GpuRequest) -> k8s.core.v1.PodSpecArgs:
+    """The machine-learning service's pod: its models on their claim, placed as the claim records, the GPU."""
     ping = k8s.core.v1.HTTPGetActionArgs(path='/ping', port='http')
     container = k8s.core.v1.ContainerArgs(
         name='machine-learning',
@@ -645,7 +666,7 @@ def _machine_learning(image: ImagePin, cache: Claim) -> k8s.core.v1.PodSpecArgs:
         startup_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=10, failure_threshold=60),
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=10),
         liveness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=30, timeout_seconds=10),
-        resources=_ML_RESOURCES,
+        resources=gpu.resources(requests=_ML_REQUESTS, limits=_ML_LIMITS),
         security_context=_container_security(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='cache', mount_path=CACHE)],
     )
@@ -653,6 +674,7 @@ def _machine_learning(image: ImagePin, cache: Claim) -> k8s.core.v1.PodSpecArgs:
         automount_service_account_token=False,
         enable_service_links=False,
         **cache.constraints.pod_fields(),
+        **gpu.pod_fields(),
         security_context=_pod_security(USER),
         containers=[container],
         volumes=[_claim_volume('cache', cache.claim.metadata.name)],
@@ -772,6 +794,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
     namespace: ApplicationNamespace
     redis_password: crds.bitnami.v1alpha1.SealedSecret
     config: crds.bitnami.v1alpha1.SealedSecret
+    gpu: GpuRequest
     library: NasClaim
     cache: Claim
     database: Database
@@ -823,6 +846,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         # objects wait for it here.
         namespace = self.namespace.namespace.metadata.name
         behind = self.child_opts(depends_on=[self.namespace.namespace])
+        self.gpu = gpu_request(f'{name}-gpu', namespace=namespace, opts=self.child_opts())
 
         self.redis_password = sealed_value(f'{name}-redis-password', REDIS, ciphertext=redis, opts=behind)
         self.config = sealed_secret(
@@ -872,6 +896,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             REDIS_LABELS,
             _redis(redis_image, exporter_image, self.constraints),
             namespace=namespace,
+            strategy=None,
             reload=True,
         )
         self.redis_service = self._service(f'{name}-redis', REDIS_SERVICE, REDIS_LABELS, REDIS_PORT, 'redis', namespace)
@@ -879,8 +904,9 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             f'{name}-machine-learning',
             ML_SERVICE,
             ML_LABELS,
-            _machine_learning(ml_image, self.cache),
+            _machine_learning(ml_image, self.cache, self.gpu),
             namespace=namespace,
+            strategy=None,
             annotations=self.cache.pod_annotations,
         )
         self.ml_service = self._service(f'{name}-machine-learning', ML_SERVICE, ML_LABELS, ML_PORT, 'http', namespace)
@@ -895,8 +921,10 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
                 config=self.config.metadata.name,
                 constraints=self.constraints,
                 issuer=issuer,
+                gpu=self.gpu,
             ),
             namespace=namespace,
+            strategy=_STOP_FIRST,
             selector=SERVER_LABELS,
             reload=True,
         )
@@ -934,12 +962,15 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         pod: k8s.core.v1.PodSpecArgs,
         *,
         namespace: pulumi.Input[str],
+        strategy: k8s.apps.v1.DeploymentStrategyArgs | None,
         selector: Mapping[str, str] | None = None,
         reload: bool = False,
         annotations: Mapping[str, str] | None = None,
     ) -> k8s.apps.v1.Deployment:
-        """One replica of `pod`, stopped before its successor starts, rolled by Reloader where it reads a Secret at its start.
+        """One replica of `pod`, rolled by Reloader where it reads a Secret at its start.
 
+        `strategy` is how it rolls, each Deployment's own: `None` is the
+        Deployment's default, the successor started beside its predecessor.
         `annotations` are its pod's, the blockio class of a claim it mounts.
         """
         return k8s.apps.v1.Deployment(
@@ -951,7 +982,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             ),
             spec=k8s.apps.v1.DeploymentSpecArgs(
                 replicas=1,
-                strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
+                strategy=strategy,
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(selector or labels)),
                 template=k8s.core.v1.PodTemplateSpecArgs(
                     metadata=k8s.meta.v1.ObjectMetaArgs(

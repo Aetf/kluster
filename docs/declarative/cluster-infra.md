@@ -486,6 +486,18 @@ classes its objects fall into (§1.2):
     `GpuDevicePlugin` gains a priority class field, which a test reading
     the bundled definition reports. What the removal deletes is listed
     where the layer is written, in `components.gpu`.
+    **The plugin shares the GPU**: its `sharedDevNum` caps how many
+    containers it hands one GPU to at once, where the chart's default
+    of one leaves every container after the first Pending while the
+    first holds the GPU. It is a cap and not a budget, since the plugin
+    divides nothing of the card among them, and it is set above the
+    most containers that request the GPU at once, with its value and
+    its reason in `components.gpu`. The cap is a removable layer too:
+    it goes with the plugin, once a release of Intel's GPU resource
+    driver allocates one GPU to more than one claim and that driver
+    allocates the A380 instead. A pod requests the GPU through
+    `components.gpu`'s request alone (workloads.md §1), so that change
+    touches no application.
 8.  **The small standing set the legacy cluster already proved**
     (nodes.md §4.4 counted them as "kept as-is" but this list never
     named them — explicit now so the closed list is honest):
