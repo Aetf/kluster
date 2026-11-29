@@ -8,10 +8,9 @@ baseline to beat is the legacy Vultr VPS at $30/mo all-in.
 
 > **Status**: as decided 2026-08-22 — **cloud site = OCI, 3× A1.Flex
 > (2 OCPU / 8 GB) combined control-plane + ingress nodes** (§3.1–3.2);
-> homelab VM is a pure worker (§4); Vultr is the scripted fallback. All
-> prices are as-of August 2026, USD, verified against official price
-> pages/APIs, and must be re-verified in the provider calculators before
-> commit. Both pools are declared in code — the node names and
+> homelab VM is a pure worker (§4). All prices are as-of August 2026,
+> USD, verified against official price pages/APIs, and must be
+> re-verified in the provider calculators before commit. Both pools are declared in code — the node names and
 > OCPU/RAM/boot-volume numbers of §3.1 live in `kluster.conventions` and
 > the `physical` stack builds instances from them, and the same stack
 > declares the homelab VM of §4 (`HomelabHost`, `components/homelab`),
@@ -255,11 +254,15 @@ scheduler places on the node, each written in `etcd-disk-writer`
 5.  **Rule: an application's writes to the boot volume run in
     containerd's `blockio` class `etcd-disk-writer`**, which caps each
     container's write bandwidth and write operations on every whole disk
-    of a control plane, the system disk among them (`components.talos`). The class is on every node, and a pod runs
-    in it when its component declares the class: monitoring's two stores
-    do (`components.monitoring`). On 2026-11-20 no application's pod is
-    in it; Aetf/kluster-ops#78's slice P2b puts there every pod with a
-    `local-path` claim. The capped containers that could all be
+    of a control plane, the system disk among them (`components.talos`).
+    The class is on every node, and a pod runs in it when it writes to a
+    `local-path` claim, which is on the disk the node's other writers
+    share: `kluster.lib.k8s.writer_annotations` gives the class to the
+    pod of every such claim (`components.apps.storage`), to a database
+    instance on `local-path` and to its restore drill
+    (`components.apps.database`), and to monitoring's two stores
+    (`components.monitoring`). A claim on a node volume or on the NAS is
+    a disk of its own and takes none. The capped containers that could all be
     placed on one control plane, those held at home left out, times the
     class's rates stay within 12 MB/s and 300 write operations a second;
     planning alone holds that sum. The class fails open on a device that
@@ -561,7 +564,7 @@ or resync becomes a billing decision. A bundled multi-TB pool (Vultr,
 Oracle) makes cross-site traffic architecturally free, so the design
 never has to think about it.
 
-### 3.1 Decision (2026-08-22): OCI selected, Vultr as scripted fallback
+### 3.1 Decision (2026-08-22): OCI selected
 
 Post-hike landscape at measured traffic (220 GB public + ~150–250 GB
 KubeSpan TX steady state, with multi-hundred-GB spike days):
@@ -618,11 +621,9 @@ allowance into *three* nodes — buying CP HA and ingress HA that no paid
 single-instance alternative offers at any similar price (§3.2); (c)
 this cluster's Tier-0 posture (§5: everything declarative, a rebuild
 the drill program covers, backups off-provider) is precisely the design
-that makes OCI's platform risk survivable — the Vultr fallback (vhp
-4 GB, $24, single node, ingress-only + homelab CP per architecture.md
-§6.5's superseded layout) is a stack config flip plus a DNS diff; the
-yearly offline day previews the flipped stack config to prove it still
-computes (operations.md §4 — designed; no offline day has run).
+that makes OCI's platform risk survivable: the loss of the whole
+tenancy is answered by Tier 0's cold standby, a single-node control
+plane on the homelab host, until the cloud pool is rebuilt (§5).
 
 ### 3.2 OCI deep dive: commercial model, service landscape, gotchas
 
@@ -694,8 +695,10 @@ $0.01/OCPU-h + $0.0015/GB-h; preemptible capacity is a flat −50%;
 E4 $0.025/OCPU-h. Egress beyond 10 TB: $0.0085/GB (NA). **Compute
 capacity reservations exist** (unused capacity bills at 85%) — a priced
 hedge against the A1 re-creation capacity hunt at worst-case ~$61/mo
-for the fleet's 6 OCPU / 24 GB; not recommended (the Vultr fallback is
-cheaper insurance), but it exists if OCI ever becomes load-bearing.
+for the fleet's 6 OCPU / 24 GB; not recommended (the capacity hold
+below already answers the hunt: a replacement is the only node ever
+created, while two serve), but it exists if OCI ever becomes
+load-bearing.
 
 **The node-shape math (accepted posture: "we always pay something",
 budget $50/mo).** A1 billing is *fungible*: OCPU-hours and GB-hours
@@ -973,15 +976,22 @@ by construction; Tier 0 remains the foundation everything else sits on:
     leisure. (The scratch CP VM's ~4 GiB comes out of the share the
     host keeps beside the worker, §4.2, so the worker keeps its size
     through the drill; the drill script is unwritten today.)
--   **Tier 1 — workload HA**: apps that support replication run
-    multi-replica across the pools (CNPG multi-instance, stateless ×2).
-    Even under full CP loss, running workloads keep serving — kubelet
-    and the Cilium datapath don't need the API to keep forwarding.
+-   **Tier 1 — workload HA, by rescheduling rather than replication**:
+    every application's workload runs one replica (`components.apps`),
+    and every database one instance with no standby
+    (`components.apps.database`, storage.md §5): a second instance
+    would share the first's site, node and disk, so a database's
+    durability is its archive. A pod a node's loss takes down is placed
+    again on a node it fits, and one whose claim keeps it to the lost
+    node is restored onto another (Tier 0). Even under full CP loss,
+    running workloads keep serving — kubelet and the Cilium datapath
+    don't need the API to keep forwarding.
 -   **Tier 2 — public-ingress HA (delivered by design)**: the NLB
     health-checks the three nodes; Envoy runs on all of them
-    (architecture.md §3.2–3.3). Only hath is single-instance by
-    protocol necessity (its dedicated VIP survives node loss; only the
-    cache volume ties it to a node at a time).
+    (architecture.md §3.2–3.3). hath alone is reached through one node
+    rather than all three, by protocol necessity (its dedicated VIP
+    survives node loss; only the cache volume ties it to a node at a
+    time).
 -   **Tier 3 — control-plane HA (delivered by design)**: etcd quorum
     across the three cloud nodes, same region, **one availability
     domain each** (fault domains are the tiebreak where a region offers
@@ -1000,9 +1010,6 @@ by construction; Tier 0 remains the foundation everything else sits on:
     snapshot restores, the fleet created again by the program with etcd
     empty and both cluster stacks applied again (operations.md §3.5);
     without it, the cold standby.
-    On the Vultr fallback this tier degrades to the superseded
-    homelab-CP layout (architecture.md §6.5) with the drill direction
-    flipped back.
 
 ## 6. Alternatives Considered
 
