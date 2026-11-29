@@ -994,10 +994,12 @@ by construction; Tier 0 remains the foundation everything else sits on:
     lose 2 → etcd disaster recovery from the surviving member
     (re-bootstrap single-member, scale back to 3 — minutes-to-an-hour of
     API downtime, and at most the writes of the last moment before the
-    loss lost; operations.md §3.6); lose all 3 → Tier 0: the cold
-    standby, or, with the account intact, the fleet created again by the
-    program with etcd empty and both cluster stacks applied again
-    (operations.md §3.5).
+    loss lost; operations.md §3.6); lose all 3 → Tier 0: with the
+    account intact, the newest etcd snapshot restored from the bucket,
+    up to an hour of writes lost (operations.md §3.7), or, where no
+    snapshot restores, the fleet created again by the program with etcd
+    empty and both cluster stacks applied again (operations.md §3.5);
+    without it, the cold standby.
     On the Vultr fallback this tier degrades to the superseded
     homelab-CP layout (architecture.md §6.5) with the drill direction
     flipped back.
