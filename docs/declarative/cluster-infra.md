@@ -1081,10 +1081,10 @@ All decided behavior from architecture.md §3, expressed as config:
     Envoy over SDS.
 -   **Egress Gateway**: not enabled. It refuses to start without BPF
     masquerading, which on this platform brings the legacy host-routing
-    switch with it (Datapath, above). Only hath would use it, for the
-    dedicated-VIP pattern's outbound half (architecture.md §3.2), and
-    hath's migration wave decides between it and an address of the
-    node's own (rfc-007 §15.3).
+    switch with it (Datapath, above). Nothing needs it: hath, the one
+    workload that leaves by an address of its own, leaves by the
+    reserved address on its node's primary private address, through the
+    node's masquerading (architecture.md §3.2, rfc-008 §5.4).
 -   **Route-level auth (the Authelia gate)**: the Gateway API
     **ExternalAuth HTTPRoute filter** (GEP-1494; **Cilium ≥1.20.2 —
     this sets the Cilium version floor**: the filter arrives in 1.20, and

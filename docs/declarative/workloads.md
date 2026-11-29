@@ -28,7 +28,7 @@ Every app is a `Component` subclass (putils, RFC-001) that owns:
 | Placement | the constraints a node fact forces or the component declares, through `Constraints` (`kluster.lib.k8s`), each built from the declaration that implies it: the home site, for a component that declares it keeps working while the uplink is down, and for a pod that mounts the NAS, reaches a home address, answers on the worker's own address or leaves by bulk egress, which the application base derives from what the component declares: the requirement, the device its exposure relays to, the reaches its namespace declares, a raw port the site forwards to the worker (`SiteForward`) and bulk egress through `declared_constraints` (`kluster.components.apps`), which takes the exposure and the namespace themselves, and the NAS through the claim (`NasClaim.constraints`); an architecture, where an image lacks one; and a pod kept to one node by the device it requests, or by the volume it mounts once bound, stated with no affinity, since the scheduler reads the request and the volume from the pod itself (`kept`). An audience on `lan` holds nothing. A pod its `Constraints` hold or keep runs at the held priority, and one they hold at home stays on its node while the control plane cannot reach the node. Where a pod runs is the scheduler's, and an assumed placement lives in a plan alone (nodes.md §1.1) | architecture.md §1.1, §3.6 |
 | GPU | a pod that uses the GPU states it through `components.gpu`'s request alone, `gpu_request`, one per namespace: the pod spec takes its `pod_fields`, the claims the pod names, and each container that uses the GPU takes its `resources`, which carry the claim that container consumes. Under the device plugin the request declares nothing, the pod names no claim, and each such container requests one `gpu.intel.com/i915`, as its request and as its limit. No component names the resource or the GPU's node, so what the GPU is requested as changes in `components.gpu` alone; what keeps the pod on the GPU's node is its hold (`GPU_HOLD`, under Placement). The plugin hands one GPU to several containers at once, up to its share cap, so a second pod that uses it starts beside the first rather than waiting for it | cluster-infra.md §1 item 7 |
 | Network policy | per-namespace default-deny + explicit allows, part of the component. `application_namespace` declares two policies. The default-deny: every pod in the namespace admits the namespace's own pods and the `ingress` entity, the identity of what a Gateway's Envoy forwards, and no other peer but the pod's own node, which Cilium admits whatever the policies say; another peer is admitted by a policy the component declares beside it, as `expose` does for a raw port's clients. The default-deny is on ingress alone. The egress block: deny rules alone, with default-deny off, which deny every pod private space outside the pod, Service and `lan` pool ranges and a node's listeners, the API's port among them, and leave the rest of its egress open, the balancer's public 6443 included; a reach (`Reach`) and the namespace's API clients (`ApiClients`) are its exceptions, declared on the namespace as below. Restricting egress to an allow-list is the component's: its first egress rule switches its pods to default-deny on egress, so that policy carries the allow to the cluster's DNS too, and the block still applies beneath it, since a deny outranks every allow | architecture.md §4.1, cluster-infra.md §2 |
-| Monitoring | scrape/dashboard labels per the legacy conventions (`release`, `grafana_dashboard`) so VictoriaMetrics/grafana pick them up | cluster-infra.md §1 |
+| Monitoring | a scrape target is a VictoriaMetrics scrape object, which vmagent reads wherever it is declared, with no label to select it by; a dashboard is a `ConfigMap` under the `grafana_dashboard` label (`kluster.components.monitoring.dashboard.SIDECAR_LABEL`), which the monitoring stack's dashboard sidecar hands to Grafana | cluster-infra.md §1 |
 
 What a component may **not** do: hostPort, hostNetwork, `externalIPs`
 (architecture.md §6.6); `type: NodePort`, or a LoadBalancer Service
@@ -259,22 +259,28 @@ per-app number:
 
 ## 4. Shaped patterns (the non-trivial apps)
 
--   **Dedicated-VIP workload (hath)**: LB Service requesting the
-    dedicated VIP + a `CiliumEgressGatewayPolicy` with `egressIP` = the
-    secondary private IP + a claim of its cache volume's class
-    (`cloud-block-<row>`, storage.md §6) + strict CPU
-    limits. All four pieces in the one component (architecture.md
-    §3.2), and none of them names a node: the volume's entry declares
-    that it follows the dedicated VIP, so the volume's node label and
-    the VIP are on the same machine by construction. The cache volume
-    and its claim are `protect=True` and moved-never-recreated
-    (storage.md §3.3).
--   **Split-horizon app (immich)**: one set of pods, two exposures
-    (`route` over a row whose `Exposure` is `SPLIT`, which the matrix
-    maps to both gateways) — the helper emits both routes and the
-    public CNAME, and the `dns` stack reads the same row for the LAN
-    rewrite. The immich LAN-direct rule (never via the cloud path) is
-    thereby structural.
+-   **Dedicated-VIP workload (hath)**: its row's one raw port at the
+    `Dedicated` front, which `expose` declares as a LoadBalancer Service
+    at the dedicated VIP (§1, Exposure) + a claim of its cache volume's
+    class (`cloud-block-<row>`, storage.md §6) + strict CPU limits. All
+    three pieces are in the one component (architecture.md §3.2), and
+    none of them names a node: the volume's entry declares that it
+    follows the dedicated VIP, so the volume's node label and the VIP
+    are on the same machine by construction. The component declares no
+    egress: rfc-008 §5.4 puts the reserved address on the dedicated
+    node's primary private address, so the client leaves by its node's
+    own address, through the node's masquerading, as every pod on that
+    node does. The cache volume and its claim are `protect=True` and
+    moved-never-recreated (storage.md §3.3).
+-   **Split-horizon app (immich)**: one set of pods and one name, a
+    `Route` of its row that sets both `internet` and `lan`
+    (`conventions.routes.Route`; immich's is in rfc-008 §4.1). An
+    application reached from home and from outside has one name, its
+    home side a field of that row, and `Exposure` refuses the same
+    service under two. `expose(exposure)` emits an `HTTPRoute` at each
+    Gateway the row sets and the public CNAME (§1), and the `dns` stack
+    reads the same row for the LAN rewrite. The immich LAN-direct rule
+    (never via the cloud path) is thereby structural.
 -   **Bulk-egress (qbittorrent + seedwatch)**: held at the home site,
     qbittorrent by its bulk egress and its address on the worker (§1,
     Placement); outbound v6 via the cluster masquerade, inbound v4 via the
@@ -290,8 +296,9 @@ per-app number:
     LAN rewrite to `lan-gw` — continuing the legacy `bt.` entry rather
     than going rewrite-only.
 -   **Block-volume app (hath's cache)**: an ordinary `claim` of the
-    class `local-path` serves from the node volume the `physical` stack
-    attached (`conventions.node_volume_class(row)` over
+    node volume's class, `cloud-block-<row>`, a `local-path` class
+    served from the node volume the `physical` stack attached
+    (`conventions.node_volume_class(row)` over
     `conventions.NODE_VOLUMES`), protected; the client selects no node,
     since the class's topology places it on the volume's node. The
     provisioner hands out a directory inside the volume, `/var/mnt/<name>/<namespace>/<claim>/`
@@ -471,29 +478,45 @@ per-app number:
     `default_policy: deny`, because Authelia's own default is
     `two_factor`, and no grant names everyone. `apps` renders Authelia's
     client list from the census, naming each policy and set of claims
-    after its client, and gives each application its row; Grafana's is
-    read by `k8s-base`'s monitoring component. The client's identifier
-    and secret are not in the census: each is sealed in the configuration
-    of the stack that declares its consumer, the legacy ciphertext as it
-    is where the consumer keeps its legacy namespace and sealed afresh
-    where it does not, as Grafana's are (§5). The census carries every
+    after its client, and gives each application its row. Grafana's row,
+    `grafana` under `mon`, is registered with the portal like every
+    other, and that is its one reader: the monitoring component that
+    `k8s-base` declares configures no sign-on, and Grafana is reached by
+    a port-forward (cluster-infra.md §1). A client for that component to
+    configure is rfc-008 slice 24's work, and the row reaches it with
+    Wave B's land (rfc-008 slice 37). The client's identifier and secret
+    are not in the census: each is sealed in the configuration of the
+    stack that declares its consumer, the legacy ciphertext as it is
+    where the consumer keeps its legacy namespace and sealed afresh where
+    it does not (§5). The census carries every
     client the legacy authentication service carries from Wave A1 on,
     each under the name it keeps across its move, which a route row
     publishes or the `dns` stack points at the legacy VPS (rfc-008 §4.4).
     Authelia's access-control rules for the routes its gate guards are its
     own configuration, in its component, keyed by route rather than by
     client.
--   **LAN-device backend (haos.ucw → HAOS)**: the public entrance to a
+-   **LAN-device backend (`haos` → Home Assistant)**: the entrance to a
     device that is deliberately *not* in the cluster
-    (architecture.md §6.8). Shape: a selectorless Service + manually
-    declared EndpointSlice pointing at the HAOS LAN IP, fronted by an
-    `internet-gw` HTTPRoute; traffic flows cloud ingress → KubeSpan →
-    homelab node → LAN. This replaces the legacy VPS proxy entry and
-    is the reusable pattern for any future LAN-device backend.
-    Cutover note: HA's `trusted_proxies` must gain the new
-    X-Forwarded-For source (the gateway pods' CIDR) at migration, or
-    client IPs — and HA's login rate-limiting/ip_ban — get judged
-    against the proxy address.
+    (architecture.md §6.8), and the shape of every row that names a
+    device. The row's `Exposure` carries the device's address and port
+    (`conventions.routes.Device`), and its routes forward to a relay: a
+    `socat` pod (`versions:image-device-relay`) on the worker, held at
+    the home site by the device it relays to (§1, Placement), whose
+    Service is the routes' backend (`expose`'s `backend`). Its namespace
+    declares the device's address and port as its reach (§1). Traffic
+    flows Envoy at the Gateway → KubeSpan → the relay on the worker →
+    the device; the relay forwards at L4, so the `X-Forwarded-For` that
+    Envoy sets arrives untouched. The relay's connection leaves
+    masqueraded to the worker's own address,
+    `conventions.HOMELAB_NODE_IPV4`, which is therefore the peer Home
+    Assistant sees on every path through a Gateway. Home Assistant reads
+    the client from that header only when the peer is a trusted proxy,
+    and answers 400 to any other peer that sends it, so its
+    `trusted_proxies` holds the worker's address, and Cloudflare's
+    published ranges beside it, since a request through the proxy
+    reaches Envoy from a Cloudflare edge, which Envoy appends to the
+    header (rfc-008 §4.1). The component that declares the relay is
+    rfc-008 slice 26's.
 
 ## 5. Porting from kluster-code
 
@@ -515,7 +538,7 @@ its legacy namespace's name wherever a ciphertext is ported into it, as
 the mail relay does; every other namespace is named after the
 application it holds (`conventions.backup.BACKED_NAMESPACES`). Where the
 namespace changes, the value is sealed afresh against the cluster's own
-key, as Grafana's values are. These are per-application secrets, which
+key. These are per-application secrets, which
 the program enumerates and the register does not (credentials.md §1,
 rule 8), but for one whose loss loses stored data, which that rule makes
 a register row.
@@ -523,7 +546,10 @@ a register row.
 Two quiet straight-ports, on record so they aren't forgotten: **exim**
 (the MTA relay behind immich/splitpro outbound mail — a plain small
 app, ClusterIP SMTP; it smarthosts via smtp.gmail.com:587, so port-25
-egress reachability constrains nothing and placement is free) and
+egress reachability constrains nothing; its pod is held to amd64 nodes,
+since its pinned image is built for amd64 alone
+(`kluster.components.apps.exim.CONSTRAINTS`), and the cloud nodes are
+arm64, so the homelab worker is the one node it runs on) and
 **stdiscosrv** (syncthing's discovery server — it terminates its own
 TLS, so it is a raw port on 8443, and its clients name it with no port,
 so a `PortRedirect` on 443 sends them there, which keeps them as they are;
