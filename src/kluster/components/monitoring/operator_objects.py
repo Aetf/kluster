@@ -1,15 +1,16 @@
-"""The VictoriaMetrics operator's objects, declared untyped while the generated SDK for them cannot be imported.
+"""The VictoriaMetrics operator's objects, declared untyped while the type check cannot afford the generated SDK for them.
 
-**The defect.** `pulumi_crds.operator`, the package `sdks/crds` generates for
-`operator.victoriametrics.com`, fails at import with `SyntaxError: duplicate
-argument 'host_aliases' in function definition`. The operator's definitions
-carry both `hostAliases` and the deprecated `host_aliases` on several kinds,
-and the Python generator names both `host_aliases`, so every class holding
-the pair declares one argument twice and no kind of the group can be
-imported, `VMRule` included.
-
-The defect is tracked as
-[Aetf/kluster-ops#720](https://github.com/Aetf/kluster-ops/issues/720).
+**The cost.** `pulumi_crds.operator`, the package `sdks/crds` generates for
+`operator.victoriametrics.com`, imports, but it is by far the largest group
+of the SDK, its generated `Args` and output types running to tens of
+megabytes. A tree whose components declare
+the operator's kinds through those classes makes basedpyright evaluate them,
+and under `HEAP_MB` (`kluster.scripts.typecheck`, 7168 MiB) that run empties
+its type cache dozens of times, which the gate refuses; it runs clean under a
+heap of 9 to 10 GiB, a need every type check would carry, CI's included.
+What the classes would check is thin besides: basedpyright reads the
+parameter types of the nested `Args` as unknown, so it holds a spec's field
+names and not their values.
 
 **The layer** is this module and nothing else: `operator_object` declares an
 object of the group as a `pulumi_kubernetes.apiextensions.CustomResource`,
@@ -20,15 +21,14 @@ class names as an alias of its own `crds:` one, as every class of that SDK
 does, so a stack's state follows the object to the class with nothing added at
 the call.
 
-**Removal**: once `import pulumi_crds.operator.v1beta1` succeeds, each call
-becomes the SDK class of its kind, its spec the class's `Args`, and this
-module goes, with each caller (this component, and the `VMRule` of a
-database's drill in `components.apps.database`), the lookups by `type_token`
-in `tests/test_apps_database.py`, and what reads it in
-`tests/test_monitoring.py`: the tripwire
-that holds the import's failure and goes red the day it imports, the check
-of each spec against its definition, which the class's `Args` then make, and
-the lookups by `type_token`, which then read the class's token.
+**Removal**: once a type check of the tree that declares these objects
+through `pulumi_crds.operator.v1beta1` keeps its cache under `HEAP_MB`, each
+call becomes the SDK class of its kind, its spec the class's `Args`, and this
+module goes, with each caller (this component, the `VMRule` of a database's
+drill in `components.apps.database`, of Authelia's canary and of immich's
+watchdog), the lookups by `type_token` in the tests that read them, and the
+check in `tests/test_monitoring.py` of each spec against its definition, which
+the class's `Args` then make.
 """
 
 from __future__ import annotations

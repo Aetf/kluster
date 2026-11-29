@@ -564,11 +564,16 @@ the stack program installs from those pins, and `update_crds` reads the
 same file through the same parser to render the CRD bundle
 `packages/crds/crds.yaml` from exactly this chart set and regenerate the
 SDK the custom resources are declared through, `sdks/crds`, from that
-bundle; the legacy chart list retires with kluster-code. The
-VictoriaMetrics operator's kinds are the exception: the SDK generates
-them and cannot import them, so the monitoring component declares them
-untyped, in a layer of its own that goes once they import
-([Aetf/kluster-ops#720](https://github.com/Aetf/kluster-ops/issues/720)).
+bundle; the legacy chart list retires with kluster-code. The bundle
+holds one spelling of each property a generated class names in Python:
+where a definition carries two spellings of one field, as the
+definitions of the VictoriaMetrics operator do, the bundle keeps the one
+without an underscore (`update_crds.spellings`). The operator's kinds
+are still the exception in the components: their classes import, but a
+type check of a tree that evaluates them needs a far larger heap than
+the gate's, so the monitoring component declares them untyped, in a
+layer of its own that goes once such a check fits
+(`components.monitoring.operator_objects`).
 A chart pin carries where the chart is served and its version — with the
 digest of its manifest where the chart comes from an OCI registry, which
 Helm pulls it by — and what the regeneration needs: whether the chart

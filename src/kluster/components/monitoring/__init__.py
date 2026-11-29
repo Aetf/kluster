@@ -166,9 +166,9 @@ component: they are instances of definitions this chart installs, and Cilium
 is installed long before it. The chart declares its own for the kubelet, the
 API server and the cluster DNS the same way.
 
-The operator's objects -- the receiver, the rules and the scrape objects --
-are declared through `operator_objects`, a layer of its own while the SDK
-generated for them cannot be imported.
+The operator's objects -- the receiver, the rules, the scrape objects and
+the history store -- are declared through `operator_objects`, a layer of its
+own while the type check cannot afford the SDK generated for them.
 
 Each VM resource -- the chart's (`operator_updates.CHART_RESOURCES`) and
 the history store -- carries the digest of what it is rendered from in its
@@ -867,7 +867,8 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         )
 
         # Instances of the chart's definitions, so behind the chart. Declared
-        # through `operator_objects`, while the SDK for them cannot be imported.
+        # through `operator_objects`, while the type check cannot afford the
+        # SDK for them.
         after_the_chart = self.child_opts(depends_on=[self.chart])
         self.receiver = operator_object(
             f'{name}-receiver',
