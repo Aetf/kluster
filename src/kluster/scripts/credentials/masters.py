@@ -74,7 +74,8 @@ log = logging.getLogger(__name__)
 Prompt = Callable[[str], str]
 
 #: Secret-store keys are namespaced so an account root can never collide with
-#: a remembered database password, whose key is a filesystem path.
+#: a remembered database password, whose key is a file name and so never holds
+#: the `/` every root's key does.
 #:
 #: Every name a root is kept under is held outside this program once a root
 #: has been remembered: the secret-store key `<prefix>/<member>/<field>`

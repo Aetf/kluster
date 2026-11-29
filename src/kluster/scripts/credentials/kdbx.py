@@ -62,11 +62,19 @@ log = logging.getLogger(__name__)
 PATH_ENV = 'KLUSTER_KDBX'
 
 #: Secret Service collection entries are keyed by (service, account), under
-#: the one service `kluster.lib.acquisition` keeps every stored value in; the
-#: database's path is the account, so the kit and the personal estate never
-#: collide and a database moved to a new path simply stops matching. The path
-#: is resolved first (`KdbxStore.account`), so the several ways of naming one
-#: file are one account rather than several.
+#: the one service `kluster.lib.acquisition` keeps every stored value in. A
+#: kit's account is its file name (`KdbxStore.account`), so one file is one
+#: entry by whatever path a machine reaches it and after it moves; an account
+#: root's key holds a `/`, which no file name does, so the two never meet. Two
+#: databases with one name share an entry, which costs a typed password and
+#: not a run: a stored password that does not open the database falls through
+#: to the prompt (`KdbxStore.unlock`).
+#:
+#: The name is held outside this program once a password has been remembered:
+#: the secret store keeps it. Changing the key is therefore a migration for
+#: every machine holding a password under the old one, not an edit; an entry
+#: under the old key is no longer read, and the kit prompts as though nothing
+#: had been remembered.
 KEYRING_SERVICE = acquisition.KEYRING_SERVICE
 
 #: The attributes an entry carries natively; anything else is a custom
@@ -236,16 +244,27 @@ class KdbxStore:
 
     @property
     def account(self) -> str:
-        """This kit's key in the desktop secret store: the resolved path.
+        """This kit's key in the desktop secret store: its file name.
 
-        Resolved rather than as typed, because the same file is reached by a
-        relative path, an absolute one, and through a symlinked checkout, and
-        a store keyed on the spelling turns each of those into a separate
-        entry that never matches the others. `resolve` does not require the
-        file to exist, so `forget` still names the right entry for a kit that
-        has since been moved away.
+        A kit's path is a fact of the machine rather than of the kit: one
+        file is reached by a relative path, an absolute one and a symlinked
+        checkout, sits at a different path on each workstation that syncs it,
+        and moves with the folder that holds it. The name is the part of the
+        path every one of those shares, so each is one entry, and `forget`
+        names that entry whether or not the file is still there.
+
+        Two different databases with one name share the entry: a successor
+        that `credentials kit rotate --into` writes under its predecessor's
+        name is the case that makes one. That costs one typed password,
+        since `unlock` falls through to the prompt when the stored password
+        does not open the database. What would tell two databases apart, the
+        root group's `uuid`, is inside the encrypted payload and cannot be
+        read before the password is known, so it cannot be the key.
+
+        The secret store remembers this name (`KEYRING_SERVICE`), so changing
+        what it is is a migration rather than an edit.
         """
-        return str(self.path.resolve())
+        return self.path.name
 
     def _remembered(self) -> str | None:
         """The stored master password, or None if there is no store at all."""

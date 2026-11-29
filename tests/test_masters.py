@@ -335,12 +335,12 @@ def test_an_empty_answer_is_refused(headless: None, monkeypatch: pytest.MonkeyPa
 def test_the_kit_password_and_the_roots_share_one_store(store: MemoryKeyring) -> None:
     # One mechanism, not two: the database password and the account roots are
     # keyed apart by prefix rather than by living in different places.
-    kdbx.store('/kit.kdbx', 'kit-password')
+    kdbx.store('kit.kdbx', 'kit-password')
     kdbx.store('account-root/b2/key', 'master-key')
 
-    assert kdbx.remembered('/kit.kdbx') == 'kit-password'
+    assert kdbx.remembered('kit.kdbx') == 'kit-password'
     assert kdbx.remembered('account-root/b2/key') == 'master-key'
     assert set(store.items) == {
-        (kdbx.KEYRING_SERVICE, '/kit.kdbx'),
+        (kdbx.KEYRING_SERVICE, 'kit.kdbx'),
         _held(masters.B2, masters.B2_KEY),
     }
