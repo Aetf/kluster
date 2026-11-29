@@ -843,6 +843,60 @@ its restore then takes the copy before it (operations.md §4): ≤24 h and
 up to 48 h under a daily class. RTO: rebuild either site from Pulumi +
 backups in ~1–2 h hands-on.
 
+**`BackupStale`**, `actionable`: a backup whose last success is older
+than its retention class allows (`conventions.backup.RETENTION_CLASSES`,
+the rule `components.monitoring.rules` declares per class), so a
+restore of it now loses more than the RPO above. One rule per class,
+told apart by its `class` label, and one alert per backup, told apart
+by its `namespace`, its `name` and its `customresource_kind`:
+`ReplicationSource` for a volume (item 2), its last sync; `ObjectStore`
+for a database (item 3), its newest base backup, or the store's
+creation where it holds none. The etcd snapshots and the metrics
+stores are not under it: the scheduled-job family watches them
+(operations.md §7 and §6.2). From the root of the checkout, with
+`<namespace>` and `<name>` the alert's:
+
+1.  **A volume.** `mise x -- kubectl -n <namespace> get
+    replicationsource <name> -o yaml`. `.status.lastSyncTime` is the
+    last success, `.status.nextSyncTime` the run the schedule asks for
+    next, and `.status.latestMoverStatus` the last run's result and the
+    tail of its log.
+    -   **A last run that failed**: the log names why. The mover's
+        Job, `volsync-src-<name>`, is the run under way, and while it
+        stands, `mise x -- kubectl -n <namespace> logs
+        job/volsync-src-<name>` is its whole log. The bucket refusing the write is the
+        namespace's writer key, in the Secret the source's
+        `.spec.restic.repository` names, which a SealedSecret the
+        controller cannot open never creates; `credentials derived
+        b2-writer seal` seals it again (credentials.md §4). A mover pod
+        that stays `Pending`, `mise x -- kubectl -n <namespace> describe
+        pod -l job-name=volsync-src-<name>`, waits on its claim's node.
+    -   **No run since the last success**: a next sync in the past, or
+        none, is a source VolSync is not scheduling. Its conditions say
+        why, and VolSync's own log is
+        `mise x -- kubectl -n volsync-system logs -l app.kubernetes.io/name=volsync`.
+2.  **A database.** `mise x -- kubectl -n <namespace> get objectstore
+    <name> -o yaml`: `.status.serverRecoveryWindow` holds each server
+    name's last successful base backup. `mise x -- kubectl -n
+    <namespace> get backups` lists the database's base backups with
+    their phase and error.
+    -   **Backups that fail**: the error names why. A store the
+        plugin cannot write is the store's credential, the Secret
+        `<name>`, the namespace's writer key sealed; the seal above
+        writes it again. The operator's log is
+        `mise x -- kubectl -n cnpg-system logs -l app.kubernetes.io/name=cloudnative-pg`.
+    -   **No backup since**: the database's `ScheduledBackup` is not
+        firing, `mise x -- kubectl -n <namespace> get scheduledbackup -o
+        yaml`, its schedule and its last schedule time.
+3.  **Repair** in the component that declares the claim or the
+    database (`kluster.components.apps.storage`,
+    `kluster.components.apps.database`), landed by a previewed apply of
+    `apps`. Where the cause is outside the cluster — the bucket, the
+    account — the backup resumes once it is answered.
+4.  **Confirm**: the next run succeeds, the last success it records is
+    inside the class's age, and the alert resolves at the next
+    evaluation.
+
 ## 6. JuiceFS containment policy
 
 JuiceFS is not banned; it is rationed. **The quarantine is the shape of

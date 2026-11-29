@@ -8,9 +8,10 @@ alertmanager reads them off each alert (operations.md §4). The types below are
 what makes a rule without one impossible to write: `AlertRule` has no default
 for any of the three, the tier is the census's enumeration, and a playbook is
 a document and a section, which `tests/test_monitoring.py` resolves against
-the documentation for every rule the program declares. That test is the gate
-on the playbook rule -- an alert whose response procedure is not written down
-is not shipped (architecture.md §4.3).
+the documentation for every rule the program declares, finding in it an entry
+named for each `actionable` one (operations.md §5). That test is the gate on
+the playbook rule -- an alert whose response procedure is not written down is
+not shipped (architecture.md §4.3).
 
 The expressions are MetricsQL, which vmalert evaluates: a duration such as
 `36h` stands for its number of seconds wherever a number does, which is how
@@ -482,7 +483,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 expr='increase(alertmanager_notifications_failed_total[15m]) > 0',
                 tier=Tier.ACTIONABLE,
                 summary='Alertmanager is failing to deliver notifications',
-                playbook=Playbook('docs/cluster/architecture.md', '4.3'),
+                playbook=Playbook('docs/operations.md', '4'),
             ),
             HEARTBEAT,
         ),
