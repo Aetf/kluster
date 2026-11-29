@@ -4,7 +4,8 @@ Each through the pinned client the operator uses by hand
 (physical/gateway-cutover.md §8.1): `talosctl` under the operator's
 talosconfig, whose one endpoint is the balancer and which names a control
 plane by its VCN address;
-`kubectl` under the cluster-admin kubeconfig, through the API server's node
+`kubectl` under the workstation's cluster-admin kubeconfig
+(`kluster.lib.workstation.kubeconfig`), through the API server's node
 proxy to etcd's metrics listener and its service proxy to the history store;
 and the `pulumi` CLI for `physical`'s `node_private_ips`, under `physical`'s
 own passphrase (credentials.md §4.4), in the environment `ci-stack` gives a
@@ -31,7 +32,6 @@ from kluster.scripts.credentials import oci_recovery
 
 __all__ = (
     'CALL_TIMEOUT',
-    'KUBECONFIG',
     'TALOSCONFIG',
     'Api',
     'Kubectl',
@@ -46,9 +46,10 @@ __all__ = (
     'run_command',
 )
 
-#: Where the operator keeps the cluster's client configurations
-#: (physical/gateway-cutover.md §8.1).
-KUBECONFIG = Path('~/.kube/kluster')
+#: Where the operator keeps the cluster's talosconfig
+#: (physical/gateway-cutover.md §8.1). The kubeconfig is the workstation's
+#: (`kluster.lib.workstation.kubeconfig`), which `credentials derived sync`
+#: writes.
 TALOSCONFIG = Path('~/.talos/kluster')
 
 #: The bound of one call to the cluster, past which the call is stopped and

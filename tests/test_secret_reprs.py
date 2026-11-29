@@ -180,7 +180,8 @@ CENSUS: dict[type, Census] = {
     slots.SealedSecret: Census('what'),
     slots.StateRead: Census('stack output'),
     slots.SecretStore: Census('key'),
-    slots.WorkstationSlot: Census('name'),
+    # `locate` is a function, which holds no value to print.
+    slots.WorkstationSlot: Census('name locate'),
 }
 
 

@@ -216,6 +216,16 @@ file in that directory too, unless `KLUSTER_KDBX` names one elsewhere.
     either. Collection is what makes it this early: building the
     `credentials` parser, as a parametrization over its commands does,
     computes the client bundle's directory for an option's default.
+-   **The one slot outside the checkout is closed with it**: the
+    workstation's kubeconfig (credentials.md §4.4), whose path
+    `kluster.lib.workstation.kubeconfig` alone forms. The same step
+    replaces that function, and while the environment names the file the
+    process received, the replacement answers
+    `file_layer.KUBECONFIG_CLOSED`, `/dev/null/kube/kluster`. A case that
+    points `XDG_CONFIG_HOME` at a directory of its own, or `HOME` where
+    that variable is unset, is answered there, because that file is the
+    case's: that is how a case about the `credentials derived sync` that
+    writes it asks for one.
 -   **What a case meets is a checkout with no file layer and no way to make
     one.** For reads, that is what every workspace and every CI run already
     is: each slot is absent, and each reader takes the branch it takes on
@@ -249,10 +259,12 @@ file in that directory too, unless `KLUSTER_KDBX` names one elsewhere.
     or wherever `KLUSTER_KDBX` names it, so `tests/live/conftest.py` holds
     every drill inside `file_layer.live()`: the running checkout's own
     `.credentials/`, and the path variables as the process received them.
-    Nothing is collected from there without `RUN_LIVE_DRILLS=1` (§5).
+    The kubeconfig stays closed there, since no drill reads it. Nothing is
+    collected from there without `RUN_LIVE_DRILLS=1` (§5).
 -   **What it does not reach** is a resolution outside the test process's
     own code: a process a case starts that imports `kluster` finds its own
-    checkout from its own copy of the package. Today's instances are none:
+    checkout from its own copy of the package, and its own kubeconfig from
+    the environment it was handed. Today's instances are none:
     the children that import `kluster` are handed a checkout under
     `tmp_path` or a working directory, or run an installed copy with no
     checkout around it (`tests/test_machine.py`).

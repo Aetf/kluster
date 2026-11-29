@@ -474,11 +474,13 @@ item 6) with `vmctl`, which `mise.toml` pins.
     of samples, equal too.
 
 From the root of a checkout, with `<legacy>` the `kubectl` context
-that reaches the legacy cluster (sources-of-truth.md, K3):
+that reaches the legacy cluster (sources-of-truth.md, K3), and the
+cluster's kubeconfig where `credentials derived sync --only kubeconfig`
+writes it on the workstation (credentials.md §4.4):
 
 ```sh
 mise x -- kubectl --context <legacy> -n mon port-forward svc/prometheus-operated 19090:9090 & OLD=$!
-mise x -- kubectl --kubeconfig ~/.kube/kluster -n monitoring port-forward svc/vmsingle-history 18428:http & NEW=$!
+mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" -n monitoring port-forward svc/vmsingle-history 18428:http & NEW=$!
 curl --noproxy '*' -sS http://127.0.0.1:19090/-/ready; echo; curl --noproxy '*' -sS http://127.0.0.1:18428/health; echo
 NAMES=$(mise x uv -- uv run python -c 'from kluster.components.monitoring.stores import HISTORY_CLASS as c; print("|".join(k.names for k in c if k.job == ".*"))')
 START=$(date -u -d '100 days ago' +%Y-%m-%dT00:00:00Z); END=$(date -u +%Y-%m-%dT%H:%M:%SZ); FROM=$START

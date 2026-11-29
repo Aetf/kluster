@@ -9,7 +9,10 @@ channel the map has a term for that rule 6 does not name, fails here — which i
 the only thing keeping two descriptions of one inventory from drifting apart.
 The second drives `slots.sync` against a `gh` that runs nothing, because what
 is under test is which slots a row fills and what it says when it cannot fill
-one; the subprocess itself is `test_github_secrets.py`.
+one; the subprocess itself is `test_github_secrets.py`. The workstation's
+copy of the kubeconfig is closed to the test process (framework/testing.md
+§1.1), so a case whose sync writes it asks for `workstation_config`, which
+points `XDG_CONFIG_HOME` at a directory of the case's own.
 """
 
 from __future__ import annotations
@@ -17,7 +20,9 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import os
 import re
+import stat
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -845,6 +850,14 @@ def test_an_ops_repo_repository_secret_is_named_after_no_environment() -> None:
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture
+def workstation_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The case's own XDG configuration directory, where a sync of the kubeconfig writes the workstation's copy."""
+    home = tmp_path / 'xdg-config'
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(home))
+    return home
+
+
 @dataclass
 class RecordedPulumi:
     """Just enough `pulumi` for a state read and a config copy: which stacks exist, and what they hold.
@@ -1275,6 +1288,13 @@ KUBECONFIG = 'apiVersion: v1\nkind: Config\nclusters: [a-fake-cluster-nothing-re
 K8S_BASE_STACK = conventions.STACK_NAMES.k8s_base
 APPS_STACK = conventions.STACK_NAMES.apps
 KUBECONFIG_OUTPUT = conventions.PHYSICAL_OUTPUTS.kubeconfig
+#: The workstation's copy, the slot of the row's that is no stack's.
+(WORKSTATION_COPY,) = slots.ROWS['kubeconfig'].workstation_sinks
+
+
+def workstation_copy(config_home: Path) -> Path:
+    """Where `kubectl` on the workstation finds the copy: `kube/kluster` under the XDG configuration directory."""
+    return config_home / 'kube' / 'kluster'
 
 
 def no_forge() -> Forge:
@@ -1303,14 +1323,18 @@ def published(held: Mapping[str, str] | None = None, *, plain: tuple[str, ...] =
     )
 
 
-def test_the_kubeconfig_is_copied_out_of_physical_into_both_stacks_that_read_it() -> None:
-    """`sync --only kubeconfig` reads `physical`'s state and writes both stacks' configuration.
+def test_the_kubeconfig_is_copied_out_of_physical_into_both_stacks_that_read_it_and_the_workstation(
+    workstation_config: Path,
+) -> None:
+    """`sync --only kubeconfig` reads `physical`'s state and writes both stacks' configuration and the workstation's file.
 
     Read under `physical`'s own passphrase and written under the stack
     passphrase, which is the whole reason for the copy: neither reading stack
     can open `physical`'s secrets (rfc-005 §5.1). Written stripped, because the
     channel drops the newline the document ends in and a read-back that kept it
     would never match. And no admin token is read: the row has no GitHub slot.
+    The workstation's file is a cluster-admin credential, so it is its
+    owner's alone, in a directory the run created for it.
     """
     pulumi = published()
 
@@ -1323,7 +1347,12 @@ def test_the_kubeconfig_is_copied_out_of_physical_into_both_stacks_that_read_it(
     assert pushed == [
         str(slots.PulumiConfig(K8S_BASE_STACK, slots.KUBECONFIG_KEY)),
         str(slots.PulumiConfig(APPS_STACK, slots.KUBECONFIG_KEY)),
+        str(WORKSTATION_COPY),
     ]
+    copy = workstation_copy(workstation_config)
+    assert copy.read_text() == KUBECONFIG
+    assert stat.S_IMODE(copy.stat().st_mode) == 0o600
+    assert stat.S_IMODE(copy.parent.stat().st_mode) == 0o700
     read = [passphrase for command, passphrase in pulumi.passphrases if command.startswith('stack output')]
     written = [passphrase for command, passphrase in pulumi.passphrases if command.startswith('config set')]
     assert read == [PHYSICAL_PASSPHRASE]
@@ -1353,9 +1382,20 @@ def test_a_copy_into_a_stack_that_does_not_exist_is_refused_before_physical_is_r
     assert not [command for command in pulumi.invocations if command[:2] == ['stack', 'init']]
 
 
-def test_a_stack_already_holding_the_kubeconfig_is_left_alone() -> None:
-    """A copy of an unchanged value writes nothing: every write is fresh ciphertext, a diff that changes nothing."""
+def test_a_stack_or_a_workstation_file_already_holding_the_kubeconfig_is_left_alone(workstation_config: Path) -> None:
+    """A copy of an unchanged value writes nothing: every write is fresh ciphertext, a diff that changes nothing.
+
+    The workstation's file is left as it was too, its modification time with
+    it, so a run that changed nothing there leaves nothing to notice.
+    """
     pulumi = published({K8S_BASE_STACK: KUBECONFIG.strip(), APPS_STACK: 'the-copy-physical-rotated-away'})
+    copy = workstation_copy(workstation_config)
+    copy.parent.mkdir(parents=True, mode=0o700)
+    copy.touch(mode=0o600)
+    _ = copy.write_text(KUBECONFIG)
+    # A time no write in this run can produce, so a rewrite shows however
+    # coarse the filesystem's clock is.
+    os.utime(copy, ns=(1_000_000_000, 1_000_000_000))
 
     pushed = slots.sync(kubeconfig_copy(pulumi), only='kubeconfig')
 
@@ -1363,23 +1403,32 @@ def test_a_stack_already_holding_the_kubeconfig_is_left_alone() -> None:
     assert written == [['config', 'set', slots.KUBECONFIG_KEY, '--secret', '--stack', APPS_STACK]]
     assert pushed == [str(slots.PulumiConfig(APPS_STACK, slots.KUBECONFIG_KEY))]
     assert pulumi.config[(APPS_STACK, slots.KUBECONFIG_KEY)] == KUBECONFIG.strip()
+    assert copy.stat().st_mtime_ns == 1_000_000_000
 
 
-def test_a_copy_held_in_the_clear_is_written_again_as_a_secret() -> None:
-    """The same text stored without encryption is not a copy to leave alone.
+def test_a_copy_held_in_the_clear_is_written_again_as_a_secret(workstation_config: Path) -> None:
+    """The same text stored without encryption, or in a file others can read, is not a copy to leave alone.
 
-    Its decrypted value matches, so only how it is stored tells it apart, and
-    a cluster-admin credential in the clear in a committed file is one the
-    command that makes the copy repairs rather than certifies.
+    Its value matches, so only how it is stored tells it apart, and a
+    cluster-admin credential in the clear in a committed file, or in a file
+    the umask left readable, is one the command that makes the copy repairs
+    rather than certifies.
     """
     pulumi = published({K8S_BASE_STACK: KUBECONFIG.strip(), APPS_STACK: KUBECONFIG.strip()}, plain=(K8S_BASE_STACK,))
+    copy = workstation_copy(workstation_config)
+    copy.parent.mkdir(parents=True)
+    _ = copy.write_text(KUBECONFIG)
+    copy.chmod(0o644)
 
     pushed = slots.sync(kubeconfig_copy(pulumi), only='kubeconfig')
 
-    assert pushed == [str(slots.PulumiConfig(K8S_BASE_STACK, slots.KUBECONFIG_KEY))]
+    assert pushed == [str(slots.PulumiConfig(K8S_BASE_STACK, slots.KUBECONFIG_KEY)), str(WORKSTATION_COPY)]
     assert pulumi.plain == set()
+    assert stat.S_IMODE(copy.stat().st_mode) == 0o600
+    assert copy.read_text() == KUBECONFIG
 
 
+@pytest.mark.usefixtures('workstation_config')
 def test_the_kubeconfig_copy_prints_nothing_of_the_value(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
     # One stack written and one left alone, so both of the copy's log lines run.

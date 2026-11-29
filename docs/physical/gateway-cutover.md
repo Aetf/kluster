@@ -2164,17 +2164,25 @@ ip_of() { physical stack output node_private_ips --json | mise x -- jq -r --arg 
 CP=($(physical stack output node_private_ips --json | mise x -- jq -r '.[]'))
 CPS=$(physical stack output node_private_ips --json | mise x -- jq -r '[.[]] | join(",")')
 tal() { mise x -- talosctl --talosconfig "$TC" "$@"; }
-mkdir -p ~/.kube
-(umask 077; physical stack output kubeconfig --show-secrets > ~/.kube/kluster)
+KC="${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster"   # the workstation's kubeconfig
+mkdir -p "$(dirname "$KC")"
+(umask 077; physical stack output kubeconfig --show-secrets > "$KC")
 ```
 
 The talosconfig's one endpoint is the balancer, and its nodes are the
 control planes' private addresses and the worker's LAN address, the
 same names step 5's health gate uses (`components/talos/`, `TalosDay1`).
-The kubeconfig is a cluster-admin credential, so it is written where
-the talosconfig is kept and not into a working directory. The API
-server answers without a network plugin, and the items that read the
-cluster through it use this file.
+The kubeconfig is a cluster-admin credential, so it is written into the
+workstation's slot for it and not into a working directory
+(credentials.md §4.4). It is written out of `physical`'s output here
+because this milestone holds the copy into `k8s-base`'s and `apps`'s
+configuration back (§8.3), and `credentials derived sync --only
+kubeconfig`, which writes this file in the same run as those copies,
+makes them. From that copy on, the sync is what writes and renews the
+file (operations.md §2.5), and a setup run on a cluster past it runs
+the sync in place of the two lines above. The API server answers
+without a network plugin, and the items that read the cluster through
+it use this file.
 
 **The launches found capacity, and the machine API reaches every node
 through the balancer.**
@@ -2306,7 +2314,7 @@ configuration:
 
 ```sh
 L=$(mise x uv -- uv run python -c 'from kluster import conventions as c; print(c.NODE_VOLUME_LABEL)')
-mise x -- kubectl --kubeconfig ~/.kube/kluster get nodes -o wide -L "$L"
+mise x -- kubectl --kubeconfig "$KC" get nodes -o wide -L "$L"
 physical stack output node_private_ips --json
 ```
 

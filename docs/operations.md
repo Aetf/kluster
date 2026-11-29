@@ -307,15 +307,18 @@ preview with `denydefaultprovider not registered`.
     approve it, then run the sync. The sync may follow any approval of
     that step at once; the alert is for the time it did not.
 
-    A stack already holding the current value as a secret is left alone,
-    so a run writes only what changed. A stale copy keeps opening the
-    cluster only while the certificate it carries is valid and its
-    authority still trusted. Past that, both stacks fail to authenticate
-    to the API server until the copy is made. That is a provider error,
-    not `UnusableKubeconfig`, which refuses a copy by its form and never
-    by its certificate's date: one that is absent, blank or the unknown
-    sentinel, and, in `k8s-base`, one that is no YAML or carries no
-    embedded client certificate.
+    The same run renews the workstation's copy, the kubeconfig at
+    `$XDG_CONFIG_HOME/kube/kluster` that `kubectl`, `perf` and `drill`
+    read, which it writes `0600` and leaves alone where it already holds
+    the value (credentials.md §4.4). A stack already holding the current
+    value as a secret is left alone, so a run writes only what changed.
+    A stale copy keeps opening the cluster only while the certificate it
+    carries is valid and its authority still trusted. Past that, both
+    stacks fail to authenticate to the API server until the copy is
+    made. That is a provider error, not `UnusableKubeconfig`, which
+    refuses a copy by its form and never by its certificate's date: one
+    that is absent, blank or the unknown sentinel, and, in `k8s-base`,
+    one that is no YAML or carries no embedded client certificate.
     The copy in `apps`'s configuration is not watched apart from
     `k8s-base`'s: the same run writes both, into files one pull request
     commits, and a file left out of it shows at `apps`'s first apply
@@ -462,10 +465,11 @@ replacement: §3.6, and §3.7 where no member is left.
     etcd steps it can no longer take left out. From the root of the checkout that holds `.credentials/`,
     with `physical` the function of declarative/physical.md §6, `tal`
     and `CPS` the setup of physical/gateway-cutover.md §8.1, `kub`
-    the cluster's `kubectl` under the kubeconfig that setup writes, and
-    `<node>` the lost node's name (`cp2`):
+    the cluster's `kubectl` under the workstation's kubeconfig, which
+    `credentials derived sync --only kubeconfig` writes, and `<node>` the
+    lost node's name (`cp2`):
 
-        kub() { mise x -- kubectl --kubeconfig ~/.kube/kluster "$@"; }
+        kub() { mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" "$@"; }
         ocid() { physical stack export | mise x -- jq -r --arg t "$1" --arg n "$2" '.deployment.resources[] | select(.type == $t and .outputs.displayName == $n) | .id'; }
         credentials derived oci-physical read "$(ocid oci:Core/instance:Instance kluster-<node>)"
         kub delete node <node>
@@ -1175,7 +1179,8 @@ replacement: §3.6, and §3.7 where no member is left.
 
     **Step 7: the readings that need no network plugin,**
     physical/gateway-cutover.md §8.1 on the rebuilt cluster. `drill
-    rebuild 7` writes `~/.kube/kluster` again from `physical`'s
+    rebuild 7` writes the workstation's kubeconfig,
+    `$XDG_CONFIG_HOME/kube/kluster`, again from `physical`'s
     `kubeconfig` output, and the talosconfig at `~/.talos/kluster` from
     its `talosconfig` output, and reads: `version` answers from every
     node at the pin; the worker's link-local is the convention's, and
@@ -3215,7 +3220,8 @@ in a terminal that outlives the sitting:
     then `/proc/pressure/{cpu,io,memory}`, `/proc/diskstats`,
     `/proc/loadavg` and `/proc/meminfo` through Talos, under
     `~/.talos/kluster`, and etcd's metrics through the API server's node
-    proxy, under `~/.kube/kluster`, once the API answers. It appends
+    proxy, under the workstation's kubeconfig,
+    `$XDG_CONFIG_HOME/kube/kluster`, once the API answers. It appends
     them to `<file>` and flushes the file after every round.
 -   Of etcd's metrics it keeps every family some reading takes as an
     input, found in the readings' own expressions, and whether a member

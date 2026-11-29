@@ -34,7 +34,7 @@ from typing import Any, Literal, cast
 
 from kluster import conventions
 from kluster.conventions import backup, schedule, sealed
-from kluster.lib import versions
+from kluster.lib import versions, workstation
 from kluster.lib.monitoring.vmsingle import vmsingle_workload
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import devices
@@ -91,8 +91,11 @@ class Context:
     #: step makes before its first command and again before an act that
     #: writes from the working copy.
     require_main: Callable[[Path], None] = manual_run.require_main
-    #: The cluster's client configurations, where the operator keeps them.
-    kubeconfig: Path = field(default_factory=lambda: cluster.KUBECONFIG.expanduser())
+    #: The cluster's client configurations: the workstation's kubeconfig,
+    #: looked up when the context is made rather than bound here, since the
+    #: test harness replaces it (`workstation.kubeconfig`), and the
+    #: talosconfig where the operator keeps it.
+    kubeconfig: Path = field(default_factory=lambda: workstation.kubeconfig())
     talosconfig: Path = field(default_factory=lambda: cluster.TALOSCONFIG.expanduser())
 
     def note(self, text: str) -> None:

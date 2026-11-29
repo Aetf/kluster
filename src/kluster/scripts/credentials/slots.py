@@ -45,7 +45,9 @@ slot and is no business of that command:
     takes the copy as a GitHub secret, or another stack that cannot read the
     first one's secrets -- the kubeconfig, which `k8s-base` and `apps` take as
     a config secret of their own because `physical` is encrypted under a
-    passphrase they do not hold.
+    passphrase they do not hold. The kubeconfig has a third, the workstation's
+    `kubectl`, which reads a file rather than a stack, and takes its copy as
+    the one workstation slot outside `.credentials/`.
 -   **manual** -- a value this system does not produce. Some are pasted from a
     console (the Home Assistant webhook, whose slot is its only storage), some
     are made by hand and delivered by a command of their own (`devices.py`) --
@@ -69,8 +71,9 @@ reason is filed **under the channel it is about**, in the same vocabulary §3's
 Slot column is written in, so a cell that marks one channel `pending` is held
 against the reason for *that* channel rather than against any reason the row
 happens to carry. `derived ls` prints each reason; `derived sync` passes over a
-row with no slot it fills -- no GitHub secret, and no config secret
-`Row.config_sinks` names -- naming what it waits on unless the row is minted -- a
+row with no slot it fills -- no GitHub secret, no config secret
+`Row.config_sinks` names, and no workstation slot `Row.workstation_sinks`
+names -- naming what it waits on unless the row is minted -- a
 minted row is outside `sync`'s scope and is passed over silently -- and
 `derived sync --only <row>` refuses either by name.
 
@@ -95,6 +98,7 @@ from __future__ import annotations
 
 import getpass
 import logging
+import stat
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -104,6 +108,7 @@ from urllib.parse import urlsplit
 
 from pulumi.runtime import rpc
 
+from kluster.lib import workstation as lib_workstation
 from kluster.lib.pulumi_cli import Runner
 from kluster.lib.state_backend import settings as appliance_settings
 
@@ -302,12 +307,20 @@ class OnBox:
 
 @dataclass(frozen=True)
 class WorkstationSlot:
-    """A file under the checkout's git-ignored `.credentials/` (§4.4)."""
+    """A file a workstation keeps the local half of a credential in (§4.4).
+
+    Every slot but one is a file under the checkout's git-ignored
+    `.credentials/`, `name` its path there, written by its row's own command.
+    The kubeconfig's is the workstation's rather than a checkout's
+    (`kluster.lib.workstation.kubeconfig`): `locate` finds it, `name` is how a
+    listing names it, and `sync` writes it (`Row.workstation_sinks`).
+    """
 
     name: str
+    locate: Callable[[], Path] | None = None
 
     def __str__(self) -> str:
-        return f'workstation slot .credentials/{self.name}'
+        return f'workstation slot {self.name if self.locate is not None else f".credentials/{self.name}"}'
 
 
 @dataclass(frozen=True)
@@ -883,7 +896,21 @@ class Row:
             return ()
         return tuple(target for target in self.targets if isinstance(target, PulumiConfig))
 
-    def resolve(self, context: Context) -> dict[Slot | PulumiConfig, str]:
+    @property
+    def workstation_sinks(self) -> tuple[WorkstationSlot, ...]:
+        """The workstation slots `sync` writes: the ones outside `.credentials/`, which no command of their own writes.
+
+        Today the kubeconfig's, a third reader of the same value as the two
+        stacks' copies, so the run that copies it into their configuration
+        writes it here too. A slot in `.credentials/` is its row's own
+        command's: a passphrase's `recover`, the bundle's `state-backend
+        bundle`.
+        """
+        return tuple(
+            target for target in self.targets if isinstance(target, WorkstationSlot) and target.locate is not None
+        )
+
+    def resolve(self, context: Context) -> dict[Slot | PulumiConfig | WorkstationSlot, str]:
         """What the push writes into each slot `sync` fills for this row.
 
         Almost every row is one credential fanned out into every slot that needs
@@ -893,8 +920,9 @@ class Row:
         issuance, so asking twice would deliver halves of two bundles. A part
         is named by the GitHub secret's name, or by the config key.
         """
-        named: dict[Slot | PulumiConfig, str] = {slot: slot.name for slot in self.sinks}
+        named: dict[Slot | PulumiConfig | WorkstationSlot, str] = {slot: slot.name for slot in self.sinks}
         named |= {target: target.key for target in self.config_sinks}
+        named |= {target: target.name for target in self.workstation_sinks}
         parts = self.source.parts(context, tuple(named.values()))
         missing = sorted(set(named.values()) - parts.keys())
         if missing:
@@ -906,6 +934,11 @@ class Row:
                 f'be pushed; this row delivers {", ".join(sorted(parts))}'
             )
         return {target: parts[part] for target, part in named.items()}
+
+
+def _workstation_kubeconfig() -> Path:
+    """The workstation's kubeconfig, looked up at each call, since the test harness replaces the function."""
+    return lib_workstation.kubeconfig()
 
 
 def _github(name: str, environments: tuple[str, ...]) -> tuple[Slot, ...]:
@@ -1353,12 +1386,15 @@ ROWS: dict[str, Row] = {
         # provider, under the stack passphrase, because neither can read it
         # where it is generated: `physical`'s state is under a passphrase of
         # its own, and a StackReference elides the secrets the reader cannot
-        # decrypt (rfc-005 §5.1). `sync --only kubeconfig` is the copy, and
-        # re-running it after `physical` changes the output is the refresh.
+        # decrypt (rfc-005 §5.1). The workstation's copy is the file `kubectl`,
+        # `perf` and `drill` read, which no Pulumi channel is. `sync --only
+        # kubeconfig` is the copy, all three, and re-running it after
+        # `physical` changes the output is the refresh.
         targets=(
             PulumiState(PHYSICAL_STACK, 'the cluster-admin credential'),
             PulumiConfig(K8S_BASE_STACK, KUBECONFIG_KEY),
             PulumiConfig(APPS_STACK, KUBECONFIG_KEY),
+            WorkstationSlot(lib_workstation.KUBECONFIG_NAME, locate=_workstation_kubeconfig),
         ),
     ),
     'gateway-libvirt-identities': Row(
@@ -1539,15 +1575,45 @@ def _fill_config(name: str, stack: pulumi_config.Stack, key: str, value: str) ->
     return True
 
 
+def _fill_workstation(name: str, slot: WorkstationSlot, value: str) -> bool:
+    """Write `value` into the workstation slot `slot` unless it holds it already, privately. Returns whether it wrote.
+
+    Left alone only where the file is a regular file of the owner's alone that
+    holds the value, as a stack holding the value as a secret is left alone
+    (`_fill_config`). A file holding it with a wider mode, or a symlink, is
+    written again: `write` replaces it with a `0600` file and creates a
+    missing directory `0700`. The value goes in stripped and
+    newline-terminated, as a config copy goes in stripped, so a value read
+    back unchanged compares equal.
+    """
+    assert slot.locate is not None, f'{slot} is written by its own command, not by a sync'
+    path = slot.locate()
+    text = value.strip() + '\n'
+    try:
+        found = path.lstat()
+        held = stat.S_ISREG(found.st_mode) and not stat.S_IMODE(found.st_mode) & 0o077 and path.read_text() == text
+    except FileNotFoundError:
+        held = False
+    if held:
+        log.info('%s: %s already holds it; left alone', name, path)
+        return False
+    log.info('%s: writing the workstation copy to %s', name, path)
+    _ = workstation.write(path, text)
+    return True
+
+
 def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str | None = None) -> list[str]:
     """Copy into their slots the rows whose value lives elsewhere. Returns what was pushed.
 
     Resolve, push, verify -- per row, every run -- so a first fill and a refill
     after a channel is lost are the same command. The slots are the GitHub
-    secrets, and the Pulumi config secrets of a row whose value nobody types in
-    (`Row.config_sinks`). A row with neither is skipped with its reason; asking
-    for one by name is an error instead, because a request for a specific row
-    that quietly does nothing is worse than a refusal.
+    secrets, the Pulumi config secrets of a row whose value nobody types in
+    (`Row.config_sinks`), and the workstation slot outside `.credentials/`,
+    the kubeconfig's (`Row.workstation_sinks`), written after its row's
+    config secrets and left alone where it holds the value. A row with none of
+    them is skipped with its reason; asking for one by name is an error
+    instead, because a request for a specific row that quietly does nothing is
+    worse than a refusal.
 
     **What this is for is a copy, not a delivery.** The source classes are set
     out in the module docstring; what decides whether a row belongs to this
@@ -1605,7 +1671,7 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
                     'and obtaining the value again would mint a different credential'
                 )
             continue
-        if not row.sinks and not row.config_sinks:
+        if not row.sinks and not row.config_sinks and not row.workstation_sinks:
             reason = _waiting_on(row)
             if only is not None:
                 raise SlotRefused(f'{name}: no GitHub secret slot; still waiting on - {reason}')
@@ -1649,6 +1715,11 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
                 if _fill_config(name, stack, target.key, values[target]):
                     pushed.append(str(target))
                     log.info('%s: commit Pulumi.%s.yaml to publish the slot', name, stack.name)
+            # After the stacks: a walk refused at a stack this machine cannot
+            # open writes no workstation copy either.
+            for slot in row.workstation_sinks:
+                if _fill_workstation(name, slot, values[slot]):
+                    pushed.append(str(slot))
         except pulumi_config.MachineRefused as exc:
             if only is not None:
                 raise
