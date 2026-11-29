@@ -330,19 +330,19 @@ inbound and *outbound* on one stable IP — no NLB can satisfy that
 (nothing can source traffic from the NLB's address). For these the
 `internet` pool carries a further address class: an OCI **reserved
 public IP** ($0, region-scoped, instance-independent) 1:1-NAT'd by OCI
-to a **secondary private IP** on some node's VNIC. Inbound: the
-workload's LoadBalancer Service requests that private IP from the pool
-— an ordinary Service. Outbound is decided in hath's migration wave,
-because the Egress Gateway is not enabled (§2.2: it needs BPF
-masquerading). The two options are rfc-007 §15.3's: a
-`CiliumEgressGatewayPolicy` with `egressIP` = the same private IP,
-which OCI NATs back to the reserved IP and which keeps the pattern
-placement-agnostic; or, recommended there, the reserved IP moved onto
-the primary private IP of the node hath runs on, so every pod on that
-node leaves through it by ordinary masquerading, with no Cilium feature
-involved. hath is the only current user;
-its practical node-stickiness comes from its RWO cache volume, not
-from networking. Bootstrap verification: the
+to a **secondary private IP** on the dedicated node's VNIC
+(`kluster.components.cloud.nodes`). Inbound: the workload's
+LoadBalancer Service requests that private IP from the pool — an
+ordinary Service, which `expose` declares for a raw port at the
+`Dedicated` front. Outbound is ordinary masquerading, with no Cilium
+feature involved, so the Egress Gateway stays off (§2.2: it needs BPF
+masquerading): rfc-008 §5.4 moves the reserved IP onto the dedicated
+node's primary private IP, in a `physical` change of its own made at
+hath's migration, so every pod on that node leaves through it, and
+hath's Service then claims the node's own address, already an
+`internet` pool member. hath is the only current user, and it is held
+to the dedicated node by its cache volume, which follows the dedicated
+VIP (`conventions.FOLLOWS_DEDICATED_VIP`). Bootstrap verification: the
 reserved-IP↔secondary-private-IP NAT semantics.
 
 **The management plane rides the same NLB**: listeners for 6443
@@ -523,12 +523,11 @@ one home view.
     `worker` pool (§3.1), the worker's own, which is where the forward
     and the pinhole end.
 -   **Stable-IP workloads (hath)**: served by the dedicated-VIP pattern
-    (§3.2) — reserved public IP in, and out on the same address,
-    independent of any node's lifecycle. How it leaves is hath's wave's
-    choice between the Egress Gateway and the reserved IP on its node's
-    primary private IP (§3.2, rfc-007 §15.3); the Egress Gateway is not
-    enabled until that wave chooses it. Either replaces the legacy
-    hand-rolled WireGuard-gateway-pod hack.
+    (§3.2) — reserved public IP in, and out on the same address. It
+    leaves by ordinary masquerading, through the reserved IP on its
+    node's primary private IP (§3.2, rfc-008 §5.4), and the Egress
+    Gateway stays off. This replaces the legacy hand-rolled
+    WireGuard-gateway-pod hack.
 
 ### 3.6 Workload Routing Decision Matrix
 

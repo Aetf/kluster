@@ -483,11 +483,16 @@ unprivileged account. *Lives in* physical/homelab-host.md §4.
 
 ### L7 — haos.ucw ingress change needs HA `trusted_proxies`
 
-The X-Forwarded-For source changes from the old VPS to the gateway pod
-CIDR; without updating HA's trusted proxies, client IPs (and HA's
-login rate-limiting / ip_ban) get judged against the proxy — the same
-failure class as the historical UniFi login lockout. *Lives in*
-workloads.md §4.
+The X-Forwarded-For source changes from the old VPS to the worker's own
+address, `conventions.HOMELAB_NODE_IPV4`, which the device relay's
+connection to Home Assistant is masqueraded to, so HA's trusted proxies
+hold the worker's address and Cloudflare's published ranges. Without
+the worker's address, HA answers 400 to every request through the name,
+each carrying the header from a peer it does not trust; without
+Cloudflare's ranges, it takes the Cloudflare edge as the client of
+every request through the proxy, so its login rate-limiting and ip_ban
+act on Cloudflare's addresses — the same failure class as the
+historical UniFi login lockout. *Lives in* workloads.md §4.
 
 ### L8 — Seed ISO / machine-secret files on the homelab host
 

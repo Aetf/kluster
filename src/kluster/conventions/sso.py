@@ -6,10 +6,13 @@ two components: the portal's, which registers it, and the application's, which
 asks for it. What both have to agree on is a row of `CLIENTS` -- where the
 portal may send a browser back to, who may sign in and with how many factors,
 how the application proves it is the client, what it asks for and where it
-reads what it gets. Two programs read the census, which is what places it
-here: `apps`, which renders Authelia's client list and gives each application
-its client, and `k8s-base`, whose monitoring component gives Grafana its
-client (declarative/workloads.md §4).
+reads what it gets. Every program that configures a side of a client reads
+the census, which is what places it here; today that is `apps`, which renders
+Authelia's client list and gives each application its client. Grafana's row has
+that one reader: the portal registers it, and the monitoring component that
+`k8s-base` declares configures no sign-on. A client for that component is
+rfc-008 slice 24's work, and the row reaches it with Wave B's land (rfc-008
+slice 37; declarative/workloads.md §4).
 
 **The census carries every client the legacy authentication service carries,
 from Wave A1.** At A1's cut the new service takes the portal's name, and every
@@ -26,7 +29,7 @@ edited for it.
 **A client's identifier and secret are not here.** Every client is
 confidential, and both halves are sealed in the configuration of the stack that
 declares its consumer: the legacy ciphertext as it is where the consumer keeps
-its legacy namespace, sealed afresh where it does not, as Grafana's are
+its legacy namespace, sealed afresh where it does not
 (declarative/workloads.md §5).
 
 **Who may sign in is a list of groups, each with its factors, and nothing
