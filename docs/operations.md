@@ -1851,13 +1851,13 @@ private half into that Environment and writes the public half to
 `src/kluster/lib/state_backend/machine/drill-recipient.txt`; the
 appliance encrypts to it from the converge that adopts the committed
 file (state-backend.md §5), and a dump written before that converge
-carries the escrowed generations alone. As of 2026-11-19 nothing reads the key: of the ops
-repository's workflows, `lint.yml` checks the workflow files
-themselves and `drift-trigger.yml` dispatches the drift check, and
-neither opens a dump, while the rebuild drill's workflow is not written
-(`kluster-ops#57`). A rebuild is an operator opening the object with
-the kit. The rest of this paragraph is the argument for holding it
-there. It adds no new
+carries the escrowed generations alone. The key's reader is the
+state-backend rebuild drill's workflow (the census below), since an
+Environment's secret reaches only a job whose workflow names that
+Environment; which workflows the ops repository holds is read as the
+census says. A rebuild by hand is an operator opening the object with
+the kit. The rest of this paragraph is the argument for holding the key
+in the ops repository. It adds no new
 *class* of exposure. The kluster CI already reads the live database
 through its client cert, so a dump-decrypting key in a second GitHub
 repository widens the reach of a forge compromise by one repository
@@ -1881,30 +1881,31 @@ state whose secrets sit under the Pulumi stack passphrase, which lives in the
 *kluster* Environments and never in the ops repository, so what an
 exposed key reads in the clear is the resource graph and the
 non-secret configuration. With the key held there, the state-backend
-rebuild drill can run unattended end to end once its workflow exists.
+rebuild drill runs unattended end to end, in its workflow.
 
-**As of 2026-11-19, one row runs, and only in part.** Of the
-credential expiry tripwires, the state-backend server certificate's
-runs hourly in the cluster, as the CronJob `state-backend-certificate`
-beside the dump-age check `state-backend-dumps` (state-backend.md §6),
-and both report through the scheduled-job family's rules (the rule
-below). The ops-repository row, the
-state-backend rebuild, has no workflow written (`kluster-ops#57`). Of
-the in-cluster rows, the etcd restore-verify alone has its job written:
-`k8s-base` declares it beside the hourly snapshot it reads, both in
-`etcd-backup` (storage.md §5), and it runs daily from the first
-`k8s-base` apply that declares it. The CNPG restore is written as part
-of the database shape, which carries a drill for every database it
-declares (`kluster.components.apps.database`, §9.1), and no application
-declares a database yet. The VolSync spot-restore and the orphan-volume
-audit are not written, nor is the audit's recipe (storage.md §3.3);
-`k8s-base` declares what the restores stand on, the operators they
-drive, and the alerting every in-cluster row reports into.
-The last column is the designed form, and where each scheduled job
-runs is the census below. Every row is an operator act today, and
-the only one written out as a procedure is the state-backend restore
-(state-backend.md §7.3.1). By the standing principle above, that makes
-every recovery path on this table an assumed-broken one.
+**Whether a drill runs is read where it runs, not recorded here.** A
+drill on a clock is a job of the census below, which says how each is
+read, and what reports one that stops or fails is its liveness there.
+An in-cluster drill's CronJob is watched by the scheduled-job rule
+family (the rule below), so a drill that stops raises its stale alert
+and a run that fails raises its failed one, as `EtcdRestoreVerifyStale`
+and `EtcdRestoreVerifyFailed` do for the restore-verify (§7.2). The
+ops-repository drill is watched by its alert job and its dead-man
+timer. A whole-cluster
+rebuild's readings are the drill's own record (§3.5). What this
+repository declares of the table: `k8s-base` declares the etcd
+restore-verify beside the hourly snapshot it reads, both in
+`etcd-backup` (storage.md §5), and the database shape declares a CNPG
+restore beside every database it declares
+(`kluster.components.apps.database`, §9.1). The VolSync spot-restore
+and the orphan-volume audit have no declaration of their own, nor has
+the audit's recipe (storage.md §3.3); `k8s-base` declares what the
+restores stand on, the operators they drive, and the alerting every
+in-cluster row reports into. The credential expiry tripwires are placed
+in the census like any scheduled job. The last column is the designed
+form, and where each scheduled job runs is the census below. A drill
+run by hand follows its procedure: the state-backend restore's is
+state-backend.md §7.3.1, and the whole-cluster rebuild's is §3.5.
 
 | Drill | Cadence | Form (designed) |
 | --- | --- | --- |
@@ -1915,7 +1916,7 @@ every recovery path on this table an assumed-broken one.
 | Metrics-history restore — both stores restore themselves on the rebuilt cluster, and the history's earliest sample and rows match the baseline (§3.5, pass condition 5) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
 | Orphan-volume audit, target zero (storage.md §3.3) | Quarterly | In-cluster CronJob, alert only on findings |
 | Credential expiry tripwires (credentials.md §4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census); `actionable` alert when an expiry approaches |
-| **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + a `pulumi preview` against the Vultr-fallback stack config (nodes.md §3.1 — proves the scripted fallback still computes, creating nothing) + anything the probes can't reach | Yearly | One `actionable` issue, human-run |
+| **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + anything the probes can't reach | Yearly | One `actionable` issue, human-run |
 
 **The peak recorder runs around every run that creates nodes or
 applies `k8s-base` from empty, from the moment `physical` holds the
@@ -2000,9 +2001,10 @@ series, the etcd snapshot and the state table's upkeep do, is declared
 with it: a value lands ahead of its reader (credentials.md §1 rule 6),
 and a stack file that does not hold one stops the run at its read,
 naming the value and the command that seals it, so no such job is
-left undeclared and unwatched. The dead-man
-timers do not exist yet, and until they do, an ops-repository workflow
-that stops running reports nothing. A device's own jobs are
+left undeclared and unwatched. An ops-repository workflow that stops
+running is reported by its dead-man timer alone (the alert contract
+below), so one whose timer Home Assistant does not hold stops in
+silence. A device's own jobs are
 watched as the census below says: the gateway's by its daily check,
 and the daily check by its check-in. One calendar act is left to the
 operator, the yearly offline day, because its steps need the offline
@@ -2015,35 +2017,49 @@ client certificate the copy carries (§2.5, credentials.md §3).
 
 **What runs on a clock, and where.** Every job the installation
 schedules, in the cluster, on a device or on GitHub, with the reason
-for its place. The last column says which run, as of 2026-11-17:
+for its place. Whether a job runs is read where it runs, and its
+liveness column names what reports one that stops. In the cluster,
+from the root of the checkout,
 
-| Job | Runs in, and why | Credentials there | Liveness to Home Assistant | Built |
-| --- | --- | --- | --- | --- |
-| etcd snapshot, hourly | The cluster: `siderolabs/talos-backup` as a CronJob in `etcd-backup`, a free pod (storage.md §5) | A certificate Talos issues for `os:etcd:backup` and renews itself; the `etcd` writer key, sealed | The family's rules (§7.1), then the cluster's check-in | No: declared once bring-up stage 6 seals the `etcd` key (storage.md §5) |
-| Age of the newest object under `etcd/` | No job of its own: the snapshot job's stale rule stands in for it, since a run that succeeded is an object uploaded, and the daily restore-verify reads the newest object's age off the bucket as a second, independent reading | None | The snapshot job's rules, and the restore-verify's (§7.2) | Yes, with the restore-verify |
-| VolSync backups, one `ReplicationSource` per backed claim | The cluster: VolSync's own schedule, the claim's retention class (`conventions.backup.RETENTION_CLASSES`, storage.md §5) | The namespace's writer key and each repository's password, sealed | The backup-freshness family (declarative/workloads.md §3), then the cluster's check-in | No: none is declared until the first claim under a class lands |
-| CNPG barman backups, per database cluster | The cluster: the operator's own schedule, its retention class's, beside continuous WAL archiving (storage.md §5) | The namespace's writer key, sealed | The backup-freshness family, which reads each database's last successful base backup, as kube-state-metrics publishes it off the database's `ObjectStore` under its retention class (`components.monitoring.custom_resources`), and the store's creation where it holds none; then the cluster's check-in | No: the series is published from the first `k8s-base` apply that carries its configuration, and no application declares a database yet |
-| The metrics stores' backups, hourly | The cluster: a CronJob per store, in `monitoring` (storage.md §5) | The `vm` writer key, sealed | The family's rules (§6.2), then the cluster's check-in | No: declared once bring-up stage 6 seals the `vm` key (storage.md §5) |
-| The block volumes' metrics, pulled hourly into the history store | The cluster: a CronJob in `monitoring` | The OCI metrics reader's key, sealed (credentials.md §3) | The family's rules (§6.3), then the cluster's check-in | No (`kluster-ops#790`) |
-| The authentication canary, every five minutes | The cluster: the CronJob `auth-canary` in a namespace of its own, `auth-canary`, which requests the canary's protected path with no credential and fails on anything but a refusal (declarative/cluster-infra.md §2) | None: it presents none | The family's rules (§10.2), whose failed alert is any answer but a refusal; then the cluster's check-in | No: Authelia's component declares it, and runs from Wave A1's land, which wires the component (rfc-008 §5.2) |
-| The state table's upkeep, daily: the census, the prune of the rows the retention rule expires, and the ceiling | The cluster: the CronJob `state-upkeep` in a namespace of its own, a free pod, as the role `upkeep` (state-backend.md §2). It is no device's job: it deletes rows of the live table and checks the box, and a check never runs on what it watches. What it holds reads and deletes rows that an unmerged ref's runs already read and write (threat-model.md §3.1) | The `upkeep` client bundle, sealed (credentials.md §3) | The family's rules (state-backend.md §7.6), then the cluster's check-in | No: the first `up-k8s-base` after its merge declares it, its bundle sealed in ahead of it (`kluster-ops#784`) |
-| State-backend dump age, hourly | The cluster: the CronJob `state-backend-dumps` in `monitoring`, listing `pulumi-state/` (state-backend.md §6) | The list-only `B2 freshness key (state dumps)`, sealed | The family's rules (state-backend.md §6), then the cluster's check-in | Yes |
-| State-backend server certificate's expiry, hourly | The cluster: the CronJob `state-backend-certificate` in `monitoring`, reading the leaf off a Postgres STARTTLS handshake with the appliance (state-backend.md §6) | None: the box sends its certificate before anything authenticates | The family's rules (state-backend.md §6), then the cluster's check-in | Yes |
-| The kubeconfig copies' expiry, `KubeconfigCopyExpiring` | The cluster: a rule vmalert evaluates against the expiry `k8s-base` reads off its own copy, `conventions.cluster.KUBECONFIG_ALERT_MARGIN` ahead of it. It holds no credential, and it watches a date in `k8s-base`'s configuration rather than the cluster it runs on (§2.5) | None: the date is the certificate's public half | The cluster's check-in | No: it runs from the first `k8s-base` apply that declares monitoring |
-| The other credential expiry tripwires | Each placed by the same rule. Two are checked in the cluster: the state backend's server certificate, by the CronJob above, and the kubeconfig copies' client certificate, by the rule above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates stay with the offline day | — | — | — |
-| etcd restore-verify, daily | The cluster: the CronJob `etcd-restore-verify` in `etcd-backup`, a free pod (storage.md §5) | The snapshots' read-only key, `reader-etcd`, which lists and downloads and writes nothing, and an age identity of its own, `etcd-drill`, both sealed | The family's rules (§7.2), then the cluster's check-in | Yes: from the first `k8s-base` apply that declares it, its two values sealed in ahead of it |
-| CNPG restore, monthly, one per database | The cluster: the CronJob `<database>-restore-drill` in the database's namespace, which recovers a throwaway cluster from the database's archive, checks it and removes it (§9.1) | The namespace's writer key, which reads the archive it was written with, sealed; a role in the namespace that drives the throwaway cluster | The family's rules (§9.1), then the cluster's check-in | No: it ships with each database, whose component declares the CronJob and the family's rules over it, and no application declares a database yet |
-| VolSync spot-restore, orphan-volume audit | The cluster (the drills above) | The writer keys of the backups the spot-restore reads, sealed; the audit needs none | The family's rules, then the cluster's check-in | No |
-| The state-backend appliance's dump, nightly (`state-dump.timer`) | The appliance itself: the job dumps the box's own database (state-backend.md §5) | The dump key, `writeFiles` alone, in the box's Ignition | The dump-age check above; the box's own failed-run notice reaches only a shell on it (state-backend.md §6) | Yes |
-| The state-backend appliance's OS updates, a weekly window (Zincati) | The appliance itself: they update the box's own OS (state-backend.md §1) | None beyond the box's own | None, deliberately (state-backend.md §6) | Yes |
-| The gateway controller's autobackup, monthly | The gateway itself: the controller's own schedule, a console setting | None | The gateway's daily check, which holds the newest autobackup to 32 days (physical/gateway.md §1.6) | Yes |
-| The gateway's weekly backup pull (`gateway-backup.timer`) | The homelab host: it keeps copies of the gateway's backups, and the gateway runs no timer of its own (physical/gateway.md §1.6) | The host's SSH access to the gateway | The daily check, which reads how fresh the copies are: a run that failed is reported at the next daily check, and a pull that stopped is reported within one of the controller's autobackup periods, plus eight days, of the stop. Both hold while the daily check runs, which its check-in watches | Yes |
-| The gateway's daily check (`check-gateway.timer`) | The homelab host: the check reads the gateway as `root` over SSH, which the cluster may not hold, and the host already reads the gateway (physical/gateway.md §1.6) | The host's SSH access to the gateway; the check-in's webhook id, in a file yadm encrypts on the host | Its findings, mailed with their playbooks, and its check-in to `timer.homelab_ops_check_gateway` after every run that delivered its findings or had none (the alert contract) | Yes |
-| Slot-drift probe | The ops repository: it lists every repository's and Environment's secrets, which takes a GitHub credential (credentials.md §4) | A token that lists secrets | Its alert job, then its own timer | No (`kluster-ops#1`) |
-| Issue-sync poller, hourly | The ops repository: it writes that repository's issues, which acts on GitHub (architecture.md §4.3) | The `alertmanager/read` token, and the workflow's own token | Its alert job, then its own timer. Its "monitoring unreachable" issue is the GitHub leg of a cluster that cannot be reached | No (`kluster-ops#57`) |
-| Weekly drift trigger, `drift-trigger.yml` | The ops repository: the trigger App starts runs on this repository's `main`, which acts on GitHub (framework/ci.md §3) | The trigger App's key and client id | Its alert job, then its own timer | Yes |
-| The drift check, `drift.yml` | This repository's CI, dispatched by the trigger: it needs `physical`'s passphrase, which threat-model.md §3.1 keeps from every unmerged ref | The CI Environments | Its own alert job | Yes |
-| State-backend rebuild drill, quarterly | The ops repository, in the `drill` Environment: its OCI user administers the `drill` compartment, and nothing an unmerged ref holds can create an instance (state-backend.md §7.3) | The `drill` Environment | Its alert job, then its own timer | No (`kluster-ops#57`) |
+    mise x -- kubectl get cronjobs -A -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,SUSPEND:.spec.suspend,LAST-SUCCESS:.status.lastSuccessfulTime
+
+lists every CronJob with its last success, and a row that is a CronJob
+the list leaves out is one no applied stack declares. A workflow of the
+ops repository is read with
+`mise x -- gh workflow list --repo Aetf/kluster-ops --all`, which lists
+each workflow the repository holds and whether it is enabled, and its
+runs with `mise x -- gh run list --repo Aetf/kluster-ops --workflow <file>`;
+this repository's the same way under `--repo Aetf/kluster`. A device's
+job is read on the device, and the check its liveness column names
+reads it from outside.
+
+| Job | Runs in, and why | Credentials there | Liveness to Home Assistant |
+| --- | --- | --- | --- |
+| etcd snapshot, hourly | The cluster: `siderolabs/talos-backup` as a CronJob in `etcd-backup`, a free pod (storage.md §5) | A certificate Talos issues for `os:etcd:backup` and renews itself; the `etcd` writer key, sealed | The family's rules (§7.1), then the cluster's check-in |
+| Age of the newest object under `etcd/` | No job of its own: the snapshot job's stale rule stands in for it, since a run that succeeded is an object uploaded, and the daily restore-verify reads the newest object's age off the bucket as a second, independent reading | None | The snapshot job's rules, and the restore-verify's (§7.2) |
+| VolSync backups, one `ReplicationSource` per backed claim | The cluster: VolSync's own schedule, the claim's retention class (`conventions.backup.RETENTION_CLASSES`, storage.md §5) | The namespace's writer key and each repository's password, sealed | The backup-freshness family (declarative/workloads.md §3), then the cluster's check-in |
+| CNPG barman backups, per database cluster | The cluster: the operator's own schedule, its retention class's, beside continuous WAL archiving (storage.md §5) | The namespace's writer key, sealed | The backup-freshness family, which reads each database's last successful base backup, as kube-state-metrics publishes it off the database's `ObjectStore` under its retention class (`components.monitoring.custom_resources`), and the store's creation where it holds none; then the cluster's check-in |
+| The metrics stores' backups, hourly | The cluster: a CronJob per store, in `monitoring` (storage.md §5) | The `vm` writer key, sealed | The family's rules (§6.2), then the cluster's check-in |
+| The block volumes' metrics, pulled hourly into the history store | The cluster: a CronJob in `monitoring` | The OCI metrics reader's key, sealed (credentials.md §3) | The family's rules (§6.3), then the cluster's check-in |
+| The authentication canary, every five minutes | The cluster: the CronJob `auth-canary`, which Authelia's component declares, in a namespace of its own, `auth-canary`; it requests the canary's protected path with no credential and fails on anything but a refusal (declarative/cluster-infra.md §2) | None: it presents none | The family's rules (§10.2), whose failed alert is any answer but a refusal; then the cluster's check-in |
+| The state table's upkeep, daily: the census, the prune of the rows the retention rule expires, and the ceiling | The cluster: the CronJob `state-upkeep` in a namespace of its own, a free pod, as the role `upkeep` (state-backend.md §2). It is no device's job: it deletes rows of the live table and checks the box, and a check never runs on what it watches. What it holds reads and deletes rows that an unmerged ref's runs already read and write (threat-model.md §3.1) | The `upkeep` client bundle, sealed (credentials.md §3) | The family's rules (state-backend.md §7.6), then the cluster's check-in |
+| State-backend dump age, hourly | The cluster: the CronJob `state-backend-dumps` in `monitoring`, listing `pulumi-state/` (state-backend.md §6) | The list-only `B2 freshness key (state dumps)`, sealed | The family's rules (state-backend.md §6), then the cluster's check-in |
+| State-backend server certificate's expiry, hourly | The cluster: the CronJob `state-backend-certificate` in `monitoring`, reading the leaf off a Postgres STARTTLS handshake with the appliance (state-backend.md §6) | None: the box sends its certificate before anything authenticates | The family's rules (state-backend.md §6), then the cluster's check-in |
+| The kubeconfig copies' expiry, `KubeconfigCopyExpiring` | The cluster: a rule vmalert evaluates against the expiry `k8s-base` reads off its own copy, `conventions.cluster.KUBECONFIG_ALERT_MARGIN` ahead of it. It holds no credential, and it watches a date in `k8s-base`'s configuration rather than the cluster it runs on (§2.5) | None: the date is the certificate's public half | The cluster's check-in |
+| The other credential expiry tripwires | Each placed by the same rule. Two are checked in the cluster: the state backend's server certificate, by the CronJob above, and the kubeconfig copies' client certificate, by the rule above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates stay with the offline day | — | — |
+| etcd restore-verify, daily | The cluster: the CronJob `etcd-restore-verify` in `etcd-backup`, a free pod (storage.md §5) | The snapshots' read-only key, `reader-etcd`, which lists and downloads and writes nothing, and an age identity of its own, `etcd-drill`, both sealed | The family's rules (§7.2), then the cluster's check-in |
+| CNPG restore, monthly, one per database | The cluster: the CronJob `<database>-restore-drill`, which each database's component declares with the family's rules over it, in the database's namespace; it recovers a throwaway cluster from the database's archive, checks it and removes it (§9.1) | The namespace's writer key, which reads the archive it was written with, sealed; a role in the namespace that drives the throwaway cluster | The family's rules (§9.1), then the cluster's check-in |
+| VolSync spot-restore, orphan-volume audit | The cluster (the drills above) | The writer keys of the backups the spot-restore reads, sealed; the audit needs none | The family's rules, then the cluster's check-in |
+| The state-backend appliance's dump, nightly (`state-dump.timer`) | The appliance itself: the job dumps the box's own database (state-backend.md §5) | The dump key, `writeFiles` alone, in the box's Ignition | The dump-age check above; the box's own failed-run notice reaches only a shell on it (state-backend.md §6) |
+| The state-backend appliance's OS updates, a weekly window (Zincati) | The appliance itself: they update the box's own OS (state-backend.md §1) | None beyond the box's own | None, deliberately (state-backend.md §6) |
+| The gateway controller's autobackup, monthly | The gateway itself: the controller's own schedule, a console setting | None | The gateway's daily check, which holds the newest autobackup to 32 days (physical/gateway.md §1.6) |
+| The gateway's weekly backup pull (`gateway-backup.timer`) | The homelab host: it keeps copies of the gateway's backups, and the gateway runs no timer of its own (physical/gateway.md §1.6) | The host's SSH access to the gateway | The daily check, which reads how fresh the copies are: a run that failed is reported at the next daily check, and a pull that stopped is reported within one of the controller's autobackup periods, plus eight days, of the stop. Both hold while the daily check runs, which its check-in watches |
+| The gateway's daily check (`check-gateway.timer`) | The homelab host: the check reads the gateway as `root` over SSH, which the cluster may not hold, and the host already reads the gateway (physical/gateway.md §1.6) | The host's SSH access to the gateway; the check-in's webhook id, in a file yadm encrypts on the host | Its findings, mailed with their playbooks, and its check-in to `timer.homelab_ops_check_gateway` after every run that delivered its findings or had none (the alert contract) |
+| Slot-drift probe | The ops repository: it lists every repository's and Environment's secrets, which takes a GitHub credential (credentials.md §4) | A token that lists secrets | Its alert job, then its own timer |
+| Issue-sync poller, hourly | The ops repository: it writes that repository's issues, which acts on GitHub (architecture.md §4.3) | The `alertmanager/read` token, and the workflow's own token | Its alert job, then its own timer. Its "monitoring unreachable" issue is the GitHub leg of a cluster that cannot be reached |
+| Weekly drift trigger, `drift-trigger.yml` | The ops repository: the trigger App starts runs on this repository's `main`, which acts on GitHub (framework/ci.md §3) | The trigger App's key and client id | Its alert job, then its own timer |
+| The drift check, `drift.yml` | This repository's CI, dispatched by the trigger: it needs `physical`'s passphrase, which threat-model.md §3.1 keeps from every unmerged ref | The CI Environments | Its own alert job |
+| State-backend rebuild drill, quarterly | The ops repository, in the `drill` Environment: its OCI user administers the `drill` compartment, and nothing an unmerged ref holds can create an instance (state-backend.md §7.3) | The `drill` Environment | Its alert job, then its own timer |
 
 Outside the rule are the jobs that do not run on a clock: the ops
 repository's `lint.yml`, which runs on push and pull request and gates
@@ -2143,8 +2159,8 @@ contract the Home Assistant side is built against:
     tag, so a resolved alert leaves nothing on the phone.
     alertmanager repeats a firing alert on its own interval, so an
     `actionable` alert pushes again until it resolves; the issue
-    leg that would deduplicate it is the poller, which is not built
-    (architecture.md §4.3).
+    leg that deduplicates it is the issue-sync poller (the census
+    above, architecture.md §4.3).
 -   **The dead-man.** Every scheduled ops-repo workflow is watched by a
     Home Assistant timer, `timer.kluster_ops_<workflow>` (the
     workflow's file name without the suffix, hyphens as underscores),
@@ -2204,19 +2220,19 @@ contract the Home Assistant side is built against:
     with all of that in order, alertmanager's own playbook for failing
     notifications (architecture.md §4.3).
 
-What is built of it is the census, CI's producer, the alert job every
-ops-repository workflow on a clock ends in, and the cluster's side:
+Of the contract, this repository declares the census
+(`kluster.conventions.alert`), CI's producer (`alert.yml`) and the
+cluster's side, which `k8s-base` declares with the webhook's id sealed:
 alertmanager's receiver, the rules, the scheduled-job rule family among
-them, and the check-in, declared in `k8s-base` and running once the
-bring-up applies it and seals the webhook in. Home Assistant's side of
-the cluster's alerting is built: the alertmanager intake, the cluster's
-check-in timer and its expiry push. The homelab host's check-in is
-built whole, and runs: the script and its unit line on the host, and in
-Home Assistant its webhook automation, its timer and the timer's expiry
-push. The handler is not built, nor are the ops repository's dead-man
-timers, `timer.kluster_ops_<workflow>`, and their automations: until
-the handler exists, a dispatch is accepted and starts nothing, and an
-alert from CI or from the ops repository is a red run and nothing more.
+them, and the check-in. The handler and
+the alert job every ops-repository workflow on a clock ends in are
+that repository's workflows, read as the census says. Home Assistant's
+side, its intake automations, its timers and their expiry pushes, is
+Home Assistant's own configuration, read in its list of automations
+and entities, and the homelab host's check-in is a script and a unit
+line on the host. Where the ops repository holds no handler, a
+dispatch is accepted and starts nothing, and an alert from CI or from
+the ops repository is a red run and nothing more.
 
 ## 5. Playbook index
 

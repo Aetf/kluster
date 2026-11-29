@@ -7,13 +7,10 @@ storage, nodes.md §4.4 for why this list is as small as it is). This is
 the middle stack of [README.md](README.md) §1: everything cluster-scoped
 that speaks the k8s API, consumed by `apps`.
 
-> **Status**: designed 2026-08-22. Declared: Cilium (§2: the datapath,
-> the Gateway API definitions and class, the Gateways, the pools, the
-> baseline and the BGP session), the sealed-secrets controller,
-> cert-manager with its issuer and certificates, CNPG with its Barman
-> Cloud plugin and the restore drills' admission policy, VolSync, NFD and the Intel GPU plugin,
-> local-path-provisioner, reloader, monitoring with metrics-server, and the
-> patches that put a replica of the cluster's DNS on each site (§2).
+> **Status**: designed 2026-08-22. What the stack declares is its
+> program, `kluster.stacks.k8s_base`: its wiring is the census of what
+> it installs, and its docstring the summary; §1 describes each part in
+> its install order.
 
 ## 0. Scope and rules
 
