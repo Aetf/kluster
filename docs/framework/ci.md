@@ -541,12 +541,27 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     that admits an unprivileged user namespace only to a program a
     security profile names: the runner's podman profile names
     `/usr/bin/podman` alone, so with the restriction on, the pinned
-    podman cannot enter its rootless namespace. The runner is a VM the
-    job alone uses. The step fails unless podman reports the pinned
-    version, and its log names the buildah that podman carries and
-    every runtime piece by path and version, which are what the suite's
-    podman and pasta workarounds name as the conditions for removing
-    them.
+    podman cannot enter its rootless namespace. It raises
+    `fs.inotify.max_user_instances` to 1280 where it is lower, the value
+    the runner image means to set but writes into `/etc/sysctl.conf`,
+    which this Ubuntu's `systemd-sysctl` does not read, so the kernel's
+    default of 128 stands. That limit is the runner user's, and every
+    `inotify` instance made in a rootless container counts against it,
+    whatever user ID its process holds inside. A live `conmon` holds one
+    for its container's OOM watch and a `pasta` one for its namespace,
+    so the suite's concurrent containers hold more than 128 at their
+    peak. `conmon` and `pasta` carry on without one, and the pinned
+    Authelia does not: its users-file watcher is one, and it exits at
+    start with `too many open files`. The raise is a workaround for the
+    image's defect, `actions/runner-images#15108`, kept to one block of
+    the step that comes out whole once the image's own value is live:
+    the step reads the value first and, when it is already 1280 or
+    above, leaves it and logs a notice that the raise can go. The runner
+    is a VM the job alone uses. The step fails unless podman reports the
+    pinned version, and its log names the buildah that podman carries
+    and every runtime piece by path and version, which are what the
+    suite's podman and pasta workarounds name as the conditions for
+    removing them.
 
 -   **Every job that runs the program installs its plugins first, with
     the job's token.** An `Install plugins` step runs
