@@ -24,8 +24,8 @@ resort, object storage used directly where an app supports it.
 > VolSync and CNPG are the `k8s-base` stack's, and the claims, their
 > backups and their moves are the `apps` stack's
 > (`kluster.components.apps.storage`), as are the databases, their
-> archives and their drills (`kluster.components.apps.database`). None
-> of it is provisioned.
+> archives and their drills (`kluster.components.apps.database`).
+> Whether each backup and drill runs is read as operations.md §4 says.
 
 ## 1. Principles
 
@@ -769,7 +769,7 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         repository builds (`docker/etcd-age.conf`), with its working
         directory in memory, so the decrypted snapshot never reaches a
         disk. Its playbook is operations.md §7.2.
-    -   **Status**: both run. The snapshot job's key and the
+    -   **Sealed values**: the snapshot job's key and the
         restore-verify's two values are sealed into `k8s-base`, which
         declares each CronJob with them and stops at the read of a value
         it does not hold (physical/bring-up.md §1). Snapshots taken before the `k8s-base`
@@ -782,12 +782,13 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         bucket hides included, decrypted, its hash checked and its
         revision read. The runbook is operations.md §3.7, to be drilled
         both in place and onto substitute nodes (the CP cold-standby
-        path, nodes.md §5 Tier 0); neither form has run.
+        path, nodes.md §5 Tier 0).
 2.  **Volumes**: VolSync restic backups on every working-state PVC
     (§3.1), same bucket, retention by class
     (declarative/workloads.md §3). Installed by the `k8s-base` stack;
-    no `ReplicationSource` is declared until the first `claim` under a
-    class lands, so none runs (nodes.md §5 Tier 0).
+    each `claim` under a class declares its `ReplicationSource`
+    (`kluster.components.apps.storage`), and its freshness is the
+    backup-freshness family's (declarative/workloads.md §3).
 3.  **CNPG**: one instance per database, its archive in the bucket,
     and a monthly restore drill, all declared by the database shape on
     the application base (`kluster.components.apps.database`,
@@ -812,7 +813,6 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         and the WAL after it, checks that it left recovery and holds
         the application's rows and extensions, and removes it; its
         playbook is operations.md §9.1.
-    -   **Status**: none runs. No application declares a database yet.
 4.  **Metrics history**: the monitoring stack's VictoriaMetrics stores,
     each copied hourly and incrementally by `vmbackup` to
     `b2://…/vm/monitoring/<store>/` (`conventions.backup.metrics_repo_path`)
@@ -830,9 +830,8 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     out of that regime. (hath's cache is deliberately outside *every*
     backup regime — §3.3.)
 6.  **Drills are part of the design**: a restore that hasn't run this
-    quarter is assumed broken. By that rule every restore path the
-    cluster owns on this list is assumed broken today: no drill has run,
-    and nothing schedules one (operations.md §4).
+    quarter is assumed broken. Each drill's schedule, and how to read
+    whether it runs, is operations.md §4.
 
 RPO: ≤1 h for etcd, ~0 for CNPG (WAL), ≤1 h for the metrics history,
 and for a volume the period of its retention class's schedule

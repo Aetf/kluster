@@ -6,14 +6,11 @@ so that "deploy an app" is one reviewable diff in one place. This is the top
 stack of [README.md](README.md) §1 and the home of ~80–90% of all future
 changes.
 
-> **Status**: designed 2026-08-22. Declared: an application's namespace,
-> its level, its route label and its policies, its exposure through
-> `expose` with the records left out (§1), and its storage through `claim`
-> and `nas_claim` (§2, §3). The database shape is written, `database`,
-> and no component calls it yet (§4). The single sign-on census is
-> written, and matrix reads its client from it (§4). The static site is
-> written, `StaticSite`, with both sources and its apex's documents (§4).
-> Nothing else is implemented.
+> **Status**: designed 2026-08-22. The shapes this document describes
+> are the application base's (`kluster.components.apps`). Each
+> application's component merges unwired and is wired into the `apps`
+> program by its land (§1), so which applications the program declares
+> is its wiring, `kluster.stacks.apps`.
 
 ## 1. The component contract
 
@@ -255,10 +252,9 @@ per-app number:
     (rfc-008 §10, slice 24), so the family evaluates over no series yet;
     once it is, a new claim is covered with nothing added, because the
     label comes from `claim`. Restore drills are designed as unattended automations —
-    monthly VolSync spot-restores among them — and none of them runs
-    yet (operations.md §4): a backup that hasn't restored recently is
-    assumed broken, and until the drills run that is the standing
-    assumption about every one.
+    monthly VolSync spot-restores among them — because a backup that
+    hasn't restored recently is assumed broken; each drill, and how to
+    read whether it runs, is operations.md §4.
 
 ## 4. Shaped patterns (the non-trivial apps)
 

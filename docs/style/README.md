@@ -142,6 +142,21 @@ what the next line does, not where an idea came from. Every artifact is
 as-built: comments, commit messages, docs describe what is, without the
 story of how it got there.
 
+**A document states what the program declares, and how to read what
+runs.** It keeps no record, written by hand, of what runs, what is applied or
+what is provisioned. What the program declares changes only with the
+code, so the change that alters it carries the document's edit; what
+runs changes when a stack is applied, a value is sealed or a job stops,
+and a record of it goes false with no edit to the document at all.
+Where a reader needs to know whether something runs, the document gives
+the command that reads it live, or names the alert or check that
+reports it. A status line is any sentence whose truth moves with the
+estate rather than with the tree; today's instances are a column or a
+block saying which jobs run or what is provisioned, and a claim about
+the estate dated "as of" a day. A record of an event is not one: an
+RFC's status header records its decision, and a runbook's record of a
+run records that run (AGENTS.md, "Every artifact is as-built").
+
 **A section is cited by the number its document visibly gives it.**
 `§N.M` is a numbered heading or an inline `**§N.M**` label. A numbered
 list item is `§N.M` only under a heading with no numbered heading or
