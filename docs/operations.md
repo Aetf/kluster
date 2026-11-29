@@ -484,11 +484,11 @@ preview with `denydefaultprovider not registered`.
     members and tolerates no failure. If the AD refuses the create, that
     lasts as long as the hunt, which may be days (cluster/nodes.md
     §3.1), and a second loss inside it is the rung of cluster/nodes.md
-    §5 that loses two nodes, for which this document holds no runbook
-    but §3.5. One node per sitting, and no second node until the closing
-    readings pass. The first deliberate replacement runs on a node that
-    holds neither the dedicated VIP nor a claim reading 3 lists, and the
-    dedicated VIP's node is replaced this way only once one has passed.
+    §5 that loses two nodes, which is §3.6. One node per sitting, and no
+    second node until the closing readings pass. The first deliberate
+    replacement runs on a node that holds neither the dedicated VIP nor
+    a claim reading 3 lists, and the dedicated VIP's node is replaced
+    this way only once one has passed.
 
     The setup is the lost node's above, the `kub` and `ocid` lines of
     its block included, with `ip_of` from the same setup of
@@ -540,9 +540,10 @@ preview with `denydefaultprovider not registered`.
     `<node>`. The drain is undone by `kub uncordon <node>`, and a
     forfeited leadership needs no undoing. The snapshot holds all of
     etcd's data, the cluster's Secrets among it, so it is written beside
-    the talosconfig and readable by the operator alone. It is what a
-    recovery from the loss of quorum would start from, and that
-    recovery is not written (cluster/nodes.md §5). The node does not
+    the talosconfig and readable by the operator alone. It holds etcd
+    as it stood when the window opened: should a second node be lost
+    inside the window, §3.6 takes the survivor's own data, which is
+    newer. The node does not
     leave etcd: its member is removed by the new instance's join, as a
     lost node's is, so the one step that cannot be taken back is the
     next.
@@ -1356,6 +1357,243 @@ preview with `denydefaultprovider not registered`.
         no node to reach; a resource whose delete does not go through
         leaves state with `physical state delete`.
 
+-   **§3.6 Quorum lost, one member left.** Trigger: two of the three
+    control planes are lost, so etcd has no quorum and the API server
+    answers nothing, while the third still runs etcd on its own data:
+    the rung of cluster/nodes.md §5 that loses two nodes. Gist: the
+    survivor's data is taken off it, its etcd directory is wiped, and
+    Talos bootstraps a one-member etcd from that file, which brings the
+    API back on the survivor alone; the lost nodes then return by §3.1
+    and join as members. The procedure is Talos's
+    ([disaster recovery](https://docs.siderolabs.com/talos/v1.13/build-and-extend-talos/cluster-operations-and-maintenance/disaster-recovery)),
+    at v1.13.9, the `versions:talos` pin. A snapshot taken off the
+    survivor holds everything the survivor had applied: at most the
+    writes acknowledged in the last moment before the loss are missing,
+    those the two lost members, a majority, had committed before the
+    survivor applied them. Step 9 reads whether any is.
+
+    **No step destroys etcd data newer than what the recovery keeps.**
+    Steps 3 and 4 destroy etcd data: step 3 only on nodes whose status
+    ranks below the survivor's at step 1, or that answer none, and step
+    4 only once step 2's file is off the node, with what it holds
+    recorded.
+
+    Facts that shape it:
+
+    -   **A member with no leader answers its status and not its member
+        list.** Talos asks for the member list under etcd's
+        require-leader option
+        ([`v1alpha1_server.go` L1817–1842](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/internal/server/v1alpha1/v1alpha1_server.go#L1817-L1842)),
+        which etcd refuses with `etcdserver: no leader` on a member that
+        has none
+        ([`interceptor.go` L67–71](https://github.com/etcd-io/etcd/blob/v3.6.12/server/etcdserver/api/v3rpc/interceptor.go#L67-L71),
+        at v3.6.12, the etcd Talos v1.13.9 runs). Talos asks for the
+        status and the snapshot without it
+        ([`v1alpha1_server.go` L1956–1975](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/internal/server/v1alpha1/v1alpha1_server.go#L1956-L1975)),
+        etcd counts a missing leader among the status's errors
+        ([`maintenance.go` L286–288](https://github.com/etcd-io/etcd/blob/v3.6.12/server/etcdserver/api/v3rpc/maintenance.go#L286-L288)),
+        and it streams a snapshot from its backend, which needs no
+        leader
+        ([`maintenance.go` L132–138](https://github.com/etcd-io/etcd/blob/v3.6.12/server/etcdserver/api/v3rpc/maintenance.go#L132-L138)).
+        So `etcd status` is step 1's reading of a lost quorum,
+        `etcd snapshot` answers wherever `etcd status` does, and
+        `etcd members` answers again only once step 6 has made a leader.
+    -   **A member that started without a quorum serves no client.**
+        etcd serves its clients only once it has published itself
+        through raft, which takes a quorum
+        ([`serve.go` L131–135](https://github.com/etcd-io/etcd/blob/v3.6.12/server/embed/serve.go#L131-L135),
+        [`server.go` L1804–1833](https://github.com/etcd-io/etcd/blob/v3.6.12/server/etcdserver/server.go#L1804-L1833)).
+        So where the survivor's etcd restarted after the loss, or the
+        survivor rebooted with it, `service etcd` reads `Running` while
+        every call to it, the status and the snapshot among them, fails
+        on the five-second dial of Talos's local client
+        ([`etcd.go` L55–62](https://github.com/siderolabs/talos/blob/v1.13.9/internal/pkg/etcd/etcd.go#L55-L62)).
+        Its data is still on disk, and step 2's copy of the database
+        file is the way off the node.
+    -   **The recovery is a restore into a one-member cluster.** Talos
+        restores the snapshot with the node it runs on as the only
+        member, and checks its hash unless told to skip it
+        ([`etcd.go` L571–601](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/system/services/etcd.go#L571-L601)).
+    -   **A wiped control plane that is up joins the survivor by itself.**
+        Its etcd waits in its pre-start, adds itself as a learner through
+        the control planes it finds, and is promoted once it runs
+        ([`etcd.go` L205–211, L286–397](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/system/services/etcd.go#L205-L397)),
+        so it is a voting member within seconds of step 6. A node to be
+        given up, other than a survivor, is therefore terminated at step
+        3, before anything is wiped: terminating a voter of a two-member
+        etcd loses quorum again. The re-created nodes of step 8 join the
+        same way, as §3.1 describes.
+    -   **The bootstrap refuses a node whose etcd directory holds data**
+        ([`v1alpha1_server.go` L439–472](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/internal/server/v1alpha1/v1alpha1_server.go#L439-L472)),
+        which is why step 4 exists and why it comes after step 2. It
+        waits on nothing else of etcd's: it takes a running `cri`
+        service, a control plane, a clock in sync and that empty
+        directory, then stops the etcd service whatever its state and
+        starts it again in bootstrap mode
+        ([`etcd.go` L682–717](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/system/services/etcd.go#L682-L717)).
+    -   **The wipe takes more than etcd.** etcd's directory and the
+        `local-path` class both live on the `EPHEMERAL` partition
+        (cluster/storage.md §2, "What local-path data outlives"), so
+        step 4 costs each wiped node its images, its kubelet state and
+        every `local-path` claim on it, and each such claim returns by
+        storage.md §5. `STATE` is kept, so the node boots configured, and
+        a node volume (`conventions.NODE_VOLUMES`) is a disk of its own.
+    -   **`physical`'s state is not touched until step 8.** Its
+        `Bootstrap` resource stays in state and is never run again,
+        since a changed `node` only rewrites state (§3.1), so the hand
+        bootstrap may run on any control plane, the one that resource
+        names or another.
+    -   **The API is back at step 6.** The capacity hunt for the lost
+        instances is step 8's, off the outage path, and a create the AD
+        refuses is retried by the same `up`.
+
+    **The setup** is the lost node's of §3.1, from the root of the
+    checkout that holds `.credentials/`, its `kub` and `ocid` lines
+    included, with `ip_of` from the same setup of
+    physical/gateway-cutover.md §8.1. `<survivor>` is the name of the
+    control plane chosen at step 1, `SV=$(ip_of <survivor>)` its
+    address, and `F=~/.talos/kluster-etcd-recover.snapshot` the file
+    the recovery starts from, kept beside the talosconfig.
+
+    0.  **The deploy chain is held.**
+        `mise x -- gh workflow disable deploy.yml --repo Aetf/kluster`,
+        so that no merge runs the chain against a cluster that is being
+        recovered. Step 9 enables it again.
+    1.  **This is the runbook.** Each reading passes before step 2.
+        Each control plane is one of three, for `<node>` its name: lost,
+        where
+        `credentials derived oci-physical read "$(ocid oci:Core/instance:Instance kluster-<node>)"`
+        reads `TERMINATED`, or where no instance of it exists because a
+        §3.1 recovery is still hunting for its create; up and to be given
+        up; or up and kept, a node that stays in the fleet but cannot
+        bring quorum back, such as a re-created instance still joining.
+        **A lost member that can come back with its data is brought back
+        instead**: quorum returns by itself, nothing is wiped, and this
+        runbook does not run. Every control plane whose etcd answers
+        `tal -n "$(ip_of <node>)" etcd status`, given up or kept, is
+        ranked by its row's `RAFT APPLIED INDEX`, the index of what a
+        snapshot of it holds
+        ([`maintenance.go` L265–266](https://github.com/etcd-io/etcd/blob/v3.6.12/server/etcdserver/api/v3rpc/maintenance.go#L265-L266)),
+        and the survivor is the highest. A node to be given up that ranks
+        highest is the survivor all the same: it is kept through this
+        runbook and given up afterward by §3.1's deliberate
+        replacement, once the cluster has three members. One whose status
+        times out has no index to compare, and is the survivor only where
+        no other answers. On the survivor, `tal -n "$SV" get machinetype`
+        reads `controlplane`, and `tal -n "$SV" service etcd` reads
+        `Running`. Then one of two readings: `tal -n "$SV" etcd status`
+        answers with the survivor's row, its errors naming
+        `etcdserver: no leader`, and `tal -n "$SV" etcd members` fails on
+        the same error, since a member that lists the members has a
+        leader and quorum is there; or `etcd status` fails on a timeout,
+        which is an etcd that started without a quorum and serves no
+        client.
+    2.  **The data comes off the survivor.**
+        `(umask 077; tal -n "$SV" etcd snapshot "$F")` prints
+        `snapshot info: hash …, revision …, total keys …, total size …`,
+        and that line is recorded. `talosctl` writes the file at mode
+        `0600` under a temporary name, checks that it ends in etcd's
+        integrity trailer, and only then renames it to `$F`
+        ([`etcd.go` L334–401](https://github.com/siderolabs/talos/blob/v1.13.9/cmd/talosctl/cmd/talos/etcd.go#L334-L401)),
+        so a file at that path is whole. It holds all of etcd's data, the
+        cluster's Secrets among it, and is readable by the operator
+        alone. Where step 1 read the timeout, the snapshot fails the same
+        way, and Talos's copy of the database file is the path, which
+        "might not be fully consistent":
+        `(umask 077; cd ~/.talos && tal -n "$SV" cp /var/lib/etcd/member/snap/db .)`
+        writes `~/.talos/db`, and `mv ~/.talos/db "$F"` puts it in the
+        file's place, with `sha256sum "$F"` recorded in place of the
+        line; step 6 then adds `--recover-skip-hash-check`. The newest
+        snapshot in the backup bucket is the source left beside these
+        two, and the only one that loses data, up to the hour since it
+        was taken (cluster/storage.md §5); restoring one waits on a
+        runbook of its own
+        ([Aetf/kluster-ops#792](https://github.com/Aetf/kluster-ops/issues/792)).
+    3.  **Each node to be given up, the survivor aside, is terminated**,
+        by §3.1's termination step at a count of one, its `TERMINATED`
+        readings included, its `etcd status` reading left out, and on the
+        dedicated VIP's node its reading of the reserved address and the
+        volume. Its etcd data
+        goes with its boot volume, which step 1's ranking allows, and it
+        is a lost node from here on.
+    4.  **The etcd data of the survivor and of each kept node is
+        wiped**, once step 2's file has a second copy, as private as the
+        first, on another disk: from here that file is the cluster. Immediately before the reset, `etcd status` is taken
+        again on the survivor and on each kept node, and none answers
+        with a leader: each reads `etcdserver: no leader` or a timeout,
+        and on the survivor `service etcd` still reads `Running`. A lost
+        member that came back since makes a serving etcd answer with a
+        leader, and so does a recovery that has already passed step 6.
+        Either way nothing is wiped: the first is the case step 1 sends
+        out of this runbook, and the second goes on from the step after
+        the last one that passed. A timeout cannot tell an etcd that is
+        still publishing itself after a quorum returned from one that has
+        none, and step 5's stop point is what catches that case. Then
+        `tal -n "$SV" reset --graceful=false --reboot --system-labels-to-wipe=EPHEMERAL`,
+        and the same on each kept node.
+        A graceful reset leaves etcd first, which needs the quorum that
+        is gone, and the wipe names `EPHEMERAL` alone, so `STATE` and the
+        machine configuration stay.
+    5.  **The survivor boots and waits.** `tal -n "$SV" service etcd`
+        reads `Preparing`, etcd waiting in its pre-start to join a member
+        or be bootstrapped, or `Failed`, where the 30-minute join window
+        of its boot has run out (declarative/physical.md §6); the
+        bootstrap takes either. **No control plane reads `Running`
+        before step 6**: a bootstrap beside a live member makes a second
+        cluster.
+    6.  **etcd is bootstrapped from the file.**
+        `tal -n "$SV" bootstrap --recover-from="$F"` prints
+        `recovering from snapshot "<file>": hash …, revision …, total keys …, total size …`,
+        and `tal -n "$SV" dmesg | grep 'recovering etcd from snapshot'`
+        prints the same four values from the node. Those values are step
+        2's line; on the database copy, `sha256sum "$F"` is still the
+        one recorded. Then `tal -n "$SV" service etcd` reads `Running`,
+        `tal -n "$SV" etcd members` lists the survivor and, once each has
+        joined, each kept node, `kub get nodes` answers, and
+        `kub get secrets -A` reads, which says the API server's
+        encryption key opens the Secrets the snapshot holds. A kept node
+        whose etcd service reads `Failed` joins after
+        `tal -n "$(ip_of <node>)" reboot`.
+    7.  **The bucket takes the recovered state**, while the cluster runs
+        on fewer than three members. With
+        `J=etcd-snapshot-manual-$(date -u +%Y%m%d%H%M)`,
+        `kub -n etcd-backup create job --from=cronjob/etcd-snapshot "$J"`
+        runs the snapshot job once;
+        `kub -n etcd-backup wait --for=condition=complete "job/$J" --timeout=15m`
+        reads `condition met`, and `kub -n etcd-backup logs "job/$J"`
+        holds the line
+        `Uploading <file> to bucket aetf-kluster-backup with key etcd/<file>`
+        that §7.1 confirms a run by.
+    8.  **The lost nodes come back** by §3.1's lost-node recovery, from
+        its `read` line on and with the peak recorder around it, for the
+        nodes whose instances read `TERMINATED` at step 1 or step 3, in
+        one refresh: the `read` and the `kub delete node` once for each.
+        For one node the block is §3.1's as it stands. For two, `<node>`
+        in the pattern of `T` is written as a group of the two names,
+        `(cp2|cp3)`, in both of its places, and the refresh's count is
+        `$((2 * (1 + S)))`, or `$((5 + 2 * S))` where one of them is the
+        dedicated VIP's node, whose pattern gains what §3.1 adds there. A
+        node whose instance a §3.1 recovery already dropped from state
+        takes no refresh, and the same `up` creates it. The chain that
+        §3.1 dispatches after the `up` waits for step 9. The `up` ends on
+        the health gate, and with the setup taken again from the new
+        outputs, `tal -n "$CPS" etcd members` lists one member per
+        control plane, none a learner.
+    9.  **The stacks agree with the cluster.**
+        `mise x uv -- uv run ci-stack physical preview --expect-no-changes`
+        passes. `mise x uv -- uv run ci-stack k8s-base preview --refresh --diff`,
+        and the same for `apps`, plan the addresses §3.1 names for a
+        re-created node, the `internet` pool's blocks and the Gateways'
+        addresses in `k8s-base` and the addresses of the Services the
+        balancer fronts in `apps`, and anything else they plan is read
+        before the chain is enabled. An object a stack records and the
+        cluster lacks is one of the writes the survivor had not applied;
+        the chain's `up` writes it again. Then
+        `mise x -- gh workflow enable deploy.yml --repo Aetf/kluster`,
+        and `mise x -- gh workflow run deploy.yml --repo Aetf/kluster`
+        dispatches the chain, which applies those addresses as §3.1's
+        does, and §3.1's closing readings pass for each re-created node.
+
 ## 4. Drill program
 
 Principle (standing): **an undrilled recovery path is assumed
@@ -1751,6 +1989,7 @@ Owning docs keep the content — the index only locates it.
 | State backend (cert/CA, PG major, rebuild, age rotation; the state table's daily upkeep, a run that failed or the job gone stale; the cluster's dump and certificate checks, a run that failed or a check gone stale, which §6 there routes to its playbook) | physical/state-backend.md §6 and §7 |
 | Gateway (ZeroTier container down, firmware-wiped device, UDM replacement, the uplink's own record of a window; and every finding of the daily gateway check: a machine, the boot chain, a delivered unit, the routing daemon or the offline package cache, a check that did not run, a check that stopped checking in, a certificate not renewing, an autobackup not copied off) | physical/gateway.md §3 |
 | Node replacement (CP node, worker VM, block volume and VIP extras; the whole cluster with the account intact) | §3 here |
+| etcd quorum lost (two control planes of three down, one member left) | §3.6 here |
 | Upgrades (Talos serial, Cilium canary); the cluster credential's copies near their expiry (`KubeconfigCopyExpiring`) | §2 here |
 | Backup restores (CNPG, VolSync, etcd) | storage.md §5; the drills are §4 here |
 | The databases (a restore drill that failed or went stale) | §9 here |
@@ -2493,7 +2732,7 @@ cluster makes through it.
     whether each node reaches every node's host, and
     `mise x -- talosctl -n <node> get kubespanpeerstatuses` lists each
     peer and whether it is up. Two members down is quorum lost, which
-    is §3's.
+    is §3.6's.
 4.  **Confirm**: `mise x -- talosctl -n <node> etcd status` names
     one leader on every control plane, and the alert resolves.
 

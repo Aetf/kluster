@@ -372,8 +372,11 @@ def _whole_baselines(drill: Drill) -> None:
 
 
 def _rebuild_section() -> str:
+    """§3.5, from its label to the next runbook of the census, or to §4 where none follows it."""
     text = RUNBOOK.read_text()
-    return text[text.index('**§3.5 ') : text.index('\n## 4. ')]
+    start = text.index('**§3.5 ')
+    ends = [end for end in (text.find('\n-   **§3.', start), text.find('\n## 4. ', start)) if end != -1]
+    return text[start : min(ends)]
 
 
 def test_the_runbooks_steps_are_the_scripts_steps_in_order() -> None:
