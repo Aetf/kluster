@@ -95,6 +95,11 @@ FSYNCS = 10.0
 #: etcd's histogram buckets: doubling from a millisecond, as its WAL's are.
 BUCKETS = tuple(0.001 * 2**power for power in range(11))
 
+#: etcd's apply buckets: twenty, doubling from a tenth of a millisecond
+#: (`ExponentialBuckets(0.0001, 2, 20)`, `server/etcdserver/txn/metrics.go` at
+#: etcd v3.6.12), which hold the edge `readings.APPLY_SECOND` names.
+APPLY_BUCKETS = tuple(0.0001 * 2**power for power in range(20))
+
 #: The node exporter's families of the files the design records (§4.5), each
 #: by the prefix its collector names them with: pressure, disk statistics,
 #: memory and load.
@@ -109,10 +114,12 @@ def _slow(seconds: float) -> int:
     return int((seconds + 30) // 60)
 
 
-def _histogram(name: str, labels: str, count: float, duration: float, slow: int = 0) -> list[str]:
-    """`count` observations of `duration` each and `slow` of two seconds, as etcd writes a histogram."""
+def _histogram(
+    name: str, labels: str, count: float, duration: float, slow: int = 0, buckets: tuple[float, ...] = BUCKETS
+) -> list[str]:
+    """`count` observations of `duration` each and `slow` of two seconds, as etcd writes a histogram over `buckets`."""
     prefix = f'{labels},' if labels else ''
-    lines = [f'{name}_bucket{{{prefix}le="{bound:g}"}} {count if duration <= bound else 0:g}' for bound in BUCKETS]
+    lines = [f'{name}_bucket{{{prefix}le="{bound:g}"}} {count if duration <= bound else 0:g}' for bound in buckets]
     return [
         f'# TYPE {name} histogram',
         *lines,
@@ -134,7 +141,13 @@ def etcd_exposition(node: cluster.Node, seconds: float) -> str:
         '# HELP etcd_disk_wal_fsync_duration_seconds The latency distributions of fsync called by WAL.',
         *_histogram('etcd_disk_wal_fsync_duration_seconds', '', fsyncs, 0.003, _slow(seconds)),
         *_histogram('etcd_disk_backend_commit_duration_seconds', '', fsyncs / 10, 0.006),
-        *_histogram('etcd_server_apply_duration_seconds', 'op="Range",success="true",version="v3"', fsyncs, 0.002),
+        *_histogram(
+            'etcd_server_apply_duration_seconds',
+            'op="Range",success="true",version="v3"',
+            fsyncs,
+            0.002,
+            buckets=APPLY_BUCKETS,
+        ),
         *(
             line
             for peer in others

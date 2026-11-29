@@ -7,9 +7,11 @@ history holds of a period, series that arrived after their minute included:
 OCI's, which the hourly pull imports, and every series imported into a
 period already past. And the two periods a panel compares are computed under
 one definition, today's. A reading whose inputs the history does not keep is
-drawn from its recorded series instead (`readings.Reading.inputs_kept`). A
+drawn from its recorded series instead (`readings.Reading.history_query`). A
 reading measured per node is shown for the control planes. A reading with a
-budget draws it as a line at its limit, so a breach reads at a glance.
+budget draws it as a line at its limit, so a breach reads at a glance. A
+summary, which holds over a wave's window and which no single point breaches,
+is drawn as no line: the panel's description names it.
 
 **Every panel draws a second period on the same axes**: the same query a
 stretch of time earlier, by the dashboard's variable, which takes any
@@ -32,7 +34,7 @@ from typing import Any
 
 from kluster import conventions
 from kluster.conventions.backup import duration
-from kluster.lib.monitoring.readings import READINGS, Bound, Reading, Resource
+from kluster.lib.monitoring.readings import READINGS, Bound, Reading, Resource, Summary
 
 __all__ = (
     'CONFIGMAP',
@@ -88,11 +90,8 @@ _CONTROL_PLANES = (
 
 
 def query(reading: Reading) -> str:
-    """The panel's query of the reading: its expression, or its record where the history keeps none of its inputs.
-
-    Of the control planes, where the reading is per node.
-    """
-    computed = reading.expr if reading.inputs_kept else reading.record
+    """The panel's query of the reading: the reading over the history, of the control planes where it is per node."""
+    computed = reading.history_query
     return f'({computed}) and on (node) {_CONTROL_PLANES}' if 'node' in reading.per else computed
 
 
@@ -103,6 +102,19 @@ def earlier(reading: Reading) -> str:
 
 def _legend(reading: Reading) -> str:
     return ', '.join(f'{{{{{label}}}}}' for label in reading.per)
+
+
+def _judged(summary: Summary) -> str:
+    """What a summary holds the reading to, for its panel's description."""
+    source = summary.source
+    return (
+        f"Rule 6's per-wave gate holds it to {summary.stated} ({source.document} §{source.section});"
+        ' no single point breaches that, so no line marks it.'
+    )
+
+
+def _description(reading: Reading) -> str:
+    return ' '.join(it for it in (f'`{reading.record}`.', reading.note, *map(_judged, reading.summaries)) if it)
 
 
 def _thresholds(reading: Reading) -> dict[str, Any]:
@@ -123,7 +135,7 @@ def _panel(reading: Reading, panel_id: int, x: int, y: int, datasource: dict[str
         'id': panel_id,
         'type': 'timeseries',
         'title': reading.title,
-        'description': ' '.join(it for it in (f'`{reading.record}`.', reading.note) if it),
+        'description': _description(reading),
         'datasource': datasource,
         'gridPos': {'h': _HEIGHT, 'w': _WIDTH, 'x': x, 'y': y},
         'fieldConfig': {

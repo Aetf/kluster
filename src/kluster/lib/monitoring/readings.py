@@ -1,13 +1,26 @@
 """The readings: what the control planes are measured by, each defined once, as data (Aetf/kluster-ops#790 §5).
 
-**A reading is a name, a window, an expression, a unit and its budget.** The
-expression is PromQL over the history store's series
-(`components.monitoring.stores.HISTORY_CLASS`): the history keeps a reading's
-inputs rather than its result, so a reading whose definition changes is
-computed again, the same way, over every period on record, and two periods
-always compare under one definition. The budget is the one the canon gives the
-reading (cluster/nodes.md §1.1 and §1.2, and the per-wave gate of
-cluster/migration.md §0 rule 6), with the phrase that states it and where.
+**A reading is a name, a window, an expression of its window, a unit, and the
+bounds the canon gives it.** The expression is PromQL over the history store's
+series (`components.monitoring.stores.HISTORY_CLASS`), a function of the window
+it computes over (`Reading.compute`), and `Reading.expr` is that function at the
+reading's own window. The history keeps a reading's inputs rather than its
+result, so a reading whose definition changes is computed again, the same way,
+over every period on record, and two periods always compare under one
+definition. The bounds are the canon's (cluster/nodes.md §1.1 and §1.2, and the
+per-wave gate of cluster/migration.md §0 rule 6), each with the phrase that
+states it and where, in one of two kinds:
+
+- **a `Budget`** holds at every point of the reading, so a single window can
+  breach it (`Budget.breach`). It says how it holds over a wave's window
+  (`Over`): in `EVERY` window of the reading, or, for an absence of what the
+  reading counts, over the `WHOLE` of the window; and whether it binds through
+  the peaks the window excludes (`Budget.peaks`), which rule 6's peak clause
+  states budget by budget;
+- **a `Summary`** holds over a wave's window as a whole, the mean over it or
+  the 99th percentile of the reading's windows (`Statistic`), and no single
+  window breaches it, so it has no breach to alert or draw on.
+
 Everything else reads this table:
 
 - **the recording rules** (`components.monitoring.rules`): one per reading,
@@ -15,13 +28,16 @@ Everything else reads this table:
   vmagent to both stores, and which the history keeps by its prefix;
 - **the SLO alerts** (`components.monitoring.rules`): each compares a
   reading's recorded series with the reading's budget, so an alert's
-  threshold is its budget by construction;
+  threshold is its budget by construction, and none can be written over a
+  summary;
 - **the dashboard** (`components.monitoring.dashboard`): a row per
-  `Resource`, a panel per reading, each computed from the reading's
-  expression over the history, so it draws every period the history holds,
-  imported ones among them, under one definition;
-- **the per-wave gate**, which evaluates the expressions over a window of the
-  history (Aetf/kluster-ops#785, slice C2).
+  `Resource`, a panel per reading, each drawing `Reading.history_query` over
+  the history, so it draws every period the history holds, imported ones
+  among them, under one definition;
+- **the per-wave gate** of rule 6, which reads the same series over a wave's
+  window: each budget by its `Over` and its `peaks`, each summary by its
+  statistic, and the reading over a whole stretch of the window as
+  `Reading.compute` at the stretch's length.
 
 **Every selector names its scrape job and selects this cluster** (`series`):
 the job, so that a reading reads one exporter's series of a name and the
@@ -69,13 +85,15 @@ publishes no count, reads as its paths down, which is the side a gate errs on.
 server's latency, whose duration histogram is the largest family the store
 holds, and each node's paths to every other, which read the Cilium agent's
 probe counts and its `up`. The history keeps their recorded results alone, so
-a change to either's definition applies from the change on.
+a change to either's definition applies from the change on, and a reading over
+a stretch, which computes the expression again, is held off them: neither
+takes a `WHOLE` budget or a mean.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -94,6 +112,7 @@ from kluster.lib.monitoring.jobs import (
 )
 
 __all__ = (
+    'APPLY_SECOND',
     'BOND',
     'BOOT_DEVICE',
     'CLASS_LABEL',
@@ -115,8 +134,11 @@ __all__ = (
     'Budget',
     'Citation',
     'LoadClass',
+    'Over',
     'Reading',
     'Resource',
+    'Statistic',
+    'Summary',
     'series',
 )
 
@@ -203,22 +225,63 @@ class Citation:
     section: str
 
 
+class Over(StrEnum):
+    """How a budget holds over a wave's window."""
+
+    EVERY = 'every'
+    """Each window of the reading inside it is within the limit: the worst one is judged."""
+    WHOLE = 'whole'
+    """The reading computed over the whole of each stretch of it is within the
+    limit: an absence of what the reading counts, which an absence in every
+    window of it is too."""
+
+
+class Statistic(StrEnum):
+    """What a summary takes of a reading over a wave's window."""
+
+    MEAN = 'mean'
+    """The reading over the whole of the window."""
+    P99 = 'p99'
+    """The 99th percentile of the reading's windows, laid end to end."""
+
+
 @dataclass(frozen=True, kw_only=True)
-class Budget:
-    """The bound the canon gives a reading: its limit, the phrase stating it and where, and the series it binds."""
+class _Bounded:
+    """A limit the canon gives a reading: the limit, the phrase stating it and where, and the series it binds."""
 
     limit: float
     bound: Bound
     stated: str
     """The canon's own phrase, in the section `source` names, with the window
-    it states the budget over where it states one beside the number."""
+    it states the limit over where it states one beside the number."""
     source: Citation
     scope: str = CONTROL_PLANE
-    """A matcher selecting the reading's series the budget binds."""
+    """A matcher selecting the reading's series the limit binds."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class Budget(_Bounded):
+    """A bound that holds at every point of the reading: how it holds over a wave's window, and through its peaks."""
+
+    over: Over = Over.EVERY
+    peaks: bool = False
+    """Whether it holds over the wave's whole span, the windows the gate
+    excludes from it included: rule 6's peak clause names each such budget."""
+
+    def __post_init__(self) -> None:
+        if self.over is Over.WHOLE and (self.limit != 0 or self.bound is not Bound.AT_MOST):
+            raise ValueError(f'a budget over the whole window is an absence, at most 0: {self.stated!r}')
 
     def breach(self, series: str) -> str:
         """The expression that holds wherever `series`, recorded for this budget's reading, is outside it."""
         return f'{series}{{{self.scope}}} {self.bound} {_number(self.limit)}'
+
+
+@dataclass(frozen=True, kw_only=True)
+class Summary(_Bounded):
+    """A bound over a wave's window as a whole, which no single window of the reading breaches."""
+
+    statistic: Statistic
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -227,7 +290,8 @@ class Reading:
 
     name: str
     window: dt.timedelta
-    expr: str
+    compute: Callable[[dt.timedelta], str]
+    """The reading's expression over a window of the given length."""
     unit: str
     """Grafana's identifier of the unit the value is in."""
     title: str
@@ -236,16 +300,33 @@ class Reading:
     per: tuple[str, ...]
     """The labels that tell the reading's series apart."""
     budget: Budget | None = None
+    summaries: tuple[Summary, ...] = ()
     inputs_kept: bool = True
     """Whether the history keeps the series the expression reads."""
     note: str = ''
     """What a reader of the reading's panel needs beside its title: how it is
     biased, where it is."""
 
+    def __post_init__(self) -> None:
+        whole = self.budget is not None and self.budget.over is Over.WHOLE
+        mean = any(summary.statistic is Statistic.MEAN for summary in self.summaries)
+        if not self.inputs_kept and (whole or mean):
+            raise ValueError(f'{self.record}: the history keeps none of its inputs to compute it over a stretch')
+
     @property
     def record(self) -> str:
         """The name of the reading's recorded series."""
         return f'{RECORD_PREFIX}:{self.name}:{duration(self.window)}'
+
+    @property
+    def expr(self) -> str:
+        """The reading's expression over its own window: what its recording rule records."""
+        return self.compute(self.window)
+
+    @property
+    def history_query(self) -> str:
+        """The reading over any period of the history: its expression, or its record where none of its inputs is kept."""
+        return self.expr if self.inputs_kept else self.record
 
 
 def _number(value: float) -> str:
@@ -276,11 +357,12 @@ def _changes(metric: str, window: dt.timedelta, *, job: str) -> str:
     read again after a scrape gap would count its whole value: every member's
     leader changes after vmagent comes back, say. Holding the
     window to a counter read at its start drops that window rather than
-    counting it. What that gives up is a change inside a gap longer than the
-    window: every window after such a gap starts either inside it, which is
-    dropped, or past the change. A reading of a whole soak (`perf gate`,
-    Aetf/kluster-ops#785 slice C2) takes the counter's increase over the
-    whole of it instead.
+    counting it. What that gives up, window by window, is a change inside a
+    gap longer than the window: every window after such a gap starts either
+    inside it, which is dropped, or past the change. A reading over a whole
+    stretch (`Reading.compute` at the stretch's length, `Over.WHOLE`) is the
+    counter's increase over all of it where the counter was read at its
+    start, so a change inside a gap is counted.
     """
     selected = series(metric, job=job)
     return f'sum by (node) (increase({selected}[{duration(window)}]) and {selected} offset {duration(window)})'
@@ -295,7 +377,6 @@ _TEN = dt.timedelta(minutes=10)
 _HOUR = dt.timedelta(hours=1)
 
 #: Where nodes.md and migration.md state the budgets.
-_NODES_LOAD = Citation('docs/cluster/nodes.md', '1.1')
 _NODES_DISK = Citation('docs/cluster/nodes.md', '1.2')
 _GATE = Citation('docs/cluster/migration.md', '0')
 
@@ -308,26 +389,38 @@ _GATE = Citation('docs/cluster/migration.md', '0')
 #: fsyncs over it, which is what etcd's own `slow fdatasync` warning reports.
 WAL_FSYNC_SECOND = '1.024'
 
+#: The upper edge of etcd's apply bucket nearest under one second: its
+#: buckets double from a tenth of a millisecond (`ExponentialBuckets(0.0001, 2,
+#: 20)`, `server/etcdserver/txn/metrics.go` at etcd v3.6.12), so its edges near a
+#: second are 0.8192 s and 1.6384 s and none is at 1 s. The count less the
+#: bucket ending here holds every apply over a second, and some under it.
+APPLY_SECOND = '0.8192'
+
 _WAL_FSYNC = 'etcd_disk_wal_fsync_duration_seconds'
 _BACKEND_COMMIT = 'etcd_disk_backend_commit_duration_seconds'
+_APPLY = 'etcd_server_apply_duration_seconds'
 
 #: The bytes etcd writes to its WAL, a gauge by type that only grows: the one
 #: count of etcd's own I/O its listener serves.
 _WAL_BYTES = 'etcd_disk_wal_write_bytes_total'
 
 
+def _past(histogram: str, edge: str, window: dt.timedelta) -> str:
+    """How many of an etcd histogram's observations over the window fell past the bucket ending at `edge`, per member."""
+    return (
+        f'{_increase(f"{histogram}_count", "node", window, job=ETCD_JOB)}'
+        f' - {_increase(f"{histogram}_bucket", "node", window, f'le="{edge}"', job=ETCD_JOB)}'
+    )
+
+
 def _etcd() -> tuple[Reading, ...]:
     member = ('node',)
-    over_a_second = (
-        f'{_increase(f"{_WAL_FSYNC}_count", "node", _FIVE, job=ETCD_JOB)}'
-        f' - {_increase(f"{_WAL_FSYNC}_bucket", "node", _FIVE, f'le="{WAL_FSYNC_SECOND}"', job=ETCD_JOB)}'
-    )
-    apply = 'etcd_server_apply_duration_seconds'
+    leader_window = dt.timedelta(minutes=15)
     return (
         Reading(
             name='etcd_wal_fsync_p99',
             window=_FIVE,
-            expr=_quantile(_WAL_FSYNC, 'node', _FIVE, job=ETCD_JOB),
+            compute=lambda window: _quantile(_WAL_FSYNC, 'node', window, job=ETCD_JOB),
             unit='s',
             title='WAL fsync, p99',
             resource=Resource.ETCD,
@@ -339,17 +432,24 @@ def _etcd() -> tuple[Reading, ...]:
         Reading(
             name='etcd_wal_fsyncs_over_1s',
             window=_FIVE,
-            expr=over_a_second,
+            compute=lambda window: _past(_WAL_FSYNC, WAL_FSYNC_SECOND, window),
             unit='short',
             title='WAL fsyncs over 1 s',
             resource=Resource.ETCD,
             per=member,
-            budget=Budget(limit=0, bound=Bound.AT_MOST, stated='no WAL fsync over 1 s', source=_NODES_DISK),
+            budget=Budget(
+                limit=0,
+                bound=Bound.AT_MOST,
+                stated='no WAL fsync over 1 s',
+                source=_NODES_DISK,
+                over=Over.WHOLE,
+                peaks=True,
+            ),
         ),
         Reading(
             name='etcd_backend_commit_p99',
             window=_FIVE,
-            expr=_quantile(_BACKEND_COMMIT, 'node', _FIVE, job=ETCD_JOB),
+            compute=lambda window: _quantile(_BACKEND_COMMIT, 'node', window, job=ETCD_JOB),
             unit='s',
             title='Backend commit, p99',
             resource=Resource.ETCD,
@@ -364,9 +464,9 @@ def _etcd() -> tuple[Reading, ...]:
         Reading(
             name='etcd_apply_mean',
             window=_FIVE,
-            expr=(
-                f'{_rate(f"{apply}_sum", "node", _FIVE, job=ETCD_JOB)}'
-                f' / {_rate(f"{apply}_count", "node", _FIVE, job=ETCD_JOB)}'
+            compute=lambda window: (
+                f'{_rate(f"{_APPLY}_sum", "node", window, job=ETCD_JOB)}'
+                f' / {_rate(f"{_APPLY}_count", "node", window, job=ETCD_JOB)}'
             ),
             unit='s',
             title='Apply, mean',
@@ -377,36 +477,60 @@ def _etcd() -> tuple[Reading, ...]:
         Reading(
             name='etcd_apply_p99',
             window=_FIVE,
-            expr=_quantile(apply, 'node', _FIVE, job=ETCD_JOB),
+            compute=lambda window: _quantile(_APPLY, 'node', window, job=ETCD_JOB),
             unit='s',
             title='Apply, p99',
             resource=Resource.ETCD,
             per=member,
         ),
         Reading(
+            name='etcd_applies_over_1s',
+            window=_FIVE,
+            compute=lambda window: _past(_APPLY, APPLY_SECOND, window),
+            unit='short',
+            title='Applies over 1 s (at most)',
+            resource=Resource.ETCD,
+            per=member,
+            budget=Budget(
+                limit=0, bound=Bound.AT_MOST, stated='no apply over 1 s', source=_GATE, over=Over.WHOLE, peaks=True
+            ),
+            note=(
+                f"An upper bound: the applies past {APPLY_SECOND} s, the edge of etcd's bucket nearest under a"
+                ' second, so some under a second are counted too.'
+            ),
+        ),
+        Reading(
             name='etcd_leader_changes',
-            window=dt.timedelta(minutes=15),
-            expr=_changes('etcd_server_leader_changes_seen_total', dt.timedelta(minutes=15), job=ETCD_JOB),
+            window=leader_window,
+            compute=lambda window: _changes('etcd_server_leader_changes_seen_total', window, job=ETCD_JOB),
             unit='short',
             title='Leader changes',
             resource=Resource.ETCD,
             per=member,
-            budget=Budget(limit=0, bound=Bound.AT_MOST, stated='no leader change', source=_GATE),
+            budget=Budget(
+                limit=0, bound=Bound.AT_MOST, stated='no leader change', source=_GATE, over=Over.WHOLE, peaks=True
+            ),
         ),
         Reading(
             name='etcd_heartbeat_send_failures',
             window=_FIVE,
-            expr=_changes('etcd_server_heartbeat_send_failures_total', _FIVE, job=ETCD_JOB),
+            compute=lambda window: _changes('etcd_server_heartbeat_send_failures_total', window, job=ETCD_JOB),
             unit='short',
             title='Heartbeat send failures',
             resource=Resource.ETCD,
             per=member,
-            budget=Budget(limit=0, bound=Bound.AT_MOST, stated='heartbeat send failures not increasing', source=_GATE),
+            budget=Budget(
+                limit=0,
+                bound=Bound.AT_MOST,
+                stated='heartbeat send failures not increasing',
+                source=_GATE,
+                over=Over.WHOLE,
+            ),
         ),
         Reading(
             name='etcd_proposals_failed',
             window=_FIVE,
-            expr=_changes('etcd_server_proposals_failed_total', _FIVE, job=ETCD_JOB),
+            compute=lambda window: _changes('etcd_server_proposals_failed_total', window, job=ETCD_JOB),
             unit='short',
             title='Failed proposals',
             resource=Resource.ETCD,
@@ -415,7 +539,9 @@ def _etcd() -> tuple[Reading, ...]:
         Reading(
             name='etcd_peer_round_trip_p99',
             window=_FIVE,
-            expr=_quantile('etcd_network_peer_round_trip_time_seconds', 'node, To', _FIVE, job=ETCD_JOB),
+            compute=lambda window: _quantile(
+                'etcd_network_peer_round_trip_time_seconds', 'node, To', window, job=ETCD_JOB
+            ),
             unit='s',
             title='Peer round trip, p99',
             resource=Resource.ETCD,
@@ -439,23 +565,26 @@ def _node_cpu(window: dt.timedelta, *matchers: str) -> str:
 def _cpu() -> tuple[Reading, ...]:
     node = ('node',)
 
-    def pressure(window: dt.timedelta, budget: Budget | None) -> Reading:
+    def pressure(window: dt.timedelta, budget: Budget | None, *summaries: Summary) -> Reading:
         return Reading(
             name='node_cpu_pressure_some',
             window=window,
-            expr=_rate('node_pressure_cpu_waiting_seconds_total', 'node', window, job=NODE_EXPORTER_JOB),
+            compute=lambda length: _rate(
+                'node_pressure_cpu_waiting_seconds_total', 'node', length, job=NODE_EXPORTER_JOB
+            ),
             unit='percentunit',
             title=f'CPU pressure (some), {duration(window)}',
             resource=Resource.CPU,
             per=node,
             budget=budget,
+            summaries=summaries,
         )
 
     return (
         Reading(
             name='node_cpu_used',
             window=_FIVE,
-            expr=_node_cpu(_FIVE),
+            compute=_node_cpu,
             unit='short',
             title='CPU used (cores)',
             resource=Resource.CPU,
@@ -470,6 +599,13 @@ def _cpu() -> tuple[Reading, ...]:
                 stated='CPU pressure (some) at most 20 % in every 10 minutes',
                 source=_GATE,
             ),
+            Summary(
+                statistic=Statistic.MEAN,
+                limit=0.1,
+                bound=Bound.AT_MOST,
+                stated='at most 10 % over the window',
+                source=_GATE,
+            ),
         ),
     )
 
@@ -481,22 +617,28 @@ def _memory() -> tuple[Reading, ...]:
         Reading(
             name='node_memory_available',
             window=_FIVE,
-            expr=f'min by (node) (min_over_time({available}[{duration(_FIVE)}]))',
+            compute=lambda window: f'min by (node) (min_over_time({available}[{duration(window)}]))',
             unit='bytes',
             title='Memory available, lowest',
             resource=Resource.MEMORY,
             per=node,
-            budget=Budget(limit=2**30, bound=Bound.AT_LEAST, stated='never falls under 1 GiB', source=_NODES_LOAD),
+            budget=Budget(
+                limit=2**30, bound=Bound.AT_LEAST, stated='available memory at least 1 GiB at its lowest', source=_GATE
+            ),
         ),
         Reading(
             name='node_memory_pressure_full',
             window=_FIVE,
-            expr=_rate('node_pressure_memory_stalled_seconds_total', 'node', _FIVE, job=NODE_EXPORTER_JOB),
+            compute=lambda window: _rate(
+                'node_pressure_memory_stalled_seconds_total', 'node', window, job=NODE_EXPORTER_JOB
+            ),
             unit='percentunit',
             title='Memory pressure (full)',
             resource=Resource.MEMORY,
             per=node,
-            budget=Budget(limit=0, bound=Bound.AT_MOST, stated='no memory pressure (full)', source=_GATE),
+            budget=Budget(
+                limit=0, bound=Bound.AT_MOST, stated='no memory pressure (full)', source=_GATE, over=Over.WHOLE
+            ),
         ),
     )
 
@@ -513,23 +655,26 @@ BOOT_DEVICE = 'device="sda"'
 OCI_WINDOW = max_age(OCI_METRICS_PULL.period)
 
 
-def _oci(metric: str, over: str) -> str:
-    """A per-volume reading of one of OCI's series, over `OCI_WINDOW`."""
+def _oci(metric: str, over: str, window: dt.timedelta) -> str:
+    """A per-volume reading of one of OCI's series, over the window."""
     selected = series(f'{OCI_BLOCKSTORE_METRICS}_{metric}', job=None)
-    return f'{over} by (node, volume) ({over}_over_time({selected}[{duration(OCI_WINDOW)}]))'
+    return f'{over} by (node, volume) ({over}_over_time({selected}[{duration(window)}]))'
+
+
+def _boot_volume(metric: str, window: dt.timedelta, *matchers: str) -> str:
+    """The rate of one of the node exporter's counters of the boot volume, per node."""
+    return _rate(metric, 'node', window, BOOT_DEVICE, *matchers, job=NODE_EXPORTER_JOB)
 
 
 def _disk() -> tuple[Reading, ...]:
     node = ('node',)
     volume = ('node', 'volume')
-    writes = _rate('node_disk_writes_completed_total', 'node', _FIVE, BOOT_DEVICE, job=NODE_EXPORTER_JOB)
-    write_time = _rate('node_disk_write_time_seconds_total', 'node', _FIVE, BOOT_DEVICE, job=NODE_EXPORTER_JOB)
 
     def io_pressure(kind: str, metric: str, budget: Budget | None) -> Reading:
         return Reading(
             name=f'node_io_pressure_{kind}',
             window=_TEN,
-            expr=_rate(metric, 'node', _TEN, job=NODE_EXPORTER_JOB),
+            compute=lambda window: _rate(metric, 'node', window, job=NODE_EXPORTER_JOB),
             unit='percentunit',
             title=f'I/O pressure ({kind})',
             resource=Resource.DISK,
@@ -541,7 +686,7 @@ def _disk() -> tuple[Reading, ...]:
         Reading(
             name='boot_volume_write_iops',
             window=_FIVE,
-            expr=writes,
+            compute=lambda window: _boot_volume('node_disk_writes_completed_total', window),
             unit='iops',
             title='Boot volume, writes',
             resource=Resource.DISK,
@@ -550,7 +695,7 @@ def _disk() -> tuple[Reading, ...]:
         Reading(
             name='boot_volume_write_bytes',
             window=_FIVE,
-            expr=_rate('node_disk_written_bytes_total', 'node', _FIVE, BOOT_DEVICE, job=NODE_EXPORTER_JOB),
+            compute=lambda window: _boot_volume('node_disk_written_bytes_total', window),
             unit='Bps',
             title='Boot volume, bytes written',
             resource=Resource.DISK,
@@ -559,7 +704,10 @@ def _disk() -> tuple[Reading, ...]:
         Reading(
             name='boot_volume_write_latency',
             window=_FIVE,
-            expr=f'{write_time} / {writes}',
+            compute=lambda window: (
+                f'{_boot_volume("node_disk_write_time_seconds_total", window)}'
+                f' / {_boot_volume("node_disk_writes_completed_total", window)}'
+            ),
             unit='s',
             title='Boot volume, mean write latency',
             resource=Resource.DISK,
@@ -570,7 +718,7 @@ def _disk() -> tuple[Reading, ...]:
             # the mean queue the volume held.
             name='boot_volume_io_in_flight',
             window=_FIVE,
-            expr=_rate('node_disk_io_time_weighted_seconds_total', 'node', _FIVE, BOOT_DEVICE, job=NODE_EXPORTER_JOB),
+            compute=lambda window: _boot_volume('node_disk_io_time_weighted_seconds_total', window),
             unit='short',
             title='Boot volume, I/O in flight',
             resource=Resource.DISK,
@@ -581,10 +729,10 @@ def _disk() -> tuple[Reading, ...]:
             # the volume for at least one write, so the rest is at most this.
             name='boot_volume_other_write_iops',
             window=_HOUR,
-            expr=(
-                f'{_rate("node_disk_writes_completed_total", "node", _HOUR, BOOT_DEVICE, job=NODE_EXPORTER_JOB)}'
-                f' - {_rate(f"{_WAL_FSYNC}_count", "node", _HOUR, job=ETCD_JOB)}'
-                f' - {_rate(f"{_BACKEND_COMMIT}_count", "node", _HOUR, job=ETCD_JOB)}'
+            compute=lambda window: (
+                f'{_boot_volume("node_disk_writes_completed_total", window)}'
+                f' - {_rate(f"{_WAL_FSYNC}_count", "node", window, job=ETCD_JOB)}'
+                f' - {_rate(f"{_BACKEND_COMMIT}_count", "node", window, job=ETCD_JOB)}'
             ),
             unit='iops',
             title="Boot volume, writes other than etcd's (at most)",
@@ -604,9 +752,9 @@ def _disk() -> tuple[Reading, ...]:
             # nowhere, stay on this side.
             name='boot_volume_other_write_bytes',
             window=_HOUR,
-            expr=(
-                f'{_rate("node_disk_written_bytes_total", "node", _HOUR, BOOT_DEVICE, job=NODE_EXPORTER_JOB)}'
-                f' - {_rate(_WAL_BYTES, "node", _HOUR, job=ETCD_JOB)}'
+            compute=lambda window: (
+                f'{_boot_volume("node_disk_written_bytes_total", window)}'
+                f' - {_rate(_WAL_BYTES, "node", window, job=ETCD_JOB)}'
             ),
             unit='Bps',
             title="Boot volume, bytes other than etcd's (at most)",
@@ -631,7 +779,7 @@ def _disk() -> tuple[Reading, ...]:
         Reading(
             name='volume_throttled_ios',
             window=OCI_WINDOW,
-            expr=_oci('VolumeThrottledIOs', 'sum'),
+            compute=lambda window: _oci('VolumeThrottledIOs', 'sum', window),
             unit='short',
             title='Throttled I/O (OCI)',
             resource=Resource.DISK,
@@ -642,12 +790,13 @@ def _disk() -> tuple[Reading, ...]:
                 stated="OCI's throttled I/O is 0 on every boot volume",
                 source=_GATE,
                 scope='volume="boot"',
+                over=Over.WHOLE,
             ),
         ),
         Reading(
             name='volume_guaranteed_iops',
             window=OCI_WINDOW,
-            expr=_oci('VolumeGuaranteedIOPS', 'max'),
+            compute=lambda window: _oci('VolumeGuaranteedIOPS', 'max', window),
             unit='iops',
             title='Guaranteed IOPS (OCI)',
             resource=Resource.DISK,
@@ -656,7 +805,7 @@ def _disk() -> tuple[Reading, ...]:
         Reading(
             name='volume_guaranteed_throughput',
             window=OCI_WINDOW,
-            expr=_oci('VolumeGuaranteedThroughput', 'max'),
+            compute=lambda window: _oci('VolumeGuaranteedThroughput', 'max', window),
             unit='MBs',
             title='Guaranteed throughput (OCI)',
             resource=Resource.DISK,
@@ -684,20 +833,51 @@ KUBESPAN = 'kubespan'
 NODE_HEALTH = 'cilium_node_health_connectivity_status'
 
 
-def _both_ways(kind: str, link: str, by: str, function: str) -> str:
+def _both_ways(kind: str, link: str, by: str, function: str, window: dt.timedelta) -> str:
     """Received and transmitted together, over the links `link` matches, per `by`."""
     received, transmitted = (
         series(f'node_network_{direction}_{kind}', f'device=~"{link}"', job=NODE_EXPORTER_JOB)
         for direction in ('receive', 'transmit')
     )
-    window = duration(_FIVE)
-    return f'sum by ({by}) ({function}({received}[{window}]) + {function}({transmitted}[{window}]))'
+    over = duration(window)
+    return f'sum by ({by}) ({function}({received}[{over}]) + {function}({transmitted}[{over}]))'
+
+
+def _scraped(window: dt.timedelta) -> str:
+    """The lowest `up` of each node's Cilium agent over the window."""
+    return f'min by (node) (min_over_time({series("up", job=CILIUM_AGENT_JOB)}[{duration(window)}]))'
+
+
+def _paths_reachable(window: dt.timedelta) -> str:
+    """1 where every path from the node held over the window, 0 where one did not or its agent went unread."""
+    unreachable = series(NODE_HEALTH, 'type="node"', 'status="unreachable"', job=CILIUM_AGENT_JOB)
+    return (
+        f'({_scraped(window)} == 0)'
+        f' or (max by (node) (max_over_time({unreachable}[{duration(window)}])) == bool 0)'
+        f' or ({_scraped(window)} * 0)'
+    )
+
+
+def _active_peers(window: dt.timedelta) -> str:
+    """Each member's peers connected over the window, of those whose own listener reported its ID over it."""
+    active = series('etcd_network_active_peers', job=ETCD_JOB)
+    server_id = series('etcd_server_id', job=ETCD_JOB)
+    over = duration(window)
+    return (
+        f'min by (node, Remote) (min_over_time({active}[{over}]))'
+        f' and on (Remote) label_replace(max by (server_id) (max_over_time('
+        f'{server_id}[{over}])), "Remote", "$1", "server_id", "(.+)")'
+    )
+
+
+#: Rule 6's KubeSpan budget, which each of its two readings holds at 1: a path
+#: up, a peer connected.
+_NO_PEER_DOWN = Budget(limit=1, bound=Bound.AT_LEAST, stated='no KubeSpan peer down', source=_GATE)
 
 
 def _network() -> tuple[Reading, ...]:
     link = ('node', 'device')
-    # The lowest `up` of each node's Cilium agent over the window.
-    scraped = f'min by (node) (min_over_time({series("up", job=CILIUM_AGENT_JOB)}[{duration(_FIVE)}]))'
+    every_link = f'{BOND}|{ETHERNET}|{KUBESPAN}'
     return (
         Reading(
             # The uplink alone: KubeSpan's traffic crosses it encrypted,
@@ -705,20 +885,28 @@ def _network() -> tuple[Reading, ...]:
             # to a home backend twice, as nodes.md §1.1 counts it.
             name='node_network_bytes',
             window=_FIVE,
-            expr=(
-                f'{_both_ways("bytes_total", BOND, "node", "rate")}'
-                f' or {_both_ways("bytes_total", ETHERNET, "node", "rate")}'
+            compute=lambda window: (
+                f'{_both_ways("bytes_total", BOND, "node", "rate", window)}'
+                f' or {_both_ways("bytes_total", ETHERNET, "node", "rate", window)}'
             ),
             unit='Bps',
             title='Network, public link and KubeSpan',
             resource=Resource.NETWORK,
             per=('node',),
-            budget=Budget(limit=62.5e6, bound=Bound.AT_MOST, stated='62.5 MB/s', source=_NODES_LOAD),
+            summaries=(
+                Summary(
+                    statistic=Statistic.P99,
+                    limit=62.5e6,
+                    bound=Bound.AT_MOST,
+                    stated='at most 62.5 MB/s at the 99th percentile of 5-minute rates',
+                    source=_GATE,
+                ),
+            ),
         ),
         Reading(
             name='node_link_bytes',
             window=_FIVE,
-            expr=_both_ways('bytes_total', f'{BOND}|{ETHERNET}|{KUBESPAN}', 'node, device', 'rate'),
+            compute=lambda window: _both_ways('bytes_total', every_link, 'node, device', 'rate', window),
             unit='Bps',
             title='Bytes, by link',
             resource=Resource.NETWORK,
@@ -736,16 +924,12 @@ def _network() -> tuple[Reading, ...]:
             # later, once its own `etcd_server_id` leaves the window.
             name='etcd_active_peers',
             window=_FIVE,
-            expr=(
-                f'min by (node, Remote) (min_over_time({series("etcd_network_active_peers", job=ETCD_JOB)}'
-                f'[{duration(_FIVE)}]))'
-                f' and on (Remote) label_replace(max by (server_id) (max_over_time('
-                f'{series("etcd_server_id", job=ETCD_JOB)}[{duration(_FIVE)}])), "Remote", "$1", "server_id", "(.+)")'
-            ),
+            compute=_active_peers,
             unit='short',
             title='etcd peers connected, between control planes',
             resource=Resource.NETWORK,
             per=('node', 'Remote'),
+            budget=_NO_PEER_DOWN,
             note='Stands for KubeSpan between control planes: a member down reads as its path down.',
         ),
         Reading(
@@ -774,17 +958,12 @@ def _network() -> tuple[Reading, ...]:
             # this reading's record is all it keeps of it.
             name='kubespan_paths_reachable',
             window=_FIVE,
-            expr=(
-                f'({scraped} == 0)'
-                f' or (max by (node) (max_over_time('
-                f'{series(NODE_HEALTH, 'type="node"', 'status="unreachable"', job=CILIUM_AGENT_JOB)}'
-                f'[{duration(_FIVE)}])) == bool 0)'
-                f' or ({scraped} * 0)'
-            ),
+            compute=_paths_reachable,
             unit='short',
             title="Every node's host reachable from the node",
             resource=Resource.NETWORK,
             per=('node',),
+            budget=_NO_PEER_DOWN,
             inputs_kept=False,
             note=(
                 'Stands for KubeSpan from the node to every other: 0 where a path to any node missed a probe of its '
@@ -795,7 +974,7 @@ def _network() -> tuple[Reading, ...]:
         Reading(
             name='node_link_drops',
             window=_FIVE,
-            expr=_both_ways('drop_total', f'{BOND}|{ETHERNET}|{KUBESPAN}', 'node, device', 'increase'),
+            compute=lambda window: _both_ways('drop_total', every_link, 'node, device', 'increase', window),
             unit='short',
             title='Drops, by link',
             resource=Resource.NETWORK,
@@ -814,13 +993,13 @@ def _network() -> tuple[Reading, ...]:
 POD_CGROUP = ('container=""', 'image=""', 'pod!=""')
 
 
-def _pods(metric: str, function: str, *matchers: str) -> str:
-    """The pods' own control groups, as `cAdvisor` reports each pod on a control plane, over five minutes."""
+def _pods(metric: str, function: str, window: dt.timedelta, *matchers: str) -> str:
+    """The pods' own control groups, as `cAdvisor` reports each pod on a control plane, over the window."""
     pods = series(metric, *POD_CGROUP, CONTROL_PLANE, *matchers, job=KUBELET_JOB)
-    return f'{function}({pods}[{duration(_FIVE)}])'
+    return f'{function}({pods}[{duration(window)}])'
 
 
-def _by_class(metric: str, function: str, etcd: str, node: str) -> str:
+def _by_class(metric: str, function: str, etcd: str, node: str, window: dt.timedelta) -> str:
     """A resource by load class on each control plane, from `cAdvisor`'s `metric` and etcd's and the node's totals.
 
     The control-plane slice is etcd's own series and its three pods; the
@@ -829,13 +1008,12 @@ def _by_class(metric: str, function: str, etcd: str, node: str) -> str:
     """
     platform = '|'.join(PLATFORM_NAMESPACES)
     control_plane = (
-        f'sum by (node) ({function}({series(etcd, CONTROL_PLANE, job=ETCD_JOB)}[{duration(_FIVE)}]))'
-        f' + sum by (node) ({_pods(metric, function, 'namespace="kube-system"', f'pod=~"{CONTROL_PLANE_PODS}"')})'
+        f'sum by (node) ({function}({series(etcd, CONTROL_PLANE, job=ETCD_JOB)}[{duration(window)}]))'
+        f' + sum by (node) ({_pods(metric, function, window, 'namespace="kube-system"', f'pod=~"{CONTROL_PLANE_PODS}"')})'
     )
+    envoy = _pods(metric, function, window, f'namespace="{conventions.CILIUM_NAMESPACE}"', f'pod=~"{ENVOY_PODS}"')
     workloads = (
-        f'(sum by (node) ({_pods(metric, function, f'namespace!~"{platform}"')}'
-        f' or {_pods(metric, function, f'namespace="{conventions.CILIUM_NAMESPACE}"', f'pod=~"{ENVOY_PODS}"')})'
-        f' or 0 * {node})'
+        f'(sum by (node) ({_pods(metric, function, window, f'namespace!~"{platform}"')} or {envoy}) or 0 * {node})'
     )
     classes = {
         LoadClass.CONTROL_PLANE: control_plane,
@@ -845,7 +1023,7 @@ def _by_class(metric: str, function: str, etcd: str, node: str) -> str:
     return ' or '.join(f'label_replace({expr}, "{CLASS_LABEL}", "{name}", "", "")' for name, expr in classes.items())
 
 
-def _limits(resource: str) -> str:
+def _limits(resource: str, window: dt.timedelta) -> str:
     """The limits of the pods class on each control plane, of the pods that hold them.
 
     kube-state-metrics publishes each container's limits whatever its pod's
@@ -864,28 +1042,31 @@ def _limits(resource: str) -> str:
     )
     holding = series('kube_pod_status_phase', 'phase=~"Pending|Running"', job=KUBE_STATE_METRICS_JOB)
     return (
-        f'sum by (node) (last_over_time({limits}[{duration(_FIVE)}])'
+        f'sum by (node) (last_over_time({limits}[{duration(window)}])'
         f' * on (namespace, pod) group_left () max by (namespace, pod) ({holding} == 1))'
     )
 
 
+def _memory_used(window: dt.timedelta) -> str:
+    """Each control plane's memory in use over the window: its total less its available, each its mean."""
+    total = series('node_memory_MemTotal_bytes', CONTROL_PLANE, job=NODE_EXPORTER_JOB)
+    available = series('node_memory_MemAvailable_bytes', CONTROL_PLANE, job=NODE_EXPORTER_JOB)
+    over = duration(window)
+    return f'sum by (node) (avg_over_time({total}[{over}]) - avg_over_time({available}[{over}]))'
+
+
 def _load_classes() -> tuple[Reading, ...]:
     by_class = ('node', CLASS_LABEL)
-    memory_total = series('node_memory_MemTotal_bytes', CONTROL_PLANE, job=NODE_EXPORTER_JOB)
-    memory_available = series('node_memory_MemAvailable_bytes', CONTROL_PLANE, job=NODE_EXPORTER_JOB)
-    window = duration(_FIVE)
-    memory_used = (
-        f'sum by (node) (avg_over_time({memory_total}[{window}]) - avg_over_time({memory_available}[{window}]))'
-    )
     return (
         Reading(
             name='load_class_cpu',
             window=_FIVE,
-            expr=_by_class(
+            compute=lambda window: _by_class(
                 'container_cpu_usage_seconds_total',
                 'rate',
                 'process_cpu_seconds_total',
-                _node_cpu(_FIVE, CONTROL_PLANE),
+                _node_cpu(window, CONTROL_PLANE),
+                window,
             ),
             unit='short',
             title='CPU used by class (cores)',
@@ -895,8 +1076,12 @@ def _load_classes() -> tuple[Reading, ...]:
         Reading(
             name='load_class_memory',
             window=_FIVE,
-            expr=_by_class(
-                'container_memory_working_set_bytes', 'avg_over_time', 'process_resident_memory_bytes', memory_used
+            compute=lambda window: _by_class(
+                'container_memory_working_set_bytes',
+                'avg_over_time',
+                'process_resident_memory_bytes',
+                _memory_used(window),
+                window,
             ),
             unit='bytes',
             title='Memory used by class',
@@ -906,13 +1091,12 @@ def _load_classes() -> tuple[Reading, ...]:
         Reading(
             name='load_class_io',
             window=_FIVE,
-            expr=_by_class(
+            compute=lambda window: _by_class(
                 'container_fs_writes_bytes_total',
                 'rate',
                 _WAL_BYTES,
-                _rate(
-                    'node_disk_written_bytes_total', 'node', _FIVE, BOOT_DEVICE, CONTROL_PLANE, job=NODE_EXPORTER_JOB
-                ),
+                _boot_volume('node_disk_written_bytes_total', window, CONTROL_PLANE),
+                window,
             ),
             unit='Bps',
             title='Bytes written by class',
@@ -927,7 +1111,7 @@ def _load_classes() -> tuple[Reading, ...]:
         Reading(
             name='workloads_cpu_limits',
             window=_FIVE,
-            expr=_limits('cpu'),
+            compute=lambda window: _limits('cpu', window),
             unit='short',
             title='CPU limits of the pods (cores)',
             resource=Resource.LOAD_CLASSES,
@@ -936,7 +1120,7 @@ def _load_classes() -> tuple[Reading, ...]:
         Reading(
             name='workloads_memory_limits',
             window=_FIVE,
-            expr=_limits('memory'),
+            compute=lambda window: _limits('memory', window),
             unit='bytes',
             title='Memory limits of the pods',
             resource=Resource.LOAD_CLASSES,
@@ -955,8 +1139,8 @@ def _api_server() -> tuple[Reading, ...]:
             # so its duration says nothing of the server's.
             name='apiserver_request_p99',
             window=_FIVE,
-            expr=_quantile(
-                'apiserver_request_duration_seconds', 'verb', _FIVE, 'verb!~"WATCH|CONNECT"', job=APISERVER_JOB
+            compute=lambda window: _quantile(
+                'apiserver_request_duration_seconds', 'verb', window, 'verb!~"WATCH|CONNECT"', job=APISERVER_JOB
             ),
             unit='s',
             title='Request duration, p99, by verb',

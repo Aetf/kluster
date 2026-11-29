@@ -1287,31 +1287,39 @@ def _section(document: str, number: str) -> str:
     return ' '.join(' '.join(lines[start:end]).split())
 
 
-def _limit(stated: str) -> float:
-    """The number a budget's phrase states, in its reading's unit: none at all where it states an absence."""
+def _limit(stated: str, bound: readings.Bound) -> float:
+    """The number a budget's phrase states, in its reading's unit.
+
+    Where the phrase states an absence, the reading's value where all is
+    well: none of what it counts, under `AT_MOST`; and under `AT_LEAST`, 1,
+    the value of a reading that holds a path up or a peer connected.
+    """
     if stated.startswith('no ') or stated.endswith('not increasing'):
-        return 0.0
+        return 0.0 if bound is readings.Bound.AT_MOST else 1.0
     match = _STATED.search(stated)
     assert match, stated
     return float(match['number']) * _BUDGET_UNITS[match['unit'] or 's']
 
 
 def test_each_budget_is_the_one_its_source_states(applied: Run) -> None:
-    """A budget's limit is the number of the canon's phrase, and the phrase stands in the section it names.
+    """A budget's or a summary's limit is the number of the canon's phrase, and the phrase stands in the section it names.
 
     Where the phrase states the window the budget holds over, that is the
     reading's window.
     """
     _ = applied
-    budgeted = [reading for reading in readings.READINGS if reading.budget is not None]
+    bounded = [
+        (reading, budget)
+        for reading in readings.READINGS
+        for budget in (reading.budget, *reading.summaries)
+        if budget is not None
+    ]
 
-    assert budgeted
-    for reading in budgeted:
-        budget = reading.budget
-        assert budget is not None
+    assert bounded
+    for reading, budget in bounded:
         text = _section((ROOT / budget.source.document).read_text(), budget.source.section)
         assert budget.stated in text, f'{reading.record}: {budget.source} does not say {budget.stated!r}'
-        assert _limit(budget.stated) == pytest.approx(budget.limit), reading.record
+        assert _limit(budget.stated, budget.bound) == pytest.approx(budget.limit), reading.record
         if window := _STATED_WINDOW.search(budget.stated):
             stated = dt.timedelta(hours=1) if window['hour'] else dt.timedelta(minutes=int(window['minutes']))
             assert stated == reading.window, reading.record
