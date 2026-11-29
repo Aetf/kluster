@@ -3,7 +3,7 @@
     mise x uv -- uv run ci-stack physical preview --diff
     mise x uv -- uv run ci-stack physical refresh --run-program --target '<urn>'
     mise x uv -- uv run ci-stack k8s-base up --refresh
-    mise x uv -- uv run ci-stack physical stack output kubeconfig --show-secrets > ~/.kube/kluster
+    mise x uv -- uv run ci-stack physical stack output node_private_ips --json
 
 The stack is the first argument, one of the stacks CI deploys: the census
 (`conventions.identity.STACK_NAMES`) less the operator stacks, which

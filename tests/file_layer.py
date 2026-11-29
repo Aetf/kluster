@@ -21,6 +21,13 @@ the closed one: `opened`, on a directory the case owns, or `live` for the
 drills, which read and rotate the operator's kit. A named module rather than
 part of `conftest`, because test modules import from it and `conftest` is not
 a name an import can aim at -- the reason `memory_keyring` is one.
+
+The one slot outside the checkout, the workstation's kubeconfig, is closed the
+same way: `kluster.lib.workstation.kubeconfig` is replaced, and asked while the
+environment still names the operator's file it answers `KUBECONFIG_CLOSED`,
+below the same device file. A case that points `XDG_CONFIG_HOME`, or `HOME`
+where that variable is unset, at a directory of its own is answered there,
+because that file is the case's. `live` leaves it closed: no drill reads it.
 """
 
 from __future__ import annotations
@@ -43,12 +50,17 @@ if TYPE_CHECKING:
 #: checkout other than the running one is answered with, and what `live`
 #: opens the running one's real layer through.
 _SLOTS = workstation.slots
+_KUBECONFIG = workstation.kubeconfig
 
 #: The running checkout's `.credentials/` while the layer is closed: below a
 #: device file, so every slot is absent and nothing can be created, and a
 #: refusal names a path that says why. Formed by the captured function, so it
 #: is the same path whether or not the closure is installed yet.
 CLOSED = _SLOTS(Path(os.devnull))
+
+#: The workstation's kubeconfig while the layer is closed, below the same
+#: device file: absent to every reader, and created by no writer.
+KUBECONFIG_CLOSED = Path(os.devnull) / workstation.KUBECONFIG
 
 
 @dataclass
@@ -59,6 +71,8 @@ class _Layer:
     running: Path | None = None
     #: The path variables as the process received them, for `live` to hand back.
     received: dict[str, str] = field(default_factory=dict)
+    #: The workstation's kubeconfig as the process received its environment.
+    kubeconfig: Path | None = None
     opened: list[Path] = field(default_factory=list)
 
 
@@ -72,6 +86,12 @@ def _slots(checkout: Path) -> Path:
     return _LAYER.opened[-1] if _LAYER.opened else CLOSED
 
 
+def _kubeconfig() -> Path:
+    """`workstation.kubeconfig` while the layer is closed: `KUBECONFIG_CLOSED` where it would be the operator's file."""
+    answer = _KUBECONFIG()
+    return KUBECONFIG_CLOSED if answer == _LAYER.kubeconfig else answer
+
+
 def close(patch: pytest.MonkeyPatch) -> None:
     """Close the running checkout's file layer through `patch`, whose `undo` opens it again.
 
@@ -79,11 +99,15 @@ def close(patch: pytest.MonkeyPatch) -> None:
     resolves it. The variables removed are `root_credentials.UNMASKED_PATHS`:
     left unmasked as values, because a path discloses nothing, they are still
     the way a process a case starts would follow its way into the layer.
+    The workstation's kubeconfig is resolved here too, under the environment
+    the process received, which is what makes it the operator's.
     """
     _LAYER.running = workstation.repo_root().resolve()
+    _LAYER.kubeconfig = _KUBECONFIG()
     _LAYER.received = {name: os.environ[name] for name in root_credentials.UNMASKED_PATHS if name in os.environ}
     _LAYER.opened.clear()
     patch.setattr(workstation, 'slots', _slots)
+    patch.setattr(workstation, 'kubeconfig', _kubeconfig)
     for name in root_credentials.UNMASKED_PATHS:
         patch.delenv(name, raising=False)
 

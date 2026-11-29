@@ -13,7 +13,9 @@ than it should be, and about every directory outside that tree, which is the
 operator's and is not touched.
 
 The root half is about which checkout all of that is relative to, and that
-every reader of the checkout finds the same one.
+every reader of the checkout finds the same one. The last is where the one
+secret outside the checkout is, the workstation's kubeconfig, which follows
+the XDG Base Directory rule.
 """
 
 from __future__ import annotations
@@ -282,3 +284,33 @@ def test_every_reader_of_the_checkout_finds_the_one_this_package_runs_from() -> 
     assert pulumi_config.project_dir() == root
     assert appliance.DRILL_RECIPIENT_FILE.is_relative_to(root)
     assert (appliance.DRILL_RECIPIENT_FILE.parent / render.TEMPLATE).is_file()
+
+
+@pytest.mark.parametrize('configured', [None, '', 'relative/config'])
+def test_the_kubeconfig_falls_back_to_the_home_configuration_directory_where_the_variable_names_none(
+    configured: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The XDG Base Directory rule: an unset, empty or relative
+    # `XDG_CONFIG_HOME` is no directory, and `~/.config` stands in for it.
+    monkeypatch.setenv('HOME', str(tmp_path))
+    if configured is None:
+        monkeypatch.delenv('XDG_CONFIG_HOME', raising=False)
+    else:
+        monkeypatch.setenv('XDG_CONFIG_HOME', configured)
+
+    assert workstation.kubeconfig() == tmp_path / '.config' / 'kube' / 'kluster'
+
+
+def test_the_kubeconfig_is_under_the_configuration_directory_the_variable_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'elsewhere'))
+
+    assert workstation.kubeconfig() == tmp_path / 'elsewhere' / 'kube' / 'kluster'
+
+
+def test_the_operators_kubeconfig_is_closed_to_the_test_process() -> None:
+    # Under the environment the process received, the path is the operator's
+    # file, which the harness answers with one below a device file instead
+    # (framework/testing.md §1.1).
+    assert workstation.kubeconfig().is_relative_to(os.devnull)

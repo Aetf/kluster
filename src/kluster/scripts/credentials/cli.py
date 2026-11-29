@@ -33,6 +33,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from kluster.lib import acquisition
+from kluster.lib import workstation as lib_workstation
 
 from ... import conventions
 from ..state_backend import config as appliance_config
@@ -208,6 +209,8 @@ _ORDER = """when to run what:
          which reads no admin token; it is run at k8s-base's own bring-up,
          the second milestone's first step, and again whenever physical's
          kubeconfig changes. Commit both stack files when it writes them.
+         The same run writes the workstation's kubeconfig, at
+         $XDG_CONFIG_HOME/kube/kluster, which kubectl, perf and drill read.
    11. credentials derived cloudflare-dns01 mint
        credentials derived oci-metrics mint
        credentials derived bgp seal
@@ -927,7 +930,9 @@ def build_parser() -> argparse.ArgumentParser:
             'this slot is the only place it is stored. A row read out of a stack whose secrets another stack '
             "cannot open is copied into that other stack's committed configuration as well -- the kubeconfig, "
             "from physical's state into k8s-base's and apps's -- and a stack already holding the value is left "
-            'alone, so the file to commit changes only when the value did. Resolve, push, verify, per row, so a '
+            'alone, so the file to commit changes only when the value did. The same copy writes the '
+            f"workstation's kubeconfig, at {lib_workstation.KUBECONFIG_NAME}, mode 0600, and leaves a file "
+            'already holding the value alone. Resolve, push, verify, per row, so a '
             'first fill and a refill after a channel is lost are one command. '
             'A row born into its slot is out of scope: a minted credential is disclosed once, to the call that '
             'creates it, so its own `mint` fills its slot in the same run and asking again would produce a '

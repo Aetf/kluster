@@ -1182,16 +1182,20 @@ reading is taken off etcd's `etcd_disk_wal_fsync_duration_seconds`
 histogram, which every control plane serves on its metrics listener (§2), through the API server's
 node proxy: it needs no network plugin and no opening, only the
 cluster's kubeconfig. From the root of the checkout, with that
-kubeconfig at `~/.kube/kluster`:
+kubeconfig in the workstation's slot for it,
+`$XDG_CONFIG_HOME/kube/kluster` ([credentials.md](../credentials.md)
+§4.4), which [physical/gateway-cutover.md](../physical/gateway-cutover.md)
+§8.1's setup writes:
 
 ```sh
 P=$(mise x uv -- uv run python -c 'from kluster import conventions as c; print(c.ETCD_METRICS_PORT)')
 E=$(mise x uv -- uv run python -c 'from kluster import conventions as c; print(len(c.CLOUD_NODES))')
-CPN=$(mise x -- kubectl --kubeconfig ~/.kube/kluster get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[*].metadata.name}')
+KC="${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster"
+CPN=$(mise x -- kubectl --kubeconfig "$KC" get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[*].metadata.name}')
 N=$(echo "$CPN" | wc -w)
 [ "$N" -eq "$E" ] || echo "FAIL: $N control planes labelled, $E declared"
 for n in $(echo "$CPN"); do
-    mise x -- kubectl --kubeconfig ~/.kube/kluster get --raw "/api/v1/nodes/http:$n:$P/proxy/metrics" | awk -v n="$n" '
+    mise x -- kubectl --kubeconfig "$KC" get --raw "/api/v1/nodes/http:$n:$P/proxy/metrics" | awk -v n="$n" '
         $1 == "etcd_disk_wal_fsync_duration_seconds_bucket{le=\"0.008\"}" { within = $2 }
         $1 == "etcd_disk_wal_fsync_duration_seconds_count" { count = $2 }
         END { ok = count > 0 && 100 * within >= 99 * count
@@ -1279,10 +1283,11 @@ curl exit status a reset does. The IPv4 address is read under the
 cluster's CA, the IPv6 address with verification off, because no
 certificate names it (§2). From the root of the checkout that holds
 `.credentials/`, with `physical` the function above and the cluster's
-kubeconfig at `~/.kube/kluster`:
+kubeconfig in the workstation's slot for it,
+`$XDG_CONFIG_HOME/kube/kluster`:
 
 ```sh
-mise x -- kubectl --kubeconfig ~/.kube/kluster config view --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > .claude/kluster-ca.pem
+mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" config view --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' | base64 -d > .claude/kluster-ca.pem
 curl --noproxy '*' --connect-timeout 10 --max-time 20 -sS -o /dev/null -w '%{http_code}\n' --cacert .claude/kluster-ca.pem "https://$(physical stack output cluster_endpoint):6443/version"; echo "exit $?"
 curl --noproxy '*' --connect-timeout 10 --max-time 20 -sS -o /dev/null -w '%{http_code}\n' -k "https://[$(physical stack output cluster_endpoint_v6)]:6443/version"; echo "exit $?"
 ```

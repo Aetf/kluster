@@ -903,7 +903,7 @@ has no backend for the stack (`require_backend`), and a passphrase
     mise x uv -- uv run ci-stack physical preview --diff
     mise x uv -- uv run ci-stack physical refresh --run-program --target '<urn>'
     mise x uv -- uv run ci-stack k8s-base up --refresh
-    mise x uv -- uv run ci-stack physical stack output kubeconfig --show-secrets > ~/.kube/kluster
+    mise x uv -- uv run ci-stack physical stack output node_private_ips --json
 
 -   **The environment is a CI job's.** The passphrase is the stack's
     own: for `physical`, the one in its workstation slot

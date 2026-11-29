@@ -7,16 +7,17 @@ credentials scripts name their slots in `kluster.scripts.credentials.workstation
 and the `physical` stack's libvirt transport names its working files beside the
 component that writes them.
 
-One directory holds all of it, for two reasons:
+One directory holds all of it but the cluster's kubeconfig (below), for two
+reasons:
 
 -   **A checkout carries everything local it needs.** No per-machine
-    environment wiring, and no artifact of this system outside the tree it
-    belongs to. Moving a workstation is `git clone` plus copying one
-    directory.
+    environment wiring. Moving a workstation is `git clone` plus copying one
+    directory, and the kubeconfig is written again by the command that
+    wrote it.
 -   **One thing to protect.** `.credentials/` is `0700`, and so is every
     level under it that a write passes through; `.gitignore` covers it in one
-    line, and there is exactly one answer to "what on this machine is
-    secret".
+    line, and the answer to "what on this machine is secret" is that
+    directory and the kubeconfig.
 
 Which mode a file in it has depends on whether the file is a secret:
 
@@ -41,6 +42,15 @@ checkout: `directory` goes through it, and so does every reader handed a
 checkout rather than finding its own. That is a property of this package
 rather than a style, because the test harness closes the layer by replacing
 that one function (framework/testing.md §1.1).
+
+**One secret is the workstation's rather than a checkout's: the cluster's
+kubeconfig** (`kubeconfig`). It is what `kubectl` is pointed at from any
+directory, `perf` and `drill` included, so it sits where a user's kubeconfigs
+sit, under the XDG configuration directory, beside the legacy cluster's
+`kube/config` and kept apart from it by its name. `credentials derived sync`
+writes it with `write`, so it has a secret's modes like any slot. `kubeconfig`
+is the one place its path is formed, and the test harness closes it by
+replacing that function, as it closes `.credentials/` by replacing `slots`.
 """
 
 from __future__ import annotations
@@ -58,6 +68,14 @@ log = logging.getLogger(__name__)
 #: Private, so that no other module forms the path from it: `slots` is the one
 #: place the directory is formed, and the place the test harness closes.
 _DIRECTORY = '.credentials'
+
+
+#: The workstation's kubeconfig for the cluster, relative to the XDG
+#: configuration directory; `kubeconfig` is the path.
+KUBECONFIG = Path('kube', 'kluster')
+
+#: That path as a reader is told it, for a listing and for a help text.
+KUBECONFIG_NAME = f'$XDG_CONFIG_HOME/{KUBECONFIG.as_posix()}'
 
 
 class WorkstationError(RuntimeError):
@@ -92,6 +110,22 @@ def slots(checkout: Path) -> Path:
 def directory() -> Path:
     """`.credentials/` in the checkout this package runs from. Not created by looking at it."""
     return slots(repo_root())
+
+
+def kubeconfig() -> Path:
+    """The workstation's kubeconfig for the cluster: `$XDG_CONFIG_HOME/kube/kluster`.
+
+    `~/.config` stands in for the variable where it is unset, empty or not an
+    absolute path, which is the XDG Base Directory rule. Read at each call, so
+    the path follows the environment of the process that asks.
+
+    Reached as an attribute of this module, never bound by name elsewhere,
+    for the reason `slots` is: the test harness replaces this attribute for
+    the life of its process (framework/testing.md §1.1).
+    """
+    configured = os.environ.get('XDG_CONFIG_HOME', '')
+    base = Path(configured) if os.path.isabs(configured) else Path.home() / '.config'
+    return base / KUBECONFIG
 
 
 def secret_dir(path: Path) -> Path:

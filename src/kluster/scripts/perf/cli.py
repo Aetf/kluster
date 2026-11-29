@@ -5,8 +5,10 @@
 
 Run from the root of the checkout that holds `.credentials/`, under `mise x`,
 which puts the pinned `talosctl`, `kubectl` and `pulumi` on `PATH`.
-`--kubeconfig` and `--talosconfig` default to where the operator keeps them
-(`cluster.KUBECONFIG`, `cluster.TALOSCONFIG`).
+`--kubeconfig` defaults to the workstation's kubeconfig, which
+`credentials derived sync` writes (`kluster.lib.workstation.kubeconfig`), and
+`--talosconfig` to where the operator keeps the talosconfig
+(`cluster.TALOSCONFIG`).
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import argparse
 import logging
 from pathlib import Path
 
-from kluster.lib import pulumi_cli, stack_addresses
+from kluster.lib import pulumi_cli, stack_addresses, workstation
 from kluster.lib.monitoring.readings import READINGS
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import pulumi_config
@@ -44,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     _ = parser.add_argument(
-        '--kubeconfig', type=Path, default=cluster.KUBECONFIG, help=f'default: {cluster.KUBECONFIG}'
+        '--kubeconfig', type=Path, default=workstation.kubeconfig(), help=f'default: {workstation.KUBECONFIG_NAME}'
     )
     commands = parser.add_subparsers(dest='command', required=True)
     recording = commands.add_parser(
