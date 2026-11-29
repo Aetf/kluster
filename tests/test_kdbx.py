@@ -19,7 +19,7 @@ from credentials_command_tree import named_commands
 from keyring import errors as keyring_errors
 
 from kluster.scripts.credentials import kdbx, workstation
-from kluster.scripts.credentials.kdbx import KEYRING_SERVICE, PATH_ENV, KdbxStore
+from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxStore
 
 PASSWORD = 'correct horse battery staple'
 
@@ -255,57 +255,41 @@ def test_no_secret_store_is_not_an_error(tmp_path: Path, monkeypatch: pytest.Mon
     assert store.entries() == []
 
 
-def test_the_secret_store_is_keyed_by_the_resolved_path(
+def test_a_kit_in_another_directory_opens_with_the_stored_password(
     tmp_path: Path, secret_store: dict[tuple[str, str], str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = tmp_path / 'checkout' / '.credentials'
-    real.mkdir(parents=True)
-    kit = real / 'kit.kdbx'
-    _ = KdbxStore.create(kit, PASSWORD)
-    KdbxStore(path=kit).remember(PASSWORD)
-
-    # One file, three spellings: as stored, through a symlinked checkout, and
-    # relative to the directory the operator happens to be in. A store keyed
-    # on the spelling makes each of them a separate entry, and every kit open
-    # from a spelling that is not the stored one prompts again.
-    link = tmp_path / 'link'
-    link.symlink_to(tmp_path / 'checkout')
-    monkeypatch.chdir(real)
-
-    assert list(secret_store) == [(KEYRING_SERVICE, str(kit))]
-    assert KdbxStore(path=link / '.credentials' / 'kit.kdbx')._remembered() == PASSWORD  # pyright: ignore[reportPrivateUsage]
-    assert KdbxStore(path=Path('kit.kdbx'))._remembered() == PASSWORD  # pyright: ignore[reportPrivateUsage]
-
-
-def test_a_kit_named_another_way_opens_without_a_prompt(
-    tmp_path: Path, secret_store: dict[tuple[str, str], str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    kit = tmp_path / 'checkout' / 'kit.kdbx'
-    kit.parent.mkdir()
-    _ = KdbxStore.create(kit, PASSWORD)
-    KdbxStore(path=kit).remember(PASSWORD)
-    link = tmp_path / 'link'
-    link.symlink_to(tmp_path / 'checkout')
+    # The kit remembered in one checkout, then found in another directory: a
+    # sync folder on a second workstation, or the same folder after a move.
+    first = tmp_path / 'checkout' / '.credentials' / 'kit.kdbx'
+    first.parent.mkdir(parents=True)
+    _ = KdbxStore.create(first, PASSWORD)
+    KdbxStore(path=first).remember(PASSWORD)
+    moved = tmp_path / 'sync' / 'kit.kdbx'
+    moved.parent.mkdir()
+    _ = shutil.move(first, moved)
     monkeypatch.setattr('getpass.getpass', _refuse)
 
-    store = KdbxStore(path=link / 'kit.kdbx')
+    store = KdbxStore(path=moved)
     store.unlock()
 
     assert store.entries() == []
     assert len(secret_store) == 1
 
 
-def test_forget_removes_the_entry_whichever_way_the_kit_is_named(
-    tmp_path: Path, secret_store: dict[tuple[str, str], str]
+def test_forget_removes_the_entry_from_another_directory(
+    tmp_path: Path, secret_store: dict[tuple[str, str], str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     kit = tmp_path / 'checkout' / 'kit.kdbx'
     kit.parent.mkdir()
     _ = KdbxStore.create(kit, PASSWORD)
     KdbxStore(path=kit).remember(PASSWORD)
-    link = tmp_path / 'link'
-    link.symlink_to(tmp_path / 'checkout')
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
 
-    KdbxStore(path=link / 'kit.kdbx').forget()
+    # Relative to a directory the kit is not in, and no file there at all:
+    # forgetting needs only the name.
+    KdbxStore(path=Path('kit.kdbx')).forget()
 
     assert not secret_store
 

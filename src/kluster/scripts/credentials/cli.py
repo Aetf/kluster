@@ -837,9 +837,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="store this database's master password in the desktop secret store",
         description=(
             'Ask for the master password, prove it opens this database, and only then store it under the '
-            "database's path in the desktop secret store. Proving it first is the point: a remembered "
-            'password that does not work is worse than none, because every later run tries it before '
-            'falling back to the prompt.'
+            "database's file name in the desktop secret store, where the file finds it from any directory it "
+            'sits in. Proving it first is the point: a remembered password that does not work is worse than '
+            'none, because every later run tries it before falling back to the prompt.'
         ),
     )
     _ = password_verbs.add_parser(
