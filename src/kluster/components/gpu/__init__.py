@@ -18,7 +18,14 @@ and whose `resources` each container that uses the GPU takes. It is shaped for
 a claim, the pod naming its claims and each container the claim it consumes,
 and under the plugin it declares nothing and renders `GPU_RESOURCE` on the
 container. So no component names the resource, and what the GPU is requested
-as changes in this module alone.
+as changes in this module alone. A component whose pods use the GPU holds its
+namespace's request as its `gpu`, which is how the `apps` program tells it
+uses the GPU (`uses_gpu`).
+
+**The GPU canary** (`kluster.components.gpu.canary`) is a CronJob whose pod
+requests the GPU through the same request and opens a render node, so a GPU
+that a starting pod would not be handed fails a run. The `apps` program
+declares it when a component it wires uses the GPU.
 
 **The plugin hands one GPU to several containers at once**, up to its share
 cap (`gpu_values`), a removable layer of one value described where it is
@@ -78,6 +85,7 @@ __all__ = (
     'operator_values',
     'plugin_daemonset',
     'plugin_priority',
+    'uses_gpu',
 )
 
 #: The label the plugin chart's `NodeFeatureRule` sets on a node with an Intel
@@ -144,6 +152,11 @@ def gpu_request(
     return GpuRequest()
 
 
+def uses_gpu(component: object) -> bool:
+    """Whether `component`'s pods use the GPU: it holds the request they state it through as its `gpu`."""
+    return isinstance(getattr(component, 'gpu', None), GpuRequest)
+
+
 def nfd_values() -> dict[str, object]:
     """NFD's values: its post-delete cleanup, a hook, off, and its worker at the class per-node agents run at.
 
@@ -199,8 +212,9 @@ def gpu_values() -> dict[str, object]:
 #: value bounds only how many hold it, and it stands above the most that
 #: request it at once, each rollout's successor beside its predecessor
 #: included. Today those are immich's machine-learning service, two while it
-#: rolls, and immich's server and jellyfin, one each, since each stops before
-#: its successor starts: four, which leaves room for consumers to come.
+#: rolls, immich's server and jellyfin, one each, since each stops before its
+#: successor starts, and the GPU canary's run, one, since its CronJob starts
+#: no run while another runs: five, which leaves room for consumers to come.
 _SHARE_CAP = 8
 
 

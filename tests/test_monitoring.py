@@ -23,11 +23,12 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlencode, urlsplit
 
+import apps_program
 import fake_b2_shell
 import image_busybox
 import process_sessions
@@ -45,7 +46,6 @@ from k8s_base_installation import (
     SEALED,
     VERSIONS_CONFIG,
     Autonaming,
-    Physical,
     Run,
     release_assets,
 )
@@ -53,7 +53,6 @@ from k8s_quantity import quantity
 from mock_monitor import Recorder, declaring, run_under_backstop
 from node_selection import NODES, schedulable
 from renovate_text import effective, package_rules, scalar
-from section_numbers import sections
 
 from kluster import conventions
 from kluster.components.apps.database import Drill, Resources, database, drill_job
@@ -125,54 +124,6 @@ HOSTNAME_LABEL = 'kubernetes.io/hostname'
 #: How a secret value crosses to the engine: wrapped, under the signature key,
 #: with the secret signature beside it (`pulumi/runtime/rpc.py` L65 and L83).
 SECRET_ENVELOPE = {'4dabf18193072939515e22adb298388d': '1b47061264138c4ac30d75fd1eb44270'}
-
-#: A playbook as the payload carries it: a document from the repository's root,
-#: and a section (`conventions.alert.FIELDS`).
-PLAYBOOK = re.compile(r'^(?P<document>\S+\.md) §(?P<section>\d+(?:\.\d+)*)$')
-
-#: Where a numbered section starts, as `section_numbers` reads one: a numbered
-#: heading, with its depth, or a `**§N` label, which has none.
-_SECTION_START = re.compile(
-    r'^(?:(?P<hashes>#{1,6})\s+§?(?P<heading>\d+(?:\.\d+)*)\.?(?:\s|$)|.*?\*\*§(?P<label>\d+(?:\.\d+)*)\b)'
-)
-_HEADING = re.compile(r'^(#{1,6})\s')
-
-#: An entry's name, the two forms operations.md §5 gives it: a heading, or a
-#: bold label opening a paragraph or a list item, which may wrap onto the
-#: paragraph's next lines but never past its end.
-_ENTRY = re.compile(
-    r'^(?:#{1,6}[ \t]+(?P<heading>[^\n]+)|[ \t]*(?:[-*+]|\d+\.)?[ \t]*\*\*(?P<label>(?:(?!\*\*|\n[ \t]*\n).)+)\*\*)',
-    re.M | re.S,
-)
-
-
-def _section_lines(text: str, number: str) -> str | None:
-    """The prose of `§number`: from where it starts to where a section outside it starts.
-
-    A numbered start that is not beneath it ends it, and so does any heading
-    at or above its own, where it is a heading.
-    """
-    lines = text.splitlines()
-    start: int | None = None
-    depth: int | None = None
-    for index, line in enumerate(lines):
-        found = _SECTION_START.match(line)
-        heading = _HEADING.match(line)
-        if start is None:
-            if found and (found['heading'] or found['label']) == number:
-                start, depth = index, len(found['hashes']) if found['hashes'] else None
-            continue
-        begun = found['heading'] or found['label'] if found else None
-        if begun is not None and begun != number and not begun.startswith(f'{number}.'):
-            return '\n'.join(lines[start:index])
-        if begun is None and heading and depth is not None and len(heading[1]) <= depth:
-            return '\n'.join(lines[start:index])
-    return None if start is None else '\n'.join(lines[start:])
-
-
-def _entries(section: str) -> list[str]:
-    """The name of every entry in a section's prose: each heading's text and each bold label's, its lines joined."""
-    return [' '.join((found['heading'] or found['label']).split()) for found in _ENTRY.finditer(section)]
 
 
 class Generating(Autonaming):
@@ -1057,48 +1008,15 @@ def test_every_declared_rule_carries_a_census_tier_a_summary_and_a_playbook_that
 
     Every rule the programs declare, whatever built it, is read off the
     declaration: `k8s-base`'s, and those of `apps` with a database wired
-    beside it, whose component declares its drill's rules. Its tier is one
-    `conventions.alert.Tier` defines, its summary is a line, and its playbook
-    names a document of this repository and a section that document has. An
-    `actionable` rule's section holds an entry named for it, a heading or a
-    bold label holding the alert's name in a code span, and a row of the
-    index names it beside that section (architecture.md §4.3, operations.md
-    §5).
+    beside it, whose component declares its drill's rules, and each is held
+    to the gate (`apps_program.assert_playbooks_resolve`).
     """
     declared = _declared_rules(applied)
     beside = _alert_rules(wired)
-    tiers = {tier.value for tier in Tier}
-    index = _section_lines(prose((ROOT / 'docs/operations.md').read_text()), '5')
 
     assert declared, 'the program declared no rule'
     assert beside, 'the wired database declared no rule'
-    assert index is not None, 'operations.md has no §5'
-    for rule in [*declared, *beside]:
-        alert = rule['alert']
-        assert rule['labels'].get('tier') in tiers, alert
-        summary = rule['annotations'].get('summary', '')
-        assert summary.strip() and '\n' not in summary, alert
-        playbook = PLAYBOOK.match(rule['annotations'].get('playbook', ''))
-        assert playbook, f'{alert}: {rule["annotations"].get("playbook")!r} names no document and section'
-        document = ROOT / playbook['document']
-        assert document.is_file(), f'{alert}: no {playbook["document"]}'
-        text = prose(document.read_text())
-        assert playbook['section'] in sections(text), f'{alert}: {playbook["document"]} has no §{playbook["section"]}'
-        if rule['labels']['tier'] != Tier.ACTIONABLE:
-            continue
-        section = _section_lines(text, playbook['section'])
-        assert section is not None, f'{alert}: §{playbook["section"]} of {playbook["document"]} starts nowhere'
-        assert any(f'`{alert}`' in name for name in _entries(section)), (
-            f'{alert}: {playbook["document"]} §{playbook["section"]} holds no entry named for it'
-        )
-        where = (
-            f'§{playbook["section"]} here'
-            if playbook['document'] == 'docs/operations.md'
-            else f'{playbook["document"].removeprefix("docs/")} §{playbook["section"]}'
-        )
-        assert any(f'`{alert}`' in row and where in row for row in index.splitlines() if row.startswith('|')), (
-            f'{alert}: no row of the playbook index names it beside {where}'
-        )
+    apps_program.assert_playbooks_resolve([*declared, *beside])
 
 
 #: The counter vmsingle keeps of the rows it received and did not store, one
@@ -2998,33 +2916,6 @@ def test_the_pinned_store_takes_its_snapshot_key_from_a_posts_body(
 # -- The scheduled-job family ------------------------------------------------------
 
 
-async def _apps_program(*beside: Callable[[], object]) -> Recorder:
-    """The `apps` program, every sealed value its stack declares sealed in, against a `physical` that has published.
-
-    `beside` is declared in the same run after the program, as a land wires a
-    component into it.
-    """
-    from kluster.stacks import apps as program
-
-    secrets = {
-        f'kluster:{KUBECONFIG_KEY}': 'a-fake-kubeconfig-that-reaches-no-cluster',
-        f'kluster:{program.CLOUDFLARE_API_TOKEN}': 'a-zones-token-that-reaches-no-account',
-    }
-    sealed = {
-        value.name: {key: f'AgB-sealed-{value.name}-{key}' for key in value.keys}
-        for value in conventions.sealed.VALUES.values()
-        if value.stack == conventions.STACK_NAMES.apps
-    }
-    config = secrets | {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed)}
-    pulumi.runtime.set_all_config(config | VERSIONS_CONFIG, secret_keys=list(secrets))
-    monitor = await run_under_backstop(Physical(), stack=conventions.STACK_NAMES.apps)
-    async with declaring():
-        await program.main()
-        for declare in beside:
-            _ = declare()
-    return monitor
-
-
 #: The type the provider registers a Kubernetes provider under, which every
 #: program that declares a CronJob opens.
 KUBERNETES_PROVIDER = 'pulumi:providers:kubernetes'
@@ -3102,7 +2993,7 @@ WIRED_NAMESPACE = 'a-namespace'
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def wired() -> Recorder:
     """The `apps` program as its stack file holds it, and beside it a database, which declares a CronJob and its rules itself."""
-    return await _apps_program(lambda: _WiredDatabase('wired'))
+    return await apps_program.declared(lambda: _WiredDatabase('wired'))
 
 
 #: What a scheduled-job family rule selects its CronJob's series by.

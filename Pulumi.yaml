@@ -127,6 +127,8 @@ config:
   # path it requests, a static responder in authelia's namespace.
   versions:image-auth-canary: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
   versions:image-auth-canary-target: docker.io/nginxinc/nginx-unprivileged:1.28.0@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc
+  # The GPU canary's run, a shell script, in the smallest image here with a shell.
+  versions:image-gpu-canary: docker.io/library/busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
 
   # Wave A2, and the static sites of Waves A2 and B: the stock static server,
   # and the sidecar that pulls a git source's built branch.
