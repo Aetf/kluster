@@ -969,8 +969,19 @@ LEGACY = {readings.CLUSTER_LABEL: 'legacy'}
 OPERATIONS = 60.0
 
 #: The bucket edges the cases' histograms are written with, `+Inf` last. etcd's
-#: WAL fsync edge nearest a second is among them (`readings.WAL_FSYNC_SECOND`).
-EDGES = ('0.008', '0.016', '0.032', '0.064', '0.128', '0.256', readings.WAL_FSYNC_SECOND, '+Inf')
+#: apply edge nearest under a second and its WAL fsync edge nearest a second are
+#: among them (`readings.APPLY_SECOND`, `readings.WAL_FSYNC_SECOND`).
+EDGES = (
+    '0.008',
+    '0.016',
+    '0.032',
+    '0.064',
+    '0.128',
+    '0.256',
+    readings.APPLY_SECOND,
+    readings.WAL_FSYNC_SECOND,
+    '+Inf',
+)
 
 
 def _legacy(inputs: Sequence[Series]) -> list[Series]:
@@ -1088,6 +1099,7 @@ def etcd(group: Group) -> Iterator[Case]:
         'etcd_backend_commit_p99': _p99(0, 0.008),
         'etcd_apply_mean': 0.05,
         'etcd_apply_p99': _p99(0.032, 0.064),
+        'etcd_applies_over_1s': 0,
         'etcd_leader_changes': 0,
         'etcd_heartbeat_send_failures': 0,
         'etcd_proposals_failed': 0,

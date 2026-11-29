@@ -270,24 +270,36 @@ classes its objects fall into (§1.2):
     fails, since both cross the internet.
     **The control planes are read by readings defined once**
     (`lib/monitoring/readings.py`): each a name, a window, a
-    PromQL expression over the history's series, a unit, and the budget
-    nodes.md §1.1–1.2 and migration.md §0 rule 6 give it, with the
-    canon's phrase and the section it stands in, which a test reads
-    there. Every selector names its scrape job and `cluster=""`: the
-    history holds the legacy cluster's series too, under
-    `cluster="legacy"`, which a sum by node, pod or namespace would
-    otherwise add to this cluster's. From that one table come a
+    PromQL expression over the history's series as a function of the
+    window it computes over, a unit, and the bounds nodes.md §1.1–1.2
+    and migration.md §0 rule 6 give it, each with the canon's phrase and
+    the section it stands in, which a test reads there. A bound is a
+    budget or a summary. A budget holds at every point, so a single
+    window can breach it, and it says how it holds over a wave's window:
+    in every window of the reading, or over the whole window for an
+    absence of what the reading counts; and whether it binds through the
+    peaks the window excludes, as rule 6's peak clause names. A summary
+    holds over a wave's window as a whole, the mean over it or the 99th
+    percentile of the reading's windows, and no single window breaches
+    it: CPU pressure's mean and the network's percentile. Every
+    selector names its scrape job and `cluster=""`: the history holds
+    the legacy cluster's series too, under `cluster="legacy"`, which
+    a sum by node, pod or namespace would otherwise add to this
+    cluster's. From that one table come a
     recording rule per reading, `kluster:<name>:<window>`, which the
     history keeps by its prefix; the SLO alerts, each comparing a
     reading's record with its budget, so its threshold is the budget,
     in a rule group per resource beside the records it reads, each with
-    a tier and a playbook ([operations.md](../operations.md) §8); and
+    a tier and a playbook ([operations.md](../operations.md) §8), and
+    none over a summary, which has no breach; and
     the `Control planes` dashboard, a `ConfigMap` the chart's dashboard
     sidecar hands to Grafana, with a row per resource and a panel per
     reading. A panel computes its reading's expression over the history
     store, so it draws every period the history holds, series imported
     after their minute included, under one definition; beside it, the
-    same query as of an earlier time the dashboard's variable sets. The
+    same query as of an earlier time the dashboard's variable sets. A
+    budget is drawn as a line at its limit; a summary, which no point
+    breaches, is named in the panel's description instead. The
     two readings whose inputs the history does not keep are drawn from
     their records: the API server's request latency, whose histogram is
     the largest family the store holds, and each node's paths to every
