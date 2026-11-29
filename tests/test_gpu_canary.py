@@ -1,0 +1,75 @@
+"""The GPU canary goes with the GPU's consumers: the `apps` program declares it when a component it wires uses the GPU, and not otherwise.
+
+The program runs whole, as its stack file holds it (`apps_program.declared`).
+The consumer is a component of the shape every component whose pods use the
+GPU has: it holds its namespace's request as its `gpu`
+(`kluster.components.gpu.uses_gpu`). The canary's rules are held to their
+playbook by the playbook gate (`apps_program.assert_playbooks_resolve`), over
+the program that declares them.
+"""
+
+from __future__ import annotations
+
+import apps_program
+import pulumi
+import pytest
+import pytest_asyncio
+from component_census import stated
+from mock_monitor import Recorder
+
+from kluster.components.gpu import GpuRequest, gpu_request
+from kluster.components.gpu.canary import GpuCanary
+from kluster.components.monitoring.operator_objects import type_token
+from putils import Component
+
+#: The pin of the canary's image, in a form no real pin takes, which the
+#: program reads only once it declares the canary.
+CANARY_IMAGE = {'versions:image-gpu-canary': f'registry.example.invalid/busybox:9.38.0@sha256:{"c" * 64}'}
+
+
+class _GpuConsumer(Component, pulumi_type='kluster:test:GpuConsumer'):
+    """A component whose pods use the GPU, wired where the program wires its application: it holds its namespace's request."""
+
+    gpu: GpuRequest
+
+    def __init__(self, name: str, *, opts: pulumi.ResourceOptions | None = None, **_: object) -> None:
+        super().__init__(name, opts=opts)
+        self.gpu = gpu_request(f'{name}-gpu', namespace='a-namespace', opts=self.child_opts())
+        self.register_outputs({})
+
+
+def _canaries(monitor: Recorder) -> list[object]:
+    return [request for request in monitor.registrations.values() if request.type == stated(GpuCanary)]
+
+
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def consuming() -> Recorder:
+    """The program with its application a component whose pods use the GPU."""
+    from kluster.stacks import apps as program
+
+    with pytest.MonkeyPatch.context() as patching:
+        patching.setattr(program, 'Echo', _GpuConsumer)
+        return await apps_program.declared(config=CANARY_IMAGE)
+
+
+@pytest.mark.asyncio
+async def test_the_program_declares_no_canary_while_no_component_it_wires_uses_the_gpu() -> None:
+    assert _canaries(await apps_program.declared(config=CANARY_IMAGE)) == []
+
+
+def test_the_program_declares_one_canary_once_a_component_it_wires_uses_the_gpu(consuming: Recorder) -> None:
+    assert len(_canaries(consuming)) == 1
+
+
+def test_the_canarys_rules_resolve_to_their_playbook(consuming: Recorder) -> None:
+    """Every alerting rule the program declares with the canary resolves to its playbook: the canary's two."""
+    rules = [
+        rule
+        for declared in consuming.of_type(type_token('VMRule'))
+        for group in declared.inputs['spec']['groups']
+        for rule in group['rules']
+        if 'alert' in rule
+    ]
+
+    assert rules, 'the program declared no rule'
+    apps_program.assert_playbooks_resolve(rules)

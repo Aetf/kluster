@@ -27,7 +27,10 @@ handed its `Exposure`, the providers and both reads. The reads:
 
 The one application wired is the echo server, the front door's exit criterion
 (rfc-007 §9.2), which goes at Wave A1's land. No two exposures the program
-wires publish one name (`kluster.components.apps.published_once`). The
+wires publish one name (`kluster.components.apps.published_once`). **The GPU
+canary goes with the GPU's consumers**: the program declares it once, when a
+component it wires uses the GPU, and not while none does
+(`kluster.components.gpu.canary`). The
 Kubernetes provider is opened with the
 cluster-admin kubeconfig, which `credentials derived sync --only kubeconfig`
 copies there out of the `physical` stack's state, a StackReference being unable
@@ -48,6 +51,8 @@ from kluster import conventions
 from kluster.components.apps import Fronts, published_once
 from kluster.components.apps.echo import Echo
 from kluster.components.cilium import internet_pool_members
+from kluster.components.gpu import uses_gpu
+from kluster.components.gpu.canary import GpuCanary
 from kluster.lib import stack_addresses
 from kluster.lib.k8s import KUBECONFIG_KEY, kubeconfig_from
 from kluster.lib.versions import versions
@@ -66,6 +71,9 @@ DNS_ZONE_IDS = 'zone_ids'
 #: The applications wired here, each the key of its row of
 #: `conventions.routes.EXPOSURES`.
 ECHO = 'echo'
+
+#: The GPU canary's name, and the key of the image pin its run is a script in.
+GPU_CANARY = 'gpu-canary'
 
 
 async def main() -> None:
@@ -97,14 +105,18 @@ async def main() -> None:
 
     exposures = conventions.routes.EXPOSURES
     published_once(exposures[application] for application in (ECHO,))
-    _ = Echo(
-        ECHO,
-        exposure=exposures[ECHO],
-        image=versions.image['echo'],
-        fronts=fronts,
-        zone_ids=zone_ids,
-        opts=opts,
-    )
+    wired = [
+        Echo(
+            ECHO,
+            exposure=exposures[ECHO],
+            image=versions.image['echo'],
+            fronts=fronts,
+            zone_ids=zone_ids,
+            opts=opts,
+        ),
+    ]
+    if any(uses_gpu(component) for component in wired):
+        _ = GpuCanary(GPU_CANARY, image=versions.image[GPU_CANARY], opts=opts)
 
 
 def _fronts(physical: pulumi.StackReference) -> Fronts:

@@ -2361,6 +2361,7 @@ the dispatch intake name a section of their own document, which
 | §9.1 here | `DatabaseRestoreDrillStale`, `DatabaseRestoreDrillFailed` |
 | §10.1 here | `ImmichJobSlotWatchdogStale`, `ImmichJobSlotWatchdogFailed` |
 | §10.2 here | `AuthCanaryStale`, `AuthCanaryFailed` |
+| §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
 | cluster/storage.md §5 | `BackupStale` |
 | physical/state-backend.md §6, an entry each | `StateBackendCertificateStale`, `StateBackendCertificateFailed`; `StateBackendDumpsStale`, `StateBackendDumpsFailed` |
 | physical/state-backend.md §7.6 | `StateUpkeepStale`, `StateUpkeepFailed` |
@@ -2379,6 +2380,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The databases (a restore drill that failed or went stale) | §9 here |
 | The applications (immich's job-slot watchdog: a run that failed, a leak it released, or the watchdog gone stale) | §10 here |
 | The authentication canary (a run the gate did not refuse, or a canary gone stale) | §10.2 here |
+| The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | architecture.md §4.3; the contract, the dead-man and the entry for alertmanager's failing notifications are §4 here |
 | CI alerts (a red `checks` or `images` run; a drift diff) | framework/ci.md §3.1 and §3.2 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's block-volume series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
@@ -2395,7 +2397,10 @@ declares its drill's rules, to a `playbook` that names a
 document and a section that document has, beside a tier from the
 census and a summary (architecture.md §4.3); every `actionable` one to
 an entry named for it in that section; and the table of entries above
-to a row that names the alert beside its section.
+to a row that names the alert beside its section. The gate is written
+once, in `tests/apps_program.py`, and `tests/test_gpu_canary.py` holds
+the GPU canary's rules to it, over the `apps` program with a component
+wired whose pods use the GPU, which is when the program declares them.
 
 ## 6. Metrics store playbooks
 
@@ -3622,3 +3627,110 @@ green Wave A1 verifies is read after the second merge (rfc-008 §5.2).
    which
    `mise x -- kubectl -n auth-canary get cronjob auth-canary -o jsonpath='{.status.lastSuccessfulTime}'`
    reads. Gated applications stopped at step 3 start again then.
+
+## 11. The GPU's playbooks
+
+What to do when the GPU canary reports that a pod which starts now would
+not get the GPU. The canary is `components.gpu`'s
+(`kluster.components.gpu.canary`), and the `apps` program declares it
+once a component it wires uses the GPU. The GPU is offered by the Intel
+device plugin, whose DaemonSet, `intel-gpu-plugin-gpu`, runs in the
+namespace `inteldeviceplugins-system` on a node NFD labels
+`intel.feature.node.kubernetes.io/gpu=true`
+([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
+item 7). The commands below run from the root of the checkout.
+
+### 11.1 The GPU canary failed or is stale
+
+**Trigger: `GpuCanaryStale` and `GpuCanaryFailed`**, the scheduled-job
+family's two alerts on the CronJob `gpu-canary` in the namespace
+`gpu-canary`, both `actionable`, which the canary's component declares
+beside it from its `ScheduledJob`,
+`kluster.components.gpu.canary.GPU_CANARY`. `GpuCanaryFailed`: its last
+run, scheduled after its last success, has not succeeded within the
+three minutes a run is cut off at. `GpuCanaryStale`: it has not
+succeeded for one and a half of its ten-minute periods. A run is a pod
+that requests the GPU through the request every pod that uses the GPU
+states it through, at the held priority, and passes when it opens a
+render node, `/dev/dri/renderD*`, for reading as the user and group
+65534, which own no render node, so the node's mode for other users
+decides. A pod that already runs on the GPU keeps its
+device, so a failed run is the GPU a consumer's next pod would wait for:
+a rollout, or a node's restart, leaves that pod Pending or failing to
+start until this is answered.
+
+**Gist**:
+
+1. **Which alert.** `GpuCanaryFailed` is a run that failed, and the
+   steps from step 2 on find why. `GpuCanaryStale` firing without it is
+   a job no run of which was scheduled after its last success:
+   `mise x -- kubectl -n gpu-canary get cronjob gpu-canary` shows
+   whether it is suspended, and its last schedule. A run the controller
+   could not start within a minute of its time is skipped rather than
+   run late, and leaves no Job.
+2. **Read the last run.**
+   `mise x -- kubectl -n gpu-canary get jobs --sort-by=.metadata.creationTimestamp`
+   lists the runs from the oldest, and
+   `mise x -- kubectl -n gpu-canary get pods -o wide` the state its pod
+   was left in. A run cut off while its pod was still `Pending` is
+   step 3; one whose pod never started its container is step 4; one
+   whose container ran ends its log,
+   `mise x -- kubectl -n gpu-canary logs job/<run>`, in a
+   `gpu-canary: FAILED` line, steps 5 and 6, or, for a run that passed,
+   in `gpu-canary: ok`.
+3. **`Pending`, with `Insufficient gpu.intel.com/i915`** among the
+   events of `mise x -- kubectl -n gpu-canary describe pod <pod>`: no
+   node has a share of the GPU to hand. Read what the worker offers,
+   `mise x -- kubectl get nodes -o custom-columns='NAME:.metadata.name,GPU:.status.allocatable.gpu\.intel\.com/i915'`,
+   and the plugin's pod,
+   `mise x -- kubectl -n inteldeviceplugins-system get pods -o wide`:
+   - **An offer of `0`, or none, beside a plugin pod `Running` on the
+     worker** is the plugin having lost its registration with the
+     kubelet. Its log,
+     `mise x -- kubectl -n inteldeviceplugins-system logs daemonset/intel-gpu-plugin-gpu`,
+     shows the `i915` socket shut down with no registration after it.
+     Delete that pod,
+     `mise x -- kubectl -n inteldeviceplugins-system delete pod <pod>`:
+     the DaemonSet starts another, which registers again, and the pods
+     already on the GPU keep their devices, which the kubelet's
+     checkpoint holds.
+   - **No plugin pod on the worker** is a worker without the label its
+     DaemonSet selects, which
+     `mise x -- kubectl get nodes -L intel.feature.node.kubernetes.io/gpu`
+     shows. NFD sets it on a node whose Intel GPU has `i915` or `xe`
+     loaded, so a worker without it is one whose A380 is not bound to
+     `i915` ([physical/homelab-host.md](physical/homelab-host.md) §3),
+     or one NFD's worker is not running on:
+     `mise x -- kubectl -n node-feature-discovery get pods -o wide`.
+   - **An offer with every share held**, which
+     `mise x -- kubectl describe node <worker>` shows under
+     `Allocated resources`, is more containers requesting the GPU at
+     once than the plugin's share cap admits. The cap and its reason
+     are `components.gpu`'s `_SHARE_CAP`, raised there in a pull
+     request.
+4. **A container that never started**, the pod in `ContainerCreating`
+   or `CreateContainerError`: the events of
+   `mise x -- kubectl -n gpu-canary describe pod <pod>` name what it
+   waited on. A device the plugin mapped that is missing on the host
+   fails the container: the dangling `simpledrm` link of
+   [physical/homelab-host.md](physical/homelab-host.md) §3 is the known
+   one. An image that does not pull is the pin of the image the canary runs.
+5. **`FAILED — no render node under /dev/dri`.** The container was
+   handed no render node, and the `ls -ln /dev/dri` printed above the
+   line shows what it was handed instead: the plugin offered a GPU it
+   then did not map. The plugin's log for the pod's start, step 3's
+   command, says what it found on the node.
+6. **`FAILED — could not open /dev/dri/renderD<n> for reading as uid
+   65534, gid 65534`.** The node is there, and its mode refuses a user
+   outside its group: the `ls -ln /dev/dri` above the line gives its
+   owner, group and mode. The plugin's devices reach the container with
+   the host's owner and mode, which containerd keeps unless its
+   `device_ownership_from_security_context` is set, so a mode that
+   refuses this user refuses every consumer that runs as a user outside
+   the node's group, and the remedy is the worker's: its Talos
+   configuration, in the `physical` stack.
+7. **Done when** a run's log ends in `gpu-canary: ok`, and both alerts
+   resolve at the next evaluation after the CronJob records a success.
+   A manual run,
+   `mise x -- kubectl -n gpu-canary create job --from=cronjob/gpu-canary gpu-canary-manual-<stamp>`,
+   reads it without waiting for the next period.
