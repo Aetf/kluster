@@ -154,6 +154,32 @@ jobs:
           # reexec: Permission denied`). The runner is a VM this job alone
           # uses, and the restriction is lifted on it for every program.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # The runner image's own inotify limit, applied here until the
+          # image applies it (actions/runner-images#15108). This block is
+          # the whole workaround and comes out whole once the image's value
+          # is live, which its notice reports. The image means
+          # `fs.inotify.max_user_instances` to be 1280 but writes it into
+          # `/etc/sysctl.conf`, which this Ubuntu's `systemd-sysctl` does not
+          # read, so the kernel's default of 128 stands. The suite needs
+          # more: an inotify instance made in a rootless container, whatever
+          # uid its process holds inside, counts against the runner user's
+          # limit, since the kernel charges a user namespace's count to its
+          # owner in the namespace above as well (`inc_ucount`). A live
+          # conmon holds one for its container's OOM watch, an `exec`
+          # session's included, and a pasta one for its namespace's removal,
+          # so the suite's concurrent containers hold more than 128 at their
+          # peak. Without one, conmon and pasta carry on; the pinned
+          # Authelia, whose users-file watcher is one, exits at start with
+          # `error occurred provisioning services: too many open files`. A
+          # value already at 1280 or above is left as it is, since writing
+          # 1280 over it would lower it.
+          instances=$(sysctl -n fs.inotify.max_user_instances)
+          if [ "$instances" -ge 1280 ]; then
+            echo "::notice::fs.inotify.max_user_instances is already $instances, so the runner image's own setting is live (actions/runner-images#15108) and the Podman step's raise of it can go"
+          else
+            echo "fs.inotify.max_user_instances is $instances; raising it to the runner image's 1280 (actions/runner-images#15108)"
+            sudo sysctl -w fs.inotify.max_user_instances=1280
+          fi
           mkdir -p ~/.config/containers/containers.conf.d
           cat >~/.config/containers/containers.conf.d/50-pinned-podman.conf <<EOF
           [containers]
