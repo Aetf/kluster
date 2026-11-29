@@ -12,6 +12,18 @@ bound, so the DaemonSet the operator creates for the plugin schedules nowhere.
 NFD runs on every node regardless; it is the node-labeling half, and the GPU
 plugin is its one consumer today.
 
+**A pod states the GPU through `gpu_request` alone** (declarative/workloads.md
+§1, "GPU"): one request per namespace, whose `pod_fields` the pod spec takes
+and whose `resources` each container that uses the GPU takes. It is shaped for
+a claim, the pod naming its claims and each container the claim it consumes,
+and under the plugin it declares nothing and renders `GPU_RESOURCE` on the
+container. So no component names the resource, and what the GPU is requested
+as changes in this module alone.
+
+**The plugin hands one GPU to several containers at once**, up to its share
+cap (`gpu_values`), a removable layer of one value described where it is
+written.
+
 The operator itself is not inert at its pinned chart, 0.36.0. That chart
 registers two mutating webhooks on every pod creation in the cluster, the
 FPGA's and SGX's, and an operator running the GPU's controller alone serves
@@ -37,8 +49,9 @@ sets it on that DaemonSet as the operator writes it (`plugin_priority`).
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TypedDict
 
 import pulumi
 import pulumi_kubernetes as k8s
@@ -54,9 +67,12 @@ __all__ = (
     'GPU_PLUGIN',
     'GPU_RESOURCE',
     'PLUGIN_PRIORITY_POLICY',
+    'GpuPodFields',
+    'GpuRequest',
     'IntelGpuPlugin',
     'NodeFeatureDiscovery',
     'PluginPriority',
+    'gpu_request',
     'gpu_values',
     'nfd_values',
     'operator_values',
@@ -73,15 +89,59 @@ GPU_NODE_LABEL = 'intel.feature.node.kubernetes.io/gpu'
 #: plugin selects, and so the nodes that may offer `GPU_RESOURCE`.
 GPU_NODE = NodeRequirement(GPU_NODE_LABEL, 'true')
 
-#: The resource the plugin offers a GPU bound to `i915` as, which a pod
-#: requests to be given the worker's GPU. `i915` is the driver the worker's
-#: image carries (`kluster.components.talos.image.HOMELAB_EXTENSIONS`); a GPU
-#: bound to `xe` is offered as `gpu.intel.com/xe` instead.
+#: The resource the plugin offers a GPU bound to `i915` as, which `GpuRequest`
+#: renders on each container that uses the GPU. `i915` is the driver the
+#: worker's image carries (`kluster.components.talos.image.HOMELAB_EXTENSIONS`);
+#: a GPU bound to `xe` is offered as `gpu.intel.com/xe` instead.
 GPU_RESOURCE = 'gpu.intel.com/i915'
 
 #: The name of the `GpuDevicePlugin` the plugin's chart declares (`gpu_values`),
 #: which the operator names the plugin's DaemonSet after.
 GPU_PLUGIN = 'gpu'
+
+
+class GpuPodFields(TypedDict):
+    """What `GpuRequest` sets on a pod, typed, as the keyword arguments of `k8s.core.v1.PodSpecArgs`."""
+
+    resource_claims: Sequence[k8s.core.v1.PodResourceClaimArgs] | None
+
+
+@dataclass(frozen=True)
+class GpuRequest:
+    """The GPU as the pods of one namespace request it: what such a pod carries, and what each of its containers that uses the GPU does.
+
+    The pod takes `pod_fields`, the claims it names, and each container that
+    uses the GPU takes `resources`, which carry the claim it consumes. Under
+    the device plugin there is no claim: the pod carries nothing for the GPU,
+    and the container requests one `GPU_RESOURCE`, as its request and as its
+    limit, which Kubernetes holds equal for a resource a device plugin
+    offers.
+    """
+
+    def pod_fields(self) -> GpuPodFields:
+        """What the pod carries for the GPU: no claim, under the device plugin."""
+        return GpuPodFields(resource_claims=None)
+
+    def resources(
+        self, *, requests: Mapping[str, str], limits: Mapping[str, str]
+    ) -> k8s.core.v1.ResourceRequirementsArgs:
+        """A container's resources, `requests` and `limits`, with the GPU in both."""
+        return k8s.core.v1.ResourceRequirementsArgs(
+            requests={**requests, GPU_RESOURCE: '1'}, limits={**limits, GPU_RESOURCE: '1'}
+        )
+
+
+def gpu_request(
+    resource_name: str, *, namespace: pulumi.Input[str], opts: pulumi.ResourceOptions | None = None
+) -> GpuRequest:
+    """The request of the GPU that the pods in `namespace` use, one per namespace.
+
+    It takes what an object of its own in the namespace is declared with, its
+    resource name, the namespace and the options that order it, so that a
+    request which declares one, a claim's, is a change to this module and to
+    no caller. Under the device plugin it declares nothing.
+    """
+    return GpuRequest()
 
 
 def nfd_values() -> dict[str, object]:
@@ -109,12 +169,39 @@ def operator_values() -> dict[str, object]:
 
 
 def gpu_values() -> dict[str, object]:
-    """The plugin's values: its nodes selected by the label its own `NodeFeatureRule` sets."""
+    """The plugin's values: its nodes selected by the label its own `NodeFeatureRule` sets, and its share cap."""
     return {
         'name': GPU_PLUGIN,
         'nodeFeatureRule': True,
         'nodeSelector': {GPU_NODE.key: GPU_NODE.value},
+        'sharedDevNum': _SHARE_CAP,
     }
+
+
+# -- The share cap: a layer over the plugin standing in for a resource driver --
+#
+# The plugin offers each GPU as `sharedDevNum` units of `GPU_RESOURCE`, one for
+# each container it may hand the GPU to at once, and the chart's default is 1:
+# a second container that requests the GPU waits Pending while the first
+# holds it. The cap is a layer because the plugin stands in for Intel's GPU
+# resource driver, whose releases through gpu-v0.12.1 allocate a GPU to one
+# claim at a time (intel/intel-resource-drivers-for-kubernetes#79). It is
+# removed with the plugin, once a release publishes a GPU that more than one
+# claim may be allocated and that driver allocates the A380 instead;
+# `GpuRequest` is then a claim, and no caller changes. That release is a third
+# party's, which nothing here observes, so this condition is the whole guard.
+# Removing the layer deletes `_SHARE_CAP`, its entry in `gpu_values` with the
+# docstring's "and its share cap", the module docstring's paragraph on the
+# cap, and the sentences on the cap in declarative/cluster-infra.md §1, item 7.
+
+#: How many containers the plugin hands one GPU to at once. It is a cap and
+#: not a budget: the plugin divides nothing of the card among them, so the
+#: value bounds only how many hold it, and it stands above the most that
+#: request it at once, each rollout's successor beside its predecessor
+#: included. Today those are immich's machine-learning service, two while it
+#: rolls, and immich's server and jellyfin, one each, since each stops before
+#: its successor starts: four, which leaves room for consumers to come.
+_SHARE_CAP = 8
 
 
 # -- The plugin's class: a layer over an upstream gap --------------------------

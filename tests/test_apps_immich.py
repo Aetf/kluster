@@ -299,12 +299,6 @@ def test_the_server_and_the_machine_learning_service_are_each_given_one_gpu(decl
         assert int(resources['limits'][GPU_RESOURCE]) == 1, deployment
 
 
-def test_each_workload_stops_before_its_successor_starts(declared: Recorder) -> None:
-    """The GPU is one device, which a second pod beside the first would wait for."""
-    for deployment in in_namespace(declared, DEPLOYMENT):
-        assert deployment['spec']['strategy']['type'] == 'Recreate', deployment['metadata']['name']
-
-
 def test_each_pod_that_requests_the_gpu_is_held_where_the_device_keeps_it(declared: Recorder) -> None:
     """The request keeps it to the node offering the device, so it outranks free pods there."""
     requesting = [
