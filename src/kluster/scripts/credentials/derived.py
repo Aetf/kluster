@@ -539,10 +539,13 @@ class BucketKeyMissing(pulumi_config.SlotRefused):
 WRITER_KEY_HALVES: dict[str, str] = {'AWS_ACCESS_KEY_ID': 'id', 'AWS_SECRET_ACCESS_KEY': 'secret'}
 
 
-def _bucket_key(keys: object, scope: str, *, physical: str) -> dict[str, str]:
+def bucket_key(keys: object, scope: str, *, physical: str) -> dict[str, str]:
     """One scope's key out of `physical`'s `backup_keys` export, by field; `BucketKeyMissing` where it is not there.
 
     Refused by its scope and the half that is wrong, never by its content.
+    The fields are a mover's (`WRITER_KEY_HALVES`), for the seals that read
+    every key this way, and `etcd-snapshot fetch` reads the snapshots' reader
+    key through it too.
     """
     output = conventions.PHYSICAL_OUTPUTS.backup_keys
     held = cast('dict[str, object]', keys).get(scope) if isinstance(keys, dict) else None
@@ -604,7 +607,7 @@ def _seal_bucket_keys(
     physical = sealer.open_stack(PHYSICAL_STACK)
     log.info("reading the backup bucket's keys for `%s` out of the %s stack's state", row, physical.name)
     keys = physical.outputs().get(conventions.PHYSICAL_OUTPUTS.backup_keys)
-    held = [(value, _bucket_key(keys, scope, physical=physical.name)) for scope, value in rows]
+    held = [(value, bucket_key(keys, scope, physical=physical.name)) for scope, value in rows]
     sealed = [(value, sealer.seal(value, fields)) for value, fields in held]
     for value, ciphertext in sealed:
         sealer.write(value, ciphertext)

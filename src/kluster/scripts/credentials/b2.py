@@ -23,6 +23,11 @@ appliance's uploader writes and can neither list nor read
 freshness key the cluster's dump-age check holds lists and nothing more —
 names, never a byte (`drill_reads`, `freshness_dumps`).
 
+One command reads files with a key of this family rather than minting one:
+`etcd-snapshot fetch` takes an etcd snapshot out of the backup bucket with the
+snapshots' read-only key (`BucketSession`), which `physical` declares
+restricted to that bucket and that prefix.
+
 **Every answer B2 sends crosses into a typed value at one parser** (`payload`):
 `post` hands back the decoded JSON as an `object`, and the `_…` functions below
 turn each response shape into a record. A field B2 does not send, or sends as
@@ -33,7 +38,9 @@ from inside a mint.
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Annotated, Any
 
 import requests
@@ -62,12 +69,17 @@ class EntryIncomplete(KdbxError, ValueError):
         self.missing: tuple[str, ...] = missing
 
 
-#: Version 3 of B2's native API. Every key this module authorizes is the
-#: account's master key or one it mints itself, on v3 `b2_create_key` with a
-#: single `bucketId` or none, which v3 authorizes. A key a stack mints with
-#: `bucket_ids` is a multi-bucket key, which B2 authorizes on v4 alone
-#: (`state-dump.sh`).
-AUTHORIZE_URL = 'https://api.backblazeb2.com/b2api/v3/b2_authorize_account'
+#: The one fixed host `b2_authorize_account` answers on, before a session
+#: knows the account's own.
+AUTHORIZE_HOST = 'https://api.backblazeb2.com'
+
+#: Version 3 of B2's native API, which `Session` speaks. Every key it
+#: authorizes is the account's master key or one this module mints itself, on
+#: v3 `b2_create_key` with a single `bucketId` or none, which v3 authorizes. A
+#: key a stack mints with `bucket_ids` is a multi-bucket key, which B2
+#: authorizes on v4 alone (`BucketSession`, `state-dump.sh`).
+ACCOUNT_KEY_VERSION = 'v3'
+AUTHORIZE_URL = f'{AUTHORIZE_HOST}/b2api/{ACCOUNT_KEY_VERSION}/b2_authorize_account'
 
 #: How many keys to ask for per `b2_list_keys` page. B2 caps a single Class C
 #: transaction at a thousand keys and pages beyond that, so this is a
@@ -378,6 +390,17 @@ def _authorization(key_id: str, key: str) -> object:
     return resp.json()
 
 
+def _post(api_url: str, version: str, api: str, body: dict[str, Any], token: str) -> object:
+    """One API call on `api_url` under `version`, answered with decoded JSON for a parser to read.
+
+    Deliberately untyped on the way out: what a response holds is B2's
+    business until one of the `_…` parsers above has said so.
+    """
+    resp = requests.post(f'{api_url}/b2api/{version}/{api}', json=body, headers={'Authorization': token}, timeout=30)
+    resp.raise_for_status()
+    return resp.json()
+
+
 @dataclass(frozen=True)
 class Session:
     """An authorized B2 API session.
@@ -428,19 +451,8 @@ class Session:
         return cls.authorize(key_id, key)
 
     def post(self, api: str, body: dict[str, Any]) -> object:
-        """One API call, answered with decoded JSON for a parser to read.
-
-        Deliberately untyped on the way out: what a response holds is B2's
-        business until one of the `_…` parsers above has said so.
-        """
-        resp = requests.post(
-            f'{self.api_url}/b2api/v3/{api}',
-            json=body,
-            headers={'Authorization': self.token},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        """One API call, answered with decoded JSON for a parser to read (`_post`)."""
+        return _post(self.api_url, ACCOUNT_KEY_VERSION, api, body, self.token)
 
     def create_key(self, role: Role) -> AppKey:
         """Mint one key in this role. The one call that creates a B2 credential.
@@ -473,7 +485,7 @@ class Session:
     def file_names(self, bucket_id: str, *, prefix: str) -> tuple[str, ...]:
         """Every object name under `prefix` in one bucket, following the pages.
 
-        The one file call this package makes: the verification of both keys
+        The one file call a mint makes: the verification of both keys
         that list the dump prefix -- a key confined to a prefix is refused by
         B2 for a listing outside it, so listing the prefix *as the new key*
         proves the grant is the one asked for. Paged for the reason `keys` is: a listing that stopped at
@@ -500,6 +512,199 @@ class Session:
 
     def delete_key(self, key_id: str) -> None:
         _ = self.post('b2_delete_key', {'applicationKeyId': key_id})
+
+
+#: The native API version a backup bucket key speaks. `physical` restricts
+#: each such key to the bucket through `bucket_ids`, which makes it what B2
+#: calls a multi-bucket key, and B2 authorizes one of those on
+#: `b2_authorize_account` v4 alone. The calls after it are on v4 too: a new
+#: version serves every call, and the calls it did not change behave under
+#: it as under the version before ("Native API Versions",
+#: https://www.backblaze.com/docs/cloud-storage-native-api-versions).
+BUCKET_KEY_VERSION = 'v4'
+
+#: The `action` of a file version that holds bytes. The others a listing of
+#: versions answers are `hide`, the marker that hides a name from
+#: `b2_list_file_names`, `start`, a large file whose upload is not finished,
+#: and `folder` (https://www.backblaze.com/apidocs/b2-list-file-versions).
+UPLOAD_ACTION = 'upload'
+
+#: How long one download may go without a byte before it fails. A snapshot is
+#: tens of megabytes, so the transfer as a whole is the network's to bound;
+#: what this bounds is a connection that stopped answering.
+DOWNLOAD_TIMEOUT = 60
+
+#: The size of each piece a download is written to disk in.
+DOWNLOAD_CHUNK = 1 << 20
+
+
+@dataclass(frozen=True)
+class StoredFile:
+    """One version of one file, as a listing of the bucket answers it.
+
+    `uploaded_ms` is B2's `uploadTimestamp`, milliseconds since the epoch. A
+    listing of the current files answers each name's newest version, whose
+    `action` is `upload` there; a listing of versions answers every version,
+    a hidden name's `hide` marker among them, newest first within a name.
+    """
+
+    file_id: str
+    name: str
+    action: str
+    uploaded_ms: int
+
+    @property
+    def stored(self) -> bool:
+        """Whether this version holds bytes, which a download by its id answers with."""
+        return self.action == UPLOAD_ACTION
+
+
+@dataclass(frozen=True)
+class StoredPage:
+    """One page of `b2_list_file_names` or `b2_list_file_versions`, and where the page after it starts.
+
+    `next_name` is absent on the last page. A listing of versions pages
+    within a name as well, so it names the version to start from too.
+    """
+
+    files: tuple[StoredFile, ...]
+    next_name: str | None
+    next_id: str | None
+
+
+def _stored_file(entry: payload.Payload) -> StoredFile:
+    """One file entry of a listing."""
+    uploaded = entry.optional_whole('uploadTimestamp')
+    if uploaded is None:
+        raise payload.ResponseRejected(
+            entry.where, field='uploadTimestamp', expected=payload.Expected.WHOLE_NUMBER, found='null'
+        )
+    return StoredFile(
+        file_id=entry.text('fileId'), name=entry.text('fileName'), action=entry.text('action'), uploaded_ms=uploaded
+    )
+
+
+def _stored_page(answer: object, where: str) -> StoredPage:
+    """A listing's page: its files, and the cursor for the next."""
+    body = payload.Payload.of(answer, where)
+    return StoredPage(
+        files=tuple(_stored_file(entry) for entry in body.objects('files')),
+        next_name=body.optional_text('nextFileName'),
+        next_id=body.optional_text('nextFileId'),
+    )
+
+
+class BucketScopeRefused(CredentialRejected):
+    """A key whose authorization restricts it to no bucket, or to more than one, where a bucket key is restricted to one."""
+
+
+@dataclass(frozen=True)
+class BucketSession:
+    """A session authorized as a key restricted to one bucket: that bucket's files, listed and downloaded.
+
+    What `Session` is to the account, this is to one bucket's contents, on
+    the version such a key speaks (`BUCKET_KEY_VERSION`). The bucket is the
+    one the authorization names, so the key needs no `listBuckets` to find
+    its id. Downloads go to `download_url` and every other call to `api_url`,
+    both from the authorization. The token does not print, for `Session`'s
+    reason.
+    """
+
+    api_url: str
+    download_url: str
+    bucket_id: str
+    token: Annotated[str, Secret] = field(repr=False, compare=False)
+
+    @classmethod
+    def authorize(cls, key: AppKey) -> BucketSession:
+        """`b2_authorize_account` as `key`, at `AUTHORIZE_HOST`; a 401 is refused naming the key's id, never the key."""
+        resp = requests.get(
+            f'{AUTHORIZE_HOST}/b2api/{BUCKET_KEY_VERSION}/b2_authorize_account', auth=(key.key_id, key.key), timeout=30
+        )
+        if resp.status_code == 401:
+            raise CredentialRejected(f'B2 rejected key id {key.key_id!r}')
+        resp.raise_for_status()
+        return cls._authorized(resp.json())
+
+    @classmethod
+    def _authorized(cls, answer: object) -> BucketSession:
+        """The v4 answer: the token at the top, the addresses and the key's one bucket under `apiInfo.storageApi`."""
+        body = payload.Payload.of(answer, 'b2_authorize_account')
+        storage = body.nested('apiInfo').nested('storageApi')
+        buckets = storage.nested('allowed').objects('buckets')
+        if len(buckets) != 1:
+            raise BucketScopeRefused(
+                f'the key is restricted to {len(buckets)} buckets, where a backup bucket key is restricted to one'
+            )
+        return cls(
+            api_url=storage.text('apiUrl'),
+            download_url=storage.text('downloadUrl'),
+            bucket_id=buckets[0].text('id'),
+            token=body.text('authorizationToken'),
+        )
+
+    def post(self, api: str, body: dict[str, Any]) -> object:
+        """One call on the API host, answered with decoded JSON for a parser to read (`_post`)."""
+        return _post(self.api_url, BUCKET_KEY_VERSION, api, body, self.token)
+
+    def current(self, *, prefix: str) -> tuple[StoredFile, ...]:
+        """Every current file under `prefix`, in name order, following the pages (`b2_list_file_names`).
+
+        A hidden name is not among them: B2 leaves a name whose newest version
+        is a `hide` marker out of this listing, so `versions` is what reaches
+        such a file. Paged for the reason `Session.file_names` is.
+        """
+        found: list[StoredFile] = []
+        start: str | None = None
+        while True:
+            body: dict[str, Any] = {'bucketId': self.bucket_id, 'prefix': prefix, 'maxFileCount': FILE_PAGE_SIZE}
+            if start is not None:
+                body['startFileName'] = start
+            page = _stored_page(self.post('b2_list_file_names', body), 'b2_list_file_names')
+            found.extend(page.files)
+            start = page.next_name
+            if not start:
+                return tuple(found)
+
+    def versions(self, *, prefix: str) -> tuple[StoredFile, ...]:
+        """Every version of every file under `prefix`, hidden ones and hide markers included (`b2_list_file_versions`).
+
+        In name order, and newest first within a name. A page can end inside
+        a name, so the next one starts at a name and a version both.
+        """
+        found: list[StoredFile] = []
+        start: tuple[str, str | None] | None = None
+        while True:
+            body: dict[str, Any] = {'bucketId': self.bucket_id, 'prefix': prefix, 'maxFileCount': FILE_PAGE_SIZE}
+            if start is not None:
+                body['startFileName'] = start[0]
+                if start[1] is not None:
+                    body['startFileId'] = start[1]
+            page = _stored_page(self.post('b2_list_file_versions', body), 'b2_list_file_versions')
+            found.extend(page.files)
+            if not page.next_name:
+                return tuple(found)
+            start = (page.next_name, page.next_id)
+
+    def download(self, file_id: str, destination: Path) -> None:
+        """The bytes of the version `file_id`, written to `destination`, which must not exist (`b2_download_file_by_id`).
+
+        By id rather than by name, so a version a `hide` marker hides is
+        reached as a current one is. The file is created at mode `0600`
+        before a byte arrives.
+        """
+        with requests.post(
+            f'{self.download_url}/b2api/{BUCKET_KEY_VERSION}/b2_download_file_by_id',
+            json={'fileId': file_id},
+            headers={'Authorization': self.token},
+            timeout=DOWNLOAD_TIMEOUT,
+            stream=True,
+        ) as resp:
+            resp.raise_for_status()
+            descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, 'wb') as out:
+                for chunk in resp.iter_content(chunk_size=DOWNLOAD_CHUNK):
+                    _ = out.write(chunk)
 
 
 @dataclass(frozen=True)

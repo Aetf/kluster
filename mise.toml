@@ -155,6 +155,18 @@ jj = "0.47.1"
 # and a runbook's client speaks the nodes' release -- a test holds the two
 # equal, and one renovate rule moves both.
 talosctl = "1.13.9"
+# etcd's release archive, for `etcdutl`, which `etcd-snapshot fetch` checks a
+# snapshot taken out of the backup bucket with -- its hash, by a restore into
+# a scratch directory, and its revision, by `snapshot status` -- before a
+# recovery hands the file to `talosctl bootstrap --recover-from`
+# (docs/operations.md §3.7). The archive's `etcd` and `etcdctl` are what the
+# suite makes that command's fixture snapshots with. The version is the etcd
+# the pinned Talos release runs, which `talosctl images default` names: a
+# newer `etcdutl` reads an older snapshot, and an older one is not promised to
+# read a newer one, so a test holds this pin's minor to no earlier than the
+# cluster's. mise's registry resolves the name to `aqua:etcd-io/etcd`. Its
+# releases are static binaries.
+etcd = "3.6.12"
 # kubeseal is what `credentials` seals the cluster's sealed values with
 # (docs/credentials.md §1 rule 6): the format is a hybrid encryption of the
 # sealed-secrets controller's own, so the tool built for it does the sealing

@@ -812,6 +812,9 @@ preview with `denydefaultprovider not registered`.
     only once step 0 has passed. The run after a loss waits on a mode of
     its own
     ([Aetf/kluster-ops#903](https://github.com/Aetf/kluster-ops/issues/903)).
+    After a loss, §3.7 comes first wherever a snapshot in the backup
+    bucket restores, since it keeps the objects and the sealing key this
+    procedure loses; this procedure is the recovery where none does.
 
     **What is kept.** The balancer with its listeners and backend sets;
     the network, from the VCN to the subnet; the dedicated VIP's
@@ -1506,9 +1509,9 @@ preview with `denydefaultprovider not registered`.
         line; step 6 then adds `--recover-skip-hash-check`. The newest
         snapshot in the backup bucket is the source left beside these
         two, and the only one that loses data, up to the hour since it
-        was taken (cluster/storage.md §5); restoring one waits on a
-        runbook of its own
-        ([Aetf/kluster-ops#792](https://github.com/Aetf/kluster-ops/issues/792)).
+        was taken (cluster/storage.md §5). Step 2 of §3.7 writes it to
+        `$F` with `etcd-snapshot fetch`, whose `snapshot info` line is
+        the one recorded, and the steps here go on from that file.
     3.  **Each node to be given up, the survivor aside, is terminated**,
         by §3.1's termination step at a count of one, its `TERMINATED`
         readings included, its `etcd status` reading left out, and on the
@@ -1593,6 +1596,243 @@ preview with `denydefaultprovider not registered`.
         and `mise x -- gh workflow run deploy.yml --repo Aetf/kluster`
         dispatches the chain, which applies those addresses as §3.1's
         does, and §3.1's closing readings pass for each re-created node.
+
+-   **§3.7 No member left, restored from the bucket.** Trigger: every
+    control plane's etcd is lost while the account survives, so §3.6
+    has no survivor to start from: the instances are gone, or they are
+    up and none of them holds etcd data that §3.6's step 2 takes off
+    it. Gist: the newest snapshot comes out of the backup bucket by
+    `etcd-snapshot fetch`, which checks it and prints its revision;
+    every control plane comes up with an empty etcd directory, by a
+    wipe where its instance is up and by `physical up` where it is gone;
+    and Talos bootstraps a one-member etcd from that file on one of
+    them, which the others join. The procedure is §3.6's, Talos's
+    `bootstrap --recover-from` at v1.13.9, with the file taken out of
+    the bucket rather than off a survivor, so the writes since the
+    snapshot are lost, up to the hour the snapshot job's period allows
+    (cluster/storage.md §5). Where no snapshot restores, §3.5 is the
+    recovery, from its step 1, and this runbook has destroyed nothing
+    §3.5 keeps.
+
+    **How it relates to §3.5.** §3.5 is the recovery that starts from an
+    empty etcd; this one is §3.5's case with a snapshot put in its place.
+
+    | | This runbook | §3.5 |
+    | --- | --- | --- |
+    | The day-1 chain | stays in state, so the `Bootstrap` is not run again | destroyed from state and created again, which bootstraps an empty etcd |
+    | The worker | kept, with its `local-path` data, and rebooted | replaced |
+    | The sealing key, and every object | kept, as of the snapshot | lost, and declared again by both stacks |
+    | Applies | wherever a snapshot in the bucket restores | where none does |
+
+    **No step destroys etcd data before the file is whole and kept
+    twice.** Step 3 wipes and re-creates the control planes only once
+    step 2's file has passed `fetch`'s checks and has a second copy.
+
+    Facts that shape it:
+
+    -   **The revision is read out of the file.** A `talos-backup`
+        object carries the snapshot and nothing beside it, so the bucket
+        records no revision (cluster/storage.md §5). `etcd-snapshot
+        fetch` reads it off the decrypted file with `etcdutl snapshot
+        status`, the `etcd` pin of `mise.toml` at the etcd release the
+        cluster runs, and prints the four values that
+        `talosctl bootstrap --recover-from` prints for the file it is
+        handed, in that command's form, so step 5 compares two lines.
+    -   **`fetch` checks what Talos checks.** Before it writes the file it
+        restores it into a scratch directory with `etcdutl`, which
+        refuses a snapshot whose sha256 trailer does not match the bytes
+        before it, and Talos's restore checks the same trailer (§3.6,
+        "The recovery is a restore into a one-member cluster"). So the
+        bootstrap accepts any file `fetch` wrote, and step 5 never takes
+        `--recover-skip-hash-check`. A run that refuses writes no
+        file.
+    -   **A snapshot the bucket hides is still fetched.** The bucket hides
+        a snapshot 14 days after its upload and keeps it 30 days more
+        (cluster/storage.md §4). Where no current file is a snapshot
+        of the name asked for, `fetch` lists every version under the
+        prefix and downloads the newest snapshot by its version's id,
+        and its line says `a version the bucket hides`.
+    -   **The bootstrap needs every control plane's etcd directory empty,
+        and none of them running.** The bootstrap refuses a node whose
+        etcd directory holds data, and a bootstrap beside a live member
+        makes a second cluster (§3.6). Once the bootstrapped node serves,
+        the others join as §3.6's kept nodes do, each "once control plane
+        endpoint is up"
+        ([disaster recovery](https://docs.siderolabs.com/talos/v1.13/build-and-extend-talos/cluster-operations-and-maintenance/disaster-recovery)).
+    -   **`physical`'s day-1 chain stays in state.** Its `Bootstrap`
+        resource is never run again, since a changed `node` only
+        rewrites state (§3.1), so the hand bootstrap may run on any
+        control plane, and §3.5's steps 1 and 2 are not run: step 1 takes
+        the chain out of state, and an `up` after it bootstraps an empty
+        etcd. Where a control plane is re-created, step 3's `up`
+        ends failing at its health gate, because no etcd exists yet.
+        That failure is expected there, and step 8's `up` is the same
+        run repeated.
+    -   **The cluster comes back behind both cluster stacks.** Every
+        object written after the snapshot is in the state of `k8s-base`
+        or `apps` and not in the cluster, so both states are refreshed
+        before the chain runs again (step 10): the chain's `up` takes no
+        `--refresh` (framework/ci.md §3.2). The sealing keys come back
+        with the snapshot, so every ciphertext in the stack files sealed
+        under a key the snapshot holds opens again, and no sealing
+        sitting runs. The snapshot job's Secrets
+        come back too, the writer key's and the talosconfig Talos wrote
+        for its `ServiceAccount`, whose certificate Talos renews by itself
+        (`components.backup.etcd`).
+    -   **An object deleted after the snapshot comes back as an orphan.**
+        Where an apply between the snapshot's stamp and the loss deleted
+        an object, or replaced one under a new name, the restore brings
+        the old object back, and no stack's state records it any longer.
+        A refresh reads only what a state holds, and a preview plans only
+        that, so neither shows it, and it runs on. The runs of
+        `deploy.yml` since the stamp are what name such objects (step
+        10).
+    -   **What stayed up restarts.** Kubernetes "recommends restarting
+        Kubernetes components (`kube-scheduler`,
+        `kube-controller-manager`, `kubelet`) to ensure that they don't
+        rely on some stale data"
+        ([operating etcd](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/#restoring-an-etcd-cluster)).
+        Each control plane starts them anew with the wipe or the create;
+        the worker stayed up across the restore, and step 7 reboots it.
+
+    **The setup** is §3.6's: the lost node's of §3.1, from the root of
+    the checkout that holds `.credentials/`, its `kub` and `ocid` lines
+    included, with `ip_of`, `CPS` and `WORKER` from the same setup of
+    physical/gateway-cutover.md §8.1, and
+    `F=~/.talos/kluster-etcd-recover.snapshot`. `<boot>` is the control
+    plane chosen at step 5, and `BT=$(ip_of <boot>)` its address. A
+    control plane re-created at step 3 has a new address, so the setup
+    is taken again from the new outputs after it.
+
+    0.  **The deploy chain is held.**
+        `mise x -- gh workflow disable deploy.yml --repo Aetf/kluster`,
+        so that no merge runs the chain against a cluster that is being
+        recovered. Step 10 enables it again.
+    1.  **This is the runbook.** Each control plane is lost, where
+        `credentials derived oci-physical read "$(ocid oci:Core/instance:Instance kluster-<node>)"`
+        reads `TERMINATED` or no instance of it exists, or up with its
+        etcd data gone, where neither
+        `tal -n "$(ip_of <node>)" etcd status` answers nor §3.6's step 2
+        copy of its database file is to be had, such as a node whose
+        `EPHEMERAL` was wiped. **A control plane that answers either is
+        §3.6's survivor, and §3.6 runs instead**: it loses at most the
+        last moment before the loss, where this runbook loses up to an
+        hour.
+    2.  **The snapshot comes out of the bucket.**
+        `(umask 077; mise x uv -- uv run etcd-snapshot fetch --output "$F")`
+        reads the snapshots' read-only key, `etcd-reader`, out of
+        `physical`'s state, under `physical`'s passphrase from its
+        workstation slot, and opens the snapshot with the escrowed backup
+        generations, asking for the kit's master password;
+        `--identity-file` names a file of identities in their place. It
+        prints
+        `fetched etcd/kluster-<stamp>.snap.age, uploaded <time>, to <file>`
+        and `snapshot info: hash …, revision …, total keys …, total size …`,
+        and both lines are recorded. `--output` is required, and a file
+        in a directory inside a `jj` or git working copy is refused, since
+        the decrypted snapshot holds every Secret and a working copy is
+        where version control would record it. The stamp says how much is lost: where
+        even the newest snapshot is older than an hour and a half, the
+        snapshot job's `max_age`, the schedule had stopped (§7.1), and
+        the loss runs back to that stamp. A fetch refused for the hash, or
+        refused at `age --decrypt` where earlier snapshots open, is a
+        damaged object, and the snapshot before it is fetched by the start
+        of its name, which takes the newest of that hour:
+        `(umask 077; mise x uv -- uv run etcd-snapshot fetch etcd/kluster-<YYYY-MM-DDTHH> --output "$F")`.
+    3.  **Every control plane gets an empty etcd directory**, once step
+        2's file has a second copy, as private as the first, on another
+        disk: from here that file is the cluster.
+        -   On each control plane that is up,
+            `tal -n "$(ip_of <node>)" reset --graceful=false --reboot --system-labels-to-wipe=EPHEMERAL`,
+            as §3.6's step 4 resets, for its reasons.
+        -   The control planes that are lost come back by §3.1's
+            lost-node recovery, its `read` line, its refresh and its
+            `up`, with the peak recorder around them, in one refresh,
+            its pattern and count written for them as §3.6's step 8
+            writes them for two nodes: `$((n * (1 + S)))` for `n` nodes,
+            three more where one of them is the dedicated VIP's node. Its
+            `kub delete node` cannot run, with no API to answer it, so
+            the Node object of each such node comes back with the
+            snapshot, under the name the new machine registers with. The
+            `up` creates them and ends failing at the Talos health gate,
+            which is this step's expected end, and the chain §3.1
+            dispatches after it waits for step 10.
+    4.  **Every control plane waits.** On each,
+        `tal -n "$(ip_of <node>)" service etcd` reads `Preparing`, etcd
+        waiting in its pre-start, or `Failed`, where its join window has
+        run out (declarative/physical.md §6); the bootstrap takes either.
+        **None reads `Running`**: a bootstrap beside a live member makes
+        a second cluster.
+    5.  **etcd is bootstrapped from the file**, on one control plane,
+        `<boot>`. `tal -n "$BT" bootstrap --recover-from="$F"` prints
+        `recovering from snapshot "<file>": hash …, revision …, total keys …, total size …`,
+        and `tal -n "$BT" dmesg | grep 'recovering etcd from snapshot'`
+        prints the same four values from the node. Those values are step
+        2's `snapshot info` line, the revision first among them: the
+        cluster starts from the snapshot `fetch` read. Then
+        `tal -n "$BT" service etcd` reads `Running`, `kub get nodes`
+        answers, `kub get secrets -A` reads, which says the API server's
+        encryption key opens the Secrets the snapshot holds, and
+        `kub get --raw '/api/v1/namespaces?limit=1' | mise x -- jq -r .metadata.resourceVersion`
+        reads a revision no lower than step 2's, since the restored etcd
+        counts on from the snapshot's.
+    6.  **The others join.** `tal -n "$CPS" etcd members` lists every
+        control plane, none a learner, once each has joined; one whose
+        etcd service reads `Failed` joins after
+        `tal -n "$(ip_of <node>)" reboot`.
+    7.  **The worker restarts.** `tal -n "$WORKER" reboot`, and every node
+        reads `Ready` in `kub get nodes`.
+    8.  **`physical` converges.** Where step 3 re-created a control plane,
+        `physical up` again, which passes the health gate. Then
+        `mise x uv -- uv run ci-stack physical preview --expect-no-changes`
+        passes.
+    9.  **The bucket takes the restored state.** §3.6's step 7: the
+        snapshot job run once, read to `Complete`, and its log holding
+        the upload line §7.1 confirms a run by.
+    10. **The stacks agree with the cluster.**
+        `mise x uv -- uv run ci-stack k8s-base refresh` and the same for
+        `apps`, each confirmed at `pulumi`'s prompt, drop what the
+        cluster lacks. Then
+        `mise x uv -- uv run ci-stack k8s-base preview --diff`, and the
+        same for `apps`, plan the objects written after the snapshot,
+        and, where step 3 re-created a control plane, the addresses §3.1
+        names for a re-created node; anything else they plan is read
+        before the chain is enabled. Then
+        `mise x -- gh workflow enable deploy.yml --repo Aetf/kluster`,
+        and `mise x -- gh workflow run deploy.yml --repo Aetf/kluster`
+        dispatches the chain, whose `up-k8s-base` and `up-apps` write
+        those objects again. Then the orphans:
+        `mise x -- gh run list --workflow deploy.yml --repo Aetf/kluster`
+        lists the runs that finished after step 2's stamp, the one just
+        dispatched aside. Where there are none, nothing is orphaned. Where
+        there are some, each delete and each replacement in their `up`
+        logs names an object the restore brought back, which is removed by
+        hand with `kub delete`. Last, §3.1's closing readings pass for each
+        node step 3 re-created.
+
+    **Not established, and read by the first run that meets it:**
+
+    -   the runbook whole, by the entry that keeps the instances: the
+        etcd drill's part B wipes every control plane's `EPHEMERAL` in
+        one command and runs it from there, with a marker written before
+        the snapshot and one after it (`kluster-ops#792`);
+    -   step 3's re-creation of every control plane at once: whether a
+        `physical up` with no control plane in existence gets through
+        its creates and fails only at the health gate, how long that
+        gate waits, and whether the failed run writes the outputs `ip_of`
+        reads, which `physical stack export` holds where it does not; and
+        whether a re-created node's kubelet takes over the Node object
+        the snapshot restored under its name, cordon and status
+        included, which §3.1 deletes before its create. The closing reading
+        of step 10, that the node is `Ready` and not cordoned, settles it.
+        A node that reads cordoned has the cordon lifted with
+        `kub uncordon <node>`; one that is not `Ready` loses the restored
+        object to `kub delete node <node>` and is rebooted with
+        `tal -n "$(ip_of <node>)" reboot`, so that its kubelet registers
+        it anew;
+    -   `etcd-snapshot fetch` against the bucket itself: the reader key
+        read out of `physical`'s state, its authorization, and the
+        listings and the download as B2 answers them.
 
 ## 4. Drill program
 
@@ -1990,6 +2230,7 @@ Owning docs keep the content — the index only locates it.
 | Gateway (ZeroTier container down, firmware-wiped device, UDM replacement, the uplink's own record of a window; and every finding of the daily gateway check: a machine, the boot chain, a delivered unit, the routing daemon or the offline package cache, a check that did not run, a check that stopped checking in, a certificate not renewing, an autobackup not copied off) | physical/gateway.md §3 |
 | Node replacement (CP node, worker VM, block volume and VIP extras; the whole cluster with the account intact) | §3 here |
 | etcd quorum lost (two control planes of three down, one member left) | §3.6 here |
+| etcd restored from the backup bucket (no member left, the account intact) | §3.7 here |
 | Upgrades (Talos serial, Cilium canary); the cluster credential's copies near their expiry (`KubeconfigCopyExpiring`) | §2 here |
 | Backup restores (CNPG, VolSync, etcd) | storage.md §5; the drills are §4 here |
 | The databases (a restore drill that failed or went stale) | §9 here |

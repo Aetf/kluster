@@ -735,7 +735,8 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         `k8s-base` as `writer-etcd`; the key writes under `etcd/` and
         cannot list, read or delete. Reading the snapshots back is the
         `etcd-reader` scope's key, `listFiles + readFiles` on `etcd/`,
-        sealed strict into `k8s-base` as `reader-etcd`.
+        sealed strict into `k8s-base` as `reader-etcd`, and read out of
+        `physical`'s state by `etcd-snapshot fetch`.
     -   **A run**: one snapshot, refused without etcd's hash trailer,
         encrypted with age to every escrowed backup generation in
         `src/kluster/lib/state_backend/machine/backup-recipients.txt`,
@@ -748,7 +749,8 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         `etcd/kluster-2026-11-17T06:05:00Z.snap.age`. The stamp is
         fixed-width, so name order is time order. The object carries
         nothing beside the snapshot, no file info, so no revision is
-        recorded with it.
+        recorded with it: a recovery reads the revision off the
+        decrypted file, with `etcd-snapshot fetch`.
     -   **Liveness**: the scheduled-job rule family watches it
         (operations.md §4), and its playbook is operations.md §7.1.
     -   **The restore-verify**: the CronJob `etcd-restore-verify`, in
@@ -774,9 +776,13 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         apply that added the restore-verify's recipient carry the
         escrowed generations alone, and leave the listing within 14
         days.
-    Restore path is documented Talos `--recover-from-snapshot` bootstrap, to be drilled both in-place and
-    onto a substitute node (the CP cold-standby path, nodes.md §5 Tier 0);
-    neither form has run.
+    -   **The restore**: Talos's `bootstrap --recover-from`, from the
+        snapshot `etcd-snapshot fetch` takes out of the bucket: the
+        newest by name, or the newest of a name's start, a version the
+        bucket hides included, decrypted, its hash checked and its
+        revision read. The runbook is operations.md §3.7, to be drilled
+        both in place and onto substitute nodes (the CP cold-standby
+        path, nodes.md §5 Tier 0); neither form has run.
 2.  **Volumes**: VolSync restic backups on every working-state PVC
     (§3.1), same bucket, retention by class
     (declarative/workloads.md §3). Installed by the `k8s-base` stack;
