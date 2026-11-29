@@ -18,7 +18,6 @@ import base64
 import dataclasses
 import datetime as dt
 import http.client
-import importlib
 import json
 import re
 import subprocess
@@ -1684,17 +1683,7 @@ def test_the_alert_margin_lies_inside_the_renewal_window() -> None:
     assert dt.timedelta(0) < KUBECONFIG_ALERT_MARGIN < KUBECONFIG_RENEWAL
 
 
-# -- The workaround layer: its tripwire, and what it gives up --------------------------
-
-
-def test_the_operators_generated_sdk_still_cannot_be_imported() -> None:
-    """While it cannot, `components.monitoring.operator_objects` declares the operator's kinds untyped.
-
-    The day this fails, the SDK imports (Aetf/kluster-ops#720): each call
-    there becomes the SDK class of its kind, and that module goes.
-    """
-    with pytest.raises(SyntaxError, match='duplicate argument'):
-        importlib.import_module('pulumi_crds.operator.v1beta1')
+# -- The workaround layer: what it gives up ---------------------------------------------
 
 
 #: The definitions the program's custom resources are generated from, as
@@ -1758,7 +1747,7 @@ def test_every_untyped_operator_object_is_spelled_as_its_definition_declares(
 ) -> None:
     """The check the SDK's typed `Args` would make, while the layer declares the operator's kinds untyped.
 
-    It goes with `components.monitoring.operator_objects` (Aetf/kluster-ops#720).
+    It goes with `components.monitoring.operator_objects`.
     """
     declared = [it for typ in OPERATOR_KINDS for it in applied.monitor.of_type(typ)]
 

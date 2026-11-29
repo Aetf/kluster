@@ -68,8 +68,8 @@ restores and OCI pull, the etcd snapshot, its restore-verify and the state
 table's upkeep, `versions:image-<name>` pins; a component installs what the program reads
 through `kluster.lib.versions` and hands it. The custom resources are written
 against `sdks/crds`, which `mise x -- uv run update_crds` regenerates from the
-same pins, but for the VictoriaMetrics operator's, which that SDK cannot import
-yet (`kluster.components.monitoring.operator_objects`).
+same pins, but for the VictoriaMetrics operator's, whose classes the type check
+cannot afford yet (`kluster.components.monitoring.operator_objects`).
 """
 
 from __future__ import annotations

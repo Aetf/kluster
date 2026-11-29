@@ -6,7 +6,8 @@ against the control plane's API server in containers
 the workload controllers beside it, so that a workload is reported ready and
 the operator finishes each reconcile. The operator watches one namespace,
 with its webhook off, as the server's admin, and its definitions are the
-bundle the cluster installs (`packages/crds/crds.yaml`). Each case is run on
+bundle `update_crds` writes from the charts the cluster installs
+(`packages/crds/crds.yaml`). Each case is run on
 a `VMAgent`, which the operator renders as a Deployment, and on a
 `VMAlertmanager`, which it renders as a StatefulSet, each of zero replicas,
 since no node runs a pod here. The first generation of each places its pod
@@ -65,7 +66,7 @@ from kluster.lib.versions import ChartPin, ImagePin, ProjectFile, Versions
 from kluster.scripts.update_crds import record, sources
 
 ROOT = Path(__file__).resolve().parents[1]
-#: The definitions the cluster installs.
+#: The definitions of the charts the cluster installs, as `update_crds` bundles them.
 BUNDLE = ROOT / 'packages' / 'crds' / 'crds.yaml'
 #: The operator's group.
 GROUP = API_VERSION.split('/', 1)[0]
