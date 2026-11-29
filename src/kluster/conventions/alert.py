@@ -63,7 +63,13 @@ class Tier(StrEnum):
 
 @dataclass(frozen=True)
 class Playbook:
-    """Where an alert's response procedure is written: a document, from the repository's root, and a section."""
+    """Where an alert's response procedure is written: a document, from the repository's root, and a section.
+
+    For an `actionable` alert the cluster raises, the section holds an entry
+    named for the alert, whose name `tests/test_monitoring.py` finds there
+    (operations.md §5), so the alert's name and its playbook together lead to
+    the response.
+    """
 
     document: str
     section: str

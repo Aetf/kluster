@@ -130,6 +130,50 @@ SECRET_ENVELOPE = {'4dabf18193072939515e22adb298388d': '1b47061264138c4ac30d75fd
 #: and a section (`conventions.alert.FIELDS`).
 PLAYBOOK = re.compile(r'^(?P<document>\S+\.md) §(?P<section>\d+(?:\.\d+)*)$')
 
+#: Where a numbered section starts, as `section_numbers` reads one: a numbered
+#: heading, with its depth, or a `**§N` label, which has none.
+_SECTION_START = re.compile(
+    r'^(?:(?P<hashes>#{1,6})\s+§?(?P<heading>\d+(?:\.\d+)*)\.?(?:\s|$)|.*?\*\*§(?P<label>\d+(?:\.\d+)*)\b)'
+)
+_HEADING = re.compile(r'^(#{1,6})\s')
+
+#: An entry's name, the two forms operations.md §5 gives it: a heading, or a
+#: bold label opening a paragraph or a list item, which may wrap onto the
+#: paragraph's next lines but never past its end.
+_ENTRY = re.compile(
+    r'^(?:#{1,6}[ \t]+(?P<heading>[^\n]+)|[ \t]*(?:[-*+]|\d+\.)?[ \t]*\*\*(?P<label>(?:(?!\*\*|\n[ \t]*\n).)+)\*\*)',
+    re.M | re.S,
+)
+
+
+def _section_lines(text: str, number: str) -> str | None:
+    """The prose of `§number`: from where it starts to where a section outside it starts.
+
+    A numbered start that is not beneath it ends it, and so does any heading
+    at or above its own, where it is a heading.
+    """
+    lines = text.splitlines()
+    start: int | None = None
+    depth: int | None = None
+    for index, line in enumerate(lines):
+        found = _SECTION_START.match(line)
+        heading = _HEADING.match(line)
+        if start is None:
+            if found and (found['heading'] or found['label']) == number:
+                start, depth = index, len(found['hashes']) if found['hashes'] else None
+            continue
+        begun = found['heading'] or found['label'] if found else None
+        if begun is not None and begun != number and not begun.startswith(f'{number}.'):
+            return '\n'.join(lines[start:index])
+        if begun is None and heading and depth is not None and len(heading[1]) <= depth:
+            return '\n'.join(lines[start:index])
+    return None if start is None else '\n'.join(lines[start:])
+
+
+def _entries(section: str) -> list[str]:
+    """The name of every entry in a section's prose: each heading's text and each bold label's, its lines joined."""
+    return [' '.join((found['heading'] or found['label']).split()) for found in _ENTRY.finditer(section)]
+
 
 class Generating(Autonaming):
     """`Autonaming`, answering a password's `result` as the random provider would: a value of its own per resource."""
@@ -1015,25 +1059,45 @@ def test_every_declared_rule_carries_a_census_tier_a_summary_and_a_playbook_that
     declaration: `k8s-base`'s, and those of `apps` with a database wired
     beside it, whose component declares its drill's rules. Its tier is one
     `conventions.alert.Tier` defines, its summary is a line, and its playbook
-    names a document of this repository and a section that document has
-    (architecture.md §4.3, operations.md §5).
+    names a document of this repository and a section that document has. An
+    `actionable` rule's section holds an entry named for it, a heading or a
+    bold label holding the alert's name in a code span, and a row of the
+    index names it beside that section (architecture.md §4.3, operations.md
+    §5).
     """
     declared = _declared_rules(applied)
     beside = _alert_rules(wired)
     tiers = {tier.value for tier in Tier}
+    index = _section_lines(prose((ROOT / 'docs/operations.md').read_text()), '5')
 
     assert declared, 'the program declared no rule'
     assert beside, 'the wired database declared no rule'
+    assert index is not None, 'operations.md has no §5'
     for rule in [*declared, *beside]:
-        assert rule['labels'].get('tier') in tiers, rule['alert']
+        alert = rule['alert']
+        assert rule['labels'].get('tier') in tiers, alert
         summary = rule['annotations'].get('summary', '')
-        assert summary.strip() and '\n' not in summary, rule['alert']
+        assert summary.strip() and '\n' not in summary, alert
         playbook = PLAYBOOK.match(rule['annotations'].get('playbook', ''))
-        assert playbook, f'{rule["alert"]}: {rule["annotations"].get("playbook")!r} names no document and section'
+        assert playbook, f'{alert}: {rule["annotations"].get("playbook")!r} names no document and section'
         document = ROOT / playbook['document']
-        assert document.is_file(), f'{rule["alert"]}: no {playbook["document"]}'
-        assert playbook['section'] in sections(prose(document.read_text())), (
-            f'{rule["alert"]}: {playbook["document"]} has no §{playbook["section"]}'
+        assert document.is_file(), f'{alert}: no {playbook["document"]}'
+        text = prose(document.read_text())
+        assert playbook['section'] in sections(text), f'{alert}: {playbook["document"]} has no §{playbook["section"]}'
+        if rule['labels']['tier'] != Tier.ACTIONABLE:
+            continue
+        section = _section_lines(text, playbook['section'])
+        assert section is not None, f'{alert}: §{playbook["section"]} of {playbook["document"]} starts nowhere'
+        assert any(f'`{alert}`' in name for name in _entries(section)), (
+            f'{alert}: {playbook["document"]} §{playbook["section"]} holds no entry named for it'
+        )
+        where = (
+            f'§{playbook["section"]} here'
+            if playbook['document'] == 'docs/operations.md'
+            else f'{playbook["document"].removeprefix("docs/")} §{playbook["section"]}'
+        )
+        assert any(f'`{alert}`' in row and where in row for row in index.splitlines() if row.startswith('|')), (
+            f'{alert}: no row of the playbook index names it beside {where}'
         )
 
 

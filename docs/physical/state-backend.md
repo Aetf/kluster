@@ -1177,6 +1177,51 @@ first bullet alone: something needed the backend, and either reached
 it or did not. The checks are what report on an appliance nobody is
 using.
 
+The checks' alerts each have an entry here, and the readings below run
+from the root of the checkout. The runs of both checks are listed from
+the oldest by `mise x -- kubectl -n monitoring get jobs
+--sort-by=.metadata.creationTimestamp`, each Job named after its
+CronJob, and `mise x -- kubectl -n monitoring logs job/<run>` prints a
+run's verdicts.
+
+**`StateBackendCertificateStale` and `StateBackendCertificateFailed`**:
+the CronJob `state-backend-certificate`, the certificate check above.
+
+1.  **Read the last run.** Each `certificate: FAILED` line names what
+    it measured and its playbook: §7.1 for a leaf that is not valid
+    now, within `settings.EXPIRY_ALERT_MARGIN` of its expiry, or
+    without the address in its SAN, and §7.3 for a box that did not
+    complete the handshake.
+2.  **A run with no verdict line** is a pod that never started: it
+    waits on the `ConfigMap` `state-backend-checks`, which carries the
+    program and its settings, or on its image.
+    `mise x -- kubectl -n monitoring describe pod -l job-name=<run>`
+    names which, and the `up` of `k8s-base` declares both.
+3.  **Stale, with no failed run**: no run was scheduled after the last
+    success, a CronJob suspended or no longer scheduled (operations.md
+    §4). Read its `suspend` and its last schedule time with
+    `mise x -- kubectl -n monitoring get cronjob state-backend-certificate -o yaml`.
+
+**`StateBackendDumpsStale` and `StateBackendDumpsFailed`**: the CronJob
+`state-backend-dumps`, the dumps check above.
+
+1.  **Read the last run.** Each `dumps: FAILED` line names what it
+    measured and its playbook: the newest dump older than
+    `settings.DUMP_MAX_AGE`, no dump under the prefix, or an object
+    there not named like a dump, each into §7.3; a freshness key B2
+    refuses, or one confined to no bucket, into the mint,
+    `credentials derived b2-freshness-dumps mint` (credentials.md §4).
+    B2 not answering at all points back here: the outage is B2's, and
+    the next run is the retry.
+2.  **A run with no verdict line** is a pod that never started: it
+    waits on the `ConfigMap` `state-backend-checks`, or on the Secret
+    `b2-freshness-dumps`, which a SealedSecret the controller cannot
+    open never creates and the mint above seals again.
+    `mise x -- kubectl -n monitoring describe pod -l job-name=<run>`
+    names which.
+3.  **Stale, with no failed run**: as for the certificate, with
+    `state-backend-dumps` for the CronJob.
+
 ## 7. Playbooks
 
 Per the alert discipline (architecture.md §4.3), each alert above maps
@@ -1765,9 +1810,9 @@ not know about.
 
 ### 7.6 The state table's daily upkeep failed or is stale
 
-**Trigger**: the scheduled-job family's two alerts on the CronJob
-`state-upkeep` in the `state-upkeep` namespace
-(`conventions.schedule.STATE_UPKEEP`, §6). `StateUpkeepFailed` is a run
+**Trigger: `StateUpkeepStale` and `StateUpkeepFailed`**, the
+scheduled-job family's two alerts on the CronJob `state-upkeep` in the
+`state-upkeep` namespace (`conventions.schedule.STATE_UPKEEP`, §6). `StateUpkeepFailed` is a run
 that did not succeed within the deadline it is cut off at;
 `StateUpkeepStale` is no success within the family's age over the daily
 period. A run that fails leaves the table as its delete left it, so the

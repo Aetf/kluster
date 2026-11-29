@@ -59,7 +59,7 @@ class ScheduledJob:
     sets as the Job's `activeDeadlineSeconds`; with `starting_deadline`,
     inside `slack`, and refused otherwise."""
     playbook: Playbook
-    """Where the response to either alert is written."""
+    """Where the response to either alert is written: the section holding an entry that names both (operations.md §5)."""
     starting_deadline: dt.timedelta | None = None
     """How late after its scheduled time a run may still start, which the
     component sets as the CronJob's `startingDeadlineSeconds`; a run the
@@ -177,8 +177,8 @@ STATE_UPKEEP = ScheduledJob(
 #: the server certificate it serves. Hourly, each a CronJob of its own, so a
 #: finding of one never hides a later finding of the other behind an alert
 #: already firing; a run retries a dropped connection twice and is cut off at a
-#: quarter of an hour. One playbook answers both: physical/state-backend.md §6
-#: routes each finding, which the run's log names, to its own.
+#: quarter of an hour. Both name physical/state-backend.md §6, which holds an
+#: entry for each and routes each finding, which the run's log names, to its own.
 STATE_BACKEND_DUMPS = ScheduledJob(
     alert='StateBackendDumps',
     namespace=MONITORING_NAMESPACE,
