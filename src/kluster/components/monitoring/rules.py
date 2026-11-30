@@ -85,7 +85,7 @@ from kluster.conventions.cluster import KUBECONFIG_ALERT_MARGIN
 from kluster.conventions.providers import OCI_BLOCKSTORE_METRICS
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
-from kluster.lib.monitoring.jobs import ETCD_JOB
+from kluster.lib.monitoring.jobs import ETCD_JOB, SCRAPE_INTERVAL
 from kluster.lib.monitoring.readings import Reading, Resource
 from kluster.lib.monitoring.selectors import JOB_LABEL, selectors
 
@@ -388,9 +388,58 @@ def _freshness(retention: backup.RetentionClass) -> AlertRule:
     )
 
 
+#: How long a job reports nothing before the scrape-target family's alert for
+#: it fires (`target_down`): past a single failed scrape and a restart, each a
+#: scrape interval or two. A target that leaves service discovery is marked
+#: stale, so its job is absent at the next evaluation and the alert fires this
+#: long after. A series that ends with no
+#: stale marker -- every series when vmagent stops, since it writes none on
+#: shutdown (`lib/promscrape/scrapework.go` L337-339) -- is read until its last
+#: sample is one query step old: vmalert sends each instant query with `step`
+#: set to `-datasource.queryStep`, five minutes at vmalert's default, which the
+#: stack leaves unset, and an instant query reads a bare selector over that
+#: step (`app/vmalert/datasource/init.go` L52, `app/vmselect/promql/rollup.go`
+#: L719-755, at VictoriaMetrics v1.150.0). So `ScraperDown` fires about ten
+#: minutes after vmagent stops. The jobs' last samples lie within one scrape
+#: interval of one another, so its condition holds the per-job alerts back
+#: long before any of them has waited this long. A test holds it above two
+#: scrape intervals and an evaluation.
+TARGET_DOWN_PENDING = dt.timedelta(minutes=5)
+
+#: How far back the scheduled-job family reads each series of a CronJob, so
+#: that a gap in kube-state-metrics' series leaves both of a job's verdicts
+#: standing: `TARGET_DOWN_PENDING` and a scrape interval. A scrape of
+#: kube-state-metrics that fails, as each scrape does while it restarts,
+#: writes a stale marker on every series its last scrape held
+#: (`lib/promscrape/scrapework.go` L615-618 at VictoriaMetrics v1.150.0), and a
+#: bare selector reads none of them from the marker until the next scrape that
+#: succeeds; read so, the failed rule's hold would start over at every restart
+#: and the stale rule would resolve and fire again. `last_over_time` drops the
+#: markers and reads the last value before them (`dropStaleNaNs` in
+#: `app/vmselect/promql/eval.go` at v1.150.0). A longer gap is the
+#: scrape-target family's: one that begins with a failed scrape is
+#: `ScrapeTargetDown`'s, which fires as the window closes, since its hold
+#: starts at the first failed scrape, a scrape interval after the last sample;
+#: one where vmagent stopped, which writes no marker, is `ScraperDown`'s, about
+#: ten minutes after it, and the job's alerts resolve in between. The window
+#: delays nothing the series say, since the value read is the newest one, so a
+#: success clears the failed alert at the scrape that publishes it; a CronJob
+#: deleted for good is read for this long after its last sample, and then not
+#: at all. A restart that moves kube-state-metrics to a new pod changes the
+#: target's `instance`, so for the window the old series is read beside the
+#: new; each operand's `max by (_JOB_LABELS)` reads them as one, the newer,
+#: since each of these times only moves forward.
+_SERIES_BRIDGE = TARGET_DOWN_PENDING + SCRAPE_INTERVAL
+
 #: The labels kube-state-metrics publishes a CronJob's series under, which a
 #: job's alerts keep: they tell apart two jobs whose alerts share a name.
 _JOB_LABELS = 'namespace, cronjob'
+
+
+def _bridged(metric: str, job: ScheduledJob) -> str:
+    """The job's CronJob's series `metric`, read across a gap in kube-state-metrics' series (`_SERIES_BRIDGE`)."""
+    selector = f'namespace="{job.namespace}", cronjob="{job.cronjob}"'
+    return f'last_over_time({metric}{{{selector}}}[{backup.duration(_SERIES_BRIDGE)}])'
 
 
 def _last_success(job: ScheduledJob) -> str:
@@ -400,10 +449,9 @@ def _last_success(job: ScheduledJob) -> str:
     so the creation stands in only for a job with no success on record, and a
     job that never succeeds is reported as one that stopped succeeding is.
     """
-    selector = f'namespace="{job.namespace}", cronjob="{job.cronjob}"'
     return (
         f'max by ({_JOB_LABELS}) ('
-        f'kube_cronjob_status_last_successful_time{{{selector}}} or kube_cronjob_created{{{selector}}})'
+        f'{_bridged("kube_cronjob_status_last_successful_time", job)} or {_bridged("kube_cronjob_created", job)})'
     )
 
 
@@ -411,7 +459,8 @@ def stale(job: ScheduledJob) -> AlertRule:
     """The job's last success older than the one rule for stale allows over its period.
 
     It also reports a job that is no longer scheduled at all, suspended or
-    with its controller stopped, since no success follows.
+    with its controller stopped, since no success follows. A gap in
+    kube-state-metrics' series leaves it firing (`_SERIES_BRIDGE`).
     """
     return AlertRule(
         alert=f'{job.alert}Stale',
@@ -428,13 +477,14 @@ def failed(job: ScheduledJob) -> AlertRule:
     A run that succeeds moves the last success past its schedule inside the
     deadline, and one that does not has been cut off by then, so the alert
     reports a failed run within its deadline rather than after one and a half
-    periods. It resolves when a later run succeeds.
+    periods. It resolves when a later run succeeds. A gap in
+    kube-state-metrics' series leaves the hold running (`_SERIES_BRIDGE`), so
+    a restart of it inside the deadline delays the alert by nothing.
     """
     return AlertRule(
         alert=f'{job.alert}Failed',
         expr=(
-            f'max by ({_JOB_LABELS}) (kube_cronjob_status_last_schedule_time'
-            f'{{namespace="{job.namespace}", cronjob="{job.cronjob}"}}) > {_last_success(job)}'
+            f'max by ({_JOB_LABELS}) ({_bridged("kube_cronjob_status_last_schedule_time", job)}) > {_last_success(job)}'
         ),
         tier=Tier.ACTIONABLE,
         summary=f"{job.cronjob}'s last run failed",
@@ -569,23 +619,6 @@ class ScrapeJob:
     exports that a selector naming no job reads. Every job a name matches is
     one the selector reads, so a name two jobs export is claimed by both."""
 
-
-#: How long a job reports nothing before its alert fires: past a single failed
-#: scrape and a restart, each a scrape interval or two. A target that leaves
-#: service discovery is marked stale, so its job is absent at the next
-#: evaluation and the alert fires this long after. A series that ends with no
-#: stale marker -- every series when vmagent stops, since it writes none on
-#: shutdown (`lib/promscrape/scrapework.go` L337-339) -- is read until its last
-#: sample is one query step old: vmalert sends each instant query with `step`
-#: set to `-datasource.queryStep`, five minutes at vmalert's default, which the
-#: stack leaves unset, and an instant query reads a bare selector over that
-#: step (`app/vmalert/datasource/init.go` L52, `app/vmselect/promql/rollup.go`
-#: L719-755, at VictoriaMetrics v1.150.0). So `ScraperDown` fires about ten
-#: minutes after vmagent stops. The jobs' last samples lie within one scrape
-#: interval of one another, so its condition holds the per-job alerts back
-#: long before any of them has waited this long. A test holds it above two
-#: scrape intervals and an evaluation.
-TARGET_DOWN_PENDING = dt.timedelta(minutes=5)
 
 #: The scrape-target family's playbook.
 _TARGETS_PLAYBOOK = Playbook('docs/operations.md', '6.4')
