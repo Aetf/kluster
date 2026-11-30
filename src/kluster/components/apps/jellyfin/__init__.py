@@ -132,7 +132,16 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import GPU_HOLD, Backend, Exposed, Fronts, declared_constraints, expose, issuer_aliases
-from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
+from kluster.components.apps.storage import (
+    Claim,
+    Database,
+    Engine,
+    NasClaim,
+    SpotRestoreImages,
+    backed,
+    claim,
+    nas_claim,
+)
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.cluster import Transports
@@ -194,6 +203,10 @@ DATA_DIR = '/config'
 
 #: The directory the server reads its settings from, `network.xml` among them.
 CONFIG_DIR = f'{DATA_DIR}/config'
+
+#: The server's SQLite databases, by their path in the claim: the `data`
+#: directory under its data directory, which holds `jellyfin.db`.
+_DATABASE_DIR = 'data'
 
 #: The server's network configuration, which an init container merges the
 #: rendered one into.
@@ -325,7 +338,8 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
     discovery port; `client` its row of the single sign-on census, and
     `issuer` the portal's issuer, whose name its pod reaches at the issuer's
     addresses. `image` is the server's pin, `writer_key` the namespace's
-    sealed writer key as the program read it, and `fronts` and `zone_ids`
+    sealed writer key as the program read it, `spot_restore` the images its
+    claim's weekly drill runs, and `fronts` and `zone_ids`
     what the program read for `expose`. The providers arrive in `opts`: the
     Kubernetes provider for the cluster's objects and the Cloudflare one for
     its records.
@@ -350,6 +364,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
         issuer: Issuer,
         image: ImagePin,
         writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
@@ -384,7 +399,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
             f'{name}-data',
             'data',
             _DATA_SIZE,
-            backed(STANDARD, writer_key),
+            backed(STANDARD, writer_key, databases=(Database(Engine.SQLITE, _DATABASE_DIR),), images=spot_restore),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.derived.constraints & self.media.constraints & GPU_HOLD,

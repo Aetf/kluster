@@ -99,7 +99,7 @@ from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
-from kluster.components.apps.storage import Claim, backed, claim
+from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Playbook
@@ -209,7 +209,10 @@ _CONFIG_FILE = 'configuration.yml'
 #: Where the claim is mounted: the users file and the database.
 DATA = '/storage'
 _USERS = f'{DATA}/users.yaml'
-_DATABASE = f'{DATA}/db.sqlite3'
+#: The SQLite database, by its path in the claim, which the spot-restore opens
+#: (`kluster.components.apps.storage.Database`).
+_DATABASE_FILE = 'db.sqlite3'
+_DATABASE = f'{DATA}/{_DATABASE_FILE}'
 
 #: The claim's base name, and its size in GiB: the legacy claim holds about a
 #: megabyte.
@@ -827,7 +830,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     reads for the ported `SECRETS` and `CONFIG_SECRETS`, `storage_key` the one
     it reads for `conventions.sealed.AUTHELIA_STORAGE_KEY`, and `writer_key` the
     ciphertext of the namespace's sealed writer key, which the claim's backups
-    carry. `gated` is each namespace whose routes the gate guards, which the
+    carry, and `spot_restore` the images their weekly drill runs. `gated` is each namespace whose routes the gate guards, which the
     grant names beside the canary's. `fronts` and `zone_ids` are what the
     program read for `expose`; the canary dials the balancer's IPv4 among the
     fronts. `receiving`, while the land streams the claim in, runs the
@@ -869,6 +872,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         config_secrets: Mapping[str, pulumi.Input[str]],
         storage_key: Mapping[str, pulumi.Input[str]],
         writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         gated: Sequence[str],
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
@@ -908,7 +912,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             f'{name}-storage',
             _CLAIM,
             _CLAIM_GIB,
-            backed(PRECIOUS, writer_key),
+            backed(PRECIOUS, writer_key, databases=(Database(Engine.SQLITE, _DATABASE_FILE),), images=spot_restore),
             namespace=NAMESPACE,
             uid=AUTHELIA_USER,
             constraints=self.constraints,

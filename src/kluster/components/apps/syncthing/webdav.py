@@ -30,7 +30,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
-from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
+from kluster.components.apps.storage import Claim, NasClaim, SpotRestoreImages, backed, claim, nas_claim
 from kluster.components.apps.syncthing import SYNC
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.routes import Exposure
@@ -72,7 +72,7 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
 
     `exposure` is its row of the census, `image` the pin it runs,
     `writer_key` the namespace's sealed writer key as the program read it,
-    and `fronts` and `zone_ids` what the program read for `expose`. The
+    `spot_restore` the images its claim's weekly drill runs, and `fronts` and `zone_ids` what the program read for `expose`. The
     providers arrive in `opts`: the Kubernetes provider for the cluster's
     objects and the Cloudflare one for its records.
     """
@@ -91,6 +91,7 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
         exposure: Exposure,
         image: ImagePin,
         writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
@@ -111,7 +112,7 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
             f'{name}-files',
             'files',
             _FILES_SIZE,
-            backed(STANDARD, writer_key),
+            backed(STANDARD, writer_key, databases=(), images=spot_restore),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.stuff.constraints,

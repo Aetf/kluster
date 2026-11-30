@@ -586,6 +586,7 @@ SCHEMES = {
     'ghcr.io/jellyfin/jellyfin': Scheme(('10.10.7', '10.11.0')),
     'docker.io/shokoanime/server': Scheme(('v5.2.5', 'v5.3.0')),
     'docker.io/alpine/k8s': Scheme(('1.36.6', '1.37.0')),
+    'quay.io/backube/volsync': Scheme(('0.15.0', '0.16.0'), ('0.16.0-rc.1', 'release-0.16', 'latest')),
     'docker.io/qbittorrentofficial/qbittorrent-nox': Scheme(('5.1.4-2', '5.2.0-1'), ('5.3.0-lt1-2', '5.3.0-lt2-1')),
     # The images built in `docker/`, tagged `<TAG>-<fingerprint>` (framework/ci.md
     # §4). Their registry holds a version once `main` has built it, so a step to
@@ -611,6 +612,12 @@ SCHEMES = {
     # build.
     'ghcr.io/aetf/etcd-age': Scheme(
         ('v3.6.16-0123456789ab', 'v3.7.0-ba9876543210'), ('v3.6.16-0a77c1b8eead-amd64', 'v3.6.16-0a77c1b8eead-arm64')
+    ),
+    # The spot-restore judge's runtime's tag is the Debian release of its base
+    # and the fingerprint of its build, beside a tag per architecture of each
+    # build.
+    'ghcr.io/aetf/volume-judge': Scheme(
+        ('13-0123456789ab', '14-ba9876543210'), ('13-0a5f97f6a461-amd64', '13-0a5f97f6a461-arm64')
     ),
     'ghcr.io/aetf/golinks': Scheme(
         ('20261018-1c6080a-0123456789ab', '20261026-7d51de8-ba9876543210'),

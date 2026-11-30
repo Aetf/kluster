@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from apps_golinks import FRONTS, IMAGE, LINKS, WRITER_KEY, ZONE_IDS
+from apps_golinks import FRONTS, IMAGE, LINKS, SPOT_RESTORE, WRITER_KEY, ZONE_IDS
 from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
@@ -56,7 +56,15 @@ GATED = Exposure(routes=(Route('gl-links', internet=Proxied(Gate.SESSION), lan=B
 async def _declared(exposure: Exposure) -> Recorder:
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
-        _ = Golinks('golinks', exposure=exposure, image=IMAGE, writer_key=WRITER_KEY, fronts=FRONTS, zone_ids=ZONE_IDS)
+        _ = Golinks(
+            'golinks',
+            exposure=exposure,
+            image=IMAGE,
+            writer_key=WRITER_KEY,
+            spot_restore=SPOT_RESTORE,
+            fronts=FRONTS,
+            zone_ids=ZONE_IDS,
+        )
     return monitor
 
 
@@ -233,7 +241,15 @@ def test_the_store_is_the_backed_up_claim_read_by_a_mover_as_the_pod(declared: R
 )
 def test_an_exposure_other_than_one_route_is_refused(exposure: Exposure) -> None:
     with pytest.raises(ValueError, match='one route row alone'):
-        _ = Golinks('golinks', exposure=exposure, image=IMAGE, writer_key=WRITER_KEY, fronts=FRONTS, zone_ids=ZONE_IDS)
+        _ = Golinks(
+            'golinks',
+            exposure=exposure,
+            image=IMAGE,
+            writer_key=WRITER_KEY,
+            spot_restore=SPOT_RESTORE,
+            fronts=FRONTS,
+            zone_ids=ZONE_IDS,
+        )
 
 
 @pytest.mark.parametrize(
@@ -245,7 +261,15 @@ def test_an_ungated_internet_side_is_refused(internet: Proxied | Direct) -> None
     exposure = Exposure(routes=(Route('gl-links', internet=internet, lan=BARE),))
 
     with pytest.raises(ValueError, match='with no gate'):
-        _ = Golinks('golinks', exposure=exposure, image=IMAGE, writer_key=WRITER_KEY, fronts=FRONTS, zone_ids=ZONE_IDS)
+        _ = Golinks(
+            'golinks',
+            exposure=exposure,
+            image=IMAGE,
+            writer_key=WRITER_KEY,
+            spot_restore=SPOT_RESTORE,
+            fronts=FRONTS,
+            zone_ids=ZONE_IDS,
+        )
 
 
 @pytest.mark.parametrize(
@@ -258,4 +282,12 @@ def test_an_ungated_internet_side_is_refused(internet: Proxied | Direct) -> None
 def test_a_row_that_is_no_route_of_its_own_is_refused(exposure: Exposure) -> None:
     """A passthrough is TLS the pod would end, which golinks serves none of, and no home-only name is held."""
     with pytest.raises(ValueError, match='by a route row'):
-        _ = Golinks('golinks', exposure=exposure, image=IMAGE, writer_key=WRITER_KEY, fronts=FRONTS, zone_ids=ZONE_IDS)
+        _ = Golinks(
+            'golinks',
+            exposure=exposure,
+            image=IMAGE,
+            writer_key=WRITER_KEY,
+            spot_restore=SPOT_RESTORE,
+            fronts=FRONTS,
+            zone_ids=ZONE_IDS,
+        )

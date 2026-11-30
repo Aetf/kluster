@@ -11,6 +11,7 @@ from kluster import conventions
 from kluster.components.apps import Fronts
 from kluster.components.apps import jellyfin as jellyfin_app
 from kluster.components.apps.jellyfin import Jellyfin
+from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
@@ -43,6 +44,13 @@ DISCOVERY = Port('jf-find', 7359, Transports.UDP, media=Heard())
 IMAGE = ImagePin('registry.example.invalid/jellyfin', 'v9.9.9', f'sha256:{"1" * 64}')
 
 
+#: The images the spot-restore of each backed claim runs, of the test's own.
+SPOT_RESTORE = SpotRestoreImages(
+    mover=ImagePin('registry.example.invalid/volsync', 'v9.9.9', f'sha256:{"7" * 64}'),
+    judge=ImagePin('registry.example.invalid/volume-judge', 'v9.9.9', f'sha256:{"8" * 64}'),
+)
+
+
 def writer_key(namespace: str) -> dict[str, str]:
     """A namespace's sealed writer key, its ciphertext naming the namespace."""
     return {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'}
@@ -63,6 +71,7 @@ def declared() -> Sequence[Component]:
             issuer=sso_portal.ISSUER,
             image=IMAGE,
             writer_key=writer_key(jellyfin_app.NAME),
+            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
             zone_ids=ZONE_IDS,
         ),

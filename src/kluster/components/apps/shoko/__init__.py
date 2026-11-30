@@ -44,7 +44,16 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
-from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
+from kluster.components.apps.storage import (
+    Claim,
+    Database,
+    Engine,
+    NasClaim,
+    SpotRestoreImages,
+    backed,
+    claim,
+    nas_claim,
+)
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.routes import Exposure, Proxied, Route
 from kluster.lib.k8s import ApplicationNamespace, application_namespace
@@ -88,6 +97,11 @@ HOME = '/home/shoko'
 
 #: Where the configuration's claim is mounted.
 CONFIGURATION = f'{HOME}/.shoko'
+
+#: The server's SQLite database, by its path in the claim: the directory its
+#: settings' `MySqliteDirectory` names, `SQLite` under `Shoko.CLI` by default
+#: (`Shoko.Server/Settings/DatabaseSettings.cs`).
+_DATABASE_DIR = 'Shoko.CLI/SQLite'
 
 #: The path under the export that holds the library, and where it is mounted.
 LIBRARY = 'Media'
@@ -139,7 +153,8 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
     """shoko's namespace, its claims, its Deployment and Service, and what its exposure derives.
 
     `exposure` is its row of the census, one route; `image` is the pin it runs;
-    `writer_key` the namespace's sealed writer key as the program read it; and
+    `writer_key` the namespace's sealed writer key as the program read it;
+    `spot_restore` the images its claim's weekly drill runs; and
     `fronts` and `zone_ids` what the program read for `expose`. The
     providers arrive in `opts`: the Kubernetes provider for the cluster's
     objects and the Cloudflare one for its records.
@@ -159,6 +174,7 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
         exposure: Exposure,
         image: ImagePin,
         writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
@@ -181,7 +197,7 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
             f'{name}-configuration',
             'configuration',
             _CONFIGURATION_SIZE,
-            backed(STANDARD, writer_key),
+            backed(STANDARD, writer_key, databases=(Database(Engine.SQLITE, _DATABASE_DIR),), images=spot_restore),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.library.constraints,

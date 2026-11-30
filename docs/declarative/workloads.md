@@ -123,8 +123,10 @@ annotation its pod takes (`pod_annotations`); a mover carries none.
 -   **`claim(resource_name, name, size, retention, *, namespace, uid,
     constraints, generation=0, moving_to=None, stopped=None,
     storage_class=local-path, protect=False)`** is the one claim on a
-    node, of `size` GiB. `retention` is `backed(<class>, <key>)`, a
-    retention class (§3) with the namespace's writer key, or
+    node, of `size` GiB. `retention` is `backed(<class>, <key>,
+    databases=…, images=…)`, a retention class (§3) with the
+    namespace's writer key, the claim's embedded databases and the
+    images of its spot-restore, or
     `off('<reason>')`, which emits the claim alone and takes no key,
     since `off` has no writer scope. The key is the ciphertext of the
     namespace's sealed writer key as the program read it, which a stack
@@ -232,6 +234,21 @@ per-app number:
     the backup inventory** — a report of "everything backed, everything
     exempted (and why)" is derivable from the stacks, no external
     registry to drift.
+-   **A backed claim declares the embedded databases it holds**, each
+    an engine (`SQLITE`, `ROCKSDB` or `LEVELDB`), a path relative to
+    the claim's root, the one the component configures its application
+    with, and what under that path is no part of the database, such as
+    the media store continuwuity keeps under its database's directory; a
+    claim that holds none declares none, and says so.
+    storage.md §3.1's definition of an embedded database decides what is
+    declared. `backed` refuses a path the drill cannot name: an absolute
+    one, one that climbs out with `..`, and one carrying a blank or a
+    glob character. Beside the source, `claim` emits the claim's
+    **spot-restore**, a weekly CronJob in the claim's namespace that
+    restores the newest copy with VolSync's own restic mover and opens
+    each declared database with its engine's check, with the copy
+    before's databases restored beside it (operations.md §4, §12.1). So
+    no application can declare a backed claim without its drill.
 -   **The other backup families plug into the same frame**: CNPG barman
     retention expressed from the same class constants; the monitoring
     stack's `vmbackup` copies of its VictoriaMetrics stores, at
@@ -254,7 +271,8 @@ per-app number:
     (rfc-008 §10, slice 24), so the family evaluates over no series yet;
     once it is, a new claim is covered with nothing added, because the
     label comes from `claim`. Restore drills are designed as unattended automations —
-    monthly VolSync spot-restores among them — because a backup that
+    the weekly spot-restore of each backed claim, which `claim` emits,
+    among them — because a backup that
     hasn't restored recently is assumed broken; each drill, and how to
     read whether it runs, is operations.md §4.
 

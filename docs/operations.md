@@ -704,7 +704,10 @@ replacement: §3.6, and §3.7 where no member is left.
     fresh worker, where a STATE wipe on the kept disk boots the seed as
     it stood at the last rebuild; backed local-path
     data returns by a restore from its VolSync repository (the DR path,
-    storage.md §3.1 — no drill of it has run, §4), and a claim under
+    storage.md §3.1: each backed claim's weekly spot-restore drills its
+    data path, VolSync's restic mover restoring the claim's copies, and
+    the rebuild drills a destination's declaration once one exists, §4),
+    and a claim under
     `off` comes back empty and is derived again; NAS claims
     re-point untouched; BGP session re-establishes from the static IP
     in the config.
@@ -1969,9 +1972,11 @@ repository declares of the table: `k8s-base` declares the etcd
 restore-verify beside the hourly snapshot it reads, both in
 `etcd-backup` (storage.md §5), and the database shape declares a CNPG
 restore beside every database it declares
-(`kluster.components.apps.database`, §9.1). The VolSync spot-restore
-and the orphan-volume audit have no declaration of their own, nor has
-the audit's recipe (storage.md §3.3); `k8s-base` declares what the
+(`kluster.components.apps.database`, §9.1), and `claim` declares a
+VolSync spot-restore beside the restic source of every backed claim
+(`kluster.components.apps.storage`, §12.1). The orphan-volume audit has
+no declaration of its own, nor has its recipe (storage.md §3.3);
+`k8s-base` declares what the
 restores stand on, the operators they drive, and the alerting every
 in-cluster row reports into. The credential expiry tripwires are placed
 in the census like any scheduled job. The last column is the designed
@@ -1984,7 +1989,7 @@ state-backend.md §7.3.1, and the whole-cluster rebuild's is §3.5.
 | CNPG restore (immich pattern, ported from legacy) | Monthly | In-cluster CronJob, alert on failure |
 | State-backend rebuild — scratch micro from Butane → restore latest dump (drill key) → verify → destroy (state-backend.md §7.3) | Quarterly | Ops-repo workflow, alert on failure |
 | etcd snapshot restore-verify — newest B2 snapshot, decrypted with an identity of its own, restored into a scratch etcd, health + key sanity (§7.2) | Daily | In-cluster CronJob in `etcd-backup`, alert on failure |
-| VolSync spot-restore — rotating PVC into a scratch namespace, checksum, and for an embedded database the rule below, tear down | Monthly | In-cluster CronJob, alert on failure |
+| VolSync spot-restore — each backed claim's newest copy restored by VolSync's own restic mover into its pod, with `--verify`, and each declared database judged by its engine, the copy before's databases beside it (the rules below) | Weekly, per claim | In-cluster CronJob per claim, declared by `claim`, alert on failure (§12.1) |
 | Metrics-history restore — both stores restore themselves on the rebuilt cluster, and the history's earliest sample and rows match the baseline (§3.5, pass condition 5) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
 | Orphan-volume audit, target zero (storage.md §3.3) | Quarterly | In-cluster CronJob, alert only on findings |
 | Credential expiry tripwires (credentials.md §4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census); `actionable` alert when an expiry approaches |
@@ -2015,6 +2020,37 @@ before it, which is what storage.md §5's RPO for such a claim assumes.
 Where the failed copy does not open while that one does, the failure
 is the evidence storage.md §3.4 names for adopting a snapshot-capable
 driver on that claim's node class.
+
+**Rule: the spot-restore restores through VolSync's own restic mover,
+and what judges holds no bucket credential.** Its restores run the
+image, the script, the action and the environment a
+`ReplicationDestination`'s mover runs, so a copy passes when the steps a
+recovery takes succeed on it, VolSync's selection of a snapshot
+included: an empty restore, which is what a recovery makes of a
+repository with no snapshot while reporting success, is no copy. The
+container that opens the databases is handed no Secret, so an image
+that judges never holds the key that could write a crafted snapshot a
+recovery would take as the newest. It runs in the claim's own
+namespace, reading the Secret the claim's restic source reads, so it
+adds no credential and seals no writer key anywhere a second time.
+
+**Rule: each backed claim's spot-restore runs weekly, and judges two
+consecutive copies where the claim declares a database.** A run
+restores the newest copy whole, and the copy before's declared databases
+beside it, so each run answers whether a refused copy has a copy before
+that opens, which the rule above and storage.md §3.4 turn on, without
+reading a history of runs. The copies between two runs are not judged.
+A drill that runs before its class's backup has finished judges the
+copy of the day before instead of that day's, which the snapshot
+`restore-latest`'s log names shows; freshness is `BackupStale`'s, not
+the drill's.
+
+**Rule: the engine's own check is used wherever one exists, and "the
+application starts" only where none does.** SQLite opens lazily: an
+application can start on a torn file, while `PRAGMA integrity_check` reads
+every page and checks each index against its table. A declared database
+whose engine has no judge in the drill's image fails the run by name
+until one is built, rather than passing on the restore alone.
 
 **Destroy dates are not on that clock, and only one of them is a date.**
 A retired **kit** owes nothing forward: `credentials kit rotate` re-wraps
@@ -2050,7 +2086,7 @@ repository is the last resort, with the reason beside each job there.
 Of the drills above, the state-backend rebuild alone runs in the ops
 repository, because its OCI user administers the `drill` compartment.
 The CNPG restore recovers a throwaway cluster in its database's
-namespace and the VolSync spot-restore restores into a scratch
+namespace and the VolSync spot-restore restores in its claim's
 namespace, both kube-native operations, the
 restore-verify starts a scratch etcd inside its own pod, and the
 orphan-volume audit compares each node's on-disk volume directories
@@ -2120,7 +2156,8 @@ reads it from outside.
 | The other credential expiry tripwires | Each placed by the same rule. Two are checked in the cluster: the state backend's server certificate, by the CronJob above, and the kubeconfig copies' client certificate, by the rule above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates stay with the offline day | — | — |
 | etcd restore-verify, daily | The cluster: the CronJob `etcd-restore-verify` in `etcd-backup`, a free pod (storage.md §5) | The snapshots' read-only key, `reader-etcd`, which lists and downloads and writes nothing, and an age identity of its own, `etcd-drill`, both sealed | The family's rules (§7.2), then the cluster's check-in |
 | CNPG restore, monthly, one per database | The cluster: the CronJob `<database>-restore-drill`, which each database's component declares with the family's rules over it, in the database's namespace; it recovers a throwaway cluster from the database's archive, checks it and removes it (§9.1) | The namespace's writer key, which reads the archive it was written with, sealed; a role in the namespace that drives the throwaway cluster | The family's rules (§9.1), then the cluster's check-in |
-| VolSync spot-restore, orphan-volume audit | The cluster (the drills above) | The writer keys of the backups the spot-restore reads, sealed; the audit needs none | The family's rules, then the cluster's check-in |
+| VolSync spot-restore, weekly, one per backed claim | The cluster: the CronJob `<claim>-spot-restore`, which `claim` declares with the family's rules over it, in the claim's namespace; it restores the claim's copies with VolSync's own mover and opens its databases (§12.1) | Each claim's repository Secret, which its restic source reads; the judge holds none | The family's rules (§12.1), then the cluster's check-in |
+| Orphan-volume audit | The cluster (the drills above) | None | The family's rules, then the cluster's check-in |
 | The state-backend appliance's dump, nightly (`state-dump.timer`) | The appliance itself: the job dumps the box's own database (state-backend.md §5) | The dump key, `writeFiles` alone, in the box's Ignition | The dump-age check above; the box's own failed-run notice reaches only a shell on it (state-backend.md §6) |
 | The state-backend appliance's OS updates, a weekly window (Zincati) | The appliance itself: they update the box's own OS (state-backend.md §1) | None beyond the box's own | None, deliberately (state-backend.md §6) |
 | The gateway controller's autobackup, monthly | The gateway itself: the controller's own schedule, a console setting | None | The gateway's daily check, which holds the newest autobackup to 32 days (physical/gateway.md §1.6) |
@@ -2375,6 +2412,7 @@ the dispatch intake name a section of their own document, which
 | §10.1 here | `ImmichJobSlotWatchdogStale`, `ImmichJobSlotWatchdogFailed` |
 | §10.2 here | `AuthCanaryStale`, `AuthCanaryFailed` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
+| §12.1 here | `VolumeSpotRestoreStale`, `VolumeSpotRestoreFailed` |
 | cluster/storage.md §5 | `BackupStale` |
 | physical/state-backend.md §6, an entry each | `StateBackendCertificateStale`, `StateBackendCertificateFailed`; `StateBackendDumpsStale`, `StateBackendDumpsFailed` |
 | physical/state-backend.md §7.6 | `StateUpkeepStale`, `StateUpkeepFailed` |
@@ -2394,6 +2432,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The applications (immich's job-slot watchdog: a run that failed, a leak it released, or the watchdog gone stale) | §10 here |
 | The authentication canary (a run the gate did not refuse, or a canary gone stale) | §10.2 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
+| The volumes (a spot-restore that failed, found a copy torn, or went stale) | §12 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | architecture.md §4.3; the contract, the dead-man and the entry for alertmanager's failing notifications are §4 here |
 | CI alerts (a red `checks` or `images` run; a drift diff) | framework/ci.md §3.1 and §3.2 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's block-volume series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
@@ -3838,3 +3877,143 @@ start until this is answered.
    A manual run,
    `mise x -- kubectl -n gpu-canary create job --from=cronjob/gpu-canary gpu-canary-manual-<stamp>`,
    reads it without waiting for the next period.
+
+## 12. The volumes' playbooks
+
+What to do when a backed claim's spot-restore reports on itself. A
+backed claim is declared through `claim` on the application base under
+a retention class (`kluster.components.apps.storage`,
+[declarative/workloads.md](declarative/workloads.md) §3), in its
+application's namespace: the claim, its restic source, its repository
+at `volsync/<namespace>/<name>` in the backup bucket
+([cluster/storage.md](cluster/storage.md) §5), the repository's Secret
+`<name>`, and its drill, the CronJob `<name>-spot-restore` in the same
+namespace, which declares the claim's embedded databases. The commands
+below run from the root of the checkout, with `<namespace>` and `<name>`
+the claim's namespace and base name.
+
+### 12.1 A volume's spot-restore failed or is stale
+
+**Trigger: `VolumeSpotRestoreStale` and `VolumeSpotRestoreFailed`**,
+the scheduled-job family's two alerts on the drill's CronJob, which the
+alert's `namespace` and `cronjob` labels name, both `actionable`, which
+`claim` declares beside it from the drill's `ScheduledJob`,
+`kluster.components.apps.storage.spot_restore_job` (the rule in §4).
+`VolumeSpotRestoreFailed`: its last run, scheduled after its last
+success, has not succeeded within the hour a run is cut off at.
+`VolumeSpotRestoreStale`: it has not succeeded for one and a half
+weeks, or has never succeeded since it was created that long ago.
+
+A run is one pod, which reads the bucket and nothing of the claim
+itself, so it proves a restore onto any node:
+
+-   the newest copy, restored whole with `--verify` by VolSync's own
+    restic mover, in the container `restore-latest`;
+-   the copy before's declared databases, restored the same way in the
+    container `restore-before`, only where the claim declares a database;
+-   the judgment, by the container `judge`, which holds no bucket
+    credential: it opens each declared database with its engine's check
+    and prints the run's outcome as its last line, exiting 0 only on
+    `passed`.
+
+A run that is not held at home works in memory, each directory bounded
+at `512Mi`; one held at home works on the worker's disk, bounded by the
+claim's size.
+
+**Gist**:
+
+1. **Which alert.** `VolumeSpotRestoreFailed` is a run that failed, and
+   the steps from step 2 on find why. `VolumeSpotRestoreStale` firing
+   without it is a job no run of which was scheduled after its last
+   success: `mise x -- kubectl -n <namespace> get cronjob <name>-spot-restore`
+   shows whether it is suspended, and its last schedule; a stack that
+   no longer declares the claim under a class no longer declares the
+   drill either. A run the controller could not start within the hour
+   after its time is skipped rather than run late, and leaves no Job.
+2. **Read the last run.**
+   `mise x -- kubectl -n <namespace> get jobs --sort-by=.metadata.creationTimestamp`
+   lists the runs from the oldest, and
+   `mise x -- kubectl -n <namespace> get pods -l job-name=<run>`
+   the state the run's pod was left in. A pod that ended in a restore
+   container is step 3. One that ended in the judge has its outcome in
+   the last line of
+   `mise x -- kubectl -n <namespace> logs job/<run> -c judge`, with a
+   `FAIL:` line above it for each finding, and steps 4 to 8 go by that
+   line. Each restore container's log,
+   `mise x -- kubectl -n <namespace> logs job/<run> -c restore-latest`
+   and `-c restore-before`, names the snapshot VolSync selected.
+3. **A restore container failed.** Its log is VolSync's and restic's.
+   Every copy of the claim shares what it finds, so it is a `blocker`.
+   -   `failure connecting to repository, incorrect password`: the
+       repository's password in state no longer opens the repository.
+   -   The bucket refusing the request is the namespace's writer key,
+       sealed again as [cluster/storage.md](cluster/storage.md) §5's
+       `BackupStale` steps say.
+   -   A pack, a blob or an index that does not read is a damaged
+       repository: `restic check` with the same Secret, from a pod of
+       the mover's image, reads all of it.
+   -   `no space left on device` in a run that works in memory is a copy,
+       or the copy before's databases, grown past the bound of its
+       directory, `512Mi` (`WORK_SIZE_MIB`), on a node class whose disk
+       is etcd's. The answer is to raise the bound, whose memory the
+       restore containers' limit carries; the work directory never moves
+       onto a control plane's disk.
+4. **`failed: no copy`.** The newest copy restored nothing: VolSync
+   never backs up an empty claim, so the repository holds no snapshot.
+   Read the source's last sync,
+   `mise x -- kubectl -n <namespace> get replicationsource -o wide`;
+   a source that never synced is `BackupStale`'s case.
+5. **`failed: <path> missing`, or `failed: no judge for <engine> at
+   <path>`.** A declaration that no longer matches the application, or
+   an engine the judge image does not open yet. It is repaired in the
+   component's declaration of its databases, or by building that
+   engine's judge. **`failed: judge error at <path>`** is an error the
+   judge met opening the copy that is no refusal of it, which its
+   `FAIL:` line names with SQLite's own: the copy is not judged, and
+   nothing is read about it.
+6. **`torn: <path> refused in the newest copy; the copy before
+   opens`.** The live claim is untouched, and the next copy usually
+   opens. This is [cluster/storage.md](cluster/storage.md) §3.4's
+   Evidence for the claim's node class, and one such reading is enough
+   to start the driver's adoption there. A restore of the claim before a
+   newer copy opens takes the copy before, the snapshot `restore-before`'s
+   log names: the destination's `restoreAsOf` at that snapshot's time, or
+   `previous: <n>` with `n` counting the snapshots taken since it
+   (`restic snapshots` with the claim's Secret, from a pod of the mover's
+   image).
+7. **`torn: <path> refused in the newest copy, and there is no copy
+   before it`.** Until a copy opens, the database has no restore. A copy
+   taken with the workload stopped opens: scale the workload to zero
+   ahead of its class's backup, and scale it back up once the source's
+   `lastSyncTime` has moved past it.
+   **`torn: <path> refused in the copy before; the newest copy opens`**
+   leaves the claim's restore point where it was, on the newest copy. It
+   is [cluster/storage.md](cluster/storage.md) §3.4's Evidence all the
+   same, as step 6's reading is: a torn copy is `Direct` tearing,
+   whichever of the two the drill finds it in. A judge fault is told
+   from it by step 8's live check.
+8. **`torn twice: <path> refused in the newest copy and in the copy
+   before`.** Run the engine's check on the live database, from a pod
+   beside the claim in the judge's image: for SQLite, under the
+   application's own locking, while it runs; for `RocksDB` and `LevelDB`,
+   with the application stopped, since they lock their directory. Then:
+   -   **It passes**: `Direct` tears this claim's copies again and
+       again. That counts as [cluster/storage.md](cluster/storage.md)
+       §3.4's Evidence on the claim's node class, and opens the driver's
+       adoption there; until then the claim's restore point is the
+       newest copy a run passed, the one the CronJob's
+       `lastSuccessfulTime` judged, which a destination selects with
+       `previous: <n>`.
+   -   **It fails, and the application reports errors**: the live data
+       is damaged, and every copy carries the damage. This is a
+       `blocker` incident: restore the newest copy that opens.
+   -   **It fails, and the application is healthy**, the error naming a
+       format or a feature: the judge's engine is older than the
+       application's, which the `sqlite_version` line at the top of the
+       judge's log shows. Repair the judge image; this counts as no
+       Evidence.
+9. **Done when** a run's judge ends in `passed`, and both alerts resolve
+   at the next evaluation after the CronJob records a success. A manual
+   run,
+   `mise x -- kubectl -n <namespace> create job --from=cronjob/<name>-spot-restore <name>-spot-restore-manual-<stamp>`,
+   reads it without waiting for the next week.

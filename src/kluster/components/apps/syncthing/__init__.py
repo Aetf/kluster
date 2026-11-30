@@ -84,7 +84,16 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, dialed_names, expose
-from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
+from kluster.components.apps.storage import (
+    Claim,
+    Database,
+    Engine,
+    NasClaim,
+    SpotRestoreImages,
+    backed,
+    claim,
+    nas_claim,
+)
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Port
@@ -127,6 +136,11 @@ USER = 1000
 #: The instance's home: its configuration, key, certificate and index, which is
 #: where the claim is mounted.
 HOME = '/var/syncthing'
+
+#: The index, by its path in the claim: the directory of SQLite databases
+#: syncthing 2.x keeps under its home (`databaseName` in its
+#: `lib/locations/locations.go`).
+_INDEX = 'index-v2'
 
 #: The path under the export that holds every folder the instance syncs, the
 #: WebDAV server's among them.
@@ -257,7 +271,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
     instance announces to; `retired_devices` the device IDs the instance
     drops. `image` and `config_image` are the pins of syncthing and of the
     merge, `writer_key` the namespace's sealed writer key as the program read
-    it, and `fronts` and `zone_ids` what the program read for `expose`. The
+    it, `spot_restore` the images its claim's weekly drill runs, and `fronts` and `zone_ids` what the program read for `expose`. The
     providers arrive in `opts`: the Kubernetes provider for the cluster's
     objects and the Cloudflare one for its records.
     """
@@ -280,6 +294,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
         image: ImagePin,
         config_image: ImagePin,
         writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
@@ -311,7 +326,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
             f'{name}-state',
             'state',
             _STATE_SIZE,
-            backed(STANDARD, writer_key),
+            backed(STANDARD, writer_key, databases=(Database(Engine.SQLITE, _INDEX),), images=spot_restore),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.sync.constraints,

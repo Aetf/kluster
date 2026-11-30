@@ -28,7 +28,7 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_shoko import FRONTS, IMAGE, LIBRARY, WRITER_KEY, ZONE_IDS
+from apps_shoko import FRONTS, IMAGE, LIBRARY, SPOT_RESTORE, WRITER_KEY, ZONE_IDS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
@@ -88,6 +88,7 @@ async def _declared(exposure: Exposure) -> Recorder:
             exposure=exposure,
             image=IMAGE,
             writer_key=WRITER_KEY,
+            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
             zone_ids=ZONE_IDS,
         )
@@ -346,6 +347,7 @@ def test_an_exposure_other_than_one_route_is_refused(exposure: Exposure) -> None
             exposure=exposure,
             image=IMAGE,
             writer_key=WRITER_KEY,
+            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
             zone_ids=ZONE_IDS,
         )
@@ -360,7 +362,15 @@ def test_an_ungated_internet_side_is_refused(internet: Proxied | Direct) -> None
     exposure = Exposure(routes=(Route('sk-library', internet=internet, lan=REWRITE),))
 
     with pytest.raises(ValueError, match='with no gate'):
-        _ = Shoko('shoko', exposure=exposure, image=IMAGE, writer_key=WRITER_KEY, fronts=FRONTS, zone_ids=ZONE_IDS)
+        _ = Shoko(
+            'shoko',
+            exposure=exposure,
+            image=IMAGE,
+            writer_key=WRITER_KEY,
+            spot_restore=SPOT_RESTORE,
+            fronts=FRONTS,
+            zone_ids=ZONE_IDS,
+        )
 
 
 @pytest.mark.parametrize(
@@ -378,6 +388,7 @@ def test_a_row_that_is_no_route_of_its_own_is_refused(exposure: Exposure) -> Non
             exposure=exposure,
             image=IMAGE,
             writer_key=WRITER_KEY,
+            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
             zone_ids=ZONE_IDS,
         )

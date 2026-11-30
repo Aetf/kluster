@@ -151,16 +151,26 @@ rfc-008 §4.2 gives a backed claim, they are today:
     (`docker/golinks.Containerfile`);
 -   syncthing's index, which is `LevelDB` before syncthing 2.0 and
     SQLite from it;
--   authelia, jellyfin's database and settings, and spoolman, each on
-    SQLite.
+-   authelia, jellyfin's database and settings, spoolman and shoko,
+    each on SQLite.
 
-The engines of shoko and of qbittorrent's resume data are not read, and
-each of them that turns out to be embedded joins the list. seedwatch's
+qbittorrent's resume data is not among them: it runs
+`--relative-fastresume`, which keeps the data as files of its own, and
+its SQLite resume store is a setting it is not given. seedwatch's
 history is two JSON-lines files the application appends to itself
 (`docker/seedwatch.Containerfile`), which the definition above leaves out.
 
-What answers the case is a procedure, not a driver. The spot-restore of
-such a claim opens the database rather than comparing checksums
+**New rule:** a backed claim declares the embedded databases it holds,
+each by its engine and its path under the claim's root
+(`kluster.components.apps.storage.Database`), and a claim that holds
+none declares none. The list above is what a reviewer holds each
+backed claim's declaration to, and the definition decides a claim the
+list does not name yet.
+
+What answers the case is a procedure, not a driver. Each backed claim's
+weekly spot-restore restores its newest copy and opens every declared
+database with the engine's own check rather than comparing checksums,
+with the copy before's databases restored and opened beside it
 (operations.md §4), and a copy that does not open is restored from the
 copy before it, which is the RPO §5 states for such a claim. A
 snapshot-capable driver, which would copy from the state a power cut
@@ -535,8 +545,15 @@ of these holds there:
 
 -   **Evidence**: a restore, drill or real, of a working-state claim
     yields an embedded database that its engine refuses while the copy
-    before it opens. One such reading is enough, since it is the failure
-    `Direct` allows, observed.
+    before it opens, or while the copy after it opens. One such reading
+    is enough, since it is the failure `Direct` allows, observed, in
+    whichever of the two copies the drill finds it. So is a drill that finds the database
+    refused in two consecutive copies, the newest and the one before it,
+    while the engine's same check passes on the live database: the live
+    check tells a copy `Direct` tore from a database that is damaged,
+    which the copy before opening otherwise tells, and a claim that
+    `Direct` tears on every copy never produces a copy before that opens
+    (operations.md §12.1).
 -   **A ruling**: the operator rules that a claim's RPO must hold at
     its class's period, ≤24 h for a daily class, through a torn copy.
 
@@ -855,7 +872,9 @@ and for a volume the period of its retention class's schedule
 whose application keeps an embedded database (§3.1) holds that period
 while its latest copy opens, and up to twice it when it does not, since
 its restore then takes the copy before it (operations.md §4): ≤24 h and
-up to 48 h under a daily class. RTO: rebuild either site from Pulumi +
+up to 48 h under a daily class. When neither opens, the claim's restore
+point is the newest copy a spot-restore passed, the one its CronJob's
+last success judged, until a newer copy opens (operations.md §12.1). RTO: rebuild either site from Pulumi +
 backups in ~1–2 h hands-on.
 
 **`BackupStale`**, `actionable`: a backup whose last success is older

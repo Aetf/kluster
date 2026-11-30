@@ -57,7 +57,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster.components.apps import Exposed, Fronts, declared_constraints, dialed_names, expose
-from kluster.components.apps.storage import Claim, backed, claim
+from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Port
@@ -176,7 +176,8 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
     `exposure` is its row of the census, one raw port; `image` is the pin it
     runs; `config` the ciphertext of each key of `PORTED`, as the program read
     it with `kluster.lib.k8s.sealed_ciphertext`; `writer_key` the namespace's
-    sealed writer key as the program read it; and `fronts` and `zone_ids` what
+    sealed writer key as the program read it; `spot_restore` the images its
+    claim's weekly drill runs; and `fronts` and `zone_ids` what
     the program read for `expose`. The providers arrive in `opts`: the
     Kubernetes provider for the cluster's objects and the Cloudflare one for
     its records.
@@ -198,6 +199,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
         image: ImagePin,
         config: Mapping[str, pulumi.Input[str]],
         writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
@@ -255,7 +257,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
             f'{name}-cache',
             'cache',
             _CACHE_SIZE,
-            backed(STANDARD, writer_key),
+            backed(STANDARD, writer_key, databases=(), images=spot_restore),
             namespace=NAMESPACE,
             uid=USER,
             constraints=self.constraints,

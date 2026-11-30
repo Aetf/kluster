@@ -9,6 +9,7 @@ from kluster.components.apps import Fronts
 from kluster.components.apps import qbittorrent as qbittorrent_app
 from kluster.components.apps.qbittorrent import Qbittorrent
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Tracker
+from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import REWRITE, Exposure, Gate, Port, Proxied, Route, SiteForward
@@ -41,6 +42,13 @@ WATCH_IMAGE = ImagePin('registry.example.invalid/seedwatch', 'v9.9.9', f'sha256:
 API_KEY_CIPHERTEXT = {key: f'sealed-{key}' for key in conventions.sealed.QBITTORRENT_API_KEY.keys}
 
 
+#: The images the spot-restore of each backed claim runs, of the test's own.
+SPOT_RESTORE = SpotRestoreImages(
+    mover=ImagePin('registry.example.invalid/volsync', 'v9.9.9', f'sha256:{"7" * 64}'),
+    judge=ImagePin('registry.example.invalid/volume-judge', 'v9.9.9', f'sha256:{"8" * 64}'),
+)
+
+
 def writer_key(namespace: str) -> dict[str, str]:
     """A namespace's sealed writer key, its ciphertext naming the namespace."""
     return {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'}
@@ -69,6 +77,7 @@ def declared() -> Sequence[Component]:
         seedwatch_image=WATCH_IMAGE,
         api_key=API_KEY_CIPHERTEXT,
         writer_key=writer_key(qbittorrent_app.NAME),
+        spot_restore=SPOT_RESTORE,
         fronts=FRONTS,
         zone_ids=ZONE_IDS,
     )
