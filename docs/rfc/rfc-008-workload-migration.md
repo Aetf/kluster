@@ -248,6 +248,17 @@
     A rollback restarts a legacy application without touching the
     worker, and what the legacy cluster releases at the decommission
     stays with the host. §6.1's table and its requests stand.
+*   **Updated:** 2026-11-30. A move's copy waits for the workload's pods
+    to be gone, not for the apply that scales it down
+    ([Aetf/kluster-ops#724](https://github.com/Aetf/kluster-ops/issues/724)):
+    that apply orders the request to stop, while a pod can still
+    write its shutdown inside its grace period. The copy's source
+    states a required pod anti-affinity against the pods of the
+    workload's selector, on the node's hostname, which the scheduler
+    holds against a terminating pod as against a running one; `claim`'s
+    `stopped` is that selector's labels, and the source depends on no
+    workload. §4.2's step 1, "the source depending on the workload's
+    scale-down", is read so; storage.md §3.1 states it.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

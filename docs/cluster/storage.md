@@ -197,14 +197,27 @@ generation is made on, under any retention. A move is three merges:
     source, since one would back up a claim the copy has not filled;
     and an `rsync-tls` source and destination of one name, both
     `copyMethod: Direct` and started by hand (`trigger.manual`), copy
-    the one into the other. The source depends on the workload, so it
-    is applied after the apply that sets the replicas to zero, since a
-    copy of a claim in use is torn; that orders the request to stop and
-    not the end of the pods, which can still be writing inside their
-    grace period, and the wait that closes the gap is
-    [Aetf/kluster-ops#724](https://github.com/Aetf/kluster-ops/issues/724),
-    ahead of the first move. The destination's mover is the new claim's
-    first consumer, since the claim waits for one, so it binds the claim
+    the one into the other. A copy of a claim in use is torn, and the
+    apply that sets the replicas to zero orders the request to stop, not
+    the end of the pods, which can still be writing their shutdown
+    inside their grace period. So the source waits for the pods rather
+    than for that apply: its mover carries a required pod anti-affinity
+    against the pods of the workload's selector, whose match labels are
+    `claim`'s `stopped`, on `kubernetes.io/hostname`. The scheduler counts
+    a pod on a node against the term until the pod reaches a terminal
+    phase or its object is deleted, a terminating pod included, and the
+    old claim is on one node's disk, which is the only node the mover can
+    run on, so the mover stays `Pending` until the workload's last pod
+    there is gone. VolSync places a `Direct` mover beside the claim's
+    running consumer, and a terminating pod is still one, so the term is
+    what holds the mover apart from it. The term holds the other way
+    too: while the mover runs, a pod of the workload scaled up by
+    mistake is not placed on that node. A workload never scaled down,
+    or whose grace period outlasts the copy's timeout, leaves the mover
+    pending until that timeout, and the run is red. `claim` refuses a
+    copy whose `stopped` is absent or empty, since an empty selector
+    selects every pod of the namespace. The destination's mover is the
+    new claim's first consumer, since the claim waits for one, so it binds the claim
     in the workload's stead and the node it lands on is the workload's
     after the finish. It is held as a restic mover is, to the binder
     requirements of the constraints the claim is handed (below), and to
@@ -242,7 +255,7 @@ data, and its resources (declarative/workloads.md §1).
 takes `seeded_from`, a `Seeding` of a `nas_claim`, a tag and whether the
 apply waits, as a second origin of an `rsync-tls` copy beside the move.
 The two share the rendering of the pair and nothing else: a seed raises
-no generation, names no node labels, is ordered after no workload, and
+no generation, names no node labels, waits out no workload's pods, and
 leaves the claim's hold, and the constraints the `Claim` records, what the
 same call renders without it. Its source reads the NAS claim and its
 destination writes the claim, under one name,
@@ -383,8 +396,10 @@ doing the same beside `moving_to`, the
 destination's Service resolving by its DNS name in the source's
 `address`, the copy's timeout per GiB, the movers' resource figures,
 restic's calls on the bucket itself under a key scoped to one prefix,
-and the overlap of the source with the workload's terminating pods
-(Aetf/kluster-ops#724).
+and the copy's source held pending by a terminating pod of the
+workload, read during the first copy's apply as the source mover's
+`FailedScheduling` events for pod anti-affinity while the pod is
+`Terminating`, and its `PodScheduled` time after the pod is gone.
 
 The cost is planned downtime proportional to volume size per move —
 acceptable because moves are rare, deliberate events (the legacy cluster
