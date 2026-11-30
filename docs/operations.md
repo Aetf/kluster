@@ -2147,7 +2147,13 @@ the job is that component's, and it declares the rules beside the
 CronJob. A test holds every CronJob the `k8s-base` and `apps` programs
 declare to the family's two rules declared for it, and every such rule
 to a CronJob one of them declares. Both read the
-CronJob series of kube-state-metrics. Stale is the time since the last
+CronJob series of kube-state-metrics, each through its last value over
+`ScrapeTargetDown`'s five minutes and a scrape interval, so a gap in
+them shorter than that, such as a restart of kube-state-metrics,
+neither starts the failed rule's hold over nor resolves the stale
+alert, and a longer one is the scrape-target family's (§6.4). A success
+clears the failed alert at the scrape that publishes it all the same,
+since the value read is the newest. Stale is the time since the last
 success, or since the CronJob's creation where there is none, past the
 job's `max_age`, which also catches a job suspended or no longer
 scheduled at all. Last-run-failed is a last schedule later than that
@@ -2694,7 +2700,10 @@ one is lost, since OCI keeps one-minute data for seven days.
 `actionable` and held for five minutes
 (`kluster.components.monitoring.rules`). A rule reads only what a scrape
 job reports, so a job that reports nothing leaves every rule that reads
-it evaluating over no series: silent, whatever it watches. The family
+it evaluating over no series: silent, whatever it watches. The
+scheduled-job family's rules read the last value until this family's
+alert fires, a scrape interval and its hold after the last sample
+(§4). The family
 watches every job some other alert reads, directly or through the
 recording rules it reads, which the program derives from the rules'
 expressions.
