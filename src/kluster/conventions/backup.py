@@ -49,6 +49,21 @@ def duration(delta: dt.timedelta) -> str:
     raise ValueError(f'{delta} is not a whole number of seconds')
 
 
+#: How often each backed claim's spot-restore runs, whatever its class's
+#: period: weekly. A run judges the newest copy, and the copy before it where
+#: the claim declares a database, so two consecutive copies are judged each
+#: week and the copies between two runs are not (operations.md §4).
+SPOT_RESTORE_PERIOD = dt.timedelta(weeks=1)
+#: How many hours after its class's backup a spot-restore starts: the backups
+#: of a class all start at one time and take minutes, so the drill reads the
+#: copy that day's backup made.
+SPOT_RESTORE_DELAY = 2
+#: The day a spot-restore runs on where its class backs up every day: Sunday,
+#: cron's 0.
+SPOT_RESTORE_WEEKDAY = 0
+_HOURS_PER_DAY = 24
+
+
 @dataclass(frozen=True)
 class RetentionClass:
     """A backup retention policy, shared by VolSync/restic and CNPG/barman.
@@ -84,6 +99,27 @@ class RetentionClass:
         # The module's `max_age`: a method body resolves the bare name at
         # module scope, not on the class.
         return duration(max_age(self.period))
+
+    @property
+    def spot_restore(self) -> str:
+        """Cron expression for the weekly spot-restore of a claim under the class.
+
+        Derived, never written, as `max_age` is: `SPOT_RESTORE_DELAY` after
+        the backup's time of day, on the backup's own weekday where its
+        schedule names one and on `SPOT_RESTORE_WEEKDAY` otherwise, so every
+        class's drill runs once a week (`SPOT_RESTORE_PERIOD`) and after a
+        backup of that day. A schedule whose minute and hour are not single
+        numbers, or whose backup is too late in the day for the drill to
+        follow it on the same day, has no such line and is refused.
+        """
+        minute, hour, _, _, weekday = self.schedule.split()
+        if not (minute.isdigit() and hour.isdigit()) or int(hour) + SPOT_RESTORE_DELAY >= _HOURS_PER_DAY:
+            raise ValueError(
+                f'the class {self.name!r} backs up at {self.schedule!r}, which no spot-restore '
+                f'{SPOT_RESTORE_DELAY} hours later on the same day follows'
+            )
+        day = weekday if weekday.isdigit() else str(SPOT_RESTORE_WEEKDAY)
+        return f'{minute} {int(hour) + SPOT_RESTORE_DELAY} * * {day}'
 
 
 #: Daily, a month deep — the default every stateful app gets.

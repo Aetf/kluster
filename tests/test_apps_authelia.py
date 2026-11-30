@@ -149,14 +149,22 @@ def container_of(monitor: Recorder, name: str = 'authelia') -> dict[str, Any]:
     return container
 
 
+def canary(monitor: Recorder) -> dict[str, Any]:
+    """The canary's CronJob, beside the spot-restore its storage claim's `claim` declares."""
+    (cronjob,) = [it.inputs for it in monitor.of_type(CRONJOB) if it.inputs['metadata']['name'] == AUTH_CANARY.cronjob]
+    return cronjob
+
+
 def canary_pod(monitor: Recorder) -> dict[str, Any]:
-    (cronjob,) = [it.inputs for it in monitor.of_type(CRONJOB)]
-    return cronjob['spec']['jobTemplate']['spec']['template']
+    return canary(monitor)['spec']['jobTemplate']['spec']['template']
 
 
 def every_pod(monitor: Recorder) -> list[dict[str, Any]]:
-    """Every pod template the component declares: the server's or the receiver's, Redis's, the target's and the canary's."""
-    return [*(it.inputs['spec']['template'] for it in monitor.of_type(DEPLOYMENT)), canary_pod(monitor)]
+    """Every pod template the component declares: the server's or the receiver's, Redis's, the target's, the canary's and the claim's spot-restore's."""
+    return [
+        *(it.inputs['spec']['template'] for it in monitor.of_type(DEPLOYMENT)),
+        *(it.inputs['spec']['jobTemplate']['spec']['template'] for it in monitor.of_type(CRONJOB)),
+    ]
 
 
 def volume_at(pod: Mapping[str, Any], container: Mapping[str, Any], path: str) -> dict[str, Any]:
@@ -606,7 +614,7 @@ def test_the_canary_requests_its_route_at_the_balancers_ipv4_and_is_held_to_the_
 
 def test_the_canarys_schedule_and_deadlines_are_its_jobs(portal: Recorder) -> None:
     """The cron line, the run's deadline and its starting deadline are the ones the family's rules are derived from."""
-    (cronjob,) = [it.inputs for it in portal.of_type(CRONJOB)]
+    cronjob = canary(portal)
     minute, *rest = cronjob['spec']['schedule'].split()
 
     assert cronjob['metadata'] == {'name': AUTH_CANARY.cronjob, 'namespace': AUTH_CANARY.namespace}
@@ -627,9 +635,11 @@ def _threshold(expr: str) -> dt.timedelta:
 
 def test_the_canarys_rules_watch_the_cronjob_declared_beside_them_and_their_playbook_exists(portal: Recorder) -> None:
     """A canary that is not refused or stops running pages, held to the CronJob declared beside it."""
-    (cronjob,) = [it.inputs for it in portal.of_type(CRONJOB)]
+    cronjob = canary(portal)
     spec = cronjob['spec']['jobTemplate']['spec']
-    (rules_object,) = [it.inputs for it in portal.of_type(VMRULE)]
+    (rules_object,) = [
+        it.inputs for it in portal.of_type(VMRULE) if it.inputs['metadata']['name'] == AUTH_CANARY.cronjob
+    ]
     (group,) = rules_object['spec']['groups']
     selector = f'{{namespace="{cronjob["metadata"]["namespace"]}", cronjob="{cronjob["metadata"]["name"]}"}}'
     rules = {rule['alert']: rule for rule in group['rules']}

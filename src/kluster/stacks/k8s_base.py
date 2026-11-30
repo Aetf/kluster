@@ -189,7 +189,13 @@ async def main() -> None:
     # VolSync's controller watches volume snapshots, so it is behind their
     # definitions.
     snapshots = SnapshotDefinitions('snapshot-definitions', definitions=snapshot_definitions, after=[cilium], opts=opts)
-    _ = VolSync('volsync', chart=versions.chart['volsync'], after=[cert_manager, snapshots], opts=opts)
+    _ = VolSync(
+        'volsync',
+        chart=versions.chart['volsync'],
+        mover=versions.image['volsync-mover'],
+        after=[cert_manager, snapshots],
+        opts=opts,
+    )
     _ = Monitoring(
         'monitoring',
         stack_chart=versions.chart['victoria-metrics-k8s-stack'],

@@ -667,6 +667,12 @@ def test_a_pod_that_mounts_a_local_path_claim_writes_in_the_class_and_its_mover_
         )
     for source in program.monitor.of_type(SOURCE):
         assert conventions.ETCD_DISK_WRITER.name not in json.dumps(source.inputs['spec']), source.name
+    # A backed claim's spot-restore is a mover of the claim too, by its label,
+    # and writes to no claim.
+    drills = [pod for pod in pods(program.monitor) if storage.MOVER_LABEL in pod.labels]
+    assert drills
+    for pod in drills:
+        assert conventions.BLOCKIO_POD_ANNOTATION not in pod.annotations, (pod.namespace, pod.name)
 
 
 def test_a_pod_kept_to_one_node_by_a_volume_or_a_device_runs_at_the_held_priority(program: Program) -> None:

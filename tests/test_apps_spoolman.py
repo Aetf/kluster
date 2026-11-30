@@ -22,7 +22,7 @@ from typing import Any
 import image_busybox
 import pytest
 import pytest_asyncio
-from apps_spoolman import FRONTS, IMAGE, SPOOLS, WRITER_KEY, ZONE_IDS
+from apps_spoolman import FRONTS, IMAGE, SPOOLS, SPOT_RESTORE, WRITER_KEY, ZONE_IDS
 from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
@@ -45,7 +45,15 @@ async def declared() -> Recorder:
     """spoolman, as the `apps` program declares it."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
-        _ = Spoolman('spoolman', exposure=SPOOLS, image=IMAGE, writer_key=WRITER_KEY, fronts=FRONTS, zone_ids=ZONE_IDS)
+        _ = Spoolman(
+            'spoolman',
+            exposure=SPOOLS,
+            image=IMAGE,
+            writer_key=WRITER_KEY,
+            spot_restore=SPOT_RESTORE,
+            fronts=FRONTS,
+            zone_ids=ZONE_IDS,
+        )
     return monitor
 
 

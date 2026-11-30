@@ -50,7 +50,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.database import API_CLIENTS, Database, Drill, Recovery, Resources, database
-from kluster.components.apps.storage import Claim, backed, claim
+from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
 from kluster.conventions.backup import PRECIOUS
 from kluster.conventions.routes import Exposure, Held, Proxied, Route
 from kluster.lib.k8s import (
@@ -481,7 +481,8 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
     layer reads (above). `database_writer_key`
     and `receipts_writer_key` are the ciphertexts of the namespace's sealed
     writer keys of the barman family, which the database's archive is written
-    with, and of the VolSync family, which the receipts' backups are.
+    with, and of the VolSync family, which the receipts' backups are;
+    `spot_restore` is the images those backups' weekly drill runs.
     `fronts` and `zone_ids` are
     what the program read for `expose`. The providers arrive in `opts`: the
     Kubernetes provider for the cluster's objects and the Cloudflare one for
@@ -510,6 +511,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
         recovery_key: Mapping[str, pulumi.Input[str]],
         database_writer_key: Mapping[str, pulumi.Input[str]],
         receipts_writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
@@ -558,7 +560,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             f'{name}-receipts',
             _RECEIPTS,
             _RECEIPTS_GIB,
-            backed(PRECIOUS, receipts_writer_key),
+            backed(PRECIOUS, receipts_writer_key, databases=(), images=spot_restore),
             namespace=NAMESPACE,
             uid=SPLITPRO_USER,
             constraints=self.constraints,

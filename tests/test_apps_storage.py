@@ -38,7 +38,19 @@ from pulumi import runtime
 
 from kluster import conventions
 from kluster.components.apps import storage
-from kluster.components.apps.storage import Backed, NasClaim, Off, Seeding, backed, claim, nas_claim, off
+from kluster.components.apps.storage import (
+    Backed,
+    Database,
+    Engine,
+    NasClaim,
+    Off,
+    Seeding,
+    SpotRestoreImages,
+    backed,
+    claim,
+    nas_claim,
+    off,
+)
 from kluster.components.backup import s3_endpoint
 from kluster.conventions.backup import RetentionClass
 from kluster.lib.k8s import (
@@ -54,6 +66,7 @@ from kluster.lib.k8s import (
     kept,
     on_architecture,
 )
+from kluster.lib.versions import ImagePin
 
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
@@ -68,6 +81,12 @@ GENERATED = 'generated-in-state'
 
 #: A class of the test's own, unlike any of `conventions`.
 WEEKDAY = RetentionClass(name='weekday', schedule='17 5 * * 2', period=dt.timedelta(weeks=1), daily=9, monthly=2)
+
+#: The images every backed claim's spot-restore runs, of the test's own.
+IMAGES = SpotRestoreImages(
+    mover=ImagePin('registry.example.invalid/volsync', 'v9.9.9', f'sha256:{"7" * 64}'),
+    judge=ImagePin('registry.example.invalid/volume-judge', 'v9.9.9', f'sha256:{"8" * 64}'),
+)
 
 #: The label the copy moves a claim to.
 TARGET = {'example.com/disk': 'fast'}
@@ -135,7 +154,7 @@ async def declared() -> Recorder:
             'notes',
             'data',
             2,
-            backed(WEEKDAY, writer_key('notes')),
+            backed(WEEKDAY, writer_key('notes'), databases=(), images=IMAGES),
             namespace='notes',
             uid=UID,
             constraints=CONSTRAINTS['notes'],
@@ -144,7 +163,7 @@ async def declared() -> Recorder:
             'notes-index',
             'index',
             1,
-            backed(WEEKDAY, writer_key('notes')),
+            backed(WEEKDAY, writer_key('notes'), databases=(), images=IMAGES),
             namespace='notes',
             uid=UID,
             constraints=CONSTRAINTS['notes'],
@@ -164,7 +183,7 @@ async def declared() -> Recorder:
             'copying',
             'data',
             3,
-            backed(WEEKDAY, writer_key('copying')),
+            backed(WEEKDAY, writer_key('copying'), databases=(), images=IMAGES),
             namespace='copying',
             uid=UID,
             constraints=CONSTRAINTS['copying'],
@@ -177,7 +196,7 @@ async def declared() -> Recorder:
             'moved',
             'data',
             3,
-            backed(WEEKDAY, writer_key('moved')),
+            backed(WEEKDAY, writer_key('moved'), databases=(), images=IMAGES),
             namespace='moved',
             uid=UID,
             constraints=CONSTRAINTS['moved'],
@@ -215,7 +234,7 @@ async def declared() -> Recorder:
             'anywhere',
             'data',
             1,
-            backed(WEEKDAY, writer_key('anywhere')),
+            backed(WEEKDAY, writer_key('anywhere'), databases=(), images=IMAGES),
             namespace='anywhere',
             uid=UID,
             constraints=CONSTRAINTS['anywhere'],
@@ -345,7 +364,13 @@ def test_the_repository_secret_carries_the_namespaces_writer_key_and_a_password_
 def test_a_claim_of_less_than_a_gib_is_refused() -> None:
     with pytest.raises(ValueError, match='1 GiB'):
         _ = claim(
-            'empty', 'data', 0, backed(WEEKDAY, writer_key('empty')), namespace='empty', uid=UID, constraints=HOME
+            'empty',
+            'data',
+            0,
+            backed(WEEKDAY, writer_key('empty'), databases=(), images=IMAGES),
+            namespace='empty',
+            uid=UID,
+            constraints=HOME,
         )
 
 
@@ -366,7 +391,7 @@ def test_a_protected_claim_is_registered_protected_and_so_is_the_claim_it_copies
 
 def test_a_writer_key_of_other_fields_is_refused() -> None:
     with pytest.raises(ValueError, match='AWS_SECRET_ACCESS_KEY'):
-        _ = backed(WEEKDAY, {'AWS_ACCESS_KEY_ID': 'only-half'})
+        _ = backed(WEEKDAY, {'AWS_ACCESS_KEY_ID': 'only-half'}, databases=(), images=IMAGES)
 
 
 def test_a_backed_retention_cannot_be_made_without_a_writer_key() -> None:
@@ -377,6 +402,24 @@ def test_a_backed_retention_cannot_be_made_without_a_writer_key() -> None:
     """
     with pytest.raises(TypeError, match='writer_key'):
         backed(WEEKDAY)  # pyright: ignore[reportCallIssue]
+
+
+@pytest.mark.parametrize(
+    'database',
+    [
+        pytest.param(Database(Engine.SQLITE, '/storage/db.sqlite3'), id='absolute'),
+        pytest.param(Database(Engine.SQLITE, '../storage/db.sqlite3'), id='climbing-out'),
+        pytest.param(Database(Engine.SQLITE, 'data/../../db.sqlite3'), id='climbing-out-from-inside'),
+        pytest.param(Database(Engine.SQLITE, 'data/*.db'), id='a-glob'),
+        pytest.param(Database(Engine.SQLITE, 'my data/app.db'), id='a-blank'),
+        pytest.param(Database(Engine.ROCKSDB, '.', excluding=('../media',)), id='excluding-a-path-outside'),
+        pytest.param(Database(Engine.ROCKSDB, '.', excluding=('media/*',)), id='excluding-a-glob'),
+    ],
+)
+def test_a_database_the_drill_cannot_name_under_its_claims_root_is_refused(database: Database) -> None:
+    """The drill restores a database by its paths under the claim's root, which VolSync's script hands restic split and unquoted."""
+    with pytest.raises(ValueError, match="under its claim's root"):
+        _ = backed(WEEKDAY, writer_key('refused'), databases=(database,), images=IMAGES)
 
 
 def test_a_claim_takes_no_writer_key_beside_its_retention() -> None:
@@ -489,7 +532,7 @@ def test_a_node_volumes_pod_writes_in_no_class(declared: Recorder) -> None:
 @pytest.mark.parametrize(
     ('first_class', 'first_retention', 'refusal'),
     [
-        (conventions.SC_LOCAL_PATH, backed(WEEKDAY, writer_key('pair')), TwoBackedVolumes),
+        (conventions.SC_LOCAL_PATH, backed(WEEKDAY, writer_key('pair'), databases=(), images=IMAGES), TwoBackedVolumes),
         (NODE_VOLUME_CLASS, off('a cache'), BackedVolumeBesideNodeVolume),
     ],
     ids=['beside a backed claim', 'beside a node volume'],
@@ -515,7 +558,7 @@ async def test_a_backed_claim_beside_a_claim_its_mover_could_bind_it_away_from_i
                 'pair-two',
                 'two',
                 1,
-                backed(WEEKDAY, writer_key('pair')),
+                backed(WEEKDAY, writer_key('pair'), databases=(), images=IMAGES),
                 namespace='pair',
                 uid=UID,
                 constraints=first.constraints,
@@ -523,7 +566,7 @@ async def test_a_backed_claim_beside_a_claim_its_mover_could_bind_it_away_from_i
 
 
 #: What `_backed` declares its claim under unless it is handed otherwise.
-BACKED_DEVICE = backed(WEEKDAY, writer_key('device'))
+BACKED_DEVICE = backed(WEEKDAY, writer_key('device'), databases=(), images=IMAGES)
 
 
 async def _backed(constraints: Constraints, retention: Backed | Off = BACKED_DEVICE) -> tuple[storage.Claim, Recorder]:
@@ -722,7 +765,9 @@ async def _moved(constraints: Constraints, retention: Backed | Off) -> storage.C
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'retention', [off('a cache, fetched again'), backed(WEEKDAY, writer_key('moving'))], ids=['unbacked', 'backed']
+    'retention',
+    [off('a cache, fetched again'), backed(WEEKDAY, writer_key('moving'), databases=(), images=IMAGES)],
+    ids=['unbacked', 'backed'],
 )
 @pytest.mark.parametrize('order', ['claim first', 'device first'])
 async def test_a_device_composed_onto_a_moved_claims_constraints_after_it_was_made_is_refused(
@@ -746,7 +791,7 @@ async def test_a_device_composed_onto_a_moved_claims_constraints_after_it_was_ma
 #: moved: its class, its retention, and whether it is moved in the same copy.
 SECOND_CLAIMS: dict[str, tuple[str, Backed | Off, bool]] = {
     'unbacked': (conventions.SC_LOCAL_PATH, off('a cache'), False),
-    'backed': (conventions.SC_LOCAL_PATH, backed(WEEKDAY, writer_key('pair')), False),
+    'backed': (conventions.SC_LOCAL_PATH, backed(WEEKDAY, writer_key('pair'), databases=(), images=IMAGES), False),
     'node volume': (NODE_VOLUME_CLASS, off('a cache'), False),
     'moved with it': (conventions.SC_LOCAL_PATH, off('a cache'), True),
 }
@@ -840,7 +885,7 @@ async def test_a_claim_moved_as_the_one_claim_on_a_node_of_its_pod_is_admitted_a
             'beside-finished',
             'finished',
             1,
-            backed(WEEKDAY, writer_key('beside')),
+            backed(WEEKDAY, writer_key('beside'), databases=(), images=IMAGES),
             namespace='beside',
             uid=UID,
             constraints=library.constraints,
@@ -868,7 +913,7 @@ def test_a_copy_is_refused_without_the_labels_of_the_workloads_pods(stopped: Map
             'early',
             'data',
             1,
-            backed(WEEKDAY, writer_key('early')),
+            backed(WEEKDAY, writer_key('early'), databases=(), images=IMAGES),
             namespace='early',
             uid=UID,
             constraints=HOME,
@@ -884,7 +929,7 @@ def test_a_copy_names_where_it_moves_to() -> None:
             'nowhere',
             'data',
             1,
-            backed(WEEKDAY, writer_key('nowhere')),
+            backed(WEEKDAY, writer_key('nowhere'), databases=(), images=IMAGES),
             namespace='nowhere',
             uid=UID,
             constraints=HOME,
@@ -901,7 +946,7 @@ def test_a_copy_of_a_name_too_long_for_the_destinations_service_is_refused() -> 
             'long',
             'x' * 40,
             1,
-            backed(WEEKDAY, writer_key('long')),
+            backed(WEEKDAY, writer_key('long'), databases=(), images=IMAGES),
             namespace='long',
             uid=UID,
             constraints=HOME,
@@ -917,7 +962,7 @@ def test_a_copy_raises_the_generation() -> None:
             'flat',
             'data',
             1,
-            backed(WEEKDAY, writer_key('flat')),
+            backed(WEEKDAY, writer_key('flat'), databases=(), images=IMAGES),
             namespace='flat',
             uid=UID,
             constraints=HOME,
@@ -1242,7 +1287,11 @@ UNREACHED = cast('NasClaim', object())
     ('changed', 'refusal'),
     [
         pytest.param({'storage_class': conventions.SC_LOCAL_PATH}, "a node volume's claim", id='local-path'),
-        pytest.param({'retention': backed(WEEKDAY, writer_key('refused'))}, 'nothing backs up', id='a-retention-class'),
+        pytest.param(
+            {'retention': backed(WEEKDAY, writer_key('refused'), databases=(), images=IMAGES)},
+            'nothing backs up',
+            id='a-retention-class',
+        ),
         pytest.param(
             {'generation': 1, 'moving_to': TARGET, 'stopped': SELECTOR},
             'seeded and moved at once',

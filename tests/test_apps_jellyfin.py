@@ -50,7 +50,7 @@ from urllib.parse import urlsplit
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_jellyfin import DISCOVERY, FRONTS, IMAGE, ROUTE, ZONE_IDS, writer_key
+from apps_jellyfin import DISCOVERY, FRONTS, IMAGE, ROUTE, SPOT_RESTORE, ZONE_IDS, writer_key
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import (
     COMMAND_TIMEOUT,
@@ -65,6 +65,7 @@ from pinned_image import (
 from kluster import conventions
 from kluster.components.apps import jellyfin as jellyfin_app
 from kluster.components.apps.jellyfin import Jellyfin
+from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX
 from kluster.components.gpu import GPU_RESOURCE
 from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
 from kluster.conventions.cluster import Transports
@@ -154,6 +155,7 @@ async def declared() -> Recorder:
             issuer=ISSUER,
             image=IMAGE,
             writer_key=writer_key(jellyfin_app.NAME),
+            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
             zone_ids=ZONE_IDS,
         )
@@ -225,7 +227,11 @@ def network_init(pod: dict[str, Any]) -> dict[str, Any]:
 
 def rendered_files(monitor: Recorder) -> dict[str, str]:
     """The files the ConfigMap holds, by name."""
-    (config_map,) = in_namespace(monitor, CONFIG_MAP)
+    (config_map,) = [
+        it
+        for it in in_namespace(monitor, CONFIG_MAP)
+        if not it['metadata'].get('name', '').endswith(SPOT_RESTORE_SUFFIX)
+    ]
     return dict(config_map['data'])
 
 
@@ -924,6 +930,7 @@ def declare_jellyfin(**changed: Any) -> None:
         'issuer': ISSUER,
         'image': IMAGE,
         'writer_key': writer_key(jellyfin_app.NAME),
+        'spot_restore': SPOT_RESTORE,
         'fronts': FRONTS,
         'zone_ids': ZONE_IDS,
     } | changed

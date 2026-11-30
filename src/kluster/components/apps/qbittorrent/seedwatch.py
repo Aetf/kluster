@@ -52,7 +52,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
-from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
+from kluster.components.apps.storage import Claim, NasClaim, SpotRestoreImages, backed, claim, nas_claim
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.routes import Exposure, Proxied, Route
 from kluster.lib.k8s import ApplicationNamespace
@@ -197,7 +197,8 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
     keeps the export, so that the seeding tree is mounted at the path the server
     reports its files under. `exposure` is its row of the census, one route;
     `policy` the operator's; `image` its pin; `writer_key` the namespace's
-    sealed writer key as the program read it; and `fronts` and `zone_ids` what
+    sealed writer key as the program read it; `spot_restore` the images its
+    claim's weekly drill runs; and `fronts` and `zone_ids` what
     the program read for `expose`.
     """
 
@@ -221,6 +222,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
         policy: Policy,
         image: ImagePin,
         writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
@@ -249,7 +251,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
             f'{name}-data',
             f'{NAME}-data',
             _DATA_SIZE,
-            backed(STANDARD, writer_key),
+            backed(STANDARD, writer_key, databases=(), images=spot_restore),
             namespace=namespace_name,
             uid=USER,
             constraints=self.constraints & self.downloads.constraints,

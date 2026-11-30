@@ -172,6 +172,17 @@ config:
   # database's namespace, on either architecture.
   versions:image-database-restore-drill: docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
 
+  # The weekly spot-restore every backed claim carries (cluster/storage.md
+  # §3.1, operations.md §4), in the claim's namespace, on either
+  # architecture. Its restores run VolSync's own restic mover at the chart's
+  # release, which `k8s-base` also sets as the image the chart runs every
+  # restic mover in, so a backup and its drill run one image by digest; a test
+  # holds its tag to the chart's version, and the two move in the in-cluster
+  # group's pull request. Its judge runs the interpreter this repository
+  # builds (`docker/volume-judge.conf`), which is handed no bucket credential.
+  versions:image-volsync-mover: quay.io/backube/volsync:0.16.0@sha256:0d03a6aad57569eba2c0eaa0848cf4a908d9744b372ff2224bb291a320f36d76
+  versions:image-volume-judge: ghcr.io/aetf/volume-judge:13-0a5f97f6a461@sha256:b0673d72462e2da431a3d527d622b07919df85792732091389a591590753f154
+
   # Wave D. seedwatch is built in `docker/`, from the commit of its source the
   # conf pins.
   versions:image-qbittorrent: docker.io/qbittorrentofficial/qbittorrent-nox:5.3.0-2@sha256:43b2d352cf76330a7ca34c7320b9b74227d6f31e662e0e123d0457206b09a7ea

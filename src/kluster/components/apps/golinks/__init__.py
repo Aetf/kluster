@@ -35,7 +35,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
-from kluster.components.apps.storage import Claim, backed, claim
+from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.routes import Bare, Exposure, Proxied, Route
 from kluster.lib.k8s import ApplicationNamespace, application_namespace
@@ -63,6 +63,11 @@ USER = 65532
 
 #: Where the claim is mounted, which the service keeps its store in.
 DATA = '/data'
+
+#: The LevelDB of the links, by its path in the claim: the directory
+#: `kellegous/go` opens under its `--data` (`routesDbFilename` in its
+#: `internal/backend/leveldb/leveldb.go`).
+_ROUTES = 'routes.db'
 
 #: The claim of the store, in GiB, the least a claim takes: the links run to
 #: kilobytes.
@@ -100,8 +105,8 @@ class Golinks(Component, pulumi_type='kluster:apps:Golinks'):
     """golinks's namespace, its claim, its Deployment and Service, and what its exposure derives.
 
     `exposure` is its row of the census, one route; `image` is the pin it runs,
-    `writer_key` the namespace's sealed writer key as the program read it, and
-    `fronts` and `zone_ids` what the program read for `expose`. The providers
+    `writer_key` the namespace's sealed writer key as the program read it,
+    `spot_restore` the images its claim's weekly drill runs, and `fronts` and `zone_ids` what the program read for `expose`. The providers
     arrive in `opts`: the Kubernetes provider for the cluster's objects and the
     Cloudflare one for its records.
     """
@@ -119,6 +124,7 @@ class Golinks(Component, pulumi_type='kluster:apps:Golinks'):
         exposure: Exposure,
         image: ImagePin,
         writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
@@ -137,7 +143,7 @@ class Golinks(Component, pulumi_type='kluster:apps:Golinks'):
             f'{name}-data',
             'data',
             _DATA_SIZE,
-            backed(STANDARD, writer_key),
+            backed(STANDARD, writer_key, databases=(Database(Engine.LEVELDB, _ROUTES),), images=spot_restore),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints,

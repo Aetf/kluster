@@ -54,7 +54,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose, issuer_aliases
-from kluster.components.apps.storage import Claim, backed, claim
+from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.conventions.backup import PRECIOUS
 from kluster.conventions.routes import Exposure, Held, Proxied, Route
 from kluster.lib import templates
@@ -139,6 +139,13 @@ _SECRET_DIRECTORY = '/etc/continuwuity/oidc'
 
 #: Where the claim is mounted: the database and the media store.
 DATA = '/data'
+#: continuwuity's RocksDB, by its path in the claim: the claim's root, which
+#: the configuration's `database_path` names and the media store sits under.
+_DATABASE_PATH = '.'
+#: The media store, by its path under the database's: `<database_path>/media`
+#: (`src/service/media/mod.rs` at continuwuity v26.9.1), which is no part of
+#: the database and is what grows.
+_MEDIA = 'media'
 
 #: The claim's base name, and its size in GiB. The database and the media
 #: store share it, and the media store keeps a copy of what federated rooms
@@ -431,7 +438,8 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
     reaches at the issuer's addresses (`issuer_aliases`). `image` is the pin it runs.
     `oidc` is the ciphertext `kluster.lib.k8s.sealed_ciphertext` reads for the
     ported client Secret, `OIDC`, and `writer_key` the ciphertext of the
-    namespace's sealed writer key, which the claim's backups carry. `fronts`
+    namespace's sealed writer key, which the claim's backups carry, and
+    `spot_restore` the images their weekly drill runs. `fronts`
     and `zone_ids` are what the program read for `expose`. `receiver`, while
     the land streams the claim in, is the pin of an image with `tar` that runs
     in the server's place (the receiving layer, above). The providers arrive
@@ -457,6 +465,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
         image: ImagePin,
         oidc: Mapping[str, pulumi.Input[str]],
         writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         receiver: ImagePin | None = None,
@@ -485,7 +494,12 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
             f'{name}-data',
             _CLAIM,
             _CLAIM_GIB,
-            backed(PRECIOUS, writer_key),
+            backed(
+                PRECIOUS,
+                writer_key,
+                databases=(Database(Engine.ROCKSDB, _DATABASE_PATH, excluding=(_MEDIA,)),),
+                images=spot_restore,
+            ),
             namespace=NAMESPACE,
             uid=MATRIX_USER,
             constraints=self.constraints,

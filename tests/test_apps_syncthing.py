@@ -36,6 +36,7 @@ from apps_syncthing import (
     PEER,
     RETIRED,
     RETIRED_TOO,
+    SPOT_RESTORE,
     SYNC,
     SYNCTHING_IMAGE,
     WEBDAV_IMAGE,
@@ -49,6 +50,7 @@ from kluster import conventions
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
 from kluster.components.apps import syncthing as syncthing_app
 from kluster.components.apps.stdiscosrv import Stdiscosrv
+from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX
 from kluster.components.apps.syncthing import Syncthing
 from kluster.components.apps.syncthing import webdav as webdav_app
 from kluster.components.apps.syncthing.webdav import WebDav
@@ -96,6 +98,7 @@ async def declared() -> Recorder:
             image=SYNCTHING_IMAGE,
             config_image=MERGE_IMAGE,
             writer_key=writer_key(syncthing_app.NAME),
+            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
             zone_ids=ZONE_IDS,
         )
@@ -104,6 +107,7 @@ async def declared() -> Recorder:
             exposure=DAV,
             image=WEBDAV_IMAGE,
             writer_key=writer_key(webdav_app.NAME),
+            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
             zone_ids=ZONE_IDS,
         )
@@ -123,6 +127,7 @@ async def tcp_only() -> Recorder:
             image=SYNCTHING_IMAGE,
             config_image=MERGE_IMAGE,
             writer_key=writer_key(syncthing_app.NAME),
+            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
             zone_ids=ZONE_IDS,
         )
@@ -167,7 +172,11 @@ def nfs_path(monitor: Recorder, namespace: str, claim_name: str) -> str:
 
 
 def rendered(monitor: Recorder) -> Mapping[str, str]:
-    (config_map,) = in_namespace(monitor, CONFIG_MAP, syncthing_app.NAME)
+    (config_map,) = [
+        it
+        for it in in_namespace(monitor, CONFIG_MAP, syncthing_app.NAME)
+        if not it['metadata'].get('name', '').endswith(SPOT_RESTORE_SUFFIX)
+    ]
     return config_map['data']
 
 
@@ -327,6 +336,7 @@ async def with_the_discovery_server() -> Recorder:
             image=SYNCTHING_IMAGE,
             config_image=MERGE_IMAGE,
             writer_key=writer_key(syncthing_app.NAME),
+            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
             zone_ids=ZONE_IDS,
         )
@@ -491,6 +501,7 @@ def declare_syncthing(**changed: Any) -> None:
         'image': SYNCTHING_IMAGE,
         'config_image': MERGE_IMAGE,
         'writer_key': writer_key(syncthing_app.NAME),
+        'spot_restore': SPOT_RESTORE,
         'fronts': FRONTS,
         'zone_ids': ZONE_IDS,
     } | changed

@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from apps_emailproxy import CIPHERTEXT, FRONTS, IMAGE, MAIL, PROXY, WRITER_KEY, ZONE_IDS
+from apps_emailproxy import CIPHERTEXT, FRONTS, IMAGE, MAIL, PROXY, SPOT_RESTORE, WRITER_KEY, ZONE_IDS
 from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
@@ -58,6 +58,7 @@ def declare(**changed: Any) -> None:
         'image': IMAGE,
         'config': CIPHERTEXT,
         'writer_key': WRITER_KEY,
+        'spot_restore': SPOT_RESTORE,
         'fronts': FRONTS,
         'zone_ids': ZONE_IDS,
     } | changed

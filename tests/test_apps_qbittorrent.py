@@ -53,6 +53,7 @@ from apps_qbittorrent import (
     PEER,
     POLICY,
     SERVER,
+    SPOT_RESTORE,
     WATCH,
     WATCH_IMAGE,
     ZONE_IDS,
@@ -182,6 +183,7 @@ async def _declared(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> tup
             seedwatch_image=WATCH_IMAGE,
             api_key=API_KEY_CIPHERTEXT,
             writer_key=WRITER_KEY,
+            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
             zone_ids=ZONE_IDS,
         )
@@ -930,6 +932,7 @@ def _refused(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> None:
         seedwatch_image=WATCH_IMAGE,
         api_key=API_KEY_CIPHERTEXT,
         writer_key=WRITER_KEY,
+        spot_restore=SPOT_RESTORE,
         fronts=FRONTS,
         zone_ids=ZONE_IDS,
     )

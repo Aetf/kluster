@@ -98,7 +98,7 @@ from kluster.components.apps import Backend, BulkEgress, Exposed, Fronts, declar
 from kluster.components.apps.qbittorrent import seedwatch as seedwatch_app
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Seedwatch
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting
-from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
+from kluster.components.apps.storage import Claim, NasClaim, SpotRestoreImages, backed, claim, nas_claim
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Held, Port, Proxied, Route, SiteForward
@@ -264,7 +264,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
     pins they run, `api_key` the ciphertext the program read for
     `conventions.sealed.QBITTORRENT_API_KEY`, `writer_key` the namespace's
     sealed writer key as the program read it, which both claims' repositories
-    take, and `fronts` and
+    take, `spot_restore` the images both claims' weekly drills run, and `fronts` and
     `zone_ids` what the program read for `expose`. The providers arrive in
     `opts`: the Kubernetes provider for the cluster's objects and the
     Cloudflare one for its records.
@@ -291,6 +291,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
         seedwatch_image: ImagePin,
         api_key: Mapping[str, pulumi.Input[str]],
         writer_key: Mapping[str, pulumi.Input[str]],
+        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
@@ -317,7 +318,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             f'{name}-profile',
             'profile',
             _PROFILE_SIZE,
-            backed(STANDARD, writer_key),
+            backed(STANDARD, writer_key, databases=(), images=spot_restore),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.export.constraints,
@@ -383,6 +384,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             policy=policy,
             image=seedwatch_image,
             writer_key=writer_key,
+            spot_restore=spot_restore,
             fronts=fronts,
             zone_ids=zone_ids,
             opts=self.child_opts(),

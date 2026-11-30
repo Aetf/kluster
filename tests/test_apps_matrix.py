@@ -34,14 +34,14 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_matrix import CIPHERTEXT, CLIENT, EXPOSURE, FRONTS, IMAGE, WRITER_KEY, ZONE_IDS
+from apps_matrix import CIPHERTEXT, CLIENT, EXPOSURE, FRONTS, IMAGE, SPOT_RESTORE, WRITER_KEY, ZONE_IDS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 from pulumi import runtime
 
 from kluster import conventions
 from kluster.components.apps.matrix import NAMESPACE, OIDC, RECEIVE, Matrix, delegation, server_configuration
-from kluster.components.apps.storage import claim_name
+from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX, claim_name
 from kluster.conventions.backup import BACKED_NAMESPACES, PRECIOUS, BackupFamily
 from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Proxied, Route
 from kluster.lib.versions import ImagePin
@@ -86,6 +86,7 @@ def declare(
         image=IMAGE,
         oidc=CIPHERTEXT,
         writer_key=WRITER_KEY,
+        spot_restore=SPOT_RESTORE,
         fronts=FRONTS,
         zone_ids=ZONE_IDS,
         receiver=receiver,
@@ -102,7 +103,12 @@ async def homeserver() -> Recorder:
 
 
 def the_one(monitor: Recorder, typ: str) -> dict[str, Any]:
-    (found,) = [it.inputs for it in monitor.of_type(typ)]
+    """The one object of `typ` the component declares but those of its claim's spot-restore, which `claim` declares."""
+    (found,) = [
+        it.inputs
+        for it in monitor.of_type(typ)
+        if not it.inputs['metadata'].get('name', '').endswith(SPOT_RESTORE_SUFFIX)
+    ]
     return found
 
 
