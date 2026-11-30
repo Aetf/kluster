@@ -1063,8 +1063,8 @@ CARRIED, DECOMMISSIONED = 'carried', 'decommissioned'
 
 def _carry(ctx: Context) -> Verdict:
     got = ctx.answer(
-        "Until the legacy cluster's decommission, carry the legacy sealing key now by physical/bring-up.md stage "
-        f"9's pipe, restarting the controller, then type `{CARRIED}`. Once the legacy cluster is gone, type "
+        "Until the legacy cluster's decommission, carry the legacy sealing key now by cluster/migration.md §1 item "
+        f"5's pipe, restarting the controller, then type `{CARRIED}`. Once the legacy cluster is gone, type "
         f'`{DECOMMISSIONED}`:'
     )
     if got == DECOMMISSIONED:
@@ -1083,7 +1083,7 @@ def _carry(ctx: Context) -> Verdict:
     ctx.note(
         'the controller does not serve the certificate condition 3 read, so it would seal under another key: '
         'nothing is sealed. Delete the carried key, restart the controller and carry it again '
-        '(physical/bring-up.md §3), then run `drill rebuild`.'
+        '(cluster/migration.md §1 item 5), then run `drill rebuild`.'
     )
     return FAIL
 

@@ -259,6 +259,12 @@
     `stopped` is that selector's labels, and the source depends on no
     workload. §4.2's step 1, "the source depending on the workload's
     scale-down", is read so; storage.md §3.1 states it.
+*   **Updated:** 2026-11-30. The bring-up has run, and its runbook,
+    physical/bring-up.md, is gone: the links to it, in the scope
+    lines, §5.1, §5.9 and §9, are plain text, and the text that names the runbook and its
+    stages is kept as the design was made in. What of it outlives the
+    bring-up is in operations.md §3.5, credentials.md §4.1 and
+    cluster/migration.md §1.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -313,7 +319,7 @@
     *   **The operations repository's alert poller.** The read route it
         consumes lands with it (§5.5), and the poller is that
         repository's workflow.
-    *   **The bring-up.** [physical/bring-up.md](../physical/bring-up.md)
+    *   **The bring-up.** physical/bring-up.md
         orders it, and a runbook is where it belongs: it is a sequence
         that runs once, and nobody will need its argument later.
     *   **What stays on the host or the gateway**: AdGuard, HAOS,
@@ -1955,7 +1961,7 @@ no SSH server.
 
 ### 5.1 Before Wave A
 
-[physical/bring-up.md](../physical/bring-up.md) orders everything from
+physical/bring-up.md orders everything from
 the gateway window to a verified, empty cluster; it is a runbook, and
 this document starts where it ends. Its last step passes on what the
 first wave needs: the legacy sealing key carried, and the writer keys
@@ -2423,7 +2429,7 @@ coexistence costs.
 | Phase | Elapsed | What sets it |
 | --- | --- | --- |
 | **Construction**: every pre-live slice of §10 merged | about 2 weeks from acceptance | The shape slices are one line of about a day each; the builds then run three at a time |
-| **Bring-up**: [physical/bring-up.md](../physical/bring-up.md), from the window to its gate | about 4 days, of which 3 need the operator | The window's day, one day of `physical` and `dns`, and the readings of the first `up` |
+| **Bring-up**: physical/bring-up.md, from the window to its gate | about 4 days, of which 3 need the operator | The window's day, one day of `physical` and `dns`, and the readings of the first `up` |
 | **Live**: the first land to the end of Wave D | **9 days** | The soaks below, with the operator on 7 of them |
 | **Live**: the first land to the VPS's retirement | **12 days** | hath's soak, which starts on day 5 |
 
@@ -2745,7 +2751,7 @@ worker has given the memory back. **New rule**, landing in migration.md
 | [operations.md](../operations.md) | operations.md §4: the handler's post to Home Assistant over the overlay, and the sentence that the intake accepts `POST` from the internet, from §4.1; the database restore drill and the authentication canary built, from §4.3 and §5.2; its paragraph dated 2026-09-25 corrected by slice 11, which edits that section: the reason it gives for no drill running, that no job in the operations repository starts until the Actions billing of Aetf/kluster-ops#393 is restored, ended when that issue closed on 2026-10-26, and the paragraph says what runs and what is not built as of the slice's merge |
 | [physical/gateway.md](../physical/gateway.md) | gateway.md §1 and §1.5: the UPS card's and thread-dashboard's rows leave `LEGACY_VHOSTS` at Wave B's cut for device rows, and the proxy answers the gateway's own names alone once that census is empty, from §4.1 and §5.5. gateway.md §2.1, §2.3 and §2.6: the operations handler's member, its confinement to Home Assistant's port, and its concurrency group, from §4.1. gateway.md §4.2: Home Assistant's allow, "a single host as a literal" narrowed to destinations, the peer rows read the census, and the names the media VIP answers as the rows on `media`, `haos` among them, from §4.1. gateway.md §4.3: the sentences that call a television the sole IoT-originated flow, from §4.1 |
 | [physical/homelab-host.md](../physical/homelab-host.md) | homelab-host.md §2: the host's leg on the cluster VLAN answering the worker on thread-dashboard's port, and the heard relay as a unit of the host whose command is its row's port, group and VIP, under a task ceiling and a restart, from §4.1 and §5.6. homelab-host.md §3: the A380's bind in Wave C's window, with the growth, from §5.6 and §6.2 |
-| [physical/bring-up.md](../physical/bring-up.md) | The runbook is written beside this RFC by a pull request of its own (Aetf/kluster#663), and no slice here creates it. It states: an absent sealed value stops the run at its read, the values sealed at its stage 6, from §10. The sealed values arriving as one commit to the stack file, from §10. The uplink's MTU read, and UDP through the balancer tried at the gate, from §4.1. The volume's size read, from §4.2. The last stage carrying the legacy sealing key and sealing the writer keys, from §4.6 |
+| physical/bring-up.md | The runbook is written beside this RFC by a pull request of its own (Aetf/kluster#663), and no slice here creates it. It states: an absent sealed value stops the run at its read, the values sealed at its stage 6, from §10. The sealed values arriving as one commit to the stack file, from §10. The uplink's MTU read, and UDP through the balancer tried at the gate, from §4.1. The volume's size read, from §4.2. The last stage carrying the legacy sealing key and sealing the writer keys, from §4.6 |
 | [threat-model.md](../threat-model.md) | threat-model.md §2.10 and §4: which members the program generates and the flow rules confine, with the operations handler's identity and the one port it reaches, from §4.1 |
 | [cluster/security-audit.md](../cluster/security-audit.md) | The worker's address and Cloudflare's ranges in place of the gateway pod range in Home Assistant's trusted proxies, the home side adding none, `haos` answering on the IoT VLAN at the media VIP, the client Home Assistant sees on each path, what it sees where the balancer does not preserve the source, and the residuals that a pod on the worker, or a sender inside Cloudflare's ranges, can assert a client address, from §4.1. The restic password in clear in each repository SealedSecret and in the etcd snapshots, with its actor and why it opens nothing, from §4.2 |
 | [style/pulumi.md](../style/pulumi.md) | "Data": the composed declaration in place of `Exposure` as its example, from §4.1. "Layering": the StackReference uses `apps` and `k8s-base` gain, from §4.1 and §5.5 |

@@ -941,7 +941,7 @@ def test_a_carry_that_changes_the_certificate_served_stops_the_step_before_anyth
 
     assert drill.stand.ran('kubectl', 'rollout', 'status', f'deployment/{conventions.SEALING_CONTROLLER}')
     assert drill.stand.ran('credentials') == []
-    assert any('bring-up.md §3' in line for line in drill.said)
+    assert any('migration.md §1 item 5' in line for line in drill.said)
 
 
 def test_the_sitting_is_every_command_that_seals_a_census_row_each_once_in_census_order() -> None:

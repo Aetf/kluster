@@ -64,8 +64,9 @@ control plane leaves (§1.1). This means the cloud pool needs:
     (§3.2). etcd lives on the boot volume, beside the images, the logs
     and the claims of the pods the scheduler places on the node, each
     written in `etcd-disk-writer`, so the boot volume carries a budget of
-    its own (§1.2), and the bring-up reads etcd's fsync latency against
-    it before any application moves (declarative/physical.md §6).
+    its own (§1.2), and etcd's fsync latency is read against it on every
+    new boot volume, a rebuild's among them (declarative/physical.md §6,
+    operations.md §3.5).
 
 ### 1.1 The control plane's reservation
 
