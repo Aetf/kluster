@@ -19,7 +19,8 @@ run, and `perf import` once the history store is back:
 `gate` (`perf.gate`) judges a wave's window in the history store against
 every reading's budgets and summaries, beside the previous soak's
 (cluster/migration.md §0 rule 6), and exits non-zero where one was breached or
-had no value on a control plane.
+had no value on a control plane, but for a short gap in the history, which it
+reads across.
 
 How it reaches the cluster is `perf.cluster`; the command line is `perf.cli`.
 operations.md §8.5 is when the recorder runs and what to check, and §8.6 how

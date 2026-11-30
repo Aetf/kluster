@@ -56,7 +56,17 @@ from kluster.conventions.backup import duration
 from kluster.conventions.providers import OCI_BLOCKSTORE_METRICS
 from kluster.lib import pulumi_cli, stack_addresses, stack_environment
 from kluster.lib.monitoring.jobs import ETCD_JOB, KUBE_STATE_METRICS_JOB, NODE_EXPORTER_JOB, SCRAPE_INTERVAL
-from kluster.lib.monitoring.readings import OCI_WINDOW, READINGS, Bound, Budget, Citation, Reading, Resource, series
+from kluster.lib.monitoring.readings import (
+    OCI_WINDOW,
+    READINGS,
+    Bound,
+    Budget,
+    Citation,
+    Glitch,
+    Reading,
+    Resource,
+    series,
+)
 from kluster.lib.monitoring.selectors import selectors
 from kluster.scripts import manual_run
 from kluster.scripts.perf import cli, cluster, exposition, gate, history, procfs, record
@@ -1050,6 +1060,11 @@ class Member:
 
     fsync: Callable[[int], float] = lambda _s: FSYNC
     leader_changes: Callable[[int], int] = lambda _s: 0
+    heartbeat_failures: Callable[[int], int] = lambda _s: 0
+    connected: Callable[[int, str], int] = lambda _s, _peer: 1
+    """Whether etcd holds its peer, by the peer's node, connected."""
+    kubespan: Callable[[int], int | None] = lambda _s: 1
+    """The record of the node's paths reachable, `None` where the history holds none."""
     cpu_waiting: Callable[[int], float] = lambda _s: 0.05
     io_waiting: Callable[[int], float] = lambda _s: 0.02
     network: Callable[[int], float] = lambda _s: 1e6
@@ -1108,7 +1123,9 @@ def scene(
     for node in NODES:
         member, counters = members.get(node.name, Member()), _Counters()
         own = f'server_id="{_member_id(node)}"'
-        peers = [f'Local="{_member_id(node)}",Remote="{_member_id(peer)}"' for peer in NODES if peer != node]
+        peers = [
+            (peer.name, f'Local="{_member_id(node)}",Remote="{_member_id(peer)}"') for peer in NODES if peer != node
+        ]
         for seconds in range(0, until * 60 + 1, step):
             etcd: list[_Sample] = [
                 *_observed(counters, 'etcd_disk_wal_fsync_duration_seconds', fsyncs, member.fsync(seconds), BUCKETS),
@@ -1116,9 +1133,13 @@ def scene(
                 *_observed(counters, 'etcd_server_apply_duration_seconds', fsyncs, 0.002, APPLY_BUCKETS),
                 ('etcd_disk_wal_write_bytes_total', '', counters.grow('wal', 1000.0 * step)),
                 ('etcd_server_leader_changes_seen_total', '', counters.grow('leader', member.leader_changes(seconds))),
-                ('etcd_server_heartbeat_send_failures_total', '', 0),
+                (
+                    'etcd_server_heartbeat_send_failures_total',
+                    '',
+                    counters.grow('heartbeat', member.heartbeat_failures(seconds)),
+                ),
                 ('etcd_server_id', own, 1),
-                *(('etcd_network_active_peers', peer, 1) for peer in peers),
+                *(('etcd_network_active_peers', labels, member.connected(seconds, peer)) for peer, labels in peers),
             ]
             exporter: list[_Sample] = [
                 (
@@ -1147,7 +1168,8 @@ def scene(
                 lines.extend(_line_of(sample, f'job="{ETCD_JOB}",{at}', at_ms) for sample in etcd)
             lines.extend(_line_of(sample, f'job="{NODE_EXPORTER_JOB}",{at}', at_ms) for sample in exporter)
             lines.append(_line_of((f'{OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs', 'volume="boot"', 0), at, at_ms))
-            lines.append(_line_of((_reading('kubespan_paths_reachable').record, '', 1), at, at_ms))
+            if (reachable := member.kubespan(seconds)) is not None:
+                lines.append(_line_of((_reading('kubespan_paths_reachable').record, '', reachable), at, at_ms))
     for pod, unscheduled in pods.items():
         labels = f'job="{KUBE_STATE_METRICS_JOB}",namespace="{POD_NAMESPACE}",pod="{pod}",uid="uid-{pod}"'
         for seconds in range(0, until * 60 + 1, step):
@@ -1308,15 +1330,160 @@ def test_a_leader_change_inside_a_scrape_gap_longer_than_its_window_is_counted(s
     assert all(_when(120) <= gap.start and gap.end <= _when(140 + 5) for gap in fsync.value.unread)
 
 
-def test_a_stretch_whose_counter_was_not_read_at_its_start_is_unread_over_that_stretch(
+def test_a_span_whose_counter_was_not_read_at_its_start_is_unread_over_that_span(
     store: Store, proxied: Proxied
 ) -> None:
-    """etcd unscraped from 190 to 210, across the second stretch's start at 205: its whole-stretch count has no value."""
-    gap = _between(190, 210)
+    """etcd unscraped from 70 to 90, across the wave's land at 80: its leader changes, counted from the land, have no value."""
+    gap = _between(70, 90)
     judged = _judged(store, proxied, {'cp1': Member(etcd=lambda s: not gap(s))})
-    failures = _line(judged, _reading('etcd_heartbeat_send_failures').record, 'node="cp1"')
-    assert failures.verdict is gate.Verdict.UNREAD
-    assert failures.value.unread == (_span((EXCLUDED[1], WINDOW[1])),)
+    changes = _line(judged, _reading('etcd_leader_changes').record, 'node="cp1"')
+    assert changes.verdict is gate.Verdict.UNREAD
+    assert changes.value.unread == (_span((WAVE, WINDOW[1])),)
+
+
+def _glitch(name: str) -> tuple[Reading, Glitch]:
+    reading = _reading(name)
+    assert reading.budget is not None
+    assert reading.budget.glitch is not None
+    return reading, reading.budget.glitch
+
+
+def _minutes(span: dt.timedelta) -> float:
+    return span.total_seconds() / 60
+
+
+@pytest.mark.parametrize(
+    ('beyond', 'verdict'),
+    [(dt.timedelta(0), gate.Verdict.HELD), (SCRAPE_INTERVAL, gate.Verdict.BREACHED)],
+    ids=['at-lasting', 'longer'],
+)
+def test_a_heartbeat_burst_is_a_glitch_up_to_its_length(
+    store: Store, proxied: Proxied, beyond: dt.timedelta, verdict: gate.Verdict
+) -> None:
+    """Failures at every scrape from the first to the last of a burst read as one spell of the burst plus the window.
+
+    A spell is the glitch's `lasting` where the burst is that less the
+    reading's window, which passes, and the burst here is that or a scrape
+    longer.
+    """
+    reading, glitch = _glitch('etcd_heartbeat_send_failures')
+    burst = glitch.lasting - reading.window + beyond
+    first = 150 * 60
+    failing = Member(heartbeat_failures=lambda s: int(first <= s <= first + burst.total_seconds()))
+    line = _line(_judged(store, proxied, {'cp2': failing}), reading.record, 'node="cp2"')
+    assert line.verdict is verdict
+    (spell,) = line.value.spells
+    assert spell == gate.Interval(_when(first / 60), _when(first / 60 + _minutes(burst + reading.window)))
+    assert line.value.broken == (spell if verdict is gate.Verdict.BREACHED else None)
+
+
+#: When the first of two glitches below starts, in minutes, inside the window's first stretch.
+FIRST_GLITCH = 110
+
+
+@pytest.mark.parametrize(
+    ('member', 'later', 'verdict'),
+    [
+        ('kubespan', -5, gate.Verdict.BREACHED),
+        ('kubespan', 0, gate.Verdict.HELD),
+        ('kubespan', 5, gate.Verdict.HELD),
+        ('peers', -5, gate.Verdict.BREACHED),
+    ],
+    ids=['two-losses-sooner', 'two-losses-at-apart', 'two-losses-later', 'one-peer-then-another-sooner'],
+)
+def test_a_second_spell_sooner_than_the_glitch_s_apart_is_a_repeat(
+    store: Store, proxied: Proxied, member: str, later: int, verdict: gate.Verdict
+) -> None:
+    """Two losses of a minute on cp1, starting `apart` apart, or five minutes either side of it.
+
+    On etcd's peers, cp1 loses one peer and then the other: each peer's series
+    alone holds one spell, and the member, its series together, holds two.
+    """
+    name = 'kubespan_paths_reachable' if member == 'kubespan' else 'etcd_active_peers'
+    reading, glitch = _glitch(name)
+    second = FIRST_GLITCH + _minutes(glitch.apart) + later
+    lost = (_between(FIRST_GLITCH, FIRST_GLITCH + 1), _between(second, second + 1))
+    if member == 'kubespan':
+        changed = Member(kubespan=lambda s: 0 if any(loss(s) for loss in lost) else 1)
+    else:
+        by_peer: dict[str, Callable[[int], bool]] = dict(zip(('cp2', 'cp3'), lost, strict=True))
+        changed = Member(connected=lambda s, peer: 0 if by_peer[peer](s) else 1)
+    line = _line(_judged(store, proxied, {'cp1': changed}), reading.record, 'node="cp1"')
+    assert line.verdict is verdict
+    assert len(line.value.spells) == 2
+    assert line.value.broken == (line.value.spells[1] if verdict is gate.Verdict.BREACHED else None)
+
+
+@pytest.mark.parametrize(
+    ('healed', 'verdict'),
+    [(-SCRAPE_INTERVAL, gate.Verdict.HELD), (dt.timedelta(minutes=5), gate.Verdict.BREACHED)],
+    ids=['healed-at-the-last-point', 'open-past-the-end'],
+)
+def test_a_spell_open_at_the_window_s_end_breaches_though_short(
+    store: Store, proxied: Proxied, healed: dt.timedelta, verdict: gate.Verdict
+) -> None:
+    """cp3's paths unreachable from four minutes before the window's end, until `healed` from it.
+
+    Healed at the window's last point, the spell ends where the window does
+    and passes; still unreachable there, nothing after the window reads it
+    healed.
+    """
+    reading, glitch = _glitch('kubespan_paths_reachable')
+    lost = _between(WINDOW[1] - 4, WINDOW[1] + _minutes(healed))
+    line = _line(
+        _judged(store, proxied, {'cp3': Member(kubespan=lambda s: 0 if lost(s) else 1)}), reading.record, 'node="cp3"'
+    )
+    assert line.verdict is verdict
+    (spell,) = line.value.spells
+    assert spell.length < glitch.lasting
+    assert line.value.broken == (spell if verdict is gate.Verdict.BREACHED else None)
+
+
+#: Where the holes below start, in minutes, inside the window's first stretch.
+HOLE = 140
+
+#: How much of a hole in a series the store answers from the sample before it,
+#: from its lookback: the first missing point, so a gap starts a scrape later.
+FILLED = SCRAPE_INTERVAL
+
+
+@pytest.mark.parametrize(
+    ('beyond', 'before', 'after', 'verdict'),
+    [
+        (dt.timedelta(0), 1, 1, gate.Verdict.HELD),
+        (SCRAPE_INTERVAL, 1, 1, gate.Verdict.UNREAD),
+        (dt.timedelta(0), 1, 0, gate.Verdict.UNREAD),
+        (dt.timedelta(0), 0, 1, gate.Verdict.UNREAD),
+    ],
+    ids=['short-between-two-inside', 'longer', 'short-before-one-outside', 'short-after-one-outside'],
+)
+def test_a_short_gap_between_values_inside_the_limit_is_read_across(
+    store: Store, proxied: Proxied, beyond: dt.timedelta, before: int, after: int, verdict: gate.Verdict
+) -> None:
+    """A hole in cp1's record of its paths, which the history holds alone of them, as on a minute the history lost.
+
+    The gate reads it as a gap of `_SHORT_GAP`, or a scrape longer, between
+    the store's last point before it, which carries the last sample's value
+    `before` onto the point it fills, and the point after it, whose value is
+    `after`.
+    """
+    reading = _reading('kubespan_paths_reachable')
+    gap = gate._SHORT_GAP + beyond  # pyright: ignore[reportPrivateUsage]
+    last = HOLE * 60 + (FILLED + gap - SCRAPE_INTERVAL).total_seconds()
+
+    def reachable(s: int) -> int | None:
+        if HOLE * 60 < s <= last:
+            return None
+        if s == HOLE * 60:
+            return before
+        return after if s == last + SCRAPE_INTERVAL.total_seconds() else 1
+
+    member = Member(kubespan=reachable)
+    line = _line(_judged(store, proxied, {'cp1': member}), reading.record, 'node="cp1"')
+    assert line.verdict is verdict
+    if verdict is gate.Verdict.UNREAD:
+        start = _when(HOLE) + FILLED
+        assert gate.Interval(start, start + gap) in line.value.unread
 
 
 def test_a_mean_weighs_each_stretch_by_its_length(store: Store, proxied: Proxied) -> None:

@@ -9,9 +9,12 @@ period already past. And the two periods a panel compares are computed under
 one definition, today's. A reading whose inputs the history does not keep is
 drawn from its recorded series instead (`readings.Reading.history_query`). A
 reading measured per node is shown for the control planes. A reading with a
-budget draws it as a line at its limit, so a breach reads at a glance. A
-summary, which holds over a wave's window and which no single point breaches,
-is drawn as no line: the panel's description names it.
+budget draws it as a line at its limit, so a breach reads at a glance, but for
+a budget that passes a glitch (`readings.Glitch`): a point past its line there
+is a spell, which rule 6's per-wave gate lets pass when it is short and not
+soon after another, and the panel's description says so. A summary, which
+holds over a wave's window and which no single point breaches, is drawn as no
+line: the panel's description names it.
 
 **Every panel draws a second period on the same axes**: the same query a
 stretch of time earlier, by the dashboard's variable, which takes any
@@ -34,7 +37,7 @@ from typing import Any
 
 from kluster import conventions
 from kluster.conventions.backup import duration
-from kluster.lib.monitoring.readings import READINGS, Bound, Reading, Resource, Summary
+from kluster.lib.monitoring.readings import READINGS, Bound, Budget, Reading, Resource, Summary
 
 __all__ = (
     'CONFIGMAP',
@@ -113,8 +116,17 @@ def _judged(summary: Summary) -> str:
     )
 
 
+def _passed(budget: Budget | None) -> str:
+    """What glitch past a budget's line the per-wave gate lets pass, for its panel's description."""
+    if budget is None or budget.glitch is None:
+        return ''
+    source = budget.source
+    return f"Rule 6's per-wave gate lets it past the line {budget.glitch.stated} ({source.document} §{source.section})."
+
+
 def _description(reading: Reading) -> str:
-    return ' '.join(it for it in (f'`{reading.record}`.', reading.note, *map(_judged, reading.summaries)) if it)
+    described = (f'`{reading.record}`.', reading.note, _passed(reading.budget), *map(_judged, reading.summaries))
+    return ' '.join(it for it in described if it)
 
 
 def _thresholds(reading: Reading) -> dict[str, Any]:

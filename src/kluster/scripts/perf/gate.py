@@ -16,7 +16,14 @@ baseline whole, since it decides nothing and has no land of its own.
     of the reading at the scrape interval, from a window after each
     stretch's start, so each point's whole window lies inside one stretch
     and a window that straddles an exclusion's edge counts for neither
-    side. The worst point is judged.
+    side. The worst point is judged, or, for a budget that passes a glitch
+    (`readings.Glitch`), its spells: on each member, the runs of points
+    outside the limit a scrape interval apart, the member outside where any
+    of its series is, in time order across the stretches. It breaches on a
+    spell longer than the glitch's `lasting`, on a spell that starts less
+    than its `apart` after the one before, and on a spell whose last point
+    is the window's last, since nothing after the window reads whether it
+    healed.
 -   `Statistic.P99`: the same points at the reading's own window, so they
     are its windows laid end to end, and their 99th percentile by nearest
     rank: the smallest value with at least 99 % of them at or under it.
@@ -29,11 +36,22 @@ baseline whole, since it decides nothing and has no land of its own.
 **Absence is not a pass.** A bounded reading is expected on every control
 plane (`conventions.CLOUD_NODES`) where its `per` holds `node`, and as at
 least one series otherwise. A control plane with no point over part of a
-stretch, or no value for a stretch, is unread there, and so is a reading with
-no node where none of its series has one; an unread bound fails the gate as a
-breach does. A reading with no node judges each of its series by its values
-alone, and a series only the baseline holds decides nothing. A bound's series are those its `scope` selects, matched here
-against each series' labels.
+stretch, but for a short gap read across (below), or no value for a stretch,
+is unread there, and so is a reading with no node where none of its series
+has one; an unread bound fails the gate as a breach does. A reading with no
+node judges each of its series by its values alone, and a series only the
+baseline holds decides nothing. A bound's series are those its `scope`
+selects, matched here against each series' labels.
+
+**A short gap in a budget's points is read across**: one of at most
+`_SHORT_GAP` between two values, each inside the limit at every series of the
+member present there, and never longer than the reading's own window. The
+value after such a gap is read over a window that holds every sample the
+scrape took inside it, so a counter loses nothing there, and what a gap can
+hide is a gauge's dip no longer than the gap itself. A gap is the history's,
+the same minute on every reading, so the rule is the gate's and no
+reading's. A longer gap, one beside a value outside the limit, and one at a
+stretch's start or end, with a value on one side only, stay unread.
 
 **Each query goes to the history store** through the API server's service
 proxy (`perf.cluster.history`), with `nocache=1`: the store's rollup cache
@@ -52,7 +70,7 @@ import logging
 import math
 import re
 import urllib.parse
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -68,6 +86,7 @@ from kluster.lib.monitoring.readings import (
     READINGS,
     Bound,
     Budget,
+    Glitch,
     Over,
     Reading,
     Statistic,
@@ -97,6 +116,10 @@ _NODE = 'node'
 
 #: The percentile a `Statistic.P99` takes, by nearest rank.
 _PERCENTILE = 0.99
+
+#: The longest gap between two of a budget's values inside its limit that is
+#: read across rather than unread: a minute or two missing from the history.
+_SHORT_GAP = dt.timedelta(minutes=2)
 
 
 class Refused(ValueError):
@@ -365,6 +388,10 @@ class Value:
     unread: tuple[Interval, ...] = ()
     mean: float | None = None
     """For a reading with no bound: the mean of its points beside their maximum."""
+    spells: tuple[Interval, ...] = ()
+    """For a budget that passes a glitch: each run of the member's points outside the limit."""
+    broken: Interval | None = None
+    """The first of `spells` the glitch does not pass: too long, too soon after the one before, or open at the end."""
 
     def __str__(self) -> str:
         if self.value is None:
@@ -372,7 +399,8 @@ class Value:
         shown = f'{self.value:.6g}'
         if self.mean is not None:
             shown = f'mean {self.mean:.6g}, max {shown}'
-        return f'{shown} at {self.when}' if self.when else shown
+        shown = f'{shown} at {self.when}' if self.when else shown
+        return f'{shown} in spells {", ".join(map(str, self.spells))}' if self.spells else shown
 
 
 @dataclass(frozen=True)
@@ -395,6 +423,8 @@ class Line:
             return None
         if self.value.unread or self.value.value is None:
             return Verdict.UNREAD
+        if isinstance(self.bound, Budget) and self.bound.glitch is not None:
+            return Verdict.HELD if self.value.broken is None else Verdict.BREACHED
         return Verdict.BREACHED if _outside(self.bound, self.value.value) else Verdict.HELD
 
     def __str__(self) -> str:
@@ -408,7 +438,8 @@ class Line:
             elif verdict is Verdict.UNREAD:
                 words.append(f'UNREAD {_gaps(self.value)}')
             elif verdict is Verdict.BREACHED:
-                words.append(f'BREACHED at {self.value.when}' if self.value.when else 'BREACHED')
+                at = self.value.broken or self.value.when
+                words.append(f'BREACHED at {at}' if at else 'BREACHED')
             else:
                 words.append(str(verdict))
         return '  '.join(words)
@@ -438,6 +469,8 @@ class _Read:
     """Each series' values, with when each was read."""
     unread: dict[str, list[Interval]] = field(default_factory=dict[str, list[Interval]])
     """Where each member had no value."""
+    points: dict[Labels, list[tuple[int, float]]] = field(default_factory=dict[Labels, list[tuple[int, float]]])
+    """Each series' points, as milliseconds and values, where they were read at a step."""
 
 
 def _ms_of(span: dt.timedelta) -> int:
@@ -448,16 +481,43 @@ def _at(ms: int) -> dt.datetime:
     return dt.datetime.fromtimestamp(ms / 1000, dt.UTC)
 
 
-def _gaps_in(stamps: Sequence[int], start: dt.datetime, end: dt.datetime, step: dt.timedelta) -> list[Interval]:
-    """Where a member's points, every `step` from `start` to `end`, are missing."""
-    edges = [_ms(start), *sorted(set(stamps)), _ms(end)]
-    return [Interval(_at(a), _at(b)) for a, b in itertools.pairwise(edges) if b - a > _ms_of(step)]
+#: Whether a gap between two of a member's points, each in milliseconds, is read across.
+type Across = Callable[[int, int], bool]
+
+
+def _gaps_in(
+    stamps: Sequence[int], start: dt.datetime, end: dt.datetime, step: dt.timedelta, across: Across | None = None
+) -> list[Interval]:
+    """Where a member's points, every `step` from `start` to `end`, are missing, but for a gap read `across`."""
+    held = set(stamps)
+    edges = [_ms(start), *sorted(held), _ms(end)]
+    return [
+        Interval(_at(a), _at(b))
+        for a, b in itertools.pairwise(edges)
+        if b - a > _ms_of(step) and not (across is not None and a in held and b in held and across(a, b))
+    ]
+
+
+def _short(reading: Reading, inside: Callable[[float], bool], values: Mapping[int, Sequence[float]]) -> Across:
+    """A gap no longer than `_SHORT_GAP` or the reading's window, between two points where every value is `inside`."""
+    longest = _ms_of(min(_SHORT_GAP, reading.window))
+    return lambda a, b: b - a <= longest and all(inside(value) for at in (a, b) for value in values[at])
 
 
 def _every(
-    api: Api, reading: Reading, spans: Sequence[Interval], step: dt.timedelta, which: str, scope: Scope
+    api: Api,
+    reading: Reading,
+    spans: Sequence[Interval],
+    step: dt.timedelta,
+    which: str,
+    scope: Scope,
+    inside: Callable[[float], bool] | None = None,
 ) -> _Read:
-    """The reading's points over each span at `step`, each counted where its whole window lies inside the span."""
+    """The reading's points over each span at `step`, each counted where its whole window lies inside the span.
+
+    Where `inside` is given, a short gap between two points at which every
+    value is inside is read across rather than unread (`_short`).
+    """
     read = _Read()
     window = reading.window
     for span in spans:
@@ -470,14 +530,19 @@ def _every(
         if start > span.end:
             continue
         log.info('reading %s every %s over %s of the %s', reading.record, duration(step), span, which)
-        stamps: dict[str, list[int]] = {}
+        stamps: dict[str, dict[int, list[float]]] = {}
         for labels, series in _points(api, reading.history_query, start, span.end, step).items():
             if not scope(labels):
                 continue
             read.values.setdefault(labels, []).extend((value, _stamp(_at(at))) for at, value in series)
-            stamps.setdefault(_covered(reading, labels), []).extend(at for at, _ in series)
+            read.points.setdefault(labels, []).extend(series)
+            held = stamps.setdefault(_covered(reading, labels), {})
+            for at, value in series:
+                held.setdefault(at, []).append(value)
         for member in {*stamps, *_expected(reading), *read.unread}:
-            read.unread.setdefault(member, []).extend(_gaps_in(stamps.get(member, []), start, span.end, step))
+            values = stamps.get(member, {})
+            across = None if inside is None else _short(reading, inside, values)
+            read.unread.setdefault(member, []).extend(_gaps_in(list(values), start, span.end, step, across))
     return read
 
 
@@ -555,14 +620,54 @@ def _mean_of(lengths: Mapping[str, float]) -> Taken:
     return taken
 
 
+def _spells(points: Iterable[tuple[int, float]], outside: Callable[[float], bool]) -> tuple[Interval, ...]:
+    """The runs of points outside a scrape interval apart, each from its first point to its last plus an interval."""
+    step = _ms_of(SCRAPE_INTERVAL)
+    runs: list[list[int]] = []
+    for at in sorted({at for at, value in points if outside(value)}):
+        if runs and at - runs[-1][1] <= step:
+            runs[-1][1] = at
+        else:
+            runs.append([at, at])
+    return tuple(Interval(_at(first), _at(last + step)) for first, last in runs)
+
+
+def _broken(glitch: Glitch, spells: Sequence[Interval], end: dt.datetime) -> Interval | None:
+    """The first spell `glitch` does not pass: longer than it lasts, too soon after the one before, or open at `end`."""
+    for previous, spell in zip((None, *spells), spells, strict=False):
+        if (
+            spell.length > glitch.lasting
+            or (previous is not None and spell.start - previous.start < glitch.apart)
+            or spell.end > end
+        ):
+            return spell
+    return None
+
+
+def _glitched(
+    reading: Reading, read: _Read, budget: Budget, glitch: Glitch, end: dt.datetime, members: Mapping[str, Value]
+) -> dict[str, Value]:
+    """Each member's value with its spells, its series' together, and the one that breaks `glitch` before `end`."""
+    points: dict[str, list[tuple[int, float]]] = {}
+    for labels, series in read.points.items():
+        points.setdefault(_member(reading, labels), []).extend(series)
+    spelled: dict[str, Value] = {}
+    for member, value in members.items():
+        spells = _spells(points.get(member, ()), lambda held: _outside(budget, held))
+        spelled[member] = dataclasses.replace(value, spells=spells, broken=_broken(glitch, spells, end))
+    return spelled
+
+
 def _budget(api: Api, reading: Reading, budget: Budget, period: Period, which: str) -> dict[str, Value]:
     spans = (period.span(),) if budget.peaks else period.stretches()
     scope = _matches(budget.scope)
     if budget.over is Over.WHOLE:
         return _judged(reading, _whole(api, reading, spans, which, scope), budget.bound, _sum)
-    return _judged(
-        reading, _every(api, reading, spans, SCRAPE_INTERVAL, which, scope), budget.bound, _worst(budget.bound)
-    )
+    read = _every(api, reading, spans, SCRAPE_INTERVAL, which, scope, inside=lambda value: not _outside(budget, value))
+    members = _judged(reading, read, budget.bound, _worst(budget.bound))
+    if budget.glitch is None:
+        return members
+    return _glitched(reading, read, budget, budget.glitch, period.window.end, members)
 
 
 def _summary(api: Api, reading: Reading, summary: Summary, period: Period, which: str) -> dict[str, Value]:

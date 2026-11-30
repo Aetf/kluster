@@ -3356,11 +3356,19 @@ cluster's reading has no soak before it, so it names its own window as
     whole of each stretch, for a count; as the mean over the stretches;
     or as the 99th percentile of the reading's windows laid end to end.
     A bound that rule 6's peak clause names holds from the first land to
-    the end of the soak, the excluded peaks included.
+    the end of the soak, the excluded peaks included. A bound that passes
+    a glitch is judged by its spells, each run of its windows outside
+    the limit, and breaches on a spell longer than the glitch allows, on
+    a second spell starting within the glitch's time of the one before
+    it on the same control plane, or on a spell still open where the
+    window ends ([cluster/migration.md](cluster/migration.md) §0 rule 6).
 -   **A bound with no value on a control plane**, over any part of a
     stretch, is unread there, and an unread bound fails as a breach
-    does: a member down, an exporter unscraped or a gap in the history
-    reads the same way. The pods left unscheduled are read across the
+    does: a member down, an exporter unscraped or a longer gap in the
+    history reads the same way. A gap short enough for rule 6 to read
+    across, between two values inside the limit, is not unread; a gap
+    beside a value outside the limit, or at a stretch's start or end,
+    is. The pods left unscheduled are read across the
     cluster rather than per control plane: each pod is judged by its own
     values, the reading is unread only where none of its series has a
     value, and a pod that only the baseline holds decides nothing.
@@ -3369,9 +3377,11 @@ cluster's reading has no soak before it, so it names its own window as
 per control plane, with the reading's record, the member, how it is
 taken, the value and when, the baseline's value, the limit with the
 canon's phrase, and `held`, `BREACHED` or `UNREAD` with the times it has
-no value. A line per reading with no bound follows, its mean and its
-maximum beside the baseline's, which decides nothing. It exits 0 where
-every bound held, and 3 where any was breached or unread.
+no value. A bound that passes a glitch prints each spell, the window's
+and the baseline's, and a breach names the spell it is at. A line per
+reading with no bound follows, its mean and its maximum beside the
+baseline's, which decides nothing. It exits 0 where every bound held,
+and 3 where any was breached or unread.
 
 **Record** the output whole on the wave's issue. A breach or an unread
 bound stops the next wave and goes to the operator with its line; the
