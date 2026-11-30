@@ -75,6 +75,12 @@ the difference. The same sources bound the boot volume's writes other than
 etcd's from above (nodes.md §1.2 rule 2), which is the side a budget can be
 held on: every WAL fsync and backend commit is at least one write of etcd's.
 
+**A pod left unscheduled is read from kube-state-metrics' `PodScheduled`
+condition**, whatever holds it there: a node short of CPU or memory, an
+affinity, a claim on a node that is down. Neither the scheduler's event nor
+its message is kept anywhere, and the condition says only that the pod is
+unscheduled, not why, so the cause is read off the pod the reading names.
+
 **KubeSpan's paths are read through what crosses them**, since KubeSpan
 exports no peer's state as a series: between control planes, each etcd member's connected peers;
 from each node to every other, its Cilium agent's health probes of every
@@ -426,7 +432,11 @@ def _etcd() -> tuple[Reading, ...]:
             resource=Resource.ETCD,
             per=member,
             budget=Budget(
-                limit=0.010, bound=Bound.AT_MOST, stated='WAL fsync p99 under 10 ms in every 5 minutes', source=_GATE
+                limit=0.010,
+                bound=Bound.AT_MOST,
+                stated='WAL fsync p99 under 10 ms in every 5 minutes',
+                source=_GATE,
+                peaks=True,
             ),
         ),
         Reading(
@@ -459,6 +469,7 @@ def _etcd() -> tuple[Reading, ...]:
                 bound=Bound.AT_MOST,
                 stated='backend commit p99 under 25 ms over every 5 minutes',
                 source=_NODES_DISK,
+                peaks=True,
             ),
         ),
         Reading(
@@ -791,6 +802,7 @@ def _disk() -> tuple[Reading, ...]:
                 source=_GATE,
                 scope='volume="boot"',
                 over=Over.WHOLE,
+                peaks=True,
             ),
         ),
         Reading(
@@ -1047,6 +1059,27 @@ def _limits(resource: str, window: dt.timedelta) -> str:
     )
 
 
+def _unscheduled(window: dt.timedelta) -> str:
+    """1 for each pod left unscheduled over the whole window, and one series of 0 while kube-state-metrics reports a pod.
+
+    kube-state-metrics publishes a pod's `PodScheduled` condition as one
+    series per status, 1 on the condition's current status and 0 on the
+    others (`createPodStatusScheduledFamilyGenerator`, `internal/store/pod.go`,
+    and `addConditionMetrics`, `internal/store/utils.go`, at kube-state-metrics
+    v2.19.1). A pod counts where its condition was false at every sample of
+    the window and it was read at the window's start, so a pod created inside
+    the window counts only once a whole window of it has passed. The series
+    of 0 is what makes a kube-state-metrics gone silent read as no value
+    rather than as no pod left unscheduled.
+    """
+    unscheduled = series('kube_pod_status_scheduled', 'condition="false"', job=KUBE_STATE_METRICS_JOB)
+    over = duration(window)
+    return (
+        f'(max by (namespace, pod) (min_over_time({unscheduled}[{over}]) and {unscheduled} offset {over}) == 1)'
+        f' or (0 * count({unscheduled}))'
+    )
+
+
 def _memory_used(window: dt.timedelta) -> str:
     """Each control plane's memory in use over the window: its total less its available, each its mean."""
     total = series('node_memory_MemTotal_bytes', CONTROL_PLANE, job=NODE_EXPORTER_JOB)
@@ -1125,6 +1158,32 @@ def _load_classes() -> tuple[Reading, ...]:
             title='Memory limits of the pods',
             resource=Resource.LOAD_CLASSES,
             per=('node',),
+        ),
+        Reading(
+            # Five minutes is the scheduler's own bound on how long a pod
+            # waits between tries once it was found unschedulable
+            # (`DefaultPodMaxInUnschedulablePodsDuration`,
+            # `pkg/scheduler/backend/queue/scheduling_queue.go` at Kubernetes
+            # v1.34.0), so a pod read here was refused again on a retry,
+            # where one that waited out another pod's termination was not.
+            name='pods_unscheduled',
+            window=_FIVE,
+            compute=_unscheduled,
+            unit='short',
+            title='Pods left unscheduled',
+            resource=Resource.LOAD_CLASSES,
+            per=('namespace', 'pod'),
+            budget=Budget(
+                limit=0,
+                bound=Bound.AT_MOST,
+                stated='no pod left unscheduled for 5 minutes',
+                source=_GATE,
+                scope='',
+            ),
+            note=(
+                'Any pod, for any cause: 1 for a pod unscheduled at every sample of five minutes, and one series '
+                'of 0 beside them while kube-state-metrics reports a pod. Read the cause off the pod it names.'
+            ),
         ),
     )
 

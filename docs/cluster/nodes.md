@@ -238,6 +238,8 @@ scheduler places on the node, each written in `etcd-disk-writer`
     WAL fsync p99 under 10 ms and backend commit p99 under 25 ms over
     every 5 minutes, the targets of etcd's
     [FAQ](https://etcd.io/docs/v3.6/faq/), and no WAL fsync over 1 s.
+    Every wave's gate holds all three through the wave's peaks, the
+    windows it excludes from its soak included (migration.md §0 rule 6).
 2.  **Rule: steady writers other than etcd** — logs, claims, VolSync's
     movers — **stay under a tenth of the volume**: 300 IOPS and
     2.4 MB/s, averaged over an hour.
@@ -249,7 +251,8 @@ scheduler places on the node, each written in `etcd-disk-writer`
     size: how many images the kubelet pulls at once, how many objects
     an apply creates at once, and the writes of the containers in the
     `blockio` class. The shaping below bounds the first two, and rule 5
-    the third.
+    the third. Every wave's gate holds the throttle at 0 through the
+    wave's peaks, as it holds rule 1 (migration.md §0 rule 6).
 4.  **hath's cache I/O is on its own volume**, outside this budget.
 5.  **Rule: an application's writes to the boot volume run in
     containerd's `blockio` class `etcd-disk-writer`**, which caps each
@@ -376,8 +379,9 @@ each followed by `fdatasync`.
 -   **One pull's own rate is beyond what either bound reaches.**
     Whether one pull at a time, with four operations in flight, keeps
     etcd within rule 1 is read at the next from-scratch rebuild
-    (Aetf/kluster-ops#785); if it does not, buying disk performance is
-    the operator's decision on that issue.
+    (Aetf/kluster-ops#785), and at every wave's land by the wave's gate;
+    if it does not, buying disk performance is the operator's decision
+    on that issue.
 -   **A worker's pulls are not bounded**: its disk holds no etcd.
 
 **The `blockio` class** holds the writes of each container in it to the
