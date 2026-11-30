@@ -50,7 +50,8 @@
 # so a lookup that fails, a connection refused, reset or timed out, an answer
 # cut off and a 5xx are the network's or B2's moment rather than a finding,
 # and a run that fails on one waits a whole period for the next. Every call
-# here goes through `fetch`, which hands `curl` `--retry` with
+# here but the upload, which B2 asks to have tried at a new address (below),
+# goes through `fetch`, which hands `curl` `--retry` with
 # `--retry-all-errors`, under `--fail`. `--retry` alone tries again only what
 # `curl` counts transient, a timeout, a failed lookup, a 408, a 429 and the
 # 5xx of an overloaded server or gateway (`--retry` in `curl`'s manual);
@@ -72,6 +73,50 @@
 # file of its own (`--retry-all-errors` in `curl`'s manual), so every answer
 # is written to a file under `WORK`, and read from there.
 #
+# **An upload that fails goes to a new address.** `b2_upload_file` goes to
+# the address `b2_get_upload_url` hands out, one of B2's servers, with the
+# upload token that call hands out beside it, and B2's contract for it is
+# that a failure of the upload itself is answered with a new address and
+# another try, up to five addresses
+# (https://www.backblaze.com/docs/cloud-storage-upload-files-with-the-native-api):
+# a connection that cannot be made or times out, a broken pipe while
+# sending, a timeout waiting for the answer, a 408 and any 5xx; and a 401
+# whose code is `expired_auth_token` or `bad_auth_token`, an upload token
+# expired or not valid, which the operation's reference answers with "Call
+# b2_get_upload_url again to get a new one"
+# (https://www.backblaze.com/apidocs/b2-upload-file). A 429 is B2 asking for
+# fewer requests, which that page's example code answers by waiting longer
+# each time before it tries again; so does `b2_put`, waiting `RETRY_DELAY`
+# seconds before the first new address a 429 asks for, or a second where
+# that is 0, and twice as long before each next one. Every other answer is a
+# problem with the request that another try does not mend, a 401
+# `unauthorized` among them: a token that is valid and not allowed the call.
+# Trying the same address again is what that contract rules out, so the
+# upload is the one call `fetch` does not make: `b2_put` hands each try to
+# `curl` once, with no `--retry` and no `--fail`, so that any HTTP answer
+# exits 0 with B2's body in a file of its own, and `curl` writes the status
+# of the last answer it read on its standard output (`--write-out
+# '%{http_code}'`), `000` where none came. A final status, 200 or above, is
+# B2's verdict on the request, read as the contract reads it. A try that
+# brings back no status, or only the interim `100 Continue` that `curl`
+# waits for before it sends a large body, the connection then closed or
+# broken before a final answer (a non-zero exit), or a 2xx whose answer was
+# cut off (a non-zero exit too), is a failure of the connection, which the
+# contract names in each of the forms it lists, and in any form leaves the
+# request unjudged. Before each new address `b2_put` says which address failed and
+# why, below the line `curl` writes for a connection's failure. The requests
+# for an address are calls like any other, through `fetch`.
+#
+# **`b2_put` asks for a new address only within `RETRY_TIME` of its first**,
+# beside the count, and a 429's wait comes before that check. A round is one
+# request for an address, which ends within `RETRY_TIME` and one try more
+# like every call, and one upload try, cut off after `CALL_TIMEOUT`; so a
+# `b2_put` that keeps failing ends within twice `RETRY_TIME` and twice
+# `CALL_TIMEOUT`, six minutes, where five rounds of whole calls could take
+# twenty. The one job that uploads, the history store's backup, runs it after
+# `vmbackup` under a deadline of 25 minutes
+# (`conventions.schedule.METRICS_BACKUPS`).
+#
 # Every function fails, naming what it could not read, where B2 does not
 # answer within that time.
 
@@ -81,6 +126,7 @@ CALL_TIMEOUT=${CALL_TIMEOUT:-60}
 RETRY_TIME=${RETRY_TIME:-120}
 RETRY_DELAY=${RETRY_DELAY:-0}
 RETRY_COUNT=1000
+UPLOAD_ADDRESSES=5
 B2_VERSION=v4
 
 # json_field NAME: the string value under NAME in the JSON object on stdin,
@@ -228,20 +274,67 @@ b2_cat() {
 	fi
 }
 
-# b2_put NAME FILE: the contents of FILE as the current file NAME.
+# b2_put NAME FILE: the contents of FILE as the current file NAME, tried at a
+# new upload address where an upload fails as B2 names (the header).
 b2_put() {
-	if ! answer=$(b2_call "$WORK/b2-account" "$B2_API_URL/b2api/$B2_VERSION/b2_get_upload_url" \
-		--data "{\"bucketId\":\"$B2_BUCKET_ID\"}"); then
-		echo "the backup bucket gave no address to upload $1 to" >&2
-		return 1
-	fi
-	upload_url=$(printf '%s' "$answer" | json_field uploadUrl)
-	upload_token=$(printf '%s' "$answer" | json_field authorizationToken)
 	sha=$(sha1sum <"$2" | cut -d ' ' -f 1)
-	printf 'Authorization: %s\nX-Bz-File-Name: %s\nContent-Type: text/plain\nX-Bz-Content-Sha1: %s\n' \
-		"$upload_token" "$1" "$sha" >"$WORK/b2-upload"
-	if ! b2_call "$WORK/b2-upload" "$upload_url" --data-binary "@$2" >/dev/null; then
-		echo "the backup bucket did not take $1" >&2
+	if [ -z "$sha" ]; then
+		echo "$2 could not be read to upload as $1" >&2
 		return 1
 	fi
+	started=$(date +%s)
+	address=1
+	pause=$(awk -v delay="$RETRY_DELAY" 'BEGIN { print (delay > 0 ? delay : 1) }')
+	while :; do
+		if ! answer=$(b2_call "$WORK/b2-account" "$B2_API_URL/b2api/$B2_VERSION/b2_get_upload_url" \
+			--data "{\"bucketId\":\"$B2_BUCKET_ID\"}"); then
+			echo "the backup bucket gave no address to upload $1 to" >&2
+			return 1
+		fi
+		upload_url=$(printf '%s' "$answer" | json_field uploadUrl)
+		upload_token=$(printf '%s' "$answer" | json_field authorizationToken)
+		if [ -z "$upload_url" ] || [ -z "$upload_token" ]; then
+			echo "the backup bucket's answer for an address to upload $1 to named no address or token" >&2
+			return 1
+		fi
+		printf 'Authorization: %s\nX-Bz-File-Name: %s\nContent-Type: text/plain\nX-Bz-Content-Sha1: %s\n' \
+			"$upload_token" "$1" "$sha" >"$WORK/b2-upload"
+		rm -f "$WORK/b2-uploaded"
+		exit_status=0
+		status=$(curl --no-progress-meter --max-time "$CALL_TIMEOUT" -H "@$WORK/b2-upload" --data-binary "@$2" \
+			-o "$WORK/b2-uploaded" --write-out '%{http_code}' "$upload_url") || exit_status=$?
+		code=
+		[ ! -s "$WORK/b2-uploaded" ] || code=$(json_field code <"$WORK/b2-uploaded")
+		case $status in
+		2??)
+			[ "$exit_status" -ne 0 ] || return 0
+			why="its answer was cut off (curl exit $exit_status)"
+			;;
+		000 | 1??) why="no answer came (curl exit $exit_status)" ;;
+		408 | 429 | 5??) why="it answered $status $code" ;;
+		*)
+			if [ "$status" != 401 ] || { [ "$code" != expired_auth_token ] && [ "$code" != bad_auth_token ]; }; then
+				echo "the backup bucket refused $1: $status $code" >&2
+				return 1
+			fi
+			why="its upload token is refused, $code"
+			;;
+		esac
+		failed="the backup bucket did not take $1 at upload address $address of $UPLOAD_ADDRESSES: $why"
+		if [ "$address" -ge "$UPLOAD_ADDRESSES" ]; then
+			echo "$failed, the last address to try" >&2
+			return 1
+		fi
+		if [ "$status" = 429 ]; then
+			echo "$failed; waiting $pause seconds before asking for a new address" >&2
+			sleep "$pause"
+			pause=$(awk -v pause="$pause" 'BEGIN { print pause * 2 }')
+		fi
+		if [ $(($(date +%s) - started)) -ge "$RETRY_TIME" ]; then
+			echo "$failed, and the $RETRY_TIME seconds to ask for another are spent" >&2
+			return 1
+		fi
+		echo "$failed; asking for a new address, $((address + 1)) of $UPLOAD_ADDRESSES" >&2
+		address=$((address + 1))
+	done
 }
