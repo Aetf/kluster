@@ -1475,9 +1475,8 @@ advertisement from the worker (bogus-prefix test, cluster-infra.md
 §2); a prefix-scoped B2 key cannot list/delete a foreign prefix
 (storage.md §4), by the prefix-isolation item below; in the first
 wave rather than the gate, since an empty cluster runs no
-authentication service ([physical/bring-up.md](../physical/bring-up.md)
-§6), the ExternalAuth filter fails closed with Authelia down *and* the
-standing auth canary alerts (cluster-infra.md §2);
+authentication service, the ExternalAuth filter fails closed with
+Authelia down *and* the standing auth canary alerts (cluster-infra.md §2);
 the Talos ingress firewall drops an undeclared port on a node
 primary IP, **and** a declared raw TCP/UDP LoadBalancer service port
 serves with no firewall entry (the BPF-precedence check — failure
@@ -1504,7 +1503,8 @@ order is time order, and a listing leaves out hidden files, so that
 snapshot is the next the bucket hides. The item also reads the
 snapshots' uploader key, `etcd`, which is `writeFiles` alone: it is
 refused the listing the reader makes. The item therefore runs once a
-snapshot has been uploaded, which is from bring-up stage 6 on. Every
+snapshot has been uploaded, which is once the sitting of
+credentials.md §4.1 stage 11 has sealed the snapshots' writer key. Every
 call is version 4 of the native API, the one version on which B2
 authorizes a key restricted through `bucketIds`, as each of these
 is. From the root of the checkout that holds `.credentials/`, with

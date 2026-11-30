@@ -41,10 +41,6 @@ Documents:
     tracker's removal commit has landed (`kluster-ops#79`) and the
     procedures it holds that outlive it have moved out
     (`kluster-ops#654`).
--   **[bring-up.md](bring-up.md)** — the one sequence from that window
-    to a verified, empty cluster: who runs each step, what it waits for,
-    its gate, and what a failure costs. It retires when its last stage
-    has run.
 -   **[gateway.md](gateway.md)** — the UDM as a system: the ZeroTier
     network design (roster, routes, CI-confining flow rules, cutover
     order), recovery playbooks, and the firewall target state

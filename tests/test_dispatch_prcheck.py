@@ -48,7 +48,7 @@ OPERATIONS = '\n'.join(
 )
 BASE = {
     'docs/operations.md': OPERATIONS,
-    'docs/physical/bring-up.md': '# Bring-up\n\nThe first boot.\n',
+    'docs/physical/gateway.md': '# Gateway\n\nThe device.\n',
     'src/app.py': 'URL = "https://github.com/Aetf/kluster"\n',
 }
 
@@ -159,20 +159,20 @@ def _findings(report: prcheck.Report, check: Check) -> list[str]:
 
 
 def test_a_path_outside_the_brief_and_a_hunk_outside_its_section_are_found(tmp_path: Path, repository: Path) -> None:
-    # Aetf/kluster#909: `docs/physical/bring-up.md` was outside the brief, and
-    # the brief owned `docs/operations.md` in its §3.5 only.
+    # `docs/physical/gateway.md` is outside the brief, and the brief owns
+    # `docs/operations.md` in its §3.5 only.
     report = _gates(
         tmp_path,
         repository,
         {
             'docs/operations.md': OPERATIONS.replace('What step 3.6 does.', 'What step 3.6 does now.'),
-            'docs/physical/bring-up.md': '# Bring-up\n\nThe first boot, and the second.\n',
+            'docs/physical/gateway.md': '# Gateway\n\nThe device, and its overlay.\n',
         },
     )
 
     assert _findings(report, Check.OWNED) == [
         'docs/operations.md:15–15 lies outside §3.5, lines 9–12 at the base',
-        'docs/physical/bring-up.md is outside the owned paths',
+        'docs/physical/gateway.md is outside the owned paths',
     ]
 
 
@@ -269,14 +269,14 @@ def test_the_sweep_folds_the_lines_it_reads(tmp_path: Path, repository: Path) ->
 
 
 def test_a_file_the_change_deletes_is_no_host_name(tmp_path: Path, repository: Path) -> None:
-    # `bring-up.md` reads as a dotted name, and after the deletion only the
+    # `gateway.md` reads as a dotted name, and after the deletion only the
     # base's paths hold it.
     report = _gates(
         tmp_path,
         repository,
-        {'docs/physical/bring-up.md': None},
+        {'docs/physical/gateway.md': None},
         owned='[docs/]',
-        extra='`bring-up.md` moves into the runbook.',
+        extra='`gateway.md` moves into the runbook.',
     )
 
     assert _findings(report, Check.HOSTS) == []

@@ -2214,9 +2214,9 @@ the MAC the worker's domain declares on the premise that the worker
 forms an EUI-64 link-local from it. A different address means that
 premise does not hold here, and the gateway's IPv6 routes will point at
 an address nothing holds; the session will still come up and report
-nothing. It is settled now, while nothing routes through it, and not at
-bring-up.md stage 6, where it would show only as an IPv6 VIP that does
-not answer.
+nothing. It is settled now, while nothing routes through it, and not
+once the BGP session is up, where it would show only as an IPv6 VIP
+that does not answer.
 
 **etcd's disk** is declarative/physical.md §6's etcd fsync item, both
 of its halves: the reading of etcd's fsync histogram against

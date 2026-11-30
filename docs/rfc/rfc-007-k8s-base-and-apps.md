@@ -70,7 +70,7 @@
     declares no SealedSecret and warns naming it until the bring-up's gate
     has passed, and the operator's sealing sitting adds the three values
     as one commit to the stack file
-    ([physical/bring-up.md](../physical/bring-up.md) §1,
+    (physical/bring-up.md §1,
     [rfc-008](rfc-008-workload-migration.md) §10).
 *   **Updated:** 2026-11-11 — §9.1 and §14 slice 12, as the application
     base built it: slice 12 is cut in two
@@ -225,6 +225,10 @@
     stands
     ([declarative/physical.md](../declarative/physical.md) §2,
     [declarative/cluster-infra.md](../declarative/cluster-infra.md) §1).
+*   **Updated:** 2026-11-30 — the bring-up has run, and its runbook,
+    physical/bring-up.md, is gone: the links to it are plain text, and
+    the sealing sitting they name is
+    [credentials.md](../credentials.md) §4.1 stage 11.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -448,7 +452,7 @@ it**, and what reads it stays pending: the issuer's certificates, the
 BGP session and alertmanager's receiver. The operator's sealing sitting
 then adds the three values as one commit to `Pulumi.k8s-base.yaml`, and
 no code changes with it
-([physical/bring-up.md](../physical/bring-up.md) §1 and stage 6). The
+(physical/bring-up.md §1 and stage 6). The
 tolerance is a dated exception to the rule that a value a program cannot
 run without stops the run at the read ([style/pulumi.md](../style/pulumi.md),
 "Layering"): slice 9 builds it, in `kluster.lib.k8s.sealed_value`, with

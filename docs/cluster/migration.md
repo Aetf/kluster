@@ -119,7 +119,7 @@ owns sequencing, data movement, and teardown.
         another land's image pulls, a claim streamed through the API
         server, hath's warm copy. Each reading over it is recorded beside the
         previous soak's value. Wave A1's baseline is 24 hours of the
-        empty cluster after the bring-up's gate (§1 item 4).
+        empty cluster after the verification gate (§1 item 4).
     -   **A wave moves on only when, on every control plane:**
         1.  **etcd**: WAL fsync p99 under 10 ms in every 5 minutes, and
             no fsync over 1 s; backend commit p99 under 25 ms; mean
@@ -193,8 +193,10 @@ owns sequencing, data movement, and teardown.
 
 ## 1. Phase 0 — foundations (before any app moves)
 
-[physical/bring-up.md](../physical/bring-up.md) orders these as one
-runbook, from the gateway window to a verified, empty cluster.
+These run once, from the gateway window to a verified, empty cluster.
+What of them a rebuild of the cluster runs again is
+[operations.md](../operations.md) §3.5, and the sittings that seal its
+values are [credentials.md](../credentials.md) §4.1, stages 11 and 12.
 
 1.  Manual preconditions: OCI tenancy on PAYG (home region choice is
     permanent), the homelab host-prep aconfmgr change-set (bridge,
@@ -252,10 +254,9 @@ runbook, from the gateway window to a verified, empty cluster.
     fsync among them. **No app migrates until this gate passes** —
     every item is cheaper to fix on an empty cluster. ExternalAuth
     failing closed and the auth canary need what the first wave
-    brings, and move to it
-    ([physical/bring-up.md](../physical/bring-up.md) §6).
-5.  **Handing over to the first wave** (bring-up.md's last stage), after
-    `physical` has applied `conventions.backup.BACKED_NAMESPACES`, which
+    brings, and move to it (declarative/physical.md §6).
+5.  **Handing over to the first wave** (credentials.md §4.1 stage
+    12), after `physical` has applied `conventions.backup.BACKED_NAMESPACES`, which
     lists every namespace the waves back up, so every writer key
     exists:
     -   **The legacy sealing key is carried by hand**, from the
@@ -263,7 +264,10 @@ runbook, from the gateway window to a verified, empty cluster.
         the two clusters' API servers that writes it to no file, and the
         controller is restarted to read it. The certificate the
         controller serves is then confirmed to be the cluster's own,
-        since a restored key can become the one that seals. A rebuild of
+        since a restored key can become the one that seals. A controller
+        keeps every key it holds, so a carried key that went wrong is
+        deleted, the controller restarted, and the carry repeated, with
+        nothing already opened lost. A rebuild of
         the cluster before the decommission takes the key with etcd, and
         carries and confirms it again the same way (operations.md §3.5,
         step 9). The key has no channel of its own: its last use is the

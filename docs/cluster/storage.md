@@ -787,7 +787,7 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     -   **Sealed values**: the snapshot job's key and the
         restore-verify's two values are sealed into `k8s-base`, which
         declares each CronJob with them and stops at the read of a value
-        it does not hold (physical/bring-up.md §1). Snapshots taken before the `k8s-base`
+        it does not hold (credentials.md §1 rule 6). Snapshots taken before the `k8s-base`
         apply that added the restore-verify's recipient carry the
         escrowed generations alone, and leave the listing within 14
         days.
