@@ -1627,6 +1627,19 @@ def _phase(
     return series('kube_pod_status_phase', labels, points, until)
 
 
+def _scheduled(
+    name: str, points: Mapping[dt.timedelta, Point], until: dt.timedelta, namespace: str = 'blog'
+) -> list[Series]:
+    """kube-state-metrics' series of a pod's `PodScheduled` condition, one per status: `points` are the true one's."""
+    labels = {JOB_LABEL: KUBE_STATE_METRICS_JOB, 'namespace': namespace, 'pod': name, 'uid': f'uid-{name}'}
+    unscheduled = {at: 1 - point for at, point in points.items() if isinstance(point, (int, float))}
+    return [
+        series('kube_pod_status_scheduled', {**labels, 'condition': 'true'}, points, until),
+        series('kube_pod_status_scheduled', {**labels, 'condition': 'false'}, unscheduled, until),
+        series('kube_pod_status_scheduled', {**labels, 'condition': 'unknown'}, dict.fromkeys(points, 0), until),
+    ]
+
+
 def load_classes(group: Group) -> Iterator[Case]:
     """Two control planes, one running a workload and Envoy beside the platform, one running neither; a rollout; and the legacy cluster's.
 
@@ -1769,7 +1782,23 @@ def load_classes(group: Group) -> Iterator[Case]:
             Sample(replaced + 2 * MARGIN, group.record('workloads_memory_limits'), [({'node': CONTROL}, 256 * mib)]),
         ],
     )
-    yield Case("the legacy cluster's nodes alone", _legacy([*inputs, *rollout]), samples=_empty(group, at))
+    # One pod the scheduler never places, beside one it placed at once.
+    scheduling = [
+        *_scheduled('blog-pending', {start: 0}, until),
+        *_scheduled('blog-0', {start: 1}, until),
+    ]
+    yield Case(
+        'a pod left unscheduled beside a scheduled one',
+        scheduling,
+        samples=[
+            Sample(
+                _minutes(10),
+                group.record('pods_unscheduled'),
+                [({'namespace': 'blog', 'pod': 'blog-pending'}, 1), ({}, 0)],
+            ),
+        ],
+    )
+    yield Case("the legacy cluster's nodes alone", _legacy([*inputs, *rollout, *scheduling]), samples=_empty(group, at))
 
 
 def api_server(group: Group) -> Iterator[Case]:

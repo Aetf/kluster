@@ -130,25 +130,32 @@ owns sequencing, data movement, and teardown.
             hourly; I/O pressure (some) at most 10 % in every 10
             minutes.
         3.  **CPU**: CPU pressure (some) at most 20 % in every 10
-            minutes and at most 10 % over the window; and no pod is
-            left Pending for want of CPU (`FailedScheduling`,
-            `Insufficient cpu`) over the window.
+            minutes and at most 10 % over the window.
         4.  **Memory**: available memory at least 1 GiB at its lowest;
-            no memory pressure (full); and no pod is left Pending for
-            want of memory (`FailedScheduling`, `Insufficient memory`)
-            over the window.
+            no memory pressure (full).
         5.  **Network**: public and KubeSpan traffic at most 62.5 MB/s
             at the 99th percentile of 5-minute rates; no KubeSpan peer
             down.
+        6.  **Scheduling**, across the cluster: no pod left unscheduled
+            for 5 minutes over the window, for any cause. A pod short of
+            CPU or memory is one such pod, and so is one held by an
+            affinity or by a claim on a node that is down. The reading
+            is `kube_pod_status_scheduled` from kube-state-metrics, which
+            says that a pod is unscheduled and not why, so the cause is
+            read off the pod it names.
     -   **Every peak inside the wave**, the excluded windows included,
-        holds on every member: no leader change, and no fsync and no
-        apply over 1 s.
+        holds on every member: WAL fsync p99 under 10 ms and backend
+        commit p99 under 25 ms in every 5 minutes, no leader change,
+        and no fsync and no apply over 1 s; and OCI's throttled I/O is
+        0 on every boot volume. The p99s, the fsync and the throttle are
+        nodes.md §1.2's rules 1 and 3, which bind peaks included.
     -   **A breach stops the next wave** and goes to the operator with
         the reading. A reading that moved but stays inside the budget is
         reported beside its baseline and decides nothing.
     -   The readings come from the control-plane series the monitoring
-        component keeps (Aetf/kluster-ops#790) and from OCI's
-        block-volume series for throttling. The command that evaluates
+        component keeps (Aetf/kluster-ops#790), from OCI's
+        block-volume series for throttling, and from the series
+        kube-state-metrics publishes for scheduling. The command that evaluates
         a window against this rule is not built
         (Aetf/kluster-ops#785).
 

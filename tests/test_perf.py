@@ -21,7 +21,9 @@ recording must feed are named by the files the design records
 happened to write. **Where a recording meets the cluster's own scrape**, the
 cluster's series of cp1 are written as its scrape writes them: a stretch
 with two scrapes missed inside it, ending before the recording does, and a
-leader change just before the stretch starts.
+leader change just before the stretch starts. **A reading no recording feeds**,
+of pods left unscheduled, is judged the same way, over kube-state-metrics'
+series written as the cluster's scrape writes them.
 """
 
 from __future__ import annotations
@@ -50,7 +52,7 @@ import pytest
 from kluster import conventions
 from kluster.components.monitoring import stores
 from kluster.lib import pulumi_cli, stack_addresses, stack_environment
-from kluster.lib.monitoring.jobs import ETCD_JOB, NODE_EXPORTER_JOB, SCRAPE_INTERVAL
+from kluster.lib.monitoring.jobs import ETCD_JOB, KUBE_STATE_METRICS_JOB, NODE_EXPORTER_JOB, SCRAPE_INTERVAL
 from kluster.lib.monitoring.readings import READINGS, Reading
 from kluster.lib.monitoring.selectors import selectors
 from kluster.scripts import manual_run
@@ -945,3 +947,71 @@ def test_an_import_refuses_while_vmagent_holds_data_queued_for_the_stores(
     with pytest.raises(history.QueueNotDrained):
         _ = history.import_file(path, api)
     assert server.posts == 0
+
+
+# -- Pods left unscheduled ---------------------------------------------------------------
+
+#: Each pod kube-state-metrics reports, by name: the second from `T0` its
+#: `PodScheduled` condition is first read, and the second it turns true.
+#: `waiting` is unscheduled from the start for twenty minutes; `placed` is
+#: scheduled seven minutes in; `late` is created eight minutes in, so the
+#: reading's window at ten minutes starts before it, and it is scheduled
+#: sixteen minutes in.
+PODS: Mapping[str, tuple[int, int]] = {
+    'waiting': (0, 20 * 60),
+    'placed': (0, 7 * 60),
+    'late': (8 * 60, 16 * 60),
+}
+#: How long kube-state-metrics is scraped for.
+UNSCHEDULED_UNTIL = 35 * 60
+#: The namespace the pods are in.
+POD_NAMESPACE = 'apps'
+
+
+def _scheduling(store: Store, pods: Mapping[str, tuple[int, int]]) -> None:
+    """kube-state-metrics' scrapes of each pod's `PodScheduled` condition, as vmagent writes them."""
+    step = int(SCRAPE_INTERVAL.total_seconds())
+    lines: list[str] = []
+    for pod, (created, scheduled) in pods.items():
+        for seconds in range(created, UNSCHEDULED_UNTIL + 1, step):
+            placed = seconds >= scheduled
+            labels = f'job="{KUBE_STATE_METRICS_JOB}",namespace="{POD_NAMESPACE}",pod="{pod}",uid="uid-{pod}"'
+            for condition, value in (('true', placed), ('false', not placed), ('unknown', False)):
+                lines.append(
+                    f'kube_pod_status_scheduled{{{labels},condition="{condition}"}} {int(value)} {(T0 + seconds) * 1000}'
+                )
+    _ = store.request('POST', '/api/v1/import/prometheus', '\n'.join(lines).encode())
+    store.flushed()
+
+
+def _unscheduled(store: Store, minutes: int) -> dict[str, float]:
+    """`pods_unscheduled` at `minutes` from `T0`, by pod, `''` for the series that names none."""
+    reading = _reading('pods_unscheduled')
+    return {
+        str(row['metric'].get('pod', '')): float(row['value'][1])
+        for row in store.query(reading.expr, T0 + minutes * 60)
+    }
+
+
+@pytest.fixture
+def scheduling(store: Store) -> Store:
+    _scheduling(store, PODS)
+    return store
+
+
+def test_a_pod_unscheduled_at_every_sample_of_five_minutes_reads_1_and_one_scheduled_inside_them_is_not_read(
+    scheduling: Store,
+) -> None:
+    """At ten minutes `waiting` has been unscheduled throughout; `placed` was scheduled at seven."""
+    assert _unscheduled(scheduling, 10) == {'waiting': 1, '': 0}
+
+
+def test_a_pod_created_inside_the_five_minutes_is_not_read_until_they_have_passed(scheduling: Store) -> None:
+    """`late` is first read at eight minutes: not at ten, and at fourteen, unscheduled throughout, it reads 1."""
+    assert 'late' not in _unscheduled(scheduling, 10)
+    assert _unscheduled(scheduling, 14) == {'waiting': 1, 'late': 1, '': 0}
+
+
+def test_with_every_pod_scheduled_the_reading_is_one_series_of_0(scheduling: Store) -> None:
+    """At thirty minutes every pod has been scheduled for over five: a value, so a silent exporter reads as none."""
+    assert _unscheduled(scheduling, 30) == {'': 0}

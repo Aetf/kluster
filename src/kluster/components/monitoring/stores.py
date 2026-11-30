@@ -245,8 +245,9 @@ class Kept:
 #: operation of etcd or of the API server takes, beside every series made for
 #: comparison: the recording rules under `kluster:`, and OCI's block-volume
 #: series -- and what a reading attributes them by: a pod's node, its requests
-#: and limits, and its phase. A reading is a query over these, so a reading
-#: defined later is computed over every period on record.
+#: and limits, its phase, and whether it is scheduled. A reading is a query
+#: over these, so a reading defined later is computed over every period on
+#: record.
 HISTORY_CLASS: tuple[Kept, ...] = (
     Kept(
         'node_cpu_seconds_total|node_pressure_.*|node_memory_(MemAvailable|MemTotal|Dirty|Writeback)_bytes'
@@ -261,7 +262,8 @@ HISTORY_CLASS: tuple[Kept, ...] = (
         '|container_blkio_device_usage_total|container_network_(receive|transmit)_bytes_total'
     ),
     Kept(
-        'kube_pod_container_resource_(requests|limits)|kube_pod_status_phase|kube_node_status_allocatable|kube_pod_info'
+        'kube_pod_container_resource_(requests|limits)|kube_pod_status_(phase|scheduled)|kube_node_status_allocatable'
+        '|kube_pod_info'
     ),
     Kept('apiserver_request_total|apiserver_current_inflight_requests'),
     Kept(f'kluster:.*|{OCI_BLOCKSTORE_METRICS}_.*'),
