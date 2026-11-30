@@ -99,16 +99,21 @@ counts state-only and output-only changes.**
 
 -   Where that is `--expect-no-changes` itself counting them
     (pulumi/pulumi#5087): every step that runs `stack-plan` runs
-    `pulumi preview --diff --expect-no-changes` in its place and keeps
-    reading 0, 7 or anything else, and the driver's preview without a
-    refresh becomes `pulumi preview --expect-no-changes`, read the same way.
+    `pulumi preview --diff --expect-no-changes` in its place, whose 7 then
+    says an `up` would write, a step or state alone; the deploy chain, which
+    routes a step and a state-only rewrite apart, tells them apart after a 7
+    by the steps the preview counts, the `changeSummary` of its `--json`
+    form, which counts what the exit counts today. The driver's preview
+    without a refresh becomes `pulumi preview --expect-no-changes`, read the
+    same way as today.
     The refreshed preview is not given the flag: it compares the program
     with the state after the refresh, where an output the refresh moved
     differs, and the driver does not plan that (framework/pulumi.md §3.3).
 -   Where it is a new flag (pulumi/pulumi#25303's `--detailed-exitcode`):
     the same, with that flag on each of those unrefreshed previews in place
     of `--expect-no-changes`, and each caller's reading of the exit takes in
-    whatever statuses the flag brings.
+    whatever statuses the flag brings: a status of its own for a state-only
+    change is the deploy chain's state-only verdict, with no second run.
 
 pulumi/pulumi#25423, an update plan that constrains `protect` and not
 `retainOnDelete`, is the same gap read from the plan's side.
@@ -144,7 +149,7 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
     plan the CLI then prints; pulumi.md §3.3's sentences on how the second
     preview is read; ci.md's naming of the command; and
     `tests/test_workflow_shape.py`'s plan-step cases: the exits they take
-    from `stack-plan`'s `cli`, to the CLI's 0 and `REFUSED`; the
+    from `stack-plan`'s `cli`, to what the plan step then reads; the
     `stack-plan` row of `SCRIPT_SUBCOMMANDS`; and the `uv` stand-in of the
     case that runs the step against the pinned CLI;
 -   **leaves untouched** `kluster.lib.dependency_sets`, which the
@@ -152,13 +157,14 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
     two previews, `Preview.stepped`, the calls in `Run.plan` and `Run.up`
     and the verdict they combine, the rule of pulumi.md §3.3, the driver's
     exit table and its question, its `up --refresh --yes --skip-preview`,
-    the deploy chain's reading of 0, 7 and anything else, and the
-    real-engine cases' verdicts, which hold what the driver plans and
-    applies and not how it learns of it.
+    the deploy chain's verdicts and the jobs that act on them, the guard of
+    `up-physical-state` among them, and the real-engine cases' verdicts,
+    which hold what the driver and the chain plan and apply and not how
+    they learn of it.
 
-What an approver or an operator reads for a plan that changes no resource
-after the removal is what the CLI then reports: the per-field section goes
-with the layer.
+What the deploy chain's log or an operator shows for a plan that changes no
+resource after the removal is what the CLI then reports: the per-field
+section goes with the layer.
 """
 
 from __future__ import annotations

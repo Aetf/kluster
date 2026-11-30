@@ -32,14 +32,20 @@ And every refresh of `physical` that a workflow or a composite action runs
 puts the program first (physical/homelab-host.md §6), read off the `pulumi`
 commands the steps run in each matrix combination rather than off one step.
 
-And the plan behind `physical`'s approval gate is read as three outcomes,
+And the plan behind `physical`'s approval gate is read as four outcomes,
 held by running the plan step against a stand-in for what it runs: an `up`
-that would write nothing, one that would write, and no answer, which fails
-the job rather than reading as a diff. The step routes to the gated apply on
-what an `up` would write rather than on the steps a preview counts, held by
-running it as written against the pinned CLI over a scratch stack named
-`physical`: a `protect` set with no other change (Aetf/kluster#753) reads
-as a diff. Every job that runs the program installs its plugins first,
+that would write nothing, one that would make a resource step, one that would
+rewrite state and make no step, and no answer, which fails the job rather
+than reading as a verdict. The step routes on what an `up` would write rather
+than on the steps a preview counts, and the `up` it routes a state-only plan
+to makes no resource step, both held by running the steps as written against
+the pinned CLI over a scratch stack named `physical`: a `protect` set with no
+other change is applied by that `up` with no reviewer, a changed input waits
+for one, and a changed input that appears after the verdict is refused by
+that `up` with the state as it was. Whether an apply waits for a reviewer is
+read from the Environment its job names, as `kluster.conventions.forge`
+declares it.
+Every job that runs the program installs its plugins first,
 authenticated with the job's token, and that token reaches no step that runs
 the program, a console script that runs a `pulumi` subcommand of the program
 read as that subcommand.
@@ -65,7 +71,7 @@ import shlex
 import shutil
 import sys
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv4Network
 from itertools import product
@@ -91,6 +97,7 @@ from workflow_files import (
 
 from kluster import conventions
 from kluster.components.overlay.flow_rules import SSH_PORT
+from kluster.conventions import forge
 from kluster.lib import stack_environment
 from kluster.scripts.credentials import slots
 from kluster.scripts.stack_plan import cli as stack_plan_cli
@@ -1125,8 +1132,10 @@ def _deploy_job(name: str) -> tuple[list[str], list[str], _Condition]:
 
 
 def _physical_gate_passed(results: Mapping[str, str]) -> bool:
-    """The physical gate (framework/ci.md §3): planned, and applied or found to need no apply."""
-    return results['plan-physical'] == 'success' and results['up-physical'] in {'success', 'skipped'}
+    """The physical gate (framework/ci.md §3): planned, and applied by whichever `up` the plan named, or by none."""
+    return results['plan-physical'] == 'success' and all(
+        results[up] in {'success', 'skipped'} for up in ('up-physical', 'up-physical-state')
+    )
 
 
 #: The stacks that follow `up-dns`, each with the gate of its own it runs
@@ -1157,15 +1166,32 @@ def test_a_stack_after_dns_runs_on_its_own_gate_whatever_dns_returned() -> None:
     passed: `up-k8s-base` the physical gate, `up-apps` `up-k8s-base`'s
     success. `up-dns`'s result is among the combinations and decides nothing.
     """
-    findings: list[str] = []
-    for name, gate in AFTER_DNS.items():
-        _, chain, condition = _deploy_job(name)
-        for combination in product(JOB_RESULTS, repeat=len(chain)):
-            results = dict(zip(chain, combination, strict=True))
-            if condition.runs(results) != gate(results):
-                findings.append(f'{name} under {results}: runs={condition.runs(results)}, its gate={gate(results)}')
+    findings = [finding for name, gate in AFTER_DNS.items() for finding in _runs_exactly_on(name, gate)]
 
     assert findings == [], findings
+
+
+def _runs_exactly_on(name: str, gate: Callable[[Mapping[str, str]], bool]) -> list[str]:
+    """Each combination of results up `name`'s chain under which its condition and `gate` disagree."""
+    _, chain, condition = _deploy_job(name)
+    findings: list[str] = []
+    for combination in product(JOB_RESULTS, repeat=len(chain)):
+        results = dict(zip(chain, combination, strict=True))
+        if condition.runs(results) != gate(results):
+            findings.append(f'{name} under {results}: runs={condition.runs(results)}, its gate={gate(results)}')
+    return findings
+
+
+def test_dns_runs_only_once_physical_was_applied_by_whichever_up_its_plan_named() -> None:
+    """A physical apply that did not finish stops `up-dns`, and the `up` its plan did not name stops nothing.
+
+    The plan's verdict runs at most one of `up-physical` and
+    `up-physical-state` and skips the other, so `up-dns` runs on each being
+    skipped or succeeding; a failed, timed-out, refused or cancelled `up` of
+    either stops it (framework/ci.md §3). Its condition is evaluated over
+    every combination of results up its chain.
+    """
+    assert _runs_exactly_on('up-dns', _physical_gate_passed) == []
 
 
 #: A matrix property spelled inside a step's text, wherever it sits.
@@ -1382,17 +1408,40 @@ exit "$STAND_IN_EXIT"
 #: running at this bound is a hang.
 PLAN_STEP_TIMEOUT = 20
 
+#: A job condition that runs the job on one verdict of the plan step.
+VERDICT_CONDITION = re.compile(r"^needs\.plan-physical\.outputs\.verdict == '([^']*)'$")
+
 
 def _plan_step() -> dict[str, object]:
-    """`deploy.yml`'s `plan-physical` step whose outputs the job reads."""
-    jobs = workflow_jobs(read_workflow(GITHUB / 'workflows' / 'deploy.yml'), 'deploy.yml')
+    """`deploy.yml`'s `plan-physical` step whose verdict the job hands on."""
+    jobs = workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))
     job = jobs['plan-physical']
     outputs = mapping(job.get('outputs'), 'deploy.yml plan-physical outputs:')
-    reference = re.fullmatch(r'\$\{\{\s*steps\.([\w-]+)\.outputs\.diff\s*\}\}', str(outputs.get('diff')))
-    assert reference, f'plan-physical outputs.diff is not a step output: {outputs.get("diff")!r}'
+    reference = re.fullmatch(r'\$\{\{\s*steps\.([\w-]+)\.outputs\.verdict\s*\}\}', str(outputs.get('verdict')))
+    assert reference, f'plan-physical outputs.verdict is not a step output: {outputs.get("verdict")!r}'
     steps = [mapping(step, 'a plan-physical step') for step in cast('list[object]', job.get('steps'))]
     (step,) = [step for step in steps if step.get('id') == reference.group(1)]
     return step
+
+
+def _routed(verdict: str) -> dict[str, str]:
+    """The jobs of `deploy.yml` the plan step's `verdict` runs, each with the Environment it runs in.
+
+    A job runs on the verdict when its condition compares the verdict with
+    that value; a condition that reads the verdict in any other form fails
+    here, since this read could not say which verdicts run it.
+    """
+    where = github_name(DEPLOY)
+    routed: dict[str, str] = {}
+    for name, job in workflow_jobs(read_workflow(DEPLOY), where).items():
+        condition = str(job.get('if', '')).strip()
+        if 'outputs.verdict' not in condition:
+            continue
+        found = VERDICT_CONDITION.fullmatch(condition)
+        assert found, f'{where}: {name} reads the verdict in a form this read does not model: {condition!r}'
+        if found.group(1) == verdict:
+            routed[name] = str(job.get('environment'))
+    return routed
 
 
 def _run_plan_step(
@@ -1407,11 +1456,7 @@ def _run_plan_step(
     assert 'shell' not in step, 'the plan step names a shell, which this case does not model'
     run = step.get('run')
     assert isinstance(run, str)
-    bin_dir = tmp_path / 'bin'
-    bin_dir.mkdir()
-    for name, text in stand_ins.items():
-        _ = (bin_dir / name).write_text(text)
-        (bin_dir / name).chmod(0o755)
+    bin_dir = _stand_ins_on_path(tmp_path, stand_ins)
     outputs = tmp_path / 'outputs'
     outputs.touch()
     path = env.get('PATH', os.environ['PATH'])
@@ -1422,32 +1467,61 @@ def _run_plan_step(
     return done.returncode, done.stdout + done.stderr, written
 
 
+def _stand_ins_on_path(tmp_path: Path, stand_ins: Mapping[str, str]) -> Path:
+    """`stand_ins`, each command's name mapped to its script, written as executables into a directory of their own."""
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir(parents=True)
+    for name, text in stand_ins.items():
+        _ = (bin_dir / name).write_text(text)
+        (bin_dir / name).chmod(0o755)
+    return bin_dir
+
+
 def _run_plan_step_on_a_verdict(tmp_path: Path, verdict: int) -> tuple[int, str, dict[str, str]]:
     """Run the plan step with what it runs answering `verdict`."""
     env = {'HOME': str(tmp_path), 'STAND_IN_EXIT': str(verdict)}
     return _run_plan_step(tmp_path, {'mise': VERDICT_STAND_IN}, env, cwd=tmp_path, timeout=PLAN_STEP_TIMEOUT)
 
 
-def test_a_plan_that_would_write_nothing_skips_the_gated_apply(tmp_path: Path) -> None:
-    code, output, written = _run_plan_step_on_a_verdict(tmp_path, stack_plan_cli.NOTHING)
+def _waits_for_a_reviewer(routed: Mapping[str, str]) -> set[bool]:
+    """Whether each routed job waits for a reviewer: whether the Environment it names is gated, as declared."""
+    declared = {environment.name: environment for environment in forge.DEPLOYMENT.environments}
+    unknown = sorted(set(routed.values()) - set(declared))
+    assert not unknown, f'routed jobs name Environments the forge does not declare: {unknown}'
+    return {declared[environment].gated for environment in routed.values()}
+
+
+@pytest.mark.parametrize(
+    ('answer', 'reviewed'),
+    [
+        pytest.param(stack_plan_cli.NOTHING, set[bool](), id='nothing to write'),
+        pytest.param(stack_plan_cli.STEP, {True}, id='a resource step'),
+        pytest.param(stack_plan_cli.STATE_ONLY, {False}, id='state rewritten with no step'),
+    ],
+)
+def test_each_answer_of_the_plan_runs_the_apply_it_calls_for(tmp_path: Path, answer: int, reviewed: set[bool]) -> None:
+    """Nothing to write skips both applies of `physical`; a resource step waits for the reviewer; state alone does not.
+
+    The plan step's verdict is read through the conditions of the jobs that
+    act on it, so a verdict no condition names, or one that two name, fails
+    here rather than skipping an apply or running two.
+    """
+    code, output, written = _run_plan_step_on_a_verdict(tmp_path, answer)
 
     assert code == 0, output
-    assert written == {'diff': 'false'}
-
-
-def test_a_plan_that_would_write_routes_to_the_gated_apply(tmp_path: Path) -> None:
-    code, output, written = _run_plan_step_on_a_verdict(tmp_path, stack_plan_cli.WOULD_WRITE)
-
-    assert code == 0, output
-    assert written == {'diff': 'true'}
+    assert set(written) == {'verdict'}, written
+    routed = _routed(written['verdict'])
+    assert len(routed) == len(reviewed), routed
+    assert _waits_for_a_reviewer(routed) == reviewed, routed
 
 
 @pytest.mark.parametrize('verdict', [stack_plan_cli.NO_ANSWER, 2, 255])
 def test_a_plan_with_no_answer_fails_its_job_by_name_and_proposes_nothing(tmp_path: Path, verdict: int) -> None:
     """A preview that failed -- a plugin it could not install, a provider it could not reach -- is no plan.
 
-    Read as a diff, it would leave `up-physical` waiting for an approval with
-    nothing to approve, holding the deploy group (kluster-ops#778).
+    Read as a verdict, it would leave `up-physical` waiting for an approval
+    with nothing to approve, holding the deploy group, or
+    hand `up-physical-state` a plan nobody read.
     """
     code, output, written = _run_plan_step_on_a_verdict(tmp_path, verdict)
 
@@ -1457,17 +1531,25 @@ def test_a_plan_with_no_answer_fails_its_job_by_name_and_proposes_nothing(tmp_pa
 
 
 #: A program of one stand-in resource, a control plane, which it declares
-#: protected while `PROBE_PROTECT` is `true`.
+#: protected while `PROBE_PROTECT` is `true` and whose one input is
+#: `PROBE_VALUE`, `AS_IT_WAS` when that is unset. A changed input is an update,
+#: which its provider applies.
 PROTECTED_PROGRAM = """\
 import os
 
 import pulumi
-from pulumi.dynamic import CreateResult, Resource, ResourceProvider
+from pulumi.dynamic import CreateResult, DiffResult, Resource, ResourceProvider, UpdateResult
 
 
 class Provider(ResourceProvider):
     def create(self, props):
         return CreateResult(id_='stand-in', outs=dict(props))
+
+    def diff(self, _id, olds, news):
+        return DiffResult(changes=olds.get('value') != news.get('value'))
+
+    def update(self, _id, _olds, news):
+        return UpdateResult(outs=dict(news))
 
 
 class Stand(Resource):
@@ -1477,15 +1559,23 @@ class Stand(Resource):
 
 Stand(
     'control-plane',
-    {'value': 'as it was'},
+    {'value': os.environ.get('PROBE_VALUE', 'as it was')},
     pulumi.ResourceOptions(protect=os.environ.get('PROBE_PROTECT') == 'true'),
 )
 """
+#: The program's input as the baseline `up` declares it.
+AS_IT_WAS = 'as it was'
 
 #: `uv run <script>` runs the console script of that name the test run has
-#: installed, for every script `pyproject.toml` declares; anything else is the
-#: real `uv`'s, which the program's language host also calls.
+#: installed, for every script `pyproject.toml` declares, but `state-backend`,
+#: whose `release-lock` reads a Postgres backend and is answered with success:
+#: a case's backend is a directory, where `pulumi` deletes its own lock.
+#: Anything else is the real `uv`'s, which the program's language host also
+#: calls.
 UV_RUNS_THE_PROJECTS_SCRIPT = """#!/bin/sh
+if [ "$1" = run ] && [ "$2" = state-backend ]; then
+  exit 0
+fi
 if [ "$1" = run ]; then
   for script in {scripts}; do
     if [ "$2" = "$script" ]; then
@@ -1498,8 +1588,9 @@ exec {uv} "$@"
 """
 
 #: The bound of a case that runs the pinned CLI: its project's set-up, the
-#: stack's creation, a baseline `up` and the plan step, whose command runs two
-#: previews. On 24 cores at a load average under 10, each case took 4 s. A
+#: stack's creation, a baseline `up`, the plan step, whose command runs two
+#: previews, and in some cases the steps of an apply job, a preview and an
+#: `up`. On 24 cores at a load average under 10, each case took under 10 s. A
 #: stop-loss, which nothing asserts on, set as `tests/test_stack_plan_engine.py`
 #: sets its own, which runs the same command against a larger program.
 ENGINE_CASE_TIMEOUT = 240
@@ -1507,76 +1598,238 @@ ENGINE_CASE_TIMEOUT = 240
 #: stop-loss below the case's, so a stalled command fails naming itself.
 ENGINE_COMMAND_TIMEOUT = 120
 
-
-@pytest.mark.skipif(
+#: A case that runs the pinned CLI runs only where it and `uv` are on `PATH`.
+PINNED_CLI = pytest.mark.skipif(
     shutil.which('pulumi') is None or shutil.which('uv') is None, reason='the pinned pulumi CLI or uv is not on PATH'
 )
-@pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
-@pytest.mark.parametrize(
-    ('protect', 'diff'), [('false', 'false'), ('true', 'true')], ids=['unchanged', 'protect set and no step']
-)
-def test_the_plan_step_routes_to_the_gated_apply_whatever_an_up_would_write(
-    tmp_path: Path, protect: str, diff: str
-) -> None:
-    """The plan step, run as written against the pinned CLI, reads `physical`'s plan as the `up` would write it.
 
-    Aetf/kluster#753's deploy: a merge that declares a resource of `physical`
-    protected, and changes nothing else, plans no step, and an `up` writes
-    the `protect` all the same. The step must route it to the gated apply,
-    or the `protect` is never written and the engine, which reads it from the
-    state, refuses no delete. An unchanged program, after the same baseline,
-    still skips it. The step's own text runs, with `mise` running its
-    command, `uv run` the console script this test run installed, and
-    `pulumi` the pinned CLI over a scratch backend (framework/testing.md §8),
-    under the switches `mise.toml` gives every CI run.
-    """
-    root = tmp_path / 'scratch'
-    root.mkdir()
-    scratch = scratch_project(root, PROTECTED_PROGRAM)
-    env = scratch.env | stack_environment.state_switches()
-    stack = conventions.STACK_NAMES.physical
-    # The backend in hand is the case's own, and holds nothing yet
-    # (framework/testing.md §5.1): the `up` below is of a stack named
-    # `physical`.
-    listed = process_sessions.run(
-        ['pulumi', '--non-interactive', 'stack', 'ls', '--all', '--json'],
-        cwd=scratch.directory,
-        env=env,
-        text=True,
-        timeout=ENGINE_COMMAND_TIMEOUT,
-    )
-    assert listed.returncode == 0, listed.stderr
-    assert json.loads(listed.stdout) == []
-    for command in (['stack', 'init', stack], ['up', '--yes', '--skip-preview', '--stack', stack]):
+
+@dataclass(frozen=True)
+class Launched:
+    """A scratch stack named `physical` after a baseline `up`: its project, its backend, and how its steps run."""
+
+    directory: Path
+    backend: Path
+    env: dict[str, str]
+    stand_ins: dict[str, str]
+
+    def pulumi(self, *arguments: str) -> str:
         done = process_sessions.run(
-            ['pulumi', '--non-interactive', *command],
-            cwd=scratch.directory,
-            env=env,
+            ['pulumi', '--non-interactive', *arguments],
+            cwd=self.directory,
+            env=self.env,
             text=True,
             timeout=ENGINE_COMMAND_TIMEOUT,
         )
         assert done.returncode == 0, done.stdout + done.stderr
+        return done.stdout
+
+    def backend_files(self) -> dict[str, bytes]:
+        """Every file the backend holds, by its path under it: the checkpoint, its history and any lock."""
+        return {
+            str(path.relative_to(self.backend)): path.read_bytes()
+            for path in sorted(self.backend.rglob('*'))
+            if path.is_file()
+        }
+
+    def protected(self) -> bool:
+        """Whether the state holds the control plane protected."""
+        exported = json.loads(self.pulumi('stack', 'export', '--stack', conventions.STACK_NAMES.physical))
+        (resource,) = [
+            resource
+            for resource in cast('list[dict[str, object]]', exported['deployment']['resources'])
+            if str(resource['urn']).endswith('::control-plane')
+        ]
+        return resource.get('protect') is True
+
+
+def _launched(tmp_path: Path) -> Launched:
+    """`PROTECTED_PROGRAM` over a scratch backend, its stack `physical` after a baseline `up` of it as it was.
+
+    Its steps run with `mise` running their command, `uv run` the console
+    script this test run installed, and `pulumi` the pinned CLI over the
+    scratch backend (framework/testing.md §8), under the switches
+    `mise.toml` gives every CI run.
+    """
+    root = tmp_path / 'scratch'
+    root.mkdir()
+    scratch = scratch_project(root, PROTECTED_PROGRAM)
+    stack = conventions.STACK_NAMES.physical
     uv = shutil.which('uv')
     assert uv is not None
-    stand_ins = {
-        'mise': MISE_STAND_IN,
-        'uv': UV_RUNS_THE_PROJECTS_SCRIPT.format(
-            scripts=' '.join(shlex.quote(script) for script in sorted(PROJECT_SCRIPTS)),
-            installed=shlex.quote(str(Path(sys.executable).parent)),
-            uv=shlex.quote(uv),
-        ),
-    }
+    launched = Launched(
+        directory=scratch.directory,
+        backend=root / 'state',
+        env=scratch.env | stack_environment.state_switches(),
+        stand_ins={
+            'mise': MISE_STAND_IN,
+            'uv': UV_RUNS_THE_PROJECTS_SCRIPT.format(
+                scripts=' '.join(shlex.quote(script) for script in sorted(PROJECT_SCRIPTS)),
+                installed=shlex.quote(str(Path(sys.executable).parent)),
+                uv=shlex.quote(uv),
+            ),
+        },
+    )
+    # The backend in hand is the case's own, and holds nothing yet
+    # (framework/testing.md §5.1): the `up` below is of a stack named
+    # `physical`.
+    assert json.loads(launched.pulumi('stack', 'ls', '--all', '--json')) == []
+    _ = launched.pulumi('stack', 'init', stack)
+    _ = launched.pulumi('up', '--yes', '--skip-preview', '--stack', stack)
+    return launched
 
+
+def _verdict(tmp_path: Path, launched: Launched, program: Mapping[str, str]) -> str:
+    """The plan step's verdict, run as written over `launched` with the program under `program`."""
     code, output, written = _run_plan_step(
-        tmp_path,
-        stand_ins,
-        env | {'PROBE_PROTECT': protect},
-        cwd=scratch.directory,
+        tmp_path / 'plan',
+        launched.stand_ins,
+        {**launched.env, **program},
+        cwd=launched.directory,
         timeout=ENGINE_COMMAND_TIMEOUT,
     )
-
     assert code == 0, output
-    assert written == {'diff': diff}, output
+    assert set(written) == {'verdict'}, output
+    return written['verdict']
+
+
+def _program_steps(job: str) -> list[dict[str, object]]:
+    """The steps of a `deploy.yml` job that run the program on every run of the job, in their order."""
+    where = f'{github_name(DEPLOY)}: {job}'
+    steps = [
+        mapping(step, f'{where} step')
+        for step in cast('list[object]', workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))[job]['steps'])
+    ]
+    return [
+        step
+        for step in steps
+        if 'if' not in step
+        and any(command.subcommand in PROGRAM_SUBCOMMANDS for command in _step_pulumi_commands(step, where))
+    ]
+
+
+def _run_steps(
+    tmp_path: Path, launched: Launched, steps: list[dict[str, object]], programs: Sequence[Mapping[str, str]]
+) -> list[tuple[int, str]]:
+    """Run each step in turn over `launched`, the program under the matching entry of `programs`, until one fails.
+
+    The steps share a `RUNNER_TEMP`, as a job's do, and each takes the
+    variables its own `env:` writes out; a secret it reads is the scratch
+    stack's own, which `launched` carries.
+    """
+    bin_dir = _stand_ins_on_path(tmp_path, launched.stand_ins)
+    runner_temp = tmp_path / 'runner-temp'
+    runner_temp.mkdir()
+    ran: list[tuple[int, str]] = []
+    for step, program in zip(steps, programs, strict=True):
+        assert 'shell' not in step, 'a step names a shell, which this case does not model'
+        run = step.get('run')
+        assert isinstance(run, str)
+        env = {
+            **launched.env,
+            **_written_env(step.get('env'), 'a step env:'),
+            **program,
+            'PATH': f'{bin_dir}:{launched.env.get("PATH", os.environ["PATH"])}',
+            'RUNNER_TEMP': str(runner_temp),
+        }
+        # A step that names no shell runs as `bash -e {0}` on a Linux runner.
+        done = process_sessions.run(
+            ['bash', '-e', '-c', run], cwd=launched.directory, env=env, text=True, timeout=ENGINE_COMMAND_TIMEOUT
+        )
+        ran.append((done.returncode, done.stdout + done.stderr))
+        if done.returncode != 0:
+            break
+    return ran
+
+
+#: The program as the baseline `up` declares it, with the control plane
+#: protected: a change no step carries.
+PROTECT_SET = {'PROBE_PROTECT': 'true'}
+#: The same, with the control plane's input changed too: an update.
+PROTECT_SET_AND_INPUT_CHANGED = PROTECT_SET | {'PROBE_VALUE': 'changed'}
+
+
+@pytest.mark.parametrize(
+    ('program', 'reviewed'),
+    [
+        pytest.param({}, set[bool](), id='unchanged'),
+        pytest.param(PROTECT_SET, {False}, id='protect set and no step'),
+        pytest.param(PROTECT_SET_AND_INPUT_CHANGED, {True}, id='an input changed'),
+    ],
+)
+@PINNED_CLI
+@pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
+def test_the_plan_step_routes_physicals_plan_by_what_an_up_would_write(
+    tmp_path: Path, program: dict[str, str], reviewed: set[bool]
+) -> None:
+    """The plan step, run as written against the pinned CLI, reads `physical`'s plan as the `up` would write it.
+
+    A merge that declares a resource of `physical` protected, and changes
+    nothing else, plans no step, and an `up` writes
+    the `protect` all the same. The step must route it to an apply, or the
+    `protect` is never written and the engine, which reads it from the state,
+    refuses no delete; and since it changes no resource, to the apply that
+    waits for no reviewer. A changed input is a resource step, and waits for
+    one. An unchanged program, after the same baseline, skips both.
+    """
+    launched = _launched(tmp_path)
+
+    routed = _routed(_verdict(tmp_path, launched, program))
+
+    assert _waits_for_a_reviewer(routed) == reviewed, routed
+
+
+@PINNED_CLI
+@pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
+def test_a_state_only_plan_is_applied_unattended_and_lands_in_the_state(tmp_path: Path) -> None:
+    """The job a `protect`-only plan routes to runs as written, and the `protect` is in the state after it."""
+    launched = _launched(tmp_path)
+    (job,) = _routed(_verdict(tmp_path, launched, PROTECT_SET))
+    steps = _program_steps(job)
+
+    ran = _run_steps(tmp_path / 'job', launched, steps, [PROTECT_SET] * len(steps))
+
+    assert [code for code, _ in ran] == [0] * len(steps), ran
+    assert launched.protected()
+
+
+def _first_up(steps: list[dict[str, object]], job: str) -> int:
+    """The index of the first of `steps` that runs `pulumi up`."""
+    where = f'{github_name(DEPLOY)}: {job}'
+    return next(
+        index
+        for index, step in enumerate(steps)
+        if any(command.subcommand == 'up' for command in _step_pulumi_commands(step, where))
+    )
+
+
+@pytest.mark.parametrize('appears', ['before the job runs the program', 'after the job ran it, before its up'])
+@PINNED_CLI
+@pytest.mark.timeout(ENGINE_CASE_TIMEOUT)
+def test_a_resource_step_that_appears_after_the_verdict_is_refused_with_the_state_as_it_was(
+    tmp_path: Path, appears: str
+) -> None:
+    """The `up` a state-only plan routes to makes no resource step, however late the step appears.
+
+    The plan routed to the job changes no resource. The program then changes
+    an input, which is an update: before the job's first run of the program,
+    or between that run and the `up`, the last moment it can. The job fails,
+    and the backend holds every file as it was before the job, byte for byte.
+    """
+    launched = _launched(tmp_path)
+    (job,) = _routed(_verdict(tmp_path, launched, PROTECT_SET))
+    steps = _program_steps(job)
+    changed_from = 0 if appears.startswith('before') else _first_up(steps, job)
+    # A job whose `up` is its first run of the program has no moment
+    # between the two, and this case would repeat the one before it.
+    assert appears.startswith('before') or changed_from > 0, f'{job} runs the program first in its up'
+    programs = [PROTECT_SET if index < changed_from else PROTECT_SET_AND_INPUT_CHANGED for index in range(len(steps))]
+    before = launched.backend_files()
+
+    ran = _run_steps(tmp_path / 'job', launched, steps, programs)
+
+    assert ran[-1][0] != 0, ran
+    assert launched.backend_files() == before
 
 
 #: Stand-ins for what a deploy's `Up` step runs. `mise x -- <command>` runs the

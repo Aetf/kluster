@@ -558,8 +558,12 @@ and the unattended route's zero-diff proof is a preview too
 (framework/ci.md §3). The state access cannot be narrowed: the backend
 creates its table on every open, so no role it accepts can only read
 ([physical/state-backend.md](physical/state-backend.md) §2). A rewrite of
-`physical`'s state shows in `plan-physical` ahead of its reviewer gate; a
-rewrite of another stack's is acted on by that stack's next `up`.
+`physical`'s state that an `up` would answer with a resource step shows in
+`plan-physical` ahead of its reviewer gate; one it would answer with a
+state-only write is overwritten by `up-physical-state` with what the
+program declares, unreviewed, as a rewrite of another stack's is acted on
+by that stack's next `up`. `up-physical-state` can make no resource step
+(framework/ci.md §3).
 
 ### 3.2 The second half: who can merge
 
