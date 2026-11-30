@@ -11,7 +11,9 @@ Each namespace's workload is a pod of the test's own, under constraints of the
 test's own that hold it to some of the cluster's nodes, or to none, and that
 state what its claim records for it, so that where a mover may run is read
 against where the workload may, both as the scheduler reads them against the
-nodes as they are labelled (`node_selection`).
+nodes as they are labelled (`node_selection`). Its labels are its selector's,
+which a copy is handed as the workload it stops, and one more, as a pod a
+template made carries.
 
 Literals written here are the upstream projects' contracts: VolSync's fields
 and the key its manual trigger is reported under, restic's environment, the
@@ -22,17 +24,16 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlsplit
 
-import pulumi
 import pulumi_kubernetes as k8s
 import pytest
 import pytest_asyncio
 from mock_monitor import Recorder, declaring, run_with
-from node_selection import CLOUD, NODES, schedulable, schedulable_among, selected
+from node_selection import CLOUD, NODES, matches, schedulable, schedulable_among, selected
 from pulumi import runtime
 
 from kluster import conventions
@@ -70,6 +71,9 @@ WEEKDAY = RetentionClass(name='weekday', schedule='17 5 * * 2', period=dt.timede
 
 #: The label the copy moves a claim to.
 TARGET = {'example.com/disk': 'fast'}
+
+#: The match labels of every workload's pod selector, of the test's own.
+SELECTOR = {'example.com/workload': 'app'}
 
 UID = 1234
 
@@ -125,7 +129,6 @@ async def declared() -> Recorder:
     """One of each kind of claim, each in its own namespace, and a NAS claim."""
     monitor = await run_with(Generating(), stack='apps')
     async with declaring():
-        workload = k8s.core.v1.ConfigMap('workload')
         # Two backed claims in one namespace, of two workloads, each handed
         # its own workload's constraints.
         notes = claim(
@@ -167,7 +170,7 @@ async def declared() -> Recorder:
             constraints=CONSTRAINTS['copying'],
             generation=1,
             moving_to=TARGET,
-            stopped=workload,
+            stopped=SELECTOR,
             protect=True,
         )
         moved = claim(
@@ -191,7 +194,7 @@ async def declared() -> Recorder:
             constraints=CONSTRAINTS['cache'],
             generation=2,
             moving_to=TARGET,
-            stopped=workload,
+            stopped=SELECTOR,
         )
         # The copy of a claim that nothing backs up, of a workload that
         # requests the device.
@@ -205,7 +208,7 @@ async def declared() -> Recorder:
             constraints=CONSTRAINTS['transcode'],
             generation=1,
             moving_to=TARGET,
-            stopped=workload,
+            stopped=SELECTOR,
         )
         # A backed claim whose workload states no constraint.
         anywhere = claim(
@@ -235,7 +238,12 @@ async def declared() -> Recorder:
                 annotations |= it.pod_annotations
             _ = k8s.core.v1.Pod(
                 f'{namespace}-workload',
-                metadata=k8s.meta.v1.ObjectMetaArgs(name='workload', namespace=namespace, annotations=annotations),
+                metadata=k8s.meta.v1.ObjectMetaArgs(
+                    name='workload',
+                    namespace=namespace,
+                    labels={**SELECTOR, 'pod-template-hash': '5d9c7f'},
+                    annotations=annotations,
+                ),
                 spec=k8s.core.v1.PodSpecArgs(
                     **constraints.pod_fields(),
                     containers=[k8s.core.v1.ContainerArgs(name='app', image='example.com/app')],
@@ -395,7 +403,6 @@ async def test_an_off_claim_takes_no_writer_key_and_seals_nothing(moving_to: dic
     """No password, no repository and no SealedSecret, in place or under a move, whose copy is made all the same."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
-        workload = k8s.core.v1.ConfigMap('workload')
         made = claim(
             'keyless',
             'cache',
@@ -406,7 +413,7 @@ async def test_an_off_claim_takes_no_writer_key_and_seals_nothing(moving_to: dic
             constraints=HOME,
             generation=0 if moving_to is None else 1,
             moving_to=moving_to,
-            stopped=None if moving_to is None else workload,
+            stopped=None if moving_to is None else SELECTOR,
         )
 
     assert (made.password, made.repository) == (None, None)
@@ -652,7 +659,6 @@ def test_a_move_to_a_label_value_its_workloads_binder_requirements_refuse_is_ref
     constraints: Constraints, moving_to: dict[str, str]
 ) -> None:
     """The destination is held to both, and no node carries two values of one label: it would never be scheduled."""
-    stopped = cast('pulumi.Resource', object())
     with pytest.raises(storage.MoveOffBinder):
         _ = claim(
             'astray',
@@ -664,7 +670,7 @@ def test_a_move_to_a_label_value_its_workloads_binder_requirements_refuse_is_ref
             constraints=constraints,
             generation=1,
             moving_to=moving_to,
-            stopped=stopped,
+            stopped=SELECTOR,
         )
 
 
@@ -675,7 +681,6 @@ async def test_a_move_restating_a_required_label_admits_what_one_to_the_target_a
     for moving_to in (TARGET, {**TARGET, conventions.SITE_LABEL: str(conventions.Site.HOME)}):
         monitor = await run_with(Recorder(), stack='apps')
         async with declaring():
-            workload = k8s.core.v1.ConfigMap('workload')
             _ = claim(
                 'restated',
                 'data',
@@ -686,7 +691,7 @@ async def test_a_move_restating_a_required_label_admits_what_one_to_the_target_a
                 constraints=HOME,
                 generation=1,
                 moving_to=moving_to,
-                stopped=workload,
+                stopped=SELECTOR,
             )
         (destination,) = monitor.of_type(DESTINATION)
         mover = {'affinity': destination.inputs['spec']['rsyncTLS'].get('moverAffinity')}
@@ -701,7 +706,6 @@ async def _moved(constraints: Constraints, retention: Backed | Off) -> storage.C
     """The copy of a move of a claim handed `constraints`, under `retention`."""
     _ = await run_with(Recorder(), stack='apps')
     async with declaring():
-        workload = k8s.core.v1.ConfigMap('workload')
         return claim(
             'moving',
             'data',
@@ -712,7 +716,7 @@ async def _moved(constraints: Constraints, retention: Backed | Off) -> storage.C
             constraints=constraints,
             generation=1,
             moving_to=TARGET,
-            stopped=workload,
+            stopped=SELECTOR,
         )
 
 
@@ -769,7 +773,6 @@ async def test_a_claim_moved_beside_a_second_claim_on_a_node_of_its_pod_is_refus
     storage_class, retention, also_moved = second
     _ = await run_with(Recorder(), stack='apps')
     async with declaring():
-        workload = k8s.core.v1.ConfigMap('workload')
 
         def moved(constraints: Constraints) -> storage.Claim:
             return claim(
@@ -782,7 +785,7 @@ async def test_a_claim_moved_beside_a_second_claim_on_a_node_of_its_pod_is_refus
                 constraints=constraints,
                 generation=1,
                 moving_to=TARGET,
-                stopped=workload,
+                stopped=SELECTOR,
                 storage_class=moved_class,
             )
 
@@ -798,7 +801,7 @@ async def test_a_claim_moved_beside_a_second_claim_on_a_node_of_its_pod_is_refus
                 storage_class=storage_class,
                 generation=1 if also_moved else 0,
                 moving_to=TARGET if also_moved else None,
-                stopped=workload if also_moved else None,
+                stopped=SELECTOR if also_moved else None,
             )
 
         first, then = (moved, other) if moved_first else (other, moved)
@@ -820,7 +823,6 @@ async def test_a_claim_moved_as_the_one_claim_on_a_node_of_its_pod_is_admitted_a
     """
     _ = await run_with(Recorder(), stack='apps')
     async with declaring():
-        workload = k8s.core.v1.ConfigMap('workload')
         library = nas_claim('beside-library', 'library', 'Photos/Library', namespace='beside', read_only=False)
         moved = claim(
             'beside-moved',
@@ -832,7 +834,7 @@ async def test_a_claim_moved_as_the_one_claim_on_a_node_of_its_pod_is_admitted_a
             constraints=library.constraints,
             generation=1,
             moving_to=TARGET,
-            stopped=workload,
+            stopped=SELECTOR,
         )
         finished = claim(
             'beside-finished',
@@ -858,8 +860,10 @@ async def test_a_claim_moved_as_the_one_claim_on_a_node_of_its_pod_is_admitted_a
     assert {it.keeper for it in second.constraints.kept} == {Keeper.BACKED_VOLUME, Keeper.VOLUME}
 
 
-def test_a_copy_is_ordered_after_a_workload_it_is_handed() -> None:
-    with pytest.raises(ValueError, match='scale-down'):
+@pytest.mark.parametrize('stopped', [None, {}], ids=['absent', 'empty'])
+def test_a_copy_is_refused_without_the_labels_of_the_workloads_pods(stopped: Mapping[str, str] | None) -> None:
+    """The source waits out the pods those labels select: none to wait out is a torn copy, and an empty selector selects every pod of the namespace."""
+    with pytest.raises(ValueError, match='no labels'):
         _ = claim(
             'early',
             'data',
@@ -870,11 +874,11 @@ def test_a_copy_is_ordered_after_a_workload_it_is_handed() -> None:
             constraints=HOME,
             generation=1,
             moving_to=TARGET,
+            stopped=stopped,
         )
 
 
 def test_a_copy_names_where_it_moves_to() -> None:
-    stopped = cast('pulumi.Resource', object())
     with pytest.raises(ValueError, match='node labels'):
         _ = claim(
             'nowhere',
@@ -886,13 +890,12 @@ def test_a_copy_names_where_it_moves_to() -> None:
             constraints=HOME,
             generation=1,
             moving_to={},
-            stopped=stopped,
+            stopped=SELECTOR,
         )
 
 
 def test_a_copy_of_a_name_too_long_for_the_destinations_service_is_refused() -> None:
     """VolSync hashes a Service name past 63 characters, and the source's address would then name no Service."""
-    stopped = cast('pulumi.Resource', object())
     with pytest.raises(ValueError, match='63'):
         _ = claim(
             'long',
@@ -904,7 +907,7 @@ def test_a_copy_of_a_name_too_long_for_the_destinations_service_is_refused() -> 
             constraints=HOME,
             generation=1,
             moving_to=TARGET,
-            stopped=stopped,
+            stopped=SELECTOR,
         )
 
 
@@ -945,9 +948,31 @@ def test_a_copy_goes_through_no_bucket(declared: Recorder) -> None:
     assert [it for it in in_namespace(declared, SOURCE, 'cache') if 'restic' in it['spec']] == []
 
 
-def test_the_copy_is_ordered_after_the_workloads_scale_down(declared: Recorder) -> None:
-    (source,) = [it for it in declared.of_type(SOURCE) if it.name == 'copying-move-g1']
-    assert any(dependency.endswith('::workload') for dependency in declared.depends_on(source.name, SOURCE))
+def test_a_copys_source_is_kept_off_every_node_a_pod_of_the_stopped_workload_is_on(declared: Recorder) -> None:
+    """The old claim admits its own node alone, so the source's mover reads it only once the workload's pods are gone.
+
+    The source's required pod anti-affinity selects the workload's pod, which
+    carries its selector's labels and a template's beside them, and neither
+    mover of the pair, which carry the claim's mover label; every node
+    carries its topology key, so no node is left where the term holds
+    nothing apart; and it reaches no namespace but the claim's.
+    """
+    workloads = pods(declared)
+    copies = [it for it in declared.of_type(SOURCE) if 'rsyncTLS' in it.inputs['spec']]
+
+    assert {it.inputs['metadata']['namespace'] for it in copies} == {'copying', 'cache', 'transcode'}
+    for it in copies:
+        namespace = it.inputs['metadata']['namespace']
+        (destination,) = in_namespace(declared, DESTINATION, namespace)
+        anti = it.inputs['spec']['rsyncTLS']['moverAffinity']['podAntiAffinity']
+        (term,) = anti['requiredDuringSchedulingIgnoredDuringExecution']
+        pair = [it.inputs['spec']['rsyncTLS'], destination['spec']['rsyncTLS']]
+
+        assert matches(term['labelSelector'], workloads[namespace]['metadata']['labels']), it.name
+        assert not any(matches(term['labelSelector'], mover['moverPodLabels']) for mover in pair), it.name
+        assert all(term['topologyKey'] in labels for labels in NODES.values()), it.name
+        assert set(term.get('namespaces') or [namespace]) == {namespace}, it.name
+        assert 'namespaceSelector' not in term, it.name
 
 
 def test_after_the_finish_the_claim_and_its_source_are_the_new_generations_and_the_repository_is_the_same(
@@ -1091,7 +1116,7 @@ def seeded_claim(
     retention: Backed | Off | None = None,
     generation: int = 0,
     moving_to: dict[str, str] | None = None,
-    stopped: pulumi.Resource | None = None,
+    stopped: Mapping[str, str] | None = None,
 ) -> storage.Claim:
     """A node volume's claim under `off` of the test's own, seeded from `seeding`, or anything else a case changes."""
     return claim(
@@ -1219,7 +1244,7 @@ UNREACHED = cast('NasClaim', object())
         pytest.param({'storage_class': conventions.SC_LOCAL_PATH}, "a node volume's claim", id='local-path'),
         pytest.param({'retention': backed(WEEKDAY, writer_key('refused'))}, 'nothing backs up', id='a-retention-class'),
         pytest.param(
-            {'generation': 1, 'moving_to': TARGET, 'stopped': cast('pulumi.Resource', object())},
+            {'generation': 1, 'moving_to': TARGET, 'stopped': SELECTOR},
             'seeded and moved at once',
             id='under-a-move',
         ),

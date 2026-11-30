@@ -64,7 +64,14 @@ are keyed by the base name and survive every move. Raising the generation with
 `moving_to` set is the copy: the claim of the generation before stays where it
 is, the claim of the new one is added, and an `rsync-tls` source and
 destination copy the one into the other over a Service in the namespace,
-started by hand and waited for by the apply. The destination's mover is the
+started by hand and waited for by the apply. The copy reads the claim once
+the workload's pods are gone, not once the apply that scales the workload
+down is done, since a pod can still write its shutdown inside its grace
+period: the source's mover carries a required pod anti-affinity against
+`stopped`, the match labels of the workload's pod selector, on the node's
+hostname, which the scheduler holds against a terminating pod as against a
+running one, and the old claim, on a node's disk, admits that node alone.
+The destination's mover is the
 new claim's first consumer, so it binds the claim in the workload's stead,
 and it carries `moving_to` beside the claim's binder requirements; a
 `moving_to` that gives one of their labels another value is refused, since
@@ -86,8 +93,8 @@ repository on its first reconcile (storage.md §3.1).
 **A seed fills a claim from data the cluster does not own.** `seeded_from`
 (`Seeding`) is a second origin of an `rsync-tls` copy into a claim, beside the
 move, sharing the move's rendering of the pair (`_pair`) and nothing else: it
-raises no generation, names no node labels, orders after no workload, and
-leaves the claim's hold as it is. Its source reads a `nas_claim`, and its
+raises no generation, names no node labels, waits out no workload's pods,
+and leaves the claim's hold as it is. Its source reads a `nas_claim`, and its
 destination writes the claim, each started by the seed's tag, and the apply
 waits for the pass where the seed asks it to. A seed is admitted only into a
 node volume's claim, under `off`, that is not moving: a node volume's class
@@ -177,7 +184,15 @@ MOVER_RESOURCES: Mapping[str, Mapping[str, str]] = {
 #: measurement: what a copy across the KubeSpan link sustains is read on the
 #: first move.
 COPY_SECONDS_PER_GIB = 120
+#: The least a copy is waited for, which also holds the wait for the
+#: workload's pods to end inside their grace period before the copy's source
+#: is placed (`_pair`); a grace period that, with the copy, outlasts the
+#: timeout is a red run, never a torn copy.
 _COPY_FLOOR = 600
+
+#: The label the kubelet puts on every node with its name: the topology the
+#: copy's source is kept apart from the stopped workload's pods on.
+_HOSTNAME_LABEL = 'kubernetes.io/hostname'
 
 #: The cluster's DNS, the CoreDNS Talos bootstraps, as Cilium names its pods:
 #: its namespace, and the label upstream's manifest gives them, which Talos's
@@ -301,7 +316,7 @@ def claim(
     constraints: Constraints,
     generation: int = 0,
     moving_to: Mapping[str, str] | None = None,
-    stopped: pulumi.Resource | None = None,
+    stopped: Mapping[str, str] | None = None,
     seeded_from: Seeding | None = None,
     storage_class: str = conventions.SC_LOCAL_PATH,
     protect: bool = False,
@@ -367,12 +382,15 @@ def claim(
         which the destination's mover selects beside the binder requirements
         of `constraints`; set for the copy alone. A label those requirements
         fix to another value is refused (`MoveOffBinder`).
-    :param stopped: The workload, whose update the copy's source depends on;
-        required with `moving_to`. What that orders is the apply that sets
-        its replicas to zero, not the end of its pods, which can still be
-        writing their shutdown inside their grace period while the mover
-        reads the claim; the wait that closes it is Aetf/kluster-ops#724,
-        ahead of the first move.
+    :param stopped: The match labels of the workload's pod selector, the
+        value its `spec.selector.match_labels` is built from; required with
+        `moving_to`, and refused empty, which would select every pod of the
+        namespace. The copy's source carries a required pod anti-affinity
+        against them on the node's hostname, so its mover is placed on the
+        old claim's node only once no pod of the workload is there, a
+        terminating one included: the copy reads the claim after the pods
+        have written their shutdown, not merely after the apply that scales
+        the workload down.
     :param seeded_from: The NAS claim the claim is filled from, and the pass
         asked for (`Seeding`). Admitted only into a node volume's claim, under
         `off`, without `moving_to`, and with a tag that is not empty, which
@@ -434,7 +452,7 @@ def claim(
         )
 
     if copy is not None:
-        requirements, workload = copy
+        requirements, repelled = copy
         # The claim that holds the data, as it was made: this call's size and
         # class are the new claim's, and a class changed here would otherwise
         # replace this one, which empties it.
@@ -451,7 +469,7 @@ def claim(
             namespace=namespace,
             uid=uid,
             requirements=requirements,
-            after=(workload,),
+            repelled=repelled,
             claims=(copied, target),
             opts=opts,
         )
@@ -499,7 +517,7 @@ def claim(
             namespace=namespace,
             uid=uid,
             requirements=(),
-            after=(),
+            repelled=None,
             claims=(target, seeded_from.source.claim),
             opts=opts,
         )
@@ -569,10 +587,10 @@ def _copy(
     name: str,
     generation: int,
     moving_to: Mapping[str, str] | None,
-    stopped: pulumi.Resource | None,
+    stopped: Mapping[str, str] | None,
     binder: tuple[NodeRequirement, ...],
-) -> tuple[tuple[NodeRequirement, ...], pulumi.Resource] | None:
-    """What a copy's destination requires of its node and the workload the copy is ordered after, refused where a copy cannot be made.
+) -> tuple[tuple[NodeRequirement, ...], Mapping[str, str]] | None:
+    """What a copy's destination requires of its node and the labels of the pods its source waits out, refused where a copy cannot be made.
 
     The destination binds the new claim, so it is held as every binder of
     the claim is, to `binder`, the workload's binder requirements, and to
@@ -581,7 +599,9 @@ def _copy(
     A `moving_to` that sets a label of `binder` to another value narrows
     them to none, and a destination no node admits is never scheduled,
     which the apply would wait out to the copy's timeout; so that one case
-    is refused here.
+    is refused here. So is a copy handed no labels of the workload's pods,
+    or an empty set of them, which selects every pod of the namespace and
+    would hold the source off the claim's node until the copy's timeout.
     """
     if moving_to is None:
         return None
@@ -589,9 +609,9 @@ def _copy(
         raise ValueError(f'{resource_name}: a move raises the generation, and {name!r} is at generation 0')
     if not moving_to:
         raise ValueError(f'{resource_name}: a move names the node labels it moves {name!r} to')
-    if stopped is None:
+    if not stopped:
         raise ValueError(
-            f"{resource_name}: a move is ordered after the scale-down of {name!r}'s workload, which it is not handed"
+            f"{resource_name}: a move waits out the pods of {name!r}'s workload, and is handed no labels of them"
         )
     contrary = [
         f'{it.key}={moving_to[it.key]} where its workload requires {it.value}'
@@ -605,7 +625,7 @@ def _copy(
         )
     _refuse_long_service(resource_name, f'the copy of {name!r}', _move_name(name, generation))
     target = tuple(NodeRequirement(key, value) for key, value in sorted(moving_to.items()))
-    return tuple(dict.fromkeys((*binder, *target))), stopped
+    return tuple(dict.fromkeys((*binder, *target))), dict(stopped)
 
 
 def _seed(
@@ -836,7 +856,7 @@ def _pair(
     namespace: str,
     uid: int,
     requirements: tuple[NodeRequirement, ...],
-    after: tuple[pulumi.Resource, ...],
+    repelled: Mapping[str, str] | None,
     claims: tuple[pulumi.Resource, ...],
     opts: pulumi.ResourceOptions | None,
 ) -> tuple[crds.volsync.v1alpha1.ReplicationSource, crds.volsync.v1alpha1.ReplicationDestination]:
@@ -844,11 +864,14 @@ def _pair(
 
     The two take one name, `pair`, so that the source finds the destination's
     Service and its generated key by it, and their movers carry the label of
-    the claim's base name, `name`, which its allow selects. The source is
-    applied after `after`, and both after `claims`. With a `timeout`, the
-    apply waits for the pass, through the source's `lastManualSync`, that
+    the claim's base name, `name`, which its allow selects. Both are applied
+    after `claims`, and the source after the destination. With a `timeout`,
+    the apply waits for the pass, through the source's `lastManualSync`, that
     long; with none, it waits for nothing. The destination's mover is held to
     `requirements`, as one required term, and to nothing where there are none.
+    The source's mover is kept off every node that a pod carrying the labels
+    of `repelled` is on, by one required pod anti-affinity term in its own
+    namespace, and is held by nothing where `repelled` is `None`.
     """
     v = crds.volsync.v1alpha1
     affinity = (
@@ -869,6 +892,26 @@ def _pair(
             )
         )
         if requirements
+        else None
+    )
+    # The scheduler counts every pod assigned to a node against the term,
+    # whatever its deletion timestamp, until it reaches a terminal phase or
+    # its object is gone; VolSync's own placement of a `Direct` mover beside
+    # the claim's consumer takes a terminating pod as one to join.
+    apart = (
+        v.ReplicationSourceSpecRsyncTLSMoverAffinityArgs(
+            pod_anti_affinity=v.ReplicationSourceSpecRsyncTLSMoverAffinityPodAntiAffinityArgs(
+                required_during_scheduling_ignored_during_execution=[
+                    v.ReplicationSourceSpecRsyncTLSMoverAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecutionArgs(
+                        label_selector=v.ReplicationSourceSpecRsyncTLSMoverAffinityPodAntiAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelectorArgs(
+                            match_labels=dict(repelled)
+                        ),
+                        topology_key=_HOSTNAME_LABEL,
+                    )
+                ]
+            )
+        )
+        if repelled is not None
         else None
     )
     destination = v.ReplicationDestination(
@@ -911,6 +954,7 @@ def _pair(
                 address=f'{_destination_service(pair)}.{namespace}.svc',
                 port=RSYNC_TLS_PORT,
                 copy_method='Direct',
+                mover_affinity=apart,
                 mover_security_context=_security_context(
                     v.ReplicationSourceSpecRsyncTLSMoverSecurityContextArgs,
                     v.ReplicationSourceSpecRsyncTLSMoverSecurityContextSeccompProfileArgs,
@@ -920,7 +964,7 @@ def _pair(
                 mover_pod_labels={MOVER_LABEL: name},
             ),
         ),
-        opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(depends_on=[*after, destination, *claims])),
+        opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(depends_on=[destination, *claims])),
     )
     return source, destination
 

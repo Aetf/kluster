@@ -150,8 +150,9 @@ annotation its pod takes (`pod_annotations`); a mover carries none.
     refused, and so is any constraint composed onto a backed claim's
     constraints that its mover was not given, a site, an architecture or
     a device. The
-    generation, `moving_to` and `stopped`, the workload the copy's
-    source is applied after, are how the claim moves (storage.md §3.1).
+    generation, `moving_to` and `stopped`, the match labels of the
+    workload's pod selector, whose pods the copy's source waits to be
+    gone, are how the claim moves (storage.md §3.1).
     During a copy its destination binds the new claim, so the
     same refusal holds against what the destination was given, whatever
     the claim's class and retention, and a claim is moved only while it
