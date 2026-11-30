@@ -124,7 +124,9 @@ owns sequencing, data movement, and teardown.
         1.  **etcd**: WAL fsync p99 under 10 ms in every 5 minutes, and
             no fsync over 1 s; backend commit p99 under 25 ms; mean
             apply at most 100 ms; no leader change; heartbeat send
-            failures not increasing.
+            failures not increasing, but for a burst outside the bound
+            for at most 10 minutes at a stretch and at most once in any
+            2 hours.
         2.  **Disk**: OCI's throttled I/O is 0 on every boot volume;
             writes other than etcd's within 300 IOPS and 2.4 MB/s,
             hourly; I/O pressure (some) at most 10 % in every 10
@@ -132,10 +134,11 @@ owns sequencing, data movement, and teardown.
         3.  **CPU**: CPU pressure (some) at most 20 % in every 10
             minutes and at most 10 % over the window.
         4.  **Memory**: available memory at least 1 GiB at its lowest;
-            no memory pressure (full).
+            memory pressure (full) at most 0.1 % in every 5 minutes.
         5.  **Network**: public and KubeSpan traffic at most 62.5 MB/s
             at the 99th percentile of 5-minute rates; no KubeSpan peer
-            down.
+            down, but for a loss outside the bound for at most 10.5
+            minutes at a stretch and at most once in any 2 hours.
         6.  **Scheduling**, across the cluster: no pod left unscheduled
             for 5 minutes over the window, for any cause. A pod short of
             CPU or memory is one such pod, and so is one held by an
@@ -143,6 +146,20 @@ owns sequencing, data movement, and teardown.
             is `kube_pod_status_scheduled` from kube-state-metrics, which
             says that a pod is unscheduled and not why, so the cause is
             read off the pod it names.
+    -   **A glitch passes, and a sustained or repeated one does
+        not.** A bound that passes a burst or a loss is judged by its
+        spells: each run of its 5-minute windows outside it, from the
+        first to the last. A window holds an event for as long as the
+        event lies in it, so an event reads as a spell of its own
+        length plus 5 minutes. So 10 minutes is a burst of heartbeat
+        send failures up to 5 minutes long. 10.5 minutes is a loss of up
+        to two of the probe rounds the Cilium agent reads a path by,
+        each 2 to 3 minutes on the cluster's four nodes. A spell longer
+        than its bound allows stops the wave, and so do a second spell
+        on the same control plane within 2 hours of the first, as a
+        contention riding an hourly job would make, and a spell still
+        open where the window ends. A leader change stops it whatever
+        the spell.
     -   **Every peak inside the wave**, the excluded windows included,
         holds on every member: WAL fsync p99 under 10 ms and backend
         commit p99 under 25 ms in every 5 minutes, no leader change,
@@ -161,7 +178,10 @@ owns sequencing, data movement, and teardown.
         control plane, and the scheduling bound across the cluster, and
         prints each beside the previous soak's value. A bound with no
         value on a control plane over part of the window, or the
-        scheduling bound with none at all, fails as a breach does. The
+        scheduling bound with none at all, fails as a breach does, but
+        for a gap of at most 2 minutes between two values inside the
+        bound, which the gate reads across: the window of the value
+        after it holds what the scrape took inside the gap. The
         readings come from the control-plane series the monitoring
         component keeps (Aetf/kluster-ops#790), from OCI's block-volume
         series for throttling, and from the series kube-state-metrics

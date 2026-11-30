@@ -101,8 +101,9 @@ def build_parser() -> argparse.ArgumentParser:
             "Read every reading over the wave's window, less its exclusions, from the history store through the "
             'API server, and judge each budget and summary on every control plane, printing each beside the '
             "baseline's value. A budget that binds through the peaks is judged from the wave's first land to the "
-            "window's end, its exclusions included. Exits 0 where every bound held, 3 where any was breached or "
-            'had no value on a member over part of the window, 1 where nothing was judged. Times are RFC 3339 '
+            "window's end, its exclusions included. A budget that passes a glitch is judged by its spells outside "
+            'its limit. Exits 0 where every bound held, 3 where any was breached or had no value on a member over '
+            'part of the window, but for a short gap it reads across, 1 where nothing was judged. Times are RFC 3339 '
             'with their zone, and an interval is two of them joined by `/`.'
         ),
         epilog='docs/operations.md §8.6 is the procedure, and cluster/migration.md §0 rule 6 the rule.',

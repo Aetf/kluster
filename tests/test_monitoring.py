@@ -1187,6 +1187,11 @@ _STATED = re.compile(r'(?<![\w.])(?P<number>\d+(?:\.\d+)?)\s*(?P<unit>ms|s|%|GiB
 #: The window a budget's phrase states it over, where it states one.
 _STATED_WINDOW = re.compile(r'(?:in|over) every (?P<minutes>\d+) minutes|(?P<hour>averaged over an hour)')
 
+#: The glitch a budget's phrase lets pass: the longest spell, and how far apart two must start.
+_STATED_GLITCH = re.compile(
+    r'for at most (?P<lasting>\d+(?:\.\d+)?) minutes at a stretch and at most once in any (?P<apart>\d+) hours'
+)
+
 
 def _section(document: str, number: str) -> str:
     """The prose of one numbered section of a document, its subsections included, on one line."""
@@ -1223,7 +1228,8 @@ def test_each_budget_is_the_one_its_source_states(applied: Run) -> None:
     """A budget's or a summary's limit is the number of the canon's phrase, and the phrase stands in the section it names.
 
     Where the phrase states the window the budget holds over, that is the
-    reading's window.
+    reading's window. A glitch's phrase stands there too, and its minutes
+    and hours are the glitch's `lasting` and `apart`.
     """
     _ = applied
     bounded = [
@@ -1241,6 +1247,13 @@ def test_each_budget_is_the_one_its_source_states(applied: Run) -> None:
         if window := _STATED_WINDOW.search(budget.stated):
             stated = dt.timedelta(hours=1) if window['hour'] else dt.timedelta(minutes=int(window['minutes']))
             assert stated == reading.window, reading.record
+        glitch = budget.glitch if isinstance(budget, readings.Budget) else None
+        if glitch is not None:
+            assert glitch.stated in text, f'{reading.record}: {budget.source} does not say {glitch.stated!r}'
+            spells = _STATED_GLITCH.fullmatch(glitch.stated)
+            assert spells, glitch.stated
+            lasting = dt.timedelta(minutes=float(spells['lasting']))
+            assert (lasting, dt.timedelta(hours=int(spells['apart']))) == (glitch.lasting, glitch.apart), reading.record
 
 
 def _namespaces(run: Run) -> set[str]:

@@ -14,9 +14,12 @@ states it and where, in one of two kinds:
 - **a `Budget`** holds at every point of the reading, so a single window can
   breach it (`Budget.breach`). It says how it holds over a wave's window
   (`Over`): in `EVERY` window of the reading, or, for an absence of what the
-  reading counts, over the `WHOLE` of the window; and whether it binds through
+  reading counts, over the `WHOLE` of the window; whether it binds through
   the peaks the window excludes (`Budget.peaks`), which rule 6's peak clause
-  states budget by budget;
+  states budget by budget; and what glitch past its limit the per-wave gate
+  lets pass (`Budget.glitch`): spells of the reading outside it, each no
+  longer than it allows and none soon after another, which rule 6 states
+  beside the budget's own phrase;
 - **a `Summary`** holds over a wave's window as a whole, the mean over it or
   the 99th percentile of the reading's windows (`Statistic`), and no single
   window breaches it, so it has no breach to alert or draw on.
@@ -35,9 +38,9 @@ Everything else reads this table:
   the history, so it draws every period the history holds, imported ones
   among them, under one definition;
 - **the per-wave gate** of rule 6, which reads the same series over a wave's
-  window: each budget by its `Over` and its `peaks`, each summary by its
-  statistic, and the reading over a whole stretch of the window as
-  `Reading.compute` at the stretch's length.
+  window: each budget by its `Over`, its `peaks` and its `glitch`, each
+  summary by its statistic, and the reading over a whole stretch of the
+  window as `Reading.compute` at the stretch's length.
 
 **Every selector names its scrape job and selects this cluster** (`series`):
 the job, so that a reading reads one exporter's series of a name and the
@@ -139,6 +142,7 @@ __all__ = (
     'Bound',
     'Budget',
     'Citation',
+    'Glitch',
     'LoadClass',
     'Over',
     'Reading',
@@ -266,17 +270,43 @@ class _Bounded:
 
 
 @dataclass(frozen=True, kw_only=True)
+class Glitch:
+    """What a budget lets past its limit over a wave's window: spells of the reading outside it, each short, none soon after another.
+
+    A spell is measured in the reading's own time, not the event's: a reading
+    over a window holds an event in every window the event lies in, so an
+    event outside the limit for any length reads as a spell of that length
+    plus the window, where the reading marks every window it lies in.
+    """
+
+    lasting: dt.timedelta
+    """The longest spell that passes: its first point outside the limit to its last, plus a scrape interval."""
+    apart: dt.timedelta
+    """The least time between two spells' starts on one member; a second spell sooner is a repeat."""
+    stated: str
+    """The canon's phrase for it, in its budget's `source`."""
+
+
+@dataclass(frozen=True, kw_only=True)
 class Budget(_Bounded):
-    """A bound that holds at every point of the reading: how it holds over a wave's window, and through its peaks."""
+    """A bound that holds at every point of the reading: how it holds over a wave's window, through its peaks, and past a glitch."""
 
     over: Over = Over.EVERY
     peaks: bool = False
     """Whether it holds over the wave's whole span, the windows the gate
     excludes from it included: rule 6's peak clause names each such budget."""
+    glitch: Glitch | None = None
+    """What the per-wave gate lets past the limit; `None` passes nothing. The
+    limit stays what a single window breaches (`breach`), which no glitch
+    changes."""
 
     def __post_init__(self) -> None:
         if self.over is Over.WHOLE and (self.limit != 0 or self.bound is not Bound.AT_MOST):
             raise ValueError(f'a budget over the whole window is an absence, at most 0: {self.stated!r}')
+        if self.glitch is not None and self.over is not Over.EVERY:
+            raise ValueError(
+                f'a glitch is a spell of windows, which a whole-window absence has none of: {self.stated!r}'
+            )
 
     def breach(self, series: str) -> str:
         """The expression that holds wherever `series`, recorded for this budget's reading, is outside it."""
@@ -318,6 +348,11 @@ class Reading:
         mean = any(summary.statistic is Statistic.MEAN for summary in self.summaries)
         if not self.inputs_kept and (whole or mean):
             raise ValueError(f'{self.record}: the history keeps none of its inputs to compute it over a stretch')
+        glitch = self.budget.glitch if self.budget is not None else None
+        if glitch is not None and glitch.lasting <= self.window:
+            raise ValueError(
+                f'{self.record}: every spell lasts at least its window, so a glitch this short passes none'
+            )
 
     @property
     def record(self) -> str:
@@ -381,6 +416,11 @@ def _rate(metric: str, by: str, window: dt.timedelta, *matchers: str, job: str |
 _FIVE = dt.timedelta(minutes=5)
 _TEN = dt.timedelta(minutes=10)
 _HOUR = dt.timedelta(hours=1)
+
+#: How far apart two spells of one budget on one control plane start for the
+#: second to be a glitch of its own rather than a repeat: wider than the
+#: platform's hourly jobs, so a glitch that rides one of them repeats.
+_GLITCHES_APART = dt.timedelta(hours=2)
 
 #: Where nodes.md and migration.md state the budgets.
 _NODES_DISK = Citation('docs/cluster/nodes.md', '1.2')
@@ -535,7 +575,17 @@ def _etcd() -> tuple[Reading, ...]:
                 bound=Bound.AT_MOST,
                 stated='heartbeat send failures not increasing',
                 source=_GATE,
-                over=Over.WHOLE,
+                # A burst of failures up to 5 minutes long, `lasting` less the
+                # window. etcd sends each peer a heartbeat every tick, 100 ms
+                # (`TickMs`, `server/embed/config.go` at etcd v3.6.12), so a
+                # burst's count is bounded by its length, and the limit stays
+                # 0. A leader change is a budget of its own, which binds
+                # through the peaks whatever the spell.
+                glitch=Glitch(
+                    lasting=_TEN,
+                    apart=_GLITCHES_APART,
+                    stated='for at most 10 minutes at a stretch and at most once in any 2 hours',
+                ),
             ),
         ),
         Reading(
@@ -647,8 +697,15 @@ def _memory() -> tuple[Reading, ...]:
             title='Memory pressure (full)',
             resource=Resource.MEMORY,
             per=node,
+            # 0.1 % of 5 minutes is 300 ms of full stall in a window, under
+            # etcd's election timeout of 1 s (`ElectionMs`,
+            # `server/embed/config.go` at etcd v3.6.12), so no window inside
+            # the limit holds a stall that alone outlasts it.
             budget=Budget(
-                limit=0, bound=Bound.AT_MOST, stated='no memory pressure (full)', source=_GATE, over=Over.WHOLE
+                limit=0.001,
+                bound=Bound.AT_MOST,
+                stated='memory pressure (full) at most 0.1 % in every 5 minutes',
+                source=_GATE,
             ),
         ),
     )
@@ -883,8 +940,30 @@ def _active_peers(window: dt.timedelta) -> str:
 
 
 #: Rule 6's KubeSpan budget, which each of its two readings holds at 1: a path
-#: up, a peer connected.
-_NO_PEER_DOWN = Budget(limit=1, bound=Bound.AT_LEAST, stated='no KubeSpan peer down', source=_GATE)
+#: up, a peer connected. Each reading turns a loss of any length into that
+#: length plus its 5-minute window of 0, so one glitch serves both. It passes
+#: a loss of up to two of the Cilium agent's probe rounds and stops one of
+#: three. The agent probes each address once a round, and a round is
+#: `(10 + 100 * ratio) s * ln(1 + n)` for the `n` addresses it probes, at the
+#: default ratio of 0.5, which `components.cilium` leaves alone
+#: (`setProbeInterval`, `pkg/health/server/prober.go`, and
+#: `ClusterSizeDependantInterval`, `pkg/backoff/backoff.go`, at Cilium
+#: v1.20.4): 132 to 170 s for the 8 to 16 host and health addresses of four
+#: dual-stack nodes. A lost probe holds its path unreachable until the next
+#: round. A state of `d` seconds is seen at no more than `⌈d / 30⌉` scrapes
+#: and no fewer than `⌊d / 30⌋`, so two rounds of 170 s read as a spell of at
+#: most 10.5 minutes and three of 132 s as one of at least 11.
+_NO_PEER_DOWN = Budget(
+    limit=1,
+    bound=Bound.AT_LEAST,
+    stated='no KubeSpan peer down',
+    source=_GATE,
+    glitch=Glitch(
+        lasting=dt.timedelta(minutes=10.5),
+        apart=_GLITCHES_APART,
+        stated='for at most 10.5 minutes at a stretch and at most once in any 2 hours',
+    ),
+)
 
 
 def _network() -> tuple[Reading, ...]:
