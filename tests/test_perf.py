@@ -1,4 +1,4 @@
-"""`perf record` and `perf import`, against the pinned VictoriaMetrics and the readings it is read by.
+"""`perf record`, `perf import` and `perf gate`, against the pinned VictoriaMetrics and the readings it is read by.
 
 **The recorder is driven by stand-ins for Talos and the API server**, which
 answer with a control plane's `/proc` files and etcd's exposition as each
@@ -29,6 +29,7 @@ series written as the cluster's scrape writes them.
 from __future__ import annotations
 
 import concurrent.futures
+import dataclasses
 import datetime as dt
 import http.client
 import http.server
@@ -51,12 +52,14 @@ import pytest
 
 from kluster import conventions
 from kluster.components.monitoring import stores
+from kluster.conventions.backup import duration
+from kluster.conventions.providers import OCI_BLOCKSTORE_METRICS
 from kluster.lib import pulumi_cli, stack_addresses, stack_environment
 from kluster.lib.monitoring.jobs import ETCD_JOB, KUBE_STATE_METRICS_JOB, NODE_EXPORTER_JOB, SCRAPE_INTERVAL
-from kluster.lib.monitoring.readings import READINGS, Reading
+from kluster.lib.monitoring.readings import OCI_WINDOW, READINGS, Bound, Budget, Citation, Reading, Resource, series
 from kluster.lib.monitoring.selectors import selectors
 from kluster.scripts import manual_run
-from kluster.scripts.perf import cluster, exposition, history, procfs, record
+from kluster.scripts.perf import cli, cluster, exposition, gate, history, procfs, record
 
 #: How long the store may take to listen and answer `/health`: a stop-loss.
 STORE_TIMEOUT = 30.0
@@ -1015,3 +1018,457 @@ def test_a_pod_created_inside_the_five_minutes_is_not_read_until_they_have_passe
 def test_with_every_pod_scheduled_the_reading_is_one_series_of_0(scheduling: Store) -> None:
     """At thirty minutes every pod has been scheduled for over five: a value, so a silent exporter reads as none."""
     assert _unscheduled(scheduling, 30) == {'': 0}
+
+
+# -- The gate --------------------------------------------------------------------------
+#
+# Each case writes a scene into the store: every control plane's etcd and node
+# exporter as the cluster's scrape writes them, every scrape interval, from
+# counters that grow at known rates, OCI's throttle counts, and the record of
+# the one bounded reading whose inputs the history does not keep. A case
+# changes what one member reports over part of the scene, and the gate judges
+# the scene's window through the stand-in API server.
+
+#: Where the scene starts: twelve hours back, on an hour, inside the store's retention.
+G0 = (int(time.time()) // 3600) * 3600 - 12 * 3600
+
+#: The scene's times, in minutes from `G0`: the baseline, the wave's first
+#: land, its window and the peak it excludes, which leave two stretches of 75
+#: minutes, each longer than the longest window a budget is read over.
+BASELINE = (0, 70)
+WAVE = 80
+WINDOW = (100, 280)
+EXCLUDED = (175, 205)
+
+#: How long each WAL fsync takes, as the stand-ins' histograms hold it.
+FSYNC = 0.003
+
+
+@dataclass(frozen=True)
+class Member:
+    """What one control plane's exporters report, each over the scrape interval ending `seconds` into the scene."""
+
+    fsync: Callable[[int], float] = lambda _s: FSYNC
+    leader_changes: Callable[[int], int] = lambda _s: 0
+    cpu_waiting: Callable[[int], float] = lambda _s: 0.05
+    io_waiting: Callable[[int], float] = lambda _s: 0.02
+    network: Callable[[int], float] = lambda _s: 1e6
+    """Bytes per second each way on the node's bond."""
+    etcd: Callable[[int], bool] = lambda _s: True
+    """Whether etcd's listener is scraped."""
+
+
+@dataclass
+class _Counters:
+    """A member's counters, as the scene has grown them so far."""
+
+    totals: dict[str, float] = field(default_factory=dict[str, float])
+
+    def grow(self, name: str, by: float) -> float:
+        self.totals[name] = self.totals.get(name, 0.0) + by
+        return self.totals[name]
+
+
+#: A sample of the scene: its name, its own labels, and its value.
+type _Sample = tuple[str, str, float]
+
+
+def _observed(counters: _Counters, name: str, count: float, duration: float, buckets: Sequence[float]) -> list[_Sample]:
+    """A histogram's samples after `count` more observations of `duration` each."""
+    total = counters.grow(f'{name}_count', count)
+    return [
+        *(
+            (f'{name}_bucket', f'le="{bound:g}"', counters.grow(f'{name}{bound}', count if duration <= bound else 0))
+            for bound in buckets
+        ),
+        (f'{name}_bucket', 'le="+Inf"', total),
+        (f'{name}_sum', '', counters.grow(f'{name}_sum', count * duration)),
+        (f'{name}_count', '', total),
+    ]
+
+
+def _line_of(sample: _Sample, leading: str, at_ms: int) -> str:
+    name, own, value = sample
+    return f'{name}{{{leading}{"," if own else ""}{own}}} {value:g} {at_ms}'
+
+
+#: The scene's pods, by name, each with whether it is unscheduled over the
+#: scrape interval ending `seconds` into the scene: one scheduled throughout.
+STEADY: Mapping[str, Callable[[int], bool]] = {'steady': lambda _s: False}
+
+
+def scene(
+    until: int, members: Mapping[str, Member] | None = None, pods: Mapping[str, Callable[[int], bool]] = STEADY
+) -> list[str]:
+    """Every control plane's series and kube-state-metrics' of `pods`, from `G0` for `until` minutes, as vmagent writes them."""
+    members = members or {}
+    step = int(SCRAPE_INTERVAL.total_seconds())
+    fsyncs = FSYNCS * step
+    lines: list[str] = []
+    for node in NODES:
+        member, counters = members.get(node.name, Member()), _Counters()
+        own = f'server_id="{_member_id(node)}"'
+        peers = [f'Local="{_member_id(node)}",Remote="{_member_id(peer)}"' for peer in NODES if peer != node]
+        for seconds in range(0, until * 60 + 1, step):
+            etcd: list[_Sample] = [
+                *_observed(counters, 'etcd_disk_wal_fsync_duration_seconds', fsyncs, member.fsync(seconds), BUCKETS),
+                *_observed(counters, 'etcd_disk_backend_commit_duration_seconds', fsyncs / 10, 0.006, BUCKETS),
+                *_observed(counters, 'etcd_server_apply_duration_seconds', fsyncs, 0.002, APPLY_BUCKETS),
+                ('etcd_disk_wal_write_bytes_total', '', counters.grow('wal', 1000.0 * step)),
+                ('etcd_server_leader_changes_seen_total', '', counters.grow('leader', member.leader_changes(seconds))),
+                ('etcd_server_heartbeat_send_failures_total', '', 0),
+                ('etcd_server_id', own, 1),
+                *(('etcd_network_active_peers', peer, 1) for peer in peers),
+            ]
+            exporter: list[_Sample] = [
+                (
+                    'node_pressure_cpu_waiting_seconds_total',
+                    '',
+                    counters.grow('cpu', member.cpu_waiting(seconds) * step),
+                ),
+                ('node_pressure_io_waiting_seconds_total', '', counters.grow('io', member.io_waiting(seconds) * step)),
+                ('node_pressure_io_stalled_seconds_total', '', counters.grow('stalled', 0.001 * step)),
+                ('node_pressure_memory_stalled_seconds_total', '', 0),
+                ('node_memory_MemAvailable_bytes', '', 4 * 2**30),
+                ('node_disk_writes_completed_total', 'device="sda"', counters.grow('writes', WRITES * step)),
+                ('node_disk_written_bytes_total', 'device="sda"', counters.grow('written', WRITES * 8192 * step)),
+                *(
+                    (
+                        f'node_network_{way}_bytes_total',
+                        'device="bond0"',
+                        counters.grow(way, member.network(seconds) * step),
+                    )
+                    for way in ('receive', 'transmit')
+                ),
+            ]
+            at_ms = (G0 + seconds) * 1000
+            at = f'node="{node.name}"'
+            if member.etcd(seconds):
+                lines.extend(_line_of(sample, f'job="{ETCD_JOB}",{at}', at_ms) for sample in etcd)
+            lines.extend(_line_of(sample, f'job="{NODE_EXPORTER_JOB}",{at}', at_ms) for sample in exporter)
+            lines.append(_line_of((f'{OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs', 'volume="boot"', 0), at, at_ms))
+            lines.append(_line_of((_reading('kubespan_paths_reachable').record, '', 1), at, at_ms))
+    for pod, unscheduled in pods.items():
+        labels = f'job="{KUBE_STATE_METRICS_JOB}",namespace="{POD_NAMESPACE}",pod="{pod}",uid="uid-{pod}"'
+        for seconds in range(0, until * 60 + 1, step):
+            waiting = unscheduled(seconds)
+            for condition, value in (('true', not waiting), ('false', waiting), ('unknown', False)):
+                lines.append(
+                    f'kube_pod_status_scheduled{{{labels},condition="{condition}"}} {int(value)} {(G0 + seconds) * 1000}'
+                )
+    return lines
+
+
+def _written(store: Store, lines: Sequence[str]) -> None:
+    for start in range(0, len(lines), 100_000):
+        _ = store.request('POST', '/api/v1/import/prometheus', '\n'.join(lines[start : start + 100_000]).encode())
+    store.flushed()
+
+
+def _when(minutes: float) -> dt.datetime:
+    return dt.datetime.fromtimestamp(G0 + minutes * 60, dt.UTC)
+
+
+def _span(minutes: tuple[int, int]) -> gate.Interval:
+    return gate.Interval(_when(minutes[0]), _when(minutes[1]))
+
+
+def _arguments(window: tuple[int, int] = WINDOW, exclude: Sequence[tuple[int, int]] = (EXCLUDED,)) -> gate.Arguments:
+    return gate.Arguments(
+        wave=_when(WAVE),
+        window=_span(window),
+        exclude=tuple(_span(excluded) for excluded in exclude),
+        baseline=_span(BASELINE),
+        baseline_exclude=(),
+    )
+
+
+def _now(arguments: gate.Arguments) -> dt.datetime:
+    """The earliest the gate judges `arguments`' window: once every series of it has landed."""
+    return arguments.window.end + OCI_WINDOW
+
+
+@dataclass(frozen=True)
+class Proxied:
+    """The API server's raw requests as `kubectl get --raw` makes them, over HTTP to the stand-in, no process per call."""
+
+    server: ApiServer
+
+    def get(self, path: str) -> bytes:
+        connection = http.client.HTTPConnection(
+            '127.0.0.1', self.server.server.server_address[1], timeout=STORE_TIMEOUT
+        )
+        try:
+            connection.request('GET', path)
+            response = connection.getresponse()
+            answer = response.read()
+        finally:
+            connection.close()
+        if response.status != 200:
+            raise cluster.Unanswered(f'{path}: {response.status} {answer[:300]!r}')
+        return answer
+
+    def post(self, path: str, body: bytes) -> None:
+        raise AssertionError(f'the gate posts nothing, and posted to {path}')
+
+
+@pytest.fixture
+def proxied(server: ApiServer) -> Proxied:
+    return Proxied(server)
+
+
+def _judged(
+    store: Store,
+    api: cluster.Api,
+    members: Mapping[str, Member],
+    window: tuple[int, int] = WINDOW,
+    exclude: Sequence[tuple[int, int]] = (EXCLUDED,),
+    pods: Mapping[str, Callable[[int], bool]] = STEADY,
+) -> gate.Judged:
+    """The gate's run over `window` less `exclude`, of a scene that runs past the window's end, `members` changed."""
+    arguments = _arguments(window, exclude)
+    _written(store, scene(window[1] + 5, members, pods))
+    return gate.judge(arguments, api, now=_now(arguments))
+
+
+def _failed(judged: gate.Judged) -> set[tuple[str, str, gate.Verdict | None]]:
+    return {(line.record, line.member, line.verdict) for line in judged.failed}
+
+
+def _line(judged: gate.Judged, record: str, member: str) -> gate.Line:
+    (found,) = [line for line in judged.lines if line.record == record and line.member == member]
+    return found
+
+
+def _between(start: float, end: float) -> Callable[[int], bool]:
+    """Whether the scrape interval ending `seconds` into the scene lies in `start` to `end`, in minutes."""
+    return lambda seconds: start * 60 < seconds <= end * 60
+
+
+def test_the_printed_command_line_reads_back_as_the_run_it_records() -> None:
+    """A wave's issue records the first line, and the next wave's baseline is read from it."""
+    arguments = _arguments()
+    words = str(arguments).split()[2:]
+    args = cli.build_parser().parse_args(['gate', *words])
+    assert (args.wave, args.window, tuple(args.exclude), args.baseline) == (
+        arguments.wave,
+        arguments.window,
+        arguments.exclude,
+        arguments.baseline,
+    )
+
+
+def test_a_window_inside_every_budget_holds_through_kubectl_and_exits_0(
+    store: Store, api: cluster.Kubectl, capsys: pytest.CaptureFixture[str]
+) -> None:
+    arguments = _arguments()
+    _written(store, scene(WINDOW[1] + 5))
+    assert cli._gate(arguments, api, now=_now(arguments)) == cli.DONE  # pyright: ignore[reportPrivateUsage]
+    assert capsys.readouterr().out.splitlines()[0] == str(arguments)
+
+
+def test_one_control_planes_fsync_p99_over_its_budget_in_one_window_is_the_one_breach(
+    store: Store, proxied: Proxied
+) -> None:
+    """The gate exits 3, and the one line it fails on is that reading on that member."""
+    slow = _between(150, 155)
+    judged = _judged(store, proxied, {'cp2': Member(fsync=lambda s: 0.05 if slow(s) else FSYNC)})
+    assert _failed(judged) == {(_reading('etcd_wal_fsync_p99').record, 'node="cp2"', gate.Verdict.BREACHED)}
+    arguments = _arguments()
+    assert cli._gate(arguments, proxied, now=_now(arguments)) == cli.BREACHED  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize(('start', 'end'), [(180, 200), (195, 205)], ids=['inside', 'at-the-edge'])
+def test_a_peak_inside_an_exclusion_breaches_no_budget_it_does_not_bind_through(
+    store: Store, proxied: Proxied, start: int, end: int
+) -> None:
+    """I/O pressure at 50 % inside the excluded peak, and up to its end, where the windows after it reach back into it."""
+    peak = _between(start, end)
+    judged = _judged(store, proxied, {'cp1': Member(io_waiting=lambda s: 0.5 if peak(s) else 0.02)})
+    assert _failed(judged) == set()
+
+
+@pytest.mark.parametrize('minute', [190, 90], ids=['inside-the-exclusion', 'after-the-land-before-the-cut'])
+def test_a_leader_change_anywhere_from_the_wave_s_land_breaches(store: Store, proxied: Proxied, minute: int) -> None:
+    changed = _between(minute - 0.5, minute)
+    judged = _judged(store, proxied, {'cp1': Member(leader_changes=lambda s: int(changed(s)))})
+    assert _failed(judged) == {(_reading('etcd_leader_changes').record, 'node="cp1"', gate.Verdict.BREACHED)}
+
+
+def test_a_leader_change_inside_a_scrape_gap_longer_than_its_window_is_counted(store: Store, proxied: Proxied) -> None:
+    """etcd unscraped for twenty minutes, across a leader change: the increase over the stretch spans the gap."""
+    gap, changed = _between(120, 140), _between(129.5, 130)
+    member = Member(leader_changes=lambda s: int(changed(s)), etcd=lambda s: not gap(s))
+    judged = _judged(store, proxied, {'cp3': member})
+    assert _line(judged, _reading('etcd_leader_changes').record, 'node="cp3"').verdict is gate.Verdict.BREACHED
+    # The readings of every window of their own have no value inside the gap, which a member down reads as.
+    fsync = _line(judged, _reading('etcd_wal_fsync_p99').record, 'node="cp3"')
+    assert fsync.verdict is gate.Verdict.UNREAD
+    assert fsync.value.unread
+    assert all(_when(120) <= gap.start and gap.end <= _when(140 + 5) for gap in fsync.value.unread)
+
+
+def test_a_stretch_whose_counter_was_not_read_at_its_start_is_unread_over_that_stretch(
+    store: Store, proxied: Proxied
+) -> None:
+    """etcd unscraped from 190 to 210, across the second stretch's start at 205: its whole-stretch count has no value."""
+    gap = _between(190, 210)
+    judged = _judged(store, proxied, {'cp1': Member(etcd=lambda s: not gap(s))})
+    failures = _line(judged, _reading('etcd_heartbeat_send_failures').record, 'node="cp1"')
+    assert failures.verdict is gate.Verdict.UNREAD
+    assert failures.value.unread == (_span((EXCLUDED[1], WINDOW[1])),)
+
+
+def test_a_mean_weighs_each_stretch_by_its_length(store: Store, proxied: Proxied) -> None:
+    """Stretches of 30 and 120 minutes at 4 % and 12 %: 10.4 % over the window, which breaches, though they average 8 %."""
+    member = Member(cpu_waiting=lambda s: 0.04 if s <= 145 * 60 else 0.12)
+    judged = _judged(store, proxied, {'cp1': member}, exclude=((130, 160),))
+    pressure = _reading('node_cpu_pressure_some', dt.timedelta(minutes=10))
+    assert _failed(judged) == {(pressure.record, 'node="cp1"', gate.Verdict.BREACHED)}
+    (mean,) = judged.failed
+    assert mean.statistic == 'mean'
+    assert mean.value.value == pytest.approx(0.104)
+
+
+class _Unreachable:
+    """An API server no query may reach."""
+
+    def get(self, path: str) -> bytes:
+        raise AssertionError(f'a refused run queried {path}')
+
+    def post(self, path: str, body: bytes) -> None:
+        raise AssertionError(f'a refused run posted to {path}')
+
+
+@pytest.mark.parametrize(
+    ('arguments', 'now', 'refusal'),
+    [
+        (_arguments(), _now(_arguments()) - dt.timedelta(seconds=1), 'not every series of it has landed'),
+        (_arguments(exclude=((300, 310),)), _now(_arguments()), 'does not overlap'),
+        (dataclasses.replace(_arguments(), wave=_when(WINDOW[0] + 1)), _now(_arguments()), 'after its window starts'),
+    ],
+    ids=['before-oci-lands', 'exclusion-off-the-window', 'land-after-the-cut'],
+)
+def test_a_run_the_gate_cannot_judge_is_refused_before_any_query(
+    arguments: gate.Arguments, now: dt.datetime, refusal: str
+) -> None:
+    with pytest.raises(gate.Refused, match=refusal):
+        _ = gate.judge(arguments, _Unreachable(), now=now)
+
+
+def test_a_time_with_no_zone_is_refused_with_the_reason(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        _ = cli.build_parser().parse_args(['gate', '--wave', '2026-12-01T09:30:00'])
+    assert 'names no zone' in capsys.readouterr().err
+
+
+def test_a_control_plane_with_no_etcd_series_is_unread_on_every_etcd_budget(store: Store, proxied: Proxied) -> None:
+    judged = _judged(store, proxied, {'cp3': Member(etcd=lambda _s: False)})
+    failed = _failed(judged)
+    assert {member for _, member, _ in failed} == {'node="cp3"'}
+    assert {verdict for _, _, verdict in failed} == {gate.Verdict.UNREAD}
+    assert (_reading('etcd_wal_fsync_p99').record, 'node="cp3"', gate.Verdict.UNREAD) in failed
+
+
+def test_cpu_pressure_inside_every_ten_minutes_and_over_its_mean_breaches_the_mean_alone(
+    store: Store, proxied: Proxied
+) -> None:
+    """15 %: under the 20 % of every ten minutes, over the 10 % of the window."""
+    judged = _judged(store, proxied, dict.fromkeys(conventions.CLOUD_NODES, Member(cpu_waiting=lambda _s: 0.15)))
+    pressure = _reading('node_cpu_pressure_some', dt.timedelta(minutes=10))
+    assert {(record, verdict) for record, _, verdict in _failed(judged)} == {(pressure.record, gate.Verdict.BREACHED)}
+    assert {line.statistic for line in judged.failed} == {'mean'}
+    assert len(judged.failed) == len(conventions.CLOUD_NODES)
+
+
+@pytest.mark.parametrize(('spikes', 'verdict'), [(1, gate.Verdict.HELD), (2, gate.Verdict.BREACHED)])
+def test_the_network_is_judged_at_the_99th_percentile_of_its_five_minute_windows(
+    store: Store, proxied: Proxied, spikes: int, verdict: gate.Verdict
+) -> None:
+    """108 windows, nine hours unexcluded: one window over 62.5 MB/s is under 1 % of them, two are over it."""
+    spiked = [_between(start, start + 5) for start in (300, 400)[:spikes]]
+    member = Member(network=lambda s: 1e8 if any(spike(s) for spike in spiked) else 1e6)
+    judged = _judged(store, proxied, {'cp1': member}, window=(100, 640), exclude=())
+    network = _reading('node_network_bytes')
+    (line,) = [line for line in judged.lines if line.record == network.record and line.member == 'node="cp1"']
+    assert line.statistic == 'p99'
+    assert line.verdict is verdict
+
+
+def test_the_baseline_is_read_over_the_baseline_window(store: Store, proxied: Proxied) -> None:
+    """CPU pressure at 2 % before the wave and 6 % after it: the window reads 6 %, its baseline 2 %."""
+    member = Member(cpu_waiting=lambda s: 0.02 if s < WAVE * 60 else 0.06)
+    judged = _judged(store, proxied, {'cp1': member})
+    (line,) = [
+        line
+        for line in judged.lines
+        if line.record == _reading('node_cpu_pressure_some', dt.timedelta(minutes=10)).record
+        and line.member == 'node="cp1"'
+        and line.statistic == 'worst'
+    ]
+    assert line.value.value == pytest.approx(0.06)
+    assert line.baseline.value == pytest.approx(0.02)
+
+
+@pytest.mark.parametrize(('start', 'end'), [(10, 30), (250, 270)], ids=['in-the-baseline', 'in-the-window'])
+def test_a_pod_left_unscheduled_is_judged_by_its_own_series_and_decides_nothing_from_the_baseline(
+    store: Store, proxied: Proxied, start: int, end: int
+) -> None:
+    """A reading with no node has a series per pod beside one of 0: each is judged by its values, none by its gaps."""
+    waiting = _between(start, end)
+    judged = _judged(store, proxied, {}, pods={**STEADY, 'stuck': waiting})
+    pods = _reading('pods_unscheduled')
+    stuck = _line(judged, pods.record, f'namespace="{POD_NAMESPACE}",pod="stuck"')
+    if start < WAVE:
+        assert _failed(judged) == set()
+        assert stuck.verdict is None
+        assert stuck.baseline.value == 1
+    else:
+        assert _failed(judged) == {(pods.record, stuck.member, gate.Verdict.BREACHED)}
+        assert _when(start + 5) <= dt.datetime.fromisoformat(stuck.value.when) <= _when(end)
+
+
+#: A stretch, in minutes, in which both pods of the case below are left unscheduled.
+NEITHER = (230, 250)
+
+
+@pytest.mark.parametrize('hole', [False, True], ids=['together-throughout', 'neither-in-a-hole'])
+def test_a_reading_with_no_node_is_read_where_any_of_its_series_is(store: Store, proxied: Proxied, hole: bool) -> None:
+    """Two pods' series, each over part of a stretch: the reading is read where either has a point, and unread where neither does.
+
+    Each pod's series is there while it was scheduled at some sample of the
+    five minutes: `early` until it is unscheduled at 140 minutes, and `late`
+    from when it is scheduled then, so the two overlap. With a hole, `late`
+    is unscheduled again over `NEITHER`, where the reading has no series at
+    all and none that names no pod.
+    """
+    gap = _between(*NEITHER) if hole else _between(0, 0)
+    pods: dict[str, Callable[[int], bool]] = {
+        'early': lambda s: s > 140 * 60,
+        'late': lambda s: s <= 140 * 60 or gap(s),
+    }
+    _written(store, scene(WINDOW[1] + 5, pods=pods))
+    scheduled = series('kube_pod_status_scheduled', 'condition="false"', job=KUBE_STATE_METRICS_JOB)
+    reading = Reading(
+        name='pods_scheduled',
+        window=dt.timedelta(minutes=5),
+        compute=lambda window: f'max by (namespace, pod) (min_over_time({scheduled}[{duration(window)}]) == 0)',
+        unit='short',
+        title='Pods scheduled',
+        resource=Resource.LOAD_CLASSES,
+        per=('namespace', 'pod'),
+        budget=Budget(limit=0, bound=Bound.AT_MOST, stated='none', source=Citation('-', '-'), scope=''),
+    )
+    arguments = _arguments()
+    judged = gate.judge(arguments, proxied, now=_now(arguments), readings=[reading])
+    expected = {
+        f'namespace="{POD_NAMESPACE}",pod="early"': gate.Verdict.HELD,
+        f'namespace="{POD_NAMESPACE}",pod="late"': gate.Verdict.HELD,
+    }
+    if hole:
+        expected['-'] = gate.Verdict.UNREAD
+    assert {line.member: line.verdict for line in judged.lines} == expected
+    if hole:
+        (whole,) = [line for line in judged.lines if line.member == '-']
+        assert whole.value.unread
+        assert all(_when(NEITHER[0]) <= gap.start and gap.end <= _when(NEITHER[1] + 5) for gap in whole.value.unread)

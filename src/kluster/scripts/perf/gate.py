@@ -1,0 +1,656 @@
+"""`perf gate`: a wave's window judged against every reading's budgets and summaries, beside the previous soak's.
+
+migration.md §0 rule 6 is the rule; `kluster.lib.monitoring.readings` holds
+every bound it reads, how each holds over a window and whether it binds
+through the peaks, and this module copies none of them.
+
+**The window less its exclusions is a list of stretches** (`Period`): the
+window with every exclusion cut out of it, overlapping exclusions merged. A
+budget marked `peaks` is judged over one span instead, from the wave's first
+land to the window's end, its exclusions included; a baseline's span is the
+baseline whole, since it decides nothing and has no land of its own.
+
+**A bound is judged one of four ways**, by what it says of itself:
+
+-   `Over.EVERY`, and a reading with no bound: the points of a range query
+    of the reading at the scrape interval, from a window after each
+    stretch's start, so each point's whole window lies inside one stretch
+    and a window that straddles an exclusion's edge counts for neither
+    side. The worst point is judged.
+-   `Statistic.P99`: the same points at the reading's own window, so they
+    are its windows laid end to end, and their 99th percentile by nearest
+    rank: the smallest value with at least 99 % of them at or under it.
+-   `Over.WHOLE`: the reading computed over each whole stretch at its end
+    (`Reading.compute` at the stretch's length), summed. A counter's
+    increase across a stretch spans a scrape gap that drops every one of
+    the reading's own windows inside it.
+-   `Statistic.MEAN`: the same values, weighted by their stretches' lengths.
+
+**Absence is not a pass.** A bounded reading is expected on every control
+plane (`conventions.CLOUD_NODES`) where its `per` holds `node`, and as at
+least one series otherwise. A control plane with no point over part of a
+stretch, or no value for a stretch, is unread there, and so is a reading with
+no node where none of its series has one; an unread bound fails the gate as a
+breach does. A reading with no node judges each of its series by its values
+alone, and a series only the baseline holds decides nothing. A bound's series are those its `scope` selects, matched here
+against each series' labels.
+
+**Each query goes to the history store** through the API server's service
+proxy (`perf.cluster.history`), with `nocache=1`: the store's rollup cache
+assumes samples arrive at the present, and OCI's pull and `perf import` both
+write the past. A window is judged only once `readings.OCI_WINDOW` has passed
+since it ended, the lag of the latest series to land.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import itertools
+import json
+import logging
+import math
+import re
+import urllib.parse
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any
+
+import promql_parser
+
+from kluster import conventions
+from kluster.conventions.backup import duration
+from kluster.lib.monitoring.jobs import SCRAPE_INTERVAL
+from kluster.lib.monitoring.readings import (
+    CONTROL_PLANE,
+    OCI_WINDOW,
+    READINGS,
+    Bound,
+    Budget,
+    Over,
+    Reading,
+    Statistic,
+    Summary,
+)
+from kluster.scripts.perf.cluster import Api, history
+
+__all__ = (
+    'Arguments',
+    'Interval',
+    'Judged',
+    'Line',
+    'Period',
+    'QueryFailed',
+    'Refused',
+    'Value',
+    'Verdict',
+    'instant',
+    'interval',
+    'judge',
+)
+
+log = logging.getLogger(__name__)
+
+#: The node label every reading of a node groups by.
+_NODE = 'node'
+
+#: The percentile a `Statistic.P99` takes, by nearest rank.
+_PERCENTILE = 0.99
+
+
+class Refused(ValueError):
+    """Arguments the gate judges nothing under."""
+
+
+class QueryFailed(RuntimeError):
+    """The history store did not answer a query with a result."""
+
+
+# -- Times -----------------------------------------------------------------------------
+
+
+def instant(text: str) -> dt.datetime:
+    """An RFC 3339 time with its zone, to the second."""
+    try:
+        at = dt.datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise Refused(f'{text!r} is not an RFC 3339 time') from exc
+    if at.tzinfo is None:
+        raise Refused(f'{text!r} names no zone')
+    if at.microsecond:
+        raise Refused(f'{text!r} is not a whole second')
+    return at.astimezone(dt.UTC)
+
+
+def _stamp(at: dt.datetime) -> str:
+    return at.astimezone(dt.UTC).isoformat().replace('+00:00', 'Z')
+
+
+@dataclass(frozen=True, order=True)
+class Interval:
+    """A stretch of time, its start before its end."""
+
+    start: dt.datetime
+    end: dt.datetime
+
+    def __post_init__(self) -> None:
+        if self.end <= self.start:
+            raise Refused(f'{self} ends before it starts')
+
+    def __str__(self) -> str:
+        return f'{_stamp(self.start)}/{_stamp(self.end)}'
+
+    @property
+    def length(self) -> dt.timedelta:
+        return self.end - self.start
+
+    def overlaps(self, other: Interval) -> bool:
+        return self.start < other.end and other.start < self.end
+
+
+def interval(text: str) -> Interval:
+    """Two RFC 3339 times joined by `/`, ISO 8601's form of an interval."""
+    start, slash, end = text.partition('/')
+    if not slash:
+        raise Refused(f'{text!r} is not two times joined by `/`')
+    return Interval(instant(start), instant(end))
+
+
+@dataclass(frozen=True)
+class Period:
+    """A window the gate reads: the window, the peaks it excludes, and where the span of the `peaks` budgets starts."""
+
+    window: Interval
+    exclusions: tuple[Interval, ...] = ()
+    peaks_from: dt.datetime | None = None
+    """Where the span of a `peaks` budget starts: the wave's first land; the window's start where `None`."""
+
+    def stretches(self) -> tuple[Interval, ...]:
+        """The window with every exclusion cut out of it."""
+        kept: list[Interval] = []
+        start = self.window.start
+        for excluded in sorted(self.exclusions):
+            if excluded.start > start:
+                kept.append(Interval(start, min(excluded.start, self.window.end)))
+            start = max(start, excluded.end)
+            if start >= self.window.end:
+                break
+        if start < self.window.end:
+            kept.append(Interval(start, self.window.end))
+        return tuple(kept)
+
+    def span(self) -> Interval:
+        """The span a `peaks` budget is judged over, its exclusions included."""
+        return Interval(self.peaks_from or self.window.start, self.window.end)
+
+
+@dataclass(frozen=True)
+class Arguments:
+    """What a run of the gate is given: the wave's first land, its window, and the previous soak's."""
+
+    wave: dt.datetime
+    window: Interval
+    exclude: tuple[Interval, ...]
+    baseline: Interval
+    baseline_exclude: tuple[Interval, ...]
+
+    def periods(self) -> tuple[Period, Period]:
+        """The window and the baseline, each with its exclusions."""
+        return (
+            Period(self.window, self.exclude, peaks_from=self.wave),
+            Period(self.baseline, self.baseline_exclude),
+        )
+
+    def __str__(self) -> str:
+        """The run as its command line, which a wave's issue records and the next wave's baseline reads."""
+        words = ['perf gate', f'--wave {_stamp(self.wave)}', f'--window {self.window}']
+        words += [f'--exclude {excluded}' for excluded in self.exclude]
+        words.append(f'--baseline {self.baseline}')
+        words += [f'--baseline-exclude {excluded}' for excluded in self.baseline_exclude]
+        return ' '.join(words)
+
+
+def _refusals(arguments: Arguments, now: dt.datetime) -> Iterator[str]:
+    landed = now - OCI_WINDOW
+    for name, window, exclusions in (
+        ('window', arguments.window, arguments.exclude),
+        ('baseline', arguments.baseline, arguments.baseline_exclude),
+    ):
+        if window.end > landed:
+            yield (
+                f'the {name} ends at {_stamp(window.end)}, less than {OCI_WINDOW} ago, so not every series of it '
+                'has landed; run the gate after ' + _stamp(window.end + OCI_WINDOW)
+            )
+        yield from (
+            f'the exclusion {excluded} does not overlap the {name} {window}'
+            for excluded in exclusions
+            if not excluded.overlaps(window)
+        )
+    if arguments.wave > arguments.window.start:
+        yield f"the wave's first land, {_stamp(arguments.wave)}, is after its window starts, at its cut"
+
+
+# -- The store ---------------------------------------------------------------------------
+
+#: A series' labels, sorted: what tells one series of a reading from another.
+type Labels = tuple[tuple[str, str], ...]
+
+
+def _labels(metric: Mapping[str, str]) -> Labels:
+    return tuple(sorted(metric.items()))
+
+
+def _ms(at: dt.datetime) -> int:
+    return int(at.timestamp() * 1000)
+
+
+def _seconds(at: dt.datetime) -> str:
+    return str(int(at.timestamp()))
+
+
+def _result(api: Api, path: str, query: Mapping[str, str]) -> list[Any]:
+    answer = json.loads(api.get(history(f'{path}?{urllib.parse.urlencode({**query, "nocache": "1"})}')))
+    if answer.get('status') != 'success':
+        raise QueryFailed(f'{path} answered {answer.get("errorType")}: {answer.get("error")}')
+    return answer['data']['result']
+
+
+def _number(text: str) -> float | None:
+    value = float(text)
+    return None if math.isnan(value) else value
+
+
+def _points(
+    api: Api, expr: str, start: dt.datetime, end: dt.datetime, step: dt.timedelta
+) -> dict[Labels, list[tuple[int, float]]]:
+    """Each series of `expr` over `start` to `end` at `step`, its points as milliseconds and values, `NaN` left out."""
+    found: dict[Labels, list[tuple[int, float]]] = {}
+    query = {'query': expr, 'start': _seconds(start), 'end': _seconds(end), 'step': f'{int(step.total_seconds())}s'}
+    for row in _result(api, '/api/v1/query_range', query):
+        points = [
+            (round(float(at) * 1000), value) for at, text in row['values'] if (value := _number(text)) is not None
+        ]
+        if points:
+            found[_labels(row['metric'])] = points
+    return found
+
+
+def _values(api: Api, expr: str, at: dt.datetime) -> dict[Labels, float]:
+    """Each series of `expr` at `at`, `NaN` left out."""
+    found: dict[Labels, float] = {}
+    for row in _result(api, '/api/v1/query', {'query': expr, 'time': _seconds(at)}):
+        value = _number(row['value'][1])
+        if value is not None:
+            found[_labels(row['metric'])] = value
+    return found
+
+
+# -- Scope and members -----------------------------------------------------------------------
+
+
+#: Whether a series is one a bound binds.
+type Scope = Callable[[Labels], bool]
+
+#: What a way of judging takes of one series' values over a period: a value, and when it was read.
+type Taken = Callable[[Sequence[tuple[float, str]]], tuple[float, str]]
+
+
+def _matches(scope: str) -> Scope:
+    """Whether a series' labels are selected by `scope`, a matcher as a bound renders it in its alert."""
+    selector = promql_parser.parse(f'scope{{{scope}}}')
+    if not isinstance(selector, promql_parser.VectorSelector):
+        raise ValueError(f'{scope!r} is not a matcher of labels')
+    matchers = selector.matchers.matchers
+
+    def one(labels: Mapping[str, str], name: str, op: promql_parser.MatchOp, value: str) -> bool:
+        held = labels.get(name, '')
+        if op == promql_parser.MatchOp.Equal:
+            return held == value
+        if op == promql_parser.MatchOp.NotEqual:
+            return held != value
+        found = re.fullmatch(value, held) is not None
+        return found if op == promql_parser.MatchOp.Re else not found
+
+    def matched(labels: Labels) -> bool:
+        held = dict(labels)
+        return all(one(held, matcher.name, matcher.op, matcher.value) for matcher in matchers)
+
+    return matched
+
+
+def _member(reading: Reading, labels: Labels) -> str:
+    """The member a series of `reading` is read for: its node, or the series itself where the reading has no node."""
+    if _NODE in reading.per:
+        return f'{_NODE}="{dict(labels).get(_NODE, "")}"'
+    return ','.join(f'{name}="{value}"' for name, value in labels if name in reading.per) or _WHOLE
+
+
+#: What a reading with no node is read as a whole under: the member its
+#: absence is judged on, and the member of a series that names none of its
+#: `per`.
+_WHOLE = '-'
+
+
+def _covered(reading: Reading, labels: Labels) -> str:
+    """What a series of `reading` counts toward the reading's presence on: its node, or the reading as a whole."""
+    return _member(reading, labels) if _NODE in reading.per else _WHOLE
+
+
+def _expected(reading: Reading) -> tuple[str, ...]:
+    """Where a bounded reading must have a value: every control plane where it has a node, and otherwise anywhere."""
+    if _NODE in reading.per:
+        return tuple(f'{_NODE}="{node}"' for node in conventions.CLOUD_NODES)
+    return (_WHOLE,)
+
+
+# -- Judging ----------------------------------------------------------------------------------
+
+
+class Verdict(StrEnum):
+    """What a bound came to on a member."""
+
+    HELD = 'held'
+    BREACHED = 'BREACHED'
+    UNREAD = 'UNREAD'
+
+
+@dataclass(frozen=True)
+class Value:
+    """A reading's value on one member over a period: the series it was worst on, when, and where it had none."""
+
+    value: float | None
+    series: Labels = ()
+    when: str = ''
+    unread: tuple[Interval, ...] = ()
+    mean: float | None = None
+    """For a reading with no bound: the mean of its points beside their maximum."""
+
+    def __str__(self) -> str:
+        if self.value is None:
+            return 'none'
+        shown = f'{self.value:.6g}'
+        if self.mean is not None:
+            shown = f'mean {self.mean:.6g}, max {shown}'
+        return f'{shown} at {self.when}' if self.when else shown
+
+
+@dataclass(frozen=True)
+class Line:
+    """One bound, or one unbounded reading, on one member: the window's value and the baseline's."""
+
+    record: str
+    member: str
+    statistic: str
+    value: Value
+    baseline: Value
+    bound: Budget | Summary | None = None
+    judged: bool = True
+    """Whether the window holds the member: one that only the baseline holds decides nothing."""
+
+    @property
+    def verdict(self) -> Verdict | None:
+        """Whether the bound held over the window; `None` for a reading with no bound or a member of the baseline alone."""
+        if self.bound is None or not self.judged:
+            return None
+        if self.value.unread or self.value.value is None:
+            return Verdict.UNREAD
+        return Verdict.BREACHED if _outside(self.bound, self.value.value) else Verdict.HELD
+
+    def __str__(self) -> str:
+        words = [self.record, self.member, self.statistic, str(self.value), f'baseline {_unread(self.baseline)}']
+        if self.bound is not None:
+            side = 'at most' if self.bound.bound is Bound.AT_MOST else 'at least'
+            words.append(f'{side} {self.bound.limit:g} ("{self.bound.stated}")')
+            verdict = self.verdict
+            if verdict is None:
+                words.append('in the baseline alone')
+            elif verdict is Verdict.UNREAD:
+                words.append(f'UNREAD {_gaps(self.value)}')
+            elif verdict is Verdict.BREACHED:
+                words.append(f'BREACHED at {self.value.when}' if self.value.when else 'BREACHED')
+            else:
+                words.append(str(verdict))
+        return '  '.join(words)
+
+
+def _gaps(value: Value) -> str:
+    return ', '.join(str(gap) for gap in value.unread) or 'everywhere'
+
+
+def _unread(value: Value) -> str:
+    return f'{value} (unread {_gaps(value)})' if value.unread or value.value is None else str(value)
+
+
+def _outside(bound: Budget | Summary, value: float) -> bool:
+    return value > bound.limit if bound.bound is Bound.AT_MOST else value < bound.limit
+
+
+def _worse(bound: Bound) -> Callable[[float, float], bool]:
+    return (lambda a, b: a > b) if bound is Bound.AT_MOST else (lambda a, b: a < b)
+
+
+@dataclass(frozen=True)
+class _Read:
+    """What one way of judging read of a reading over a period: each series' values, and each member's gaps."""
+
+    values: dict[Labels, list[tuple[float, str]]] = field(default_factory=dict[Labels, list[tuple[float, str]]])
+    """Each series' values, with when each was read."""
+    unread: dict[str, list[Interval]] = field(default_factory=dict[str, list[Interval]])
+    """Where each member had no value."""
+
+
+def _ms_of(span: dt.timedelta) -> int:
+    return int(span.total_seconds() * 1000)
+
+
+def _at(ms: int) -> dt.datetime:
+    return dt.datetime.fromtimestamp(ms / 1000, dt.UTC)
+
+
+def _gaps_in(stamps: Sequence[int], start: dt.datetime, end: dt.datetime, step: dt.timedelta) -> list[Interval]:
+    """Where a member's points, every `step` from `start` to `end`, are missing."""
+    edges = [_ms(start), *sorted(set(stamps)), _ms(end)]
+    return [Interval(_at(a), _at(b)) for a, b in itertools.pairwise(edges) if b - a > _ms_of(step)]
+
+
+def _every(
+    api: Api, reading: Reading, spans: Sequence[Interval], step: dt.timedelta, which: str, scope: Scope
+) -> _Read:
+    """The reading's points over each span at `step`, each counted where its whole window lies inside the span."""
+    read = _Read()
+    window = reading.window
+    for span in spans:
+        # The first point whose whole window lies inside the span. The store
+        # answers from the start it is asked for: it aligns a range query's
+        # start down to its step only where it may cache the answer, which
+        # `nocache=1` turns off (`queryRangeHandler`,
+        # `app/vmselect/prometheus/prometheus.go` at VictoriaMetrics v1.150.0).
+        start = span.start + window
+        if start > span.end:
+            continue
+        log.info('reading %s every %s over %s of the %s', reading.record, duration(step), span, which)
+        stamps: dict[str, list[int]] = {}
+        for labels, series in _points(api, reading.history_query, start, span.end, step).items():
+            if not scope(labels):
+                continue
+            read.values.setdefault(labels, []).extend((value, _stamp(_at(at))) for at, value in series)
+            stamps.setdefault(_covered(reading, labels), []).extend(at for at, _ in series)
+        for member in {*stamps, *_expected(reading), *read.unread}:
+            read.unread.setdefault(member, []).extend(_gaps_in(stamps.get(member, []), start, span.end, step))
+    return read
+
+
+def _whole(api: Api, reading: Reading, spans: Sequence[Interval], which: str, scope: Scope) -> _Read:
+    """The reading computed over each whole span, at its end."""
+    read = _Read()
+    for span in spans:
+        log.info('reading %s over the whole of %s of the %s', reading.record, span, which)
+        seen: set[str] = set()
+        for labels, value in _values(api, reading.compute(span.length), span.end).items():
+            if not scope(labels):
+                continue
+            read.values.setdefault(labels, []).append((value, str(span)))
+            seen.add(_covered(reading, labels))
+        for member in {*seen, *_expected(reading), *read.unread}:
+            read.unread.setdefault(member, []).extend([] if member in seen else [span])
+    return read
+
+
+def _judged(reading: Reading, read: _Read, bound: Bound, taken: Taken) -> dict[str, Value]:
+    """Each member's value: the worst of its series, by what `taken` makes of each series' values.
+
+    Where it has none is unread on the member it counts toward: a control
+    plane, or, for a reading with no node, the reading as a whole, whose
+    every series is judged on its own values and none on its own gaps. So a
+    control plane, or a reading with no node, that the store holds nothing
+    of is unread rather than left out.
+    """
+    worse = _worse(bound)
+    members: dict[str, Value] = {}
+    for labels, values in read.values.items():
+        value, when = taken(values)
+        member = _member(reading, labels)
+        held = members.get(member)
+        if held is None or held.value is None or worse(value, held.value):
+            members[member] = Value(value, labels, when)
+    for member in _expected(reading):
+        gaps = tuple(read.unread.get(member, ()))
+        held = members.get(member)
+        if held is not None:
+            members[member] = dataclasses.replace(held, unread=gaps)
+        elif gaps or _NODE in reading.per or not members:
+            members[member] = Value(None, unread=gaps)
+    return members
+
+
+def _worst(bound: Bound) -> Taken:
+    worse = _worse(bound)
+
+    def taken(values: Sequence[tuple[float, str]]) -> tuple[float, str]:
+        found = values[0]
+        for value in values[1:]:
+            if worse(value[0], found[0]):
+                found = value
+        return found
+
+    return taken
+
+
+def _sum(values: Sequence[tuple[float, str]]) -> tuple[float, str]:
+    largest = max(values)
+    return sum(value for value, _ in values), largest[1] if largest[0] else ''
+
+
+def _percentile(values: Sequence[tuple[float, str]]) -> tuple[float, str]:
+    ranked = sorted(values)
+    return ranked[math.ceil(_PERCENTILE * len(ranked)) - 1][0], ''
+
+
+def _mean_of(lengths: Mapping[str, float]) -> Taken:
+    def taken(values: Sequence[tuple[float, str]]) -> tuple[float, str]:
+        weights = [lengths[span] for _, span in values]
+        return sum(value * weight for (value, _), weight in zip(values, weights, strict=True)) / sum(weights), ''
+
+    return taken
+
+
+def _budget(api: Api, reading: Reading, budget: Budget, period: Period, which: str) -> dict[str, Value]:
+    spans = (period.span(),) if budget.peaks else period.stretches()
+    scope = _matches(budget.scope)
+    if budget.over is Over.WHOLE:
+        return _judged(reading, _whole(api, reading, spans, which, scope), budget.bound, _sum)
+    return _judged(
+        reading, _every(api, reading, spans, SCRAPE_INTERVAL, which, scope), budget.bound, _worst(budget.bound)
+    )
+
+
+def _summary(api: Api, reading: Reading, summary: Summary, period: Period, which: str) -> dict[str, Value]:
+    stretches = period.stretches()
+    scope = _matches(summary.scope)
+    if summary.statistic is Statistic.MEAN:
+        lengths = {str(span): span.length.total_seconds() for span in stretches}
+        return _judged(reading, _whole(api, reading, stretches, which, scope), summary.bound, _mean_of(lengths))
+    return _judged(reading, _every(api, reading, stretches, reading.window, which, scope), summary.bound, _percentile)
+
+
+def _unbounded(api: Api, reading: Reading, period: Period, which: str) -> dict[str, Value]:
+    """Each series' mean and maximum over the period, of a reading with no bound, on the control planes."""
+    scope = _matches(CONTROL_PLANE if _NODE in reading.per else '')
+    read = _every(api, reading, period.stretches(), SCRAPE_INTERVAL, which, scope)
+    found: dict[str, Value] = {}
+    for labels, values in read.values.items():
+        value, when = max(values)
+        series = ','.join(f'{name}="{held}"' for name, held in labels if name in reading.per) or '-'
+        found[series] = Value(value, labels, when, mean=sum(held for held, _ in values) / len(values))
+    return found
+
+
+@dataclass(frozen=True)
+class Judged:
+    """A run of the gate: its arguments, and a line per bound and per unbounded reading on each member."""
+
+    arguments: Arguments
+    lines: tuple[Line, ...]
+
+    @property
+    def failed(self) -> tuple[Line, ...]:
+        """The lines that stop the next wave: each bound breached or unread on a member."""
+        return tuple(line for line in self.lines if line.verdict in (Verdict.BREACHED, Verdict.UNREAD))
+
+
+def _lines(
+    reading: Reading,
+    statistic: str,
+    bound: Budget | Summary | None,
+    window: Mapping[str, Value],
+    baseline: Mapping[str, Value],
+) -> Iterator[Line]:
+    for member in sorted({*window, *baseline}):
+        yield Line(
+            reading.record,
+            member,
+            statistic,
+            window.get(member, Value(None)),
+            baseline.get(member, Value(None)),
+            bound,
+            judged=member in window,
+        )
+
+
+_STATISTICS: Mapping[Over | Statistic, str] = {
+    Over.EVERY: 'worst',
+    Over.WHOLE: 'whole',
+    Statistic.MEAN: 'mean',
+    Statistic.P99: 'p99',
+}
+
+
+def judge(arguments: Arguments, api: Api, *, now: dt.datetime, readings: Sequence[Reading] = READINGS) -> Judged:
+    """Every reading over the window and the baseline, each bound judged on every member; `Refused` before any query."""
+    refusals = list(_refusals(arguments, now))
+    if refusals:
+        raise Refused('; '.join(refusals))
+    window, baseline = arguments.periods()
+    lines: list[Line] = []
+    for reading in readings:
+        bounds: list[tuple[Budget | Summary, str]] = []
+        if reading.budget is not None:
+            bounds.append((reading.budget, _STATISTICS[reading.budget.over]))
+        bounds += [(summary, _STATISTICS[summary.statistic]) for summary in reading.summaries]
+        for bound, statistic in bounds:
+            if isinstance(bound, Budget):
+                read = (
+                    _budget(api, reading, bound, window, 'window'),
+                    _budget(api, reading, bound, baseline, 'baseline'),
+                )
+            else:
+                read = (
+                    _summary(api, reading, bound, window, 'window'),
+                    _summary(api, reading, bound, baseline, 'baseline'),
+                )
+            lines.extend(_lines(reading, statistic, bound, *read))
+        if not bounds:
+            read = _unbounded(api, reading, window, 'window'), _unbounded(api, reading, baseline, 'baseline')
+            lines.extend(_lines(reading, 'points', None, *read))
+    return Judged(arguments, tuple(lines))

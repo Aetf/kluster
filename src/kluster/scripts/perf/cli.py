@@ -2,6 +2,8 @@
 
     perf record <file>
     perf import <file>
+    perf gate --wave <time> --window <cut>/<soak end> [--exclude <start>/<end>]...
+              --baseline <start>/<end> [--baseline-exclude <start>/<end>]...
 
 Run from the root of the checkout that holds `.credentials/`, under `mise x`,
 which puts the pinned `talosctl`, `kubectl` and `pulumi` on `PATH`.
@@ -14,29 +16,47 @@ which puts the pinned `talosctl`, `kubectl` and `pulumi` on `PATH`.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import logging
+from collections.abc import Callable
 from pathlib import Path
 
 from kluster.lib import pulumi_cli, stack_addresses, workstation
 from kluster.lib.monitoring.readings import READINGS
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import pulumi_config
-from kluster.scripts.perf import cluster, exposition, history, record
+from kluster.scripts.perf import cluster, exposition, gate, history, record
 
 log = logging.getLogger(__name__)
 
 #: The exit of a run that did what it was asked.
 DONE = 0
-#: The exit of a run refused before it recorded or wrote anything.
+#: The exit of a run refused before it recorded or wrote anything, or of a
+#: gate that judged nothing.
 REFUSED = 1
+#: The exit of a gate on which a bound was breached or unread on a member: `2`
+#: is argparse's, for a command line it cannot read.
+BREACHED = 3
+
+
+def _argument[T](parse: Callable[[str], T]) -> Callable[[str], T]:
+    """`parse` as an argument's type, whose refusal argparse prints rather than discards, as it does a `ValueError`'s."""
+
+    def parsed(text: str) -> T:
+        try:
+            return parse(text)
+        except gate.Refused as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from exc
+
+    return parsed
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='perf',
         description=(
-            "Record the control planes' peaks the cluster cannot see of itself, and import the recording into the "
-            'metrics history (Aetf/kluster-ops#790 §4.5).'
+            "Record the control planes' peaks the cluster cannot see of itself, import the recording into the "
+            "metrics history (Aetf/kluster-ops#790 §4.5), and judge a wave's window against the readings' budgets."
         ),
         epilog=(
             'When: around every run that creates nodes or applies k8s-base from empty -- a bring-up, a control '
@@ -74,6 +94,36 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     _ = importing.add_argument('file', type=Path, help='a recording `perf record` wrote')
+    gating = commands.add_parser(
+        'gate',
+        help="judge a wave's window against every reading's budgets and summaries, beside the previous soak's",
+        description=(
+            "Read every reading over the wave's window, less its exclusions, from the history store through the "
+            'API server, and judge each budget and summary on every control plane, printing each beside the '
+            "baseline's value. A budget that binds through the peaks is judged from the wave's first land to the "
+            "window's end, its exclusions included. Exits 0 where every bound held, 3 where any was breached or "
+            'had no value on a member over part of the window, 1 where nothing was judged. Times are RFC 3339 '
+            'with their zone, and an interval is two of them joined by `/`.'
+        ),
+        epilog='docs/operations.md §8.6 is the procedure, and cluster/migration.md §0 rule 6 the rule.',
+    )
+    _ = gating.add_argument('--wave', type=_argument(gate.instant), required=True, help="the wave's first land")
+    _ = gating.add_argument(
+        '--window', type=_argument(gate.interval), required=True, help="the wave's cut to its soak's end"
+    )
+    _ = gating.add_argument(
+        '--exclude', type=_argument(gate.interval), action='append', default=[], help="a peak the wave's issue records"
+    )
+    _ = gating.add_argument(
+        '--baseline', type=_argument(gate.interval), required=True, help="the previous soak's window"
+    )
+    _ = gating.add_argument(
+        '--baseline-exclude',
+        type=_argument(gate.interval),
+        action='append',
+        default=[],
+        help='a peak the previous soak excluded',
+    )
     return parser
 
 
@@ -84,12 +134,40 @@ def main(argv: list[str] | None = None) -> int:
     api = cluster.Kubectl(kubeconfig)
     if args.command == 'record':
         return _record(args.file, cluster.Talosctl(args.talosconfig.expanduser()), api)
+    if args.command == 'gate':
+        arguments = gate.Arguments(
+            wave=args.wave,
+            window=args.window,
+            exclude=tuple(args.exclude),
+            baseline=args.baseline,
+            baseline_exclude=tuple(args.baseline_exclude),
+        )
+        return _gate(arguments, cluster.Kubectl(kubeconfig, timeout=QUERY_TIMEOUT), now=dt.datetime.now(dt.UTC))
     return _import(args.file, cluster.Kubectl(kubeconfig, timeout=IMPORT_TIMEOUT))
 
 
 #: The bound of one import request, a `history.CHUNK` of lines through the
 #: API server: a stop-loss.
 IMPORT_TIMEOUT = 300.0
+
+#: The bound of one of the gate's queries, a range query over a soak through
+#: the API server: a stop-loss.
+QUERY_TIMEOUT = 300.0
+
+
+def _gate(arguments: gate.Arguments, api: cluster.Api, *, now: dt.datetime) -> int:
+    """The gate's lines on standard output, its run's command line first; its exit."""
+    print(arguments, flush=True)
+    try:
+        judged = gate.judge(arguments, api, now=now)
+    except (gate.Refused, gate.QueryFailed, cluster.Unanswered) as exc:
+        log.error('nothing was judged: %s', exc)
+        return REFUSED
+    for line in judged.lines:
+        print(line)
+    for line in judged.failed:
+        log.error('%s on %s: %s', line.record, line.member, line.verdict)
+    return BREACHED if judged.failed else DONE
 
 
 def _record(path: Path, talos: cluster.Talos, api: cluster.Api) -> int:
