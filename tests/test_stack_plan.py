@@ -277,12 +277,12 @@ def test_a_same_step_whose_copied_and_relocated_fields_alone_differ_would_write_
     assert planned.status == cli.NOTHING, planned.out + planned.err
 
 
-def test_a_step_the_first_preview_plans_would_write_whatever_the_second_would_say(
+def test_a_step_the_first_preview_plans_is_a_step_whatever_the_second_would_say(
     plan: Callable[[Scenario], Plan],
 ) -> None:
     planned = plan(Scenario(plain=cli.REFUSED, status=1, document='', events=None))
 
-    assert planned.status == cli.WOULD_WRITE, planned.out + planned.err
+    assert planned.status == cli.STEP, planned.out + planned.err
 
 
 #: The pinned CLI's exits other than success and `--expect-no-changes`'s
@@ -297,13 +297,13 @@ def test_a_first_preview_that_fails_is_no_answer(plan: Callable[[Scenario], Plan
     """Whatever it exits with, and whatever the second would say."""
     planned = plan(Scenario(plain=status, new=STATE | {'protect': True}))
 
-    assert planned.status not in (cli.NOTHING, cli.WOULD_WRITE)
+    assert planned.status not in (cli.NOTHING, cli.STEP, cli.STATE_ONLY)
 
 
-def test_a_step_only_the_json_preview_plans_would_write(plan: Callable[[Scenario], Plan]) -> None:
+def test_a_step_only_the_json_preview_plans_is_a_step(plan: Callable[[Scenario], Plan]) -> None:
     planned = plan(Scenario(status=cli.REFUSED))
 
-    assert planned.status == cli.WOULD_WRITE, planned.out + planned.err
+    assert planned.status == cli.STEP, planned.out + planned.err
 
 
 def test_a_json_preview_that_fails_is_no_answer_and_prints_its_diagnostics(plan: Callable[[Scenario], Plan]) -> None:
@@ -313,7 +313,7 @@ def test_a_json_preview_that_fails_is_no_answer_and_prints_its_diagnostics(plan:
 
     planned = plan(Scenario(status=255, document=document, events=None))
 
-    assert planned.status not in (cli.NOTHING, cli.WOULD_WRITE)
+    assert planned.status not in (cli.NOTHING, cli.STEP, cli.STATE_ONLY)
     assert message in planned.out + planned.err
 
 
@@ -327,12 +327,12 @@ def test_a_json_preview_that_fails_is_no_answer_and_prints_its_diagnostics(plan:
         pytest.param({'deletedWith': None}, {}, id='a null against an absent field'),
     ],
 )
-def test_a_state_field_the_program_moved_would_write(
+def test_a_state_field_the_program_moved_is_a_state_only_rewrite(
     plan: Callable[[Scenario], Plan], old: dict[str, object], new: dict[str, object]
 ) -> None:
     planned = plan(Scenario(old=STATE | old, new=STATE | new))
 
-    assert planned.status == cli.WOULD_WRITE, planned.out + planned.err
+    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
 
 
 @pytest.mark.parametrize(
@@ -372,12 +372,12 @@ def test_the_same_dependencies_in_another_order_would_write_nothing(
         ),
     ],
 )
-def test_a_dependency_added_or_removed_would_write(
+def test_a_dependency_added_or_removed_is_a_state_only_rewrite(
     plan: Callable[[Scenario], Plan], old: dict[str, object], new: dict[str, object]
 ) -> None:
     planned = plan(Scenario(old=STATE | old, new=STATE | new))
 
-    assert planned.status == cli.WOULD_WRITE, planned.out + planned.err
+    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
 
 
 def test_the_plan_names_each_resource_and_each_field_it_rewrites(plan: Callable[[Scenario], Plan]) -> None:
@@ -394,7 +394,7 @@ def test_the_plan_names_each_resource_and_each_field_it_rewrites(plan: Callable[
     )
 
     lines = planned.out.splitlines()
-    assert planned.status == cli.WOULD_WRITE, planned.out + planned.err
+    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
     stripped = [line.strip() for line in lines]
     at_resource, at_stack = stripped.index(URN), stripped.index(STACK_URN)
     under_resource = lines[at_resource + 1 : at_stack] if at_resource < at_stack else lines[at_resource + 1 :]
@@ -417,7 +417,7 @@ def test_an_output_differs_by_the_last_event_of_its_resource(plan: Callable[[Sce
         )
     )
 
-    assert planned.status == cli.WOULD_WRITE, planned.out + planned.err
+    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
 
 
 def test_an_output_that_differed_before_its_last_event_would_write_nothing(plan: Callable[[Scenario], Plan]) -> None:
@@ -444,7 +444,7 @@ def test_a_secret_prints_as_the_clis_placeholder_whatever_its_event_carries(plan
         )
     )
 
-    assert planned.status == cli.WOULD_WRITE, planned.out + planned.err
+    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
     assert carried not in planned.out + planned.err
     assert SIG_KEY not in planned.out + planned.err
     assert any('outputs.token' in line and '[secret]' in line for line in planned.out.splitlines())
@@ -475,7 +475,7 @@ def test_a_record_that_does_not_say_what_an_up_writes_is_no_answer(
 ) -> None:
     planned = plan(scenario)
 
-    assert planned.status not in (cli.NOTHING, cli.WOULD_WRITE)
+    assert planned.status not in (cli.NOTHING, cli.STEP, cli.STATE_ONLY)
 
 
 def test_a_state_only_plan_annotates_the_run_on_github_actions(
@@ -486,7 +486,7 @@ def test_a_state_only_plan_annotates_the_run_on_github_actions(
 
     planned = plan(Scenario(new=STATE | {'protect': True}))
 
-    assert planned.status == cli.WOULD_WRITE, planned.out + planned.err
+    assert planned.status == cli.STATE_ONLY, planned.out + planned.err
     assert any(line.startswith('::notice::') for line in planned.out.splitlines())
 
 

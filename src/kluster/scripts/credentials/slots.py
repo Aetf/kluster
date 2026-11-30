@@ -121,8 +121,9 @@ from .pulumi_config import SlotRefused
 
 log = logging.getLogger(__name__)
 
-#: The Environments `physical`'s jobs run in: the ungated plan and the gated
-#: apply, the only two that take protected branches alone (ci.md §3). They are
+#: The Environments `physical`'s jobs run in: the ungated plan, beside the `up`
+#: of a plan that changes no resource, and the gated apply of a resource
+#: change, the only two that take protected branches alone (ci.md §3). They are
 #: the cell of the partition a pull request cannot reach, which is why
 #: `physical`'s own passphrase goes into these and nowhere else, and the stack
 #: passphrase into every Environment but these (rfc-005 §5.1).

@@ -239,17 +239,17 @@ def test_an_unchanged_program_would_write_nothing_whatever_order_its_dependencie
     assert planned.returncode == cli.NOTHING, _ran(planned)
 
 
-def test_an_input_change_would_write(launched: Engine) -> None:
+def test_an_input_change_is_a_resource_step(launched: Engine) -> None:
     planned = launched.stack_plan('input')
 
-    assert planned.returncode == cli.WOULD_WRITE, _ran(planned)
+    assert planned.returncode == cli.STEP, _ran(planned)
 
 
 @pytest.mark.parametrize('change', STATE_ONLY)
-def test_a_change_no_step_carries_would_write_until_an_up_writes_it(launched: Engine, change: str) -> None:
+def test_a_change_no_step_carries_is_a_state_only_rewrite_until_an_up_writes_it(launched: Engine, change: str) -> None:
     planned = launched.stack_plan(change)
 
-    assert planned.returncode == cli.WOULD_WRITE, _ran(planned)
+    assert planned.returncode == cli.STATE_ONLY, _ran(planned)
 
     launched.up(change)
     again = launched.stack_plan(change)
@@ -274,7 +274,7 @@ def test_a_plan_that_rewrites_a_secret_prints_no_secret(launched: Engine) -> Non
     """A component output turned secret is a line of the plan, beside a secret input and a secret stack output."""
     planned = launched.stack_plan('component output made secret')
 
-    assert planned.returncode == cli.WOULD_WRITE, _ran(planned)
+    assert planned.returncode == cli.STATE_ONLY, _ran(planned)
     for secret in (SECRET_INPUT, SECRET_OUTPUT, SECRET_COMPONENT_OUTPUT):
         assert secret not in _ran(planned)
 

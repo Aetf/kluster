@@ -1,12 +1,14 @@
 name: deploy
 
 # The merge chain (framework/ci.md §3). `up` performs its own preview, so
-# there is no separate preview job — except for physical, whose apply sits
-# behind an approval gate and therefore gets a plan first: a plan on which an
-# `up` would write nothing (the common case) skips the gated job entirely and
-# the chain proceeds with no clicks, one on which it would write stalls the
-# whole chain until a human reads it, and a plan that failed fails its job and
-# stops the chain.
+# there is no separate preview job — except for physical, whose resource
+# changes sit behind an approval gate and which therefore gets a plan first: a
+# plan on which an `up` would write nothing (the common case) skips both of
+# physical's `up` jobs and the chain proceeds with no clicks; one with a
+# resource step stalls the whole chain at the gated job until a human reads
+# it; one that rewrites state with no step is applied by an ungated `up` that
+# can make no resource step; and a plan that failed fails its job and stops
+# the chain.
 
 on:
   push:
@@ -54,7 +56,7 @@ jobs:
       cancel-in-progress: false
       queue: max
     outputs:
-      diff: ${{ steps.plan.outputs.diff }}
+      verdict: ${{ steps.plan.outputs.verdict }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -115,23 +117,28 @@ jobs:
         # `stack-plan`, not the bare `pulumi preview --expect-no-changes`:
         # the preview's exit counts steps, and an `up` also writes state no
         # step carries, a `protect` or an output, which a skipped `up` never
-        # writes (framework/ci.md §3). The command answers in the preview's
-        # own table of exits, so three outcomes are read off it: 0 is an `up`
-        # that would write nothing; 7 is one that would write, a step or
-        # state with no step, the code the CLI gives `--expect-no-changes`
-        # refusing a plan; anything else is no answer, a preview that failed
-        # or a record of the plan the command could not read, which leaves no
-        # plan to approve. That one fails this job by name and writes no
-        # `diff`, so `up-physical` never asks for approval on it, and every
-        # `up` job after it, each gated on this one's success, stands down.
-        # The command needs what a bare preview needs and no more: the
-        # backend the state-backend step exported and this step's passphrase.
+        # writes (framework/ci.md §3). Four outcomes are read off the
+        # command's exit, and each is a `verdict` the jobs below act on: 0 is
+        # an `up` that would write nothing, `nothing`, which skips both `up`
+        # jobs of physical; 7, the code the CLI gives `--expect-no-changes`
+        # refusing a plan, is one that would make a resource step, `step`,
+        # which waits for `up-physical`'s reviewer; 12 is one that would
+        # rewrite state and make no step, `state-only`, which
+        # `up-physical-state` applies unattended; anything else is no answer,
+        # a preview that failed or a record of the plan the command could not
+        # read, which leaves no plan to approve. That one fails this job by
+        # name and writes no `verdict`, so neither `up` of physical runs on
+        # it, and every `up` job after them, each gated on this one's success,
+        # stands down. The command needs what a bare preview needs and no
+        # more: the backend the state-backend step exported and this step's
+        # passphrase.
         run: |
           status=0
           mise x -- uv run stack-plan --stack physical || status=$?
           case $status in
-            0) echo 'diff=false' >> "$GITHUB_OUTPUT" ;;
-            7) echo 'diff=true' >> "$GITHUB_OUTPUT" ;;
+            0) echo 'verdict=nothing' >> "$GITHUB_OUTPUT" ;;
+            7) echo 'verdict=step' >> "$GITHUB_OUTPUT" ;;
+            12) echo 'verdict=state-only' >> "$GITHUB_OUTPUT" ;;
             *)
               echo "::error::the physical plan has no answer (exit $status), so there is no plan to approve"
               exit "$status"
@@ -149,13 +156,14 @@ jobs:
 
   up-physical:
     needs: plan-physical
-    if: needs.plan-physical.outputs.diff == 'true'
+    if: needs.plan-physical.outputs.verdict == 'step'
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
     # fires first and fails the job (framework/ci.md §3).
     timeout-minutes: 181
-    # Reviewer-gated: this is the layer that can root the gateway.
+    # Reviewer-gated: this is the layer that can root the gateway, and every
+    # resource change of it is read before it is made.
     environment: physical
     concurrency:
       group: zt-physical
@@ -237,14 +245,123 @@ jobs:
         timeout-minutes: 1
         run: timeout 30 python3 -I -S "$GITHUB_WORKSPACE/src/kluster/scripts/zt_reading.py" again "$ZT_READING_KEPT" || true
 
+  up-physical-state:
+    needs: plan-physical
+    if: needs.plan-physical.outputs.verdict == 'state-only'
+    runs-on: ubuntu-26.04
+    # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
+    # for the runner's own phases: a backstop, since the `Up` step's bound
+    # fires first and fails the job (framework/ci.md §3).
+    timeout-minutes: 196
+    # Ungated on purpose: a rewrite of the state alone changes no resource, so
+    # the reviewer gate, which guards every resource change of physical, has
+    # nothing here to guard. What holds this job to that is its guard, the
+    # `Plan` step and the plan file the `Up` step is constrained to: a
+    # resource step is refused before it runs (framework/ci.md §3).
+    environment: physical-plan
+    concurrency:
+      group: zt-physical
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        timeout-minutes: 5
+      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
+        timeout-minutes: 5
+        with:
+          # Pinned like every tool `mise.toml` manages, and for the same
+          # reason (framework/ci.md §3). This is the action's own input, and
+          # the one renovate bumps.
+          version: 2026.10.5
+          experimental: true
+      - run: mise x uv -- uv sync --locked
+        timeout-minutes: 5
+      - uses: ./.github/actions/zerotier
+        timeout-minutes: 5
+        with:
+          network_id: ${{ secrets.ZEROTIER_NETWORK_ID }}
+          identity: ${{ secrets.ZEROTIER_IDENTITY }}
+          # The gateway's shell and the homelab host's, as in `plan-physical`.
+          wait_for: '10.144.1.1:22 10.144.180.10:22'
+      - uses: ./.github/actions/state-backend
+        timeout-minutes: 5
+        with:
+          url: ${{ secrets.PULUMI_BACKEND_URL }}
+          ca: ${{ secrets.PULUMI_BACKEND_CA }}
+          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
+          key: ${{ secrets.PULUMI_BACKEND_KEY }}
+      - name: Install plugins
+        # Before the program runs, with the job's token, as in
+        # `plan-physical`; that step says why the token is this step's alone.
+        timeout-minutes: 10
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise x -- pulumi plugin install
+      - name: Plan
+        # The first half of the guard. The preview refuses any resource step,
+        # the code `--expect-no-changes` exits with, so a step that appeared
+        # after `plan-physical` read the plan stops the job here with nothing
+        # applied; the next run of the chain reads it as a step and routes it
+        # to `up-physical`'s reviewer. A preview that plans none writes the
+        # plan file the `Up` step is constrained to.
+        timeout-minutes: 15
+        env:
+          # `physical`'s own passphrase, as in `plan-physical`.
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+        run: |
+          status=0
+          mise x -- pulumi preview --stack physical --diff --expect-no-changes --save-plan "$RUNNER_TEMP/physical.plan.json" \
+            || status=$?
+          if [ "$status" -eq 7 ]; then
+            echo "::error::physical's plan now makes a resource step, which waits for its reviewer: nothing was applied, and the next run of the chain routes it to up-physical"
+          fi
+          exit "$status"
+      - name: Up
+        # The second half of the guard: `--plan` constrains the update to the
+        # operations the preview above planned, a `same` for every resource.
+        # The `up`'s own preview is held to it before anything is applied, and
+        # its update again, so a step that appears after that preview is
+        # refused before it runs: in the `up`'s preview, with nothing written,
+        # or in its update, where nothing but the state-only rewrites ahead
+        # of it has landed (framework/ci.md §3).
+        #
+        # The rest is `up-physical`'s `Up` step, which says why the bound is
+        # what it is and how the lock is released.
+        timeout-minutes: 120
+        env:
+          # `physical`'s own passphrase, as in `plan-physical`.
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+        run: |
+          status=0
+          (echo "$BASHPID $(date +%s)" > "$RUNNER_TEMP/pulumi.start" && exec mise x -- pulumi up --stack physical --yes --diff --plan "$RUNNER_TEMP/physical.plan.json") \
+            || status=$?
+          if { [ "$status" -le 128 ] || [ "$status" -eq 255 ]; } \
+            && ! mise x -- uv run state-backend release-lock --stack physical --start-file "$RUNNER_TEMP/pulumi.start"; then
+            echo "::error::the lock this run took on physical may be left, so the next up refuses: framework/ci.md §3.3"
+            [ "$status" -ne 0 ] || status=1
+          fi
+          exit "$status"
+      # The join's reading again, once the job has failed: how each member
+      # the run dials was reached at the failure, and not only at the join
+      # (framework/ci.md §2). The join kept what its
+      # reading was taken from, in the file ZT_READING_KEPT names. A
+      # diagnostic, it never fails the job, and ends inside its bound.
+      - name: Take the join's reading again
+        if: failure() && env.ZT_READING_KEPT != ''
+        timeout-minutes: 1
+        run: timeout 30 python3 -I -S "$GITHUB_WORKSPACE/src/kluster/scripts/zt_reading.py" again "$ZT_READING_KEPT" || true
+
   up-dns:
-    needs: [plan-physical, up-physical]
-    # A skipped gate job must not cascade-skip the chain, while any other
-    # result -- failed, a timed-out apply included, or cancelled for whatever
-    # reason -- stands for a physical apply that did not finish, and stops it.
+    needs: [plan-physical, up-physical, up-physical-state]
+    # A skipped `up` of physical must not cascade-skip the chain, and the
+    # plan's verdict skips at least one of the two. Any other result of
+    # either -- failed, a timed-out apply or a refused state-only `up`
+    # included, or cancelled for whatever reason -- stands for a physical
+    # apply that did not finish, and stops the chain.
     if: >-
       always() && needs.plan-physical.result == 'success'
       && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
+      && (needs.up-physical-state.result == 'success' || needs.up-physical-state.result == 'skipped')
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
@@ -344,10 +461,11 @@ jobs:
     # After `up-dns` whatever its result, as `up-apps` is: a name a cut hands
     # over is deleted by `dns` before it is created here or in `apps`, and a
     # failed `dns` stops neither (framework/ci.md §3).
-    needs: [plan-physical, up-physical, up-dns]
+    needs: [plan-physical, up-physical, up-physical-state, up-dns]
     if: >-
       always() && needs.plan-physical.result == 'success'
       && (needs.up-physical.result == 'success' || needs.up-physical.result == 'skipped')
+      && (needs.up-physical-state.result == 'success' || needs.up-physical-state.result == 'skipped')
     runs-on: ubuntu-26.04
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
@@ -485,8 +603,8 @@ jobs:
     # Nothing stands between a merge and a live apply, so a broken chain is
     # otherwise entirely silent: you would believe main was deployed when it
     # is not. Ported from kluster-code, where the same step ran inside the
-    # single deploy job; here the chain is five jobs, so it is one job that
-    # fires when any of them failed.
+    # single deploy job; here each apply is a job of its own, so it is one
+    # job that fires when any of them failed.
     #
     # Interim shape. The designed end state routes every CI alert through one
     # `repository_dispatch` to the ops repo, which owns tier semantics, payload
@@ -494,7 +612,7 @@ jobs:
     # producer step does not exist yet, and neither does the App whose token it
     # would use. Until it does, this posts the payload to Home Assistant
     # directly, exactly as the legacy repository did.
-    needs: [plan-physical, up-physical, up-dns, up-k8s-base, up-apps]
+    needs: [plan-physical, up-physical, up-physical-state, up-dns, up-k8s-base, up-apps]
     if: always() && contains(needs.*.result, 'failure')
     runs-on: ubuntu-26.04
     timeout-minutes: 5

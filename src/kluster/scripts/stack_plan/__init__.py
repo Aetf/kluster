@@ -1,10 +1,12 @@
-"""`stack-plan --stack <name>`: whether an `up` of the stack would write anything.
+"""`stack-plan --stack <name>`: what an `up` of the stack would write.
 
 It prints the stack's plan and exits by the answer (`cli`), in the
-preview's own table of exits: 0 when an `up` would write nothing; 7, the
-preview's refusal under `--expect-no-changes`, when it would write a step or
-state with no step; anything else when a preview failed and there is no
-answer.
+preview's own table of exits and one exit beside it: 0 when an `up` would
+write nothing; 7, the preview's refusal under `--expect-no-changes`, when it
+would make a resource step; `cli.STATE_ONLY`, a code the CLI's table does
+not hold, when it would rewrite state with no step; anything else when a
+preview failed and there is no answer. The deploy chain acts on each of the
+three answers differently (framework/ci.md §3).
 
 A preview's own exit counts only steps, and an `up` that creates, updates,
 replaces and deletes nothing still writes the state the program registers.
@@ -17,8 +19,8 @@ the second preview of `kluster.lib.state_only`, which reads every field an
 the secret whose value alone changed that `kluster.lib.state_only` names.
 
 **This package stands in for a flag the CLI does not have.** Its interface
-is the one that flag would have: print the plan, exit by whether an `up`
-would write. It is part of the layer `kluster.lib.state_only` states, whose
+is the one that flag would have: print the plan, exit by what an `up` would
+write. It is part of the layer `kluster.lib.state_only` states, whose
 docstring holds the layer's boundary, its removal condition and its
 tripwire, for this command and the operator driver both.
 """

@@ -335,8 +335,9 @@ DEPLOYMENT = Repository(
         # Protected branches only, both: these credentials can root the
         # gateway, so a pull request's own code never runs with them (ci.md
         # §3). `physical` is two cells holding the same credentials because
-        # reading the plan's diff *is* the approval moment — so the plan half
-        # is ungated, and the apply half is what a reviewer stands in front of.
+        # reading a plan with a resource step *is* the approval moment. The
+        # plan, and the `up` of a plan that rewrites state with no step, run
+        # in the ungated cell; every resource change waits in the gated one.
         Environment('physical-plan', BranchPolicy.PROTECTED_ONLY),
         Environment('physical', BranchPolicy.PROTECTED_ONLY, gated=True),
         # `preview.yml` runs these three from a pull request's own branch, so a

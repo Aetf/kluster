@@ -1556,9 +1556,13 @@ are:
     `test_the_probes_project_runs_its_program_from_a_checkout`, at its
     `COMMAND_TIMEOUT` and `CASE_TIMEOUT`;
 -   `tests/test_workflow_shape.py`'s
-    `test_the_plan_step_routes_to_the_gated_apply_whatever_an_up_would_write`,
-    which runs `deploy.yml`'s plan step against a scratch stack, at its
-    `ENGINE_COMMAND_TIMEOUT` and `ENGINE_CASE_TIMEOUT`.
+    `test_the_plan_step_routes_physicals_plan_by_what_an_up_would_write`,
+    `test_a_state_only_plan_is_applied_unattended_and_lands_in_the_state`
+    and
+    `test_a_resource_step_that_appears_after_the_verdict_is_refused_with_the_state_as_it_was`,
+    which run `deploy.yml`'s plan step and `up-physical-state`'s steps
+    against a scratch stack, at its `ENGINE_COMMAND_TIMEOUT` and
+    `ENGINE_CASE_TIMEOUT`.
 
 Others start the CLI and run under the suite's bound, short of the rule
 until the issue named beside each gives them bounds of their own:

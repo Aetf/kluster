@@ -252,8 +252,8 @@ the engine configures it
 without `--refresh` calls only `configure`, `check` and `diff` on its
 dynamic providers, none of which opens a connection, so it dials
 nothing over the overlay, and `k8s-base` and `apps` reach nothing on
-the LAN. The jobs that join today are therefore `plan-physical` and
-`up-physical` on the merge chain, `up-dns` beside them, the `physical`
+the LAN. The jobs that join today are therefore `plan-physical`,
+`up-physical` and `up-physical-state` on the merge chain, `up-dns` beside them, the `physical`
 and `dns` entries of the drift matrix, and the join proof. A pull
 request's `preview (dns)` and `prove (dns)` do not
 join: they hold no identity's lock, wait on no gateway, and do not fail
@@ -387,11 +387,12 @@ PR      preview.yml:        changes ─→ preview (dns | k8s-base | apps)
                                the pushed head's runs start on their own
                                — see the bridged-SDK bullet)
 
-merge   deploy.yml:         plan-physical ──writes nothing──→ (up-physical skipped)
-                                   └───────── would write ──→ up-physical [gate]
+merge   deploy.yml:         plan-physical ──writes nothing──→ (both ups of physical skipped)
+                                   ├── resource step ───────→ up-physical [gate]
+                                   └── state, no step ──────→ up-physical-state [guard]
                             ──→ up-dns ──any result──→ up-k8s-base ──needs──→ up-apps
                                    └──────────────── any result ─────────────────┘
-                            any of the five failed ──→ notify-failure
+                            any of them failed ──→ notify-failure
 
 weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
                               (workflow_dispatch only, fired Mondays by
@@ -591,14 +592,27 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     dns/k8s-base/apps, `pulumi up --yes` performs its own preview as
     phase one and a separate preview job would be a duplicate; the
     zero-diff "gate" is simply that an up with nothing to do is a fast
-    no-op. `physical` differs because its up sits behind the approval
-    gate: **`plan-physical`** runs `stack-plan --stack physical` in the
-    ungated `physical-plan` environment first — an `up` that would
-    write nothing (the common case: shared-code/lockfile merges) skips
-    `up-physical` entirely and the chain proceeds with **zero clicks**;
-    one that would write routes to `up-physical` in the gated
-    `physical` environment, and the whole chain waits for the approval
-    (correct: downstream layers may depend on the physical change).
+    no-op. `physical` differs because its resource changes sit behind
+    the approval gate: **`plan-physical`** runs `stack-plan --stack
+    physical` in the ungated `physical-plan` environment first, and its
+    verdict decides which `up` of `physical` runs, if any:
+
+    | What an `up` would write | What the chain does |
+    |---|---|
+    | nothing (the common case: shared-code and lockfile merges) | both `up` jobs of `physical` are skipped, and the chain proceeds with **zero clicks** |
+    | a resource step | `up-physical` runs in the gated `physical` environment, and the whole chain waits for the approval (correct: downstream layers may depend on the physical change) |
+    | state, with no resource step | `up-physical-state` applies it in `physical-plan`, unattended, and the chain proceeds |
+
+    **The approval gate guards every resource change of `physical`, not
+    every apply of it.** A layer that can root the gateway changes
+    nothing a provider holds before a human has read the plan; a
+    rewrite of the state alone changes no resource, the change that
+    produced it was reviewed in its pull request, and anything it makes
+    possible later is a resource step, which waits for the approval
+    then: a `protect` it removes, for one, lets a later plan delete the
+    resource, and that delete waits. `physical-plan` already holds
+    `physical`'s credentials (the partitioning bullet below), so
+    `up-physical-state` moves none.
     **A job skips an `up` only on a verdict that the `up` would write
     nothing, and that verdict is `stack-plan`'s; the exit of
     `pulumi preview --expect-no-changes` counts steps, and an `up`
@@ -606,40 +620,79 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     rewrites the state the program registers: a resource option on an
     unchanged resource, `protect` among them, and an output of the
     stack or of a component. The engine enforces `protect` from the
-    state, so one that never reached it refuses no delete. The command
-    answers in the preview's own table of exits, and the job reads the
-    plan's three outcomes off it: 0 is an `up` that would write nothing;
-    7 is one that would write, a step or state with no step, the code
-    the CLI's exit-code table gives `--expect-no-changes` refusing a plan
+    state, so one that never reached it refuses no delete, and a later
+    stack reads the outputs; a skipped `up` would leave both
+    unapplied, which is why a state-only plan is applied rather than
+    skipped. The job reads four outcomes off the command's exit: 0 is
+    an `up` that would write nothing; 7 is one that would make a
+    resource step, the code the CLI's exit-code table gives
+    `--expect-no-changes` refusing a plan
     ([`ExitNoChanges` at 3.274.1](https://github.com/pulumi/pulumi/blob/v3.274.1/pkg/cmd/pulumi/cmd/exit_codes.go),
-    a table the CLI calls a stable contract); and any other exit is no
-    answer: a preview that failed, a plugin it could not install or a
-    provider it could not reach, or a record of the plan the command
-    could not read, which leaves no plan to approve. That one fails
-    `plan-physical` by name and sets no diff, so `up-physical` never
-    waits for an approval with nothing to approve; every later
-    job's condition reads `plan-physical`'s success, so the chain stops
-    there, and `notify-failure` fires. **What the approver reads** is
-    the plan step's log: the preview's `--diff`, as for any change, and
-    for a plan that changes no resource the command's own section
-    after it, one line per field of the state the `up` would rewrite,
-    with the resource it belongs to and the field's old and new value,
-    a secret printed as the CLI's placeholder. The run's page carries a
-    notice saying the plan changes no resource and rewrites state. The
-    cost is one more preview on every merge whose first preview plans
-    no step, about as long as the first, and one approval for each
-    state-only change to `physical`.
+    a table the CLI calls a stable contract); 12, a code that table
+    does not hold, is one that would rewrite state and make no step;
+    and any other exit is no answer: a preview that failed, a plugin it
+    could not install or a provider it could not reach, or a record of
+    the plan the command could not read, which leaves no plan to
+    approve. That one fails `plan-physical` by name and sets no verdict,
+    so neither `up` of `physical` runs on it; every later job's
+    condition reads `plan-physical`'s success, so the chain stops
+    there, and `notify-failure` fires.
+    **`up-physical-state` can make no resource step, and refuses one
+    before it runs.** The verdict is read in
+    one job and acted on in another, and the program can plan
+    differently in between, so `up-physical-state` holds itself to the
+    verdict with a guard of two halves. Its `Plan` step runs
+    `pulumi preview --expect-no-changes --save-plan <file>`, which
+    refuses a plan with any step, writes no plan file and fails the job
+    with nothing applied. Its `Up` step runs `pulumi up --plan <file>`,
+    an update plan the CLI checks every step against before it runs it:
+    a resource the plan names may take only the operations the plan
+    planned for it, a `same` for each one here, and a resource it does
+    not name only a `same` (`ConstrainedTo` and its callers in
+    `pkg/resource/deploy/step.go` and `step_generator.go` at 3.274.1).
+    The `up`'s own preview is checked against the same plan before the
+    update starts, and the update against it again, so a step that
+    appears after the job's preview is refused before it runs: in the
+    `up`'s preview, with nothing written, or in its update, where
+    nothing but the state-only rewrites ahead of it has landed. Neither
+    of the CLI's other candidates is a guard: `up --expect-no-changes`
+    checks after the update is applied, as its help says, and `up --strict`
+    constrains an update to its own preview, which may plan a step. The
+    CLI marks `--plan` experimental and leaves it out of its help unless
+    `PULUMI_EXPERIMENTAL` is set; it takes the flag either way. The
+    scratch-stack cases below run in `checks` on every bump of the
+    pinned CLI, so a release that drops or loosens the flag fails them
+    before it merges. A
+    refusal fails the job, the chain stops there and `notify-failure`
+    fires; the next run of the chain reads the step in `plan-physical`
+    and routes it to `up-physical`. **What the approver reads** is the
+    plan step's log: the preview's `--diff`, as for any change. A plan
+    that changes no resource prints the command's own section after it,
+    one line per field of the state the `up` would rewrite, with the
+    resource it belongs to and the field's old and new value, a secret
+    printed as the CLI's placeholder, and the run's page carries a
+    notice saying the plan changes no resource and rewrites state; with
+    no approval to ask for, the log and the notice are that rewrite's
+    record. The cost is one more preview on every merge whose first
+    preview plans no step, about as long as the first, and a job of its
+    own for each state-only change to `physical`, which previews and
+    applies with no click.
     `tests/test_workflow_shape.py` runs the plan step against a
-    stand-in for the command for each outcome, and runs it as written
-    against the pinned CLI over a scratch stack, where a `protect` set
-    with no other change routes to the gated apply. Workflow mechanics
-    on record:
-    downstream jobs need skip-tolerant conditions — `always()`, and
-    `up-physical`'s result either `success` or `skipped` — because a
-    skipped gate job must not cascade-skip the chain, while any other
-    result — failed, a timed-out apply included, or cancelled for
-    whatever reason — stands for a physical apply that did not finish
-    and stops it.
+    stand-in for the command for each outcome, and reads the jobs each
+    verdict runs through their conditions. It runs the plan step and
+    `up-physical-state`'s steps as written against the pinned CLI over
+    a scratch stack: a `protect` set with no other change routes to
+    `up-physical-state`, which writes it; a changed input routes to the
+    gated one; and a changed input that appears after the verdict,
+    before the job's preview or between it and the `up`, fails the job
+    with every file of the backend as it was. Workflow mechanics on
+    record: downstream jobs need skip-tolerant conditions —
+    `always()`, and the result of each `up` of `physical` either
+    `success` or `skipped` — because the verdict skips at least one of
+    the two and a skipped job must not cascade-skip the chain, while any
+    other result — failed, a timed-out apply or a refused state-only
+    `up` included, or cancelled for whatever reason — stands for a
+    physical apply that did not finish and stops it.
 -   **`up-k8s-base` and `up-apps` run after `up-dns`, whatever its
     result.** Both name `up-dns` among their `needs`; `up-k8s-base`
     keeps its condition on the physical gate and `up-apps` its condition
@@ -981,9 +1034,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     identity), the zero-diff **noop-automerge**, and the **Home
     Assistant push on a failed deploy**. The push is the one that
     changed shape: there the workflow was a single job and the alert
-    was an `if: failure()` step inside it, here the chain is five jobs
-    and the alert is a sixth (`notify-failure`) that fires when any of
-    them failed. Its payload is the legacy one — title, message naming
+    was an `if: failure()` step inside it, here each apply of the chain
+    is a job of its own and the alert is one more (`notify-failure`)
+    that fires when any of them failed. Its payload is the legacy one — title, message naming
     the commit, link to the run. It reads a **repository** secret
     `HAOS_DEPLOY_WEBHOOK_URL`: an empty URL logs a warning and the job
     passes, so a missing credential loses the alert instead of
@@ -1313,8 +1366,10 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     token, `apps` never holds the UDM key or OCI admin credentials,
     and the physical credentials (UDM root SSH, OCI, the overlay identity) are
     **main-only, split across two environments**: ungated
-    `physical-plan` for the plan job, reviewer-gated `physical` for
-    actual applies — the one approval door kept, guarding *apply*.
+    `physical-plan` for the plan job and for `up-physical-state`, the
+    `up` of a state-only plan, reviewer-gated `physical` for every apply that
+    makes a resource step — the one approval door kept, guarding every
+    resource change (the merge-side bullet above).
     kluster-code deleted its gate for the *apps* cadence, and apps
     stay frictionless here too — but a layer that can root the
     gateway is not that layer. **What a pull request's runs hold is
@@ -1342,10 +1397,13 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     the approval moment before `up-physical`. Residual, accepted
     2026-08-24 (audit H3): merged main code — noop-automerged
     dependency bumps included — executes with physical credentials
-    in the ungated plan job without per-run human approval; the
-    compensation is that any bump which actually changes physical
-    rendering surfaces as a plan diff and stalls at the gate for
-    human eyes. Previews run only for same-repo branches
+    in the ungated plan job, and in `up-physical-state`, without
+    per-run human approval; the compensation is that any
+    bump which actually changes physical rendering surfaces as a
+    resource step and stalls at the gate for human eyes.
+    `up-physical-state` widens this by nothing a running program could not
+    already do with the same credentials, and its guard refuses a
+    resource step. Previews run only for same-repo branches
     (`pull_request`; fork PRs get no secrets, `pull_request_target` is
     never used): a preview **executes the PR's Python with provider
     credentials**, so who can trigger one is a security boundary, not
