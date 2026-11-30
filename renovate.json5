@@ -633,6 +633,17 @@
       versioning: 'regex:^(?<major>\\d+)-[0-9a-f]{12}$',
     },
     {
+      // The spot-restore judge's runtime, tagged with the Debian release of
+      // its base, whose SQLite it judges every copy with. A new release moves
+      // the base by hand, and a refresh of the base or a package added is a
+      // rebuild under the same release, which compares equal and is moved to
+      // by hand.
+      matchDepNames: [
+        'ghcr.io/aetf/volume-judge',
+      ],
+      versioning: 'regex:^(?<major>\\d+)-[0-9a-f]{12}$',
+    },
+    {
       // The etcd restore-verify's runtime, tagged with the etcd release it
       // carries (`docker/etcd-age.conf`), a semantic version. A move of `age`
       // or of a base is a rebuild under that version, which compares equal
@@ -1137,6 +1148,7 @@
       matchFileNames: [
         'docker/oci-sdk.Containerfile',
         'docker/postgres-client.Containerfile',
+        'docker/volume-judge.Containerfile',
       ],
       matchDepNames: [
         'docker.io/library/python',
