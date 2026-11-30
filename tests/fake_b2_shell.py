@@ -14,13 +14,15 @@ name `curl`, and the fake answers each call from a state directory:
     below the `maxFileCount` the call asks for, as B2 may answer.
 
 It reads its arguments as the scripts pass them, each run's appended to
-`curl.argv`: a `-H @<file>` reads one header a line, as `curl` does, and `-o`
-writes the answer to a file. B2's answers are the shapes its v4 API documents
+`curl.argv`: a `-H @<file>` reads one header a line, as `curl` does, `-o`
+writes the answer to a file, and `--write-out '%{http_code}'` writes the
+answer's status after it. B2's answers are the shapes its v4 API documents
 for `b2_authorize_account`, `b2_list_file_names`, `b2_download_file_by_id`,
 `b2_get_upload_url` and `b2_upload_file`; a file's id is `file_id` of its name.
 The key it admits is `FAKE_KEY`, restricted through `bucketIds`, which B2
 authorizes on v4 alone and refuses with a 400 on an earlier version. An error
-is `curl --fail`'s exit status, 22.
+is `curl --fail`'s exit status, 22, and without `--fail` B2's error body,
+written as an answer, with `curl`'s exit status 0.
 """
 
 from __future__ import annotations
@@ -53,7 +55,7 @@ from urllib.parse import urlsplit
 state = Path(os.environ['FAKE_STATE'])
 with (state / 'curl.argv').open('a') as log:
     log.write(json.dumps(sys.argv[1:]) + '\\n')
-args, headers, body, url, out = sys.argv[1:], {}, None, None, None
+args, headers, body, url, out, write_out = sys.argv[1:], {}, None, None, None, ''
 while args:
     arg = args.pop(0)
     if arg == '-H':
@@ -67,6 +69,8 @@ while args:
         body = Path(value[1:]).read_text() if value.startswith('@') else value
     elif arg == '-o':
         out = Path(args.pop(0))
+    elif arg == '--write-out':
+        write_out = args.pop(0)
     elif arg == '--max-time':
         args.pop(0)
     elif not arg.startswith('-'):
@@ -75,17 +79,20 @@ bucket = state / 'bucket'
 path = urlsplit(url).path
 
 
-def refuse(status):
-    print(f'curl: (22) The requested URL returned error: {status}', file=sys.stderr)
-    sys.exit(22)
-
-
-def emit(data):
+def emit(data, status=200):
     if out is not None:
         out.write_bytes(data)
     else:
         sys.stdout.buffer.write(data)
+    sys.stdout.write(write_out.replace('%{http_code}', str(status)))
     sys.exit(0)
+
+
+def refuse(status):
+    if '--fail' not in sys.argv:
+        emit(json.dumps({'status': status, 'code': 'refused', 'message': 'refused'}).encode(), status)
+    print(f'curl: (22) The requested URL returned error: {status}', file=sys.stderr)
+    sys.exit(22)
 
 
 def answer(found):

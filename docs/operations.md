@@ -2487,7 +2487,16 @@ behind, and a rebuild would restore it only as far as its last success
    to the bucket or to the store tried again (the shell client's,
    `components/backup/shell/b2.sh`), and a call is tried for two minutes
    before its step fails, so a run that failed on the network met an
-   outage at least that long.
+   outage at least that long. The one upload the client makes, the
+   history store's row count in its run's last step, is tried at a new
+   upload address instead, as B2 asks: up to five addresses, each
+   asked for within two minutes of the first, and each that failed
+   logged as `the backup bucket did not take <name> at upload address
+   <n> of 5: <why>`; after a 429, B2 asking for fewer requests, the
+   next address waits a second, twice that after the next 429. An
+   upload B2 refuses for a reason a new address
+   does not mend fails at once, its line reading `the backup bucket
+   refused <name>: <status> <code>` with B2's status and error code.
 3. **A run cut off at its deadline.**
    `mise x -- kubectl -n monitoring describe job <run>` reads
    `DeadlineExceeded`, and the run's log ends partway through the
