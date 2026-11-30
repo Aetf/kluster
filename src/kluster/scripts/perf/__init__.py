@@ -1,4 +1,4 @@
-"""`perf`: the control planes' peaks that the cluster cannot see of itself, recorded outside it and imported.
+"""`perf`: the control planes' peaks the cluster cannot see of itself, recorded outside it and imported, and a wave's gate.
 
 A from-scratch `up` installs the monitoring component partway through, and a
 rebuild replaces a node a store's claim is bound on, so the first minutes of
@@ -16,6 +16,12 @@ run, and `perf import` once the history store is back:
     (`kluster.lib.monitoring.readings`) read a recorded period as they read a
     scraped one.
 
+`gate` (`perf.gate`) judges a wave's window in the history store against
+every reading's budgets and summaries, beside the previous soak's
+(cluster/migration.md §0 rule 6), and exits non-zero where one was breached or
+had no value on a control plane.
+
 How it reaches the cluster is `perf.cluster`; the command line is `perf.cli`.
-operations.md §8.5 is when it runs and what to check.
+operations.md §8.5 is when the recorder runs and what to check, and §8.6 how
+the gate runs and what a wave's issue records of it.
 """

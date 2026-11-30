@@ -3308,6 +3308,75 @@ resume.
 **Confirm**: on the dashboard, the run's window holds the pressure,
 disk and etcd rows of every control plane.
 
+### 8.6 A wave's gate
+
+**When**: at the end of each wave's soak (rfc-008 §5.9), before the
+next wave's head, and once before Wave A1 over 24 hours of the empty
+cluster after the bring-up's gate, which is Wave A1's baseline
+([cluster/migration.md](cluster/migration.md) §0 rule 6). `perf gate`
+(`kluster.scripts.perf.gate`) is the reading that rule names.
+
+**What the wave's issue records as the wave runs**, each time in RFC
+3339 with its zone, such as `2026-12-01T09:30:00Z`:
+
+-   the first land: when the deploy run of its merge begins to apply;
+-   the cut: when the deploy of the cut's merge ended, which starts the
+    window, and the end of the soak, which ends it;
+-   each planned peak inside the window that the gate leaves out, from
+    its start to its end: another land's image pulls, a claim streamed
+    through the API server, hath's warm copy.
+
+**Run**, from the root of the checkout, once an hour and a half has
+passed since the soak ended, which is as late as OCI's throttle series
+lands in the history (`readings.OCI_WINDOW`):
+
+    mise x uv -- uv run perf gate --wave <first land> \
+        --window <cut>/<soak end> [--exclude <start>/<end>]... \
+        --baseline <start>/<end> [--baseline-exclude <start>/<end>]...
+
+An interval is two times joined by `/`. `--baseline` and
+`--baseline-exclude` are the previous wave's `--window` and
+`--exclude`, which the first line of its run printed. The empty
+cluster's reading has no soak before it, so it names its own window as
+`--baseline` and its own start as `--wave`.
+
+-   **It refuses**, exiting 1 with nothing judged, an exclusion that
+    does not overlap its window, a first land after the cut, a window
+    or baseline that ended less than an hour and a half before, and an
+    API server or a store that does not answer.
+-   **It reads the history store** through the API server's service
+    proxy, under the workstation's kubeconfig, and logs each query
+    before it runs it: one or more for each reading and each stretch of
+    either window, where a stretch is a part of the window between its
+    excluded peaks.
+-   **Each bound holds as `kluster.lib.monitoring.readings` says it
+    holds over a window**: in every window of the reading inside a
+    stretch, the worst one judged, a window that reaches into an
+    excluded peak counting for neither side; as an absence over the
+    whole of each stretch, for a count; as the mean over the stretches;
+    or as the 99th percentile of the reading's windows laid end to end.
+    A bound that rule 6's peak clause names holds from the first land to
+    the end of the soak, the excluded peaks included.
+-   **A bound with no value on a control plane**, over any part of a
+    stretch, is unread there, and an unread bound fails as a breach
+    does: a member down, an exporter unscraped or a gap in the history
+    reads the same way. The pods left unscheduled are read across the
+    cluster rather than per control plane: each pod is judged by its own
+    values, the reading is unread only where none of its series has a
+    value, and a pod that only the baseline holds decides nothing.
+
+**What it prints**: the run's command line first, then a line per bound
+per control plane, with the reading's record, the member, how it is
+taken, the value and when, the baseline's value, the limit with the
+canon's phrase, and `held`, `BREACHED` or `UNREAD` with the times it has
+no value. A line per reading with no bound follows, its mean and its
+maximum beside the baseline's, which decides nothing. It exits 0 where
+every bound held, and 3 where any was breached or unread.
+
+**Record** the output whole on the wave's issue. A breach or an unread
+bound stops the next wave and goes to the operator with its line; the
+baseline's lines decide nothing.
+
 ## 9. The databases' playbooks
 
 What to do when a database's restore drill reports on itself. A

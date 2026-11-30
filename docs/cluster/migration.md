@@ -116,8 +116,8 @@ owns sequencing, data movement, and teardown.
     next one starts**, judged against the budget of nodes.md §1.1–1.2.
     -   **The window** runs from the wave's cut to the end of its soak
         (rfc-008 §5.9), less the peak windows the wave's issue records:
-        the land's image pulls, a claim streamed through the API server,
-        hath's warm copy. Each reading over it is recorded beside the
+        another land's image pulls, a claim streamed through the API
+        server, hath's warm copy. Each reading over it is recorded beside the
         previous soak's value. Wave A1's baseline is 24 hours of the
         empty cluster after the bring-up's gate (§1 item 4).
     -   **A wave moves on only when, on every control plane:**
@@ -148,16 +148,28 @@ owns sequencing, data movement, and teardown.
         commit p99 under 25 ms in every 5 minutes, no leader change,
         and no fsync and no apply over 1 s; and OCI's throttled I/O is
         0 on every boot volume. The p99s, the fsync and the throttle are
-        nodes.md §1.2's rules 1 and 3, which bind peaks included.
+        nodes.md §1.2's rules 1 and 3, which bind peaks included. The
+        wave runs from its first land to the end of its soak: the land
+        comes before the cut (rule 1), so its image pulls fall inside
+        the wave and outside its window.
     -   **A breach stops the next wave** and goes to the operator with
         the reading. A reading that moved but stays inside the budget is
         reported beside its baseline and decides nothing.
-    -   The readings come from the control-plane series the monitoring
-        component keeps (Aetf/kluster-ops#790), from OCI's
-        block-volume series for throttling, and from the series
-        kube-state-metrics publishes for scheduling. The command that evaluates
-        a window against this rule is not built
-        (Aetf/kluster-ops#785).
+    -   **The reading is `perf gate`** (`kluster.scripts.perf.gate`),
+        run once the soak has ended. It reads every reading over the
+        window from the history store, judges each bound on every
+        control plane, and the scheduling bound across the cluster, and
+        prints each beside the previous soak's value. A bound with no
+        value on a control plane over part of the window, or the
+        scheduling bound with none at all, fails as a breach does. The
+        readings come from the control-plane series the monitoring
+        component keeps (Aetf/kluster-ops#790), from OCI's block-volume
+        series for throttling, and from the series kube-state-metrics
+        publishes for scheduling, and every bound it judges is one of
+        `kluster.lib.monitoring.readings`. How it runs, and what the
+        wave's issue records for it — the first land, the window, each
+        excluded peak and the run's output — is
+        [operations.md](../operations.md) §8.6.
 
 ## 1. Phase 0 — foundations (before any app moves)
 
