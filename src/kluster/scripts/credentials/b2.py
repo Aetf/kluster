@@ -56,19 +56,6 @@ from .masters import CredentialRejected
 log = logging.getLogger(__name__)
 
 
-class EntryIncomplete(KdbxError, ValueError):
-    """A kit entry missing a half of the B2 key it holds: `missing` names the empty attributes.
-
-    A `KdbxError`, as every refusal of what the kit holds is, so a command
-    reports it in one line; and still the `ValueError` it was before.
-    """
-
-    def __init__(self, message: str, *, entry: str, missing: tuple[str, ...]) -> None:
-        super().__init__(message)
-        self.entry: str = entry
-        self.missing: tuple[str, ...] = missing
-
-
 #: The one fixed host `b2_authorize_account` answers on, before a session
 #: knows the account's own.
 AUTHORIZE_HOST = 'https://api.backblazeb2.com'
@@ -443,11 +430,7 @@ class Session:
         key = store.get(entry)
         missing = tuple(name for name, value in (('UserName', key_id), ('Password', key)) if not value)
         if missing:
-            raise EntryIncomplete(
-                f'{entry!r} must hold the key id as its username and the key as its password',
-                entry=entry,
-                missing=missing,
-            )
+            raise KdbxError(f'{entry!r} must hold the key id as its username and the key as its password')
         return cls.authorize(key_id, key)
 
     def post(self, api: str, body: dict[str, Any]) -> object:
@@ -574,11 +557,7 @@ class StoredPage:
 
 def _stored_file(entry: payload.Payload) -> StoredFile:
     """One file entry of a listing."""
-    uploaded = entry.optional_whole('uploadTimestamp')
-    if uploaded is None:
-        raise payload.ResponseRejected(
-            entry.where, field='uploadTimestamp', expected=payload.Expected.WHOLE_NUMBER, found='null'
-        )
+    uploaded = entry.whole('uploadTimestamp')
     return StoredFile(
         file_id=entry.text('fileId'), name=entry.text('fileName'), action=entry.text('action'), uploaded_ms=uploaded
     )
@@ -592,10 +571,6 @@ def _stored_page(answer: object, where: str) -> StoredPage:
         next_name=body.optional_text('nextFileName'),
         next_id=body.optional_text('nextFileId'),
     )
-
-
-class BucketScopeRefused(CredentialRejected):
-    """A key whose authorization restricts it to no bucket, or to more than one, where a bucket key is restricted to one."""
 
 
 @dataclass(frozen=True)
@@ -633,7 +608,7 @@ class BucketSession:
         storage = body.nested('apiInfo').nested('storageApi')
         buckets = storage.nested('allowed').objects('buckets')
         if len(buckets) != 1:
-            raise BucketScopeRefused(
+            raise CredentialRejected(
                 f'the key is restricted to {len(buckets)} buckets, where a backup bucket key is restricted to one'
             )
         return cls(

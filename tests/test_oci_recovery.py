@@ -557,7 +557,7 @@ def test_no_line_of_a_run_carries_the_key(
 def test_a_missing_slot_is_refused_with_the_command_that_fills_it(credential_files: Path, tmp_path: Path) -> None:
     stack = oci_recovery.physical_stack(tmp_path / 'no-bundle')
 
-    with pytest.raises(pulumi_config.PassphraseMissing) as refused:
+    with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = stack.env
 
     assert ('derived', stack_environment.PHYSICAL_PASSPHRASE_ROW, 'recover') in named_leaves(str(refused.value))

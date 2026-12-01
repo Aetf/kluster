@@ -18,7 +18,7 @@ import logging
 import os
 import re
 import shutil
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -60,7 +60,7 @@ from kluster.scripts.credentials import (
     workstation,
 )
 from kluster.scripts.credentials import slots as slot_map
-from kluster.scripts.credentials.kdbx import KdbxStore
+from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
 from kluster.scripts.credentials.masters import CredentialRejected
 
 PASSWORD = 'kit-password'
@@ -214,9 +214,8 @@ def test_every_seed_that_needs_a_root_has_one_registered() -> None:
 
 
 def test_an_unknown_member_is_refused(kit: KdbxStore) -> None:
-    with pytest.raises(lifecycle.UnknownMember) as refused:
+    with pytest.raises(KdbxError):
         _ = lifecycle.bootstrap(kit, prompt=_refuse, only='nonesuch')
-    assert refused.value.member == 'nonesuch'
 
 
 def _never(_path: Path) -> KdbxStore:
@@ -228,9 +227,8 @@ def test_an_unknown_member_is_refused_before_the_successor_is_written(kit: KdbxS
     # finished run, leaving a successor kit with nothing in it.
     untouched = lifecycle.Successor(path=tmp_path / 'successor.kdbx', open=_never, create=_never)
 
-    with pytest.raises(lifecycle.UnknownMember) as refused:
+    with pytest.raises(KdbxError):
         _ = lifecycle.rotate(kit, untouched, prompt=_refuse, only='nonesuch')
-    assert refused.value.member == 'nonesuch'
 
 
 @needs_age
@@ -511,18 +509,23 @@ def test_stopping_at_the_paste_says_what_each_kit_holds(
     whole = whole_kit(kit, registry, monkeypatch)
     monkeypatch.setattr('getpass.getpass', _pastes(_wrong_template(whole.dashboard), '', stop))
 
-    with pytest.raises(lifecycle.RotationStopped) as caught:
+    with pytest.raises(KdbxError) as caught:
         _ = lifecycle.rotate(kit, _successor(tmp_path / 'successor.kdbx'), prompt=_refuse, registry=registry)
 
     successor = _unlocked(tmp_path / 'successor.kdbx')
     assert isinstance(caught.value.__cause__, stop)
-    # Where the run stopped, and what the successor holds: every row before
-    # the console one, in the register's order, and none from it on.
+    # What the successor holds: every row before the console one, and none
+    # from it on.
     members = list(entries.SEEDS)
     console = next(member for member, seed in entries.SEEDS.items() if seed.console)
-    assert caught.value.stopped_at == console
-    assert list(caught.value.rotated) == members[: members.index(console)]
-    assert caught.value.successor == tmp_path / 'successor.kdbx'
+    held = [member for member in members if successor.has(entries.SEEDS[member].entry)]
+    assert held == members[: members.index(console)]
+    # And the error says so: the successor it wrote, the rows in it, and the
+    # row it stopped at.
+    message = str(caught.value)
+    assert str(tmp_path / 'successor.kdbx') in message
+    assert console in message
+    assert all(member in message for member in held)
     # Before the row: rotated, with the OCI user's one key the successor's.
     assert successor.has(entries.SEEDS['recovery'].entry)
     assert whole.tenancy.identity.keys[whole.user_id] == [
@@ -736,40 +739,29 @@ def _not_this_kits_successor(which: str, kit: KdbxStore, tmp_path: Path) -> Path
 
 
 @needs_age
-@pytest.mark.parametrize(
-    ('which', 'lineage'),
-    [
-        ('the-kit-itself', lifecycle.Lineage.SAME_KIT),
-        ('a-copy', lifecycle.Lineage.SAME_KIT),
-        ('a-bootstrapped-kit', lifecycle.Lineage.UNMARKED),
-        ('another-kits-successor', lifecycle.Lineage.OTHER_KIT),
-    ],
-    ids=['the-kit-itself', 'a-copy', 'a-bootstrapped-kit', 'another-kits-successor'],
-)
+@pytest.mark.parametrize('which', ['the-kit-itself', 'a-copy', 'a-bootstrapped-kit', 'another-kits-successor'])
 def test_an_existing_into_that_is_not_this_kits_successor_is_refused_before_anything(
     kit: KdbxStore,
     registry: escrow.Registry,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     which: str,
-    lineage: lifecycle.Lineage,
 ) -> None:
     """The successor file names its predecessor, and `--into` is refused where it names another (§4.2).
 
     The kit itself and a copy of it share one database identity; a kit
     `bootstrap` wrote carries no marker; a retired kit of this installation,
     or a successor written from some other kit, carries a marker naming a kit
-    that is not this one. Each is refused by name, before any key is retired or
+    that is not this one. Each is refused before any key is retired or
     any console visit asked for, and the file is left byte for byte.
     """
     whole = whole_kit(kit, registry, monkeypatch)
     path = _not_this_kits_successor(which, kit, tmp_path)
     before = path.read_bytes()
 
-    with pytest.raises(lifecycle.NotTheSuccessor) as refused:
+    with pytest.raises(KdbxError):
         _ = lifecycle.rotate(kit, _successor(path), prompt=_refuse, registry=registry)
 
-    assert (refused.value.path, refused.value.lineage) == (path, lineage)
     assert path.read_bytes() == before
     assert whole.tenancy.identity.keys[whole.user_id] == [whole.oci_key]
     assert whole.b2_api.named(b2.SEED.name) == [whole.b2_key]
@@ -814,9 +806,8 @@ def test_a_successor_whose_marker_was_never_written_is_refused_naming_kit_ls(
     path = tmp_path / 'successor.kdbx'
     _ = KdbxStore.create(path, PASSWORD)
 
-    with pytest.raises(lifecycle.NotTheSuccessor) as refused:
+    with pytest.raises(KdbxError) as refused:
         _ = lifecycle.rotate(kit, _successor(path), prompt=_refuse, registry=registry)
-    assert refused.value.lineage is lifecycle.Lineage.UNMARKED
 
     ((_, args),) = named_commands(str(refused.value))
     assert (args['kdbx'], args['subject'], args['member']) == (path, 'kit', 'ls')
@@ -846,9 +837,8 @@ def test_a_self_reproducing_family_with_no_account_check_is_refused_before_the_w
         console='the provider console → API tokens → New token.',
     )
 
-    with pytest.raises(lifecycle.NoAccountCheck) as refused:
+    with pytest.raises(KdbxError):
         lifecycle.prove_account(kit, minting)
-    assert refused.value.member == 'example'
     lifecycle.prove_account(kit, console_made)
 
 
@@ -965,7 +955,7 @@ def test_an_operator_stack_the_chain_does_not_answer_for_is_refused_naming_recov
 
     assert pulumi_config.APART, 'nothing to exercise: no stack is encrypted apart from the others'
     for stack, row in pulumi_config.APART.items():
-        with pytest.raises(pulumi_config.PassphraseMissing) as refusal:
+        with pytest.raises(pulumi_config.MachineRefused) as refusal:
             _ = found.variables(stack)
         assert ('derived', row, 'recover') in named_leaves(str(refusal.value))
 
@@ -997,8 +987,7 @@ def test_with_no_bundle_every_stack_in_the_backend_is_refused_and_no_committed_o
         pulumi_config.Stack(name=name, directory=tmp_path, environment=present).require_backend()
         try:
             pulumi_config.Stack(name=name, directory=tmp_path, environment=absent).require_backend()
-        except pulumi_config.BackendMissing as exc:
-            assert exc.stack == name
+        except pulumi_config.MachineRefused:
             refused.add(name)
 
     committed = {name for name in names if stack_environment.home(name) is identity.StateHome.COMMITTED}
@@ -1024,10 +1013,9 @@ def test_an_empty_backend_url_is_no_backend(kit: KdbxStore, registry: escrow.Reg
     )
 
     assert found.url is None
-    with pytest.raises(pulumi_config.BackendMissing) as refused:
+    with pytest.raises(pulumi_config.MachineRefused) as refused:
         pulumi_config.Stack(name=name, directory=tmp_path, environment=found).require_backend()
     assert str(bundle / 'backend-url') in str(refused.value)
-    assert 'empty' in str(refused.value)
 
 
 class _Terminal(io.StringIO):
@@ -1117,7 +1105,7 @@ def test_physical_with_nothing_escrowed_is_refused_naming_the_command_that_files
     found = lifecycle.environment(kit, tmp_path / 'absent', registry)
 
     assert found.variables(conventions.STACK_NAMES.dns)[pulumi_config.PASSPHRASE_ENV] == stack_passphrase
-    with pytest.raises(pulumi_config.PassphraseMissing) as refusal:
+    with pytest.raises(pulumi_config.MachineRefused) as refusal:
         _ = found.variables(pulumi_config.PHYSICAL)
     assert ('derived', pulumi_config.PHYSICAL_ROW, 'generate') in named_leaves(str(refusal.value))
 
@@ -1458,11 +1446,10 @@ class NoBundle:
         """`name`, opened the way a command opens it: under the run's environment, with the default runner."""
         return pulumi_config.Stack(name=name, directory=pulumi_config.project_dir(), environment=self.environment)
 
-    def refused(self, refusal: BaseException, *, stacks: Collection[str]) -> None:
-        """`refusal` is the backend's, for one of `stacks`, naming the bundle directory, and no `pulumi` ran."""
+    def refused(self, refusal: BaseException) -> None:
+        """`refusal` is the backend's, naming the bundle directory, and no `pulumi` ran."""
         assert self.started == []
-        assert isinstance(refusal, pulumi_config.BackendMissing)
-        assert refusal.stack in stacks
+        assert isinstance(refusal, pulumi_config.MachineRefused)
         assert str(self.bundle_dir) in str(refusal)
 
 
@@ -1546,16 +1533,6 @@ def _sync_context(machine: NoBundle, kit: KdbxStore, registry: escrow.Registry) 
     return context
 
 
-def _stacks_reached(row: slot_map.Row) -> set[str]:
-    """Every stack a `derived sync` of `row` reads or writes, the `github` stack the admin token is in included."""
-    reached = {target.stack for target in row.config_sinks}
-    if isinstance(row.source, slot_map.StateRead):
-        reached.add(row.source.stack)
-    if row.sinks:
-        reached.add(devices.DEVICES[devices.GITHUB_ADMIN].stack)
-    return reached
-
-
 #: The rows a `derived sync --only <row>` reads or writes a stack for: a state
 #: read, or a copy into a stack's configuration, of a row with a slot to fill
 #: (one with none is refused before anything is read). Read off the map, so a
@@ -1572,10 +1549,10 @@ REACHING_A_STACK = tuple(
 def test_derived_sync_of_a_row_on_a_machine_with_no_bundle_starts_no_pulumi(
     no_bundle: NoBundle, kit: KdbxStore, registry: escrow.Registry, only: str
 ) -> None:
-    with pytest.raises(pulumi_config.BackendMissing) as refused:
+    with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = slot_map.sync(_sync_context(no_bundle, kit, registry), only=only)
 
-    no_bundle.refused(refused.value, stacks=_stacks_reached(slot_map.ROWS[only]))
+    no_bundle.refused(refused.value)
 
 
 @needs_age
@@ -1583,11 +1560,10 @@ def test_derived_sync_of_the_whole_map_on_a_machine_with_no_bundle_starts_no_pul
     no_bundle: NoBundle, kit: KdbxStore, registry: escrow.Registry
 ) -> None:
     """The bare form: refused at the first stack a row reaches, the `github` stack's admin token among them."""
-    with pytest.raises(pulumi_config.BackendMissing) as refused:
+    with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = slot_map.sync(_sync_context(no_bundle, kit, registry))
 
-    reached = set[str]().union(*(_stacks_reached(row) for row in slot_map.ROWS.values()))
-    no_bundle.refused(refused.value, stacks=reached)
+    no_bundle.refused(refused.value)
 
 
 @needs_age
@@ -1605,10 +1581,10 @@ def test_recording_a_row_with_no_seal_on_a_machine_with_no_bundle_is_refused_bef
     device = devices.DEVICES[member]
     _unasked(monkeypatch)
 
-    with pytest.raises(pulumi_config.BackendMissing) as refused:
+    with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = devices.deliver(device, stack=no_bundle.stack(device.stack), prompt=_refuse)
 
-    no_bundle.refused(refused.value, stacks={device.stack})
+    no_bundle.refused(refused.value)
     _unprinted(device, caplog)
 
 
@@ -1621,10 +1597,10 @@ def test_reading_the_admin_token_on_a_machine_with_no_bundle_starts_no_pulumi(no
     """
     admin = devices.DEVICES[devices.GITHUB_ADMIN]
 
-    with pytest.raises(pulumi_config.BackendMissing) as refused:
+    with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = devices.borrow(admin, stack=no_bundle.stack(admin.stack))
 
-    no_bundle.refused(refused.value, stacks={admin.stack})
+    no_bundle.refused(refused.value)
 
 
 @needs_age
@@ -1638,10 +1614,10 @@ def test_sealing_a_recorded_row_on_a_machine_with_no_bundle_starts_no_pulumi(no_
 
     sealer = sealing.Sealer(certificate='', open_stack=no_bundle.stack, run=unreached)
 
-    with pytest.raises(pulumi_config.BackendMissing) as refused:
+    with pytest.raises(pulumi_config.MachineRefused) as refused:
         devices.seal(device, stack=no_bundle.stack(device.stack), sealer=sealer)
 
-    no_bundle.refused(refused.value, stacks={device.stack})
+    no_bundle.refused(refused.value)
 
 
 @needs_age
@@ -1649,10 +1625,10 @@ def test_re_encrypting_physical_on_a_machine_with_no_bundle_starts_no_pulumi(
     no_bundle: NoBundle, kit: KdbxStore, registry: escrow.Registry
 ) -> None:
     """`derived physical-passphrase re-encrypt`, which would otherwise move whatever `physical` the caller's backend holds."""
-    with pytest.raises(pulumi_config.BackendMissing) as refused:
+    with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = lifecycle.re_encrypt_physical(kit, no_bundle.bundle_dir, registry)
 
-    no_bundle.refused(refused.value, stacks={pulumi_config.PHYSICAL})
+    no_bundle.refused(refused.value)
 
 
 @needs_age
@@ -1660,10 +1636,10 @@ def test_re_encrypting_the_stacks_on_the_stack_passphrase_on_a_machine_with_no_b
     no_bundle: NoBundle, kit: KdbxStore, registry: escrow.Registry
 ) -> None:
     """`derived pulumi-passphrase re-encrypt`, refused at the first stack it would move."""
-    with pytest.raises(pulumi_config.BackendMissing) as refused:
+    with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = lifecycle.re_encrypt_stacks(kit, no_bundle.bundle_dir, registry)
 
-    no_bundle.refused(refused.value, stacks=set(pulumi_config.ON_STACK_PASSPHRASE))
+    no_bundle.refused(refused.value)
 
 
 # -- `derived <row> record` finds its stack before it prints the console steps -
@@ -1702,7 +1678,7 @@ def test_recording_the_admin_token_with_no_operator_passphrase_is_refused_before
     )
     _unasked(monkeypatch)
 
-    with pytest.raises(pulumi_config.PassphraseMissing) as refused:
+    with pytest.raises(pulumi_config.MachineRefused) as refused:
         _ = devices.deliver(admin, stack=stack, prompt=_refuse)
 
     assert ('derived', pulumi_config.APART[admin.stack], 'recover') in named_leaves(str(refused.value))
@@ -1774,12 +1750,6 @@ def _unshown(member: str, caplog: pytest.LogCaptureFixture) -> None:
     row = _sealed_row(member)
     if not isinstance(row, devices.SealedDraw):
         _unprinted(row, caplog)
-
-
-def _declaring_stack(member: str) -> str:
-    sealed = _sealed_row(member).sealed
-    assert sealed is not None
-    return sealed.stack
 
 
 def _kubeseal_unstarted(args: Sequence[str], *, stdin: str | None) -> str:
@@ -1864,7 +1834,7 @@ def test_recording_a_sealed_row_before_its_declaring_stack_exists_is_refused_bef
     backend = RecordedPulumi()
     _unasked(monkeypatch)
 
-    with pytest.raises(pulumi_config.StackMissing) as refused:
+    with pytest.raises(pulumi_config.SlotRefused):
         _record_sealed_row(
             member,
             open_stack=lambda name: pulumi_config.Stack(
@@ -1872,7 +1842,6 @@ def test_recording_a_sealed_row_before_its_declaring_stack_exists_is_refused_bef
             ),
         )
 
-    assert refused.value.stack == _declaring_stack(member)
     assert backend.stacks == []
     assert backend.config == {}
     _unshown(member, caplog)

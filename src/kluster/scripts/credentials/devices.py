@@ -92,7 +92,6 @@ creates either in a console. The installation's other automation installs them
 from __future__ import annotations
 
 import base64
-import enum
 import getpass
 import hashlib
 import logging
@@ -121,97 +120,6 @@ Prompt = Callable[[str], str]
 #: The path that means standard input, so a value can be piped in from another
 #: tool. A name rather than `/dev/stdin`, which is not a file everywhere.
 STDIN = '-'
-
-
-class Answer(enum.Enum):
-    """Why a field's value was refused before anything was pushed."""
-
-    #: Asked for and left blank.
-    BLANK = enum.auto()
-    #: Handed in through a file or standard input that came through empty.
-    EMPTY = enum.auto()
-    #: A value of several lines offered at a terminal, which would echo it.
-    AT_TERMINAL = enum.auto()
-
-
-class FieldRefused(KdbxError):
-    """One field of a row refused before anything is pushed: `field` is its name, `answer` why."""
-
-    def __init__(self, message: str, *, title: str, field: str, answer: Answer) -> None:
-        super().__init__(message)
-        self.title: str = title
-        self.field: str = field
-        self.answer: Answer = answer
-
-
-class UnknownFields(KdbxError):
-    """Values handed in under names no field of the row has."""
-
-    def __init__(self, message: str, *, title: str, names: tuple[str, ...]) -> None:
-        super().__init__(message)
-        self.title: str = title
-        self.names: tuple[str, ...] = names
-
-
-class NoSingleSecret(KdbxError):
-    """A row asked for the one credential it authenticates as, which holds some other number of secrets."""
-
-    def __init__(self, message: str, *, title: str, secrets: tuple[str, ...]) -> None:
-        super().__init__(message)
-        self.title: str = title
-        self.secrets: tuple[str, ...] = secrets
-
-
-class Missing(enum.Enum):
-    """How a recorded value is missing from the stack that should hold it."""
-
-    #: The key is not in the stack's configuration.
-    ABSENT = enum.auto()
-    #: The key decrypts to an empty value.
-    EMPTY = enum.auto()
-
-
-class RecordMissing(pulumi_config.SlotRefused):
-    """A row's value read back from its stack and not there: `record` is the leaf that puts it there."""
-
-    def __init__(self, message: str, *, stack: str, key: str, missing: Missing, record: tuple[str, str, str]) -> None:
-        super().__init__(message)
-        self.stack: str = stack
-        self.key: str = key
-        self.missing: Missing = missing
-        self.record: tuple[str, str, str] = record
-
-
-class NotAWebhookId(pulumi_config.SlotRefused):
-    """A value refused as the webhook id `record` takes, before it is sealed: `key` is its data key.
-
-    `url` is whether it holds a URL or a path, the mistake the refusal names.
-    Nothing of the value is a field: the id is the webhook's whole credential.
-    """
-
-    def __init__(self, message: str, *, key: str, url: bool) -> None:
-        super().__init__(message)
-        self.key: str = key
-        self.url: bool = url
-
-
-class KeyNotPublished(pulumi_config.SlotRefused):
-    """A private key whose public half is not the one the mail zones publish, refused before it is sealed.
-
-    Both digests are of public keys, so they are fields; nothing of the
-    private key is.
-    """
-
-    def __init__(self, message: str, *, key: str, digest: str, published: str) -> None:
-        super().__init__(message)
-        self.key: str = key
-        self.digest: str = digest
-        self.published: str = published
-
-
-def _record_leaf(member: str) -> tuple[str, str, str]:
-    """The `credentials derived <member> record` leaf, as the CLI dispatches on it."""
-    return ('derived', member, 'record')
 
 
 #: The stacks that read these credentials, named from the module that already
@@ -287,12 +195,9 @@ class Field:
         """Ask the operator for it, never echoing a secret."""
         if self.multiline:
             if sys.stdin.isatty():
-                raise FieldRefused(
+                raise KdbxError(
                     f'{title}: {self.describes} is several lines, so it is piped in or named with {self.flag}, '
-                    'never typed at a terminal that would echo it',
-                    title=title,
-                    field=self.name,
-                    answer=Answer.AT_TERMINAL,
+                    'never typed at a terminal that would echo it'
                 )
             value = sys.stdin.read().strip()
         elif self.secret:
@@ -300,9 +205,7 @@ class Field:
         else:
             value = prompt(f'{title} — {self.describes}: ').strip()
         if not value:
-            raise FieldRefused(
-                f'{title}: {self.describes} is required', title=title, field=self.name, answer=Answer.BLANK
-            )
+            raise KdbxError(f'{title}: {self.describes} is required')
         return value
 
     def resolve(self, given: str | None, *, prompt: Prompt, title: str) -> str:
@@ -324,12 +227,7 @@ class Field:
         else:
             value = Path(given).expanduser().read_text().strip()
         if not value:
-            raise FieldRefused(
-                f'{title}: {self.describes} came through empty, so there is nothing to deliver',
-                title=title,
-                field=self.name,
-                answer=Answer.EMPTY,
-            )
+            raise KdbxError(f'{title}: {self.describes} came through empty, so there is nothing to deliver')
         return value
 
 
@@ -522,7 +420,7 @@ def _collect(
     handed = given or {}
     unknown = sorted(set(handed) - {field.name for field in fields})
     if unknown:
-        raise UnknownFields(f'{title} has no field named {", ".join(unknown)}', title=title, names=tuple(unknown))
+        raise KdbxError(f'{title} has no field named {", ".join(unknown)}')
     return {field: field.resolve(handed.get(field.name), prompt=prompt, title=title) for field in fields}
 
 
@@ -659,15 +557,13 @@ def is_a_webhook_id(key: str) -> Callable[[Mapping[str, str]], None]:
         if WEBHOOK_ID.fullmatch(values[key]):
             return
         url = '/' in values[key]
-        raise NotAWebhookId(
+        raise pulumi_config.SlotRefused(
             f'{key} holds a URL or a path; record takes the webhook id alone, the part after '
             f'{conventions.HOME_ASSISTANT_WEBHOOK_PATH}, so it was not sealed'
             if url
             else f'{key} holds characters outside A-Z, a-z, 0-9, "_" and "-", the alphabet Home Assistant draws a '
             'webhook id from and the one the cluster composes into its URL unescaped; draw a new id in the trigger, '
-            'so it was not sealed',
-            key=key,
-            url=url,
+            'so it was not sealed'
         )
 
     return verify
@@ -698,12 +594,9 @@ def matches_published_dkim(published: str, *, key: str) -> Callable[[Mapping[str
         )
         actual = _spki_digest(der)
         if actual != expected:
-            raise KeyNotPublished(
+            raise pulumi_config.SlotRefused(
                 f"{key}'s public key has the digest {actual}, and the one the mail zones publish has {expected}: "
-                'it is not the key they publish, so it was not sealed',
-                key=key,
-                digest=actual,
-                published=expected,
+                'it is not the key they publish, so it was not sealed'
             )
 
     return verify
@@ -895,18 +788,14 @@ def borrow(device: Device, *, stack: pulumi_config.Stack) -> str:
     """
     secrets = [field for field in device.fields if field.secret]
     if len(secrets) != 1:
-        raise NoSingleSecret(
-            f'{device.title} is {len(secrets)} secrets, so there is no single value to authenticate with',
-            title=device.title,
-            secrets=tuple(field.name for field in secrets),
-        )
+        raise KdbxError(f'{device.title} is {len(secrets)} secrets, so there is no single value to authenticate with')
     return _read_back(device, secrets[0].key, stack=stack)
 
 
 def _read_back(device: Device, key: str, *, stack: pulumi_config.Stack) -> str:
     """One field of a row read back out of the stack that holds it, as `borrow` and `seal` read theirs.
 
-    Refused as `RecordMissing` only where the stack answers that the value is
+    Refused as missing only where the stack answers that the value is
     not there: a key it does not hold -- or a stack neither the backend nor the
     checkout holds a configuration for -- or a key that decrypts to nothing. A
     backend that holds no such stack while the checkout holds its committed
@@ -941,22 +830,14 @@ def _read_back(device: Device, key: str, *, stack: pulumi_config.Stack) -> str:
         )
         if not _answered_absent(stack, key):
             raise
-        raise RecordMissing(
+        raise pulumi_config.SlotRefused(
             f"{device.title} is not in the {device.stack} stack's configuration: "
-            f'`credentials derived {device.member} record` is what puts it there ({exc})',
-            stack=device.stack,
-            key=key,
-            missing=Missing.ABSENT,
-            record=_record_leaf(device.member),
+            f'`credentials derived {device.member} record` is what puts it there ({exc})'
         ) from exc
     if not value:
-        raise RecordMissing(
+        raise pulumi_config.SlotRefused(
             f'{device.title} decrypts to an empty value in the {device.stack} stack; '
-            f're-run `credentials derived {device.member} record`',
-            stack=device.stack,
-            key=key,
-            missing=Missing.EMPTY,
-            record=_record_leaf(device.member),
+            f're-run `credentials derived {device.member} record`'
         )
     return value
 
@@ -977,18 +858,10 @@ __all__ = (
     'SEALED_RECORDS',
     'STDIN',
     'WEBHOOK_ID',
-    'Answer',
     'Device',
     'Field',
-    'FieldRefused',
-    'KeyNotPublished',
-    'Missing',
-    'NoSingleSecret',
-    'NotAWebhookId',
-    'RecordMissing',
     'SealedDraw',
     'SealedRecord',
-    'UnknownFields',
     'announce',
     'borrow',
     'deliver',
