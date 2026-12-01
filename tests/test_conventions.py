@@ -1405,6 +1405,67 @@ def test_every_clients_host_is_a_name_a_row_publishes_or_the_dns_stack_points_at
     assert _unanswered_clients([_client(zone='unlimitedcodeworks.xyz')], published, [vps]) == ['immich']
 
 
+def _clients_served_otherwise(clients: Iterable[sso.Client], exposures: Mapping[str, routes.Exposure]) -> list[str]:
+    """Every client whose host its application's exposure does not serve as a sign-in needs it served.
+
+    That is a client whose application's exposure, keyed by the client's
+    name, holds no row at the client's host in its zone; or one for which a
+    row at that host, held or not, is another application's, is off
+    `internet` or gated there, or is published in a second zone.
+    """
+    served_otherwise: list[str] = []
+    for client in clients:
+        rows = [
+            (application, row)
+            for application, exposure in exposures.items()
+            for row in map(routes.unwrapped, exposure.routes)
+            if not isinstance(row, routes.Apex) and row.host == client.host and client.zone in row.zones
+        ]
+        if (client.name in exposures and all(application != client.name for application, _ in rows)) or any(
+            application != client.name
+            or row.internet is None
+            or (isinstance(row.internet, routes.Proxied) and row.internet.gate is not None)
+            or row.zones != (client.zone,)
+            for application, row in rows
+        ):
+            served_otherwise.append(client.name)
+    return sorted(served_otherwise)
+
+
+def test_every_clients_host_is_its_applications_ungated_route_on_internet_in_its_zone_alone() -> None:
+    """The portal sends a browser back to the client's host, so that name is where its application signs it in.
+
+    A client is named after its application, as the exposure census keys
+    each exposure (`conventions.sso`). So the name is a row of that application's: another's
+    would answer the return. It is on `internet`, where a browser anywhere
+    returns. It carries no gate: the application signs its users in itself,
+    through the portal, so a gate is a second sign-in in front of it, which
+    what reaches it with no portal session -- a native app, a federated
+    server -- never passes. And it is in the client's zone alone, since the
+    portal registers no other public name for the client (`sso.Client.zone`).
+    """
+    served = routes.Route('photos', internet=routes.PROXIED)
+
+    assert _clients_served_otherwise(sso.CLIENTS, conventions.routes.EXPOSURES) == []
+    assert _clients_served_otherwise([_client()], {'immich': routes.Exposure(routes=(served,))}) == []
+    assert _clients_served_otherwise([_client()], {'immich': routes.Exposure(routes=(routes.Held(served),))}) == []
+    # An application the census does not hold yet asks nothing of its client.
+    assert _clients_served_otherwise([_client()], {}) == []
+    # Its exposure, at another name.
+    assert _clients_served_otherwise(
+        [_client()], {'immich': routes.Exposure(routes=(dataclasses.replace(served, host='photo'),))}
+    ) == ['immich']
+    # Another application's row at the name.
+    assert _clients_served_otherwise([_client()], {'other': routes.Exposure(routes=(served,))}) == ['immich']
+    # Gated, on a home Gateway alone, and in a second zone beside.
+    for row in (
+        routes.Route('photos', internet=routes.Proxied(routes.Gate.SESSION)),
+        routes.Route('photos', lan=routes.REWRITE),
+        routes.Route('photos', internet=routes.PROXIED, zones=(conventions.ZONE_PRIMARY, 'unlimitedcodeworks.xyz')),
+    ):
+        assert _clients_served_otherwise([_client()], {'immich': routes.Exposure(routes=(row,))}) == ['immich']
+
+
 def _repeated_client_names(clients: Iterable[sso.Client]) -> list[str]:
     names = [client.name for client in clients]
     return sorted({name for name in names if names.count(name) > 1})

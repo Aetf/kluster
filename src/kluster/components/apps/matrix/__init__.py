@@ -7,8 +7,8 @@ node once bound, and it writes in the claim's blockio class. An account comes in
 portal's sign-in: continuwuity provisions one for whoever the portal lets
 through, so the client's policy in `conventions.sso.CLIENTS` is the one gate on
 who has one. Its route carries no gate, since federation and the sign-in flow
-reach the server without the portal's session, and the component refuses an
-exposure that gates it.
+reach the server without the portal's session, which holds of every client's
+host (`conventions.sso`).
 
 **The server name is the apex** (`SERVER_NAME`), and the homeserver answers at
 its client's host. The apex's `/.well-known/matrix/server` and
@@ -16,17 +16,18 @@ its client's host. The apex's `/.well-known/matrix/server` and
 (declarative/workloads.md §4), and say what `delegation` returns. Federation
 therefore arrives on 443, through the same route as a Matrix client.
 
-**The client is the census's row**, handed in by the program. The scopes the
+**The client is the census's row**, handed in by the program. The address the
+homeserver answers at is the row's (`Client.served`), and the scopes the
 server asks for are the row's. What the row has to agree with is the server's
-own: the address it sends a browser back to, which continuwuity builds from
-its base URL and holds no setting for; how it authenticates at the token
-endpoint; and the claim it takes the localpart from. A row that disagrees on
-any of them is refused. The client's identifier and secret are the legacy
-Secret's ciphertext, ported as it is (`OIDC`), sealed namespace-wide to
-`NAMESPACE`, which is why the namespace is the legacy one: the identifier
-reaches the server as an environment variable, and the secret as a file
-(`client_secret_file`). Nothing secret is in the configuration, which is a
-ConfigMap.
+own (`_SIGN_IN`): the address it sends a browser back to, which continuwuity
+builds from its base URL and holds no setting for; how it authenticates at the
+token endpoint; and the claim it takes the localpart from. A row that disagrees
+on any of them is refused (`kluster.components.apps.sign_in`). The client's
+identifier and secret are the legacy Secret's ciphertext, ported as it is
+(`OIDC`), sealed namespace-wide to `NAMESPACE`, which is why the namespace is
+the legacy one: the identifier reaches the server as an environment variable,
+and the secret as a file (`client_secret_file`). Nothing secret is in the
+configuration, which is a ConfigMap.
 
 **The server does not start while the portal's discovery document is out of
 reach.** It fetches it from `issuer` at every start and exits when the fetch
@@ -47,6 +48,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import pulumi
 import pulumi_crds as crds
@@ -54,9 +56,10 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose, issuer_aliases
+from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.conventions.backup import PRECIOUS
-from kluster.conventions.routes import Exposure, Held, Proxied, Route
+from kluster.conventions.routes import Exposure
 from kluster.lib import templates
 from kluster.lib.k8s import ApplicationNamespace, PortedSecret, application_namespace, sealed_value
 from kluster.lib.versions import ImagePin
@@ -119,17 +122,22 @@ _OIDC_ID, _OIDC_SECRET_KEY = OIDC.keys
 #: `/_continuwuity` and `/oidc/complete`). The server holds no setting for it.
 REDIRECT_PATH = '/_continuwuity/oidc/complete'
 
-#: How continuwuity authenticates at the token endpoint: HTTP Basic, the
-#: default of its OpenID Connect library, which `src/service/oidc/mod.rs`
-#: upstream never overrides.
-_TOKEN_ENDPOINT_AUTH = conventions.sso.TokenEndpointAuth.BASIC
-
 #: The claims the server reads from the ID token. The localpart fails a
 #: sign-in where it is missing, since the server asks for none; the email and
 #: the display name are taken where they are present.
 _LOCALPART_CLAIM = conventions.sso.Claim.PREFERRED_USERNAME
 _EMAIL_CLAIM = conventions.sso.Claim.EMAIL
 _DISPLAYNAME_CLAIM = conventions.sso.Claim.NAME
+
+#: What the server holds fixed of its sign-in: the path above; HTTP Basic at
+#: the token endpoint, the default of its OpenID Connect library, which
+#: `src/service/oidc/mod.rs` upstream never overrides and its configuration
+#: holds no setting for; and the localpart's claim in the ID token.
+_SIGN_IN = SignIn(
+    paths=(REDIRECT_PATH,),
+    token_endpoint_auth=conventions.sso.TokenEndpointAuth.BASIC,
+    id_token=(_LOCALPART_CLAIM,),
+)
 
 #: Where the configuration is mounted, which `CONTINUWUITY_CONFIG` names.
 CONFIGURATION = '/etc/continuwuity/continuwuity.toml'
@@ -183,8 +191,8 @@ class _Configuration:
 
 
 def _homeserver(client: conventions.sso.Client) -> str:
-    """The name the homeserver answers at: its client's host, in the client's zone."""
-    return f'{client.host}.{client.zone}'
+    """The name the homeserver answers at: its client's served address, without its scheme."""
+    return urlsplit(client.served).netloc
 
 
 def delegation(client: conventions.sso.Client) -> Mapping[str, str]:
@@ -199,7 +207,7 @@ def delegation(client: conventions.sso.Client) -> Mapping[str, str]:
     homeserver = _homeserver(client)
     return {
         '/.well-known/matrix/server': json.dumps({'m.server': f'{homeserver}:443'}),
-        '/.well-known/matrix/client': json.dumps({'m.homeserver': {'base_url': f'https://{homeserver}'}}),
+        '/.well-known/matrix/client': json.dumps({'m.homeserver': {'base_url': client.served}}),
     }
 
 
@@ -208,9 +216,9 @@ def server_configuration(client: conventions.sso.Client, *, issuer: str) -> str:
 
     The scopes it asks for beside `openid`, which it always asks for, are the
     row's; the claims it reads are its own. A row the server cannot sign in
-    through is refused (`_refuse_client`).
+    through is refused (`_SIGN_IN`).
     """
-    _refuse_client(client)
+    refuse_sign_in(client, _SIGN_IN)
     homeserver = _homeserver(client)
     return templates.render(
         'kluster.components.apps.matrix',
@@ -220,7 +228,7 @@ def server_configuration(client: conventions.sso.Client, *, issuer: str) -> str:
             port=PORT,
             database=DATA,
             admins=tuple(f'@{localpart}:{SERVER_NAME}' for localpart in ADMINS),
-            base_url=f'https://{homeserver}',
+            base_url=client.served,
             federation=f'{homeserver}:443',
             issuer=issuer,
             secret_file=f'{_SECRET_DIRECTORY}/{_OIDC_SECRET_KEY}',
@@ -230,52 +238,6 @@ def server_configuration(client: conventions.sso.Client, *, issuer: str) -> str:
             displayname_claim=_DISPLAYNAME_CLAIM.value,
         ),
     )
-
-
-def _refuse_client(client: conventions.sso.Client) -> None:
-    """Refuse a client the server cannot sign in through.
-
-    One that does not register the address the server sends a browser back
-    to, one registered for another way of authenticating at the token
-    endpoint than the server's, and one whose ID token lacks the localpart.
-    """
-    redirect = f'https://{_homeserver(client)}{REDIRECT_PATH}'
-    if redirect not in conventions.sso.redirect_uris(client):
-        raise ValueError(
-            f'the client {client.name!r} does not register {redirect}, where the homeserver sends a browser back to'
-        )
-    if client.token_endpoint_auth is not _TOKEN_ENDPOINT_AUTH:
-        raise ValueError(
-            f'the client {client.name!r} authenticates by {client.token_endpoint_auth.value}, '
-            f'and the homeserver sends {_TOKEN_ENDPOINT_AUTH.value}'
-        )
-    if _LOCALPART_CLAIM not in client.id_token:
-        raise ValueError(
-            f"the client {client.name!r}'s ID token does not carry {_LOCALPART_CLAIM.value}, "
-            'which the homeserver takes the localpart from'
-        )
-
-
-def _refuse_exposure(exposure: Exposure, client: conventions.sso.Client) -> None:
-    """Refuse an exposure with no ungated route at the client's host on `internet`.
-
-    The portal sends a browser back to the client's host, and federation
-    arrives there through the delegation, so the server is reached at that
-    name; a gate would stop both, since neither carries the portal's session.
-    """
-    rows = [held.row if isinstance(held, Held) else held for held in exposure.routes]
-    served = [
-        row
-        for row in rows
-        if isinstance(row, Route) and row.host == client.host and client.zone in row.zones and row.internet is not None
-    ]
-    if not served:
-        raise ValueError(f'the exposure has no route at {_homeserver(client)} on `internet`, where the server answers')
-    if gated := [row for row in served if isinstance(row.internet, Proxied) and row.internet.gate is not None]:
-        raise ValueError(
-            f'the route at {_homeserver(client)} is gated by {gated[0].internet}; federation and the sign-in flow '
-            'reach the server without the portal session a gate asks for'
-        )
 
 
 #: Who a pod of the homeserver's runs as: the server's user, which owns the
@@ -471,7 +433,6 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
         receiver: ImagePin | None = None,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
-        _refuse_exposure(exposure, client)
         configuration = server_configuration(client, issuer=issuer.url)
         super().__init__(name, opts=opts)
 

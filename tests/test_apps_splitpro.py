@@ -54,13 +54,11 @@ from kluster.components.apps.splitpro import (
     AUTH,
     NAMESPACE,
     RECOVERY_KEY,
-    Refusal,
     SplitPro,
-    SplitProRefused,
 )
 from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX, claim_name
 from kluster.conventions.backup import BACKED_NAMESPACES, PRECIOUS, BackupFamily
-from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Proxied, Route
+from kluster.conventions.routes import Exposure
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
@@ -372,67 +370,20 @@ def test_the_server_discovers_the_portal_at_the_issuer_it_is_handed(declared: Re
     assert value(declared, 'OIDC_WELL_KNOWN_URL') == f'{ISSUER.url}/.well-known/openid-configuration'
 
 
-def test_a_client_that_does_not_register_the_servers_address_is_refused() -> None:
-    client = dataclasses.replace(CLIENT, paths=('/elsewhere',))
-
-    with pytest.raises(SplitProRefused) as refused:
-        _ = declare(client=client)
-
-    assert refused.value.refusal is Refusal.REDIRECT
-
-
-def test_a_client_that_does_not_grant_a_scope_the_server_asks_for_is_refused() -> None:
-    """SplitPro asks for `openid email profile` whatever the row says, and the portal refuses a scope it did not grant."""
-    client = dataclasses.replace(
-        CLIENT,
-        scopes=(conventions.sso.Scope.OPENID, conventions.sso.Scope.EMAIL),
-        id_token=(conventions.sso.Claim.EMAIL,),
-    )
-
-    with pytest.raises(SplitProRefused) as refused:
-        _ = declare(client=client)
-
-    assert refused.value.refusal is Refusal.SCOPE
-
-
-def test_a_client_that_authenticates_in_the_form_body_is_refused() -> None:
-    """NextAuth's OpenID Connect library sends HTTP Basic, and the portal refuses a method it did not register."""
-    client = dataclasses.replace(CLIENT, token_endpoint_auth=conventions.sso.TokenEndpointAuth.POST)
-
-    with pytest.raises(SplitProRefused) as refused:
-        _ = declare(client=client)
-
-    assert refused.value.refusal is Refusal.TOKEN_ENDPOINT_AUTH
-
-
-def test_a_client_that_requires_pkce_is_refused() -> None:
-    """NextAuth's provider sends a `state` and no code challenge, so the portal would refuse every sign-in."""
-    client = dataclasses.replace(CLIENT, pkce=True)
-
-    with pytest.raises(SplitProRefused) as refused:
-        _ = declare(client=client)
-
-    assert refused.value.refusal is Refusal.PKCE
-
-
 def test_a_client_whose_id_token_lacks_the_email_is_refused() -> None:
     """NextAuth builds the profile from the ID token alone, and the email is the only key SplitPro matches people by."""
     client = dataclasses.replace(
         CLIENT, id_token=tuple(it for it in CLIENT.id_token if it is not conventions.sso.Claim.EMAIL)
     )
 
-    with pytest.raises(SplitProRefused) as refused:
+    with pytest.raises(ValueError):
         _ = declare(client=client)
-
-    assert refused.value.refusal is Refusal.EMAIL_CLAIM
 
 
 def test_a_ported_secret_short_of_its_keys_is_refused() -> None:
     """A pod reading a key the ported Secret lacks would never start, which is found only live."""
-    with pytest.raises(SplitProRefused) as refused:
+    with pytest.raises(ValueError):
         _ = declare(auth={key: CIPHERTEXT[key] for key in AUTH.keys[:1]})
-
-    assert refused.value.refusal is Refusal.PORTED_KEYS
 
 
 # -- the recovery layer ----------------------------------------------------------
@@ -465,10 +416,8 @@ def test_the_database_recovers_from_the_legacy_server_with_the_ported_credential
 
 
 def test_a_recovery_key_short_of_its_key_is_refused() -> None:
-    with pytest.raises(SplitProRefused) as refused:
+    with pytest.raises(ValueError):
         _ = declare(recovery_key={})
-
-    assert refused.value.refusal is Refusal.PORTED_KEYS
 
 
 # -- the exposure ----------------------------------------------------------------
@@ -488,31 +437,6 @@ def test_the_route_at_the_clients_host_forwards_to_the_server_ungated(declared: 
 
 def test_a_held_row_publishes_no_record(declared: Recorder) -> None:
     assert not declared.of_type(RECORD)
-
-
-@pytest.mark.parametrize(
-    'exposure',
-    [
-        Exposure(routes=(Route('elsewhere', internet=PROXIED),)),
-        Exposure(routes=(Route(CLIENT.host, internet=PROXIED, zones=('other.example',)),)),
-        Exposure(routes=(Route(CLIENT.host, lan=REWRITE),)),
-    ],
-    ids=['another host', 'another zone', 'home alone'],
-)
-def test_an_exposure_with_no_route_at_the_clients_host_is_refused(exposure: Exposure) -> None:
-    with pytest.raises(SplitProRefused) as refused:
-        _ = declare(exposure=exposure)
-
-    assert refused.value.refusal is Refusal.NO_ROUTE
-
-
-def test_a_gated_route_at_the_clients_host_is_refused() -> None:
-    exposure = Exposure(routes=(Route(CLIENT.host, internet=Proxied(Gate.SESSION)),))
-
-    with pytest.raises(SplitProRefused) as refused:
-        _ = declare(exposure=exposure)
-
-    assert refused.value.refusal is Refusal.GATED
 
 
 # -- the pinned images, run as the pod runs them ----------------------------------

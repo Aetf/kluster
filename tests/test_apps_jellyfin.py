@@ -44,7 +44,6 @@ from collections.abc import Mapping, Sequence
 from ipaddress import IPv4Network, IPv6Network
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlsplit
 
 import process_sessions
 import pytest
@@ -69,16 +68,12 @@ from kluster.components.gpu import GPU_RESOURCE
 from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
 from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
-    PROXIED,
-    Apex,
     Balancer,
     Exposure,
     Heard,
     Held,
     Host,
     Port,
-    Route,
-    RouteRow,
 )
 from kluster.conventions.sso import Client, Factor, Grant, Issuer, Scope, TokenEndpointAuth
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
@@ -375,15 +370,9 @@ def test_the_discovery_ports_service_and_allow_reach_the_server_on_udp(declared:
     assert admitted['toPorts'] == [{'ports': [{'port': str(DISCOVERY.port), 'protocol': 'UDP'}]}]
 
 
-def test_discovery_hands_a_client_the_routes_name_over_https(declared: Recorder) -> None:
-    """A client dials the address the reply names, which the Gateway on its segment serves at 443."""
-    published = urlsplit(environment(declared)['JELLYFIN_PublishedServerUrl'])
-    hostnames = {name for route in in_namespace(declared, HTTP_ROUTE) for name in route['spec']['hostnames']}
-
-    assert published.scheme == 'https'
-    assert published.port is None
-    assert published.path == ''
-    assert published.hostname in hostnames
+def test_discovery_hands_a_client_the_clients_host_over_https(declared: Recorder) -> None:
+    """A client dials the address the reply names on 443: the single sign-on client's, which the portal returns to."""
+    assert environment(declared)['JELLYFIN_PublishedServerUrl'] == f'https://{CLIENT.host}.{CLIENT.zone}'
 
 
 # -- the network configuration ---------------------------------------------------
@@ -937,31 +926,6 @@ def declare_jellyfin(**changed: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    'routes',
-    [
-        pytest.param((), id='none'),
-        pytest.param((ROUTE, Route('jf-other', internet=PROXIED)), id='two'),
-    ],
-)
-def test_an_exposure_without_exactly_one_route_is_refused(routes: tuple[RouteRow, ...]) -> None:
-    exposure = Exposure(routes=routes, ports=(DISCOVERY,))
-    with pytest.raises(ValueError, match='one name'):
-        declare_jellyfin(exposure=exposure)
-
-
-def test_an_apex_in_place_of_the_route_is_refused() -> None:
-    with pytest.raises(ValueError, match='route row'):
-        declare_jellyfin(exposure=Exposure(routes=(Apex((conventions.ZONE_PRIMARY,)),), ports=(DISCOVERY,)))
-
-
-def test_a_route_published_in_two_zones_is_refused() -> None:
-    """Discovery replies with one address, so a second zone is a name no client is told."""
-    route = Route('jf-tube', internet=PROXIED, zones=(conventions.ZONE_PRIMARY, conventions.ZONE_SHORT))
-    with pytest.raises(ValueError, match='one address'):
-        declare_jellyfin(exposure=Exposure(routes=(route,), ports=(DISCOVERY,)))
-
-
-@pytest.mark.parametrize(
     'ports',
     [
         pytest.param((), id='none'),
@@ -983,37 +947,3 @@ def test_an_exposure_without_exactly_one_raw_port_is_refused(ports: tuple[Port, 
 def test_a_discovery_port_the_server_does_not_listen_on_is_refused(port: Port) -> None:
     with pytest.raises(ValueError, match='listens for discovery'):
         declare_jellyfin(exposure=Exposure(routes=(ROUTE,), ports=(port,)))
-
-
-@pytest.mark.parametrize(
-    'client',
-    [
-        pytest.param(
-            Client(
-                'jf',
-                'jf-elsewhere',
-                CLIENT.paths,
-                policy=CLIENT.policy,
-                token_endpoint_auth=CLIENT.token_endpoint_auth,
-                scopes=CLIENT.scopes,
-            ),
-            id='another-host',
-        ),
-        pytest.param(
-            Client(
-                'jf',
-                CLIENT.host,
-                CLIENT.paths,
-                policy=CLIENT.policy,
-                token_endpoint_auth=CLIENT.token_endpoint_auth,
-                scopes=CLIENT.scopes,
-                zone=conventions.ZONE_SHORT,
-            ),
-            id='another-zone',
-        ),
-    ],
-)
-def test_a_client_whose_redirects_are_under_another_name_is_refused(client: Client) -> None:
-    """The portal sends a browser back to its client's host alone, so a sign-in through any other name fails."""
-    with pytest.raises(ValueError, match='redirects to'):
-        declare_jellyfin(client=client)

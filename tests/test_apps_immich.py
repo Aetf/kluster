@@ -20,6 +20,7 @@ Kubernetes' Pod Security label, and the Gateway API's spellings.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 import shlex
@@ -60,26 +61,11 @@ from pinned_image import (
 from kluster import conventions
 from kluster.components.apps import exim
 from kluster.components.apps import immich as immich_app
-from kluster.components.apps.immich import APPLICATION_SQL, CONFIG, Immich, ImmichRefused, Refusal
+from kluster.components.apps.immich import APPLICATION_SQL, CONFIG, Immich
 from kluster.components.apps.immich import watchdog as watchdog_layer
 from kluster.components.gpu import GPU_RESOURCE
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
-from kluster.conventions.cluster import Transports
-from kluster.conventions.routes import (
-    PROXIED,
-    REWRITE,
-    Apex,
-    Exposure,
-    Gate,
-    Held,
-    Port,
-    Proxied,
-    Route,
-    RouteRow,
-    Vip,
-)
-from kluster.conventions.sso import Client
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -449,12 +435,9 @@ def test_the_storage_template_reaches_the_server_with_its_braces(declared: Recor
     assert re.search(r'\{\{y\}\}', template)
 
 
-def test_the_external_address_is_the_routes_name_over_https(declared: Recorder) -> None:
-    domain = configuration(declared)['server']['externalDomain']
-    hostnames = {name for route in in_namespace(declared, HTTP_ROUTE) for name in route['spec']['hostnames']}
-
-    assert domain.startswith('https://')
-    assert domain.removeprefix('https://') in hostnames
+def test_the_external_address_is_the_clients_host_over_https(declared: Recorder) -> None:
+    """The portal sends a browser back to the client's host, so the links immich writes name the same address."""
+    assert configuration(declared)['server']['externalDomain'] == f'https://{CLIENT.host}.{CLIENT.zone}'
 
 
 def test_mail_goes_to_the_relay_in_the_clear_from_the_one_pod_it_admits(declared: Recorder) -> None:
@@ -761,82 +744,15 @@ def test_each_statement_of_the_application_sql_is_one_the_server_needs(declared:
 # -- refusals ----------------------------------------------------------------------
 
 
-def refused(**changed: Any) -> Refusal:
-    """The refusal of a declaration with `changed` in place of the test's arguments."""
-    with pytest.raises(ImmichRefused) as raised:
+def refuse(**changed: Any) -> None:
+    """Declare immich with `changed` in place of the test's arguments, which it refuses."""
+    with pytest.raises(ValueError):
         _ = Immich('immich', **arguments(**changed))
-    return raised.value.refusal
 
 
-@pytest.mark.parametrize(
-    'exposure',
-    [
-        pytest.param(Exposure(routes=(ROUTE, Route('im-other', internet=PROXIED))), id='two-routes'),
-        pytest.param(
-            Exposure(routes=(ROUTE,), ports=(Port('im-raw', 2283, Transports.TCP, lan=Vip('im-photos')),)),
-            id='a-raw-port',
-        ),
-        pytest.param(Exposure(ports=(Port('im-raw', 2283, Transports.TCP, lan=Vip('im-photos')),)), id='no-route'),
-    ],
-)
-def test_an_exposure_other_than_one_route_is_refused(exposure: Exposure) -> None:
-    assert refused(exposure=exposure) is Refusal.ROUTES
-
-
-def test_an_apex_in_place_of_the_route_is_refused() -> None:
-    assert refused(exposure=Exposure(routes=(Apex((conventions.ZONE_PRIMARY,)),))) is Refusal.ROUTE_KIND
-
-
-def test_a_route_published_in_two_zones_is_refused() -> None:
-    route = Route('im-photos', internet=PROXIED, zones=(conventions.ZONE_PRIMARY, conventions.ZONE_SHORT))
-
-    assert refused(exposure=Exposure(routes=(route,))) is Refusal.ZONES
-
-
-@pytest.mark.parametrize('gate', list(Gate))
-def test_a_gated_route_is_refused(gate: Gate) -> None:
-    """The mobile app sends no portal session, so a gate would stop every phone."""
-    route: RouteRow = Held(Route('im-photos', internet=Proxied(gate), lan=REWRITE))
-
-    assert refused(exposure=Exposure(routes=(route,))) is Refusal.GATED
-
-
-def _client(**changed: Any) -> Client:
-    fields: dict[str, Any] = {
-        'name': CLIENT.name,
-        'host': CLIENT.host,
-        'paths': CLIENT.paths,
-        'policy': CLIENT.policy,
-        'token_endpoint_auth': CLIENT.token_endpoint_auth,
-        'scopes': CLIENT.scopes,
-        'zone': CLIENT.zone,
-        'native': CLIENT.native,
-    } | changed
-    return Client(**fields)
-
-
-@pytest.mark.parametrize(
-    'client',
-    [
-        pytest.param(_client(host='im-elsewhere'), id='another-host'),
-        pytest.param(_client(zone=conventions.ZONE_SHORT), id='another-zone'),
-    ],
-)
-def test_a_client_whose_redirects_are_under_another_name_is_refused(client: Client) -> None:
-    """The portal sends a browser back to its client's host alone, so a sign-in through any other name fails."""
-    assert refused(client=client) is Refusal.CLIENT_HOST
-
-
-@pytest.mark.parametrize(
-    'client',
-    [
-        pytest.param(_client(native=()), id='no-mobile-redirect'),
-        pytest.param(_client(paths=('/auth/login',)), id='no-settings-page'),
-    ],
-)
-def test_a_client_that_does_not_register_where_immich_comes_back_is_refused(client: Client) -> None:
-    """The portal refuses a redirect it does not register, so the mobile app's sign-in or an account's linking would fail."""
-    assert refused(client=client) is Refusal.REDIRECT
+def test_a_client_that_does_not_register_where_the_mobile_app_comes_back_is_refused() -> None:
+    """The portal refuses a redirect it does not register, so every phone's sign-in would fail."""
+    refuse(client=dataclasses.replace(CLIENT, native=()))
 
 
 @pytest.mark.parametrize(
@@ -851,7 +767,7 @@ def test_a_ported_ciphertext_whose_keys_are_not_its_secrets_is_refused(
     argument: str, ciphertext: dict[str, str]
 ) -> None:
     """A pod reading a key the ported Secret lacks would never start, which is found only live."""
-    assert refused(**{argument: ciphertext}) is Refusal.PORTED_KEYS
+    refuse(**{argument: ciphertext})
 
 
 # -- the recovery layer ----------------------------------------------------------
@@ -884,4 +800,4 @@ def test_the_database_recovers_from_the_legacy_server_with_the_ported_credential
     [pytest.param({}, id='short'), pytest.param({'gcs_key': 'AgB-misnamed'}, id='misnamed')],
 )
 def test_a_recovery_ciphertext_whose_keys_are_not_its_secrets_is_refused(ciphertext: dict[str, str]) -> None:
-    assert refused(recovery=ciphertext) is Refusal.PORTED_KEYS
+    refuse(recovery=ciphertext)

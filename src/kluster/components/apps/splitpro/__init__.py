@@ -16,17 +16,19 @@ added to an expense by address gets a placeholder account, which their first
 sign-in takes over (`OIDC_ALLOW_DANGEROUS_EMAIL_LINKING`); the portal is the
 only provider and the addresses are its own, so no one can claim another's.
 Its route carries no gate, since the sign-in flow returns to the server without
-the portal's session, and the component refuses an exposure that gates it.
+the portal's session, which holds of every client's host (`conventions.sso`).
 
-**What the row has to agree with is the server's own**, and a row that
-disagrees is refused (`SplitProRefused`): the address it sends a browser back
-to, which NextAuth derives from the provider's name; the scopes it asks for,
-which are fixed; how it authenticates at the token endpoint; no PKCE
-challenge, which it never sends; and the email in the ID token, since NextAuth
-builds the profile from the ID token alone and the email is the only key it
-matches people by. The client's identifier and secret, with the session
-secret, are the legacy Secret's ciphertext, ported as it is (`AUTH`), sealed
-namespace-wide to `NAMESPACE`, which is why the namespace is the legacy one.
+**What the row has to agree with is the server's own** (`_SIGN_IN`), and a row
+that disagrees is refused (`kluster.components.apps.sign_in`): the address it
+sends a browser back to, which NextAuth derives from the provider's name; the
+scopes it asks for, which are fixed; how it authenticates at the token
+endpoint; no PKCE challenge, which it never sends; and the email in the ID
+token, since NextAuth builds the profile from the ID token alone and the email
+is the only key it matches people by. Its own address, `NEXTAUTH_URL`, is the
+row's (`Client.served`). The client's identifier and secret, with the
+session secret, are the legacy Secret's ciphertext, ported as it is (`AUTH`),
+sealed namespace-wide to `NAMESPACE`, which is why the namespace is the legacy
+one.
 
 The image names no user, so the pod states a numeric one, as `restricted`
 requires (rfc-008 §10.2): the image's own `node`. Its root filesystem is
@@ -41,7 +43,6 @@ migration layer of the component's own, described where it is declared below.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from enum import StrEnum
 
 import pulumi
 import pulumi_crds as crds
@@ -50,9 +51,10 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.database import API_CLIENTS, Database, Drill, Recovery, Resources, database
+from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
 from kluster.conventions.backup import PRECIOUS
-from kluster.conventions.routes import Exposure, Held, Proxied, Route
+from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
     ApplicationNamespace,
     PortedSecret,
@@ -75,9 +77,7 @@ __all__ = (
     'RECOVERY_KEY',
     'REDIRECT_PATH',
     'SPLITPRO_USER',
-    'Refusal',
     'SplitPro',
-    'SplitProRefused',
 )
 
 #: The application's name: its Deployment and its Service.
@@ -114,17 +114,20 @@ OIDC_NAME = 'authelia'
 #: under the server's own URL, derived from the provider's identifier.
 REDIRECT_PATH = f'/api/auth/callback/{OIDC_NAME.lower()}'
 
-#: The scopes the server asks for, which SplitPro writes into its provider
-#: (`src/server/auth.ts` upstream) and holds no setting for.
-_SCOPES = (conventions.sso.Scope.OPENID, conventions.sso.Scope.EMAIL, conventions.sso.Scope.PROFILE)
-
-#: How the server authenticates at the token endpoint: HTTP Basic, the default
-#: of `openid-client`, which NextAuth's provider leaves alone.
-_TOKEN_ENDPOINT_AUTH = conventions.sso.TokenEndpointAuth.BASIC
-
-#: The claim NextAuth matches people by, read from the ID token alone, since
-#: the provider sets `idToken: true` and never asks the userinfo endpoint.
-_EMAIL_CLAIM = conventions.sso.Claim.EMAIL
+#: What the server holds fixed of its sign-in, each written into SplitPro's
+#: provider (`src/server/auth.ts` upstream) with no setting for it: the path
+#: above; the scopes it asks for; HTTP Basic at the token endpoint, the default
+#: of `openid-client`, which NextAuth's provider leaves alone; no PKCE
+#: challenge, which the provider never asks for; and the email, the claim it
+#: matches people by, read from the ID token alone, since the provider sets
+#: `idToken: true` and never asks the userinfo endpoint.
+_SIGN_IN = SignIn(
+    paths=(REDIRECT_PATH,),
+    scopes=(conventions.sso.Scope.OPENID, conventions.sso.Scope.EMAIL, conventions.sso.Scope.PROFILE),
+    token_endpoint_auth=conventions.sso.TokenEndpointAuth.BASIC,
+    pkce=False,
+    id_token=(conventions.sso.Claim.EMAIL,),
+)
 
 #: The database's `Cluster`, which its Services and the Secret CloudNativePG
 #: generates for its owner are named after.
@@ -186,96 +189,10 @@ _DATABASE_RESOURCES = Resources(
 )
 
 
-class Refusal(StrEnum):
-    """What a declaration hands the server that it cannot run on, which `SplitPro` refuses before it declares anything."""
-
-    REDIRECT = 'redirect'
-    """A client that does not register the address the server sends a browser back to."""
-    SCOPE = 'scope'
-    """A client that does not grant a scope the server asks for."""
-    TOKEN_ENDPOINT_AUTH = 'token-endpoint-auth'
-    """A client registered for another way of authenticating at the token endpoint."""
-    PKCE = 'pkce'
-    """A client that requires a PKCE challenge, which the server never sends."""
-    EMAIL_CLAIM = 'email-claim'
-    """A client whose ID token lacks the email, which the server matches people by."""
-    NO_ROUTE = 'no-route'
-    """An exposure with no `internet` route at the client's host."""
-    GATED = 'gated'
-    """An exposure that gates the route at the client's host."""
-    PORTED_KEYS = 'ported-keys'
-    """A ported ciphertext whose keys are not its Secret's."""
-
-
-class SplitProRefused(ValueError):
-    """A declaration refused, and which of its arguments refused it."""
-
-    def __init__(self, refusal: Refusal, message: str) -> None:
-        super().__init__(message)
-        self.refusal = refusal
-
-
-def _server_url(client: conventions.sso.Client) -> str:
-    """The URL the server answers at, `NEXTAUTH_URL`: its client's host, in the client's zone."""
-    return f'https://{client.host}.{client.zone}'
-
-
-def _refuse_client(client: conventions.sso.Client) -> None:
-    """Refuse a client the server cannot sign in through, by the `Refusal` it fails."""
-    what = f'the client {client.name!r}'
-    redirect = f'{_server_url(client)}{REDIRECT_PATH}'
-    if redirect not in conventions.sso.redirect_uris(client):
-        raise SplitProRefused(
-            Refusal.REDIRECT, f'{what} does not register {redirect}, where the server sends a browser back to'
-        )
-    if missing := [scope.value for scope in _SCOPES if scope not in client.scopes]:
-        raise SplitProRefused(Refusal.SCOPE, f'{what} does not grant {missing}, which the server asks for')
-    if client.token_endpoint_auth is not _TOKEN_ENDPOINT_AUTH:
-        raise SplitProRefused(
-            Refusal.TOKEN_ENDPOINT_AUTH,
-            f'{what} authenticates by {client.token_endpoint_auth.value}, and the server sends '
-            f'{_TOKEN_ENDPOINT_AUTH.value}',
-        )
-    if client.pkce:
-        raise SplitProRefused(Refusal.PKCE, f'{what} requires a PKCE challenge, which the server never sends')
-    if _EMAIL_CLAIM not in client.id_token:
-        raise SplitProRefused(
-            Refusal.EMAIL_CLAIM,
-            f"{what}'s ID token does not carry {_EMAIL_CLAIM.value}, which the server matches people by",
-        )
-
-
-def _refuse_exposure(exposure: Exposure, client: conventions.sso.Client) -> None:
-    """Refuse an exposure with no ungated route at the client's host on `internet`.
-
-    The portal sends a browser back to the client's host, and the server is
-    reached at that name; a gate would stop the return, which carries no
-    portal session.
-    """
-    host = f'{client.host}.{client.zone}'
-    rows = [held.row if isinstance(held, Held) else held for held in exposure.routes]
-    served = [
-        row
-        for row in rows
-        if isinstance(row, Route) and row.host == client.host and client.zone in row.zones and row.internet is not None
-    ]
-    if not served:
-        raise SplitProRefused(
-            Refusal.NO_ROUTE, f'the exposure has no route at {host} on `internet`, where the server answers'
-        )
-    if gated := [row for row in served if isinstance(row.internet, Proxied) and row.internet.gate is not None]:
-        raise SplitProRefused(
-            Refusal.GATED,
-            f'the route at {host} is gated by {gated[0].internet}; the sign-in flow returns to the server without '
-            'the portal session a gate asks for',
-        )
-
-
 def _refuse_ported(ported: PortedSecret, ciphertext: Mapping[str, pulumi.Input[str]]) -> None:
     """Refuse a ciphertext that does not hold each key `ported` carries and no other: a pod would read a missing one."""
     if sorted(ciphertext) != sorted(ported.keys):
-        raise SplitProRefused(
-            Refusal.PORTED_KEYS,
+        raise ValueError(
             f'the ported {ported.name!r} Secret carries {sorted(ported.keys)}, and the ciphertext handed '
             f'holds {sorted(ciphertext)}',
         )
@@ -334,7 +251,7 @@ def _server(
         # otherwise, and a port-forward reaches the pod on its loopback.
         'HOSTNAME': '0.0.0.0',
         'PORT': str(PORT),
-        'NEXTAUTH_URL': _server_url(client),
+        'NEXTAUTH_URL': client.served,
         'OIDC_NAME': OIDC_NAME,
         'OIDC_WELL_KNOWN_URL': f'{issuer.url.rstrip("/")}/.well-known/openid-configuration',
         # Read as `!!value`, so any value turns it on and only its absence
@@ -516,8 +433,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
-        _refuse_client(client)
-        _refuse_exposure(exposure, client)
+        refuse_sign_in(client, _SIGN_IN)
         _refuse_ported(AUTH, auth)
         _refuse_ported(RECOVERY_KEY, recovery_key)
         super().__init__(name, opts=opts)
