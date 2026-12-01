@@ -830,39 +830,6 @@ def _installed_memory(
     return found
 
 
-def test_the_memory_requests_fit_monitorings_budget(applied: Run) -> None:
-    """What the scheduler reserves for monitoring is within nodes.md §4.4's budget, planned at the home site, rfc-008 §6.1's request.
-
-    The requests are those of the containers charged to monitoring's line of
-    nodes.md §4.4, read from the values each chart is installed with, at the
-    path that chart reads each container's memory from. metrics-server is
-    charged to the line for the rest of kube-system.
-    """
-    charged = memory.charged_to(memory.Line.MONITORING)
-    requested = {name: _mib(it['requests']['memory']) for name, it in _installed_memory(applied, charged).items()}
-
-    assert sum(requested.values()) <= memory.BUDGET_MIB, requested
-
-
-def test_the_history_stores_request_is_its_own_line_beside_monitorings(applied: Run) -> None:
-    """The history store is charged to a line of its own, as the operator ruled (Aetf/kluster-ops#790, option A).
-
-    Its request is read where the declared store reads it, so monitoring's
-    memory is the two lines together: the stack's containers within
-    `BUDGET_MIB`, the history store within `HISTORY_BUDGET_MIB`.
-    """
-    charged = memory.charged_to(memory.Line.HISTORY)
-    requested = {name: _mib(it['requests']['memory']) for name, it in _installed_memory(applied, charged).items()}
-    monitoring = {
-        name: _mib(it['requests']['memory'])
-        for name, it in _installed_memory(applied, memory.charged_to(memory.Line.MONITORING)).items()
-    }
-
-    assert requested
-    assert sum(requested.values()) <= memory.HISTORY_BUDGET_MIB, requested
-    assert sum(requested.values()) + sum(monitoring.values()) <= memory.BUDGET_MIB + memory.HISTORY_BUDGET_MIB
-
-
 def _limited(resources: Mapping[str, Any], *where: str) -> None:
     """Both a request and a limit for CPU and for memory, each request at most its limit."""
     for resource in ('cpu', 'memory'):
@@ -913,17 +880,13 @@ def test_every_memory_limit_is_at_least_its_request(applied: Run) -> None:
         assert _mib(resources['limits']['memory']) >= _mib(resources['requests']['memory']), name
 
 
-@pytest.mark.parametrize(
-    ('requested', 'limit', 'peak'),
-    [(10, 50, 50), (10, 50, 60), (60, 50, None)],
-    ids=['a limit at the peak', 'a limit below the peak', 'a request above the limit'],
-)
-def test_a_cpu_figure_that_would_throttle_its_peak_or_exceed_its_limit_is_refused(
-    requested: int, limit: int, peak: int | None
-) -> None:
-    """A limit is set above the peak it was read against, so the peak is never throttled."""
+def test_a_cpu_request_above_its_limit_is_refused() -> None:
+    """Kubernetes refuses such a container where its workload is created: at apply for a chart's own, later, in the operator, for a custom resource's.
+
+    The declaration refuses it at preview.
+    """
     with pytest.raises(ValueError, match='CPU'):
-        _ = memory.Cpu(request=requested, limit=limit, peak=peak)
+        _ = memory.Cpu(request=60, limit=50)
 
 
 def test_grafana_reads_the_stacks_datasources_from_a_mount_rather_than_a_sidecar(

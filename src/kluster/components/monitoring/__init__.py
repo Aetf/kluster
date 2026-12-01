@@ -130,12 +130,11 @@ Grafana's depends on a draw or on what the cluster holds. The password guards
 nothing that outlives the pod, since Grafana keeps no volume here, so it is
 escrowed nowhere.
 
-**Its memory is held to nodes.md §4.4's budget**, planned at the home site, by the requests
-of `memory.CONTAINERS` charged to monitoring's line of that table, the
-stack's containers; every container the component runs for as long as the
-stack does takes its memory and CPU from there, metrics-server too, which is charged
-to the line for the rest of kube-system, and a job's container is no row of
-it (`memory`). Grafana is trimmed to fit it. Its datasources are
+**Every container the component runs for as long as the stack does takes
+its memory and CPU from `memory.CONTAINERS`**, metrics-server too, and a
+job's container is no row of it (`memory`); what monitoring is planned to
+take at the home site is nodes.md §4.4's. Grafana is trimmed to stay within
+that plan. Its datasources are
 the chart's own ConfigMap, mounted where Grafana provisions them from at start
 (`grafana_datasources_mount`), rather than watched by a second sidecar, a
 Python process as large as the dashboards' one: a datasource changes only when
@@ -506,8 +505,8 @@ def stack_values(release: str, chart: ChartPin, *, restore: Sequence[Mapping[str
     """The VictoriaMetrics stack chart's values, installed as `release` from `chart`.
 
     Each pod under its constraints, the chart's extras off, Grafana's admin given, every
-    container's resources from `memory.CONTAINERS`, Grafana trimmed to fit
-    it, the recent store's retention and keys, and the history store written
+    container's resources from `memory.CONTAINERS`, Grafana trimmed, the
+    recent store's retention and keys, and the history store written
     to and read. `restore` holds the recent store's restore containers. The
     next value is the digest of
     everything else and the chart, on Grafana's container, since the
