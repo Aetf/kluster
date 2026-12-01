@@ -22,6 +22,38 @@ together are declared together; an API that must be called a certain
 way accepts only that way; a state machine that has no "half done"
 carries no flag that says so.
 
+## A layer earns its place by what it spares the reader
+
+**A layer is judged by the load it takes off a reader, never by the
+lines it saves.** A reader with a question about the code — what an
+application's Service looks like, why a deploy refused — answers it by
+crossing layers, holding concepts in mind at once and jumping between
+files. A layer is anything that reader passes through on the way: a
+type, a base class, a helper, a module split. It earns its place when it
+does one of these:
+
+-   **It hides a decision the reader does not need at that point**, so
+    the call site reads as what it asks for rather than how that is
+    done.
+-   **It gathers one scattered thing into one named place**: a rule
+    spelled out at each of its uses, or a decision buried inline in a
+    long function that a reader has to parse to find it. A missing layer
+    of this kind is a cost of its own.
+-   **It makes an illegal state unrepresentable**, the goal above.
+
+A layer that only forwards a call, renames a thing, re-wraps a value in
+another type, splits one idea across files, or exists for symmetry with
+its neighbors or for a case nobody has yet, is a cost: it adds a hop and
+a name to every reader's path and decides nothing on it. "Same shape for
+same role" (Naming, below) governs the form of entry points that exist,
+and is no reason to add one.
+
+Lines saved are never the reason for a layer, nor for removing one. A
+good layer may save no lines at all, and a cut that saves many may
+leave a reader holding more. So a simplification says what a reader no
+longer has to hold — the layers, concepts and files it takes off the
+reader's path — and a count of lines is at most a side note to it.
+
 ## A membership is a definition, not a list
 
 A set the code or a test acts on is stated by what makes something a

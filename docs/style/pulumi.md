@@ -39,7 +39,10 @@ The layers, from the top, and what each is for:
 
 A layer's definition above is the reason a module sits in it, so a
 module does not carry a paragraph of its own on why it lives in its
-layer.
+layer. These layers say where a module sits; whether a type, a helper
+or a module earns a place at all is decided by what it spares the
+reader ([README.md](README.md), "A layer earns its place by what it
+spares the reader").
 
 A layer imports what is below it and nothing above it, and further
 edges are forbidden outright. A script — `kluster.scripts`, the console entry
@@ -254,7 +257,9 @@ required. A component with nothing to declare is handed an empty roll
 explicitly; one whose roll no caller would ever vary keeps neither the
 parameter nor the mechanism behind it, because an unused mechanism
 driven by a table nobody can change is dead code rather than an
-extension point.
+extension point, a layer kept for a case nobody has
+([README.md](README.md), "A layer earns its place by what it spares the
+reader").
 
 **A census is declared in the terms of this installation, not of the
 provider it is pushed to.** Where a table's natural statement is "these

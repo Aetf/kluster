@@ -28,7 +28,9 @@ difference that is not there.
 keys is not a `Mapping` — it is a `dataclass`, a `TypedDict`, or
 separate parameters, so the requirement is in the signature instead of
 in the body's lookups. A function that ignores part of what it accepts
-takes less.
+takes less. Such a type is a layer that earns its place
+([README.md](README.md), "A layer earns its place by what it spares the
+reader"): a call that leaves out a required key fails to type-check.
 
 **Validation happens at the boundary, loudly and by name.** Input
 crosses from untyped to typed in one place, and a shape mistake is
@@ -112,7 +114,10 @@ the assert. Rules that keep it that way:
     the body proves exactly that claim — one behavior per case.
 -   **Not too DRY.** Tests have no tests, so their correctness must be
     self-evident: no fixture where none is needed, literal values over
-    helper functions where a literal is readable. This complements
+    helper functions where a literal is readable. A fixture or a helper
+    is a layer, and earns its place in a test as anywhere else
+    ([README.md](README.md), "A layer earns its place by what it spares
+    the reader"). This complements
     "irrelevant setup out of sight" rather than competing with it —
     abstract the setup that is *not* the point into clean modules with
     clean interfaces, and keep the values that *are* the point literal
