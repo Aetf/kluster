@@ -1,91 +1,88 @@
 """An AdGuard Home instance's whole configuration, through its administration API.
 
 AdGuard Home has no Terraform or Pulumi provider, so its configuration is
-declared as dynamic resources, one per subsystem of one instance. Each kind
-owns one subsystem's endpoints and has one write shape, so a diff or a failure
-is scoped to what changed, and no endpoint has two writers:
+declared as a dynamic resource, **one per instance**: `AdGuardConfiguration`.
+Its create and its update are one converge -- classify the instance, set it up
+if it is in first run, read every section, write each that differs -- so one
+operation configures an instance from whatever state it is found in, and an
+instance found already holding the declaration is written nothing
+(`configuration`).
 
-| Kind | Owns | Write shape |
+**A section is one top-level property, in the API's own shape and names**, and
+it has one read, one normal form and one write; the section modules hold those
+and the `TypedDict`s that type them:
+
+| Module | Sections | Write shape |
 |---|---|---|
-| `AdGuardSetup` | the account and the listen addresses, which only first run sets | one request, in first run only |
-| `AdGuardUserRules` | the custom filtering rules, and the rewrite list's switch | one request each, the whole list |
-| `AdGuardDnsServer` | the DNS server's settings, protection, the access lists | one request per endpoint, every declared field |
-| `AdGuardFiltering` | filtering on/off and update interval, safe browsing, parental control, safe search, blocked services | whole object per endpoint |
-| `AdGuardFilterLists` | the block and allow lists | per-list endpoints, reconciled as a set |
-| `AdGuardClients` | the persistent clients | per-client endpoints, whole client, reconciled as a set |
-| `AdGuardLogSettings` | the query-log and statistics settings | whole object per endpoint |
+| `dns_server` | `dns`, `access` | one request per endpoint, every declared field |
+| `filtering` | `filtering`, `safebrowsing`, `parental`, `safe_search`, `blocked_services` | whole object per endpoint |
+| `filter_lists` | `filters`, `whitelist_filters` | per-list endpoints, reconciled as one set |
+| `clients` | `clients` | per-client endpoints, whole client, reconciled as a set |
+| `log_settings` | `querylog`, `stats` | whole object per endpoint |
+| `user_rules` | `rules`, `rewrites_enabled`, and the guarded `rewrites` | one request each, the whole list |
 
-Every kind's object is in the API's own shape and names. Its inputs are typed
-with this package's `TypedDict`s and its outputs as plain dicts and lists of
-them, because the SDK holds an output resolved in the program to the
-annotation on the resource class and refuses a dict where that names a
-`TypedDict`. The lifecycle the kinds share is `base`'s: a `diff` that calls no
-instance, a `read` that reports what the instance holds as the inputs, an
-`update` that writes only what differs, and a `delete` that calls nothing. The
-six below `AdGuardSetup` in the table write disjoint endpoints and may run in
-parallel: the instance serializes its own configuration writes.
-
-**Each of the six depends on its own instance's `AdGuardSetup`**, declared by
-the caller, because an instance that starts with no configuration file is in
-first run: it answers no DNS and holds no account, and only the setup's
-`configure` ends that. Every kind classifies its instance before it sends the
-login (`api.classify`), once per instance per `pulumi` command. A kind's `read`
-of an instance in first run reports the resource gone, so a refreshing run
-drops all seven of that instance's resources and re-creates them, setup first;
-an instance that is down, refuses the login or holds no account raises, and
-keeps its state.
+AdGuard has no endpoint that reads or writes the configuration whole, and no
+compare-and-set, so a converge reads each section's endpoint and writes each
+section that differs through its own: a diff or a failure still names the
+section. The inputs are typed with these `TypedDict`s and the outputs as plain
+dicts and lists of them, because the SDK holds an output resolved in the program
+to the annotation on the resource class and refuses a dict where that names a
+`TypedDict`.
 
 What this package leaves alone, the rest of the API reaches: the rewrite list's
-rows, which `AdGuardUserRules` guards and nothing writes; TLS, DHCP, the UI's
-presentation, and any account but the one the setup makes, since no endpoint
-lists, changes or deletes one.
+rows, which `user_rules` guards and nothing writes; TLS, DHCP, the UI's
+presentation, and any account but the one the first-run setup makes, since no
+endpoint lists, changes or deletes one.
 
 **A resource is identified by the instance, not by the address it answers on.**
 `instance` is the caller's own name for the resolver, and it is what the
 resource id is built from; `endpoint` is where this run reaches that instance's
 API, and `setup_endpoint` its setup wizard, each a declared input like any
-other. Re-addressing an instance is then an update that writes nothing. A
-resource names one instance, so an instance that is down fails its own
-resources and leaves the other instance's converged.
+other. Re-addressing an instance is then an update that writes nothing.
+
+**Before anything sends an instance the login, it is classified**
+(`api.classify`), once per operation, so a refused login costs one failed login
+per instance per command.
 
 **The credential is an admin login, because that is the whole of what the
 appliance offers.** AdGuard Home has no scoped API tokens: the account that
 signs into the web interface is the account every call authenticates as. It is
 read in `configure`, out of stack configuration, inside the plugin's process --
 no caller declares it, no component passes it, and nothing pickles it. `check`
-stamps every resource with `session` -- the address, and a short digest of the
+stamps the resource with `session` -- the address, and a short digest of the
 login -- and `provider_version`, through `kluster.providers.configured`. The
-setup gives an instance in first run that login as its one account, so the
-login is drawn by the operator, and a rotation is a reset of each instance.
+first-run setup gives an instance that login as its one account, so the login
+is drawn by the operator, and a rotation is a reset of each instance.
 
 What an instance is configured with is the caller's business, not this
-package's, apart from the rewrite list, which every `AdGuardUserRules` holds
-empty and switched off.
+package's, apart from the rewrite list, which every `AdGuardConfiguration`
+holds empty and switched off.
 """
 
-from kluster.providers.adguard.base import PASSWORD_CONFIG, USERNAME_CONFIG
-from kluster.providers.adguard.clients import AdGuardClients, Client
-from kluster.providers.adguard.dns_server import AccessLists, AdGuardDnsServer, DnsSettings
-from kluster.providers.adguard.filter_lists import AdGuardFilterLists, FilterList
-from kluster.providers.adguard.filtering import AdGuardFiltering, BlockedServices, FilteringSwitch, SafeSearch, Switch
-from kluster.providers.adguard.log_settings import AdGuardLogSettings, QueryLogConfig, StatsConfig
-from kluster.providers.adguard.setup import Address, AdGuardSetup, Listen
-from kluster.providers.adguard.user_rules import AdGuardUserRules, RewriteListNotEmpty
+from kluster.providers.adguard.clients import Client
+from kluster.providers.adguard.configuration import (
+    PASSWORD_CONFIG,
+    USERNAME_CONFIG,
+    Address,
+    AdGuardConfiguration,
+    Configuration,
+    Listen,
+)
+from kluster.providers.adguard.dns_server import AccessLists, DnsSettings
+from kluster.providers.adguard.filter_lists import FilterList
+from kluster.providers.adguard.filtering import BlockedServices, FilteringSwitch, SafeSearch, Switch
+from kluster.providers.adguard.log_settings import QueryLogConfig, StatsConfig
+from kluster.providers.adguard.user_rules import RewriteListNotEmpty
 
 __all__ = (
     'PASSWORD_CONFIG',
     'USERNAME_CONFIG',
     'AccessLists',
-    'AdGuardClients',
-    'AdGuardDnsServer',
-    'AdGuardFilterLists',
-    'AdGuardFiltering',
-    'AdGuardLogSettings',
-    'AdGuardSetup',
-    'AdGuardUserRules',
+    'AdGuardConfiguration',
     'Address',
     'BlockedServices',
     'Client',
+    'Configuration',
     'DnsSettings',
     'FilterList',
     'FilteringSwitch',

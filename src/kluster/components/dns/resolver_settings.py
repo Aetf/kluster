@@ -4,7 +4,8 @@ Data in the `dns` program's own area, since no other program reads it, in the
 administration API's own names (`kluster.providers.adguard`), so a value here
 reads the way the instance reports it. Each value is the one the instances
 answer with, apart from what the rendering of the rule list and the client set
-derive.
+derive. `LISTEN` is not part of the configuration: only an instance's first run
+takes it, so the program hands it to each component beside the configuration.
 
 **One value is the program's to hand in, not this module's to know**: the
 address of the gateway's own resolver, which is the container VLAN's gateway, a
@@ -19,11 +20,11 @@ from collections.abc import Sequence
 from ipaddress import IPv4Address
 
 from kluster import conventions
-from kluster.components.dns.resolver import AdGuardConfiguration
 from kluster.components.dns.rewrites import RuleBlock, blocklist_clients, user_rules
 from kluster.providers.adguard import (
     AccessLists,
     BlockedServices,
+    Configuration,
     DnsSettings,
     FilteringSwitch,
     FilterList,
@@ -226,21 +227,20 @@ def dns_settings(*, gateway: IPv4Address) -> DnsSettings:
     }
 
 
-def configuration(*, blocks: Sequence[RuleBlock], gateway: IPv4Address) -> AdGuardConfiguration:
+def configuration(*, blocks: Sequence[RuleBlock], gateway: IPv4Address) -> Configuration:
     """The one configuration both instances are handed: the rule list and its clients from `blocks`, the rest here."""
-    return AdGuardConfiguration(
-        listen=LISTEN,
-        rules=user_rules(blocks),
-        dns=dns_settings(gateway=gateway),
-        access=ACCESS,
-        filtering=FILTERING,
-        safebrowsing=SAFEBROWSING,
-        parental=PARENTAL,
-        safe_search=SAFE_SEARCH,
-        blocked_services=BLOCKED_SERVICES,
-        filters=FILTERS,
-        whitelist_filters=(),
-        clients=blocklist_clients(blocks),
-        querylog=QUERYLOG,
-        stats=STATS,
-    )
+    return {
+        'rules': user_rules(blocks),
+        'dns': dns_settings(gateway=gateway),
+        'access': ACCESS,
+        'filtering': FILTERING,
+        'safebrowsing': SAFEBROWSING,
+        'parental': PARENTAL,
+        'safe_search': SAFE_SEARCH,
+        'blocked_services': BLOCKED_SERVICES,
+        'filters': FILTERS,
+        'whitelist_filters': (),
+        'clients': blocklist_clients(blocks),
+        'querylog': QUERYLOG,
+        'stats': STATS,
+    }

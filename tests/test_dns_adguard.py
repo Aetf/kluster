@@ -9,7 +9,7 @@ what the tests exercise is the real ordering rather than attributes set by
 hand.
 
 **The stand-in is a model of the release, and it only tightens** (testing.md
-§4). `Instance` serves every endpoint the providers reach, on the port the
+§4). `Instance` serves every endpoint the provider reaches, on the port the
 release serves it on, starts from what a fresh v0.107.79 serves once its
 first-run setup has configured it, and keeps what the release does that a
 careless caller would miss. `Network` routes a request to an instance by host,
@@ -59,19 +59,19 @@ and a port nothing listens on refuses the connection:
 A case catches an operation that reads a refusal as success by expecting the
 operation to raise; what the instance holds afterwards is the stand-in's doing,
 not the provider's.
+
+**The first-run setup's rebind wait runs on a clock its own sleeps advance**
+(`unhurried`, testing.md §7 item 5), so its deadline and its interval are the
+module's own and a case spends no wall time on them.
 """
 
 from __future__ import annotations
 
 import base64
-import contextlib
 import copy
-import hashlib
 import ipaddress
 import re
-import threading
 from collections.abc import Callable
-from concurrent import futures
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple, cast
 from urllib.parse import urlsplit
@@ -85,17 +85,7 @@ from requests.auth import AuthBase, HTTPBasicAuth
 from serialized_provider import serialized
 
 from kluster.providers import adguard, configured
-from kluster.providers.adguard import (
-    api,
-    base,
-    clients,
-    dns_server,
-    filter_lists,
-    filtering,
-    log_settings,
-    setup,
-    user_rules,
-)
+from kluster.providers.adguard import api, configuration, user_rules
 
 INSTANCE = 'adguard-alice'
 #: The ports an instance serves its API and its setup wizard on.
@@ -104,10 +94,6 @@ SETUP_PORT = 3000
 ENDPOINT = 'http://10.0.5.3:80'
 SETUP_ENDPOINT = 'http://10.0.5.3:3000'
 MOVED = 'http://10.0.5.30:80'
-#: A second instance, for what one command does to each of two.
-BOB = 'adguard-bob'
-BOB_ENDPOINT = 'http://10.0.5.4:80'
-BOB_SETUP_ENDPOINT = 'http://10.0.5.4:3000'
 USERNAME = 'admin'
 PASSWORD = 'a-typed-secret'
 #: What a setup declares: the web server on every address on the API's port,
@@ -355,11 +341,6 @@ class Instance:
     dropped: set[int] = field(default_factory=set[int])
     #: Connections to the web server refused after `configure`, before it has rebound.
     rebinding: int = 0
-    #: Whether an answer to the status path breaks off mid-body once a login has been taken.
-    breaking: bool = False
-    #: Where an answer to the status path without credentials waits for other
-    #: callers, so that callers racing for one instance reach it together.
-    held: threading.Barrier | None = None
 
     user_rules: list[str] | None = None
     #: The rewrite list's switch, which `configure` leaves on.
@@ -471,14 +452,8 @@ class Instance:
             if self.installed_here:
                 return FakeResponse(url, None, 403, 'application is already configured')
             return FakeResponse(url, None, 404, '404 page not found')
-        if path == 'status' and credentials is None and self.held is not None:
-            # A caller the lock let through alone waits out the barrier and breaks it.
-            with contextlib.suppress(threading.BrokenBarrierError):
-                _ = self.held.wait()
         if self.accounts and not self._admitted(credentials):
             return FakeResponse(url, None, 401, 'Unauthorized')
-        if path == 'status' and credentials is not None and self.breaking:
-            raise requests.exceptions.ChunkedEncodingError('Connection broken: IncompleteRead(0 bytes read)')
         if path in self.refusing:
             return FakeResponse(url, None, REFUSED, 'Unauthorized')
         if method != 'GET' and not as_json:
@@ -894,10 +869,9 @@ class FakeSession:
 
 @pytest.fixture(autouse=True)
 def network(monkeypatch: pytest.MonkeyPatch) -> Network:
-    """What every session the provider opens reaches. Each case is a `pulumi` command of its own, verdicts included."""
+    """What every session the provider opens reaches."""
     served = Network()
     monkeypatch.setattr(requests, 'Session', served.session)
-    monkeypatch.setattr(api, '_verdicts', {})
     return served
 
 
@@ -917,14 +891,37 @@ def first_run(network: Network) -> Instance:
     return served
 
 
+@dataclass
+class SimulatedClock:
+    """A clock only the wait moves: each `sleep` advances it by what was asked, and is recorded."""
+
+    now: float = 0.0
+    slept: list[float] = field(default_factory=list[float])
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, interval: float) -> None:
+        self.slept.append(interval)
+        self.now += interval
+
+
+@pytest.fixture(autouse=True)
+def unhurried(monkeypatch: pytest.MonkeyPatch) -> SimulatedClock:
+    """The rebind wait's clock: `configuration`'s own name `time`, and nothing else's."""
+    clock = SimulatedClock()
+    monkeypatch.setattr(configuration, 'time', clock)
+    return clock
+
+
 # --------------------------------------------------------------------------
-# What each kind declares, and a hand edit that makes the instance differ.
+# What the resource declares, and a hand edit of each section.
 
 SAFE_SEARCH: dict[str, Any] = dict(FRESH_SAFE_SEARCH)
 
-# Every section a kind declares below differs from what a fresh instance
-# holds, so a create that skipped any one write would leave it unconverged; and
-# each hand edit moves the instance to a third value.
+# Every section declared below differs from what a fresh instance holds, so a
+# converge that skipped any one write would leave it unconverged; and each hand
+# edit moves the instance to a third value.
 DNS: dict[str, Any] = {
     **FRESH_DNS,
     'upstream_dns': ['https://dns.quad9.net/dns-query', '[/home.arpa/]10.0.5.1', '[/10.in-addr.arpa/]10.0.5.1'],
@@ -936,13 +933,6 @@ ACCESS: dict[str, Any] = {
     'allowed_clients': [],
     'disallowed_clients': ['192.0.2.66'],
     'blocked_hosts': ['version.bind'],
-}
-FILTERING: dict[str, Any] = {
-    'filtering': {'enabled': True, 'interval': 72},
-    'safebrowsing': {'enabled': True},
-    'parental': {'enabled': True},
-    'safe_search': {**FRESH_SAFE_SEARCH, 'enabled': True, 'google': False},
-    'blocked_services': {'ids': ['tiktok'], 'schedule': {'time_zone': 'Europe/London'}},
 }
 LOGS: dict[str, Any] = {
     'querylog': {
@@ -972,108 +962,92 @@ PS4: dict[str, Any] = {
     'upstreams_cache_enabled': False,
     'upstreams_cache_size': 0,
 }
+RULES = [
+    '! Declared by the dns stack: an edit here is overwritten.',
+    '|tube^$dnsrewrite=NOERROR;A;192.168.71.1',
+    '||psn.example^$client=PS4',
+]
+
+#: A configuration of every section, as `adguard.Configuration` holds one.
+DECLARED: dict[str, Any] = {
+    'rules': RULES,
+    'dns': DNS,
+    'access': ACCESS,
+    'filtering': {'enabled': True, 'interval': 72},
+    'safebrowsing': {'enabled': True},
+    'parental': {'enabled': True},
+    'safe_search': {**FRESH_SAFE_SEARCH, 'enabled': True, 'google': False},
+    'blocked_services': {'ids': ['tiktok'], 'schedule': {'time_zone': 'Europe/London'}},
+    # Out of URL order, which is the order the instance is read in.
+    'filters': [
+        {'url': LIST_ONE, 'name': 'one', 'enabled': False},
+        {'url': DNS_FILTER, 'name': 'AdGuard DNS filter, declared', 'enabled': True},
+    ],
+    'whitelist_filters': [{'url': ALLOW, 'name': 'allow', 'enabled': True}],
+    'clients': [PS4],
+    **LOGS,
+}
 
 
-@dataclass(frozen=True)
-class Kind:
-    """One kind, as a case drives it."""
-
-    provider: type[base.AdGuardProvider]
-    #: A declaration of every section.
-    declared: dict[str, Any]
-    #: A hand edit, made on the instance after it holds `declared`.
-    edit: Callable[[Instance], None]
-    #: The GETs a read makes.
-    reads: tuple[str, ...]
-
-    def __str__(self) -> str:
-        return self.provider.kind
-
-
-def _edit_rules(instance: Instance) -> None:
-    instance.user_rules = ['|tube^$dnsrewrite=NOERROR;A;192.168.71.9']
-    instance.rewrites_enabled = True
-
-
-def _edit_dns(instance: Instance) -> None:
-    instance.dns.update(ratelimit=40)
-    instance.access['blocked_hosts'] = ['id.server']
-
-
-def _edit_filtering(instance: Instance) -> None:
-    instance.interval = 168
-    instance.safebrowsing = instance.parental = False
-    instance.safe_search = {**FRESH_SAFE_SEARCH, 'enabled': True, 'youtube': False}
-    instance.blocked_services = {'ids': ['youtube'], 'schedule': {'time_zone': 'UTC'}}
-
-
-def _edit_lists(instance: Instance) -> None:
+def _edit_list_name(instance: Instance) -> None:
     instance.filters[0]['name'] = 'renamed by hand'
-    instance.filters.append({'url': LIST_TWO, 'name': 'hand', 'id': 9, 'rules_count': 1, 'enabled': True})
 
 
-def _edit_clients(instance: Instance) -> None:
+def _edit_client(instance: Instance) -> None:
     instance.clients[0]['filtering_enabled'] = False
-    instance.clients.append({**instance._client({**PS4, 'name': 'hand', 'ids': ['192.168.1.77']}), 'uid': 99})  # pyright: ignore[reportPrivateUsage]
 
 
-def _edit_logs(instance: Instance) -> None:
-    instance.querylog['interval'] = DAY
-    instance.stats['interval'] = 30 * DAY
-
-
-KINDS = (
-    Kind(
-        user_rules.AdGuardUserRulesProvider,
-        {
-            'rules': [
-                '! Declared by the dns stack: an edit here is overwritten.',
-                '|tube^$dnsrewrite=NOERROR;A;192.168.71.1',
-                '||psn.example^$client=PS4',
-            ],
-            'rewrites_enabled': False,
-        },
-        _edit_rules,
-        ('filtering/status', 'rewrite/list', 'rewrite/settings'),
+#: A hand edit of each section, made on an instance that holds `DECLARED`.
+EDITS: dict[str, Callable[[Instance], None]] = {
+    'dns': lambda instance: instance.dns.update(ratelimit=40),
+    'access': lambda instance: instance.access.update(blocked_hosts=['id.server']),
+    'filtering': lambda instance: setattr(instance, 'interval', 168),
+    'safebrowsing': lambda instance: setattr(instance, 'safebrowsing', False),
+    'parental': lambda instance: setattr(instance, 'parental', False),
+    'safe_search': lambda instance: instance.safe_search.update(youtube=False),
+    'blocked_services': lambda instance: setattr(
+        instance, 'blocked_services', {'ids': ['youtube'], 'schedule': {'time_zone': 'UTC'}}
     ),
-    Kind(dns_server.AdGuardDnsServerProvider, {'dns': DNS, 'access': ACCESS}, _edit_dns, ('dns_info', 'access/list')),
-    Kind(
-        filtering.AdGuardFilteringProvider,
-        FILTERING,
-        _edit_filtering,
-        ('filtering/status', 'safebrowsing/status', 'parental/status', 'safesearch/status', 'blocked_services/get'),
-    ),
-    Kind(
-        filter_lists.AdGuardFilterListsProvider,
-        {
-            # Out of URL order, which is the order the instance is read in.
-            'filters': [
-                {'url': LIST_ONE, 'name': 'one', 'enabled': False},
-                {'url': DNS_FILTER, 'name': 'AdGuard DNS filter, declared', 'enabled': True},
-            ],
-            'whitelist_filters': [{'url': ALLOW, 'name': 'allow', 'enabled': True}],
-        },
-        _edit_lists,
-        ('filtering/status',),
-    ),
-    Kind(clients.AdGuardClientsProvider, {'clients': [PS4]}, _edit_clients, ('clients',)),
-    Kind(log_settings.AdGuardLogSettingsProvider, LOGS, _edit_logs, ('querylog/config', 'stats/config')),
+    'filters': _edit_list_name,
+    'whitelist_filters': lambda instance: instance.whitelist_filters.clear(),
+    'clients': _edit_client,
+    'querylog': lambda instance: instance.querylog.update(interval=DAY),
+    'stats': lambda instance: instance.stats.update(interval=30 * DAY),
+    'rules': lambda instance: setattr(instance, 'user_rules', ['|tube^$dnsrewrite=NOERROR;A;192.168.71.9']),
+    'rewrites_enabled': lambda instance: setattr(instance, 'rewrites_enabled', True),
+    'rewrites': lambda instance: setattr(instance, 'entries', [{'domain': 'tube.ucw.phd', 'answer': '192.168.71.9'}]),
+}
+
+#: Every path a read asks.
+READS = (
+    'dns_info',
+    'access/list',
+    'filtering/status',
+    'safebrowsing/status',
+    'parental/status',
+    'safesearch/status',
+    'blocked_services/get',
+    'clients',
+    'querylog/config',
+    'stats/config',
+    'rewrite/list',
+    'rewrite/settings',
 )
 
-EVERY_KIND = pytest.mark.parametrize('kind', KINDS, ids=str)
 
-
-def configured_provider[P: base.InstanceProvider](cls: type[P], password: str = PASSWORD) -> P:
+def configured_provider(
+    password: str = PASSWORD, username: str = USERNAME
+) -> configuration.AdGuardConfigurationProvider:
     """A provider as an operation receives one: revived, then handed the config.
 
     The login arrives already decrypted, which is what the plugin does with a
     secret configuration value before calling `configure`.
     """
-    revived = cls()
+    revived = configuration.AdGuardConfigurationProvider()
     revived.configure(
         dynamic.ConfigureRequest(
             config=dynamic.Config(
-                {f'{PROJECT}:{base.USERNAME_CONFIG}': USERNAME, f'{PROJECT}:{base.PASSWORD_CONFIG}': password},
+                {f'{PROJECT}:{adguard.USERNAME_CONFIG}': username, f'{PROJECT}:{adguard.PASSWORD_CONFIG}': password},
                 PROJECT,
             )
         )
@@ -1094,470 +1068,469 @@ def as_engine(value: Any) -> Any:
     return value
 
 
-def checked(
-    cls: type[base.InstanceProvider],
-    sections: dict[str, Any],
+def declared(
+    sections: dict[str, Any] = DECLARED,
     *,
-    password: str = PASSWORD,
     endpoint: str = ENDPOINT,
     setup_endpoint: str = SETUP_ENDPOINT,
     instance: str = INSTANCE,
+    listen: dict[str, Any] = LISTEN,
 ) -> dict[str, Any]:
-    """The inputs as the engine stores and compares them: what `check` returned, every number a float."""
-    result = configured_provider(cls, password).check(
-        {}, as_engine({'instance': instance, 'endpoint': endpoint, 'setup_endpoint': setup_endpoint, **sections})
+    """The property bag `AdGuardConfiguration` declares, as the engine hands it to `check`."""
+    return as_engine(
+        {
+            'instance': instance,
+            'endpoint': endpoint,
+            'setup_endpoint': setup_endpoint,
+            'listen': listen,
+            **sections,
+            'rewrites_enabled': False,
+            'rewrites': [],
+        }
     )
+
+
+def checked(
+    sections: dict[str, Any] = DECLARED, *, password: str = PASSWORD, endpoint: str = ENDPOINT
+) -> dict[str, Any]:
+    """The inputs as the engine stores and compares them: what `check` returned."""
+    result = configured_provider(password).check({}, declared(sections, endpoint=endpoint))
     assert not result.failures, [(failure.property, failure.reason) for failure in result.failures or []]
     return result.inputs
 
 
-def created(kind: Kind) -> dict[str, Any]:
-    """The stored outputs of `kind` created on the instance."""
-    news = checked(kind.provider, kind.declared)
-    return dict(configured_provider(kind.provider).create(news).outs or {})
+def created(sections: dict[str, Any] = DECLARED) -> dict[str, Any]:
+    """The stored outputs of the resource created on the instance."""
+    return dict(configured_provider().create(checked(sections)).outs or {})
 
 
-def refreshed(cls: type[base.InstanceProvider], stored: dict[str, Any]) -> dict[str, Any]:
+def refreshed(stored: dict[str, Any]) -> dict[str, Any]:
     """What a refresh leaves as the stored outputs."""
-    return dict(configured_provider(cls).read(f'{INSTANCE}|{cls.kind}', stored).outs or {})
+    return dict(configured_provider().read(f'{INSTANCE}|configuration', stored).outs or {})
 
 
-def drifted(cls: type[base.InstanceProvider], stored: dict[str, Any], sections: dict[str, Any]) -> bool | None:
+def drifted(stored: dict[str, Any], sections: dict[str, Any] = DECLARED) -> bool | None:
     """Whether a refreshing preview plans a change: refresh, then diff against the declaration."""
-    return configured_provider(cls).diff('an-id', refreshed(cls, stored), checked(cls, sections)).changes
+    return configured_provider().diff('an-id', refreshed(stored), checked(sections)).changes
+
+
+def written(instance: Instance) -> list[str]:
+    """The paths of every request but a GET the instance took."""
+    return [path for _method, path, _body in instance.writes()]
+
+
+def _recorder(said: list[str]) -> object:
+    """A stand-in for `pulumi.log.info` that keeps each message in `said`."""
+
+    def info(message: str, *_args: object, **_kwargs: object) -> None:
+        said.append(message)
+
+    return info
 
 
 # --------------------------------------------------------------------------
-# What every kind does.
+# The lifecycle.
 
 
-@EVERY_KIND
-def test_a_created_kind_converges_a_fresh_instance(kind: Kind) -> None:
-    """Created on what a fresh v0.107.79 holds, the instance then reads back as declared."""
-    stored = created(kind)
+def test_a_create_converges_a_fresh_instance(instance: Instance) -> None:
+    """Created on what a fresh v0.107.79 holds, the instance then reads back as declared.
 
-    assert drifted(kind.provider, stored, kind.declared) is False
+    Every number reaches it as the float the engine hands over, which the
+    stand-in refuses for an integer field; load balancing reads back as `""`;
+    and the rule list goes as JSON, since any other body is answered with 415.
+    """
+    stored = created()
+
+    assert drifted(stored) is False
+    assert instance.user_rules == RULES
 
 
-@EVERY_KIND
-def test_a_plain_diff_with_no_declared_change_calls_neither_instance(kind: Kind, instance: Instance) -> None:
+def test_a_converged_instance_is_adopted_with_no_writes(instance: Instance, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A create on an instance that holds the declaration writes nothing, and says it wrote nothing.
+
+    It is what a resource declared over a running instance does on its first
+    run: the converge compares against the instance, not against state.
+    """
+    _ = created()
+    instance.requests.clear()
+    said: list[str] = []
+    monkeypatch.setattr(configuration.pulumi.log, 'info', _recorder(said))
+
+    _ = created()
+
+    assert instance.writes() == []
+    assert not [line for line in said if line.startswith('writing')], said
+
+
+def test_each_write_says_which_sections_it_brings_back(instance: Instance, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Through the engine's diagnostics, before each write, naming the sections and the instance."""
+    stored = created()
+    EDITS['querylog'](instance)
+    EDITS['filters'](instance)
+    said: list[str] = []
+    monkeypatch.setattr(configuration.pulumi.log, 'info', _recorder(said))
+
+    _ = configured_provider().update('an-id', stored, checked())
+
+    writing = [line for line in said if line.startswith('writing')]
+    assert writing == [f'writing filters on {INSTANCE}', f'writing querylog on {INSTANCE}'], said
+
+
+def test_a_plain_diff_with_no_declared_change_calls_the_instance_not_at_all(instance: Instance) -> None:
     """An unreachable UDM costs a `dns` preview nothing: `diff` compares state with the program."""
-    news = checked(kind.provider, kind.declared)
+    news = checked()
 
-    result = configured_provider(kind.provider).diff('an-id', news, news)
-
-    assert result.changes is False
+    assert configured_provider().diff('an-id', news, news).changes is False
     assert instance.opened == []
 
 
-@EVERY_KIND
-def test_read_returns_what_the_instance_holds_as_the_inputs(kind: Kind, instance: Instance) -> None:
-    """A refresh renders a hand edit as a property diff against the program.
+@pytest.mark.parametrize('section', EDITS)
+def test_a_hand_edit_is_drift_on_its_section(section: str, instance: Instance) -> None:
+    """A refresh reports what the instance holds as the inputs, so the next diff renders the edit.
 
-    The inputs are what the next diff compares the program against, so a read
-    that left them as the program last wrote them would hide the edit.
+    Only the edited section differs from the declaration, so the preview names
+    the section the edit was made in.
     """
-    stored = created(kind)
-    kind.edit(instance)
+    stored = created()
+    EDITS[section](instance)
 
-    result = configured_provider(kind.provider).read(f'{INSTANCE}|{kind.provider.kind}', stored)
+    result = configured_provider().read(f'{INSTANCE}|configuration', stored)
 
     assert result.inputs is not None
     assert result.inputs == result.outs
-    assert (
-        configured_provider(kind.provider).diff('an-id', result.inputs, checked(kind.provider, kind.declared)).changes
-    )
+    news = checked()
+    assert [prop for prop in configuration.PROPERTIES if result.inputs[prop] != news[prop]] == [section]
+    assert configured_provider().diff('an-id', result.inputs, news).changes is True
 
 
-@EVERY_KIND
-def test_a_moved_stamp_updates_with_no_write(kind: Kind, instance: Instance) -> None:
-    """A rotation or a re-addressed instance writes neither instance.
-
-    The instance holds what the resource declares, so there is nothing to
-    write; the update records the door the instance is now written through.
-    """
-    olds = checked(kind.provider, kind.declared)
-    for news in (
-        checked(kind.provider, kind.declared, password='rotated'),
-        checked(kind.provider, kind.declared, endpoint=MOVED),
-    ):
-        operations = configured_provider(kind.provider)
-
-        assert operations.diff('an-id', olds, news).changes is True
-        assert operations.diff('an-id', olds, news).replaces == []
-        recorded = operations.update('an-id', olds, news).outs or {}
-        assert {key: recorded[key] for key in base.RECORDED} == {key: news[key] for key in base.RECORDED}
-    assert instance.opened == []
-
-
-@EVERY_KIND
-def test_a_refresh_after_a_write_reads_back_the_inputs_and_the_outputs_state_holds(
-    kind: Kind, instance: Instance
-) -> None:
+def test_a_refresh_after_a_write_reads_back_the_inputs_and_the_outputs_state_holds(instance: Instance) -> None:
     """A refreshing preview of an instance that holds what was written marks nothing.
 
-    The `[diff: …]` beside a refresh step compares the inputs state holds
-    with the inputs `read` returns, and `--diff` prints the outputs that
-    differ beside it. So both bags are held to what a refresh reads back: a
-    section stored as declared rather than as the instance reports it -- the
-    rewrite list absent, a client's identifiers or the lists in the
-    declaration's order -- makes a clean refresh read as drift. Held after a
-    create, and after a rotation's update that wrote nothing.
+    The `[diff: …]` beside a refresh step compares the inputs state holds with
+    the inputs `read` returns, and `--diff` prints the outputs that differ
+    beside it. So both bags are held to what a refresh reads back: a section
+    stored as declared rather than in normal form -- the lists or a client's
+    identifiers in the declaration's order -- makes a clean refresh read as
+    drift. Held after a create, and after an update that re-addressed it.
     """
-    news = checked(kind.provider, kind.declared)
-    stored = dict(configured_provider(kind.provider).create(news).outs or {})
-    rotated_news = checked(kind.provider, kind.declared, password='rotated')
-    rotated = dict(configured_provider(kind.provider).update('an-id', stored, rotated_news).outs or {})
+    news = checked()
+    stored = dict(configured_provider().create(news).outs or {})
+    moved_news = checked(endpoint=MOVED)
+    moved = dict(configured_provider().update('an-id', stored, moved_news).outs or {})
 
-    for inputs, outputs in ((news, stored), (rotated_news, rotated)):
-        result = configured_provider(kind.provider).read(f'{INSTANCE}|{kind.provider.kind}', outputs)
+    for inputs, outputs in ((news, stored), (moved_news, moved)):
+        result = configured_provider().read(f'{INSTANCE}|configuration', outputs)
         assert result.inputs == inputs
         assert result.outs == outputs
 
 
-@EVERY_KIND
-def test_delete_calls_nothing(kind: Kind, instance: Instance) -> None:
-    """A replacement deletes after it creates, so a delete that emptied anything would undo the create."""
-    configured_provider(kind.provider).delete('an-id', checked(kind.provider, kind.declared))
+def test_a_moved_stamp_updates_with_no_write(instance: Instance) -> None:
+    """A re-addressed instance, or a rotated login the instance was reset to, is recorded and written nothing."""
+    olds = created()
+    instance.requests.clear()
+    rotated = 'a-rotated-secret'
+    for news, password in ((checked(endpoint=MOVED), PASSWORD), (checked(password=rotated), rotated)):
+        instance.accounts = [(USERNAME, password)]
+        operations = configured_provider(password)
 
-    assert instance.opened == []
+        assert operations.diff('an-id', olds, news).changes is True
+        assert operations.diff('an-id', olds, news).replaces == []
+        recorded = operations.update('an-id', olds, news).outs or {}
+        assert {key: recorded[key] for key in configuration.RECORDED} == {
+            key: news[key] for key in configuration.RECORDED
+        }
+    assert instance.writes() == []
 
 
-@pytest.mark.parametrize(('kind', 'path'), [(kind, path) for kind in KINDS for path in kind.reads], ids=str)
-def test_a_refused_read_raises(kind: Kind, path: str, instance: Instance) -> None:
+def test_an_update_repairs_a_hand_edit_in_a_section_its_diff_did_not_name(instance: Instance) -> None:
+    """The converge compares against the instance, so the whole declaration holds after any update."""
+    stored = created()
+    EDITS['stats'](instance)
+    rules = [*RULES, '|photos^$dnsrewrite=NOERROR;A;192.168.71.1']
+    instance.requests.clear()
+
+    _ = configured_provider().update('an-id', stored, checked({**DECLARED, 'rules': rules}))
+
+    assert written(instance) == ['stats/config/update', 'filtering/set_rules']
+    assert drifted(stored, {**DECLARED, 'rules': rules}) is False
+
+
+@pytest.mark.parametrize('path', READS)
+def test_a_refused_read_raises(path: str, instance: Instance) -> None:
     """A refusal says nothing about what the instance holds, so it is never read as an empty instance."""
-    stored = checked(kind.provider, kind.declared)
+    stored = created()
     instance.refusing = {path}
 
     with pytest.raises(requests.HTTPError, match=f'{path} answered {REFUSED}'):
-        _ = configured_provider(kind.provider).read('an-id', stored)
+        _ = configured_provider().read('an-id', stored)
 
 
-@EVERY_KIND
-def test_the_id_is_the_instance_and_the_kind(kind: Kind) -> None:
-    result = configured_provider(kind.provider).create(checked(kind.provider, kind.declared))
+def test_a_changed_instance_replaces_and_calls_nothing(instance: Instance) -> None:
+    olds = checked()
+    news = checked() | {'instance': 'adguard-bob'}
 
-    assert result.id == f'{INSTANCE}|{kind.provider.kind}'
-    assert ENDPOINT not in str(result.id)
-
-
-@EVERY_KIND
-def test_a_changed_instance_replaces_and_calls_nothing(kind: Kind, instance: Instance) -> None:
-    olds = checked(kind.provider, kind.declared)
-    news = checked(kind.provider, kind.declared) | {'instance': 'adguard-bob'}
-
-    result = configured_provider(kind.provider).diff('an-id', olds, news)
+    result = configured_provider().diff('an-id', olds, news)
 
     assert result.replaces == ['instance']
     assert result.delete_before_replace is False
     assert instance.opened == []
 
 
-@EVERY_KIND
-def test_an_input_still_unknown_is_an_unknown_diff(kind: Kind, instance: Instance) -> None:
-    section = kind.provider.sections[0]
-    news = checked(kind.provider, kind.declared) | {section: rpc.UNKNOWN}
+def test_an_input_still_unknown_is_an_unknown_diff(instance: Instance) -> None:
+    news = checked() | {'rules': rpc.UNKNOWN}
 
-    result = configured_provider(kind.provider).diff('an-id', checked(kind.provider, kind.declared), news)
+    result = configured_provider().diff('an-id', checked(), news)
 
     assert result.changes is None
     assert not result.replaces
     assert instance.opened == []
 
 
-@EVERY_KIND
-def test_a_write_authenticates_as_the_configured_login(kind: Kind, instance: Instance) -> None:
-    """Every request carries the login but the classification's first, which asks whether an account exists."""
-    _ = created(kind)
+def test_every_request_but_the_first_carries_the_configured_login(instance: Instance) -> None:
+    """The classification's first request asks whether an account exists, with no credentials."""
+    _ = created()
 
     assert {call.auth for call in instance.credentialed()} == {(USERNAME, PASSWORD)}
     assert [(call.path, call.auth) for call in instance.calls if call.auth is None] == [('status', None)]
 
 
-@EVERY_KIND
-def test_what_lands_in_state_is_a_provider_with_nothing_in_it(kind: Kind) -> None:
-    """Every resource stores a pickle of its provider; this one is a name, identical across a rotation."""
-    one = serialized(configured_provider(kind.provider))
-    rotated = serialized(configured_provider(kind.provider, 'rotated'))
+# --------------------------------------------------------------------------
+# The login, and the stamps that stand in for it.
 
-    assert configured_provider(kind.provider).__getstate__() == {}
+
+def test_what_lands_in_state_is_a_provider_with_nothing_in_it() -> None:
+    """Every resource stores a pickle of its provider; this one is a name, identical across a rotation."""
+    one = serialized(configured_provider())
+    rotated = serialized(configured_provider('rotated'))
+
+    assert configured_provider().__getstate__() == {}
     assert one == rotated
     assert PASSWORD not in one
     assert len(one) < 256
 
 
-def test_the_session_stamp_names_the_door_and_fingerprints_the_login() -> None:
-    session = checked(user_rules.AdGuardUserRulesProvider, KINDS[0].declared)[configured.SESSION]
-    endpoint, _, fingerprint = session.partition('#')
+def _session(username: str, password: str, endpoint: str = ENDPOINT) -> str:
+    return configured_provider(password, username).check({}, declared(endpoint=endpoint)).inputs[configured.SESSION]
 
-    assert endpoint == ENDPOINT
-    assert fingerprint == hashlib.sha256(f'{USERNAME}:{PASSWORD}'.encode()).hexdigest()[: configured.FINGERPRINT_LENGTH]
-    assert PASSWORD not in session
+
+def test_the_session_stamp_moves_with_either_half_of_the_login_and_the_endpoint_and_never_holds_the_password() -> None:
+    stamp = _session(USERNAME, PASSWORD)
+
+    assert _session(USERNAME, PASSWORD) == stamp
+    assert _session('other', PASSWORD) != stamp
+    assert _session(USERNAME, 'another-secret') != stamp
+    assert _session(USERNAME, PASSWORD, MOVED) != stamp
+    assert PASSWORD not in stamp
 
 
 def test_a_change_to_the_package_is_a_change_a_reader_can_see(monkeypatch: pytest.MonkeyPatch) -> None:
     """A provider is pickled by reference, so editing an operation moves nothing but the version."""
-    shipped = base.VERSION
-    olds = checked(user_rules.AdGuardUserRulesProvider, KINDS[0].declared)
-    monkeypatch.setattr(base, 'VERSION', f'{shipped}-next')
-    news = checked(user_rules.AdGuardUserRulesProvider, KINDS[0].declared)
+    shipped = configuration.VERSION
+    olds = checked()
+    monkeypatch.setattr(configuration, 'VERSION', f'{shipped}-next')
+    news = checked()
 
     assert olds[configured.PROVIDER_VERSION] == shipped
     assert news[configured.PROVIDER_VERSION] == f'{shipped}-next'
-    assert configured_provider(user_rules.AdGuardUserRulesProvider).diff('an-id', olds, news).changes is True
+    assert configured_provider().diff('an-id', olds, news).changes is True
 
 
 def test_a_provider_that_was_never_configured_has_no_login_to_dial_with() -> None:
     with pytest.raises(AttributeError):
-        _ = user_rules.AdGuardUserRulesProvider().password
+        _ = configuration.AdGuardConfigurationProvider().password
 
 
 def test_a_missing_half_of_the_login_refuses_by_name() -> None:
-    half = dynamic.Config({f'{PROJECT}:{base.USERNAME_CONFIG}': USERNAME}, PROJECT)
+    half = dynamic.Config({f'{PROJECT}:{adguard.USERNAME_CONFIG}': USERNAME}, PROJECT)
 
-    with pytest.raises(ValueError, match=base.PASSWORD_CONFIG):
-        user_rules.AdGuardUserRulesProvider().configure(dynamic.ConfigureRequest(config=half))
+    with pytest.raises(ValueError, match=adguard.PASSWORD_CONFIG):
+        configuration.AdGuardConfigurationProvider().configure(dynamic.ConfigureRequest(config=half))
+
+
+@pytest.mark.parametrize('operation', ['read', 'create', 'update'])
+def test_a_refused_login_sends_one_credentialed_request(operation: str, instance: Instance) -> None:
+    """Every refused login counts toward the instance's limiter, and an operation classifies its instance once.
+
+    A login rotated without a reset of the instance is refused here, at the
+    update that would record it, and nothing is written.
+    """
+    stored = checked()
+    provider = configured_provider('not-the-password')
+
+    with pytest.raises(api.Unusable, match=r'refused the login.*15 minutes.*reset'):
+        match operation:
+            case 'read':
+                _ = provider.read('an-id', stored)
+            case 'create':
+                _ = provider.create(stored)
+            case _:
+                _ = provider.update('an-id', stored, stored)
+
+    assert len(instance.credentialed()) == 1
+    assert instance.failures == 1
+    assert instance.writes() == []
 
 
 # --------------------------------------------------------------------------
-# What `check` refuses offline, so a preview fails where the update would.
+# What `check` refuses: what the instance would take and then mishandle.
 
 
 def _failures(
-    cls: type[base.InstanceProvider], sections: dict[str, Any], *, password: str = PASSWORD, endpoint: str = ENDPOINT
-) -> list[str]:
-    result = configured_provider(cls, password).check(
-        {}, {'instance': INSTANCE, 'endpoint': endpoint, 'setup_endpoint': SETUP_ENDPOINT, **sections}
+    sections: dict[str, Any] = DECLARED,
+    *,
+    username: str = USERNAME,
+    endpoint: str = ENDPOINT,
+    listen: dict[str, Any] = LISTEN,
+    olds: dict[str, Any] | None = None,
+) -> list[tuple[str, str]]:
+    result = configured_provider(username=username).check(
+        olds or {}, declared(sections, endpoint=endpoint, listen=listen)
     )
-    return [failure.reason for failure in result.failures or []]
+    return [(failure.property, failure.reason) for failure in result.failures or []]
 
 
 @pytest.mark.parametrize(
-    ('cls', 'sections', 'reason'),
+    ('change', 'prop', 'reason'),
     [
         (
-            dns_server.AdGuardDnsServerProvider,
-            {**KINDS[1].declared, 'dns': {**DNS, 'blocking_mode': 'drop'}},
-            "blocking_mode 'drop' is none of",
+            {'sections': {**DECLARED, 'rules': ['||a.example^\n||b.example^']}},
+            'rules',
+            'rule 0 holds a line break',
         ),
         (
-            dns_server.AdGuardDnsServerProvider,
-            {**KINDS[1].declared, 'dns': {**DNS, 'blocking_mode': 'custom_ip'}},
-            'custom_ip takes an IPv4',
+            {'endpoint': 'http://10.0.5.3:8080'},
+            'endpoint',
+            'endpoint http://10.0.5.3:8080 is not on listen.web.port 80',
         ),
         (
-            dns_server.AdGuardDnsServerProvider,
-            {**KINDS[1].declared, 'dns': {**DNS, 'upstream_mode': ''}},
-            "upstream_mode '' is none of",
+            {'listen': {**LISTEN, 'web': {'ip': '10.0.5.3', 'port': 80}}, 'endpoint': MOVED},
+            'endpoint',
+            'endpoint http://10.0.5.30:80 is not on listen.web.ip 10.0.5.3',
         ),
         (
-            dns_server.AdGuardDnsServerProvider,
-            {**KINDS[1].declared, 'dns': {key: value for key, value in DNS.items() if key != 'cache_size'}},
-            'dns lacks cache_size',
+            {'listen': {**LISTEN, 'dns': {'ip': '0.0.0.0', 'port': 80}}},
+            'listen',
+            'listen.web and listen.dns are on one port',
         ),
         (
-            clients.AdGuardClientsProvider,
-            {'clients': [{**PS4, 'ids': ['not an identifier']}]},
-            "'not an identifier' is no address, subnet, MAC address or ClientID",
+            {'olds': declared(listen={**LISTEN, 'dns': {'ip': '10.0.5.3', 'port': 53}})},
+            'listen',
+            "Only an instance's first run sets it",
         ),
         (
-            clients.AdGuardClientsProvider,
-            {'clients': [PS4, {**PS4, 'name': 'other', 'ids': ['AA:BB:CC:00:00:01']}]},
-            'aa:bb:cc:00:00:01 is both PS4 and other',
+            # Across both kinds, since the instance keeps a URL unique across them.
+            {'sections': {**DECLARED, 'whitelist_filters': [{'url': LIST_ONE, 'name': 'again', 'enabled': True}]}},
+            'whitelist_filters',
+            f'url {LIST_ONE} is declared more than once',
         ),
         (
-            filter_lists.AdGuardFilterListsProvider,
-            {'filters': [{'url': '/opt/lists/local.txt', 'name': 'local', 'enabled': True}], 'whitelist_filters': []},
-            "'/opt/lists/local.txt' is not an HTTP(S) URL",
-        ),
-        (
-            filter_lists.AdGuardFilterListsProvider,
-            {
-                'filters': [{'url': LIST_ONE, 'name': 'one', 'enabled': True}],
-                'whitelist_filters': [{'url': LIST_ONE, 'name': 'one', 'enabled': True}],
-            },
-            f'{LIST_ONE} is declared twice',
-        ),
-        (user_rules.AdGuardUserRulesProvider, {'rules': ['||a.example^\n||b.example^']}, 'rule 0 holds a line break'),
-        (
-            log_settings.AdGuardLogSettingsProvider,
-            {
-                **KINDS[5].declared,
-                'stats': {'enabled': True, 'interval': 60_000, 'ignored': [], 'ignored_enabled': False},
-            },
-            'interval is outside an hour to a year',
-        ),
-        (
-            filtering.AdGuardFilteringProvider,
-            {**KINDS[2].declared, 'filtering': {'enabled': True, 'interval': 9000}},
-            'interval is outside 0 to 8760 hours',
+            {'sections': {**DECLARED, 'clients': [PS4, {**PS4, 'ids': ['192.168.1.77']}]}},
+            'clients',
+            'name PS4 is declared more than once',
         ),
     ],
-    ids=[
-        'blocking-mode',
-        'custom-ip-without-addresses',
-        'empty-upstream-mode',
-        'missing-key',
-        'client-identifier',
-        'shared-identifier',
-        'list-path',
-        'list-twice',
-        'rule-line-break',
-        'log-interval',
-        'filter-interval',
-    ],
+    ids=['rule-line-break', 'endpoint-port', 'endpoint-host', 'one-port', 'listen-moved', 'url-twice', 'client-twice'],
 )
-def test_check_refuses_what_the_instance_would(
-    cls: type[base.AdGuardProvider], sections: dict[str, Any], reason: str
+def test_check_refuses_what_the_instance_would_take_and_mishandle(
+    change: dict[str, Any], prop: str, reason: str
 ) -> None:
-    assert any(reason in failure for failure in _failures(cls, sections)), _failures(cls, sections)
+    failures = _failures(**change)
+
+    assert [each for each, _reason in failures] == [prop], failures
+    assert reason in failures[0][1], failures
 
 
-@EVERY_KIND
-def test_check_accepts_each_declaration(kind: Kind) -> None:
-    assert _failures(kind.provider, kind.declared) == []
+def test_check_refuses_a_username_basic_authentication_cannot_carry_by_key_never_by_value() -> None:
+    failures = _failures(username='ad:min')
+
+    assert [prop for prop, _reason in failures] == [adguard.USERNAME_CONFIG]
+    assert all('ad:min' not in reason and PASSWORD not in reason for _prop, reason in failures)
+
+
+def test_check_accepts_the_declaration_and_an_unmoved_listen() -> None:
+    assert _failures() == []
+    assert _failures(olds=declared()) == []
+
+
+def test_a_changed_listen_is_refused_in_a_preview_that_dials_nothing(instance: Instance) -> None:
+    olds = checked()
+    moved = {**LISTEN, 'dns': {'ip': '10.0.5.3', 'port': 53}}
+
+    result = configured_provider().check(olds, declared(listen=moved))
+
+    assert [failure.property for failure in result.failures or []] == ['listen']
+    assert instance.opened == []
 
 
 # --------------------------------------------------------------------------
-# AdGuardUserRules.
-
-RULES = user_rules.AdGuardUserRulesProvider
-FILTERS = filtering.AdGuardFilteringProvider
-LOG = log_settings.AdGuardLogSettingsProvider
+# The rule list, and the rewrite list it guards.
 
 
 def test_create_replaces_the_hand_kept_list_with_the_declared_one(instance: Instance) -> None:
     """The list is written whole: a hand-kept rule the declaration lacks is gone after the create."""
     instance.user_rules = ['||hand.example^', '|tube^$dnsrewrite=NOERROR;A;192.168.71.1']
 
-    _ = created(KINDS[0])
+    _ = created()
 
-    assert instance.user_rules == KINDS[0].declared['rules']
-
-
-def test_the_rules_go_as_json(instance: Instance) -> None:
-    """The instance answers any other body with 415, so a text body is a write that never lands."""
-    _ = created(KINDS[0])
-
-    assert ('POST', 'filtering/set_rules', {'rules': KINDS[0].declared['rules']}) in instance.requests
+    assert instance.user_rules == RULES
 
 
 @pytest.mark.parametrize(
     'live',
     [
-        [
-            '|tube^$dnsrewrite=NOERROR;A;192.168.71.1',
-            '! Declared by the dns stack: an edit here is overwritten.',
-            '||psn.example^$client=PS4',
-        ],
-        [
-            '! Declared by the dns stack: an edit here is overwritten.',
-            '|tube^$dnsrewrite=NOERROR;A;192.168.71.9',
-            '||psn.example^$client=PS4',
-        ],
-        [
-            '! Declared by the dns stack: an edit here is overwritten.',
-            '! a note typed in the UI',
-            '|tube^$dnsrewrite=NOERROR;A;192.168.71.1',
-            '||psn.example^$client=PS4',
-        ],
-        ['|tube^$dnsrewrite=NOERROR;A;192.168.71.1', '||psn.example^$client=PS4'],
+        [RULES[1], RULES[0], RULES[2]],
+        [RULES[0], '|tube^$dnsrewrite=NOERROR;A;192.168.71.9', RULES[2]],
+        [RULES[0], '! a note typed in the UI', RULES[1], RULES[2]],
+        RULES[1:],
     ],
     ids=['reordered', 'edited', 'commented', 'comment-removed'],
 )
 def test_a_reordered_edited_or_commented_live_list_is_drift(live: list[str], instance: Instance) -> None:
-    stored = created(KINDS[0])
+    stored = created()
     instance.user_rules = live
 
-    assert drifted(RULES, stored, KINDS[0].declared) is True
+    assert drifted(stored) is True
 
 
-def test_a_row_in_the_rewrite_list_refuses_the_write_naming_the_row(instance: Instance) -> None:
+def test_a_row_in_the_rewrite_list_refuses_the_rule_list_naming_the_row_and_every_other_section_converges(
+    instance: Instance,
+) -> None:
     """The rewrite list answers before any rule, so rules written beside a row would not decide its name."""
     instance.entries = [{'domain': 'tube.ucw.phd', 'answer': '192.168.71.9'}]
     instance.user_rules = ['||hand.example^']
 
     with pytest.raises(user_rules.RewriteListNotEmpty, match=r'tube\.ucw\.phd -> 192\.168\.71\.9'):
-        _ = created(KINDS[0])
+        _ = created()
 
     assert instance.user_rules == ['||hand.example^']
-    assert not any(path == 'filtering/set_rules' for _method, path, _body in instance.requests)
+    assert 'filtering/set_rules' not in written(instance)
+    held = configuration.read_instance(api.Api(ENDPOINT, USERNAME, PASSWORD))
+    news = checked()
+    assert [prop for prop in configuration.PROPERTIES if held[prop] != news[prop]] == ['rules', 'rewrites']
 
 
-def test_a_hand_added_rewrite_row_is_drift(instance: Instance) -> None:
-    stored = created(KINDS[0])
-    instance.entries = [{'domain': 'tube.ucw.phd', 'answer': '192.168.71.9'}]
-
-    assert refreshed(RULES, stored)[user_rules.REWRITES] == [
-        {'domain': 'tube.ucw.phd', 'answer': '192.168.71.9', 'enabled': True}
-    ]
-    assert drifted(RULES, stored, KINDS[0].declared) is True
-
-
-def test_the_rewrite_switch_the_setup_leaves_on_is_turned_off_and_a_hand_toggle_is_drift(instance: Instance) -> None:
+def test_the_rewrite_switch_the_setup_leaves_on_is_turned_off(instance: Instance) -> None:
     """A rebuilt instance comes up with the rewrite list on, so the declaration is what turns it off."""
     assert instance.rewrites_enabled is True
 
-    stored = created(KINDS[0])
+    _ = created()
 
     assert instance.rewrites_enabled is False
     assert ('PUT', 'rewrite/settings/update', {'enabled': False}) in instance.requests
 
-    instance.rewrites_enabled = True
-
-    assert drifted(RULES, stored, KINDS[0].declared) is True
-    _ = configured_provider(RULES).update('an-id', refreshed(RULES, stored), checked(RULES, KINDS[0].declared))
-    assert instance.rewrites_enabled is False
-
 
 # --------------------------------------------------------------------------
-# AdGuardDnsServer.
-
-SERVER = dns_server.AdGuardDnsServerProvider
+# The DNS server.
 
 
-def test_numbers_go_out_as_the_integers_the_instance_decodes(instance: Instance) -> None:
-    """The engine hands every number over as a float, and the instance refuses `20.0` for an integer.
-
-    `checked` hands the provider floats, as the engine does; a write that sent
-    them as they came would be refused wherever a kind has an integer field.
-    """
-    news = checked(SERVER, KINDS[1].declared)
-    assert isinstance(news['dns']['ratelimit'], float)
-
-    _ = configured_provider(SERVER).create(news)
-
-    (sent,) = [body for _method, path, body in instance.requests if path == 'dns_config']
-    assert sent['ratelimit'] == 30
-    assert isinstance(sent['ratelimit'], int)
-
-
-def test_upstream_mode_read_back_empty_is_no_drift(instance: Instance) -> None:
-    """The instance reports load balancing as `""`, and the declaration names it `load_balance`."""
-    stored = created(KINDS[1])
-
-    assert instance.dns['upstream_mode'] == 'load_balance'
-    assert drifted(SERVER, stored, KINDS[1].declared) is False
-
-
-def test_a_pause_is_ended_through_the_protection_endpoint(instance: Instance) -> None:
-    """`dns_config`'s `protection_enabled` leaves a UI pause standing; only `/control/protection` ends it."""
-    stored = created(KINDS[1])
-    instance.dns['protection_enabled'], instance.paused = False, True
-    held = refreshed(SERVER, stored)
-
-    _ = configured_provider(SERVER).update('an-id', held, checked(SERVER, KINDS[1].declared))
-
-    assert not instance.paused
-    assert drifted(SERVER, held, KINDS[1].declared) is False
-
-
-def test_one_dns_config_request_per_update_carrying_every_declared_field(instance: Instance) -> None:
+def test_one_dns_config_request_per_write_carrying_every_field_but_protection(instance: Instance) -> None:
     """One restart, and no half-applied set: the instance validates a request whole before applying any of it."""
-    olds = checked(SERVER, KINDS[1].declared)
+    stored = created()
+    instance.requests.clear()
+    instance.restarts = 0
     changed = {**DNS, 'cache_optimistic': False, 'upstream_dns': ['https://dns.quad9.net/dns-query']}
 
-    _ = configured_provider(SERVER).update('an-id', olds, checked(SERVER, {**KINDS[1].declared, 'dns': changed}))
+    _ = configured_provider().update('an-id', stored, checked({**DECLARED, 'dns': changed}))
 
     sent = [body for _method, path, body in instance.requests if path == 'dns_config']
     assert len(sent) == 1
@@ -1567,234 +1540,39 @@ def test_one_dns_config_request_per_update_carrying_every_declared_field(instanc
 
 
 def test_a_protection_change_alone_restarts_nothing(instance: Instance) -> None:
-    olds = checked(SERVER, KINDS[1].declared)
+    stored = created()
+    instance.requests.clear()
+    instance.restarts = 0
 
-    _ = configured_provider(SERVER).update(
-        'an-id', olds, checked(SERVER, {**KINDS[1].declared, 'dns': {**DNS, 'protection_enabled': False}})
+    _ = configured_provider().update(
+        'an-id', stored, checked({**DECLARED, 'dns': {**DNS, 'protection_enabled': False}})
     )
 
-    assert [path for _method, path, _body in instance.writes()] == ['protection']
+    assert written(instance) == ['protection']
     assert instance.restarts == 0
+
+
+def test_a_pause_is_ended_through_the_protection_endpoint(instance: Instance) -> None:
+    """`dns_config`'s `protection_enabled` leaves a UI pause standing; only `/control/protection` ends it."""
+    stored = created()
+    instance.dns['protection_enabled'], instance.paused = False, True
+
+    _ = configured_provider().update('an-id', refreshed(stored), checked())
+
+    assert not instance.paused
+    assert drifted(stored) is False
 
 
 def test_the_blocking_addresses_count_only_under_the_custom_ip_mode(instance: Instance) -> None:
     """The instance takes the addresses only under `custom_ip`, so elsewhere they are not compared."""
-    stored = created(KINDS[1])
+    stored = created()
     instance.dns.update(blocking_ipv4='192.0.2.1', blocking_ipv6='2001:db8::1')
 
-    assert drifted(SERVER, stored, KINDS[1].declared) is False
-
-
-# --------------------------------------------------------------------------
-# AdGuardFilterLists.
-
-LISTS = filter_lists.AdGuardFilterListsProvider
-
-
-def _lists(filters: list[dict[str, Any]], allow: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    return {'filters': filters, 'whitelist_filters': allow or []}
-
-
-def test_a_list_declared_disabled_is_added_then_disabled(instance: Instance) -> None:
-    """`add_url` stores every list enabled, and carries no switch to say otherwise."""
-    declared = _lists([{'url': LIST_ONE, 'name': 'one', 'enabled': False}])
-
-    _ = configured_provider(LISTS).create(checked(LISTS, declared))
-
-    assert [each['enabled'] for each in instance.filters if each['url'] == LIST_ONE] == [False]
-    assert [path for _method, path, _body in instance.writes()][:2] == ['filtering/add_url', 'filtering/set_url']
-
-
-def test_reconciliation_reads_the_instance(instance: Instance) -> None:
-    """A present list is re-set, not added again, and an undeclared one is removed.
-
-    The stored outputs know of neither list: what decides is what the instance
-    holds now, and a second add of a present URL is refused.
-    """
-    instance.filters = [
-        {'url': LIST_ONE, 'name': 'renamed by hand', 'id': 7, 'rules_count': 10, 'enabled': True},
-        {'url': LIST_TWO, 'name': 'added by hand', 'id': 8, 'rules_count': 3, 'enabled': True},
-    ]
-    olds = checked(LISTS, _lists([]))
-    news = checked(LISTS, _lists([{'url': LIST_ONE, 'name': 'one', 'enabled': True}]))
-
-    _ = configured_provider(LISTS).update('an-id', olds, news)
-
-    assert [(each['url'], each['name']) for each in instance.filters] == [(LIST_ONE, 'one')]
-    assert [path for _method, path, _body in instance.writes()] == ['filtering/set_url', 'filtering/remove_url']
-
-
-def test_adds_come_before_removes(instance: Instance) -> None:
-    """Replacing one list with another leaves no moment with neither."""
-    olds = created(
-        Kind(
-            LISTS,
-            _lists([{'url': DNS_FILTER, 'name': 'AdGuard DNS filter', 'enabled': True}]),
-            lambda _instance: None,
-            (),
-        )
-    )
-    instance.requests.clear()
-
-    _ = configured_provider(LISTS).update(
-        'an-id', olds, checked(LISTS, _lists([{'url': LIST_ONE, 'name': 'one', 'enabled': True}]))
-    )
-
-    assert [(path, body['url']) for _method, path, body in instance.writes()] == [
-        ('filtering/add_url', LIST_ONE),
-        ('filtering/remove_url', DNS_FILTER),
-    ]
-
-
-def test_a_list_that_cannot_be_fetched_fails_the_write(instance: Instance) -> None:
-    with pytest.raises(requests.HTTPError, match='add_url answered 400'):
-        _ = configured_provider(LISTS).create(
-            checked(LISTS, _lists([{'url': LIST_TWO, 'name': 'two', 'enabled': True}]))
-        )
-
-
-def test_list_order_is_not_drift(instance: Instance) -> None:
-    declared = _lists(
-        [
-            {'url': ADAWAY, 'name': 'AdAway Default Blocklist', 'enabled': False},
-            {'url': DNS_FILTER, 'name': 'AdGuard DNS filter', 'enabled': True},
-        ]
-    )
-
-    assert drifted(LISTS, checked(LISTS, declared), declared) is False
-    assert instance.writes() == []
-
-
-# --------------------------------------------------------------------------
-# AdGuardClients.
-
-CLIENTS = clients.AdGuardClientsProvider
-
-
-def test_a_client_update_carries_every_field(instance: Instance) -> None:
-    """The instance rebuilds a client from the body alone, so a field left out turns its flag false."""
-    stored = created(KINDS[4])
-    changed = {**PS4, 'filtering_enabled': False}
-
-    _ = configured_provider(CLIENTS).update('an-id', stored, checked(CLIENTS, {'clients': [changed]}))
-
-    (sent,) = [body for _method, path, body in instance.requests if path == 'clients/update']
-    assert set(sent['data']) == set(PS4)
-    assert instance.clients[0]['ignore_querylog'] is True
-    assert instance.clients[0]['filtering_enabled'] is False
-
-
-def test_the_stored_uid_whois_data_and_runtime_clients_are_not_drift_and_ids_compare_in_the_instances_order(
-    instance: Instance,
-) -> None:
-    declared = {
-        'clients': [
-            {**PS4, 'ids': ['AA:BB:CC:00:00:02', '192.168.1.20', 'aa:bb:cc:00:00:01', '10.0.0.0/8', '192.168.1.10']}
-        ]
-    }
-    stored = created(Kind(CLIENTS, declared, lambda _instance: None, ()))
-    uid = instance.clients[0]['uid']
-
-    assert instance.clients[0]['ids'] == [
-        '192.168.1.10',
-        '192.168.1.20',
-        '10.0.0.0/8',
-        'aa:bb:cc:00:00:01',
-        'aa:bb:cc:00:00:02',
-    ]
-    assert drifted(CLIENTS, stored, declared) is False
-    assert instance.clients[0]['uid'] == uid
-
-
-def test_an_undeclared_client_is_deleted_before_a_declared_one_taking_its_id_is_added(instance: Instance) -> None:
-    olds = created(KINDS[4])
-    renamed = {**PS4, 'name': 'PlayStation'}
-
-    _ = configured_provider(CLIENTS).update('an-id', olds, checked(CLIENTS, {'clients': [renamed]}))
-
-    assert [each['name'] for each in instance.clients] == ['PlayStation']
-    assert [path for _method, path, _body in instance.writes()][-2:] == ['clients/delete', 'clients/add']
-
-
-# --------------------------------------------------------------------------
-# Updates: what each changed section writes.
-
-
-def updated(
-    cls: type[base.AdGuardProvider], declared: dict[str, Any], changes: dict[str, Any], instance: Instance
-) -> list[str]:
-    """Create `declared`, then update to `declared` with `changes`; the paths the update wrote."""
-    olds = created(Kind(cls, declared, lambda _instance: None, ()))
-    instance.requests.clear()
-    news = checked(cls, {**declared, **changes})
-
-    _ = configured_provider(cls).update('an-id', olds, news)
-
-    return [path for _method, path, _body in instance.writes()]
-
-
-def test_a_changed_rule_list_is_written(instance: Instance) -> None:
-    """Every route a stack adds or removes is an update of the rule list, so an update that wrote nothing would succeed with the instance unchanged."""
-    rules = [*KINDS[0].declared['rules'], '|photos^$dnsrewrite=NOERROR;A;192.168.71.1']
-
-    assert updated(RULES, KINDS[0].declared, {'rules': rules}, instance) == ['filtering/set_rules']
-    assert instance.user_rules == rules
+    assert drifted(stored) is False
 
 
 @pytest.mark.parametrize(
-    ('cls', 'declared', 'section', 'value', 'writes'),
-    [
-        (SERVER, KINDS[1].declared, 'dns', {**DNS, 'cache_ttl_min': 60}, ['dns_config']),
-        (SERVER, KINDS[1].declared, 'access', {**ACCESS, 'blocked_hosts': ['hostname.bind']}, ['access/set']),
-        (FILTERS, FILTERING, 'filtering', {'enabled': True, 'interval': 12}, ['filtering/config']),
-        (FILTERS, FILTERING, 'safebrowsing', {'enabled': False}, ['safebrowsing/disable']),
-        (FILTERS, FILTERING, 'parental', {'enabled': False}, ['parental/disable']),
-        (FILTERS, FILTERING, 'safe_search', {**FILTERING['safe_search'], 'bing': False}, ['safesearch/settings']),
-        (
-            FILTERS,
-            FILTERING,
-            'blocked_services',
-            {'ids': ['tiktok', 'youtube'], 'schedule': {'time_zone': 'Europe/London'}},
-            ['blocked_services/update'],
-        ),
-        (LOG, LOGS, 'querylog', {**LOGS['querylog'], 'interval': 7 * DAY}, ['querylog/config/update']),
-        (LOG, LOGS, 'stats', {**LOGS['stats'], 'interval': DAY}, ['stats/config/update']),
-    ],
-    ids=[
-        'dns',
-        'access',
-        'filtering',
-        'safebrowsing',
-        'parental',
-        'safe-search',
-        'blocked-services',
-        'querylog',
-        'stats',
-    ],
-)
-def test_a_change_confined_to_one_section_writes_that_sections_endpoint_and_no_other(
-    cls: type[base.AdGuardProvider],
-    declared: dict[str, Any],
-    section: str,
-    value: dict[str, Any],
-    writes: list[str],
-    instance: Instance,
-) -> None:
-    changes = {section: value}
-
-    assert updated(cls, declared, changes, instance) == writes
-    assert drifted(cls, checked(cls, declared), {**declared, **changes}) is False
-
-
-def test_settings_and_protection_changed_together_send_both_requests(instance: Instance) -> None:
-    changed = {**DNS, 'cache_ttl_min': 60, 'protection_enabled': False}
-
-    assert updated(SERVER, KINDS[1].declared, {'dns': changed}, instance) == ['dns_config', 'protection']
-    assert drifted(SERVER, checked(SERVER, KINDS[1].declared), {**KINDS[1].declared, 'dns': changed}) is False
-
-
-@pytest.mark.parametrize(
-    ('declared', 'edit'),
+    ('dns', 'edit'),
     [
         (
             {**DNS, 'blocking_mode': 'custom_ip', 'blocking_ipv4': '192.0.2.1', 'blocking_ipv6': '2001:db8::1'},
@@ -1808,48 +1586,202 @@ def test_settings_and_protection_changed_together_send_both_requests(instance: I
     ids=['custom-ip-blocking', 'edns-custom-address'],
 )
 def test_a_changed_address_is_drift_while_the_instance_uses_it(
-    declared: dict[str, Any], edit: dict[str, Any], instance: Instance
+    dns: dict[str, Any], edit: dict[str, Any], instance: Instance
 ) -> None:
-    sections = {**KINDS[1].declared, 'dns': declared}
-    stored = created(Kind(SERVER, sections, lambda _instance: None, ()))
+    sections = {**DECLARED, 'dns': dns}
+    stored = created(sections)
     instance.dns.update(edit)
-    held = refreshed(SERVER, stored)
 
-    assert drifted(SERVER, stored, sections) is True
+    assert drifted(stored, sections) is True
 
-    _ = configured_provider(SERVER).update('an-id', held, checked(SERVER, sections))
+    _ = configured_provider().update('an-id', refreshed(stored), checked(sections))
 
-    assert {key: instance.dns[key] for key in edit} == {key: declared[key] for key in edit}
+    assert {key: instance.dns[key] for key in edit} == {key: dns[key] for key in edit}
 
 
-def test_a_switch_only_change_to_a_present_list_goes_through_set_url(instance: Instance) -> None:
-    declared = _lists([{'url': LIST_ONE, 'name': 'one', 'enabled': True}])
+# --------------------------------------------------------------------------
+# What an update writes.
 
-    writes = updated(LISTS, declared, _lists([{'url': LIST_ONE, 'name': 'one', 'enabled': False}]), instance)
 
-    assert writes == ['filtering/set_url']
+#: A change to one section, and the paths an update writes for it.
+UPDATES: list[tuple[str, Any, list[str]]] = [
+    ('dns', {**DNS, 'cache_ttl_min': 60}, ['dns_config']),
+    ('access', {**ACCESS, 'blocked_hosts': ['hostname.bind']}, ['access/set']),
+    ('filtering', {'enabled': True, 'interval': 12}, ['filtering/config']),
+    ('safebrowsing', {'enabled': False}, ['safebrowsing/disable']),
+    ('parental', {'enabled': False}, ['parental/disable']),
+    ('safe_search', {**DECLARED['safe_search'], 'bing': False}, ['safesearch/settings']),
+    (
+        'blocked_services',
+        {'ids': ['tiktok', 'youtube'], 'schedule': {'time_zone': 'Europe/London'}},
+        ['blocked_services/update'],
+    ),
+    (
+        'filters',
+        [{**DECLARED['filters'][0], 'enabled': True}, DECLARED['filters'][1]],
+        ['filtering/set_url'],
+    ),
+    ('clients', [{**PS4, 'filtering_enabled': False}], ['clients/update']),
+    ('querylog', {**LOGS['querylog'], 'interval': 7 * DAY}, ['querylog/config/update']),
+    ('stats', {**LOGS['stats'], 'interval': DAY}, ['stats/config/update']),
+    ('rules', [*RULES, '|photos^$dnsrewrite=NOERROR;A;192.168.71.1'], ['filtering/set_rules']),
+]
+
+
+@pytest.mark.parametrize(('section', 'value', 'writes'), UPDATES, ids=[section for section, *_ in UPDATES])
+def test_a_change_confined_to_one_section_writes_that_sections_endpoint_and_no_other(
+    section: str, value: Any, writes: list[str], instance: Instance
+) -> None:
+    sections = {**DECLARED, section: value}
+    stored = created()
+    instance.requests.clear()
+
+    _ = configured_provider().update('an-id', stored, checked(sections))
+
+    assert written(instance) == writes
+    assert drifted(stored, sections) is False
+
+
+def test_settings_and_protection_changed_together_send_both_requests(instance: Instance) -> None:
+    sections = {**DECLARED, 'dns': {**DNS, 'cache_ttl_min': 60, 'protection_enabled': False}}
+    stored = created()
+    instance.requests.clear()
+
+    _ = configured_provider().update('an-id', stored, checked(sections))
+
+    assert written(instance) == ['dns_config', 'protection']
+    assert drifted(stored, sections) is False
+
+
+# --------------------------------------------------------------------------
+# The filter lists.
+
+
+def _lists(filters: list[dict[str, Any]], allow: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    return {**DECLARED, 'filters': filters, 'whitelist_filters': allow or []}
+
+
+def test_a_list_declared_disabled_is_added_then_disabled(instance: Instance) -> None:
+    """`add_url` stores every list enabled, and carries no switch to say otherwise."""
+    _ = created(_lists([{'url': LIST_ONE, 'name': 'one', 'enabled': False}]))
+
     assert [each['enabled'] for each in instance.filters if each['url'] == LIST_ONE] == [False]
+    lists = [path for path in written(instance) if path.startswith('filtering/') and path.endswith('_url')]
+    assert lists[:2] == ['filtering/add_url', 'filtering/set_url']
+
+
+def test_the_default_lists_of_a_fresh_instance_are_adopted_not_added_again(instance: Instance) -> None:
+    """Its first run leaves two lists of the registry; a declaration naming them sets them, and a second add is refused."""
+    sections = _lists(
+        [
+            {'url': DNS_FILTER, 'name': 'AdGuard DNS filter', 'enabled': True},
+            {'url': ADAWAY, 'name': 'AdAway Default Blocklist', 'enabled': True},
+        ]
+    )
+
+    stored = created(sections)
+
+    assert [path for path in written(instance) if path.endswith('_url')] == ['filtering/set_url']
+    assert drifted(stored, sections) is False
+
+
+def test_adds_come_before_removes(instance: Instance) -> None:
+    """Replacing one list with another leaves no moment with neither."""
+    stored = created(_lists([{'url': DNS_FILTER, 'name': 'AdGuard DNS filter', 'enabled': True}]))
+    instance.requests.clear()
+
+    _ = configured_provider().update(
+        'an-id', stored, checked(_lists([{'url': LIST_ONE, 'name': 'one', 'enabled': True}]))
+    )
+
+    assert [(path, body['url']) for _method, path, body in instance.writes()] == [
+        ('filtering/add_url', LIST_ONE),
+        ('filtering/remove_url', DNS_FILTER),
+    ]
+
+
+def test_a_list_that_cannot_be_fetched_fails_the_write(instance: Instance) -> None:
+    with pytest.raises(requests.HTTPError, match='add_url answered 400'):
+        _ = created(_lists([{'url': LIST_TWO, 'name': 'two', 'enabled': True}]))
+
+
+def test_list_order_is_not_drift(instance: Instance) -> None:
+    sections = _lists(
+        [
+            {'url': ADAWAY, 'name': 'AdAway Default Blocklist', 'enabled': False},
+            {'url': DNS_FILTER, 'name': 'AdGuard DNS filter', 'enabled': True},
+        ]
+    )
+    stored = created(sections)
+
+    assert drifted(stored, sections) is False
 
 
 def test_a_list_that_moves_kind_ends_up_in_the_other_kind(instance: Instance) -> None:
-    declared = _lists([{'url': LIST_ONE, 'name': 'one', 'enabled': True}])
+    stored = created(_lists([{'url': LIST_ONE, 'name': 'one', 'enabled': True}]))
 
-    _ = updated(LISTS, declared, _lists([], [{'url': LIST_ONE, 'name': 'one', 'enabled': True}]), instance)
+    _ = configured_provider().update(
+        'an-id', stored, checked(_lists([], [{'url': LIST_ONE, 'name': 'one', 'enabled': True}]))
+    )
 
     assert [each['url'] for each in instance.whitelist_filters] == [LIST_ONE]
     assert LIST_ONE not in [each['url'] for each in instance.filters]
 
 
+# --------------------------------------------------------------------------
+# The persistent clients.
+
+
+def _clients(*declared_clients: dict[str, Any]) -> dict[str, Any]:
+    return {**DECLARED, 'clients': list(declared_clients)}
+
+
+def test_a_client_update_carries_every_field(instance: Instance) -> None:
+    """The instance rebuilds a client from the body alone, so a field left out turns its flag false."""
+    stored = created()
+    instance.requests.clear()
+
+    _ = configured_provider().update('an-id', stored, checked(_clients({**PS4, 'filtering_enabled': False})))
+
+    (sent,) = [body for _method, path, body in instance.requests if path == 'clients/update']
+    assert set(sent['data']) == set(PS4)
+    assert instance.clients[0]['ignore_querylog'] is True
+    assert instance.clients[0]['filtering_enabled'] is False
+
+
+def test_the_stored_uid_whois_data_runtime_clients_and_the_order_of_identifiers_are_not_drift(
+    instance: Instance,
+) -> None:
+    """The instance reports identifiers grouped by kind and sorted within each; a declaration in another order holds."""
+    sections = _clients({**PS4, 'ids': ['aa:bb:cc:00:00:02', '192.168.1.20', 'aa:bb:cc:00:00:01', '192.168.1.10']})
+    stored = created(sections)
+    uid = instance.clients[0]['uid']
+
+    assert instance.clients[0]['ids'] == ['192.168.1.10', '192.168.1.20', 'aa:bb:cc:00:00:01', 'aa:bb:cc:00:00:02']
+    assert drifted(stored, sections) is False
+    assert instance.clients[0]['uid'] == uid
+
+
+def test_an_undeclared_client_is_deleted_before_a_declared_one_taking_its_id_is_added(instance: Instance) -> None:
+    stored = created()
+
+    _ = configured_provider().update('an-id', stored, checked(_clients({**PS4, 'name': 'PlayStation'})))
+
+    assert [each['name'] for each in instance.clients] == ['PlayStation']
+    assert written(instance)[-2:] == ['clients/delete', 'clients/add']
+
+
 def test_a_changed_client_identifier_is_drift_and_is_written(instance: Instance) -> None:
-    stored = created(KINDS[4])
+    stored = created()
     instance.clients[0]['ids'] = ['aa:bb:cc:00:00:09']
 
-    assert drifted(CLIENTS, stored, KINDS[4].declared) is True
+    assert drifted(stored) is True
 
-    moved = {**PS4, 'ids': ['aa:bb:cc:00:00:03']}
-    writes = updated(CLIENTS, KINDS[4].declared, {'clients': [moved]}, instance)
+    sections = _clients({**PS4, 'ids': ['aa:bb:cc:00:00:03']})
+    instance.requests.clear()
+    _ = configured_provider().update('an-id', stored, checked(sections))
 
-    assert writes == ['clients/update']
+    assert written(instance) == ['clients/update']
     assert instance.clients[0]['ids'] == ['aa:bb:cc:00:00:03']
 
 
@@ -1857,11 +1789,16 @@ def test_an_identifier_moving_to_a_client_declared_first_converges(instance: Ins
     """The client giving the identifier up is written first, or the instance refuses the other client's update."""
     giver = {**PS4, 'name': 'giver', 'ids': ['192.168.1.10', '192.168.1.11']}
     taker = {**PS4, 'name': 'taker', 'ids': ['192.168.1.12']}
-    moved = {'clients': [{**taker, 'ids': ['192.168.1.11', '192.168.1.12']}, {**giver, 'ids': ['192.168.1.10']}]}
+    stored = created(_clients(giver, taker))
+    instance.requests.clear()
 
-    writes = updated(CLIENTS, {'clients': [giver, taker]}, moved, instance)
+    _ = configured_provider().update(
+        'an-id',
+        stored,
+        checked(_clients({**taker, 'ids': ['192.168.1.11', '192.168.1.12']}, {**giver, 'ids': ['192.168.1.10']})),
+    )
 
-    assert writes == ['clients/update', 'clients/update']
+    assert written(instance) == ['clients/update', 'clients/update']
     assert {each['name']: each['ids'] for each in instance.clients} == {
         'giver': ['192.168.1.10'],
         'taker': ['192.168.1.11', '192.168.1.12'],
@@ -1869,55 +1806,30 @@ def test_an_identifier_moving_to_a_client_declared_first_converges(instance: Ins
 
 
 # --------------------------------------------------------------------------
-# AdGuardSetup, and the classification every kind consults.
-
-SETUP = setup.AdGuardSetupProvider
-SET_UP: dict[str, Any] = {'listen': LISTEN}
-
-#: Every kind, the setup included, each with a declaration of every section.
-SEVEN: tuple[tuple[type[base.InstanceProvider], dict[str, Any]], ...] = (
-    (SETUP, SET_UP),
-    *((kind.provider, kind.declared) for kind in KINDS),
-)
-EVERY_ONE_OF_SEVEN = pytest.mark.parametrize(('cls', 'declared'), SEVEN, ids=[cls.kind for cls, _ in SEVEN])
-
-#: How long the status answer without credentials waits for the other callers
-#: of one instance, in the concurrent case. Only a caller the lock let through
-#: reaches it alone, so with the lock in place every wait runs out.
-HOLD = 0.5
+# First run, and the classification.
 
 
-def test_a_first_run_instance_is_configured_with_the_declared_listen_and_the_login_and_the_six_then_write(
+def test_a_first_run_instance_is_set_up_with_the_declared_listen_and_the_login_then_converged(
     first_run: Instance,
 ) -> None:
-    """One command: the setup's create configures the instance, and each of the six then creates and converges."""
-    stored = configured_provider(SETUP).create(checked(SETUP, SET_UP)).outs or {}
+    """One create: the setup configures the instance, and the same converge then writes every section."""
+    stored = created()
 
     (sent,) = [body for _method, path, body in first_run.requests if path == 'install/configure']
     assert sent == {**LISTEN, 'username': USERNAME, 'password': PASSWORD}
     assert [call.auth for call in first_run.calls if call.path == 'install/configure'] == [None]
     assert first_run.accounts == [(USERNAME, PASSWORD)]
     assert first_run.web == ('0.0.0.0', API_PORT)
-    assert stored['listen'] == as_engine(LISTEN)
-    for kind in KINDS:
-        assert drifted(kind.provider, created(kind), kind.declared) is False, kind
-
-
-def test_a_configured_instance_whose_login_is_accepted_is_adopted_with_no_write(instance: Instance) -> None:
-    result = configured_provider(SETUP).create(checked(SETUP, SET_UP))
-
-    assert result.id == f'{INSTANCE}|setup'
-    assert instance.writes() == []
-    assert [call.port for call in instance.calls] == [API_PORT, API_PORT]
+    assert drifted(stored) is False
 
 
 @pytest.mark.parametrize('password', ['pässwörd-123', '八个字符的密码呀'], ids=['latin', 'cjk'])
 def test_a_non_ascii_login_the_setup_configures_then_authenticates(password: str, first_run: Instance) -> None:
     """`configure` stores the login as the UTF-8 of its JSON, so every later request has to send that."""
-    _ = configured_provider(SETUP, password).create(checked(SETUP, SET_UP, password=password))
+    _ = configured_provider(password).create(checked(password=password))
 
     assert first_run.accounts == [(USERNAME, password)]
-    assert [call.auth for call in first_run.credentialed()] == [(USERNAME, password)]
+    assert {call.auth for call in first_run.credentialed()} == {(USERNAME, password)}
     assert first_run.failures == 0
 
 
@@ -1925,54 +1837,47 @@ def test_a_configure_answering_500_is_not_retried(first_run: Instance) -> None:
     """The instance is half-applied: it refuses every later configure, so a retry would only bury the reason."""
     first_run.writable = False
 
-    with pytest.raises(setup.HalfApplied, match=r'500: Couldn.t write config.*half-applied.*restarts'):
-        _ = configured_provider(SETUP).create(checked(SETUP, SET_UP))
+    with pytest.raises(configuration.HalfApplied, match=r'500: Couldn.t write config.*half-applied.*restarts'):
+        _ = created()
 
-    assert [path for _method, path, _body in first_run.writes()] == ['install/configure']
+    assert written(first_run) == ['install/configure']
 
 
-def test_a_half_applied_instance_is_refused_naming_the_restart_it_needs(
-    first_run: Instance, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_half_applied_instance_is_refused_naming_the_restart_it_needs(first_run: Instance) -> None:
     """After a `500` the instance looks like first run to the next command, and refuses its configure."""
     first_run.writable = False
-    with pytest.raises(setup.HalfApplied, match='Restart the machine or container'):
-        _ = configured_provider(SETUP).create(checked(SETUP, SET_UP))
-    # The next command.
-    monkeypatch.setattr(api, '_verdicts', {})
+    with pytest.raises(configuration.HalfApplied, match='Restart the machine or container'):
+        _ = created()
 
-    with pytest.raises(setup.SetupRefused, match=r'400: .*address already in use.*half-applied.*restart the machine'):
-        _ = configured_provider(SETUP).create(checked(SETUP, SET_UP))
+    with pytest.raises(
+        configuration.SetupRefused, match=r'400: .*address already in use.*half-applied.*restart the machine'
+    ):
+        _ = created()
 
 
 def test_a_refused_configure_raises_with_the_instances_reason_and_leaves_first_run(first_run: Instance) -> None:
-    elsewhere = {'listen': {**LISTEN, 'web': {'ip': '10.0.5.99', 'port': API_PORT}}}
+    elsewhere = {**LISTEN, 'web': {'ip': '10.0.5.99', 'port': API_PORT}}
+    news = configured_provider().check({}, declared(endpoint='http://10.0.5.99:80', listen=elsewhere)).inputs
 
-    with pytest.raises(setup.SetupRefused, match=r'400: checking address 10\.0\.5\.99:80.*has applied nothing'):
-        _ = configured_provider(SETUP).create(checked(SETUP, elsewhere, endpoint='http://10.0.5.99:80'))
+    with pytest.raises(configuration.SetupRefused, match=r'400: checking address 10\.0\.5\.99:80.*has applied nothing'):
+        _ = configured_provider().create(news)
 
     assert first_run.wizard == SETUP_PORT
     assert first_run.accounts == []
-    assert [path for _method, path, _body in first_run.writes()] == ['install/configure']
+    assert written(first_run) == ['install/configure']
 
 
-def test_the_setup_waits_out_the_rebind(first_run: Instance, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_setup_waits_out_the_rebind_on_the_clock_its_sleeps_advance(
+    first_run: Instance, unhurried: SimulatedClock
+) -> None:
     """A refused connection after `configure` is the web server not rebound yet, and is tried again."""
-    monkeypatch.setattr(setup, 'POLL_INTERVAL', 0)
     first_run.rebinding = 2
 
-    _ = configured_provider(SETUP).create(checked(SETUP, SET_UP))
+    _ = created()
 
-    assert [call.path for call in first_run.credentialed()] == ['status'] * 3
-
-
-def _recorder(said: list[str]) -> object:
-    """A stand-in for `pulumi.log.info` that keeps each message in `said`."""
-
-    def info(message: str, *_args: object, **_kwargs: object) -> None:
-        said.append(message)
-
-    return info
+    assert unhurried.slept == [configuration.POLL_INTERVAL] * 2
+    polls = [call for call in first_run.calls if call.path == 'status' and call.auth is not None]
+    assert len(polls) == 3
 
 
 def test_the_setup_says_what_it_does_and_what_it_waits_on(first_run: Instance, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1982,115 +1887,45 @@ def test_the_setup_says_what_it_does_and_what_it_waits_on(first_run: Instance, m
     reach nobody.
     """
     said: list[str] = []
-    monkeypatch.setattr(setup.pulumi.log, 'info', _recorder(said))
-    monkeypatch.setattr(setup, 'POLL_INTERVAL', 0)
+    monkeypatch.setattr(configuration.pulumi.log, 'info', _recorder(said))
     first_run.rebinding = 2
 
-    _ = configured_provider(SETUP).create(checked(SETUP, SET_UP))
+    _ = created()
 
-    configuring, waiting, *between, answered = said
+    configuring, waiting, *between, answered, reading = said[:6]
     assert 'configuring' in configuring and INSTANCE in configuring, said
-    assert 'waiting for' in waiting and f'{setup.REBIND_TIMEOUT}s' in waiting, said
+    assert 'waiting for' in waiting and f'{configuration.REBIND_TIMEOUT}s' in waiting, said
     assert len(between) == 2, said
     assert all(text.startswith('not yet: ') for text in between), said
     assert 'configured' in answered and INSTANCE in answered, said
+    assert 'reading' in reading and INSTANCE in reading, said
 
 
-def test_an_adopted_setup_says_so(instance: Instance, monkeypatch: pytest.MonkeyPatch) -> None:
-    said: list[str] = []
-    monkeypatch.setattr(setup.pulumi.log, 'info', _recorder(said))
-
-    _ = configured_provider(SETUP).create(checked(SETUP, SET_UP))
-
-    (adopted,) = said
-    assert INSTANCE in adopted and 'adopted' in adopted, said
-
-
-def test_the_setup_never_retries_an_answer_to_the_login(first_run: Instance, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_setup_never_retries_an_answer_to_the_login(first_run: Instance) -> None:
     """An answer is final, because every refused login counts toward the instance's limiter."""
-    monkeypatch.setattr(setup, 'POLL_INTERVAL', 0)
-    monkeypatch.setattr(setup, 'REBIND_TIMEOUT', 1)
     first_run.refusing = {'status'}
 
     with pytest.raises(api.Unusable, match='took its configure, but'):
-        _ = configured_provider(SETUP).create(checked(SETUP, SET_UP))
+        _ = created()
 
     assert [call.path for call in first_run.credentialed()] == ['status']
 
 
-def test_concurrent_reads_with_a_refused_login_send_one_credentialed_request_per_instance(
-    instance: Instance, network: Network
-) -> None:
-    """Every resource of one command shares its instance's one verdict, whatever order and concurrency the host reads in.
-
-    The workers start together, and each instance holds its answer to the
-    uncredentialed status request until its other callers arrive or `HOLD`
-    runs out, so callers the lock did not serialize meet inside the
-    classification and each send the login.
-    """
-    bob = Instance()
-    network.boxes['10.0.5.4'] = bob
-    reads: list[tuple[type[base.InstanceProvider], dict[str, Any]]] = []
-    for name, endpoint, setup_endpoint, box in (
-        (INSTANCE, ENDPOINT, SETUP_ENDPOINT, instance),
-        (BOB, BOB_ENDPOINT, BOB_SETUP_ENDPOINT, bob),
-    ):
-        box.held = threading.Barrier(len(SEVEN), timeout=HOLD)
-        reads += [
-            (cls, checked(cls, declared, instance=name, endpoint=endpoint, setup_endpoint=setup_endpoint))
-            for cls, declared in SEVEN
-        ]
-    start = threading.Barrier(len(reads))
-
-    def read(cls: type[base.InstanceProvider], stored: dict[str, Any]) -> Exception | None:
-        provider = configured_provider(cls, 'not-the-password')
-        _ = start.wait()
-        try:
-            _ = provider.read(f'{stored["instance"]}|{cls.kind}', stored)
-        except Exception as raised:  # noqa: BLE001 -- the outcome is what is compared
-            return raised
-        return None
-
-    with futures.ThreadPoolExecutor(max_workers=len(reads)) as pool:
-        outcomes = list(pool.map(read, *zip(*reads, strict=True)))
-
-    assert [type(outcome) for outcome in outcomes] == [api.Unusable] * len(reads)
-    assert all('refused the login' in str(outcome) and '15 minutes' in str(outcome) for outcome in outcomes)
-    assert [len(box.credentialed()) for box in (instance, bob)] == [1, 1]
-    assert [box.failures for box in (instance, bob)] == [1, 1]
-
-
-def test_a_classification_that_breaks_off_after_the_login_is_a_verdict_too(instance: Instance) -> None:
-    """Every request of the classification can fail after the login went out; none of them sends it twice."""
-    instance.breaking = True
-
-    for cls, declared in SEVEN:
-        with pytest.raises(api.Unusable, match='ChunkedEncodingError'):
-            _ = configured_provider(cls).read('an-id', checked(cls, declared))
-
-    assert len(instance.credentialed()) == 1
-
-
-@EVERY_ONE_OF_SEVEN
-def test_nothing_is_sent_to_the_setup_port_while_the_api_port_answers(
-    cls: type[base.InstanceProvider], declared: dict[str, Any], instance: Instance
-) -> None:
-    _ = configured_provider(cls).read('an-id', checked(cls, declared))
+def test_nothing_is_sent_to_the_setup_port_while_the_api_port_answers(instance: Instance) -> None:
+    stored = created()
+    _ = configured_provider().read('an-id', stored)
 
     assert SETUP_PORT not in {call.port for call in instance.calls}
 
 
 @pytest.mark.parametrize('setup_port', ['refused', 'dropped'])
-@EVERY_ONE_OF_SEVEN
-def test_an_instance_down_on_both_ports_raises_in_every_kind(
-    cls: type[base.InstanceProvider], declared: dict[str, Any], setup_port: str, instance: Instance
-) -> None:
+def test_an_instance_down_on_both_ports_raises(setup_port: str, instance: Instance) -> None:
     """A dropped setup port is what a caller that reaches the API's port alone, CI's, meets on a first-run instance."""
     instance.web = None
     if setup_port == 'dropped':
         instance.wizard, instance.dropped = SETUP_PORT, {SETUP_PORT}
-    provider = configured_provider(cls)
-    stored = checked(cls, declared)
+    provider = configured_provider()
+    stored = checked()
 
     with pytest.raises(api.Unusable, match='unreachable'):
         _ = provider.read('an-id', stored)
@@ -2099,162 +1934,30 @@ def test_an_instance_down_on_both_ports_raises_in_every_kind(
     assert instance.credentialed() == []
 
 
-@EVERY_ONE_OF_SEVEN
-def test_a_first_run_instance_reads_as_gone_in_every_kind(
-    cls: type[base.InstanceProvider], declared: dict[str, Any], first_run: Instance
-) -> None:
-    """It holds no configuration at all, so a refreshing run drops the resource and re-creates it after the setup."""
-    result = configured_provider(cls).read('an-id', checked(cls, declared))
+def test_a_first_run_instance_reads_as_gone(first_run: Instance) -> None:
+    """It holds no configuration at all, so a refreshing run drops the resource and creates it again."""
+    result = configured_provider().read('an-id', checked())
 
     assert result.id is None
     assert result.outs == {}
     assert first_run.credentialed() == []
 
 
-@pytest.mark.parametrize('kind', KINDS, ids=str)
-def test_the_six_refuse_to_write_a_first_run_instance_their_setup_has_not_configured(
-    kind: Kind, first_run: Instance
-) -> None:
-    provider = configured_provider(kind.provider)
-
-    with pytest.raises(base.SetupNotRun, match='is in first run'):
-        _ = provider.create(checked(kind.provider, kind.declared))
-
-    assert first_run.credentialed() == []
-    assert first_run.writes() == []
-
-
-@EVERY_ONE_OF_SEVEN
-def test_an_instance_with_no_account_raises(
-    cls: type[base.InstanceProvider], declared: dict[str, Any], instance: Instance
-) -> None:
+def test_an_instance_with_no_account_raises(instance: Instance) -> None:
     """Every path answers it without credentials, so anyone who reaches it can configure it."""
     instance.accounts = []
 
     with pytest.raises(api.Unusable, match='holds no account'):
-        _ = configured_provider(cls).read('an-id', checked(cls, declared))
+        _ = configured_provider().read('an-id', checked())
     assert instance.credentialed() == []
-
-
-def test_a_changed_listen_raises_at_update(instance: Instance) -> None:
-    olds = checked(SETUP, SET_UP)
-    news = checked(SETUP, {'listen': {**LISTEN, 'dns': {'ip': '10.0.5.3', 'port': 53}}})
-    provider = configured_provider(SETUP)
-
-    assert provider.diff('an-id', olds, news).changes is True
-    with pytest.raises(setup.ListenChanged, match=r"Only an instance's first run sets it"):
-        _ = provider.update('an-id', olds, news)
-    assert instance.opened == []
-
-
-def test_a_moved_login_on_setup_sends_one_credentialed_request_and_a_refusal_raises(
-    instance: Instance, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No endpoint changes an account, so a rotation is a reset: the update says so rather than recording it."""
-    olds = checked(SETUP, SET_UP)
-    rotated = checked(SETUP, SET_UP, password='a-rotated-secret')
-
-    with pytest.raises(api.Unusable, match=r'refused the login.*reset'):
-        _ = configured_provider(SETUP, 'a-rotated-secret').update('an-id', olds, rotated)
-    assert [call.auth for call in instance.credentialed()] == [(USERNAME, 'a-rotated-secret')]
-
-    # The next command, after the instance's reset made the rotated login its account.
-    monkeypatch.setattr(api, '_verdicts', {})
-    instance.calls.clear()
-    instance.accounts = [(USERNAME, 'a-rotated-secret')]
-
-    assert configured_provider(SETUP, 'a-rotated-secret').update('an-id', olds, rotated).outs == rotated
-    assert [call.auth for call in instance.credentialed()] == [(USERNAME, 'a-rotated-secret')]
-
-
-def test_a_moved_endpoint_on_setup_is_recorded_with_no_call(instance: Instance) -> None:
-    olds = checked(SETUP, SET_UP)
-    news = checked(SETUP, SET_UP, endpoint=MOVED, setup_endpoint='http://10.0.5.30:3000')
-    provider = configured_provider(SETUP)
-
-    assert provider.diff('an-id', olds, news).changes is True
-    assert provider.diff('an-id', olds, news).replaces == []
-    assert provider.update('an-id', olds, news).outs == news
-    assert instance.opened == []
-
-
-def test_a_configured_setup_reads_back_its_stored_bag(instance: Instance) -> None:
-    """`GET /control/status` reports the expanded interface list, not the bind address, so `listen` is not read."""
-    stored = checked(SETUP, SET_UP)
-
-    result = configured_provider(SETUP).read(f'{INSTANCE}|setup', stored)
-
-    assert result.outs == stored
-    assert result.inputs == stored
-    assert instance.writes() == []
-
-
-@pytest.mark.parametrize(
-    ('password', 'username', 'key'),
-    [
-        ('a7chars', USERNAME, base.PASSWORD_CONFIG),
-        ('a-typed-secret', '', base.USERNAME_CONFIG),
-        ('a-typed-secret', 'ad:min', base.USERNAME_CONFIG),
-    ],
-    ids=['short-password', 'empty-username', 'colon-username'],
-)
-def test_check_refuses_a_short_password_and_an_empty_username_by_key_never_by_value(
-    password: str, username: str, key: str
-) -> None:
-    provider = SETUP()
-    provider.configure(
-        dynamic.ConfigureRequest(
-            config=dynamic.Config(
-                {f'{PROJECT}:{base.USERNAME_CONFIG}': username, f'{PROJECT}:{base.PASSWORD_CONFIG}': password},
-                PROJECT,
-            )
-        )
-    )
-
-    result = provider.check(
-        {}, {'instance': INSTANCE, 'endpoint': ENDPOINT, 'setup_endpoint': SETUP_ENDPOINT, **SET_UP}
-    )
-
-    failures = [(failure.property, failure.reason) for failure in result.failures or []]
-    assert [prop for prop, _reason in failures] == [key]
-    assert all(password not in reason for _prop, reason in failures)
-    assert all(username not in reason for _prop, reason in failures if username)
-
-
-@pytest.mark.parametrize(
-    ('listen', 'endpoint', 'reason'),
-    [
-        (LISTEN, 'http://10.0.5.3:8080', 'endpoint http://10.0.5.3:8080 is not on listen.web.port 80'),
-        (
-            {**LISTEN, 'web': {'ip': '10.0.5.3', 'port': 80}},
-            'http://10.0.5.30:80',
-            'endpoint http://10.0.5.30:80 is not on listen.web.ip 10.0.5.3',
-        ),
-        ({**LISTEN, 'web': {'ip': '0.0.0.0', 'port': 0}}, ENDPOINT, 'listen.web.port 0 is not a port'),
-        ({**LISTEN, 'dns': {'ip': '0.0.0.0', 'port': 80}}, ENDPOINT, 'listen.web and listen.dns are on one port'),
-        ({**LISTEN, 'dns': {'ip': 'bogus', 'port': 53}}, ENDPOINT, "listen.dns.ip 'bogus' is not an address"),
-        ({'web': LISTEN['web']}, ENDPOINT, 'listen lacks dns'),
-    ],
-    ids=['endpoint-port', 'endpoint-host', 'port-zero', 'one-port', 'unparsed-address', 'missing-part'],
-)
-def test_check_refuses_a_listen_configure_would_refuse_or_an_endpoint_it_would_not_reach(
-    listen: dict[str, Any], endpoint: str, reason: str
-) -> None:
-    assert any(reason in failure for failure in _failures(SETUP, {'listen': listen}, endpoint=endpoint)), _failures(
-        SETUP, {'listen': listen}, endpoint=endpoint
-    )
-
-
-def test_check_accepts_the_setup_declaration() -> None:
-    assert _failures(SETUP, SET_UP) == []
 
 
 def test_a_redirect_is_a_refusal_naming_where_it_points(first_run: Instance) -> None:
     """A first-run instance redirects every path but its install routes, and following them ends nowhere useful."""
-    stored = checked(RULES, KINDS[0].declared, endpoint=SETUP_ENDPOINT)
+    stored = {'instance': INSTANCE, 'endpoint': SETUP_ENDPOINT, 'setup_endpoint': SETUP_ENDPOINT}
 
     with pytest.raises(api.Unusable, match=r'answered 302 to /control/install\.html'):
-        _ = configured_provider(RULES).read('an-id', stored)
+        _ = configured_provider().read('an-id', stored)
 
 
 def test_a_redirect_answering_a_credentialed_request_is_a_refusal(first_run: Instance) -> None:
@@ -2262,41 +1965,23 @@ def test_a_redirect_answering_a_credentialed_request_is_a_refusal(first_run: Ins
         _ = api.Api(SETUP_ENDPOINT, USERNAME, PASSWORD).get('status')
 
 
-def test_the_setup_is_a_kind_with_the_shared_lifecycle(instance: Instance) -> None:
-    """Its id is the instance and the kind; a changed instance replaces; delete calls nothing."""
-    olds = checked(SETUP, SET_UP)
-    provider = configured_provider(SETUP)
-
-    assert provider.diff('an-id', olds, checked(SETUP, SET_UP, instance=BOB)).replaces == ['instance']
-    assert provider.diff('an-id', olds, olds).changes is False
-    provider.delete('an-id', olds)
-    assert instance.opened == []
-
-
-#: Each kind's resource class, with what a declaration passes it besides the instance and the endpoints.
-RESOURCES: tuple[tuple[Callable[..., dynamic.Resource], dict[str, Any]], ...] = (
-    (adguard.AdGuardSetup, SET_UP),
-    (adguard.AdGuardUserRules, {'rules': KINDS[0].declared['rules']}),
-    (adguard.AdGuardDnsServer, KINDS[1].declared),
-    (adguard.AdGuardFiltering, KINDS[2].declared),
-    (adguard.AdGuardFilterLists, KINDS[3].declared),
-    (adguard.AdGuardClients, KINDS[4].declared),
-    (adguard.AdGuardLogSettings, KINDS[5].declared),
-)
+# --------------------------------------------------------------------------
+# Through the engine.
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ('resource', 'sections'), RESOURCES, ids=[getattr(cls, '__name__', '') for cls, _ in RESOURCES]
-)
-async def test_every_kind_declares_through_the_engine_and_resolves_its_outputs(
-    resource: Callable[..., dynamic.Resource], sections: dict[str, Any]
-) -> None:
+async def test_the_resource_declares_through_the_engine_and_resolves_its_outputs() -> None:
     """The SDK holds a resolved output to its annotation, and refuses a dict where the class says a `TypedDict`."""
     _ = await run_with(Recorder(), stack='dns')
     async with declaring():
-        declared = resource('kind', instance=INSTANCE, endpoint=ENDPOINT, setup_endpoint=SETUP_ENDPOINT, **sections)
+        resource = adguard.AdGuardConfiguration(
+            'alice-configuration',
+            instance=INSTANCE,
+            endpoint=ENDPOINT,
+            setup_endpoint=SETUP_ENDPOINT,
+            listen=cast('adguard.Listen', LISTEN),
+            configuration=cast('adguard.Configuration', DECLARED),
+        )
 
-    for section, value in sections.items():
-        output = getattr(declared, section)
-        assert await output.future() == as_engine(value)
+    assert await resource.instance.future() == INSTANCE
+    assert await resource.endpoint.future() == ENDPOINT

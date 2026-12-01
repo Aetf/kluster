@@ -3210,20 +3210,23 @@ knob is what covers a gateway that is off the overlay for a reason
 (§2.5).
 
 The `dns` stack is deliberately the other way round: an unreachable
-resolver fails its own resources, and the zones and the other
-resolver's resources converge wherever their steps had already started
-(framework/ci.md §2). Once a step fails the engine starts no further
-one, so in the steady state, where no setup changes and every step
-starts at once, that is all of them; a kind still waiting on a setup
-being created or updated does not run, and neither does a write of the
-DNS server's settings waiting for the same write on the resolver before it
-(declarative/dns.md §3). The two are asymmetric because the
+resolver fails its own resource, and the zones converge wherever their
+steps had already started (framework/ci.md §2). Once a step fails the
+engine starts no further one, and the resolvers are configured one
+after the other, in the order `conventions.gateway.RESOLVERS` gives
+them, so that no two restart their DNS listeners at once
+(declarative/dns.md §3): a resolver whose configuration failed holds
+the next resolver's configuration until the next run. While the first
+resolver is down, a merged change to the rule list waits for it to
+answer again before it reaches the second, unless
+`mise x uv -- uv run ci-stack dns up --target <URN>` updates the
+second resolver's `AdGuardConfiguration` alone. The two are asymmetric because the
 gateway is `physical`'s own management path, so a plan made without
 reaching it would describe a device the apply cannot touch either,
 while a resolver is a leaf whose absence says nothing about the records
 at the registrar. The `dns` join waits for the first of the two
 resolvers to answer, which proves the run's own route through the
-gateway (§2.2), so one resolver down fails its own resources and both
+gateway (§2.2), so one resolver down fails its own resource and both
 down, or the gateway, fail the job at the join.
 
 -   **ZeroTier container down on the UDM** — trigger: physical-stack CI runs
@@ -3267,10 +3270,10 @@ down, or the gateway, fail the job at the join.
     members' direct paths still work throughout), and no device opens
     the tunnel during a replacement. Then run
     `mise x uv -- uv run ci-stack dns up --refresh` from the checkout that
-    holds `.credentials/`: its refresh finds each resolver holding none
-    of its resources, and its update re-creates them, each resolver's
-    first-run setup making the account with the stack's own login
-    before the rest of the configuration is written
+    holds `.credentials/`: its refresh finds each resolver holding no
+    configuration, and its update creates each resolver's resource
+    again, the first-run setup making the account with the stack's own
+    login before the rest of the configuration is written
     (declarative/dns.md §3). Nothing is typed into a wizard and no
     account is written by hand. The run goes from the checkout because
     CI's deploy is a plain `up`, which reads no instance, and the
@@ -3280,7 +3283,7 @@ down, or the gateway, fail the job at the join.
     resolver's state directory has to be writable by its machine, or
     the instance exits before its wizard starts (`kluster-ops#515`).
 -   **A resolver's login rotated, or its account lost** — trigger: a
-    new `adguardPassword`, or a setup refusing the stack's login. No
+    new `adguardPassword`, or a resolver refusing the stack's login. No
     endpoint changes an account, so each resolver is reset in turn, and
     **no `up` of the stack may record the new login before the last
     pass** — CI's `up-dns` included, which runs the moment a new
@@ -3294,20 +3297,21 @@ down, or the gateway, fail the job at the join.
         `credentials derived adguard record`, and keep the changed
         `Pulumi.dns.yaml` off `main` until step 5.
     2.  Reset the resolver `conventions.gateway.RESOLVERS` names first,
-        since the other's DNS server settings wait for its
+        since the other's configuration waits for its
         (declarative/dns.md §3): stop its machine with
         `systemctl stop systemd-nspawn@<name>.service`, which its
         restart policy does not act on; move
         `/data/custom/machines/<name>/state/AdGuardHome.yaml` aside, and
         start the machine again, which then comes up in first run.
     3.  Run `mise x uv -- uv run ci-stack dns up --refresh --continue-on-error`.
-        Its refresh drops the reset resolver's resources, and its update
+        Its refresh drops the reset resolver's resource, and its update
         sets that resolver up and writes its whole configuration. Where
-        the login rotated, it exits non-zero at the other resolver's
-        setup, which refuses the new login, at the cost of that one
-        refused login; without `--continue-on-error` that refusal stops
-        the run before the reset resolver's configuration is written.
-        The other resolver serves meanwhile on its configuration.
+        the login rotated, it then exits non-zero at the other
+        resolver's configuration, which refuses the new login, at the
+        cost of that one refused login; `--continue-on-error` lets every
+        step that does not wait on that resolver finish past the
+        refusal. The other resolver serves meanwhile on its
+        configuration.
     4.  Reset the other resolver as step 2 resets the first, and run
         `mise x uv -- uv run ci-stack dns up --refresh`.
     5.  End with a plain `mise x uv -- uv run ci-stack dns up`, which records

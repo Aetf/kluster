@@ -1,4 +1,4 @@
-"""The transport, and the one verdict per instance that every request waits on.
+"""The transport, and what an instance is before it is sent the login.
 
 **The transport.** Every request goes to `<endpoint>/control/<path>`, and a
 credentialed one carries the login as HTTP basic authentication, which the
@@ -19,7 +19,7 @@ reaches a dynamic provider with every number a float, and the instance decodes
 its integer fields with Go's `encoding/json`, which refuses `24.0` for a
 `uint32`. So `wire` writes a float that holds a whole number as an integer.
 
-**The classification** says what an instance is before any kind sends it the
+**The classification** says what an instance is before anything sends it the
 login, from at most three requests:
 
 1.  `GET <endpoint>/control/status` with no credentials, which the instance's
@@ -35,62 +35,43 @@ login, from at most three requests:
 
 The API's port is asked first, so a configured instance never sees a request on
 the setup port, and a caller that reaches the API's port alone waits on the
-other only when the API is down.
+other only when the API is down. Every other verdict raises `Unusable`, and a
+request that fails some other way -- an answer broken off after the login went
+out -- raises as one too, so the login is never sent a second time.
 
-**The verdict is held for the life of the plugin process**, one per
-`(endpoint, credential fingerprint)`. A process serves one phase of a command,
-up to four operations at once: a `pulumi up` runs its preview and its update in
-two, and under `--refresh` each phase runs its refresh in a process of its own.
-So the classification sends the login once per instance per process, however
-many resources the instance has and whatever order the engine reads them in,
-and a kind's later requests carry it only to an instance found configured with
-it. An unusable verdict -- refused, accountless, unreachable, or a
-classification whose request failed some other way -- raises again from the
-memo, sending nothing. A first-run verdict becomes "configured" once the setup
-has configured the instance (`configured`).
-
-**A refused login costs one failed login per instance per command**, across
-those processes, against an instance that blocks the caller's address for
-fifteen minutes after five. Planning sends no login, since `check` and `diff`
-call no instance, and a refresh that is refused fails its phase and so the
-command. The login a phase carries is not always the configured one: the
-`pulumi-python` provider records the stack's configuration in state at every
-update, failed ones included, and a refresh is served with the recorded one. So
-a refreshing command sends the recorded login in its refreshes and the current
-one only in its update, which runs only if those refreshes were accepted; and
-after a wrong login has been recorded, a refreshing command keeps sending it
-whatever the configuration now says, until a plain `pulumi up` records the
-current one.
-
-**Why a lock rather than a library**: the guarded section is one bounded
-exchange, and what it has to guarantee is single flight -- that concurrent
-callers asking about one instance share one exchange. The standard library has
-no single-flight memo, and `functools.cache` computes once per concurrent
-caller. One module-level lock is held across the whole classification of one
-instance, the shape the plugin host guards its own provider cache in.
+**A refused login costs one failed login per instance per command**, against
+an instance that blocks the caller's address for fifteen minutes after five.
+Each operation that dials an instance classifies it once, and one resource
+configures an instance (`configuration`), so a command's first refusal on an
+instance fails that resource's step and the command. Planning sends no login,
+since `check` and `diff` call no instance. The login a step carries is not
+always the configured one: the `pulumi-python` provider records the stack's
+configuration in state at every update, failed ones included, and a refresh is
+served with the recorded one (framework/pulumi.md §5.3 E13). So a refreshing
+command sends the recorded login in its refreshes and the current one only in
+its update, which runs only if those refreshes were accepted; and after a
+wrong login has been recorded, a refreshing command keeps sending it whatever
+the configuration now says, until a plain `pulumi up` records the current one.
 """
 
 from __future__ import annotations
 
 import enum
-import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Literal
 
 import requests
 from requests.auth import HTTPBasicAuth
-
-from kluster.providers.configured import fingerprint
 
 __all__ = (
     'DOWNLOAD_TIMEOUT',
     'TIMEOUT',
     'UNANSWERED',
     'Api',
+    'Get',
     'Unusable',
     'Verdict',
     'classify',
-    'configured',
     'described',
     'wire',
 )
@@ -104,6 +85,10 @@ TIMEOUT = 15
 #: which is its server's five-minute write timeout (`home/httpclient.go`,
 #: `home/web.go` `writeTimeout`), so the request is given that and a margin.
 DOWNLOAD_TIMEOUT = 330
+
+
+#: A section module's read of one path under `/control/`: the instance's answer, decoded.
+type Get = Callable[[str], Any]
 
 
 class Verdict(enum.Enum):
@@ -180,67 +165,42 @@ def _refused(response: requests.Response, method: str, path: str) -> None:
         raise requests.HTTPError(f'{method} /control/{path} answered {described(response)}')
 
 
-#: Every verdict this process reached, by `(endpoint, credential fingerprint)`:
-#: a `Verdict`, or the reason an unusable instance is refused with.
-_verdicts: dict[tuple[str, str], Verdict | str] = {}
-_lock = threading.Lock()
-
 #: A connection that never produced an answer: refused, reset, or timed out.
 UNANSWERED = (requests.ConnectionError, requests.Timeout)
 
 
 def classify(endpoint: str, setup_endpoint: str, username: str, password: str) -> Verdict:
     """What the instance at `endpoint` is to this login; `Unusable` where it is neither configured nor in first run."""
-    key = _key(endpoint, username, password)
-    with _lock:
-        held = _verdicts.get(key)
-        if held is None:
-            try:
-                held = _classified(endpoint.rstrip('/'), setup_endpoint.rstrip('/'), username, password)
-            except requests.RequestException as broken:
-                # An answer can still break off after the login went out, so
-                # this too is a verdict, or every resource would send it again.
-                held = f'classifying {endpoint} failed: {type(broken).__name__}: {broken}'
-            _verdicts[key] = held
-    if isinstance(held, str):
-        raise Unusable(held)
-    return held
+    try:
+        return _classified(endpoint.rstrip('/'), setup_endpoint.rstrip('/'), username, password)
+    except requests.RequestException as broken:
+        raise Unusable(f'classifying {endpoint} failed: {type(broken).__name__}: {broken}') from broken
 
 
-def configured(endpoint: str, username: str, password: str) -> None:
-    """Record that the instance at `endpoint` now holds this login as its account."""
-    with _lock:
-        _verdicts[_key(endpoint, username, password)] = Verdict.CONFIGURED
-
-
-def _key(endpoint: str, username: str, password: str) -> tuple[str, str]:
-    return endpoint.rstrip('/'), fingerprint(f'{username}:{password}')
-
-
-def _classified(endpoint: str, setup_endpoint: str, username: str, password: str) -> Verdict | str:
+def _classified(endpoint: str, setup_endpoint: str, username: str, password: str) -> Verdict:
     try:
         anonymous = Api(endpoint).answer('GET', 'status')
     except UNANSWERED as down:
         return _first_run_or_down(endpoint, setup_endpoint, down)
     if anonymous.status_code == 200:
-        return (
+        raise Unusable(
             f'{endpoint} answers without a login: the instance holds no account, so anyone who reaches it can '
             'configure it. Only the first-run setup makes an account; reset the instance (move its '
             'AdGuardHome.yaml aside and restart its machine) and run again with --refresh.'
         )
     if anonymous.status_code != 401:
-        return (
+        raise Unusable(
             f'GET {endpoint}/control/status answered {described(anonymous)}, which is neither an instance with an '
             'account (401) nor one without (200)'
         )
     try:
         answered = Api(endpoint, username, password).answer('GET', 'status')
     except UNANSWERED as down:
-        return f'{endpoint} stopped answering while it was being classified: {down}'
+        raise Unusable(f'{endpoint} stopped answering while it was being classified: {down}') from down
     if answered.status_code == 200:
         return Verdict.CONFIGURED
     if answered.status_code == 401:
-        return (
+        raise Unusable(
             f'{endpoint} refused the login in adguardUsername and adguardPassword (401). Either it is not the '
             "instance's account, or the instance has blocked this address for 15 minutes after five refused "
             'logins; the answer does not tell the two apart. A run sends the login once per instance, so five '
@@ -249,17 +209,19 @@ def _classified(endpoint: str, setup_endpoint: str, username: str, password: str
             'account: a rotated or lost login takes a reset of the instance (move its AdGuardHome.yaml aside and '
             'restart its machine).'
         )
-    return f'GET {endpoint}/control/status with the login answered {described(answered)}'
+    raise Unusable(f'GET {endpoint}/control/status with the login answered {described(answered)}')
 
 
-def _first_run_or_down(endpoint: str, setup_endpoint: str, down: Exception) -> Verdict | str:
+def _first_run_or_down(endpoint: str, setup_endpoint: str, down: Exception) -> Verdict:
     try:
         wizard = Api(setup_endpoint).answer('GET', 'install/get_addresses')
     except UNANSWERED as also:
-        return f'the instance is unreachable: {endpoint} ({down}) and its setup at {setup_endpoint} ({also})'
+        raise Unusable(
+            f'the instance is unreachable: {endpoint} ({down}) and its setup at {setup_endpoint} ({also})'
+        ) from also
     if wizard.status_code == 200:
         return Verdict.FIRST_RUN
-    return (
+    raise Unusable(
         f'{endpoint} is unreachable ({down}), and {setup_endpoint}/control/install/get_addresses answered '
         f'{described(wizard)}, which is not an instance in first run'
     )

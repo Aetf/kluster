@@ -23,14 +23,13 @@ from __future__ import annotations
 from kluster.components.dns.base import BASE_RECORDS
 from kluster.components.dns.legacy import LEGACY
 from kluster.components.dns.record import Block, Record, zone_records
-from kluster.components.dns.resolver import AdGuardConfiguration, ResolverConfiguration
+from kluster.components.dns.resolver import ResolverConfiguration
 from kluster.components.dns.rewrites import Blocklist, Rewrite, RuleBlock
 from kluster.components.dns.zone import ManagedZone
 
 __all__ = (
     'BASE_RECORDS',
     'LEGACY',
-    'AdGuardConfiguration',
     'Block',
     'Blocklist',
     'ManagedZone',

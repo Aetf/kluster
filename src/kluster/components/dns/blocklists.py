@@ -1,8 +1,9 @@
 """The hosts one client may not resolve, with the client the instances hold for it.
 
-Data in the `dns` program's own area: the client as `AdGuardClients` takes it,
-and its hosts, one per line in `ps4-hosts.txt` beside this module, because a
-list that long is data rather than code (style/python.md). The client set both
+Data in the `dns` program's own area: the client as the AdGuard provider's
+`clients` section takes it, and its hosts, one per line in `ps4-hosts.txt`
+beside this module, because a list that long is data rather than code
+(style/python.md). The client set both
 instances hold is drawn from these rows (`rewrites.blocklist_clients`), so a
 rule names no client an instance lacks.
 

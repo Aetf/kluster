@@ -37,7 +37,7 @@ from kluster.components.dns.aliases import ALIASES
 from kluster.components.dns.blocklists import PS4_UPDATES, PS4_UPDATES_SOURCE
 from kluster.components.dns.legacy import LEGACY
 from kluster.components.dns.record import zone_records
-from kluster.components.dns.resolver import AdGuardConfiguration, ResolverConfiguration
+from kluster.components.dns.resolver import ResolverConfiguration
 from kluster.components.dns.rewrites import (
     RuleBlock,
     gateway_rewrites,
@@ -47,6 +47,7 @@ from kluster.components.dns.rewrites import (
 )
 from kluster.components.dns.zone import ManagedZone
 from kluster.lib import stack_addresses
+from kluster.providers.adguard import Configuration
 
 #: Where the zones token is read: at the line that builds the provider it
 #: configures, and nowhere else (rfc-002 §8.1). The key is this project's, not
@@ -103,19 +104,25 @@ async def main() -> None:
     # login -- the provider reads it in `configure` (framework/pulumi.md
     # §5.2) -- and where each instance is reached is the census's answer
     # rather than a key this stack carries. No two instances restart their
-    # DNS listeners at once: each one's restarting writes go behind the
+    # DNS listeners at once: each one's configuration goes behind the
     # previous one's, in the census's order (`ResolverConfiguration`).
     configuration = resolver_configuration()
     previous: tuple[pulumi.Resource, ...] = ()
     for resolver in conventions.gateway.RESOLVERS:
-        component = ResolverConfiguration(resolver.name, resolver=resolver, configuration=configuration, after=previous)
-        previous = component.restarting
+        component = ResolverConfiguration(
+            resolver.name,
+            resolver=resolver,
+            listen=resolver_settings.LISTEN,
+            configuration=configuration,
+            after=previous,
+        )
+        previous = (component.configuration,)
 
     # Machine facts: `apps` needs the zone ids to declare its own records.
     pulumi.export('zone_ids', {zone: managed.zone.id for zone, managed in zones.items()})
 
 
-def resolver_configuration() -> AdGuardConfiguration:
+def resolver_configuration() -> Configuration:
     """The one configuration both resolvers are handed.
 
     The rule list is derived from the censuses it answers for, in the order it
