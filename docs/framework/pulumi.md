@@ -183,16 +183,16 @@ async def _certificate(self) -> str:
     return resp.text
 ```
 
-For blocking (synchronous) work, wrap it with `putils.background` to run it in
-a thread instead of stalling the event loop:
+For blocking (synchronous) work, run it in a thread with `asyncio.to_thread`
+instead of stalling the event loop:
 
 ```python
-from putils import background
+import asyncio
 
 
 async def _machine_config(self) -> str:
     ip = await resolve(self.vm.ip)
-    return await background(render_heavy_template)(ip)
+    return await asyncio.to_thread(render_heavy_template, ip)
 ```
 
 #### A physical dependency without consuming an output

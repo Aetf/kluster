@@ -60,6 +60,7 @@ nobody can reach or whose dumps nobody can open, so nothing is planned.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -76,7 +77,7 @@ from kluster.components.state_backend.hooks import Replacement
 from kluster.lib.state_backend import committed, render, settings
 from kluster.providers.oci_objects import ArtifactObject
 from kluster.providers.postgres_tls import Readiness
-from putils import Component, async_output, background, resolve
+from putils import Component, async_output, resolve
 
 __all__ = (
     'ANYWHERE',
@@ -512,7 +513,7 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
             self.dump_key.application_key_id, self.dump_key.application_key, self.dump_bucket.bucket_id
         )
         machine = self._machine(dump_key_id=dump_key_id, dump_key=dump_key, bucket_id=bucket_id)
-        ignition = await background(render.render_ignition)(machine)
+        ignition = await asyncio.to_thread(render.render_ignition, machine)
         return {'user_data': base64.b64encode(ignition.encode()).decode()}
 
     async def _bill_of_materials(self) -> dict[str, str]:
