@@ -2,12 +2,12 @@
 
 A record is a comment whose first line is `HEADING`, followed by lines a
 person reads and, last, a fenced `json` block the program reads. `dispatch
-claim` and `dispatch queue` post one before they apply the label; `dispatch
-abandon` and `dispatch merge` post an `end` record.
+claim` posts one before it applies the label; `dispatch abandon` and
+`dispatch merge` post an `end` record.
 
 **A dispatch is one brief's**, and its `Name` is the workspace and branch
 the brief's front matter names. An issue carries any number of dispatches
-at once, each its own: a claim or queue record whose name a live dispatch
+at once, each its own: a claim record whose name a live dispatch
 already has amends that dispatch, and one with another name starts another.
 An `end` record ends the dispatches it names, and one that names none, as
 every `end` written before records named them does, ends every dispatch
@@ -26,8 +26,8 @@ the event, the session, the issue, the role, the owned paths, the workspace
 and the branch, and the names an `end` ends — and every other front-matter
 field rides along unread, so a brief field added later leaves every earlier
 record readable. A record whose `version` is newer than `VERSION`, whose
-front matter names another issue than the one it sits on, or a claim or
-queue record with no front matter, does not read.
+front matter names another issue than the one it sits on, or a claim
+record with no front matter, does not read.
 
 The ledger repository is private, so a record may carry what a brief carries.
 """
@@ -62,8 +62,6 @@ class Event(enum.StrEnum):
 
     #: A dispatch, by `dispatch claim`.
     CLAIM = 'claim'
-    #: A dispatch into the cloud queue, by `dispatch queue`.
-    QUEUE = 'queue'
     #: The end of the dispatches it names, by `dispatch abandon` and `dispatch merge`.
     END = 'end'
 
@@ -236,7 +234,7 @@ def parse(issue: int, comment: Comment) -> Record | None:
 
 @dataclass(frozen=True)
 class Dispatch:
-    """One brief's dispatch on an issue: the records of its name, oldest first, each a claim or a queue."""
+    """One brief's dispatch on an issue: the records of its name, oldest first, each a claim."""
 
     issue: int
     name: Name
@@ -251,7 +249,7 @@ class Dispatch:
     def front(self) -> Front:
         """The latest record's front matter."""
         front = self.live.front
-        assert front is not None, 'a claim or queue record carries its front matter (`parse`)'
+        assert front is not None, 'a claim record carries its front matter (`parse`)'
         return front
 
     @property
@@ -295,7 +293,7 @@ def read(issue: int, comments: Sequence[Comment]) -> History:
             continue
         if found.start:
             end(list(standing))
-        assert found.front is not None, 'a claim or queue record carries its front matter (`parse`)'
+        assert found.front is not None, 'a claim record carries its front matter (`parse`)'
         standing.setdefault(found.front.name, []).append(found)
     live = tuple(Dispatch(issue, name, tuple(records)) for name, records in standing.items())
     return History(issue=issue, live=live, ended=tuple(ended))

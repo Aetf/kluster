@@ -12,8 +12,8 @@ rules, **this repository wins**. The known deltas:
 -   Formatting and import order are `ruff`'s, not `pyink`/`isort`'s;
     line length and quote style come from `pyproject.toml`.
 -   Type annotations are not "encouraged", they are required:
-    `basedpyright` strict passes clean on `src/`, `tests/` and
-    `deploy/` (AGENTS.md has the enforced relaxations).
+    `basedpyright` strict passes clean on `src/` and `tests/` (AGENTS.md
+    has the enforced relaxations).
 -   Docstrings follow the Google shape but the comment discipline of
     [README.md](README.md): contract only, no narration.
 

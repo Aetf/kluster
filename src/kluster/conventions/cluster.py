@@ -162,7 +162,7 @@ API_CLIENT_LABEL: Mapping[str, str] = MappingProxyType({f'{LABEL_DOMAIN}/api-cli
 #: writes pods, or one that writes an object a controller starts pods from
 #: with labels the object carries, such as a workload's template or a CNPG
 #: `Cluster`'s `inheritedMetadata`. So a compromised application pod
-#: (threat-model.md §2.6, §2.9) sends as the relay's account only where its
+#: (threat-model.md §2.5, §2.8) sends as the relay's account only where its
 #: own declaration labels its pods, as long as no application pod holds such
 #: a role. A restore drill's role creates `Cluster`s under any name, which
 #: is such a role, and the guarantee holds for it at admission: the drill's

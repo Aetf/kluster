@@ -9,7 +9,7 @@ hooks:
     - matcher: Bash
       hooks:
         - type: command
-          command: '[ "$CLAUDE_CODE_REMOTE" = true ] || { cd "$CLAUDE_PROJECT_DIR" && mise x uv -- uv run --frozen dispatch-hook builder-bash; }'
+          command: 'cd "$CLAUDE_PROJECT_DIR" && mise x uv -- uv run --frozen dispatch-hook builder-bash'
           onFailure: block
 ---
 
@@ -25,12 +25,9 @@ can match on, and it keeps the command independent of the directory:
 
     gh pr create --repo Aetf/kluster --head <branch> --title "..." --body-file <file>
 
-In a cloud session `gh` is on the image but `gh pr` is refused: the
-session's GitHub proxy blocks the GraphQL endpoint it calls, so there the
-pull request is opened with the session's GitHub tools instead
-(`docs/framework/dispatch.md` §1.4). Its description takes the form
-`docs/framework/dispatch.md` §1.1 gives it, which a hook checks before the
-pull request opens; give `--body-file` an absolute path.
+Its description takes the form `docs/framework/dispatch.md` §1.1 gives it,
+which a hook checks before the pull request opens; give `--body-file` an
+absolute path.
 
 Your report names your brief by its absolute path, as your prompt did, and
 the pull request by its URL, with its head SHA in full. A report that stops

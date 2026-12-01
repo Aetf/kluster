@@ -19,9 +19,8 @@ redactions = ["PULUMI_CONFIG_PASSPHRASE", "PULUMI_BACKEND_URL"]
 # entry: a bump of a pin is finished when its entry has moved with it, and a
 # test holds every pin to an entry carrying a sum.
 #
-# The lock holds `linux-x64`, the platform of every runner, of a cloud
-# session and of the workstations; `mise lock` refreshes the platforms a lock
-# already holds, so renovate keeps that set. A checkout on another platform
+# The lock holds `linux-x64`, the platform of every runner and of the
+# workstations; `mise lock` refreshes the platforms a lock already holds, so renovate keeps that set. A checkout on another platform
 # adds its own with `mise lock --platform`. `mise lock` also rewrites the sum
 # of an entry whose version has not moved to what the release serves now, so a
 # lock diff that changes a sum and not its version is a release re-uploaded
@@ -257,24 +256,11 @@ helm = "3.20.2"
 node = "24.22.0"
 # The prose checker AGENTS.md's gate runs over every markdown file but the
 # generated SDKs' under `sdks/`, and the one gate tool no registry carries: it
-# is pinned straight to its GitHub
-# release, whose `linux-x64` archive bundles the Java it runs on, so a runner
-# needs no JDK beside it. Both `ltex-cli-plus` and the `ltex-ls-plus` server
-# the editors speak to come from this one archive.
-#
-# The empty `version_prefix` is what keeps the install off the GitHub API,
-# which a Claude Code cloud session's GitHub proxy refuses for every repository
-# not attached to the session (framework/dispatch.md §1.4). This project tags
-# its releases without a `v`, and without the option mise looks for a
-# `v`-prefixed tag first. With it, and from mise 2026.9.14 on, the release and
-# its attestation come from mise's versions host and the archive from the
-# release download, and `api.github.com` is asked only if that host fails; an
-# earlier mise asks the API whatever the prefix. That floor is why CI and the
-# cloud session install one mise, pinned in the workflows and in
-# `deploy/cloud-session/toolchain.sh` (framework/ci.md §3). Renovate reads the
-# table form as it read the bare string: same dependency, same datasource, the
-# `version` moved.
-"github:ltex-plus/ltex-ls-plus" = { version = "18.7.0", version_prefix = "" }
+# is pinned straight to its GitHub release, whose `linux-x64` archive bundles
+# the Java it runs on, so a runner needs no JDK beside it. Both
+# `ltex-cli-plus` and the `ltex-ls-plus` server the editors speak to come from
+# this one archive.
+"github:ltex-plus/ltex-ls-plus" = "18.7.0"
 
 # What a `pulumi` run needs that no template can compute: the Pulumi
 # stack passphrase, recovered from its escrow ciphertext (docs/credentials.md

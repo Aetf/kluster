@@ -63,7 +63,7 @@ device it is — so there is nothing to cross-check, and this program admits
 nothing it does not declare to reach the rules' final `accept`. One admission
 is made outside it: the legacy cluster's CI authorizes a fresh identity per job
 at Central until that cluster retires, an accepted residual (threat-model.md
-§2.10), and those members draw their addresses from the assignment pools. The
+§2.9), and those members draw their addresses from the assignment pools. The
 gateway's entry follows the bring-up, because a ZeroTier identity is minted by
 the daemon's first run and that daemon is a container the gateway delivers: the
 ceremony reads the minted id off the device and records the entry as a commit

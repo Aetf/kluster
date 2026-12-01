@@ -10,17 +10,16 @@ happens to say.
 The merge is exercised two ways: in-process, over configurations written here,
 for what it keeps and what it refuses; and as the init container runs it, in
 the server's image, ahead of the server, which then answers its callers. The
-cases that run an image run the one `Pulumi.yaml` pins, with podman, as the pod
-runs it: the declared command, user and environment, a Secret's key read as
-the controller opens it, with every capability
-dropped, on a read-only root that podman adds no scratch filesystem and no
-password-file entry to, with a scratch filesystem at each mount. The callers
-ask from a container of the curl image `Pulumi.yaml` pins, which holds the
-network the others join and gives it the callers' addresses. They run as
-`pinned_image` has it: skipped where podman is not on `PATH`, as in a cloud
-session, and failed on CI's runner, which has podman; each image pulled by its
-digest; and every container carrying `--rm`, a `--timeout` and the module's
-label (framework/testing.md §1).
+cases that run an image run the one `Pulumi.yaml` pins, with podman, as the
+pod runs it: the declared command, user and environment, a Secret's key read
+as the controller opens it, with every capability dropped, on a read-only root
+that podman adds no scratch filesystem and no password-file entry to, with a
+scratch filesystem at each mount. The callers ask from a container of the curl
+image `Pulumi.yaml` pins, which holds the network the others join and gives it
+the callers' addresses. They run as `pinned_image` has it: skipped where
+podman is not on `PATH`, and failed on CI's runner, which has podman; each
+image pulled by its digest; and every container carrying `--rm`, a `--timeout`
+and the module's label (framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: the sections and
 keys of qBittorrent's configuration at the pinned release, and those an older

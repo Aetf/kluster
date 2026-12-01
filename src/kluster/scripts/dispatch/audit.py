@@ -82,21 +82,17 @@ def audit(forge: Forge, workspaces: Sequence[str]) -> list[Finding]:
     ]
     log.info('reading the records of every claimed issue')
     named: set[str] = set()
-    claimed = {issue.number: issue for label in ledger.CLAIMS for issue in forge.issues(label=label)}
-    for number, issue in sorted(claimed.items()):
+    for number in sorted(issue.number for issue in forge.issues(label=ledger.CLAIMED)):
         try:
             live = record.dispatches(number, forge.comments(number))
         except record.RecordUnreadable as exc:
             findings.append(Finding(Anomaly.RECORD_UNREADABLE, f'#{number}', str(exc)))
             continue
         if not live:
-            labels = ', '.join(f'`{label}`' for label in ledger.CLAIMS if label in issue.labels)
-            findings.append(Finding(Anomaly.CLAIM_WITHOUT_RECORD, f'#{number}', f'carries {labels}'))
+            findings.append(Finding(Anomaly.CLAIM_WITHOUT_RECORD, f'#{number}', f'carries `{ledger.CLAIMED}`'))
             continue
         named |= {d.name.workspace for d in live if d.name.workspace is not None}
-        building = ledger.CLAIMED in issue.labels and any(
-            r.front is not None and r.front.role is Role.BUILDER for d in live for r in d.records
-        )
+        building = any(r.front is not None and r.front.role is Role.BUILDER for d in live for r in d.records)
         if building and number not in referenced:
             findings.append(Finding(Anomaly.CLAIM_WITHOUT_PULL, f'#{number}', 'is claimed for a build'))
         findings += [

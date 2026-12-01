@@ -5,14 +5,13 @@ the work — how it is dispatched, reviewed, and reported — is
 [docs/framework/dispatch.md](docs/framework/dispatch.md).
 
 Claude Code reaches this file through the root `CLAUDE.md`, which
-imports it, so every session reads it, local or cloud. The rest of what
-a session needs is in the repository's `.claude/`: the role definitions
-in `agents/`, and `settings.json`, which holds what every session here
-runs under. Today that is the hooks and the deny rules that hold a
-session to the dispatch protocol
-([dispatch.md](docs/framework/dispatch.md) §2.2), the hook that installs
-a cloud session's tools, and the exclusion that keeps a workspace's own
-copy of these instructions from loading as a second set. Those are the
+imports it, so every session reads it. The rest of what a session needs
+is in the repository's `.claude/`: the role definitions in `agents/`,
+and `settings.json`, which holds what every session here runs under.
+Today that is the hooks and the deny rules that hold a session to the
+dispatch protocol ([dispatch.md](docs/framework/dispatch.md) §2.2), and
+the exclusion that keeps a workspace's own copy of these instructions
+from loading as a second set. Those are the
 only tracked paths under `.claude/`, each named in `.gitignore`;
 everything else there is ignored, and a setting or permission rule of
 one's own goes in the ignored `.claude/settings.local.json` — saved to
@@ -76,8 +75,8 @@ ships with it rather than after it.
     `pulumi.run` entrypoint and tests — in tests, await `.future()` instead).
   - `__main__.py` must stay a real file (not a console-script symlink): the
     script's `sys.exit` would kill the `pulumi.run` async entrypoint.
-* Python code standard, enforced on everything under `src/`, `tests/`, and
-  `deploy/`: **fully type-annotated, and `basedpyright` strict passes clean**.
+* Python code standard, enforced on everything under `src/` and `tests/`:
+  **fully type-annotated, and `basedpyright` strict passes clean**.
   Config lives in `pyproject.toml`; the only project-wide relaxations
   are `reportAny`/`reportExplicitAny`/`reportUnusedCallResult`, which
   fight a provider-SDK codebase more than they help. A module that is
@@ -308,8 +307,6 @@ These references are not provenance, and stay:
   `settings.json`: a workspace root is a checkout, so a file written
   anywhere else in it is a repository path that the next `jj` command
   snapshots into the change.
-  A cloud session's clone is its workspace instead, and works with git:
-  [dispatch.md](docs/framework/dispatch.md) §1.4.
 * **At the moment of a push, `@` is empty and `@-` is the work.**
   That invariant is the rule, and `jj new` is how it is restored once a
   piece of work is done rather than a command to run unconditionally:
@@ -339,14 +336,11 @@ These references are not provenance, and stay:
   rule, the workspace that is no worktree, and the rest of the protocol
   are
   [dispatch.md](docs/framework/dispatch.md) §1.2.
-* **A builder in a `jj` workspace never fetches; the dispatcher fetches
-  and rebases.** A branch that opens behind `main` is the expected case,
+* **A builder never fetches; the dispatcher fetches and rebases.** A branch that opens behind `main` is the expected case,
   because bringing it up to date is a step of the merge rather than of
   the work. The one exception is a rebase that conflicts: that one comes
   back to the builder, onto the `main` the dispatcher's fetch has
-  already brought in, still without fetching. A cloud builder's clone
-  shares no store, and it fetches for itself
-  ([dispatch.md](docs/framework/dispatch.md) §1.4).
+  already brought in, still without fetching.
 * Implementation-period issues live in the `kluster-ops` repo, not in this
   one and not in a checked-in list. What is unimplemented *here* announces
   itself: an unwritten stack raises from its entrypoint; a seed whose mint

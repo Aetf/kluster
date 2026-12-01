@@ -9,15 +9,14 @@ say. The server's pin is the test's own too.
 
 The cases that run the merge, and the server after it, run the image
 `Pulumi.yaml` pins, with podman, as the pod runs it: the declared command,
-user, group and environment, with every capability dropped and no network,
-the claim and the rendered files' mount each a scratch filesystem the case
-lays the files out in. The server's callers ask from a container of the curl
-image `Pulumi.yaml` pins, which holds the network the server's container
-joins and gives it the callers' addresses. They run as `pinned_image` has it:
-skipped where podman is not on `PATH`, as in a cloud session, and failed on
-CI's runner, which has podman; each image pulled by its digest; and every
-container carrying `--rm`, a `--timeout` and the module's label
-(framework/testing.md §1).
+user, group and environment, with every capability dropped and no network, the
+claim and the rendered files' mount each a scratch filesystem the case lays
+the files out in. The server's callers ask from a container of the curl image
+`Pulumi.yaml` pins, which holds the network the server's container joins and
+gives it the callers' addresses. They run as `pinned_image` has it: skipped
+where podman is not on `PATH`, and failed on CI's runner, which has podman;
+each image pulled by its digest; and every container carrying `--rm`, a
+`--timeout` and the module's label (framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: the elements of
 Jellyfin's network configuration (`NetworkConfiguration.cs` at v10.11.4, and

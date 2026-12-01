@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if [ \"$CLAUDE_CODE_REMOTE\" = true ]; then bash \"$CLAUDE_PROJECT_DIR\"/deploy/cloud-session/toolchain.sh; else { cd \"$CLAUDE_PROJECT_DIR\" && mise x uv -- uv run --frozen dispatch-hook session-start; } || echo '`dispatch audit` did not start at session start (dispatch.md §2.2)'; fi"
+            "command": "{ cd \"$CLAUDE_PROJECT_DIR\" && mise x uv -- uv run --frozen dispatch-hook session-start; } || echo '`dispatch audit` did not start at session start (dispatch.md §2.2)'"
           }
         ]
       }
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] || { cd \"$CLAUDE_PROJECT_DIR\" && mise x uv -- uv run --frozen dispatch-hook agent; }",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && mise x uv -- uv run --frozen dispatch-hook agent",
             "onFailure": "block"
           }
         ]
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] || { cd \"$CLAUDE_PROJECT_DIR\" && mise x uv -- uv run --frozen dispatch-hook handback; }",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && mise x uv -- uv run --frozen dispatch-hook handback",
             "onFailure": "block"
           }
         ]
@@ -48,7 +48,7 @@
           {
             "type": "command",
             "if": "Bash(gh pr create *)",
-            "command": "[ \"$CLAUDE_CODE_REMOTE\" = true ] || { cd \"$CLAUDE_PROJECT_DIR\" && mise x uv -- uv run --frozen dispatch-hook pr-create; }",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && mise x uv -- uv run --frozen dispatch-hook pr-create",
             "onFailure": "block"
           }
         ]

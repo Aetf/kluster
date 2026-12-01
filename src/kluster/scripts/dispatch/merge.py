@@ -24,7 +24,7 @@ every dispatch on its branch and each on its issue whose `pr` it is, and nothing
 the issue: each issue the merge closes and left open closed, unless a
 live dispatch the merge does not end stands on it or its records do not
 read, or, where the record leaves its issue open, a comment saying what
-remains; an `end` record naming those dispatches; the claim labels off once
+remains; an `end` record naming those dispatches; the claim label off once
 no dispatch on the issue is live; and each workspace those dispatches name,
 and no live one does, forgotten and removed. Each of those steps is skipped
 where it is done already, so a close-out that stopped part way is finished by
@@ -693,7 +693,7 @@ def close_out(
     The steps: each issue the merge closes (`_closing`) closed where the
     merge left it open, unless a live dispatch the merge does not end stands
     on it or its records do not read (`_standing`); or the comment on what remains; the
-    `end` record naming the dispatches it ends; the claim labels, once no
+    `end` record naming the dispatches it ends; the claim label, once no
     dispatch on the issue is live; the workspaces of the dispatches it ends
     that no live dispatch names.
     """
@@ -719,12 +719,9 @@ def close_out(
         log.info('posting the end record on #%d for %s', number, '; '.join(map(str, ending)))
         forge.comment(number, Record(event=Event.END, session=session, ends=ending).render())
     if others:
-        log.info('leaving the claim labels on #%d, where %d dispatches stay live', number, len(others))
-    else:
-        labels = forge.issue(number).labels
-        held = [label for label in ledger.CLAIMS if label in labels]
-        if held:
-            forge.relabel(number, remove=held)
+        log.info('leaving `%s` on #%d, where %d dispatches stay live', ledger.CLAIMED, number, len(others))
+    elif ledger.CLAIMED in forge.issue(number).labels:
+        forge.relabel(number, remove=[ledger.CLAIMED])
     standing = repository.workspaces()
     kept = {d.name.workspace for d in others}
     names = dict.fromkeys(

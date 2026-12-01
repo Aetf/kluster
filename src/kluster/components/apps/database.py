@@ -52,7 +52,7 @@ One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
     `Cluster`s under any name, and a `Cluster`'s labels, annotations and
     `inheritedMetadata` reach the pods the operator starts for it, so the
     role alone would let a poisoned drill image start a pod carrying any
-    label a grant is keyed on (threat-model.md §2.6). One policy for every
+    label a grant is keyed on (threat-model.md §2.5). One policy for every
     database, `drill_admission`, holds the name, the labels, the
     annotations and the `inheritedMetadata` of each `Cluster` a drill's
     account creates or changes to the ones the drill's manifest gives, and

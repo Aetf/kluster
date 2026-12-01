@@ -32,8 +32,8 @@ import pytest
 
 ROOT = Path(__file__).parent.parent
 
-#: The platform the lock carries: every runner, a cloud session and the
-#: workstations are this one.
+#: The platform the lock carries: every runner and the workstations are this
+#: one.
 PLATFORM = 'linux-x64'
 
 #: A sum the publisher's metadata or the artifact itself gave `mise lock`. mise

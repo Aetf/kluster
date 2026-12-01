@@ -1,4 +1,4 @@
-"""`dispatch claim` and `queue` ask the model gates that read briefs about the brief, once its preconditions pass.
+"""`dispatch claim` asks the model gates that read briefs about the brief, once its preconditions pass.
 
 The gate is this repository's `conclusion`, its canon read from the
 checkout, beside copies of it the tests build, and the model a recorded
@@ -138,25 +138,21 @@ def test_the_brief_of_an_issue_outside_the_cluster_area_is_not_the_conclusion_ga
     assert [r.gate for r in verdict.brief_evidence.gates] == ['every-brief']
 
 
-@pytest.mark.parametrize('step', ['claim', 'queue'])
 def test_a_blocking_gates_finding_on_the_brief_is_logged_and_refuses_nothing(
-    tmp_path: Path, step: str, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     forge = _forge()
     asking = _asking(_blocking(tmp_path))
 
     with caplog.at_level(logging.WARNING):
-        if step == 'claim':
-            verdict = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), asking)
-        else:
-            verdict = claim.queue(forge, _dispatch(), ISSUE, serialized.read(), TEXT, asking)
+        verdict = claim.claim(forge, _dispatch(), ISSUE, serialized.read(), asking)
 
     assert verdict.brief_evidence is not None
     assert [(r.status, [e.place for e in r.findings]) for r in verdict.brief_evidence.gates] == [
         (Status.BLOCKING, [f'{SHOWN}:{FOUND}'])
     ]
     assert f'conclusion, blocking: {SHOWN}:{FOUND}' in caplog.text
-    assert not forge.issues_[ISSUE].labels.isdisjoint(ledger.CLAIMS)
+    assert ledger.CLAIMED in forge.issues_[ISSUE].labels
 
 
 def test_where_no_model_can_be_asked_the_gates_ask_nothing_and_the_claim_goes_ahead(tmp_path: Path) -> None:

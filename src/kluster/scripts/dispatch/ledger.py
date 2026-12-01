@@ -11,10 +11,6 @@ from .forge import LEDGER, Forge, Issue
 
 #: The claim of a dispatch (dispatch.md §2 rule 1).
 CLAIMED = 'in-flight'
-#: The claim of an issue queued for a cloud session (dispatch.md §1.4).
-QUEUED = 'cloud/ready'
-#: Either claim.
-CLAIMS = (CLAIMED, QUEUED)
 #: An issue the monitoring files, which carries neither `area/*` nor `kind/*`.
 ALERT = 'alert'
 #: The label families every task carries one of (dispatch.md §4).
@@ -45,12 +41,12 @@ def references(body: str) -> frozenset[int]:
 
 
 def claimed(issue: Issue) -> bool:
-    return any(label in issue.labels for label in CLAIMS)
+    return CLAIMED in issue.labels
 
 
 @dataclass(frozen=True)
 class Claims:
-    """The open issues that carry a claim label, by what their records say."""
+    """The open issues that carry the claim label, by what their records say."""
 
     #: Each issue with its live dispatches; empty where its claim label stands with none.
     live: dict[int, tuple[record.Dispatch, ...]]
@@ -59,8 +55,8 @@ class Claims:
 
 
 def claims(forge: Forge) -> Claims:
-    """Every open issue that carries a claim label, read."""
-    numbers = sorted({issue.number for label in CLAIMS for issue in forge.issues(label=label)})
+    """Every open issue that carries the claim label, read."""
+    numbers = sorted(issue.number for issue in forge.issues(label=CLAIMED))
     live: dict[int, tuple[record.Dispatch, ...]] = {}
     unreadable: dict[int, record.RecordUnreadable] = {}
     for number in numbers:
