@@ -33,6 +33,7 @@ here (credentials.md §1, rule 6).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import tempfile
 from collections.abc import Callable
@@ -42,7 +43,6 @@ from pathlib import Path
 import pulumi
 
 from kluster.lib.state_backend import permission, settings, state
-from putils import background
 
 log = logging.getLogger(__name__)
 
@@ -177,10 +177,10 @@ class Replacement:
         )
 
     async def permit(self, _args: pulumi.ResourceHookArgs) -> None:
-        await background(self.permit_now)()
+        await asyncio.to_thread(self.permit_now)
 
     async def dump(self, _args: pulumi.ResourceHookArgs) -> None:
-        _ = await background(self.dump_now)()
+        _ = await asyncio.to_thread(self.dump_now)
 
     async def restore(self, _args: pulumi.ResourceHookArgs) -> None:
-        _ = await background(self.restore_now)()
+        _ = await asyncio.to_thread(self.restore_now)

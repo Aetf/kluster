@@ -74,6 +74,8 @@ cannot afford yet (`kluster.components.monitoring.operator_objects`).
 
 from __future__ import annotations
 
+import asyncio
+
 import pulumi
 import pulumi_kubernetes as k8s
 import pulumi_random as random
@@ -100,7 +102,6 @@ from kluster.lib.release_assets import fetch_manifest
 from kluster.lib.source_files import fetch_source_files
 from kluster.lib.state_backend import committed
 from kluster.lib.versions import versions
-from putils import background
 
 
 async def main() -> None:
@@ -108,8 +109,8 @@ async def main() -> None:
 
     # Fetched before anything is declared: they read no output, and each is
     # refused unless its bytes are the pin's.
-    gateway_api_definitions = await background(fetch_manifest)(versions.manifest['gateway-api'])
-    snapshot_definitions = await background(fetch_source_files)(versions.source['external-snapshotter'])
+    gateway_api_definitions = await asyncio.to_thread(fetch_manifest, versions.manifest['gateway-api'])
+    snapshot_definitions = await asyncio.to_thread(fetch_source_files, versions.source['external-snapshotter'])
 
     # Read so that anything but a kubeconfig stops the run, naming what it
     # found: no copy in this stack's configuration, or one that is blank or

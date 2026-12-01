@@ -1,18 +1,12 @@
 """
 Pulumi/asyncio helpers.
 
-`task` and `background` wrap the boilerplate of running a coroutine or a
-blocking call from Pulumi's event loop. `async_output` and `resolve` bridge
-native async/await with Pulumi outputs; see docs/framework/pulumi.md §1.
-
-Derived from https://github.com/dingbots/putils/blob/master/putils/aws.py,
-which is where the shape of `task` and `background` comes from.
+`async_output` and `resolve` bridge native async/await with Pulumi outputs;
+see docs/framework/pulumi.md §1.
 """
 
 import asyncio
 import contextvars
-import functools
-import inspect
 import traceback
 from collections.abc import Awaitable, Callable
 from typing import Any, cast, overload
@@ -20,71 +14,7 @@ from typing import Any, cast, overload
 import pulumi
 from pulumi.output import contains_unknowns
 
-__all__ = 'async_output', 'background', 'resolve', 'task'
-
-
-type Nested[T] = T | Awaitable[Nested[T]]
-
-
-async def unwrap[T](value: Nested[T]) -> T:
-    """
-    Resolve all the awaitables, returing a simple value.
-
-    This is to make sure awaitables boxing awaitables get handled.
-    This shouldn't happen in proper programs, but async can be hard.
-    """
-    # Implemented using recursive function to satisfy the typing system
-    # See https://stackoverflow.com/a/77836491
-    if isinstance(value, Awaitable):
-        # The recursion is what the type system cannot follow: `await` on a
-        # Nested[T] yields another Nested[T], which is only T at the bottom.
-        next_value = cast('Nested[T]', await value)
-        if __debug__ and inspect.isawaitable(next_value):
-            pulumi.warn(f'Programming error: nested awaitables: {next_value}')
-        return await unwrap(next_value)
-    else:
-        return value
-
-
-def _log_error(what: object) -> None:
-    """Log the current exception with traceback, so failures don't go unreported."""
-    traceback.print_exc()
-    pulumi.error(f'Error in {what}')
-
-
-def task[**Param, T](func: Callable[Param, Awaitable[T]]) -> Callable[Param, 'asyncio.Task[T]']:
-    """
-    Decorator to turn coroutines into tasks.
-
-    Will also log errors, so failures don't go unreported.
-    """
-
-    async def runner(*pargs: Param.args, **kwargs: Param.kwargs) -> T:
-        try:
-            return await func(*pargs, **kwargs)
-        except Exception:
-            _log_error(func)
-            raise
-
-    @functools.wraps(func)
-    def wrapper(*pargs: Param.args, **kwargs: Param.kwargs) -> 'asyncio.Task[T]':
-        return asyncio.create_task(runner(*pargs, **kwargs))
-
-    return wrapper
-
-
-def background[**Param, T](func: Callable[Param, T]) -> Callable[Param, Awaitable[T]]:
-    """
-    Turns a synchronous function into an async one by running it in a
-    background thread.
-    """
-
-    @functools.wraps(func)
-    def wrapper(*pargs: Param.args, **kwargs: Param.kwargs) -> Awaitable[T]:
-        loop = asyncio.get_running_loop()
-        return loop.run_in_executor(None, functools.partial(func, *pargs, **kwargs))
-
-    return wrapper
+__all__ = 'async_output', 'resolve'
 
 
 class UnknownValueException(Exception):
@@ -212,12 +142,15 @@ def async_output[T](fn: Callable[[], Awaitable[T]] | Awaitable[T]) -> pulumi.Out
         ctx = _AsyncOutputCtx()
         token = _async_output_ctx.set(ctx)
         try:
-            value = await unwrap(fn() if callable(fn) else fn)
+            value = await (fn() if callable(fn) else fn)
             return ctx.deps, value, True, ctx.secret
         except UnknownValueException:
             return ctx.deps, None, False, ctx.secret
         except Exception:
-            _log_error(f'async_output {fn}')
+            # Logged here as well as raised, so the failure is reported even
+            # when Pulumi's own error path for the output is delayed.
+            traceback.print_exc()
+            pulumi.error(f'Error in async_output {fn}')
             raise
         finally:
             _async_output_ctx.reset(token)
