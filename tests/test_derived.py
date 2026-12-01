@@ -1262,8 +1262,8 @@ def _refused_as_a_stack_under_the_stack_passphrase_is(
     refused: BaseException, environment: pulumi_config.BackendEnvironment
 ) -> None:
     """A kit with no recovery key refuses the row the way it refuses a stack under the stack passphrase."""
-    assert isinstance(refused, escrow.EscrowRefused)
-    with pytest.raises(escrow.EscrowRefused) as theirs:
+    assert isinstance(refused, escrow.EscrowError)
+    with pytest.raises(escrow.EscrowError) as theirs:
         _ = environment.variables(pulumi_config.ON_STACK_PASSPHRASE[0])
     assert str(refused) == str(theirs.value)
 
@@ -1276,7 +1276,7 @@ def test_the_zones_row_on_a_kit_with_no_recovery_key_mints_nothing(
     runner = RecordedPulumi()
     slot = pulumi_config.Stack(name=STACK, directory=pulumi_config.project_dir(), environment=environment, run=runner)
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowError) as refused:
         derived.cloudflare_zones(kit, stacks=[slot])
 
     assert _live(api) == []
@@ -1299,7 +1299,7 @@ def test_the_gateway_row_on_a_kit_with_no_recovery_key_mints_nothing(
     environment = _with_no_recovery_key(kit, tmp_path)
     slot, runner = _physical_on(environment)
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowError) as refused:
         _ = derived.cloudflare_gateway_acme(kit, stack=slot)
 
     assert _gateway_live(api) == []
@@ -1316,7 +1316,7 @@ def test_the_physical_oci_row_on_a_kit_with_no_recovery_key_mints_nothing(
     users = dict(tenancy.identity.users)
     keys = {user: list(held) for user, held in tenancy.identity.keys.items()}
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowError) as refused:
         _ = derived.oci_physical(oci_kit, stack=slot, compartment_id=COMPARTMENT, connect=tenancy)
 
     assert tenancy.identity.users == users
@@ -1332,7 +1332,7 @@ def test_the_physical_b2_row_on_a_kit_with_no_recovery_key_mints_nothing(
     environment = _with_no_recovery_key(b2_kit, tmp_path)
     slot, runner = _physical_on(environment)
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowError) as refused:
         _ = derived.b2_management(b2_kit, stack=slot)
 
     assert b2_api_fake.named(b2.MANAGEMENT.name) == []

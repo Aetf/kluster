@@ -135,10 +135,6 @@ _LABEL = re.compile(r'[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*\Z')
 
 
 class EscrowError(RuntimeError):
-    pass
-
-
-class EscrowRefused(EscrowError):
     """A call the escrow refused, said in the sentence an operator reads.
 
     No refusal carries a recipients-file line's content, since the likeliest
@@ -276,16 +272,22 @@ Origin = Generated | Console
 
 @dataclass(frozen=True)
 class WorkstationSlot:
-    """Where a recovered secret is written on this machine, and who reads it there.
+    """A file a workstation keeps the local half of a credential in, and who reads it there (credentials.md §4.4).
 
-    Distinct from `slots.Slot`, which addresses a delivery channel: this one
-    is a local file under `.credentials/` (`workstation.py`), or the desktop
-    secret store ahead of it. Every field is the row's own fact — `read_by` is
-    what `recover` says once the value has landed, and it is true of the
-    credential rather than of the command.
+    A channel of the slot map (`slots.py`), and the one type both that map and
+    this register name a slot with: an escrowed row's slot is a field of its
+    label here, and the map lists the label's slot rather than a second
+    address for the same file. Every slot but one is a file under the
+    checkout's git-ignored `.credentials/` (`workstation.py`), `name` its path
+    there, written by its row's own command -- `recover` for a label's. The
+    kubeconfig's is the workstation's rather than a checkout's
+    (`kluster.lib.workstation.kubeconfig`): `locate` finds it, `name` is how a
+    listing names it, and `derived sync` writes it (`slots.Row.workstation_sinks`).
     """
 
-    path: Callable[[], Path]
+    name: str
+    #: Who reads the value there, which `recover` says once it has landed:
+    #: true of the credential rather than of the command.
     read_by: str
     #: The key the value is kept under in the desktop secret store, for a row
     #: whose reader finds it through the acquisition chain
@@ -293,6 +295,15 @@ class WorkstationSlot:
     #: with no store. None for a row read by a `mise.toml` template, which
     #: opens no store, so the file is its only home.
     store: str | None = None
+    #: Where the one slot outside `.credentials/` is, looked up at each call.
+    locate: Callable[[], Path] | None = None
+
+    def path(self) -> Path:
+        """The file, looked up at each call, so the test harness's replacement of the directory reaches it."""
+        return self.locate() if self.locate is not None else workstation.directory() / self.name
+
+    def __str__(self) -> str:
+        return f'workstation slot {self.name if self.locate is not None else f".credentials/{self.name}"}'
 
 
 @dataclass(frozen=True)
@@ -358,11 +369,11 @@ class Label:
         if self.shape.matches(value):
             return
         if not value.strip():
-            raise EscrowRefused(
+            raise EscrowError(
                 f'nothing to escrow as {self.name}: the value is empty, which is what a producer that '
                 'wrote no output leaves in the pipe',
             )
-        raise EscrowRefused(
+        raise EscrowError(
             f'this is not {self.shape.looks_like}, which is what {self.name} holds ({self.what})',
         )
 
@@ -504,7 +515,7 @@ def register() -> dict[str, Label]:
             # neither prompt nor open a kit, and by a `credentials` run ahead
             # of the kit (credentials.md §4.4).
             slot=WorkstationSlot(
-                path=workstation.passphrase_path,
+                workstation.PASSPHRASE,
                 read_by='mise.toml reads it from there on every pulumi run',
             ),
         ),
@@ -516,7 +527,7 @@ def register() -> dict[str, Label]:
             # chain for every run of an operator stack, and never by a
             # `mise.toml` template (credentials.md §4.4).
             slot=WorkstationSlot(
-                path=workstation.operator_passphrase_path,
+                workstation.OPERATOR_PASSPHRASE,
                 read_by='`operator-stack` finds it there for every run of an operator stack',
                 store=stack_environment.OPERATOR_PASSPHRASE_ACCOUNT,
             ),
@@ -529,7 +540,7 @@ def register() -> dict[str, Label]:
             # `pulumi` run by hand names this file to `pulumi`
             # (credentials.md §4.4).
             slot=WorkstationSlot(
-                path=workstation.physical_passphrase_path,
+                workstation.PHYSICAL_PASSPHRASE,
                 read_by=(
                     'a pulumi run by hand against physical names it as PULUMI_CONFIG_PASSPHRASE_FILE, '
                     'with the stack passphrase unset (docs/credentials.md §4.4)'
@@ -596,7 +607,7 @@ def register() -> dict[str, Label]:
             # that asks a model gate (credentials.md §4.4), and read by
             # nothing else.
             slot=WorkstationSlot(
-                path=workstation.gates_key_path,
+                workstation.GATES_KEY,
                 read_by='every `dispatch` command that asks a model gate finds it there',
                 store=workstation.GATES_KEY_ACCOUNT,
             ),
@@ -637,7 +648,7 @@ def fill_command(label: str) -> str:
 def _row(label: str) -> Label:
     rows = register()
     if label not in rows:
-        raise EscrowRefused(
+        raise EscrowError(
             f'no label {label!r} in the register; it holds {", ".join(sorted(rows))}',
         )
     return rows[label]
@@ -668,7 +679,7 @@ class Registry:
 
     def directory(self, label: str) -> Path:
         if not _LABEL.match(label):
-            raise EscrowRefused(
+            raise EscrowError(
                 f'{label!r} is not a label: lower-case words joined by / and -',
             )
         return self.root.joinpath(*label.split('/'))
@@ -691,11 +702,11 @@ class Registry:
             # but comments are each said in words of their own below.
             _ = config.lines(self.recipients_file, 'the escrow recipients')
         except FileNotFoundError as exc:
-            raise EscrowRefused(
+            raise EscrowError(
                 f'no {self.recipients_file}; `credentials kit bootstrap` writes it while creating the recovery key',
             ) from exc
         except ValueError as exc:
-            raise EscrowRefused(f'{self.recipients_file} names no recipient') from exc
+            raise EscrowError(f'{self.recipients_file} names no recipient') from exc
         values: list[str] = []
         refused: list[str] = []
         # Numbered against the file as an editor shows it, which `lines`
@@ -712,7 +723,7 @@ class Registry:
                 refused.append(str(exc))
             values.append(value)
         if refused:
-            raise EscrowRefused(f'{self.recipients_file}: {"; ".join(refused)}')
+            raise EscrowError(f'{self.recipients_file}: {"; ".join(refused)}')
         return values
 
     def set_recipients(self, values: Sequence[str]) -> None:
@@ -741,7 +752,7 @@ class Registry:
     def latest(self, label: str) -> int:
         found = self.generations(label)
         if not found:
-            raise EscrowRefused(
+            raise EscrowError(
                 f'nothing escrowed for {label!r}; `{fill_command(label)}` puts one there',
             )
         return found[-1]
@@ -773,7 +784,7 @@ def _next_generation(registry: Registry, row: Label) -> int:
     """
     found = registry.generations(row.name)
     if found and row.single:
-        raise EscrowRefused(
+        raise EscrowError(
             f'{row.name} holds one value for its lifetime and already holds generation {found[-1]}: its '
             f'readers take the latest generation alone, so a second would be adopted by the next build '
             f'while everything produced under the first stays openable only with the first. Rotating '
@@ -826,7 +837,7 @@ def _anchored(vault: Vault, label: str) -> list[str]:
     recipients = vault.registry.recipients()
     recipient = age.recipient(vault.identity)
     if not _opens(recipients, [recipient]):
-        raise EscrowRefused(
+        raise EscrowError(
             f'{vault.registry.recipients_file} does not name {recipient}, the recovery recipient of the kit in '
             f'hand, so {label} would be escrowed where this kit cannot open it. A checkout whose {DIRECTORY}/ '
             'predates a kit rotation is brought up to date with the commit that re-wrapped it, and a rotation '
@@ -874,13 +885,13 @@ def init(kit: KdbxStore, registry: Registry, *, entry: str = RECOVERY_ENTRY) -> 
     this key and nothing else, so overwriting it is losing all of them at once.
     """
     if kit.has(entry):
-        raise EscrowRefused(
+        raise EscrowError(
             f'{entry!r} already holds a recovery key, and every ciphertext under {DIRECTORY}/ opens with it: '
             'replacing it is `credentials kit rotate`, and writing the recipients file afresh for the key '
             'already there is `credentials kit rewrap`',
         )
     if registry.recipients_file.exists():
-        raise EscrowRefused(
+        raise EscrowError(
             f'{registry.recipients_file} already exists; it belongs to a recovery key already in a kit, and '
             're-writing it to name that key is `credentials kit rewrap`',
         )
@@ -908,7 +919,7 @@ def generate(vault: Vault, label: str) -> str:
     """
     row = _row(label)
     if not isinstance(row.origin, Generated):
-        raise EscrowRefused(
+        raise EscrowError(
             f'{label} is made in a console, not here, so there is nothing to draw; '
             f'`{fill_command(label)}` prints the steps and escrows what they produce',
         )
@@ -991,7 +1002,7 @@ def from_kit(kit: KdbxStore, label: str) -> str:
     row = _row(label)
     origin = row.origin
     if not isinstance(origin, Console) or origin.kit is None:
-        raise EscrowRefused(
+        raise EscrowError(
             f'{label} was never held in a kit, so there is nothing to read out of one',
         )
     if not kit.has(origin.kit.entry):
@@ -999,7 +1010,7 @@ def from_kit(kit: KdbxStore, label: str) -> str:
         # from the same table, so a kit holding no such entry is one written
         # since the row left that table -- an ordinary kit rather than a
         # damaged one, and the answer is the console rather than a repair.
-        raise EscrowRefused(
+        raise EscrowError(
             f'{kit.path} holds no {origin.kit.entry!r}: a kit written from the seed table as it stands now '
             f'carries no such row, so this value comes from the console instead -- pipe it into '
             f'`credentials derived {row_name(label)} record` without --from-kit',
@@ -1033,7 +1044,7 @@ def record(vault: Vault, label: str, secret: str) -> Path:
     """
     row = _row(label)
     if not isinstance(row.origin, Console):
-        raise EscrowRefused(
+        raise EscrowError(
             f'{label} is drawn here rather than made in a console; `{fill_command(label)}` mints a new '
             f'generation of it, and `credentials derived {row_name(label)} import` takes on one that exists',
         )
@@ -1074,10 +1085,10 @@ def rewrap(registry: Registry, *, identities: Sequence[str], recipients: Sequenc
     """
     targets = list(recipients if recipients is not None else registry.recipients())
     if not targets:
-        raise EscrowRefused('no recipient to re-wrap to')
+        raise EscrowError('no recipient to re-wrap to')
     held = [age.recipient(secret) for secret in identities]
     if not _opens(targets, held):
-        raise EscrowRefused(
+        raise EscrowError(
             'none of the identities in hand is among the recipients; this would lock the escrow',
         )
     _name_others(registry, targets, held=held, written='every generation')
@@ -1127,7 +1138,7 @@ def rotate_recovery(kit: KdbxStore, successor: KdbxStore, registry: Registry, *,
     if holds_recovery(successor, entry=entry):
         secret = successor.get(entry)
         if secret == retired:
-            raise EscrowRefused(
+            raise EscrowError(
                 f'{entry!r} in the successor holds the retired key itself; a successor is a new file, '
                 'not the kit being rotated or a copy of it',
             )
@@ -1201,7 +1212,7 @@ class Vault:
     @classmethod
     def open(cls, kit: KdbxStore, registry: Registry | None = None, *, entry: str = RECOVERY_ENTRY) -> Vault:
         if not holds_recovery(kit, entry=entry):
-            raise EscrowRefused(
+            raise EscrowError(
                 f'{kit.path} holds no recovery key at {entry!r}. A kit that predates the escrow gets one from '
                 '`credentials kit bootstrap --only recovery`; where a recipients file is already committed, the '
                 'kit that holds its key is the one to run with',

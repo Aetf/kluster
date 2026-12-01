@@ -741,7 +741,7 @@ def authelia_storage_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer) ->
     """
     label = escrow.AUTHELIA_STORAGE_KEY
     if not vault.registry.generations(label):
-        raise escrow.EscrowRefused(
+        raise escrow.EscrowError(
             f'nothing escrowed for {label}, so there is nothing to seal: '
             f'`credentials derived {AUTHELIA_STORAGE_KEY_ROW} import` takes the key the legacy cluster holds, and '
             f'`credentials derived {AUTHELIA_STORAGE_KEY_ROW} generate` draws one for an Authelia with no database yet'

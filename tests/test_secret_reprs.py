@@ -168,20 +168,14 @@ CENSUS: dict[type, Census] = {
     ),
     slots.Decided: Census('where constant'),
     slots.Derived: Census('label'),
-    slots.DeviceSecret: Census('what'),
-    slots.EscrowCopy: Census('label'),
     slots.Issued: Census('role'),
     slots.Manual: Census('describes console command taken'),
     slots.Minted: Census('command unbuilt'),
-    slots.OnBox: Census('what'),
     slots.PulumiConfig: Census('stack key'),
-    slots.PulumiState: Census('stack what'),
+    slots.Recorded: Census('term what'),
     slots.Row: Census('register source targets pending'),
     slots.SealedSecret: Census('what'),
     slots.StateRead: Census('stack output'),
-    slots.SecretStore: Census('key'),
-    # `locate` is a function, which holds no value to print.
-    slots.WorkstationSlot: Census('name locate'),
 }
 
 

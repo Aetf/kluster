@@ -873,7 +873,7 @@ def test_import_refuses_an_empty_slot(
     _ = empty.write_text('')
 
     def slot(_label: str) -> cli.escrow.WorkstationSlot:
-        return cli.escrow.WorkstationSlot(path=lambda: empty, read_by='a test reads it')
+        return cli.escrow.WorkstationSlot(empty.name, read_by='a test reads it', locate=lambda: empty)
 
     monkeypatch.setattr(cli.escrow, 'slot', slot)
 
