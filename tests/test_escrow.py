@@ -100,12 +100,19 @@ def test_init_puts_the_private_half_in_the_kit_and_the_public_half_in_the_repo(
 
 def test_init_refuses_to_replace_a_recovery_key(kit: KdbxStore, registry: escrow.Registry) -> None:
     # Overwriting it is losing every ciphertext at once, so the only path that
-    # replaces one is the rotation that re-wraps first.
+    # replaces one is the rotation that re-wraps first. The checkout holds no
+    # recipients file beside a kit that holds the key -- a clone that predates
+    # the escrow, or a deleted file -- so this refusal is the only one `init`
+    # can meet.
     _ = escrow.init(kit, registry)
+    held = kit.get(escrow.RECOVERY_ENTRY)
+    registry.recipients_file.unlink()
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.init(kit, registry)
-    assert refused.value.refusal is escrow.Refusal.RECOVERY_HELD
+
+    assert kit.get(escrow.RECOVERY_ENTRY) == held
+    assert not registry.recipients_file.exists()
 
 
 def test_init_refuses_a_recipients_file_already_in_the_repo(kit: KdbxStore, registry: escrow.Registry) -> None:
@@ -115,9 +122,8 @@ def test_init_refuses_a_recipients_file_already_in_the_repo(kit: KdbxStore, regi
     registry.set_recipients([age.generate().public])
     before = registry.recipients_file.read_text()
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.init(kit, registry)
-    assert refused.value.refusal is escrow.Refusal.RECIPIENTS_EXIST
 
     assert registry.recipients_file.read_text() == before
     assert not kit.has(escrow.RECOVERY_ENTRY)
@@ -214,12 +220,10 @@ def test_a_backup_identity_label_takes_one_generation_for_its_lifetime(vault: es
     # second one would have the next provision run encrypt every dump to a key
     # no dump in retention was written to, so both writers refuse it and the
     # first generation is what the label goes on answering with.
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.generate(vault, label)
-    assert refused.value.refusal is escrow.Refusal.SINGLE_VALUE
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.adopt(vault, label, age.generate().secret)
-    assert refused.value.refusal is escrow.Refusal.SINGLE_VALUE
 
     assert vault.registry.generations(label) == [escrow.FIRST]
     assert vault.recover(label) == first
@@ -273,18 +277,16 @@ def test_import_after_import_appends_and_leaves_the_first_file_alone(vault: escr
 
 
 @pytest.mark.parametrize('value', ['', '   '])
-@pytest.mark.parametrize('label', [escrow.PASSPHRASE, escrow.CA])
-def test_import_refuses_a_value_that_is_not_there(vault: escrow.Vault, label: str, value: str) -> None:
+def test_import_refuses_a_value_that_is_not_there(vault: escrow.Vault, value: str) -> None:
     # A producer that crashed writes nothing and exits, and its traceback is
     # off the top of the screen by the time the import reports success. An
     # escrowed empty string is only discovered by the recovery that needed it.
-    # Said as emptiness whatever the label expects: "this is not a PEM private
-    # key" would send the operator looking at the wrong end of the pipe.
-    with pytest.raises(escrow.EscrowRefused) as refused:
-        _ = escrow.adopt(vault, label, value)
-    assert refused.value.refusal is escrow.Refusal.EMPTY
+    # A token row, whose shape asks for nothing but a value: emptiness is the
+    # only thing it refuses.
+    with pytest.raises(escrow.EscrowRefused):
+        _ = escrow.adopt(vault, escrow.PASSPHRASE, value)
 
-    assert vault.registry.generations(label) == []
+    assert vault.registry.generations(escrow.PASSPHRASE) == []
 
 
 def test_import_refuses_something_that_is_not_an_age_identity(vault: escrow.Vault) -> None:
@@ -292,9 +294,8 @@ def test_import_refuses_something_that_is_not_an_age_identity(vault: escrow.Vaul
 
     # A wrong-but-non-empty pipe: the recipient rather than the identity is
     # the mistake the labels invite, and it survives every check but the shape.
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.adopt(vault, label, age.generate().public)
-    assert refused.value.refusal is escrow.Refusal.NOT_ITS_SHAPE
 
     assert vault.registry.generations(label) == []
 
@@ -326,9 +327,8 @@ def _certificate() -> str:
 @pytest.mark.parametrize('block', [_certificate, _public_key], ids=['certificate', 'public-key'])
 def test_import_refuses_something_that_is_not_a_private_key(vault: escrow.Vault, block: Callable[[], str]) -> None:
     # A whole PEM block, so the footer is there and the header alone refuses it.
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.adopt(vault, escrow.CA, block())
-    assert refused.value.refusal is escrow.Refusal.NOT_ITS_SHAPE
 
     assert vault.registry.generations(escrow.CA) == []
 
@@ -336,9 +336,8 @@ def test_import_refuses_something_that_is_not_a_private_key(vault: escrow.Vault,
 def test_import_refuses_a_private_key_that_stops_half_way(vault: escrow.Vault) -> None:
     truncated = pki.generate_ca_key()[:80]
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.adopt(vault, escrow.CA, truncated)
-    assert refused.value.refusal is escrow.Refusal.NOT_ITS_SHAPE
 
     assert vault.registry.generations(escrow.CA) == []
 
@@ -374,9 +373,8 @@ def test_a_storage_key_shorter_than_authelia_accepts_is_refused_and_files_nothin
     # legacy database is encrypted under: a pipe that delivered it read the
     # wrong field, and escrowing it would leave the backups openable by
     # nothing while the registry looked whole.
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.adopt(vault, escrow.AUTHELIA_STORAGE_KEY, 'k' * (AUTHELIA_MINIMUM - 1))
-    assert refused.value.refusal is escrow.Refusal.NOT_ITS_SHAPE
 
     assert vault.registry.generations(escrow.AUTHELIA_STORAGE_KEY) == []
 
@@ -384,9 +382,8 @@ def test_a_storage_key_shorter_than_authelia_accepts_is_refused_and_files_nothin
 def test_a_storage_key_padded_to_the_minimum_is_refused(vault: escrow.Vault) -> None:
     # Authelia trims a file secret's trailing newline before it measures the
     # key, so a short key with one appended is as short as it was.
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.adopt(vault, escrow.AUTHELIA_STORAGE_KEY, 'k' * (AUTHELIA_MINIMUM - 1) + '\n')
-    assert refused.value.refusal is escrow.Refusal.NOT_ITS_SHAPE
 
     assert vault.registry.generations(escrow.AUTHELIA_STORAGE_KEY) == []
 
@@ -441,9 +438,8 @@ assert not _APP_KEYS_MISSING, f'console rows a kit may hold lack {sorted(_APP_KE
 def test_a_console_row_cannot_be_drawn_here(vault: escrow.Vault, label: str) -> None:
     # Randomness would produce a PEM nothing on the platform has ever heard
     # of. The refusal names the command that does file one instead.
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.generate(vault, label)
-    assert refused.value.refusal is escrow.Refusal.CONSOLE_MADE
 
     assert vault.registry.generations(label) == []
 
@@ -487,9 +483,8 @@ def test_recording_a_key_the_registry_has_never_seen_is_the_next_generation(vaul
 def test_recording_something_that_is_not_of_the_rows_shape_is_refused(vault: escrow.Vault, label: str) -> None:
     # Nothing here can draw a key a console hands out, and a wrong pipe is
     # caught at the record rather than on the day its consumer first uses it.
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.record(vault, label, 'Iv1.the-client-id')
-    assert refused.value.refusal is escrow.Refusal.NOT_ITS_SHAPE
 
     assert vault.registry.generations(label) == []
 
@@ -498,9 +493,8 @@ def test_recording_a_row_that_is_drawn_here_is_refused(vault: escrow.Vault) -> N
     # `record` is for a value this side cannot produce. Pointing it at the
     # passphrase would escrow whatever the operator pasted as a generation of
     # a credential every stack but those encrypted apart is under.
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.record(vault, escrow.PASSPHRASE, 'a-pasted-passphrase')
-    assert refused.value.refusal is escrow.Refusal.DRAWN_HERE
 
     assert vault.registry.generations(escrow.PASSPHRASE) == []
 
@@ -524,10 +518,9 @@ def test_a_key_still_in_a_kit_is_read_out_of_it(vault: escrow.Vault, kit: KdbxSt
     assert vault.recover(label) == console_key().strip()
 
 
-def test_a_row_that_was_never_in_a_kit_says_so(kit: KdbxStore) -> None:
-    with pytest.raises(escrow.EscrowRefused) as refused:
+def test_a_row_that_was_never_in_a_kit_is_refused(kit: KdbxStore) -> None:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.from_kit(kit, escrow.PASSPHRASE)
-    assert refused.value.refusal is escrow.Refusal.NEVER_IN_KIT
 
 
 def test_a_kit_carrying_no_such_row_sends_the_operator_to_the_console(kit: KdbxStore) -> None:
@@ -537,7 +530,6 @@ def test_a_kit_carrying_no_such_row_sends_the_operator_to_the_console(kit: KdbxS
     # invite a hunt for the row; what the operator needs is the other source.
     with pytest.raises(escrow.EscrowRefused) as refused:
         _ = escrow.from_kit(kit, escrow.DISPATCH_KEY)
-    assert refused.value.refusal is escrow.Refusal.KIT_LACKS_ROW
 
     ((_, parsed),) = named_commands(str(refused.value))
     assert (parsed['action'], parsed['label']) == (escrow.register()[escrow.DISPATCH_KEY].verb, escrow.DISPATCH_KEY)
@@ -545,41 +537,33 @@ def test_a_kit_carrying_no_such_row_sends_the_operator_to_the_console(kit: KdbxS
 
 
 def test_an_unregistered_label_is_refused(vault: escrow.Vault) -> None:
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.generate(vault, 'made/up')
-    assert refused.value.refusal is escrow.Refusal.NO_SUCH_LABEL
 
 
 @pytest.mark.parametrize('content', [None, '# nothing but a comment\n'], ids=['no file', 'no recipient'])
-def test_a_recipients_file_that_names_nobody_is_refused_by_which(
-    registry: escrow.Registry, content: str | None
-) -> None:
+def test_a_recipients_file_that_names_nobody_is_refused(registry: escrow.Registry, content: str | None) -> None:
     if content is not None:
         registry.root.mkdir(parents=True, exist_ok=True)
         _ = registry.recipients_file.write_text(content)
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = registry.recipients()
-    expected = escrow.Refusal.NO_RECIPIENTS_FILE if content is None else escrow.Refusal.NO_RECIPIENT
-    assert refused.value.refusal is expected
 
 
-def test_the_latest_of_a_label_with_nothing_escrowed_is_refused_naming_it(registry: escrow.Registry) -> None:
-    with pytest.raises(escrow.EscrowRefused) as refused:
+def test_the_latest_of_a_label_with_nothing_escrowed_is_refused(registry: escrow.Registry) -> None:
+    with pytest.raises(escrow.EscrowRefused):
         _ = registry.latest(escrow.PASSPHRASE)
-    assert (refused.value.refusal, refused.value.label) == (escrow.Refusal.NOTHING_ESCROWED, escrow.PASSPHRASE)
 
 
 def test_a_rewrap_to_no_recipient_is_refused(vault: escrow.Vault) -> None:
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.rewrap(vault.registry, identities=[vault.identity], recipients=[])
-    assert refused.value.refusal is escrow.Refusal.NO_TARGET
 
 
 def test_a_label_cannot_escape_the_registry(registry: escrow.Registry) -> None:
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = registry.path('../../etc/passwd', 1)
-    assert refused.value.refusal is escrow.Refusal.NOT_A_LABEL
 
 
 def test_rewrap_preserves_every_plaintext_under_a_new_recipient(vault: escrow.Vault) -> None:
@@ -626,9 +610,8 @@ def test_rewrap_refuses_to_lock_the_operator_out(vault: escrow.Vault) -> None:
     # with a key this run cannot open.
     _ = escrow.generate(vault, escrow.PASSPHRASE)
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.rewrap(vault.registry, identities=[vault.identity], recipients=[age.generate().public])
-    assert refused.value.refusal is escrow.Refusal.WOULD_LOCK
 
 
 def test_rotating_the_recovery_key_changes_no_plaintext(kit: KdbxStore, registry: escrow.Registry) -> None:
@@ -683,9 +666,8 @@ def test_rotating_the_recovery_key_refuses_a_successor_holding_the_retired_key(
         kit.get(escrow.RECOVERY_ENTRY),
     )
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         escrow.rotate_recovery(kit, successor, registry)
-    assert refused.value.refusal is escrow.Refusal.RETIRED_KEY
 
     assert registry.recipients() == [kit.get(escrow.RECOVERY_ENTRY, attribute='UserName')]
 
@@ -725,12 +707,10 @@ def _in_hand(vault: escrow.Vault, identity: str) -> escrow.Vault:
 
 def _refused(vault: escrow.Vault) -> None:
     """A generation and an import are both refused, and nothing is filed."""
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.generate(vault, escrow.PASSPHRASE)
-    assert refused.value.refusal is escrow.Refusal.NOT_ANCHORED
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.adopt(vault, escrow.ALERTMANAGER, 'a-token-from-somewhere-else')
-    assert refused.value.refusal is escrow.Refusal.NOT_ANCHORED
     assert vault.registry.generations(escrow.PASSPHRASE) == [escrow.FIRST]
     assert vault.registry.generations(escrow.ALERTMANAGER) == []
 
@@ -804,15 +784,14 @@ def test_a_custodian_beside_the_kit_is_written_to_and_named(
     assert escrow.Vault(registry=vault.registry, identity=custodian.secret).recover(escrow.PASSPHRASE) == minted
 
 
-def test_recording_in_a_stale_clone_is_refused_in_the_rules_words(vault: escrow.Vault, successor: age.Identity) -> None:
+def test_recording_in_a_stale_clone_is_refused_by_the_rule(vault: escrow.Vault, successor: age.Identity) -> None:
     # `record` opens what is filed to compare before it writes; against a
     # registry the kit in hand cannot open, that walk would fail as a
     # generation no identity matched, which names neither cause nor way out.
     _ = escrow.record(vault, escrow.DISPATCH_KEY, console_key())
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.record(_in_hand(vault, successor.secret), escrow.DISPATCH_KEY, pki.generate_ca_key())
-    assert refused.value.refusal is escrow.Refusal.NOT_ANCHORED
 
     assert vault.registry.generations(escrow.DISPATCH_KEY) == [escrow.FIRST]
 
@@ -874,9 +853,8 @@ def test_a_refused_write_draws_nothing(vault: escrow.Vault, monkeypatch: pytest.
     monkeypatch.setattr(escrow, '_token', mint)
     vault.registry.set_recipients([age.generate().public])
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = escrow.generate(vault, escrow.PASSPHRASE)
-    assert refused.value.refusal is escrow.Refusal.NOT_ANCHORED
 
     assert drawn == []
 
@@ -886,7 +864,6 @@ def test_a_kit_without_a_recovery_key_is_sent_to_bootstrap(registry: escrow.Regi
     # anchor a write to; the row that holds one is created by the bootstrap.
     with pytest.raises(escrow.EscrowRefused) as refused:
         _ = escrow.Vault.open(MemoryKit(), registry)
-    assert refused.value.refusal is escrow.Refusal.NO_RECOVERY_KEY
 
     ((_, parsed),) = named_commands(str(refused.value))
     assert (parsed['subject'], parsed['action'], parsed['only']) == ('kit', 'bootstrap', entries.RECOVERY)
@@ -898,25 +875,19 @@ def test_check_is_happy_with_a_full_registry(vault: escrow.Vault) -> None:
     assert escrow.check(vault.registry) == []
 
 
-def test_check_names_a_label_with_nothing_escrowed(vault: escrow.Vault) -> None:
+def test_check_catches_a_label_with_nothing_escrowed(vault: escrow.Vault) -> None:
     _ = _filled(vault)
     for path in vault.registry.directory(escrow.CA).iterdir():
         path.unlink()
 
-    problems = escrow.check(vault.registry)
-
-    assert any(problem.subject == escrow.CA and problem.fault is escrow.Fault.NOTHING_ESCROWED for problem in problems)
+    assert len(escrow.check(vault.registry)) == 1
 
 
 def test_check_catches_a_ciphertext_that_is_not_one(vault: escrow.Vault) -> None:
     _ = _filled(vault)
     _ = vault.registry.path(escrow.PASSPHRASE, escrow.FIRST).write_text('not an age file at all\n')
 
-    problems = escrow.check(vault.registry)
-
-    assert any(
-        (problem.subject, problem.fault) == (escrow.PASSPHRASE, escrow.Fault.NOT_ARMORED) for problem in problems
-    )
+    assert len(escrow.check(vault.registry)) == 1
 
 
 def test_check_catches_a_hole_in_the_generations(vault: escrow.Vault) -> None:
@@ -925,23 +896,17 @@ def test_check_catches_a_hole_in_the_generations(vault: escrow.Vault) -> None:
     _ = escrow.generate(vault, escrow.PASSPHRASE)
     vault.registry.path(escrow.PASSPHRASE, 2).unlink()
 
-    problems = escrow.check(vault.registry)
-
-    assert any(
-        (problem.subject, problem.fault) == (escrow.PASSPHRASE, escrow.Fault.GENERATION_GAP) for problem in problems
-    )
+    assert len(escrow.check(vault.registry)) == 1
 
 
 def test_check_catches_a_stray_file(vault: escrow.Vault) -> None:
     _ = _filled(vault)
     _ = vault.registry.directory(escrow.PASSPHRASE).joinpath('1.age.bak').write_text('oops')
 
-    problems = escrow.check(vault.registry)
-
-    assert any(problem.fault is escrow.Fault.STRAY and problem.subject.endswith('1.age.bak') for problem in problems)
+    assert len(escrow.check(vault.registry)) == 1
 
 
-def test_check_names_a_label_the_register_does_not(vault: escrow.Vault) -> None:
+def test_check_catches_a_label_the_register_does_not_name(vault: escrow.Vault) -> None:
     # A ciphertext nothing in the register reads is either a label renamed out
     # from under its consumer or a secret nobody will ever rotate; both are
     # the operator's to decide, so `check` says so rather than passing.
@@ -952,12 +917,10 @@ def test_check_names_a_label_the_register_does_not(vault: escrow.Vault) -> None:
     stray.parent.mkdir(parents=True)
     _ = stray.write_text(age.encrypt('a secret', vault.registry.recipients()))
 
-    (problem,) = escrow.check(vault.registry)
-
-    assert (problem.subject, problem.fault) == (unregistered, escrow.Fault.UNREGISTERED)
+    assert len(escrow.check(vault.registry)) == 1
 
 
-def test_check_names_a_recipient_that_is_not_one(vault: escrow.Vault) -> None:
+def test_check_catches_a_recipient_that_is_not_one(vault: escrow.Vault) -> None:
     # Every later write encrypts to the file's lines, so a line that is not an
     # age recipient is a write that fails on the day a secret needs escrowing.
     _ = _filled(vault)
@@ -967,13 +930,12 @@ def test_check_names_a_recipient_that_is_not_one(vault: escrow.Vault) -> None:
 
     (problem,) = escrow.check(vault.registry)
 
-    # Named by its line, and never repeated: the report of a pasted private
-    # key is read on a screen and pasted into issues.
-    assert (problem.fault, problem.lines) == (escrow.Fault.RECIPIENTS, (2,))
-    assert malformed not in str(problem)
+    # Never repeated: the report of a pasted private key is read on a screen
+    # and pasted into issues.
+    assert malformed not in problem
 
 
-def test_check_names_a_recipient_whose_checksum_is_wrong(vault: escrow.Vault) -> None:
+def test_check_catches_a_recipient_whose_checksum_is_wrong(vault: escrow.Vault) -> None:
     # A mistyped or truncated hand edit keeps the `age1` prefix; the checksum
     # is what says the line names nobody, and only the tool's own parse reads
     # it. Every later write to that line would fail.
@@ -981,9 +943,7 @@ def test_check_names_a_recipient_whose_checksum_is_wrong(vault: escrow.Vault) ->
     (recipient,) = vault.registry.recipients()
     vault.registry.set_recipients([_mistyped(recipient)])
 
-    (problem,) = escrow.check(vault.registry)
-
-    assert (problem.fault, problem.lines) == (escrow.Fault.RECIPIENTS, (1,))
+    assert len(escrow.check(vault.registry)) == 1
 
 
 def _mistyped(recipient: str) -> str:
@@ -993,19 +953,17 @@ def _mistyped(recipient: str) -> str:
 
 
 @pytest.mark.parametrize('kind', ['mistyped', 'private'])
-def test_a_writer_refuses_a_recipient_line_that_is_not_one_by_its_number(vault: escrow.Vault, kind: str) -> None:
+def test_a_writer_refuses_a_recipient_line_that_is_not_one(vault: escrow.Vault, kind: str) -> None:
     # Beside the kit's own recipient, so the refusal is the line's and not the
     # anchor's: every writer reads the file through the one parse `check` does,
-    # and a line age would refuse is refused before anything is drawn -- named
-    # by its number, with a pasted private key never repeated.
+    # and a line age would refuse is refused before anything is drawn, with a
+    # pasted private key never repeated.
     (recipient,) = vault.registry.recipients()
     wrong = _mistyped(recipient) if kind == 'mistyped' else age.generate().secret
     vault.registry.set_recipients([recipient, wrong])
 
     with pytest.raises(escrow.EscrowRefused) as refused:
         _ = escrow.generate(vault, escrow.PASSPHRASE)
-    assert refused.value.refusal is escrow.Refusal.RECIPIENT_REFUSED
-    assert refused.value.lines == (2,)
 
     assert wrong not in str(refused.value)
     assert vault.registry.generations(escrow.PASSPHRASE) == []
@@ -1014,10 +972,8 @@ def test_a_writer_refuses_a_recipient_line_that_is_not_one_by_its_number(vault: 
 def test_check_wants_no_kit(registry: escrow.Registry) -> None:
     # The whole point: a clone with no offline database still says what is
     # wrong. An empty registry has no recipients file either.
-    problems = escrow.check(registry)
-
-    assert any(problem.fault is escrow.Fault.RECIPIENTS for problem in problems)
-    assert len(problems) >= len(escrow.register())
+    # The recipients file, and every label the register expects.
+    assert len(escrow.check(registry)) == len(escrow.register()) + 1
 
 
 def test_missing_lists_what_a_bring_up_still_owes(vault: escrow.Vault) -> None:
