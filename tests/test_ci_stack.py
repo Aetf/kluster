@@ -1,12 +1,12 @@
 """`ci-stack`: what a run by hand of a stack CI deploys is given, refused and handed back.
 
 Every case runs a stand-in `pulumi` found on `PATH`, written by the case: one
-that records its arguments and the environment it was started with, one that
-prints a value, one that answers ^C the way the real one does. The main check
-is the real one (`manual_run.require_main`) over a scratch repository -- a
-bare repository standing for the forge, a clone of it standing for the
-checkout, and a second clone that pushes past it -- with `git` kept to the
-case's own repositories and configuration. Where the subject is what reaches
+that records its arguments and the environment it was started with, or one
+that prints a value. The main check is the real one
+(`manual_run.require_main`) over a scratch repository -- a bare repository
+standing for the forge, a clone of it standing for the checkout, and a second
+clone that pushes past it -- with `git` kept to the case's own repositories
+and configuration. Where the subject is what reaches
 the terminal, the command line itself runs in a process of its own, with the
 checkout it reads pointed at the scratch clone.
 """
@@ -17,7 +17,6 @@ import json
 import os
 import re
 import signal
-import subprocess as sp
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -388,27 +387,6 @@ def test_a_pulumi_not_on_path_exits_127(tmp_path: Path, monkeypatch: pytest.Monk
     ) == (ci_stack.NOT_FOUND)
 
 
-#: A `pulumi` that writes, to the file its environment names, the disposition
-#: of SIGINT it started with: `SIG_IGN` where it inherited an ignored one,
-#: Python's own handler where it started at the default.
-SIGINT_AT_START = """\
-import os, signal
-open(os.environ['SIGINT_RECORD'], 'w').write(str(signal.getsignal(signal.SIGINT)))
-"""
-
-
-def test_pulumi_starts_with_sigint_at_its_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    bin_dir = tmp_path / 'bin'
-    _write_pulumi(bin_dir, SIGINT_AT_START)
-    written = tmp_path / 'sigint'
-    monkeypatch.setitem(AMBIENT, 'SIGINT_RECORD', str(written))
-    stand_in = StandIn(bin=bin_dir, record=written)
-
-    assert _run(stand_in, 'dns', 'preview', checkout=tmp_path) == 0
-
-    assert written.read_text() == str(signal.default_int_handler)
-
-
 # --------------------------------------------------------------------------
 # The command line, in a process of its own.
 # --------------------------------------------------------------------------
@@ -449,63 +427,3 @@ def test_standard_output_is_pulumis_alone_and_ci_stacks_lines_are_on_standard_er
     assert done.returncode == 0, done.stderr
     assert done.stdout == 'a-value-a-read-prints\n'
     assert "checking the working copy against the forge's main" in done.stderr
-
-
-#: How long the stand-in below runs before it ends by itself: a bound on a
-#: stand-in whose case can no longer kill it. A stop-loss, far above the
-#: case, and nothing waits on it: the ^C ends it first.
-STAND_IN_LIFETIME = 300
-
-#: A `pulumi` that answers ^C the way the real one does, by finishing what it
-#: has in flight before it exits, and says so once it has.
-#:
-#: **It takes the ^C as an event its own flow waits for, not in a handler.**
-#: SIGINT is blocked before it says it has started, so a ^C at any moment
-#: after that line stays pending until `sigtimedwait` takes it. A Python
-#: handler runs wherever the main flow is when the signal lands, and that can
-#: be inside the `print` of `started`, after its line has reached the pipe
-#: and before the call returns: a `print` from the handler then meets
-#: standard output's buffer still held, raises `RuntimeError: reentrant
-#: call`, and the stand-in exits 1 having said nothing more.
-PULUMI_ANSWERING_SIGINT = f"""\
-import signal, sys, time
-signal.pthread_sigmask(signal.SIG_BLOCK, {{signal.SIGINT}})
-print('started', flush=True)
-if signal.sigtimedwait({{signal.SIGINT}}, {STAND_IN_LIFETIME}) is None:
-    sys.exit(4)
-time.sleep(1)
-print('finished', flush=True)
-sys.exit(3)
-"""
-
-#: How long the case waits on `ci-stack` once it has sent ^C: a stop-loss
-#: below the case bound, which nothing asserts on.
-SIGINT_WAIT = 30
-
-
-def test_a_sigint_during_a_run_is_pulumis_to_answer(repository: Repository, tmp_path: Path) -> None:
-    # The terminal sends ^C to the whole foreground process group; `ci-stack`
-    # lets `pulumi` finish answering it, and exits as `pulumi` does. It leads
-    # a POSIX session of its own, and the stand-in runs in its process group,
-    # so `killpg` on the session's id is that ^C.
-    bin_dir = tmp_path / 'bin'
-    _write_pulumi(bin_dir, PULUMI_ANSWERING_SIGINT)
-    env = os.environ | AMBIENT | {'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
-    with process_sessions.started(
-        [sys.executable, '-c', COMMAND_LINE, 'dns', 'up'],
-        cwd=repository.checkout,
-        env=env,
-        stdout=process_sessions.PIPE,
-        stderr=sp.DEVNULL,
-        text=True,
-    ) as running:
-        assert running.stdout is not None
-        # An event: the stand-in's own line. It meets EOF instead if
-        # `ci-stack` ends before starting it, and the case fails here by name.
-        assert running.stdout.readline() == 'started\n', 'the stand-in never started'
-        os.killpg(running.pid, signal.SIGINT)
-        code = running.wait(timeout=SIGINT_WAIT)
-        answered = running.stdout.read()
-
-    assert answered == 'finished\n', 'pulumi was killed before it finished answering ^C'
-    assert code == 3

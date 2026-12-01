@@ -43,7 +43,6 @@ import json
 import logging
 import os
 import shutil
-import signal
 import subprocess as sp
 import tempfile
 import time
@@ -195,15 +194,9 @@ class Cli:
     ticks at `progress.INTERVAL`, on `communicate`'s own timeout, which loses
     no output when it is retried; `clock` times what the narration says.
 
-    **A ^C is `pulumi`'s to answer.** The terminal sends SIGINT to the whole
-    foreground process group, `pulumi` included, and `pulumi` answers the
-    first one by cancelling gracefully: it finishes the steps in flight,
-    records them, and releases its lock. So while a run is in progress the
-    driver ignores SIGINT itself, and waits for `pulumi` to finish rather than
-    killing it — `subprocess.run` would kill it a quarter of a second into
-    that cancel, leaving the lock and a pending operation behind. The child
-    gets SIGINT back at its default before it starts, since an ignored signal
-    is inherited across `exec`.
+    **A ^C is `pulumi`'s to answer** in a run handed to `stream` or `events`
+    (`manual_run.started_leaving_sigint`): cancelling gracefully, it records
+    the steps in flight and releases its lock.
     """
 
     clock: Callable[[], float] = time.time
@@ -244,26 +237,15 @@ class Cli:
         stdout: int | None,
         beat: Callable[[], None] | None = None,
     ) -> tuple[int, str]:
-        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
-        try:
-            with sp.Popen(
-                ['pulumi', *args],
-                cwd=cwd,
-                env=dict(env),
-                stdout=stdout,
-                text=True,
-                preexec_fn=manual_run.default_sigint,
-            ) as child:
-                while True:
-                    try:
-                        printed, _ = child.communicate(timeout=None if beat is None else progress.INTERVAL)
-                    except sp.TimeoutExpired:
-                        assert beat is not None
-                        beat()
-                        continue
-                    return child.returncode, printed or ''
-        finally:
-            _ = signal.signal(signal.SIGINT, previous)
+        with manual_run.started_leaving_sigint(['pulumi', *args], cwd=cwd, env=env, stdout=stdout) as child:
+            while True:
+                try:
+                    printed, _ = child.communicate(timeout=None if beat is None else progress.INTERVAL)
+                except sp.TimeoutExpired:
+                    assert beat is not None
+                    beat()
+                    continue
+                return child.returncode, printed or ''
 
     def capture(self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str]) -> str:
         completed = sp.run(

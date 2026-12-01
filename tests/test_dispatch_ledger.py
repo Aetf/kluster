@@ -409,6 +409,15 @@ def test_abandoning_another_sessions_claim_takes_the_operators_word(forge: Memor
     assert ledger.claims(forge).live == {}
 
 
+def test_a_claim_label_with_no_record_is_ended_on_the_operators_word_and_claimed_afresh(forge: MemoryForge) -> None:
+    forge.add(17, PARALLEL, *LABELS, ledger.CLAIMED)
+    with pytest.raises(claim.Refused):
+        claim.abandon(forge, 17, SESSION, None)
+    claim.abandon(forge, 17, SESSION, 'Its dispatcher wrote no record; end it.')
+    assert _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17).live.session == SESSION
+    assert ledger.CLAIMED in forge.issues_[17].labels
+
+
 # -- the front matter ----------------------------------------------------------
 
 
@@ -575,31 +584,6 @@ def test_a_record_carrying_a_front_matter_field_this_reader_does_not_know_reads(
     assert live.owned == (OwnedPath.parse('tests/test_y.py'),)
 
 
-ADOPTION_WORD = 'Adopt #17: its dispatcher predates the records.'
-
-
-def _adopting(issue: int, word: str | None = ADOPTION_WORD) -> claim.Dispatch:
-    return claim.Dispatch(brief=_brief(issue, 'tests/test_one.py'), session=SESSION, operator_word=word, adopt=True)
-
-
-def test_adopting_writes_the_record_of_a_claim_label_that_has_none_and_quotes_the_word(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS, ledger.CLAIMED)
-    live = _claimed(forge, _adopting(17), 17).live
-    assert live.session == SESSION
-    assert live.waiver is not None and live.waiver.quote == ADOPTION_WORD
-    assert _refused(forge, _adopting(17), 17) == {Precondition.CLAIMED}
-
-
-def test_adopting_without_the_operators_word_refuses(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS, ledger.CLAIMED)
-    assert _refused(forge, _adopting(17, word=None), 17) == {Precondition.CLAIMED}
-
-
-def test_adopting_refuses_an_issue_without_in_flight(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
-    assert _refused(forge, _adopting(17), 17) == {Precondition.NOT_HELD}
-
-
 # -- milestone titles ----------------------------------------------------------
 
 
@@ -726,19 +710,8 @@ def test_a_blank_operators_word_is_refused_wherever_it_is_taken(forge: MemoryFor
     with pytest.raises(claim.WordRefused):
         _ = _dispatch(903, 'tests/test_three.py', word=word)
     with pytest.raises(claim.WordRefused):
-        _ = _adopting(17, word=word)
-    with pytest.raises(claim.WordRefused):
         claim.abandon(forge, 17, SESSION, word)
     assert ledger.CLAIMED in forge.issues_[17].labels and not forge.issues_[17].comments
-
-
-def test_an_issue_owning_a_serialized_file_adopts_its_own_unrecorded_claim(forge: MemoryForge) -> None:
-    """#917's position: its hand claim is the one unknown, and it is its own."""
-    forge.add(917, PARALLEL, *LABELS, ledger.CLAIMED)
-    adopting = claim.Dispatch(
-        brief=_brief(917, 'AGENTS.md', 'pyproject.toml'), session=SESSION, operator_word=ADOPTION_WORD, adopt=True
-    )
-    assert _claimed(forge, adopting, 917).live.session == SESSION
 
 
 def test_a_record_saved_with_crlf_line_endings_reads(forge: MemoryForge) -> None:

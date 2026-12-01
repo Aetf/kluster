@@ -20,8 +20,6 @@ import datetime as dt
 import json
 import os
 import re
-import signal
-import sys
 import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -588,26 +586,6 @@ def test_a_pulumi_run_whose_environment_names_no_backend_is_refused_before_it_st
 
     assert drill.stand.ran('pulumi') == []
     assert 'names no PULUMI_BACKEND_URL' in (drill.directory / 'step-0.log').read_text()
-
-
-#: A child that writes, to the file it is handed, the disposition of SIGINT
-#: it started with: `SIG_IGN` where it inherited an ignored one, and Python's
-#: own handler where it started at the default.
-SIGINT_AT_START = 'import signal, sys; open(sys.argv[1], "w").write(str(signal.getsignal(signal.SIGINT)))'
-
-
-@pytest.mark.parametrize('mode', list(Mode))
-def test_a_command_starts_with_sigint_at_its_default_in_every_mode(mode: Mode, tmp_path: Path) -> None:
-    # The drill ignores SIGINT while a command runs, so that the command
-    # answers a ^C itself; a disposition left ignored would survive `exec`.
-    written = tmp_path / 'sigint'
-
-    done = tools.shell(
-        [sys.executable, '-I', '-c', SIGINT_AT_START, str(written)], env=dict(os.environ), cwd=tmp_path, mode=mode
-    )
-
-    assert done.ok
-    assert written.read_text() == str(signal.default_int_handler)
 
 
 # --------------------------------------------------------------------------

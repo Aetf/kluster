@@ -21,6 +21,12 @@ them from here:
     whose environment names no backend is refused (`NoBackend`).
 -   **`attached`**: a command on the operator's terminal, its standard
     input, output and error the terminal's, with a ^C left to it.
+-   **`started_leaving_sigint`**: a child started with a ^C left to it:
+    the tool ignores SIGINT while it waits, and the child starts with it
+    at its default. `attached` starts its command this way, as
+    `operator-stack` does its previews and writes and the drill each
+    command of a rebuild, whether the command is attached to the terminal
+    or its output is read.
 -   **`stack_word`**: a word of a passed-through `pulumi` command that names
     a stack, which a tool that runs one stack refuses; and `elsewhere_word`,
     one that points `pulumi` at another program or configuration.
@@ -298,27 +304,14 @@ class Environments:
 def attached(argv: Sequence[str], *, env: Mapping[str, str], cwd: Path) -> int:
     """Run `argv` on the terminal, its standard streams this process's, and return its exit.
 
-    **A ^C is the command's to answer.** The terminal sends SIGINT to the
-    whole foreground process group, the command included, and `pulumi`
-    answers the first one by cancelling gracefully: it finishes the steps in
-    flight, records them, and releases its lock. So while the command runs,
-    this process ignores SIGINT and waits for it rather than killing it
-    partway through that cancel. The command gets SIGINT back at its default
-    before it starts (`default_sigint`), since an ignored disposition is
-    inherited across `exec`: a program that installs no handler of its own
-    would otherwise never see the ^C.
-
-    A command killed by signal N exits 128+N, as a shell reports it, rather
-    than `subprocess`'s -N, which a caller's own `sys.exit` would turn into
-    256-N (`exit_status`). A command not found raises `FileNotFoundError`, as `subprocess`
-    does.
+    A ^C is the command's to answer (`started_leaving_sigint`). A command
+    killed by signal N exits 128+N, as a shell reports it, rather than
+    `subprocess`'s -N, which a caller's own `sys.exit` would turn into 256-N
+    (`exit_status`). A command not found raises `FileNotFoundError`, as
+    `subprocess` does.
     """
-    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
-    try:
-        with sp.Popen(list(argv), cwd=cwd, env=dict(env), preexec_fn=default_sigint) as child:
-            return exit_status(child.wait())
-    finally:
-        _ = signal.signal(signal.SIGINT, previous)
+    with started_leaving_sigint(argv, cwd=cwd, env=env) as child:
+        return exit_status(child.wait())
 
 
 def exit_status(code: int) -> int:
@@ -326,7 +319,51 @@ def exit_status(code: int) -> int:
     return 128 - code if code < 0 else code
 
 
-def default_sigint() -> None:
+@contextlib.contextmanager
+def started_leaving_sigint(
+    argv: Sequence[str],
+    *,
+    cwd: Path,
+    env: Mapping[str, str],
+    stdin: int | None = None,
+    stdout: int | None = None,
+    stderr: int | None = None,
+) -> Generator[sp.Popen[str]]:
+    """Start `argv` with a ^C left to it, and yield it; leaving the block waits for it.
+
+    **A ^C is the child's to answer.** The terminal sends SIGINT to the
+    whole foreground process group, the child included, and `pulumi`
+    answers the first one by cancelling gracefully: it finishes the steps in
+    flight, records them, and releases its lock. So in the block this
+    process ignores SIGINT, and waits for the child rather than killing it
+    partway through that cancel, as `subprocess` does a quarter of a second
+    after a `KeyboardInterrupt`. The child gets SIGINT back at its default
+    before it starts, since an ignored disposition is inherited across
+    `exec`: a program that installs no handler of its own would otherwise
+    never see the ^C. The disposition this process had is restored when
+    the block ends, and when the start raises.
+
+    The streams are the caller's: none for a child attached to the terminal,
+    pipes for one whose output is read. Text is decoded as `text=True` does.
+    """
+    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        with sp.Popen(
+            list(argv),
+            cwd=cwd,
+            env=dict(env),
+            stdin=stdin,
+            stdout=stdout,
+            stderr=stderr,
+            text=True,
+            preexec_fn=_default_sigint,
+        ) as child:
+            yield child
+    finally:
+        _ = signal.signal(signal.SIGINT, previous)
+
+
+def _default_sigint() -> None:
     """In a child about to `exec`: SIGINT back at its default, whatever disposition it inherited."""
     _ = signal.signal(signal.SIGINT, signal.SIG_DFL)
 
