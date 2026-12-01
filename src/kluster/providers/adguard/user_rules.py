@@ -28,15 +28,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
-import pulumi.dynamic as dynamic
-
 from kluster.providers.adguard.api import Api, Get
 
 __all__ = (
     'REWRITES',
     'REWRITES_ENABLED',
     'RULES',
-    'AdGuardUserRulesProvider',
     'RewriteListNotEmpty',
     'read',
     'rows',
@@ -94,12 +91,3 @@ def write_rules(api: Api, declared: Mapping[str, Any], held: Mapping[str, Any]) 
         )
     if declared[RULES] != held[RULES]:
         api.post('filtering/set_rules', {'rules': declared[RULES]})
-
-
-class AdGuardUserRulesProvider(dynamic.ResourceProvider):
-    """Retired, and does nothing.
-
-    State written before `AdGuardConfiguration` holds resources whose
-    `__provider` names this class, and the engine unpickles it to delete them.
-    It goes once no stack's state names it.
-    """

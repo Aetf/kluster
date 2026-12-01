@@ -19,8 +19,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, TypedDict, cast
 
-import pulumi.dynamic as dynamic
-
 from kluster.providers.adguard.api import Api, Get
 
 __all__ = (
@@ -29,7 +27,6 @@ __all__ = (
     'PARENTAL',
     'SAFEBROWSING',
     'SAFE_SEARCH',
-    'AdGuardFilteringProvider',
     'BlockedServices',
     'FilteringSwitch',
     'SafeSearch',
@@ -130,12 +127,3 @@ def write_safe_search(api: Api, declared: Mapping[str, Any], _held: Mapping[str,
 
 def write_blocked_services(api: Api, declared: Mapping[str, Any], _held: Mapping[str, Any]) -> None:
     api.put('blocked_services/update', declared[BLOCKED_SERVICES])
-
-
-class AdGuardFilteringProvider(dynamic.ResourceProvider):
-    """Retired, and does nothing.
-
-    State written before `AdGuardConfiguration` holds resources whose
-    `__provider` names this class, and the engine unpickles it to delete them.
-    It goes once no stack's state names it.
-    """

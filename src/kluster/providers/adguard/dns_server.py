@@ -28,15 +28,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Literal, TypedDict, cast
 
-import pulumi.dynamic as dynamic
-
 from kluster.providers.adguard.api import Api, Get
 
 __all__ = (
     'ACCESS',
     'DNS',
     'AccessLists',
-    'AdGuardDnsServerProvider',
     'DnsSettings',
     'access',
     'dns',
@@ -144,12 +141,3 @@ def write_dns(api: Api, declared: Mapping[str, Any], held: Mapping[str, Any]) ->
 
 def write_access(api: Api, declared: Mapping[str, Any], _held: Mapping[str, Any]) -> None:
     api.post('access/set', declared[ACCESS])
-
-
-class AdGuardDnsServerProvider(dynamic.ResourceProvider):
-    """Retired, and does nothing.
-
-    State written before `AdGuardConfiguration` holds resources whose
-    `__provider` names this class, and the engine unpickles it to delete them.
-    It goes once no stack's state names it.
-    """
