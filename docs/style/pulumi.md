@@ -20,12 +20,13 @@ The layers, from the top, and what each is for:
     provider, and the transport that reaches it — beside the modules
     those packages share ([framework/pulumi.md](../framework/pulumi.md)
     §5).
--   `kluster.lib` holds the helpers no area owns: typed configuration
-    reading, the rendered-configuration mechanism, the workstation slot
-    mechanics, the Kubernetes helpers, the version pins and the `pulumi`
-    CLI runner. It also holds, in `kluster.lib.<area>`, the code that an
-    area's component and a script both run, with the files that code
-    reads beside it (below). `kluster.lib.state_backend` is that code for
+-   `kluster.lib` holds code a script and a program both run, and
+    helpers no single area owns. Today's instances include typed
+    configuration reading, the rendered-configuration mechanism, the
+    workstation slot mechanics, the Kubernetes helpers, the version pins
+    and the `pulumi` CLI runner; and, in `kluster.lib.<area>`, the code
+    that an area's component and a script both run, with the files that
+    code reads beside it (below). `kluster.lib.state_backend` is that code for
     the state-backend appliance — its machine and the files committed
     beside it, its dump and restore, its readiness wait — which the
     `state-backend` script and the appliance's component run.
@@ -35,6 +36,10 @@ The layers, from the top, and what each is for:
 -   `putils` is the Pulumi framework
     ([framework/pulumi.md](../framework/pulumi.md) §1 and §2), which
     knows nothing about this installation.
+
+A layer's definition above is the reason a module sits in it, so a
+module does not carry a paragraph of its own on why it lives in its
+layer.
 
 A layer imports what is below it and nothing above it, and further
 edges are forbidden outright. A script — `kluster.scripts`, the console entry
