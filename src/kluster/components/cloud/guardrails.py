@@ -214,17 +214,7 @@ class Guardrails(Component, pulumi_type='kluster:cloud:Guardrails'):
         return ','.join(recipients)
 
 
-def quota_statements(
-    compartment: str,
-    *,
-    a1_cores: int = A1_CORES_PER_AD,
-    a1_memory_gb: int = A1_MEMORY_GB_PER_AD,
-    a1_cores_regional: int = A1_CORES_REGIONAL,
-    a1_memory_gb_regional: int = A1_MEMORY_GB_REGIONAL,
-    block_storage_gb: int = BLOCK_STORAGE_GB_PER_AD,
-    volume_backups: int = VOLUME_BACKUPS,
-    object_storage_gb: int = OBJECT_STORAGE_GB,
-) -> list[str]:
+def quota_statements(compartment: str) -> list[str]:
     """The quota policy, in OCI's statement language.
 
     Only quota names the service itself states appear here. A statement naming
@@ -247,14 +237,14 @@ def quota_statements(
         # statement language uses for "every quota in this family".
         f'zero compute-core quotas /*/ in compartment {compartment}',
         f'zero compute-memory quotas /*/ in compartment {compartment}',
-        f'set compute-core quota standard-a1-core-count to {a1_cores} in compartment {compartment}',
-        f'set compute-memory quota standard-a1-memory-count to {a1_memory_gb} in compartment {compartment}',
+        f'set compute-core quota standard-a1-core-count to {A1_CORES_PER_AD} in compartment {compartment}',
+        f'set compute-memory quota standard-a1-memory-count to {A1_MEMORY_GB_PER_AD} in compartment {compartment}',
         # The wildcard holds these at 0 as well, and a region at 0 admits no
         # A1 instance whatever the per-AD quotas say.
-        f'set compute-core quota standard-a1-core-regional-count to {a1_cores_regional} in compartment {compartment}',
-        f'set compute-memory quota standard-a1-memory-regional-count to {a1_memory_gb_regional} in compartment {compartment}',
-        f'set block-storage quota total-storage-gb to {block_storage_gb} in compartment {compartment}',
-        f'set block-storage quota backup-count to {volume_backups} in compartment {compartment}',
+        f'set compute-core quota standard-a1-core-regional-count to {A1_CORES_REGIONAL} in compartment {compartment}',
+        f'set compute-memory quota standard-a1-memory-regional-count to {A1_MEMORY_GB_REGIONAL} in compartment {compartment}',
+        f'set block-storage quota total-storage-gb to {BLOCK_STORAGE_GB_PER_AD} in compartment {compartment}',
+        f'set block-storage quota backup-count to {VOLUME_BACKUPS} in compartment {compartment}',
         # Object Storage bills by the byte, and its quota is spelled that way.
-        f'set object-storage quota storage-bytes to {object_storage_gb * 1000**3} in compartment {compartment}',
+        f'set object-storage quota storage-bytes to {OBJECT_STORAGE_GB * 1000**3} in compartment {compartment}',
     ]

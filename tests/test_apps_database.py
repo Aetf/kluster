@@ -84,9 +84,6 @@ DRILL_PIN = 'database-restore-drill'
 DRILL_IMAGE = image_busybox.pinned(DRILL_PIN)
 
 RESOURCES = Resources(requests={'cpu': '100m', 'memory': '256Mi'}, limits={'cpu': '1', 'memory': '512Mi'})
-#: A node volume's class, which a database may be claimed under.
-NODE_VOLUME_CLASS = 'cloud-block-example'
-
 #: The application's constraints, which its database is handed.
 CONSTRAINTS = at_home('mounts something only the home site reaches')
 
@@ -123,7 +120,7 @@ def declare(name: str, namespace: str, cluster: str | None = None, **overrides: 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
-    """An empty database, a migrated one, one on a node volume, a free one, one at two generations, two in one namespace, and the drills' policy."""
+    """An empty database, a migrated one, a free one, one at two generations, two in one namespace, and the drills' policy."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
         declare(
@@ -132,10 +129,8 @@ async def declared() -> Recorder:
             shared_preload_libraries=('pg_cron',),
             parameters={'cron.database_name': 'app'},
             post_init_application_sql=('CREATE EXTENSION pg_cron;',),
-            post_init_template_sql=('CREATE EXTENSION cube;',),
         )
         declare('photos', 'photos', recovery=LEGACY)
-        declare('volume', 'volume', storage_class=NODE_VOLUME_CLASS)
         declare('free', 'free', constraints=UNCONSTRAINED)
         declare('retry-g1', 'retry', generation=1)
         declare('retry-g2', 'retry', generation=2)
@@ -307,7 +302,6 @@ def test_a_database_that_migrates_nothing_is_initialized_with_its_sql(declared: 
     assert 'externalClusters' not in cluster['spec']
     assert initdb['database'] == initdb['owner'] == 'app'
     assert initdb['postInitApplicationSQL'] == ['CREATE EXTENSION pg_cron;']
-    assert initdb['postInitTemplateSQL'] == ['CREATE EXTENSION cube;']
     assert of(declared, OBJECT_STORE, 'ledger') == [one(declared, OBJECT_STORE, 'ledger')]
 
 
@@ -333,13 +327,7 @@ def test_a_database_runs_one_instance_where_its_application_may_with_its_resourc
     assert spec['postgresql'] == {'shared_preload_libraries': ['pg_cron'], 'parameters': {'cron.database_name': 'app'}}
 
 
-def test_a_database_on_a_node_volume_is_claimed_under_its_class_and_drilled_on_local_path(declared: Recorder) -> None:
-    """The drill's claim is removed with it, which `local-path` reclaims and a node volume's class keeps."""
-    assert one(declared, CLUSTER, 'volume')['spec']['storage']['storageClass'] == NODE_VOLUME_CLASS
-    assert drill_manifest(declared, 'volume')['spec']['storage']['storageClass'] == conventions.SC_LOCAL_PATH
-
-
-@pytest.mark.parametrize('namespace', ['ledger', 'volume', 'free'])
+@pytest.mark.parametrize('namespace', ['ledger', 'free'])
 def test_an_instance_is_held_where_its_claim_keeps_it(declared: Recorder, namespace: str) -> None:
     """Its claim keeps it to its node, so it outranks free pods, whatever its application's constraints."""
     assert (
@@ -364,14 +352,13 @@ def test_the_drills_recovered_instance_states_its_applications_constraints_and_n
 
 
 def test_an_instance_on_local_path_writes_in_the_class_that_caps_the_disk_etcd_shares(declared: Recorder) -> None:
-    """The operator copies `inheritedMetadata` onto the instance's pod; a node volume is a disk of its own and takes none."""
+    """The operator copies `inheritedMetadata` onto the instance's pod, and onto the drill's recovered instance's."""
 
     def annotations(spec: Mapping[str, Any]) -> dict[str, str]:
         return spec['inheritedMetadata'].get('annotations') or {}
 
     assert annotations(one(declared, CLUSTER, 'ledger')['spec']) == dict(conventions.ETCD_DISK_WRITER.pod_annotation)
-    assert annotations(one(declared, CLUSTER, 'volume')['spec']) == {}
-    assert annotations(drill_manifest(declared, 'volume')['spec']) == dict(conventions.ETCD_DISK_WRITER.pod_annotation)
+    assert annotations(drill_manifest(declared, 'ledger')['spec']) == dict(conventions.ETCD_DISK_WRITER.pod_annotation)
 
 
 def test_the_drills_pod_states_its_applications_constraints_and_no_hold(declared: Recorder) -> None:

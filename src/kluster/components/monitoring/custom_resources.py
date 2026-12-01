@@ -111,8 +111,8 @@ OBJECT_STORE = Resource(
 RESOURCES: Sequence[Resource] = (OBJECT_STORE,)
 
 
-def values(resources: Sequence[Resource] = RESOURCES) -> dict[str, object]:
-    """kube-state-metrics' chart values for `resources`: its custom-resource state, and the grant to read each one.
+def values() -> dict[str, object]:
+    """kube-state-metrics' chart values for `RESOURCES`: its custom-resource state, and the grant to read each one.
 
     The chart adds the grant to list and watch the definitions themselves,
     which kube-state-metrics discovers each resource through, wherever the
@@ -121,7 +121,7 @@ def values(resources: Sequence[Resource] = RESOURCES) -> dict[str, object]:
     return {
         'customResourceState': {
             'enabled': True,
-            'config': {'kind': 'CustomResourceStateMetrics', 'spec': {'resources': [it.config() for it in resources]}},
+            'config': {'kind': 'CustomResourceStateMetrics', 'spec': {'resources': [it.config() for it in RESOURCES]}},
         },
-        'rbac': {'extraRules': [it.grant() for it in resources]},
+        'rbac': {'extraRules': [it.grant() for it in RESOURCES]},
     }
