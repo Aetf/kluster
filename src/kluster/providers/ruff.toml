@@ -1,0 +1,16 @@
+# The custom providers' lint configuration: the root one, plus the rule that
+# a provider says what it is doing through `pulumi.log`
+# (docs/style/pulumi.md). A provider runs in the process the provider host
+# starts, where nothing configures the standard `logging` module, so a line
+# written through it reaches nobody; the ban refuses the import before any
+# such line is written.
+extend = "../../../pyproject.toml"
+# Resolved against this directory, as the root's default is against the root,
+# so the import order here is the root's.
+src = ["../../..", "../../../src"]
+
+[lint]
+extend-select = ["TID251"]
+
+[lint.flake8-tidy-imports.banned-api]
+"logging".msg = "a provider says what it is doing through `pulumi.log`, which reaches the operator (style/pulumi.md)"

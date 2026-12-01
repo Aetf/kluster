@@ -110,7 +110,7 @@ class Command:
     the session ends when the `started` block that made it does.
     """
 
-    def __init__(self, popen: subprocess.Popen[Any]) -> None:
+    def __init__(self, popen: subprocess.Popen[Any]) -> None:  # noqa: TID251 -- a type, which starts nothing
         self._popen = popen
 
     @property
@@ -147,7 +147,7 @@ class Command:
         return self._popen.communicate(input, timeout=timeout)
 
 
-def members(leader: subprocess.Popen[Any]) -> list[Member]:
+def members(leader: subprocess.Popen[Any]) -> list[Member]:  # noqa: TID251 -- a type, which starts nothing
     """Every living process in `leader`'s session, each pinned as the process that is in it.
 
     The session's id is read twice around pinning a pid, so a pid reused
@@ -189,7 +189,7 @@ def _kill(member: Member) -> None:
         member.process.send_signal(signal.SIGKILL)
 
 
-def _reap(leader: subprocess.Popen[Any]) -> None:
+def _reap(leader: subprocess.Popen[Any]) -> None:  # noqa: TID251 -- a type, which starts nothing
     """Reap the leader through its own `Popen`, so that its status is the one it exited with."""
     try:
         _ = leader.wait(timeout=KILL_TIMEOUT)
@@ -199,7 +199,7 @@ def _reap(leader: subprocess.Popen[Any]) -> None:
         ) from expired
 
 
-def end(leader: subprocess.Popen[Any]) -> list[Member]:
+def end(leader: subprocess.Popen[Any]) -> list[Member]:  # noqa: TID251 -- a type, which starts nothing
     """Kill every process in `leader`'s session, wait until each is gone, and return what was killed.
 
     Each round kills before it waits: a grace period would be spent on
@@ -257,7 +257,7 @@ def started(
     anything starts (`_refuse_container`).
     """
     _refuse_container(argv)
-    popen = subprocess.Popen(
+    popen = subprocess.Popen(  # noqa: TID251 -- the helper's own start
         argv,
         cwd=cwd,
         env=env,

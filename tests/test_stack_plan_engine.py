@@ -327,10 +327,9 @@ def test_a_signal_to_the_command_leaves_no_process_of_the_run_behind(tmp_path: P
     assert initialized.returncode == 0, initialized.stderr
     engine.up()
     waiting = tmp_path / 'waiting'
-    # outside process_sessions -- the case reads what is left of the session
-    # once its leader has died, which `process_sessions.members` reads from the
-    # leader's own `Popen`; `process_sessions.end` ends the session after it.
-    command = sp.Popen(
+    # `process_sessions.members` reads the session from the leader's own
+    # `Popen`, and `process_sessions.end` ends the session after the case.
+    command = sp.Popen(  # noqa: TID251 -- the case reads the session once its leader has died
         # SIGHUP at its default whatever this process inherited: a suite
         # launched under `nohup` hands its children SIGHUP ignored, which the
         # command keeps ignoring.
