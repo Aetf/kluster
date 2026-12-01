@@ -1,13 +1,10 @@
-"""The committed stack files, and the one way a case reads them: the `committed_stack_files` fixture.
+"""The committed stack files, read through the `committed_stack_files` fixture.
 
 A case that reads a `Pulumi.<stack>.yaml` of this checkout asks for the
-fixture and reads the files through what it hands back (testing.md §2). This
-module is a plugin `tests/conftest.py` loads, and its collection hook marks
-`stack_files` every case that asks for that one as a parameter, its own or
-that of a fixture it uses. That selection is what `checks` runs on a pull
-request of the fast path's shape (ci.md §3), so the cases chosen are the ones
-written the one sanctioned way, and a case that opens the files by hand is
-not among them.
+fixture and reads the files through what it hands back: their directory, the
+project's name that prefixes each configuration key of its own, and each
+file's text and parsed `config` (testing.md §2). This module is a plugin
+`tests/conftest.py` loads.
 
 The project file `Pulumi.yaml` is not a stack file, and a case reads it as it
 reads any other file.
@@ -24,10 +21,6 @@ import yaml
 
 #: The checkout this module sits in, the one whose stack files are committed.
 CHECKOUT = Path(__file__).resolve().parents[1]
-
-#: The fixture a reader asks for, and the marker its cases carry.
-FIXTURE = 'committed_stack_files'
-MARKER = 'stack_files'
 
 
 @dataclass(frozen=True)
@@ -62,22 +55,3 @@ class StackFiles:
 def committed_stack_files() -> StackFiles:
     """This checkout's stack files."""
     return StackFiles(CHECKOUT)
-
-
-def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line(
-        'markers', f'{MARKER}: reads a committed stack file, through the `{FIXTURE}` fixture (testing.md §2)'
-    )
-
-
-@pytest.hookimpl(tryfirst=True)
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Mark every case whose fixtures include `FIXTURE`.
-
-    First among the hooks, so the mark is on the case before `-m` deselects by
-    it. `fixturenames` is the closure of the case's fixtures, so a case that
-    reaches the fixture through another is marked too.
-    """
-    for item in items:
-        if FIXTURE in getattr(item, 'fixturenames', ()):
-            item.add_marker(MARKER)

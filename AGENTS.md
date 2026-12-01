@@ -45,9 +45,7 @@ except where a bullet says otherwise:
   case by name and lets the run go on to its summary; the outer `timeout`
   is a hang guard for what that bound cannot reach, an order of magnitude
   above the run's duration. Which form and why:
-  [docs/framework/testing.md](docs/framework/testing.md) §1. On a pull
-  request of the fast path's shape ([ci.md](docs/framework/ci.md) §3), CI
-  runs only the cases marked `stack_files` and none of the checks above.
+  [docs/framework/testing.md](docs/framework/testing.md) §1.
 * `ltex-cli-plus` on every markdown file touched outside the generated
   `sdks/`, one file at a time — how it reaches the repository's word
   lists is under "Writing the prose". CI runs it the same way, over the

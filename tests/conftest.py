@@ -36,8 +36,8 @@ refused or a duplicate URN among them, or in an output nothing declared reads
 (`mock_monitor.fail_on_unreceived_failures`).
 
 The committed stack files are read through one fixture, which a plugin
-module of its own carries with the hook that marks the cases asking for it
-(`committed_stack_files`); this file loads it for every suite.
+module of its own carries (`committed_stack_files`); this file loads it for
+every suite.
 
 The last two are workarounds for the Pulumi SDK, each kept apart so that it
 can be deleted whole: `mocked_runs_release_their_tasks` drops from the SDK's
