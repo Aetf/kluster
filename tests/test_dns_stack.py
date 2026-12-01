@@ -645,14 +645,12 @@ def test_the_account_the_zones_are_declared_against_is_not_configuration(committ
 
     The account names the account rather than opening it, so it is code beside
     the tenancy OCID and the B2 region, and it is not among the committed
-    stack's configuration keys. The name it used to be addressed as answers
-    with where the fact went rather than with "no such row".
+    stack's configuration keys.
     """
-    from kluster.scripts.credentials import derived, slots
+    from kluster.scripts.credentials import derived
 
     committed = committed_stack_files.text(derived.ZONES_STACK)
     assert 'cloudflareAccountId' not in committed
-    assert 'cloudflareAccountId' in slots.RETIRED
 
 
 def test_default_providers_stay_disabled_for_the_package_this_key_left(committed_stack_files: StackFiles) -> None:

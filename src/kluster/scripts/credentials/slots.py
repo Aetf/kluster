@@ -8,11 +8,13 @@ or an entry naming a credential §3 does not, fails there rather than in an
 operator's head.
 
 **A row is a credential, a source and a set of targets.** The targets are the
-closed set of storage channels §1 rule 6 names, one dataclass each, and three of
-that set collapse into one here: a CI Environment secret, an ops-repository
-secret and the `kluster` repository secret are all a `Slot` in
-`github_secrets.py`, differing in which repository they sit in and whether they
-name an Environment.
+closed set of storage channels §1 rule 6 names. A channel a program reads is a
+dataclass of its own, and three of that set collapse into one there: a CI
+Environment secret, an ops-repository secret and the `kluster` repository
+secret are all a `Slot` in `github_secrets.py`, differing in which repository
+they sit in and whether they name an Environment. The channels nothing here
+reads, only prints, are one dataclass, `Recorded`, under the term §3 names each
+by.
 
 **Every value comes from one of five places**, which is the row's source class.
 Four of them hold a value that can be obtained again, and `derived sync` copies
@@ -103,7 +105,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, Literal, get_args
 from urllib.parse import urlsplit
 
 from pulumi.runtime import rpc
@@ -213,7 +215,7 @@ HA_WEBHOOK_URL = 'HA_WEBHOOK_URL'
 
 
 # --------------------------------------------------------------------------
-# The channels: §1 rule 6's closed set, one type each.
+# The channels: §1 rule 6's closed set, a type for each one a program reads and `Recorded` for the rest.
 # --------------------------------------------------------------------------
 
 
@@ -225,8 +227,7 @@ class PulumiConfig:
     the Pulumi config **secret** and no plain committed key, so a value the file
     may carry in the clear is not a delivery this map records: an identifier
     that names an account rather than authenticating to it is a constant in
-    `conventions`, which is where the identifiers that used to sit here went
-    (`RETIRED`).
+    `conventions`.
     """
 
     stack: str
@@ -234,39 +235,6 @@ class PulumiConfig:
 
     def __str__(self) -> str:
         return f'Pulumi config secret {self.stack}: {self.key}'
-
-
-@dataclass(frozen=True)
-class PulumiState:
-    """A value that lives in a stack's state: in the state backend, or in a committed checkpoint.
-
-    The home of what a program generates rather than what it needs to start
-    (§1 rule 6). Every stack's state is in the appliance's backend and never in
-    git, but that of a stack whose state is committed (framework/pulumi.md
-    §3.3): `state-backend`'s checkpoint is a file of this repository, its
-    secrets ciphertext under the operator passphrase, which gives them the
-    exposure committed configuration has (rfc-006 §3.3).
-    """
-
-    stack: str
-    what: str
-
-    def __str__(self) -> str:
-        return f'Pulumi state {self.stack}: {self.what}'
-
-
-@dataclass(frozen=True)
-class EscrowCopy:
-    """A committed age ciphertext under `escrow/<label>/` (§2.2).
-
-    A recovery copy rather than a delivery: nothing reads it at runtime, and
-    opening one needs the recovery key that exists only in the kit.
-    """
-
-    label: str
-
-    def __str__(self) -> str:
-        return f'escrow ciphertext {escrow.DIRECTORY}/{self.label}/'
 
 
 @dataclass(frozen=True)
@@ -296,90 +264,77 @@ class SealedSecret:
         )
 
 
-@dataclass(frozen=True)
-class OnBox:
-    """Delivered onto the appliance's box, embedded in the Ignition it boots with."""
+#: The channels a row records and no program here reads, each by the term §3's
+#: Slot column names it with:
+#:
+#: -   `Pulumi state` -- a value in a stack's state, the home of what a program
+#:     generates rather than what it needs to start (§1 rule 6). Every stack's
+#:     state is in the appliance's backend and never in git, but that of a
+#:     stack whose state is committed (framework/pulumi.md §3.3):
+#:     `state-backend`'s checkpoint is a file of this repository, its secrets
+#:     ciphertext under the operator passphrase, which gives them the exposure
+#:     committed configuration has (rfc-006 §3.3).
+#: -   `escrow` -- a committed age ciphertext under `escrow/<label>/` (§2.2): a
+#:     recovery copy rather than a delivery, since nothing reads it at runtime
+#:     and opening one needs the recovery key that exists only in the kit.
+#: -   `on-box` -- onto the appliance's box, embedded in the Ignition it boots
+#:     with.
+#: -   `desktop secret store` -- under one key, the channel of a value the
+#:     operator hands a run through the acquisition chain
+#:     (`kluster.lib.acquisition`, credentials.md §2) rather than one a
+#:     `mise.toml` template reads, since a template can open no store. The
+#:     workstation slot beside it is the chain's file layer, where the value
+#:     goes on a machine with no store.
+#: -   `device secret` -- a file on the gateway device, beside its nspawn units
+#:     (physical/gateway.md §1): the second channel of every row whose consumer
+#:     is the device itself. Such a secret travels in the `physical` stack's
+#:     configuration, which the row names first, and the provider that owns the
+#:     device writes it from there; a reader of the register asking where the
+#:     value sits is owed the file on the device as much as the ciphertext in
+#:     git.
+RecordedTerm = Literal['Pulumi state', 'escrow', 'on-box', 'desktop secret store', 'device secret']
 
+#: The terms whose place follows straight after them, a stack or a directory,
+#: as the listing prints them; the others set it off with a colon.
+_SPACE_JOINED: frozenset[RecordedTerm] = frozenset({'Pulumi state', 'escrow'})
+
+
+@dataclass(frozen=True)
+class Recorded:
+    """A channel this map records and no command here fills or reads: `derived ls` prints it, and that is all.
+
+    A program reads the other channels -- `sync` fills a GitHub secret, a
+    config secret and the kubeconfig's workstation slot, and a seal writes a
+    `SealedSecret` -- so each of those is a type a reader can branch on. These
+    are written by whatever produces the value, or by nothing at runtime, and
+    what the map owes a reader of the register is where the value sits, said
+    in §3's own term (`RecordedTerm`).
+    """
+
+    term: RecordedTerm
+    #: The place within the channel -- a stack and its value, a directory, a
+    #: file -- as the listing prints it.
     what: str
 
     def __str__(self) -> str:
-        return f'on-box: {self.what}'
-
-
-@dataclass(frozen=True)
-class WorkstationSlot:
-    """A file a workstation keeps the local half of a credential in (§4.4).
-
-    Every slot but one is a file under the checkout's git-ignored
-    `.credentials/`, `name` its path there, written by its row's own command.
-    The kubeconfig's is the workstation's rather than a checkout's
-    (`kluster.lib.workstation.kubeconfig`): `locate` finds it, `name` is how a
-    listing names it, and `sync` writes it (`Row.workstation_sinks`).
-    """
-
-    name: str
-    locate: Callable[[], Path] | None = None
-
-    def __str__(self) -> str:
-        return f'workstation slot {self.name if self.locate is not None else f".credentials/{self.name}"}'
-
-
-@dataclass(frozen=True)
-class SecretStore:
-    """The desktop secret store, under one key (§1 rule 6).
-
-    The channel of a value the operator hands a run through the acquisition
-    chain (`kluster.lib.acquisition`, credentials.md §2) rather than one a
-    `mise.toml` template reads, since a template can open no store. A row that
-    names it names the workstation slot beside it, the chain's file layer,
-    which is where the value goes on a machine with no store.
-    """
-
-    key: str
-
-    def __str__(self) -> str:
-        return f'desktop secret store: {self.key}'
-
-
-@dataclass(frozen=True)
-class DeviceSecret:
-    """A secret delivered to the gateway device as a file, beside its nspawn units (physical/gateway.md §1).
-
-    Part of §1 rule 6's closed set, and the second channel of every row whose
-    consumer is the device itself: such a secret travels in the `physical`
-    stack's configuration, which is the channel a row names first, and the
-    provider that owns the device writes it onto the device from there. A row
-    names both, because a reader of the register asking "where does this value
-    sit" is owed the file on the device as much as the ciphertext in git.
-    """
-
-    what: str
-
-    def __str__(self) -> str:
-        return f'device secret: {self.what}'
+        return f'{self.term} {self.what}' if self.term in _SPACE_JOINED else f'{self.term}: {self.what}'
 
 
 #: Everything a row may be delivered into. `Slot` is the GitHub one; `sync`
 #: fills it, and the `PulumiConfig` targets that `Row.config_sinks` names.
-Channel = (
-    Slot | PulumiConfig | PulumiState | EscrowCopy | SealedSecret | OnBox | SecretStore | WorkstationSlot | DeviceSecret
-)
+Channel = Slot | PulumiConfig | SealedSecret | escrow.WorkstationSlot | Recorded
 
 
-#: How §3's "Slot" column names each channel: the fixed term an entry in that
-#: cell begins with, whatever qualifier follows it. The column is the
-#: register's half of this map -- a reader learns from it where a credential
-#: lands -- so a vocabulary is what lets a test hold the two equal row by row
-#: instead of trusting prose to keep up (`tests/test_slots.py`).
+#: How §3's "Slot" column names each channel a program reads: the fixed term an
+#: entry in that cell begins with, whatever qualifier follows it. A `Recorded`
+#: channel carries its term instead. The column is the register's half of this
+#: map -- a reader learns from it where a credential lands -- so a vocabulary is
+#: what lets a test hold the two equal row by row instead of trusting prose to
+#: keep up (`tests/test_slots.py`).
 _TERMS: Mapping[type[Channel], str] = {
     PulumiConfig: 'Pulumi config secret',
-    PulumiState: 'Pulumi state',
-    EscrowCopy: 'escrow',
     SealedSecret: 'SealedSecret',
-    OnBox: 'on-box',
-    SecretStore: 'desktop secret store',
-    WorkstationSlot: 'workstation slot',
-    DeviceSecret: 'device secret',
+    escrow.WorkstationSlot: 'workstation slot',
 }
 
 #: `Slot` is four terms rather than one, keyed by repository and by whether an
@@ -402,7 +357,9 @@ NO_CHANNEL = 'none'
 
 #: The whole vocabulary, which is what a cell may be written in. No term is a
 #: prefix of another, so the entry a cell begins with identifies its channel.
-REGISTER_COLUMNS: frozenset[str] = frozenset(_TERMS.values()) | frozenset(_GITHUB_TERMS.values())
+REGISTER_COLUMNS: frozenset[str] = (
+    frozenset(_TERMS.values()) | frozenset(get_args(RecordedTerm)) | frozenset(_GITHUB_TERMS.values())
+)
 
 
 def register_column(channel: Channel) -> str:
@@ -429,6 +386,8 @@ def register_column(channel: Channel) -> str:
                 f'in it; the forge census declares {", ".join(declared)}'
             )
         return term
+    if isinstance(channel, Recorded):
+        return channel.term
     return _TERMS[type(channel)]
 
 
@@ -898,7 +857,7 @@ class Row:
         return tuple(target for target in self.targets if isinstance(target, PulumiConfig))
 
     @property
-    def workstation_sinks(self) -> tuple[WorkstationSlot, ...]:
+    def workstation_sinks(self) -> tuple[escrow.WorkstationSlot, ...]:
         """The workstation slots `sync` writes: the ones outside `.credentials/`, which no command of their own writes.
 
         Today the kubeconfig's, a third reader of the same value as the two
@@ -908,10 +867,12 @@ class Row:
         bundle`.
         """
         return tuple(
-            target for target in self.targets if isinstance(target, WorkstationSlot) and target.locate is not None
+            target
+            for target in self.targets
+            if isinstance(target, escrow.WorkstationSlot) and target.locate is not None
         )
 
-    def resolve(self, context: Context) -> dict[Slot | PulumiConfig | WorkstationSlot, str]:
+    def resolve(self, context: Context) -> dict[Slot | PulumiConfig | escrow.WorkstationSlot, str]:
         """What the push writes into each slot `sync` fills for this row.
 
         Almost every row is one credential fanned out into every slot that needs
@@ -921,7 +882,7 @@ class Row:
         issuance, so asking twice would deliver halves of two bundles. A part
         is named by the GitHub secret's name, or by the config key.
         """
-        named: dict[Slot | PulumiConfig | WorkstationSlot, str] = {slot: slot.name for slot in self.sinks}
+        named: dict[Slot | PulumiConfig | escrow.WorkstationSlot, str] = {slot: slot.name for slot in self.sinks}
         named |= {target: target.key for target in self.config_sinks}
         named |= {target: target.name for target in self.workstation_sinks}
         parts = self.source.parts(context, tuple(named.values()))
@@ -1018,6 +979,35 @@ def _sealed_draw(member: str) -> Row:
     )
 
 
+def _escrowed(register: str, label: str, *sinks: Channel, pending: Mapping[str, str] | None = None) -> Row:
+    """A §3 row whose value is an escrow label (§2.2), with the addresses the label already gives.
+
+    Built from the escrow register rather than restated here, as a device row
+    is built from `devices.py`: the ciphertext's directory, and for a label
+    the register gives a workstation slot, the desktop secret store key ahead
+    of it and the slot itself, are the label's own facts, so the addresses
+    this map lists are the ones `recover` writes to. A label the register does
+    not name has none of the second kind: the backup identity's row names its
+    labels by pattern, one per generation.
+
+    `sinks` are the deliveries the label does not know of -- a GitHub secret,
+    a sealed copy, the box -- and `pending` what the register promises beyond
+    them that nothing addresses yet.
+    """
+    escrowed = escrow.register().get(label)
+    slot = escrowed.slot if escrowed is not None else None
+    held: tuple[Channel, ...] = ()
+    if slot is not None:
+        store = () if slot.store is None else (Recorded('desktop secret store', slot.store),)
+        held = (*store, slot)
+    return Row(
+        register=register,
+        source=Derived(label),
+        targets=(Recorded('escrow', f'ciphertext {escrow.DIRECTORY}/{label}/'), *held, *sinks),
+        pending=pending if pending is not None else {},
+    )
+
+
 #: Why an ops-repository row has no address: the ops-repository workflow that
 #: would read it is not built, so nothing has given its secret a name yet
 #: (ci.md §3). A row leaves this set once its workflow is designed down to the
@@ -1029,31 +1019,6 @@ _OPS_UNBUILT = 'the ops-repository workflow that would read it is not built, so 
 #: no application that calls it is wired into the `apps` program yet
 #: (declarative/workloads.md §3).
 _NO_CLAIM_WIRED = 'no application the `apps` program wires calls `claim` under a retention class yet'
-
-#: Sinks this map used to carry, and where the fact each one delivered lives
-#: now. Retiring a sink moves a fact rather than deleting it, so the name that
-#: addressed the old home answers with the new one instead of with "no such
-#: row" -- the same courtesy `pending` pays a slot that does not exist yet.
-#: Keyed by the name the sink was addressed as, which for a Pulumi config sink
-#: is its key.
-RETIRED: Mapping[str, str] = {
-    'cloudflareAccountId': (
-        'the Cloudflare account identifier is no longer delivered anywhere: it names the account the zones '
-        'live in rather than authenticating to it, so it is `conventions.CLOUDFLARE_ACCOUNT` and '
-        '`credentials derived cloudflare-zones mint` holds the account it minted in against that instead of '
-        'writing a copy beside the token'
-    ),
-    'github-installation-tokens': (
-        'an installation token is not a credential this register tracks: a workflow mints one from an App '
-        'private key, uses it inside the run and stores it nowhere. The keys it is minted from are the rows '
-        '`github-dispatch-key` and `github-trigger-key`'
-    ),
-    'ociTenancyOcid': (
-        "the tenancy OCID is no longer delivered anywhere: it names this program's account rather than "
-        'authenticating to it, so it is `conventions.OCI_TENANCY.tenancy_ocid` and `credentials derived '
-        'oci-physical mint` verifies the key it issues against that instead of writing a copy beside it'
-    ),
-}
 
 #: The map, in §3's own order. Keys are the `credentials derived` row names:
 #: the same string the command tree gives the row, so a row has one spelling.
@@ -1108,7 +1073,7 @@ ROWS: dict[str, Row] = {
         # row's second channel (`components/gateway/container.py`).
         targets=(
             PulumiConfig(PHYSICAL_STACK, derived.GATEWAY_ACME_KEY),
-            DeviceSecret("caddy's token file"),
+            Recorded('device secret', "caddy's token file"),
         ),
     ),
     derived.B2_MANAGEMENT_ROW: Row(
@@ -1140,7 +1105,9 @@ ROWS: dict[str, Row] = {
         # `vmbackup`'s, one per family of each backed namespace, each in the
         # stack its row names.
         targets=(
-            PulumiState(PHYSICAL_STACK, 'one key per scope of the backup bucket, exported as `backup_keys`'),
+            Recorded(
+                'Pulumi state', f'{PHYSICAL_STACK}: one key per scope of the backup bucket, exported as `backup_keys`'
+            ),
             *(SealedSecret(value) for value in conventions.sealed.WRITER_KEYS_BY_SCOPE.values()),
         ),
     ),
@@ -1153,7 +1120,7 @@ ROWS: dict[str, Row] = {
         # The same state export as the writer keys', under the reader's own
         # scope; the sealed copy is the etcd restore-verify's.
         targets=(
-            PulumiState(PHYSICAL_STACK, "the etcd snapshots' read-only key, exported in `backup_keys`"),
+            Recorded('Pulumi state', f"{PHYSICAL_STACK}: the etcd snapshots' read-only key, exported in `backup_keys`"),
             *(SealedSecret(value) for value in conventions.sealed.READER_KEYS_BY_SCOPE.values()),
         ),
     ),
@@ -1163,7 +1130,10 @@ ROWS: dict[str, Row] = {
         # stack's own management key, its secret is kept in the committed
         # checkpoint, and the box carries it in its Ignition (rfc-006 §4.1).
         source=Minted(f'the `{STATE_BACKEND_STACK}` stack'),
-        targets=(PulumiState(STATE_BACKEND_STACK, 'the dump key'), OnBox("the appliance's Ignition")),
+        targets=(
+            Recorded('Pulumi state', f'{STATE_BACKEND_STACK}: the dump key'),
+            Recorded('on-box', "the appliance's Ignition"),
+        ),
     ),
     derived.B2_FRESHNESS_DUMPS_ROW: Row(
         register='B2 freshness key (state dumps)',
@@ -1173,33 +1143,27 @@ ROWS: dict[str, Row] = {
         source=Minted(f'credentials derived {derived.B2_FRESHNESS_DUMPS_ROW} mint'),
         targets=(SealedSecret(conventions.sealed.B2_FRESHNESS_DUMPS),),
     ),
-    'github-dispatch-key': Row(
-        register='GitHub App key (dispatch)',
-        source=Derived(escrow.DISPATCH_KEY),
+    'github-dispatch-key': _escrowed(
+        'GitHub App key (dispatch)',
+        escrow.DISPATCH_KEY,
         # The same two channels as the trigger key below, one repository over:
         # the escrow copy is the permanent store, and the repository secret of
         # `kluster` is the delivery, `derived sync --only github-dispatch-key`.
         # The slot is filled ahead of its reader by design -- a workflow lands
         # on a slot that is already there, never on an empty one -- so the
         # push is the operator's step before the producer's, not after it.
-        targets=(
-            EscrowCopy(escrow.DISPATCH_KEY),
-            Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=DISPATCH_APP_KEY),
-        ),
+        Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=DISPATCH_APP_KEY),
     ),
-    'github-trigger-key': Row(
-        register='GitHub App key (trigger)',
-        source=Derived(escrow.TRIGGER_KEY),
+    'github-trigger-key': _escrowed(
+        'GitHub App key (trigger)',
+        escrow.TRIGGER_KEY,
         # The escrow copy is the permanent store -- an App key downloads once,
         # and a lost slot is a re-push rather than a console visit -- and the
         # repository secret is the delivery: `derived sync --only
         # github-trigger-key` recovers the key and pushes it. A repository
         # secret rather than one of the `drill` Environment's, because the
         # job that reads it belongs to no stack and names no Environment.
-        targets=(
-            EscrowCopy(escrow.TRIGGER_KEY),
-            Slot(repository=conventions.forge.OPS.full_name, name=TRIGGER_APP_KEY),
-        ),
+        Slot(repository=conventions.forge.OPS.full_name, name=TRIGGER_APP_KEY),
     ),
     'zerotier-identity-physical': Row(
         register='overlay CI member identities (`ci-physical`, `ci-dns`)',
@@ -1219,22 +1183,18 @@ ROWS: dict[str, Row] = {
         source=Decided('conventions.overlay.NETWORK_ID', conventions.overlay.NETWORK_ID),
         targets=_github('ZEROTIER_NETWORK_ID', ZEROTIER_PHYSICAL + ZEROTIER_DNS),
     ),
-    'pulumi-passphrase': Row(
-        register='Pulumi stack passphrase',
-        source=Derived(escrow.PASSPHRASE),
+    'pulumi-passphrase': _escrowed(
+        'Pulumi stack passphrase',
+        escrow.PASSPHRASE,
         # Every Environment but `physical`'s, because every job runs a `pulumi`
         # command and both Pulumi channels of every other stack CI runs are
         # encrypted under this one value. `physical`'s Environments hold that
         # stack's own passphrase under the same name instead (the row below).
-        targets=(
-            EscrowCopy(escrow.PASSPHRASE),
-            WorkstationSlot('pulumi.passphrase'),
-            *_every_environment(PASSPHRASE_SECRET, but=PHYSICAL_ENVIRONMENTS),
-        ),
+        *_every_environment(PASSPHRASE_SECRET, but=PHYSICAL_ENVIRONMENTS),
     ),
-    stack_environment.PHYSICAL_PASSPHRASE_ROW: Row(
-        register='`physical` passphrase',
-        source=Derived(escrow.PHYSICAL_PASSPHRASE),
+    stack_environment.PHYSICAL_PASSPHRASE_ROW: _escrowed(
+        '`physical` passphrase',
+        escrow.PHYSICAL_PASSPHRASE,
         # **`physical`'s Environments and no other, and that confinement is
         # the row.** Those two take protected branches only, so no job of a
         # pull request or of a branch push can enter them, while every other
@@ -1242,15 +1202,11 @@ ROWS: dict[str, Row] = {
         # config secrets under this passphrase, so a sink in any other
         # Environment hands them to whatever a branch runs there; a test holds
         # the set (rfc-005 §5.1).
-        targets=(
-            EscrowCopy(escrow.PHYSICAL_PASSPHRASE),
-            WorkstationSlot(workstation.PHYSICAL_PASSPHRASE),
-            *_github(PASSPHRASE_SECRET, PHYSICAL_ENVIRONMENTS),
-        ),
+        *_github(PASSPHRASE_SECRET, PHYSICAL_ENVIRONMENTS),
     ),
-    escrow.row_name(escrow.OPERATOR_PASSPHRASE): Row(
-        register='Operator passphrase',
-        source=Derived(escrow.OPERATOR_PASSPHRASE),
+    escrow.row_name(escrow.OPERATOR_PASSPHRASE): _escrowed(
+        'Operator passphrase',
+        escrow.OPERATOR_PASSPHRASE,
         # **No GitHub secret, and that absence is the row.** Every Environment
         # holds a passphrase under `PULUMI_CONFIG_PASSPHRASE` because every job
         # runs a `pulumi` command -- the stack passphrase, or `physical`'s own
@@ -1258,30 +1214,18 @@ ROWS: dict[str, Row] = {
         # `github` stack's admin token that can unguard `main` among it -- is
         # readable by nothing CI can start. A sink added here would undo the
         # whole row, so a test holds it empty (ci.md §3).
-        targets=(
-            EscrowCopy(escrow.OPERATOR_PASSPHRASE),
-            SecretStore(stack_environment.OPERATOR_PASSPHRASE_ACCOUNT),
-            WorkstationSlot(workstation.OPERATOR_PASSPHRASE),
-        ),
     ),
-    escrow.row_name(escrow.GATES_KEY): Row(
-        register='Claude Console API key (model gates)',
-        source=Derived(escrow.GATES_KEY),
+    escrow.row_name(escrow.GATES_KEY): _escrowed(
+        'Claude Console API key (model gates)',
+        escrow.GATES_KEY,
         # **The workstation alone, and that is the row.** `dispatch gates` runs
         # on the dispatcher's workstation and asks the model gates from there,
         # and no CI job runs a gate (dispatch.md §3), so no GitHub secret holds
         # it: a pull request's run can spend nothing. `record` escrows it and
         # `recover` lands it in the store, or in the slot where there is none.
-        targets=(
-            EscrowCopy(escrow.GATES_KEY),
-            SecretStore(workstation.GATES_KEY_ACCOUNT),
-            WorkstationSlot(workstation.GATES_KEY),
-        ),
     ),
-    'state-backend-ca': Row(
-        register='State-backend CA',
-        source=Derived(escrow.CA),
-        targets=(EscrowCopy(escrow.CA), OnBox('the certificate every bundle carries')),
+    'state-backend-ca': _escrowed(
+        'State-backend CA', escrow.CA, Recorded('on-box', 'the certificate every bundle carries')
     ),
     'state-backend-certificates': Row(
         register=CERTIFICATES,
@@ -1290,8 +1234,11 @@ ROWS: dict[str, Row] = {
         # Environment: each one runs a `pulumi` command, and a `pulumi` command
         # that cannot log in to the state backend cannot start.
         targets=(
-            OnBox("the appliance's server certificate"),
-            WorkstationSlot('state-backend/'),
+            Recorded('on-box', "the appliance's server certificate"),
+            escrow.WorkstationSlot(
+                'state-backend/',
+                read_by='mise.toml resolves PULUMI_BACKEND_URL and the PGSSL variables out of it on every pulumi run',
+            ),
             *_every_environment(BACKEND_URL),
             *_every_environment(BACKEND_CA),
             *_every_environment(BACKEND_CERT),
@@ -1323,13 +1270,10 @@ ROWS: dict[str, Row] = {
         source=Minted(f'credentials derived {derived.STATE_BACKEND_HOST_KEY_ROW} generate'),
         targets=(PulumiConfig(STATE_BACKEND_STACK, derived.HOST_KEY_KEY),),
     ),
-    'backup-age-identity': Row(
-        register='age backup identity',
-        source=Derived(f'{escrow.BACKUP}/<generation>'),
-        targets=(
-            EscrowCopy(f'{escrow.BACKUP}/<generation>'),
-            OnBox('the public half, a Butane recipient'),
-        ),
+    'backup-age-identity': _escrowed(
+        'age backup identity',
+        f'{escrow.BACKUP}/<generation>',
+        Recorded('on-box', 'the public half, a Butane recipient'),
     ),
     derived.DRILL_AGE_IDENTITY_ROW: Row(
         register='Drill age identity',
@@ -1344,9 +1288,9 @@ ROWS: dict[str, Row] = {
         # generations; the Butane template renders whatever that returns.
         targets=(
             derived.DRILL_AGE_IDENTITY_SLOT,
-            OnBox(
-                'the public half, a Butane recipient after the backup generations, '
-                'read from the committed recipient file'
+            Recorded(
+                'on-box',
+                'the public half, a Butane recipient after the backup generations, read from the committed recipient file',
             ),
         ),
     ),
@@ -1378,7 +1322,7 @@ ROWS: dict[str, Row] = {
         # `physical`'s passphrase. The etcd snapshot job is no reader of it:
         # it speaks Talos with a certificate Talos issues it inside the
         # cluster (storage.md §5).
-        targets=(PulumiState(PHYSICAL_STACK, 'the cluster PKI roots'),),
+        targets=(Recorded('Pulumi state', f'{PHYSICAL_STACK}: the cluster PKI roots'),),
     ),
     'kubeconfig': Row(
         register='kubeconfig',
@@ -1392,10 +1336,14 @@ ROWS: dict[str, Row] = {
         # kubeconfig` is the copy, all three, and re-running it after
         # `physical` changes the output is the refresh.
         targets=(
-            PulumiState(PHYSICAL_STACK, 'the cluster-admin credential'),
+            Recorded('Pulumi state', f'{PHYSICAL_STACK}: the cluster-admin credential'),
             PulumiConfig(K8S_BASE_STACK, KUBECONFIG_KEY),
             PulumiConfig(APPS_STACK, KUBECONFIG_KEY),
-            WorkstationSlot(lib_workstation.KUBECONFIG_NAME, locate=_workstation_kubeconfig),
+            escrow.WorkstationSlot(
+                lib_workstation.KUBECONFIG_NAME,
+                read_by='`kubectl`, `perf` and `drill` read it there',
+                locate=_workstation_kubeconfig,
+            ),
         ),
     ),
     'gateway-libvirt-identities': Row(
@@ -1423,12 +1371,11 @@ ROWS: dict[str, Row] = {
         # holds (`components/gateway/routing.py`); the worker's end of the same
         # session is Cilium's BGPv2 `authSecretRef`, the sealed copy
         # `Device.sealed` names.
-        onward=(DeviceSecret("the site's BGP configuration on the gateway's controller"),),
+        onward=(Recorded('device secret', "the site's BGP configuration on the gateway's controller"),),
     ),
-    'alertmanager-read': Row(
-        register='Alertmanager read token',
-        source=Derived(escrow.ALERTMANAGER),
-        targets=(EscrowCopy(escrow.ALERTMANAGER),),
+    'alertmanager-read': _escrowed(
+        'Alertmanager read token',
+        escrow.ALERTMANAGER,
         pending={
             'ops-repo secret': _OPS_UNBUILT,
             'Pulumi config secret': (
@@ -1464,16 +1411,13 @@ ROWS: dict[str, Row] = {
         # to a webhook of its own, the row below (rfc-007 §7.3).
         targets=(Slot(repository=conventions.forge.OPS.full_name, name=HA_WEBHOOK_URL),),
     ),
-    derived.AUTHELIA_STORAGE_KEY_ROW: Row(
-        register='Authelia storage encryption key',
-        source=Derived(escrow.AUTHELIA_STORAGE_KEY),
+    derived.AUTHELIA_STORAGE_KEY_ROW: _escrowed(
+        'Authelia storage encryption key',
+        escrow.AUTHELIA_STORAGE_KEY,
         # The escrow copy is the recovery root, and the sealed copy is the one
         # the server reads, sealed from the escrow by the row's own `import`
         # and `seal` rather than by `sync`: a seal is a delivery, not a copy.
-        targets=(
-            EscrowCopy(escrow.AUTHELIA_STORAGE_KEY),
-            SealedSecret(conventions.sealed.AUTHELIA_STORAGE_KEY),
-        ),
+        SealedSecret(conventions.sealed.AUTHELIA_STORAGE_KEY),
     ),
     'alert-webhook': _sealed_record('alert-webhook'),
     'dkim-exim': _sealed_record('dkim-exim'),
@@ -1576,7 +1520,7 @@ def _fill_config(name: str, stack: pulumi_config.Stack, key: str, value: str) ->
     return True
 
 
-def _fill_workstation(name: str, slot: WorkstationSlot, value: str) -> bool:
+def _fill_workstation(name: str, slot: escrow.WorkstationSlot, value: str) -> bool:
     """Write `value` into the workstation slot `slot` unless it holds it already, privately. Returns whether it wrote.
 
     Left alone only where the file is a regular file of the owner's alone that
@@ -1632,10 +1576,6 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
     naming one is refused, so the operator hears which command owns it instead
     of watching a run do nothing.
 
-    **A name this map used to carry answers with where the fact went**
-    (`RETIRED`), because "no slot map row named that" is true and useless to
-    someone reading a runbook written before the move.
-
     **A row that cannot produce its value does not stop the walk.** Most of the
     map is waiting on something -- a stack that has not run, a value nobody has
     typed in -- and a whole-map run is how an operator finds out what is left,
@@ -1656,8 +1596,6 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
     """
     table = rows if rows is not None else ROWS
     if only is not None and only not in table:
-        if only in RETIRED:
-            raise SlotRefused(f'{only}: {RETIRED[only]}')
         raise SlotRefused(f'no slot map row named {only!r}; `credentials derived ls` lists them')
 
     pushed: list[str] = []

@@ -310,13 +310,9 @@ def channels_of_every_kind() -> tuple[slots.Channel, ...]:
         Slot(repository=OPS_REPOSITORY, name='A_SECRET'),
         Slot(repository=OPS_REPOSITORY, name='A_SECRET', environment=DRILL_ENVIRONMENT),
         slots.PulumiConfig('a-stack', 'aKey'),
-        slots.PulumiState('a-stack', 'a value'),
-        slots.EscrowCopy('a-label'),
         slots.SealedSecret(conventions.sealed.DNS01_TOKEN),
-        slots.OnBox('a file'),
-        slots.SecretStore('a-key'),
-        slots.WorkstationSlot('a-file'),
-        slots.DeviceSecret('a value'),
+        escrow.WorkstationSlot('a-file', read_by='a test reads it'),
+        *(slots.Recorded(term, 'a value') for term in get_args(slots.RecordedTerm)),
     )
 
 
@@ -469,14 +465,14 @@ def test_a_cell_promising_a_channel_no_row_delivers_is_drift() -> None:
         slots.Row(
             register='a credential',
             source=slots.Derived('a-label'),
-            targets=(slots.PulumiState('a-stack', 'a value'),),
+            targets=(slots.Recorded('Pulumi state', 'a-stack: a value'),),
         )
     ]
     waiting = [
         slots.Row(
             register='a credential',
             source=slots.Derived('a-label'),
-            targets=(slots.PulumiState('a-stack', 'a value'),),
+            targets=(slots.Recorded('Pulumi state', 'a-stack: a value'),),
             pending={'CI env': 'the workflow that would read it is not built'},
         )
     ]
@@ -504,7 +500,7 @@ def test_a_reason_for_one_channel_does_not_excuse_a_pending_mark_on_another() ->
         slots.Row(
             register='a credential',
             source=slots.Derived('a-label'),
-            targets=(slots.PulumiState('a-stack', 'a value'),),
+            targets=(slots.Recorded('Pulumi state', 'a-stack: a value'),),
             pending={'ops-repo secret': 'the ops-repository workflow that would read it is not built'},
         )
     ]
@@ -525,7 +521,7 @@ def test_a_channel_one_row_fills_while_another_defers_it_is_drift() -> None:
         slots.Row(
             register='a credential',
             source=slots.Derived('a-label'),
-            targets=(slots.PulumiState('a-stack', 'a value'),),
+            targets=(slots.Recorded('Pulumi state', 'a-stack: a value'),),
         ),
         slots.Row(
             register='a credential',
@@ -573,7 +569,7 @@ def test_a_reason_filed_under_a_channel_the_row_addresses_is_refused() -> None:
         _ = slots.Row(
             register='a credential',
             source=slots.Derived('a-label'),
-            targets=(slots.PulumiState('a-stack', 'a value'),),
+            targets=(slots.Recorded('Pulumi state', 'a-stack: a value'),),
             pending={'Pulumi state': 'the stack that would export it has never run'},
         )
 
@@ -619,14 +615,7 @@ def test_physicals_passphrase_reaches_no_environment_a_pull_request_can_enter() 
     # The contrast, so this cannot pass by the census having no Environment
     # that takes any branch.
     assert set(ENVIRONMENTS) - MAIN_ONLY
-    # And its escrow copy and its workstation slot, the names `recover` and
-    # the driver-less run by hand use.
-    assert slots.EscrowCopy(escrow.PHYSICAL_PASSPHRASE) in row.targets
-    assert slots.WorkstationSlot(stack_environment.PHYSICAL_PASSPHRASE_SLOT) in row.targets
-    written = escrow.slot(escrow.PHYSICAL_PASSPHRASE)
-    assert written is not None
-    assert written.store is None
-    assert written.path().name == stack_environment.PHYSICAL_PASSPHRASE_SLOT
+    # And the row is the one the stack's environment names for its passphrase.
     assert escrow.row_name(escrow.PHYSICAL_PASSPHRASE) == stack_environment.PHYSICAL_PASSPHRASE_ROW
 
 
@@ -1518,7 +1507,7 @@ def test_naming_a_minted_row_is_refused_by_pointing_at_the_command_that_mints_it
 WAITING = slots.Row(
     register='a credential',
     source=slots.Derived('a-label'),
-    targets=(slots.PulumiState('a-stack', 'a value'),),
+    targets=(slots.Recorded('Pulumi state', 'a-stack: a value'),),
     pending={
         'ops-repo secret': 'the workflow that would read it is not built',
         'SealedSecret': 'the controller that would open it is not installed',
@@ -1702,29 +1691,6 @@ def test_an_unknown_row_name_is_refused_before_anything_is_pushed() -> None:
     assert gh.invocations == []
 
 
-@pytest.mark.parametrize('name', sorted(slots.RETIRED))
-def test_a_retired_name_answers_with_where_the_fact_lives_now(name: str) -> None:
-    gh = RecordedGh()
-
-    # Someone working from a runbook older than the move gets the new home
-    # rather than "no such row", which is true and tells them nothing.
-    with pytest.raises(SlotRefused) as refusal:
-        _ = slots.sync(context(gh), only=name)
-
-    assert slots.RETIRED[name] in str(refusal.value)
-    assert gh.invocations == []
-
-
-def test_no_row_still_delivers_a_fact_a_convention_now_owns() -> None:
-    # The other half of a retirement: the sink is gone from the map, not merely
-    # documented as gone, so nothing pushes a second copy of the fact.
-    addressed = {
-        target.key for row in slots.ROWS.values() for target in row.targets if isinstance(target, slots.PulumiConfig)
-    }
-
-    assert not addressed & set(slots.RETIRED)
-
-
 def test_the_listing_prints_every_row_with_its_source_and_its_slots() -> None:
     printed = '\n'.join(slots.describe())
 
@@ -1790,28 +1756,6 @@ def test_the_passphrase_of_a_stack_encrypted_apart_reaches_no_github_secret() ->
     # The contrast, so this cannot pass by the map having lost its GitHub
     # secrets altogether.
     assert any(row.sinks for row in slots.ROWS.values())
-
-
-def test_the_operator_passphrase_lands_where_its_chain_reads_it() -> None:
-    """The store first and the slot beside it, under the names the driver's chain reads and `recover` writes.
-
-    The map names the channels and the escrow row carries the addresses
-    `recover` writes to; both are held to the names `stack_environment` finds
-    the passphrase under, so none of the three can move alone.
-    """
-    row = slots.ROWS[stack_environment.OPERATOR_PASSPHRASE_ROW]
-    written = escrow.slot(escrow.OPERATOR_PASSPHRASE)
-
-    assert slots.SecretStore(stack_environment.OPERATOR_PASSPHRASE_ACCOUNT) in row.targets
-    assert slots.WorkstationSlot(stack_environment.OPERATOR_PASSPHRASE_SLOT) in row.targets
-    assert written is not None
-    assert written.store == stack_environment.OPERATOR_PASSPHRASE_ACCOUNT
-    assert written.path().name == stack_environment.OPERATOR_PASSPHRASE_SLOT
-    # And the stack passphrase, which a `mise.toml` template reads, has a file
-    # and no store.
-    stack = escrow.slot(escrow.PASSPHRASE)
-    assert stack is not None
-    assert stack.store is None
 
 
 def test_a_sealed_row_lands_at_the_census_row_its_value_is() -> None:

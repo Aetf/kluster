@@ -55,7 +55,6 @@ __all__ = (
     'directory',
     'gates_key_path',
     'kit_path',
-    'operator_passphrase_path',
     'passphrase_path',
     'physical_passphrase',
     'physical_passphrase_path',
@@ -121,10 +120,6 @@ def kit_path() -> Path:
 
 def passphrase_path() -> Path:
     return directory() / PASSPHRASE
-
-
-def operator_passphrase_path() -> Path:
-    return directory() / OPERATOR_PASSPHRASE
 
 
 def physical_passphrase_path() -> Path:
