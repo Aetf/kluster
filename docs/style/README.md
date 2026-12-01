@@ -133,6 +133,16 @@ detours, no jargon where a plain word exists. If a comment needs three
 sentences of scene-setting, the code or the name is wrong; fix that
 instead.
 
+**A comment states the code's contract and cites the design.** A module
+docstring or a comment says what the code guarantees and what it
+refuses, and names the section of `docs/` or the RFC that holds the
+reasons. It does not restate the design those documents hold: a fact
+with two homes drifts, since an edit reaches one copy and the reader
+cannot tell which copy is current. The contract stands with the code,
+where a caller relies on it and a reviewer holds the code to it; the
+reasons stand where the design is written ("Docs layer like the code",
+below).
+
 **Generic code never names specific use-cases.** A reusable class
 documents its contract; who uses it today belongs to the caller or the
 design doc.

@@ -73,8 +73,8 @@ seemed to guard moves into a test of behavior or into the design.
 -   **A fragment of a message, telling two branches apart.** A match on
     the wording fails on a rewording, and passes when the wrong branch
     raises a similar sentence. Branches are told apart by exception type
-    or by a structured field; where two branches share a type, the code
-    gives each its own.
+    instead ("Refusals are told apart by type, and a type has a reader
+    beyond its tests", below).
 -   **A wiring assertion symbolic on both sides**, such as an accessor's
     result held to its own body written again. It is deleted. Crossed
     wiring, an IPv4 value where an IPv6 one belongs, is prevented by the
@@ -176,3 +176,28 @@ moves to where it works: a relation is asserted symbolically — "the
 default is the primary zone alone", not the domain the primary zone
 happens to be — and a loop left with nothing to visit has its vacuity
 guarded rather than its membership restated.
+
+### Refusals are told apart by type, and a type has a reader beyond its tests
+
+**A test tells one refusal branch from another by the exception's
+type**, or by a structured field a program also reads. Where a test
+must tell apart two branches that share a type and no such field, the
+code gives each its own type. A structured field on an exception exists
+only where a program also reads it; a test may hold that field too, but
+a field is never added for a test to tell branches apart by. A word a
+program prints is such a read: an enum whose members print as the word
+that leads a line of the program's output, a refusal or a finding, is
+the vocabulary of that output, which the operator acts on, and stays.
+Today's instances include `Precondition` of
+`kluster.scripts.dispatch.claim` and of `.merge`, `Anomaly` of `.audit`,
+and `Check` of `.prcheck`. A branch that differs from another only in
+its sentence gets no test of its own
+([framework/testing.md](../framework/testing.md), "Every test earns its
+place"): the sentence is all that tells it apart, and a test of the
+sentence is the change detector "Tests verify behavior" rules out.
+
+**The same holds of a value that is no refusal.** A value type or an
+enum whose only readers are its own `__str__` and the tests, such as a
+result picked only to choose a sentence, is a function that returns the
+sentence. One that names which check fired, which a program or the
+operator acts on, stays a type.
