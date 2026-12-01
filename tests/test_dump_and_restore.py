@@ -108,10 +108,10 @@ class Double:
         self.before: list[str] = list(before)
         self.after: list[str] = list(after)
         self.answers_before: bool = answers_before
-        # outside process_sessions -- the stand-in for the runner `state` calls,
-        # `subprocess.run` itself, takes that runner's arguments and hands the
-        # calls it does not double on to the real one (framework/testing.md §1.2).
-        self.real: Any = sp.run
+        # The stand-in for the runner `state` calls, `subprocess.run` itself,
+        # takes that runner's arguments and hands the calls it does not double
+        # on to the real one.
+        self.real: Any = sp.run  # noqa: TID251 -- a stand-in for the runner hands on to the runner
         self.calls: list[list[str]] = []
         self.environments: list[Mapping[str, str] | None] = []
         self.restored: bytes | None = None

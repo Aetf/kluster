@@ -402,8 +402,8 @@ wherever it sits in the command, so one written after the image, which
 podman hands to the container, passes for one podman obeys. The refusal
 sits in the helper rather than in a module's fixture, so it holds every
 module that creates a container through the helper, in a fixture of any
-scope as in a case, and the census below holds every start outside the
-helper to a reason at the call. Nothing in the suite removes a `Created`
+scope as in a case, and ruff holds every start outside the helper to a
+reason at the call, below. Nothing in the suite removes a `Created`
 container once the test process can no longer run a `finally`; the label
 census lists each one, in the `Created` state.
 
@@ -448,29 +448,37 @@ holds the port. The reservation is a workaround layer
 members: `tests/host_ports.py` names the rest and the condition that
 removes them, which its tripwire reports from CI's runner.
 
-**A call that starts a process any other way says why at the call.** A test
-module that reaches one -- calls it, or hands it on as a value -- carries
-`# outside process_sessions -- <reason>` on the line that names it, or among
-the comment lines directly above that line, the way a lint exception carries
-its `noqa`. The census below recognizes `subprocess`'s, `os`'s `exec`,
-`spawn` and `fork` families with its `system` and `popen`, `pty`'s,
-`asyncio`'s `create_subprocess_*` and its event loop's `subprocess_exec` and
-`subprocess_shell`, `multiprocessing`'s, the `ProcessPoolExecutor` of
-`concurrent.futures`, and `psutil`'s `Popen`; a way it does not recognize is
-under the rule all the same, and the change that first gives such a call its
-reason adds the way to the census, which otherwise reads that reason as one
-left over. The reason names what the helper cannot do there. Today's
-instances: a stand-in for the runner code under test calls, which takes that
-runner's arguments; the outer run of the helper's own test, which must not
-depend on what it checks; and the process outside every session that the
-helper's own test holds it leaves alone.
+**A call that starts a process any other way says why at the call**, the
+way any lint exception does: `# noqa: TID251 -- <reason>` on the line ruff
+reports. `tests/ruff.toml` extends the root configuration with ruff's
+`banned-api` rule, `TID251`, over the ways to start a process that it
+lists, by the name an import resolves each to: `subprocess`'s, the `exec`,
+`spawn` and `fork` families of `os` with its `system` and `popen`, `pty`'s,
+`asyncio`'s `create_subprocess_*`, the `Process`, `Pool` and `get_context`
+of `multiprocessing`, the `ProcessPoolExecutor` of `concurrent.futures`,
+and the `Popen` of `psutil`. So `ruff check` refuses each use under
+`tests/` of such a name reached through its module -- a call, a value
+handed on, a type -- unless its line carries a reason, and RUF100 refuses
+a reason that suppresses nothing. A way the list does not name is under
+the rule all the same, and the change that first starts a process that
+way adds it to the list.
 
-`tests/test_process_sessions.py` holds the census. It reads every module
-under `tests/` but the helper, finds each such call by the name it resolves
-to through the module's imports, or, for the event loop's methods, by the
-method's own name, and fails naming each one with no reason beside it, and
-each reason that explains no start -- left behind by a conversion, say -- as
-RUF100 fails a `noqa` that suppresses nothing.
+Two shapes escape the list, and review holds them to the rule instead. A
+method of an event loop, `subprocess_exec` or `subprocess_shell`, is
+reached through a value rather than an import, so no banned name covers
+it. And a banned name imported by member is reported at the import and not
+at the calls made through it, where one reason would excuse every one of
+them: so a banned name is imported by its module, never by member, and
+review refuses a `noqa: TID251` on an import line.
+
+The reason names what the helper cannot do there. Today's instances: a
+stand-in for the runner code under test calls, which takes that runner's
+arguments; a device stand-in answering on an event loop the helper would
+block; a case that reads a session after its leader has died; the outer
+run of the helper's own test, which must not depend on what it checks; the
+process outside every session that the helper's own test holds it leaves
+alone; and the helper itself, whose one start is the rule's own and whose
+functions name the `Popen` type, which starts nothing.
 
 ## 2. Writing Tests
 

@@ -415,8 +415,8 @@ a decompression, an upload, a wait -- follows the rule every script does
 ([python.md](python.md), "A long step says what it is doing before it
 starts") through that channel, and a wait that polls says so at each
 attempt.
-`tests/test_provider_output.py` refuses an import of `logging` anywhere
-under `src/kluster/providers/`.
+`src/kluster/providers/ruff.toml` bans `logging` there, so `ruff check`
+refuses an import of it anywhere under `src/kluster/providers/`.
 
 **A child's logical name carries its component's `name`.** A URN
 qualifies a logical name by the chain of parent *types*, never by a

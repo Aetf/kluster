@@ -1,0 +1,63 @@
+# The test suite's lint configuration: the root one, plus the rule that a
+# process a case starts goes through `process_sessions`
+# (docs/framework/testing.md §1.2). A call that starts one any other way
+# carries `# noqa: TID251 -- <reason>` at the call.
+extend = "../pyproject.toml"
+# Resolved against this directory, as the root's default is against the root,
+# so `kluster` stays first-party and the suite's own modules stay where the
+# root's import order puts them.
+src = ["..", "../src"]
+
+[lint]
+extend-select = ["TID251"]
+
+# The ways to start a process that this list holds, by the name an import
+# resolves each to. A banned name is imported by its module, never by
+# member, since ruff reports a member import only at the import; that, and
+# a method of an event loop, which is a value rather than an import, are
+# held by review (testing.md §1.2).
+[lint.flake8-tidy-imports.banned-api]
+"subprocess.run".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"subprocess.Popen".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"subprocess.call".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"subprocess.check_call".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"subprocess.check_output".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"subprocess.getoutput".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"subprocess.getstatusoutput".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.system".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.popen".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.fork".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.forkpty".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.execl".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.execle".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.execlp".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.execlpe".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.execv".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.execve".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.execvp".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.execvpe".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.spawnl".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.spawnle".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.spawnlp".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.spawnlpe".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.spawnv".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.spawnve".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.spawnvp".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.spawnvpe".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.posix_spawn".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"os.posix_spawnp".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"pty.spawn".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"pty.fork".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"asyncio.create_subprocess_exec".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"asyncio.create_subprocess_shell".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"asyncio.subprocess.create_subprocess_exec".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"asyncio.subprocess.create_subprocess_shell".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"multiprocessing.Process".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"multiprocessing.Pool".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"multiprocessing.get_context".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"multiprocessing.pool.Process".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"multiprocessing.pool.Pool".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"multiprocessing.pool.get_context".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"concurrent.futures.ProcessPoolExecutor".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"concurrent.futures.process.ProcessPoolExecutor".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+"psutil.Popen".msg = "start it through `process_sessions` (framework/testing.md §1.2)"

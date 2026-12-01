@@ -138,11 +138,9 @@ def device(tmp_path: Path) -> Iterator[Device]:
 
     async def answer(process: asyncssh.SSHServerProcess[bytes]) -> None:
         command = process.command or ''
-        # outside process_sessions -- the device stand-in answers on its own
-        # event loop, and the helper blocks; the command is the transport's
-        # one-line read, which ends with its output, and the case bound stops
-        # a server that does not answer.
-        ran = await asyncio.create_subprocess_exec(
+        # The command is the transport's one-line read, which ends with its
+        # output, and the case bound stops a server that does not answer.
+        ran = await asyncio.create_subprocess_exec(  # noqa: TID251 -- the helper would block the stand-in's event loop
             '/bin/sh',
             '-c',
             command.replace(pd_lease.LEASES, str(lease)),
