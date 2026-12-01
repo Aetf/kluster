@@ -74,7 +74,7 @@ from kluster.scripts.credentials import (
     sealing,
     workstation,
 )
-from kluster.scripts.credentials.kdbx import KdbxStore
+from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
 from kluster.scripts.credentials.pulumi_config import SlotRefused
 from kluster.stacks import physical
 
@@ -343,13 +343,9 @@ def test_the_ciphertext_is_written_in_the_clear_at_its_rows_path_in_its_rows_sta
     assert stacks.runner(PHYSICAL).plain == {}
 
 
-@pytest.mark.parametrize(
-    ('misreports', 'read_back'),
-    [('secret', pulumi_config.ReadBack.AS_SECRET), ('value', pulumi_config.ReadBack.DIFFERENT)],
-    ids=['stored as a secret', 'another value'],
-)
+@pytest.mark.parametrize('misreports', ['secret', 'value'], ids=['stored as a secret', 'another value'])
 def test_a_write_that_does_not_read_back_as_written_and_as_plain_is_refused(
-    stacks: Stacks, misreports: Literal['secret', 'value'], read_back: pulumi_config.ReadBack
+    stacks: Stacks, misreports: Literal['secret', 'value']
 ) -> None:
     # The write's own check: a sealed value is read without decryption, so one
     # stored as a secret is in the wrong channel even though it reads back
@@ -357,10 +353,8 @@ def test_a_write_that_does_not_read_back_as_written_and_as_plain_is_refused(
     stacks.runner(K8S_BASE).misreports = misreports
     sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=sealed_as_marked)
 
-    with pytest.raises(pulumi_config.ReadBackRefused) as refused:
+    with pytest.raises(SlotRefused):
         sealer.deliver(conventions.sealed.BGP_PASSWORD, {'password': 'a-password'})
-    assert refused.value.read_back is read_back
-    assert refused.value.stack == K8S_BASE
 
 
 def test_a_seal_into_a_stack_that_does_not_exist_is_refused_before_anything_is_sealed(stacks: Stacks) -> None:
@@ -373,9 +367,8 @@ def test_a_seal_into_a_stack_that_does_not_exist_is_refused_before_anything_is_s
     stacks.runner(K8S_BASE).stacks.clear()
     sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=recording)
 
-    with pytest.raises(pulumi_config.StackMissing) as refused:
+    with pytest.raises(SlotRefused):
         _ = sealer.stack(conventions.sealed.DNS01_TOKEN)
-    assert refused.value.stack == K8S_BASE
     assert stacks.runner(K8S_BASE).stacks == []
     assert sealed == []
 
@@ -462,13 +455,12 @@ def test_a_physical_stack_that_exports_no_kubeconfig_has_no_cluster(stacks: Stac
         _ = sealing.cluster_kubeconfig(stacks.open(PHYSICAL))
 
 
-def test_a_kubeconfig_left_as_the_unknown_sentinel_is_refused_by_name(stacks: Stacks) -> None:
+def test_a_kubeconfig_left_as_the_unknown_sentinel_is_refused(stacks: Stacks) -> None:
     stacks.runner(PHYSICAL).outputs[conventions.PHYSICAL_OUTPUTS.kubeconfig] = rpc.UNKNOWN
 
-    with pytest.raises(pulumi_config.UnknownOutput) as refused:
+    with pytest.raises(SlotRefused) as refused:
         _ = sealing.cluster_kubeconfig(stacks.open(PHYSICAL))
     assert not isinstance(refused.value, sealing.NoCluster)
-    assert (refused.value.stack, refused.value.output) == (PHYSICAL, conventions.PHYSICAL_OUTPUTS.kubeconfig)
 
 
 def test_the_certificate_is_fetched_from_the_controller_the_conventions_name_with_physicals_kubeconfig(
@@ -577,7 +569,7 @@ def test_the_dns01_mint_refuses_a_scope_with_no_zone_before_anything_is_minted(
 ) -> None:
     monkeypatch.setattr(conventions.routes, 'served_zones', lambda: ())
 
-    with pytest.raises(derived.NoZoneServed):
+    with pytest.raises(SlotRefused):
         _ = derived.cloudflare_dns01(kit, sealer=sealer)
     assert _dns01_live(api) == []
     assert written(stacks, conventions.sealed.DNS01_TOKEN) == {}
@@ -588,9 +580,8 @@ def test_the_dns01_mint_refuses_a_missing_declaring_stack_before_anything_is_min
 ) -> None:
     stacks.runner(K8S_BASE).stacks.clear()
 
-    with pytest.raises(pulumi_config.StackMissing) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.cloudflare_dns01(kit, sealer=sealer)
-    assert refused.value.stack == K8S_BASE
     assert _dns01_live(api) == []
 
 
@@ -671,9 +662,8 @@ def test_the_metrics_reader_mint_refuses_a_missing_declaring_stack_before_anythi
 ) -> None:
     stacks.runner(K8S_BASE).stacks.clear()
 
-    with pytest.raises(pulumi_config.StackMissing) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.oci_metrics(oci_kit, sealer=sealer, connect=tenancy)
-    assert refused.value.stack == K8S_BASE
     assert _reader_keys(tenancy) == []
 
 
@@ -685,7 +675,7 @@ def test_a_metrics_reader_seal_that_fails_leaves_the_key_already_sealed_live(
     (live,) = _reader_keys(tenancy)
     stacks.runner(K8S_BASE).misreports = 'value'
 
-    with pytest.raises(pulumi_config.ReadBackRefused):
+    with pytest.raises(SlotRefused):
         _ = derived.oci_metrics(oci_kit, sealer=sealer, connect=tenancy)
 
     # The key the cluster holds is retired only once its successor is written,
@@ -775,9 +765,8 @@ def test_the_freshness_mint_refuses_a_missing_declaring_stack_before_anything_is
 ) -> None:
     stacks.runner(K8S_BASE).stacks.clear()
 
-    with pytest.raises(pulumi_config.StackMissing) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.b2_freshness_dumps(b2_kit, sealer=sealer)
-    assert refused.value.stack == K8S_BASE
     assert b2_account.named(b2.FRESHNESS_DUMPS_NAME) == []
 
 
@@ -788,7 +777,7 @@ def test_a_freshness_write_that_fails_leaves_the_key_the_check_holds_live(
     live = derived.b2_freshness_dumps(b2_kit, sealer=sealer)
     stacks.runner(K8S_BASE).misreports = 'value'
 
-    with pytest.raises(pulumi_config.ReadBackRefused):
+    with pytest.raises(SlotRefused):
         _ = derived.b2_freshness_dumps(b2_kit, sealer=sealer)
 
     # The stack did not take the new key: the key the cluster's check holds
@@ -858,9 +847,8 @@ def test_a_record_whose_declaring_stack_does_not_exist_writes_neither_end(
     _ = secret.write_text('a-drawn-password\n')
     stacks.runner(K8S_BASE).stacks.clear()
 
-    with pytest.raises(pulumi_config.StackMissing) as refused:
+    with pytest.raises(SlotRefused):
         _ = devices.deliver(BGP, stack=stacks.open(BGP.stack), given={'password': str(secret)}, sealer=sealer)
-    assert refused.value.stack == K8S_BASE
     # Refused before the gateway's end is written, for the reason a refused
     # seal is: the two ends are one value.
     assert stacks.runner(PHYSICAL).config == {}
@@ -896,10 +884,8 @@ def test_seal_writes_the_worker_s_copy_of_what_the_gateway_s_stack_holds(
 def test_seal_before_the_password_is_recorded_names_the_command_that_records_it(
     stacks: Stacks, sealer: sealing.Sealer
 ) -> None:
-    with pytest.raises(devices.RecordMissing) as refused:
+    with pytest.raises(SlotRefused) as refused:
         devices.seal(BGP, stack=stacks.open(BGP.stack), sealer=sealer)
-    assert refused.value.missing is devices.Missing.ABSENT
-    assert refused.value.record in named_leaves(str(refused.value))
     assert ('derived', devices.BGP, 'record') in named_leaves(str(refused.value))
     assert written(stacks, conventions.sealed.BGP_PASSWORD) == {}
 
@@ -909,10 +895,9 @@ def test_seal_before_the_declaring_stack_exists_is_refused_and_writes_nothing(st
     stacks.runner(K8S_BASE).stacks.clear()
     sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=sealed_as_marked)
 
-    with pytest.raises(pulumi_config.StackMissing) as refused:
+    with pytest.raises(SlotRefused):
         devices.seal(BGP, stack=stacks.open(BGP.stack), sealer=sealer)
 
-    assert refused.value.stack == K8S_BASE
     assert written(stacks, conventions.sealed.BGP_PASSWORD) == {}
 
 
@@ -949,7 +934,6 @@ def test_seal_against_a_state_backend_that_does_not_answer_is_not_told_the_passw
     with pytest.raises(SlotRefused) as refused:
         devices.seal(BGP, stack=slot, sealer=UNREACHED)
 
-    assert not isinstance(refused.value, devices.RecordMissing)
     assert refused.value is runner.refusals[0]
 
 
@@ -960,7 +944,10 @@ def test_seal_of_a_password_the_stack_holds_but_cannot_be_read_is_not_told_it_is
     with pytest.raises(SlotRefused) as refused:
         devices.seal(BGP, stack=stacks.open(BGP.stack), sealer=UNREACHED)
 
-    assert not isinstance(refused.value, devices.RecordMissing)
+    # The read's own refusal, unchanged, rather than one that says it is missing.
+    with pytest.raises(SlotRefused) as read:
+        _ = stacks.open(BGP.stack).get(physical.GATEWAY_BGP_PASSWORD)
+    assert str(refused.value) == str(read.value)
     assert written(stacks, conventions.sealed.BGP_PASSWORD) == {}
 
 
@@ -992,23 +979,22 @@ def test_alertmanagers_webhook_id_is_sealed_and_written_nowhere_else(
 
 
 @pytest.mark.parametrize(
-    ('pasted', 'url'),
+    'pasted',
     [
-        (f'http://{conventions.HOME_ASSISTANT.v4}:{conventions.HOME_ASSISTANT_PORT}{WEBHOOK_PATH}{WEBHOOK_ID}', True),
-        (f'{WEBHOOK_PATH}{WEBHOOK_ID}', True),
-        (f'{WEBHOOK_ID} {WEBHOOK_ID}', False),
+        f'http://{conventions.HOME_ASSISTANT.v4}:{conventions.HOME_ASSISTANT_PORT}{WEBHOOK_PATH}{WEBHOOK_ID}',
+        f'{WEBHOOK_PATH}{WEBHOOK_ID}',
+        f'{WEBHOOK_ID} {WEBHOOK_ID}',
     ],
     ids=['whole-url', 'path-and-id', 'two-words'],
 )
 def test_a_value_that_is_not_a_webhook_id_is_refused_before_anything_is_sealed(
     pasted: str,
-    url: bool,
     stacks: Stacks,
     recorded: tuple[sealing.Sealer, RecordedKubeseal],
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A URL pasted where the id belongs is refused and named as one, and the refusal never prints what was pasted.
+    """A URL pasted where the id belongs is refused, and the refusal never prints what was pasted.
 
     Sealed, the URL would land in the path of the URL the cluster composes
     around it, and every alert would post to a webhook that does not exist.
@@ -1017,11 +1003,10 @@ def test_a_value_that_is_not_a_webhook_id_is_refused_before_anything_is_sealed(
 
     with (
         caplog.at_level(logging.DEBUG),
-        pytest.raises(devices.NotAWebhookId) as refused,
+        pytest.raises(SlotRefused) as refused,
     ):
         devices.record_sealed(WEBHOOK, sealer=sealer, given={'webhook-id': str(_webhook_id_file(tmp_path, pasted))})
 
-    assert refused.value.url is url
     assert not run.seals()
     assert written(stacks, conventions.sealed.ALERT_WEBHOOK) == {}
     assert WEBHOOK_ID not in str(refused.value)
@@ -1184,7 +1169,7 @@ def test_a_dkim_key_the_mail_zones_do_not_publish_is_refused_before_anything_is_
 
     with (
         caplog.at_level(logging.DEBUG),
-        pytest.raises(devices.KeyNotPublished) as refused,
+        pytest.raises(SlotRefused) as refused,
     ):
         devices.record_sealed(DKIM, sealer=sealer, given={'key': str(key)})
 
@@ -1252,9 +1237,8 @@ def test_the_dkim_key_is_sealed_at_its_path_for_exims_secret_and_read_back(
     assert unseal(kubeseal, key_pair, value, written(stacks, value)) == {'tls.key': pem.strip()}
 
     apps.misreports = 'value'
-    with pytest.raises(pulumi_config.ReadBackRefused) as refused:
+    with pytest.raises(SlotRefused):
         devices.record_sealed(_published_as(txt), sealer=sealer, given={'key': str(key)})
-    assert refused.value.read_back is pulumi_config.ReadBack.DIFFERENT
 
 
 @pytest.mark.usefixtures('apps')
@@ -1270,9 +1254,8 @@ def test_a_dkim_key_is_never_taken_at_a_terminal(
 
     monkeypatch.setattr('sys.stdin', Terminal('-----BEGIN PRIVATE KEY-----\n'))
 
-    with pytest.raises(devices.FieldRefused) as refused:
+    with pytest.raises(KdbxError):
         devices.record_sealed(DKIM, sealer=sealer, given={'key': given})
-    assert refused.value.answer is devices.Answer.AT_TERMINAL
 
 
 # -- Authelia's storage key ---------------------------------------------------
@@ -1383,7 +1366,7 @@ def test_import_into_an_apps_stack_that_does_not_exist_escrows_nothing(
     # value nothing reads, and the re-run would file it a second time.
     sealer, run = recorded
 
-    with pytest.raises(pulumi_config.StackMissing):
+    with pytest.raises(SlotRefused):
         _ = derived.authelia_storage_key_import(vault, _storage_key(1), sealer=sealer)
 
     assert vault.registry.generations(STORAGE_LABEL) == []
@@ -1530,10 +1513,9 @@ def test_the_etcd_snapshots_key_physical_does_not_export_refuses_its_seal_before
     }
     sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(derived.BucketKeyMissing) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer, only=conventions.sealed.ETCD_WRITER_KEY.name)
 
-    assert refused.value.scope == ETCD_SCOPE
     assert nothing_written(backed)
 
 
@@ -1542,10 +1524,9 @@ def test_an_only_that_names_no_writer_key_refuses_before_physical_is_read(backed
     name = conventions.sealed.ALERT_WEBHOOK.name
     sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(derived.UnknownBucketKey) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer, only=name)
 
-    assert refused.value.name == name
     assert not [args for args in backed.runner(PHYSICAL).invocations if args[:2] == ['stack', 'output']]
     assert nothing_written(backed)
 
@@ -1557,10 +1538,9 @@ def test_a_writer_key_physical_does_not_export_refuses_the_seal_before_anything_
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: {scope: key for scope, key in EXPORTED.items() if scope != missing}}
     sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(derived.BucketKeyMissing) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
 
-    assert refused.value.scope == missing
     assert nothing_written(backed)
 
 
@@ -1578,22 +1558,20 @@ def test_a_writer_key_half_that_is_not_a_key_half_refuses_the_seal_before_anythi
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: EXPORTED | {scope: exported}}
     sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(derived.BucketKeyMissing) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
 
-    assert refused.value.scope == scope
     assert nothing_written(backed)
 
 
-def test_a_writer_key_left_as_the_unknown_sentinel_is_refused_by_name(backed: Stacks) -> None:
+def test_a_writer_key_left_as_the_unknown_sentinel_is_refused(backed: Stacks) -> None:
     scope = next(iter(EXPORTED))
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: EXPORTED | {scope: {'id': rpc.UNKNOWN, 'secret': rpc.UNKNOWN}}}
     sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(pulumi_config.UnknownOutput) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
 
-    assert (refused.value.stack, refused.value.output) == (PHYSICAL, BACKUP_KEYS)
     assert nothing_written(backed)
 
 
@@ -1604,10 +1582,9 @@ def test_a_writer_key_seal_into_a_stack_that_does_not_exist_reads_nothing_of_phy
     backed.runner(stack).stacks.clear()
     sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(pulumi_config.StackMissing) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
 
-    assert refused.value.stack == stack
     assert not [args for args in backed.runner(PHYSICAL).invocations if args[:2] == ['stack', 'output']]
 
 
@@ -1667,10 +1644,9 @@ def test_an_only_that_names_a_writer_key_refuses_the_reader_seal_before_physical
     name = conventions.sealed.ETCD_WRITER_KEY.name
     sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(derived.UnknownBucketKey) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.b2_reader_seal(sealer=sealer, only=name)
 
-    assert (refused.value.name, refused.value.row) == (name, derived.B2_READER_ROW)
     assert not [args for args in backed.runner(PHYSICAL).invocations if args[:2] == ['stack', 'output']]
     assert nothing_written(backed)
 
@@ -1681,10 +1657,9 @@ def test_a_reader_physical_does_not_export_refuses_its_seal_before_anything_is_w
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: EXPORTED}
     sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
 
-    with pytest.raises(derived.BucketKeyMissing) as refused:
+    with pytest.raises(SlotRefused):
         _ = derived.b2_reader_seal(sealer=sealer)
 
-    assert refused.value.scope == ETCD_READER_SCOPE
     assert nothing_written(backed)
 
 
@@ -1877,7 +1852,7 @@ def test_the_etcd_drill_generator_into_a_k8s_base_that_does_not_exist_draws_noth
     sealer = sealing.Sealer(certificate='', open_stack=absent.open, run=sealed_as_marked)
     recipient_file = tmp_path / 'etcd-drill-recipient.txt'
 
-    with pytest.raises(pulumi_config.StackMissing):
+    with pytest.raises(SlotRefused):
         _ = derived.etcd_drill_age_identity(sealer=sealer, recipient_file=recipient_file)
     assert not recipient_file.exists()
     assert absent.runner(K8S_BASE).plain == {}
@@ -2110,6 +2085,6 @@ def test_the_upkeep_seal_into_a_k8s_base_that_does_not_exist_opens_no_escrow() -
 
     sealer = sealing.Sealer(certificate='', open_stack=absent.open, run=sealed_as_marked)
 
-    with pytest.raises(pulumi_config.StackMissing):
+    with pytest.raises(SlotRefused):
         _ = derived.state_backend_upkeep(unopened, sealer=sealer)
     assert absent.runner(K8S_BASE).plain == {}

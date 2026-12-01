@@ -18,7 +18,6 @@ credential in the process table of a shared machine.
 
 from __future__ import annotations
 
-import enum
 import json
 import logging
 import os
@@ -56,23 +55,6 @@ class MachineRefused(SlotRefused):
     """
 
 
-class PassphraseMissing(MachineRefused):
-    """A stack encrypted apart, on a machine holding no passphrase to open it with."""
-
-
-class BackendMissing(MachineRefused):
-    """A stack whose state is in the state backend, on a machine with no backend to reach it in.
-
-    Refused before `pulumi` is started (`Stack.require_backend`), because
-    `pulumi` does not refuse a run that names no backend: it answers from
-    whatever backend the caller's environment or the CLI's own login names.
-    """
-
-    def __init__(self, message: str, *, stack: str) -> None:
-        super().__init__(message)
-        self.stack: str = stack
-
-
 class BackendTimedOut(MachineRefused):
     """A backend that gave no answer within the runner's bound: the run against it was stopped there.
 
@@ -81,42 +63,6 @@ class BackendTimedOut(MachineRefused):
     says nothing about what the stack holds, and every further question to
     that backend is another wait of the whole bound for the same silence.
     """
-
-
-class StackMissing(SlotRefused):
-    """A stack the state backend does not hold, where a slot needs one that is already there."""
-
-    def __init__(self, message: str, *, stack: str) -> None:
-        super().__init__(message)
-        self.stack: str = stack
-
-
-class UnknownOutput(SlotRefused):
-    """A stack output left as Pulumi's unknown sentinel, by an apply restricted by `--target`."""
-
-    def __init__(self, message: str, *, stack: str, output: str) -> None:
-        super().__init__(message)
-        self.stack: str = stack
-        self.output: str = output
-
-
-class ReadBack(enum.Enum):
-    """How a key just written reads back other than as written."""
-
-    #: Stored encrypted, where it was written in the clear: the wrong channel, though it reads back equal.
-    AS_SECRET = enum.auto()
-    #: Read back as another value than the one written.
-    DIFFERENT = enum.auto()
-
-
-class ReadBackRefused(SlotRefused):
-    """A key that does not read back as it was written: `read_back` says how."""
-
-    def __init__(self, message: str, *, stack: str, key: str, read_back: ReadBack) -> None:
-        super().__init__(message)
-        self.stack: str = stack
-        self.key: str = key
-        self.read_back: ReadBack = read_back
 
 
 def run_pulumi(
@@ -304,7 +250,7 @@ class BackendEnvironment:
         return self.passphrase() if self.passphrase is not None else None
 
     def _operator(self, stack: str, row: str) -> str:
-        """The operator passphrase for `stack`, from `operator`; `PassphraseMissing` where it finds none.
+        """The operator passphrase for `stack`, from `operator`; `MachineRefused` where it finds none.
 
         The refusal carries the chain's own, which says where it looked and
         names the escrow as the recovery path, since that is what fills the
@@ -319,7 +265,7 @@ class BackendEnvironment:
                 return self.operator()
             except stack_environment.EnvironmentRefused as exc:
                 reason = str(exc)
-        raise PassphraseMissing(
+        raise MachineRefused(
             f"the {stack} stack's configuration is encrypted under the operator passphrase, and this "
             f'machine cannot give it: {reason}. `credentials derived {row} generate` makes the first one. '
             f'The stack passphrase the other stacks share is deliberately not used here — every '
@@ -328,7 +274,7 @@ class BackendEnvironment:
         )
 
     def _physical(self, stack: str) -> str:
-        """`physical`'s own passphrase, from `physical`; `PassphraseMissing` where it finds none."""
+        """`physical`'s own passphrase, from `physical`; `MachineRefused` where it finds none."""
         reason = (
             f'nothing here looks for it: a `credentials` run reads its workstation slot, or recovers it with the '
             f'kit where the slot holds none, and `credentials derived {PHYSICAL_ROW} generate` files the first'
@@ -338,7 +284,7 @@ class BackendEnvironment:
                 return self.physical()
             except stack_environment.EnvironmentRefused as exc:
                 reason = str(exc)
-        raise PassphraseMissing(
+        raise MachineRefused(
             f"the {stack} stack's configuration is encrypted under a passphrase of its own, and this machine "
             f'cannot give it: {reason}. The stack passphrase the previewed stacks share is deliberately not used '
             f'here — every Environment a pull request can reach holds that one, and {stack} is the stack none of '
@@ -404,9 +350,8 @@ class Stack:
         """
         env = self.env
         if BACKEND_URL_ENV not in env and self.environment.no_backend is not None:
-            raise BackendMissing(
-                f'the {self.name} stack keeps its state in the state backend, and {self.environment.no_backend}',
-                stack=self.name,
+            raise MachineRefused(
+                f'the {self.name} stack keeps its state in the state backend, and {self.environment.no_backend}'
             )
         return env if passphrase is None else {**env, PASSPHRASE_ENV: passphrase}
 
@@ -543,7 +488,7 @@ class Stack:
         made. A stack file is the committed configuration, keys and all, so a
         backend without the stack says nothing about what that file holds --
         an appliance rebuilt before its restore, or a bundle naming another --
-        and that is refused (`StackMissing`) rather than answered.
+        and that is refused rather than answered.
 
         Neither run answers without the backend, so a backend that cannot be
         reached -- a name that resolves nowhere, a connection refused, or
@@ -559,11 +504,10 @@ class Stack:
         """
         if not self.exists():
             if (self.directory / f'Pulumi.{self.name}.yaml').exists():
-                raise StackMissing(
+                raise SlotRefused(
                     f'the state backend holds no {self.name} stack, though the checkout holds '
                     f'Pulumi.{self.name}.yaml, so it has said nothing about what that file holds: a backend '
-                    'not yet restored, or another one than the one the stack was made in',
-                    stack=self.name,
+                    'not yet restored, or another one than the one the stack was made in'
                 )
             return False
         printed = self._pulumi('config', '--json', '--stack', self.name)
@@ -659,12 +603,7 @@ class Stack:
         log.info('setting %s on the %s stack', key, self.name)
         _ = self._pulumi('config', 'set', key, '--stack', self.name, stdin=value)
         if self.get(key) != value:
-            raise ReadBackRefused(
-                f'{key} on the {self.name} stack does not read back as what was just written',
-                stack=self.name,
-                key=key,
-                read_back=ReadBack.DIFFERENT,
-            )
+            raise SlotRefused(f'{key} on the {self.name} stack does not read back as what was just written')
 
     def set_plain_at(self, path: str, value: str) -> None:
         """Write `value` in the clear at a path inside a structured key, and read it back as written and as plain.
@@ -687,19 +626,9 @@ class Stack:
             raise SlotRefused(f'`pulumi config get --path {path} --json` did not print JSON') from exc
         held = cast('dict[str, object]', entry) if isinstance(entry, dict) else {}
         if held.get('secret') is not False:
-            raise ReadBackRefused(
-                f'{path} on the {self.name} stack is not stored in the clear after being written so',
-                stack=self.name,
-                key=path,
-                read_back=ReadBack.AS_SECRET,
-            )
+            raise SlotRefused(f'{path} on the {self.name} stack is not stored in the clear after being written so')
         if held.get('value') != value:
-            raise ReadBackRefused(
-                f'{path} on the {self.name} stack does not read back as what was just written',
-                stack=self.name,
-                key=path,
-                read_back=ReadBack.DIFFERENT,
-            )
+            raise SlotRefused(f'{path} on the {self.name} stack does not read back as what was just written')
 
     def set_secret(self, key: str, value: str) -> None:
         """Write a secret key, and read it back to prove the slot holds it.

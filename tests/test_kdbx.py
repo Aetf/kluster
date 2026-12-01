@@ -88,11 +88,12 @@ def test_the_environment_overrides_the_default_kit(tmp_path: Path, monkeypatch: 
 def test_create_refuses_an_existing_file(tmp_path: Path) -> None:
     path = tmp_path / 'kit.kdbx'
     _ = KdbxStore.create(path, PASSWORD)
+    before = path.read_bytes()
 
     # Rotation writes a new file; the retired one outlives it (§2.2).
-    with pytest.raises(kdbx.DatabaseExists) as refused:
+    with pytest.raises(kdbx.KdbxError):
         _ = KdbxStore.create(path, PASSWORD)
-    assert refused.value.path == path
+    assert path.read_bytes() == before
 
 
 def _reopened(path: Path) -> KdbxStore:
@@ -185,10 +186,9 @@ def test_put_is_idempotent(store: KdbxStore) -> None:
     assert store.get('seeds/one', attribute='UserName') == 'a2'
 
 
-def test_missing_entry_names_itself(store: KdbxStore) -> None:
-    with pytest.raises(kdbx.NoEntry) as refused:
+def test_a_missing_entry_is_refused(store: KdbxStore) -> None:
+    with pytest.raises(kdbx.KdbxError):
         _ = store.get('seeds/absent')
-    assert refused.value.entry == 'seeds/absent'
 
 
 def test_describe_omits_the_password(store: KdbxStore) -> None:
@@ -201,14 +201,13 @@ def test_describe_omits_the_password(store: KdbxStore) -> None:
     assert 'the-secret' not in described.values()
 
 
-def test_wrong_password_is_reported_as_such(tmp_path: Path) -> None:
+def test_a_wrong_password_is_refused(tmp_path: Path) -> None:
     path = tmp_path / 'kit.kdbx'
     _ = KdbxStore.create(path, PASSWORD)
 
     # A rotation must fail before it mints anything, not halfway through.
-    with pytest.raises(kdbx.WrongPassword) as refused:
+    with pytest.raises(kdbx.KdbxError):
         KdbxStore(path=path).unlock_with('wrong')
-    assert refused.value.path == path
 
 
 def test_a_remembered_password_skips_the_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

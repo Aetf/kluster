@@ -11,56 +11,22 @@ that is not the object or array the call returns, a field a parser needs and
 the answer does not carry, and a field whose value is of another type. What is
 not refused: a field nobody reads, so a provider that adds one to a response
 does not stop a mint.
+
+A refusal is a `CredentialRejected`, because to everything that handles it an
+answer of the wrong shape is one event with a credential the provider refused:
+a run that cannot go on against that provider, reported to the operator as one
+line rather than as a traceback (`cli.py`). It says where, what was needed,
+and what arrived instead as its kind and size, never its content (`_describe`).
 """
 
 from __future__ import annotations
 
-import enum
 from dataclasses import dataclass, field
 from typing import Annotated, cast
 
 from kluster.lib.secret import Secret
 
 from .masters import CredentialRejected
-
-
-class Expected(enum.Enum):
-    """What the reader of an answer needed where it found something else, as a refusal says it."""
-
-    OBJECT = 'an object'
-    LIST = 'a list'
-    #: The field there at all.
-    PRESENT = 'present'
-    NON_EMPTY_STRING = 'a non-empty string'
-    STRING = 'a string'
-    WHOLE_NUMBER = 'a whole number'
-
-
-class ResponseRejected(CredentialRejected):
-    """A provider's answer is not the shape the code reading it needs.
-
-    A subclass because the two are one event to everything that handles them:
-    a run that cannot go on against a provider, reported to the operator as one
-    line rather than as a traceback (`cli.py`). What separates them is the
-    type, and the fields say where: `where` is the call and the path walked
-    into its answer, `field` the field at fault or `None` for the answer
-    itself, `expected` what was needed, and `found` what arrived instead as
-    its kind and size, never its content -- or `None` for a field that is not
-    there.
-    """
-
-    def __init__(self, where: str, *, field: str | None, expected: Expected, found: str | None) -> None:
-        if field is None:
-            message = f'{where}: expected {expected.value}, and the answer is {found}'
-        elif found is None:
-            message = f'{where}: the answer carries no {field}'
-        else:
-            message = f'{where}: {field} is {found}, not {expected.value}'
-        super().__init__(message)
-        self.where: str = where
-        self.field: str | None = field
-        self.expected: Expected = expected
-        self.found: str | None = found
 
 
 def _describe(value: object) -> str:
@@ -108,16 +74,20 @@ class Payload:
     def of(cls, answer: object, where: str) -> Payload:
         """The answer as an object, or a refusal saying what arrived instead."""
         if not isinstance(answer, dict):
-            raise ResponseRejected(where, field=None, expected=Expected.OBJECT, found=_describe(answer))
+            raise CredentialRejected(f'{where}: expected an object, and the answer is {_describe(answer)}')
         return cls(where=where, fields=cast('dict[str, object]', answer))
 
     @classmethod
     def each(cls, answer: object, where: str) -> tuple[Payload, ...]:
         """The answer as an array of objects, each carrying its own index."""
         if not isinstance(answer, list):
-            raise ResponseRejected(where, field=None, expected=Expected.LIST, found=_describe(answer))
+            raise CredentialRejected(f'{where}: expected a list, and the answer is {_describe(answer)}')
         listed = cast('list[object]', answer)
         return tuple(cls.of(entry, f'{where}[{index}]') for index, entry in enumerate(listed))
+
+    def _refused(self, field: str, needed: str, value: object) -> CredentialRejected:
+        """The refusal of a field whose value is not what its reader needs."""
+        return CredentialRejected(f'{self.where}: {field} is {_describe(value)}, not {needed}')
 
     def value(self, field: str) -> object:
         """A field that must be there, as it arrived.
@@ -127,7 +97,7 @@ class Payload:
         it holds is the call's business rather than the envelope's.
         """
         if field not in self.fields:
-            raise ResponseRejected(self.where, field=field, expected=Expected.PRESENT, found=None)
+            raise CredentialRejected(f'{self.where}: the answer carries no {field}')
         return self.fields[field]
 
     def truth(self, field: str) -> bool:
@@ -142,7 +112,7 @@ class Payload:
         """A field that must be there and must say something."""
         value = self.value(field)
         if not isinstance(value, str) or not value:
-            raise ResponseRejected(self.where, field=field, expected=Expected.NON_EMPTY_STRING, found=_describe(value))
+            raise self._refused(field, 'a non-empty string', value)
         return value
 
     def string(self, field: str) -> str:
@@ -154,7 +124,7 @@ class Payload:
         """
         value = self.value(field)
         if not isinstance(value, str):
-            raise ResponseRejected(self.where, field=field, expected=Expected.STRING, found=_describe(value))
+            raise self._refused(field, 'a string', value)
         return value
 
     def optional_text(self, field: str) -> str | None:
@@ -167,30 +137,26 @@ class Payload:
         if value is None:
             return None
         if not isinstance(value, str):
-            raise ResponseRejected(self.where, field=field, expected=Expected.STRING, found=_describe(value))
+            raise self._refused(field, 'a string', value)
         return value
 
-    def optional_whole(self, field: str) -> int | None:
-        """A count a provider may send as null, meaning "no limit"."""
+    def whole(self, field: str) -> int:
+        """A field that must be a whole number; one absent is read as null, and refused as null."""
         value = self.fields.get(field)
-        if value is None:
-            return None
-        # `True` is an `int` in Python, and is not a number of days.
+        # `True` is an `int` in Python, and is not a number.
         if isinstance(value, bool) or not isinstance(value, int):
-            raise ResponseRejected(self.where, field=field, expected=Expected.WHOLE_NUMBER, found=_describe(value))
+            raise self._refused(field, 'a whole number', value)
         return value
 
     def texts(self, field: str) -> tuple[str, ...]:
         """A field that must be a list of strings, such as a capability set."""
         value = self.value(field)
         if not isinstance(value, list):
-            raise ResponseRejected(self.where, field=field, expected=Expected.LIST, found=_describe(value))
+            raise self._refused(field, 'a list', value)
         found: list[str] = []
         for index, entry in enumerate(cast('list[object]', value)):
             if not isinstance(entry, str):
-                raise ResponseRejected(
-                    self.where, field=f'{field}[{index}]', expected=Expected.STRING, found=_describe(entry)
-                )
+                raise self._refused(f'{field}[{index}]', 'a string', entry)
             found.append(entry)
         return tuple(found)
 

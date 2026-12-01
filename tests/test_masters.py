@@ -316,10 +316,10 @@ def test_forget_removes_every_field(store: MemoryKeyring, monkeypatch: pytest.Mo
     assert store.items == {}
 
 
-def test_forgetting_a_root_that_is_not_there_says_so(store: MemoryKeyring) -> None:
-    with pytest.raises(masters.RootNotHeld) as refused:
+def test_forgetting_a_root_that_is_not_there_is_refused(store: MemoryKeyring) -> None:
+    with pytest.raises(kdbx.KdbxError):
         masters.forget(masters.ROOTS[masters.B2])
-    assert refused.value.title == masters.ROOTS[masters.B2].title
+    assert store.items == {}
 
 
 def test_an_empty_answer_is_refused(headless: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -327,9 +327,8 @@ def test_an_empty_answer_is_refused(headless: None, monkeypatch: pytest.MonkeyPa
     # fail against the provider instead.
     monkeypatch.setattr('getpass.getpass', _answers(''))
 
-    with pytest.raises(masters.AnswerRequired) as refused:
+    with pytest.raises(kdbx.KdbxError):
         _ = masters.load(masters.ROOTS[masters.B2], _answers('account-id'))
-    assert refused.value.field in {field.name for field in masters.ROOTS[masters.B2].fields}
 
 
 def test_the_kit_password_and_the_roots_share_one_store(store: MemoryKeyring) -> None:

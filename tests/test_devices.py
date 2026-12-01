@@ -23,6 +23,7 @@ from fake_pulumi import RecordedPulumi, Unanswering
 
 from kluster import conventions
 from kluster.scripts.credentials import devices, escrow, pulumi_config
+from kluster.scripts.credentials.kdbx import KdbxError
 
 UNIFI = devices.DEVICES['unifi']
 ADGUARD = devices.DEVICES['adguard']
@@ -264,39 +265,37 @@ def test_an_answer_left_blank_is_refused_and_nothing_is_pushed(monkeypatch: pyte
     slot, runner = stack(ADGUARD.stack)
     monkeypatch.setattr('getpass.getpass', lambda _prompt='': '   ')
 
-    with pytest.raises(devices.FieldRefused) as refused:
+    with pytest.raises(KdbxError):
         _ = devices.deliver(ADGUARD, stack=slot)
-    assert refused.value.answer is devices.Answer.BLANK
 
     # Every value is collected before the first one is pushed, so a run
     # abandoned at a prompt leaves the stack as it was rather than half filled.
     assert runner.invocations == []
 
 
-def test_a_file_whose_producer_failed_is_refused_by_name(tmp_path: Path, typed: None) -> None:
+def test_a_file_whose_producer_failed_is_refused(tmp_path: Path, typed: None) -> None:
     empty = tmp_path / 'api-key'
     _ = empty.write_text('\n')
-    slot, _ = stack(UNIFI.stack)
+    slot, runner = stack(UNIFI.stack)
 
     # An empty file is what a failed producer leaves behind, and a credential
     # delivered as an empty string fails much later, in a stack nobody is
     # watching.
     (field,) = UNIFI.fields
-    with pytest.raises(devices.FieldRefused) as refused:
+    with pytest.raises(KdbxError):
         _ = devices.deliver(UNIFI, stack=slot, given={field.name: str(empty)})
 
-    assert refused.value.answer is devices.Answer.EMPTY
-    assert (refused.value.title, refused.value.field) == (UNIFI.title, field.name)
+    assert runner.invocations == []
 
 
 def test_a_value_handed_in_under_a_name_no_field_has_is_refused() -> None:
-    slot, _ = stack(UNIFI.stack)
+    slot, runner = stack(UNIFI.stack)
 
     # Dropping it silently turns a scripted run into an interactive one, at
     # exactly the prompt the caller meant to answer.
-    with pytest.raises(devices.UnknownFields) as refused:
+    with pytest.raises(KdbxError):
         _ = devices.deliver(UNIFI, stack=slot, given={'apikey': 'a-value'})
-    assert refused.value.names == ('apikey',)
+    assert runner.invocations == []
 
 
 def test_the_delivery_names_the_file_to_commit(typed: None, caplog: pytest.LogCaptureFixture) -> None:
@@ -364,11 +363,9 @@ def test_reading_back_a_stack_that_has_no_such_key_names_the_command_that_fills_
     slot, runner = listed(GITHUB_ADMIN.stack)
     runner.config['anotherKey'] = 'a-value'
 
-    with pytest.raises(devices.RecordMissing) as refused:
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = devices.borrow(GITHUB_ADMIN, stack=slot)
 
-    assert refused.value.missing is devices.Missing.ABSENT
-    assert refused.value.key == GITHUB_ADMIN.fields[0].key
     assert named_leaves(str(refused.value)) == [('derived', GITHUB_ADMIN.member, 'record')]
 
 
@@ -382,12 +379,10 @@ def test_a_stack_neither_the_backend_nor_the_checkout_holds_has_no_record_either
     """A stack not yet made anywhere, the fresh install: the record is absent, and `record`'s fill makes the stack."""
     slot = unmade(tmp_path, GITHUB_ADMIN.stack)
 
-    with pytest.raises(devices.RecordMissing) as refused:
+    with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = devices.borrow(GITHUB_ADMIN, stack=slot)
 
-    assert refused.value.missing is devices.Missing.ABSENT
-    assert refused.value.key == GITHUB_ADMIN.fields[0].key
-    assert refused.value.record in named_leaves(str(refused.value))
+    assert ('derived', GITHUB_ADMIN.member, 'record') in named_leaves(str(refused.value))
 
 
 def test_a_backend_without_the_stack_says_nothing_about_the_committed_stack_file(tmp_path: Path) -> None:
@@ -405,9 +400,11 @@ def test_a_backend_without_the_stack_says_nothing_about_the_committed_stack_file
     with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = devices.borrow(GITHUB_ADMIN, stack=slot)
 
-    assert not isinstance(refused.value, devices.RecordMissing)
-    # The read's own refusal, not the refusal of the question asked after it.
-    assert not isinstance(refused.value, pulumi_config.StackMissing)
+    # The read's own refusal, unchanged: neither a refusal that says it is
+    # missing nor the refusal of the question asked after it.
+    with pytest.raises(pulumi_config.SlotRefused) as read:
+        _ = slot.get(GITHUB_ADMIN.fields[0].key)
+    assert str(refused.value) == str(read.value)
 
 
 def test_a_state_backend_that_does_not_answer_is_not_told_the_credential_is_missing() -> None:
@@ -425,7 +422,6 @@ def test_a_state_backend_that_does_not_answer_is_not_told_the_credential_is_miss
     with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = devices.borrow(GITHUB_ADMIN, stack=slot)
 
-    assert not isinstance(refused.value, devices.RecordMissing)
     assert refused.value is runner.refusals[0]
 
 
@@ -437,7 +433,10 @@ def test_a_key_the_stack_holds_but_cannot_be_read_is_not_told_it_is_missing() ->
     with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = devices.borrow(GITHUB_ADMIN, stack=slot)
 
-    assert not isinstance(refused.value, devices.RecordMissing)
+    # The read's own refusal, unchanged, rather than one that says it is missing.
+    with pytest.raises(pulumi_config.SlotRefused) as read:
+        _ = slot.get(GITHUB_ADMIN.fields[0].key)
+    assert str(refused.value) == str(read.value)
 
 
 def test_a_row_that_reads_back_empty_is_refused_rather_than_handed_on() -> None:
@@ -449,10 +448,8 @@ def test_a_row_that_reads_back_empty_is_refused_rather_than_handed_on() -> None:
     slot, runner = stack(GITHUB_ADMIN.stack)
     runner.config[GITHUB_ADMIN.fields[0].key] = '  '
 
-    with pytest.raises(devices.RecordMissing) as refused:
+    with pytest.raises(pulumi_config.SlotRefused):
         _ = devices.borrow(GITHUB_ADMIN, stack=slot)
-    assert refused.value.missing is devices.Missing.EMPTY
-    assert refused.value.key == GITHUB_ADMIN.fields[0].key
 
 
 def test_a_row_of_several_secrets_has_no_single_value_to_authenticate_with() -> None:
@@ -464,9 +461,8 @@ def test_a_row_of_several_secrets_has_no_single_value_to_authenticate_with() -> 
     """
     slot, _ = stack(ADGUARD.stack)
 
-    with pytest.raises(devices.NoSingleSecret) as refused:
+    with pytest.raises(KdbxError):
         _ = devices.borrow(ADGUARD, stack=slot)
-    assert set(refused.value.secrets) == {field.name for field in ADGUARD.fields if field.secret}
 
 
 def test_a_stack_encrypted_apart_refuses_on_a_machine_that_holds_no_passphrase_for_it() -> None:
@@ -490,7 +486,7 @@ def test_a_stack_encrypted_apart_refuses_on_a_machine_that_holds_no_passphrase_f
     # rename moves both, where a literal would go on matching a message that
     # had stopped naming a command that exists (`docs/style/testing.md`).
     fills = pulumi_config.APART[GITHUB_ADMIN.stack]
-    with pytest.raises(pulumi_config.PassphraseMissing) as refusal:
+    with pytest.raises(pulumi_config.MachineRefused) as refusal:
         _ = devices.borrow(GITHUB_ADMIN, stack=bare)
 
     assert ('derived', fills, escrow.rows()[fills].verb) in named_leaves(str(refusal.value))
@@ -516,7 +512,7 @@ def test_a_machine_that_cannot_decrypt_the_stack_is_not_told_the_credential_is_m
 
     # The refusal travels as the type `borrow` lets through unchanged, which
     # no wrapper naming `record` -- in a code span or in prose -- would be.
-    with pytest.raises(pulumi_config.PassphraseMissing) as refusal:
+    with pytest.raises(pulumi_config.MachineRefused) as refusal:
         _ = devices.borrow(GITHUB_ADMIN, stack=bare)
 
     assert ('derived', GITHUB_ADMIN.member, 'record') not in named_leaves(str(refusal.value))

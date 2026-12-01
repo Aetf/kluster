@@ -119,18 +119,6 @@ from .kdbx import KdbxStore
 log = logging.getLogger(__name__)
 
 
-class NoZoneServed(pulumi_config.SlotRefused):
-    """The route census serves no zone, so a token scoped to the served zones would be scoped to nothing."""
-
-
-class BucketMissing(pulumi_config.SlotRefused):
-    """A B2 bucket a row is confined to that the account does not hold."""
-
-    def __init__(self, message: str, *, bucket: str) -> None:
-        super().__init__(message)
-        self.bucket: str = bucket
-
-
 #: The stack that manages the installation's DNS records: the zones token's own
 #: stack, which the row's first mint creates. The token is delivered into every
 #: stack the slot map's zones row names, and this is the one of them that may
@@ -385,11 +373,10 @@ def _deliverable(stack: pulumi_config.Stack, *, own: str) -> None:
         )
     _stack_in_reach(stack)
     if stack.name != own and not stack.exists():
-        raise pulumi_config.StackMissing(
+        raise pulumi_config.SlotRefused(
             f'the {stack.name} stack does not exist in the state backend, and a mint creates no stack but '
             f"this row's own ({own}): a delivery fills a stack that is already there, and bringing "
-            f'{stack.name} into being is its own bring-up',
-            stack=stack.name,
+            f'{stack.name} into being is its own bring-up'
         )
 
 
@@ -507,7 +494,7 @@ def cloudflare_dns01(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: str 
     value = conventions.sealed.DNS01_TOKEN
     zones = conventions.routes.served_zones()
     if not zones:
-        raise NoZoneServed(
+        raise pulumi_config.SlotRefused(
             f'the cluster serves no zone, so the {DNS01_ROW} token would be scoped to nothing; '
             'the primary zone is served by definition, so the route census or its derivation is broken'
         )
@@ -524,14 +511,6 @@ def cloudflare_dns01(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: str 
     return delivered.token_id
 
 
-class BucketKeyMissing(pulumi_config.SlotRefused):
-    """A scope whose backup bucket key `physical`'s state does not hold, or holds in no usable shape."""
-
-    def __init__(self, message: str, *, scope: str) -> None:
-        super().__init__(message)
-        self.scope: str = scope
-
-
 #: Which half of a minted B2 key each field of a sealed bucket key carries:
 #: the fields are a mover's (`conventions.WRITER_KEY_FIELDS`), the halves are
 #: the names `physical` exports each key under. A field the row does not
@@ -540,7 +519,7 @@ WRITER_KEY_HALVES: dict[str, str] = {'AWS_ACCESS_KEY_ID': 'id', 'AWS_SECRET_ACCE
 
 
 def bucket_key(keys: object, scope: str, *, physical: str) -> dict[str, str]:
-    """One scope's key out of `physical`'s `backup_keys` export, by field; `BucketKeyMissing` where it is not there.
+    """One scope's key out of `physical`'s `backup_keys` export, by field; refused where it is not there.
 
     Refused by its scope and the half that is wrong, never by its content.
     The fields are a mover's (`WRITER_KEY_HALVES`), for the seals that read
@@ -550,39 +529,23 @@ def bucket_key(keys: object, scope: str, *, physical: str) -> dict[str, str]:
     output = conventions.PHYSICAL_OUTPUTS.backup_keys
     held = cast('dict[str, object]', keys).get(scope) if isinstance(keys, dict) else None
     if not isinstance(held, dict):
-        raise BucketKeyMissing(
+        raise pulumi_config.SlotRefused(
             f'the `{physical}` stack exports no key for `{scope}` in `{output}`; '
-            f"`{physical}`'s apply after the scope is declared mints it",
-            scope=scope,
+            f"`{physical}`'s apply after the scope is declared mints it"
         )
     halves = cast('dict[str, object]', held)
     fields: dict[str, str] = {}
     for field, half in WRITER_KEY_HALVES.items():
         value = halves.get(half)
         if value == rpc.UNKNOWN:
-            raise pulumi_config.UnknownOutput(
+            raise pulumi_config.SlotRefused(
                 f"the `{physical}` stack exports the {half} of `{scope}` as Pulumi's unknown sentinel, which an "
-                f'apply restricted by `--target` leaves behind; apply `{physical}` again with no targets',
-                stack=physical,
-                output=output,
+                f'apply restricted by `--target` leaves behind; apply `{physical}` again with no targets'
             )
         if not isinstance(value, str) or not value:
-            raise BucketKeyMissing(
-                f'the `{physical}` stack exports the {half} of `{scope}` as no key half', scope=scope
-            )
+            raise pulumi_config.SlotRefused(f'the `{physical}` stack exports the {half} of `{scope}` as no key half')
         fields[field] = value
     return fields
-
-
-class UnknownBucketKey(ValueError):
-    """A sealed value a bucket key's `seal --only` was asked for, which is no key that command seals."""
-
-    def __init__(self, name: str, *, row: str, values: Mapping[str, conventions.sealed.SealedValue]) -> None:
-        super().__init__(
-            f'{name!r} is no key `{row} seal` seals; it seals {", ".join(value.name for value in values.values())}'
-        )
-        self.name: str = name
-        self.row: str = row
 
 
 def _seal_bucket_keys(
@@ -592,15 +555,17 @@ def _seal_bucket_keys(
 
     The one mechanism behind `b2_writer_seal` and `b2_reader_seal`, which
     differ in the rows they seal and nothing else. `only` names one row's
-    sealed value, and a name of none refuses (`UnknownBucketKey`) before
-    anything is read. Each declaring stack is held to exist, then `physical`
-    is opened through `sealer` and every key read out of its `backup_keys`
-    export before any is sealed, so a key `physical` does not export yet
-    refuses the run before anything is written (`BucketKeyMissing`).
+    sealed value, and a name of none refuses before anything is read. Each
+    declaring stack is held to exist, then `physical` is opened through
+    `sealer` and every key read out of its `backup_keys` export before any is
+    sealed, so a key `physical` does not export yet refuses the run before
+    anything is written.
     """
     rows = [(scope, value) for scope, value in values.items() if only is None or value.name == only]
     if only is not None and not rows:
-        raise UnknownBucketKey(only, row=row, values=values)
+        raise pulumi_config.SlotRefused(
+            f'{only!r} is no key `{row} seal` seals; it seals {", ".join(value.name for value in values.values())}'
+        )
     # Each declaring stack once, before `physical` is read.
     for value in {value.stack: value for _, value in rows}.values():
         _ = sealer.stack(value)
@@ -626,7 +591,7 @@ def b2_writer_seal(*, sealer: sealing.Sealer, only: str | None = None) -> list[s
 
     Returns the names of the sealed values written: every row of
     `conventions.sealed.WRITER_KEYS_BY_SCOPE`, or the one named `only`, which a name of none of them
-    refuses (`UnknownBucketKey`) before anything is read.
+    refuses before anything is read.
 
     `physical` mints each key from the B2 management key, one per scope on the
     backup bucket, and exports them under `backup_keys` in its state, which
@@ -669,9 +634,9 @@ def b2_reader_seal(*, sealer: sealing.Sealer, only: str | None = None) -> list[s
 
     Returns the names of the sealed values written: every row of
     `conventions.sealed.READER_KEYS_BY_SCOPE`, or the one named `only`, which
-    a name of none of them refuses (`UnknownBucketKey`) before anything is
-    read. Today that is the etcd snapshots' reader, `reader-etcd`, which the
-    restore-verify lists and downloads the newest snapshot with.
+    a name of none of them refuses before anything is read. Today that is
+    the etcd snapshots' reader, `reader-etcd`, which the restore-verify lists
+    and downloads the newest snapshot with.
 
     The mechanism is `b2_writer_seal`'s: `physical` mints each key with the
     bucket and exports it under `backup_keys`, which opens under that stack's
@@ -684,7 +649,7 @@ def b2_reader_seal(*, sealer: sealing.Sealer, only: str | None = None) -> list[s
     certificate could not be fetched, which building `sealer` does; a
     declaring stack that does not exist; and a scope whose key `physical`
     does not export yet, which a reader declared since `physical`'s last
-    apply is (`BucketKeyMissing`). Every run seals afresh.
+    apply is. Every run seals afresh.
     """
     return _seal_bucket_keys(conventions.sealed.READER_KEYS_BY_SCOPE, row=B2_READER_ROW, sealer=sealer, only=only)
 
@@ -1478,10 +1443,9 @@ def _dump_bucket(session: b2.Session) -> str:
     name = appliance_settings.B2_BUCKET
     found = session.buckets(name)
     if not found:
-        raise BucketMissing(
+        raise pulumi_config.SlotRefused(
             f'the B2 account holds no bucket named {name}, so there is nothing for a drill to read; '
-            'the state-backend stack declares it',
-            bucket=name,
+            'the state-backend stack declares it'
         )
     return found[0].bucket_id
 

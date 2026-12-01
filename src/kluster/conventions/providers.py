@@ -56,8 +56,7 @@ class Compartment:
     #: exists the tenancy holds this name — the mint finds the compartment by
     #: it, and the quota statements name it — so changing it is a migration
     #: rather than an edit: the compartment renamed in the tenancy in the same
-    #: sitting, or the mint refuses the recorded OCID as gone
-    #: (`CompartmentGone`).
+    #: sitting, or the mint refuses the recorded OCID as gone.
     name: str
     #: What OCI calls it, once it exists.
     ocid: str | None = None
