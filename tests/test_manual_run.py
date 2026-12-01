@@ -10,8 +10,10 @@ A `pulumi` run's environment (`Environments`) carries the stack's own
 passphrase and the caller's backend, and one that names no backend is
 refused.
 
-The main check, `manual_run.require_main`, the attached run and the refusal
-of a word that names a stack are held where their callers are:
+A ^C is the child's to answer when `started_leaving_sigint` starts it, held
+here once: `attached`, `operator-stack`'s driver and the drill start their
+commands through it. The main check, `manual_run.require_main`, the attached run and
+the refusal of a word that names a stack are held where their callers are:
 `test_operator_stack.py` and `test_ci_stack.py`, over a scratch forge and its
 clones, and `test_drill.py`.
 """
@@ -218,3 +220,75 @@ def test_a_config_copy_destination_is_a_stack_word_wherever_global_flags_put_con
 @pytest.mark.parametrize(('code', 'status'), [(0, 0), (1, 1), (-signal.SIGTERM, 128 + signal.SIGTERM)])
 def test_a_child_killed_by_signal_n_has_the_exit_status_128_plus_n(code: int, status: int) -> None:
     assert manual_run.exit_status(code) == status
+
+
+#: How long the child below runs before it ends by itself: a bound on a child
+#: whose case can no longer kill it. A stop-loss, far above the case, and
+#: nothing waits on it: the ^C ends it first.
+CHILD_LIFETIME = 300
+
+#: A child that answers ^C the way `pulumi` does, by finishing what it has in
+#: flight before it exits, and says so once it has. Its first line names the
+#: disposition of SIGINT it started with: `default` where it started at the
+#: default, and Python installed its own handler.
+#:
+#: **It takes the ^C as an event its own flow waits for, not in a handler.**
+#: SIGINT is blocked before it says it has started, so a ^C at any moment
+#: after that line stays pending until `sigtimedwait` takes it. A handler
+#: runs wherever the main flow is when the signal lands, and that can be
+#: inside the `print` of that line, where a `print` from the handler meets
+#: standard output's buffer still held and raises `RuntimeError: reentrant
+#: call`.
+CHILD_ANSWERING_SIGINT = f"""\
+import signal, sys, time
+at_start = 'default' if signal.getsignal(signal.SIGINT) is signal.default_int_handler else 'ignored'
+signal.pthread_sigmask(signal.SIG_BLOCK, {{signal.SIGINT}})
+print('started with SIGINT', at_start, flush=True)
+if signal.sigtimedwait({{signal.SIGINT}}, {CHILD_LIFETIME}) is None:
+    sys.exit(4)
+time.sleep(1)
+print('finished', flush=True)
+sys.exit(3)
+"""
+
+#: A tool that starts that child through `started_leaving_sigint` and waits
+#: on it, then says what the child exited with and whether its own
+#: disposition of SIGINT is back, and exits as the child did.
+WAITING = f"""\
+import os, signal, sys
+from pathlib import Path
+from kluster.scripts import manual_run
+argv = [sys.executable, '-I', '-c', {CHILD_ANSWERING_SIGINT!r}]
+with manual_run.started_leaving_sigint(argv, cwd=Path.cwd(), env=os.environ) as child:
+    code = child.wait()
+print('waited for exit', code, flush=True)
+back = signal.getsignal(signal.SIGINT) is signal.default_int_handler
+print('SIGINT restored' if back else 'SIGINT left ignored', flush=True)
+sys.exit(code)
+"""
+
+#: How long the case waits on the tool once it has sent ^C: a stop-loss below
+#: the case bound, which nothing asserts on.
+SIGINT_WAIT = 30
+
+
+def test_a_sigint_while_a_child_runs_is_the_childs_to_answer(tmp_path: Path) -> None:
+    # The terminal sends ^C to the whole foreground process group; the tool
+    # lets the child finish answering it, and exits as the child does. The
+    # tool leads a POSIX session of its own, and the child runs in its
+    # process group, so `killpg` on the session's id is that ^C.
+    with process_sessions.started(
+        [sys.executable, '-c', WAITING], cwd=tmp_path, env=dict(os.environ), stdout=process_sessions.PIPE, text=True
+    ) as running:
+        assert running.stdout is not None
+        # An event: the child's own line. It meets EOF instead if the tool
+        # ends before starting it, and the case fails here by name.
+        assert running.stdout.readline() == 'started with SIGINT default\n', 'the child did not start at the default'
+        os.killpg(running.pid, signal.SIGINT)
+        code = running.wait(timeout=SIGINT_WAIT)
+        answered = running.stdout.read().splitlines()
+
+    assert answered[:1] == ['finished'], 'the child was killed before it finished answering ^C'
+    assert answered[1:2] == ['waited for exit 3'], 'the tool did not wait for the child to answer ^C'
+    assert answered[2:] == ['SIGINT restored'], "the tool's own disposition of SIGINT was not restored"
+    assert code == 3

@@ -68,9 +68,8 @@ class Precondition(enum.StrEnum):
     #: Another dispatcher holds a live dispatch of the issue, or a claim label
     #: stands with no live dispatch to say whose it is (§2 rule 1).
     CLAIMED = 'claimed'
-    #: A review of an issue this dispatcher holds no live dispatch of (§3), an
-    #: adoption of an issue that carries no `in-flight` to adopt, or an
-    #: abandonment of a dispatch no live one is named by.
+    #: A review of an issue this dispatcher holds no live dispatch of (§3), or
+    #: an abandonment of a dispatch no live one is named by.
     NOT_HELD = 'not-held'
     #: A brief naming neither a workspace nor a branch, which would leave its
     #: dispatch without a name to amend it or end it by alone (§2.1).
@@ -140,8 +139,6 @@ class Dispatch:
     session: str
     #: The operator's words, quoted, that license going past a phase not formally closed.
     operator_word: str | None = None
-    #: Whether the dispatch adopts an `in-flight` that stands with no record, on the operator's word (§2.1).
-    adopt: bool = False
     #: The brief's file, which the model gates read; a dispatch made without
     #: it, as the ledger's own cases make one, is asked about by no gate.
     file: BriefFile | None = None
@@ -151,19 +148,15 @@ class Dispatch:
 
 
 def _held(issue: Issue, own: Sequence[record.Dispatch], dispatch: Dispatch) -> Refusal | None:
-    """The refusal when another dispatcher holds a live dispatch of `issue`, or when an adoption finds nothing."""
-    if dispatch.adopt:
-        if ledger.CLAIMED not in issue.labels:
-            return Refusal(Precondition.NOT_HELD, f'#{issue.number} carries no `{ledger.CLAIMED}` to adopt')
-        if own:
-            return Refusal(Precondition.CLAIMED, f'#{issue.number} already carries a record of its claim')
-        if dispatch.operator_word is None:
-            return Refusal(Precondition.CLAIMED, f"adopting #{issue.number}'s claim takes the operator's word")
-        return None
+    """The refusal when another dispatcher holds a live dispatch of `issue`, or a claim label stands with none."""
     if not ledger.claimed(issue):
         return None
     if not own:
-        return Refusal(Precondition.CLAIMED, f'#{issue.number} carries a claim label and no live dispatch record')
+        return Refusal(
+            Precondition.CLAIMED,
+            f'#{issue.number} carries a claim label and no live dispatch record; `dispatch abandon` ends that claim '
+            "on the operator's word",
+        )
     others = [d for d in own if d.live.session != dispatch.session]
     if others:
         held = '; '.join(f'{d.name} by dispatcher session {d.live.session}' for d in others)
@@ -312,11 +305,9 @@ def check(forge: Forge, dispatch: Dispatch, number: int, serialized: frozenset[s
 
 
 def _record(dispatch: Dispatch, event: Event, verdict: Verdict) -> str:
-    passed = [*(['a claim label with no record'] if dispatch.adopt else []), *map(str, verdict.passed)]
+    passed = tuple(map(str, verdict.passed))
     waiver = (
-        Waiver(quote=dispatch.operator_word, passed=tuple(passed))
-        if dispatch.operator_word is not None and passed
-        else None
+        Waiver(quote=dispatch.operator_word, passed=passed) if dispatch.operator_word is not None and passed else None
     )
     return Record(
         event=event,
@@ -324,7 +315,7 @@ def _record(dispatch: Dispatch, event: Event, verdict: Verdict) -> str:
         front=Front.of(dispatch.brief.front),
         brief=dispatch.brief.sha256,
         waiver=waiver,
-        start=dispatch.adopt or not ledger.claimed(verdict.issue),
+        start=not ledger.claimed(verdict.issue),
         overlaps=verdict.overlaps,
     ).render()
 
@@ -419,9 +410,7 @@ def claim(
 ) -> Verdict:
     """Claim issue `number` for the dispatch: the record, then `in-flight`. Raises `Refused`.
 
-    With `dispatch.adopt`, the issue's standing `in-flight` is the claim, and
-    only the record is posted, quoting the operator's word. Once every
-    precondition passes, the brief is asked about by the gates of `asking`,
+    Once every precondition passes, the brief is asked about by the gates of `asking`,
     this checkout's where none is given (`ask_about_brief`).
     """
     verdict = check(forge, dispatch, number, serialized)

@@ -1,7 +1,7 @@
 """`dispatch`: the command line.
 
     dispatch file --title <title> --body-file <file> --label <label>... --milestone <milestone>
-    dispatch claim <issue> <brief> [--operator-word <quote>] [--adopt]
+    dispatch claim <issue> <brief> [--operator-word <quote>]
     dispatch abandon <issue> [--dispatch <workspace or branch>] [--operator-word <quote>]
     dispatch audit
     dispatch gates <pr>
@@ -76,14 +76,6 @@ def build_parser() -> argparse.ArgumentParser:
     _ = claiming.add_argument('issue', type=int)
     _ = claiming.add_argument('brief', type=Path, help='the brief, opening with its front matter')
     _ = claiming.add_argument('--operator-word', help=_WORD_HELP)
-    _ = claiming.add_argument(
-        '--adopt',
-        action='store_true',
-        help=(
-            'write the record of a claim whose in-flight stands with no record, on --operator-word; '
-            'refused where one exists'
-        ),
-    )
     abandoning = commands.add_parser(
         'abandon',
         help="end an issue's dispatches, or one of them",
@@ -269,7 +261,6 @@ def _run(args: argparse.Namespace) -> int:
         brief=brief.read(content),
         session=session,
         operator_word=args.operator_word,
-        adopt=bool(args.adopt),
         file=claim.BriefFile(Path(args.brief).name, content.decode()),
     )
     verdict = claim.claim(forge, dispatch, args.issue, serialized.read())

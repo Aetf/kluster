@@ -21,10 +21,8 @@ keeps what that mode lets it keep:
     a person -- a `pulumi up`'s confirmation, a kit's master password, a
     webhook's id. Nothing it prints is kept.
 
-**A ^C is the command's to answer**, in every mode, as in `ci-stack`
-(`manual_run.attached`): `pulumi` answers the first SIGINT by cancelling
-gracefully, so while a command runs the drill ignores SIGINT and waits for
-it, and the command gets SIGINT back at its default before it starts.
+**A ^C is the command's to answer**, in every mode
+(`manual_run.started_leaving_sigint`).
 
 **The environment is chosen per stack** (`manual_run.Environments`):
 `physical`'s passphrase where the stack is `physical`, `mise.toml`'s for every
@@ -37,7 +35,6 @@ every command (`manual_run.ci_helm`).
 from __future__ import annotations
 
 import enum
-import signal
 import subprocess as sp
 import sys
 from collections.abc import Mapping, Sequence
@@ -94,33 +91,23 @@ class Exec(Protocol):
 
 def shell(argv: Sequence[str], *, env: Mapping[str, str], cwd: Path, mode: Mode) -> Completed:
     """Start `argv` in `mode`, with SIGINT left to it while it runs; a command not found exits 127."""
-    previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
-        if mode is Mode.CAPTURED:
-            done = sp.run(
-                list(argv),
-                cwd=cwd,
-                env=dict(env),
-                stdin=sp.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=CAPTURED_TIMEOUT,
-                check=False,
-                preexec_fn=manual_run.default_sigint,
-            )
-            return Completed(tuple(argv), done.returncode, done.stdout, done.stderr)
         if mode is Mode.ATTACHED:
             return Completed(tuple(argv), manual_run.attached(argv, env=env, cwd=cwd))
+        if mode is Mode.CAPTURED:
+            with manual_run.started_leaving_sigint(
+                argv, cwd=cwd, env=env, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE
+            ) as child:
+                try:
+                    out, err = child.communicate(timeout=CAPTURED_TIMEOUT)
+                except sp.TimeoutExpired:
+                    child.kill()
+                    _ = child.wait()
+                    raise
+            return Completed(tuple(argv), child.returncode, out, err)
         lines: list[str] = []
-        with sp.Popen(
-            list(argv),
-            cwd=cwd,
-            env=dict(env),
-            stdin=sp.DEVNULL,
-            stdout=sp.PIPE,
-            stderr=sp.STDOUT,
-            text=True,
-            preexec_fn=manual_run.default_sigint,
+        with manual_run.started_leaving_sigint(
+            argv, cwd=cwd, env=env, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT
         ) as child:
             assert child.stdout is not None
             for line in child.stdout:
@@ -132,8 +119,6 @@ def shell(argv: Sequence[str], *, env: Mapping[str, str], cwd: Path, mode: Mode)
         return Completed(tuple(argv), 127, '', str(exc))
     except sp.TimeoutExpired as exc:
         return Completed(tuple(argv), 124, '', f'stopped at its bound of {exc.timeout:g}s')
-    finally:
-        _ = signal.signal(signal.SIGINT, previous)
 
 
 @dataclass

@@ -626,12 +626,10 @@ retry starts afresh:
     holds a live dispatch, and its claim checks only the issue and that
     session's hold of it. `--operator-word '<quote>'` passes
     the milestone gate, and a blank word is refused wherever one is
-    taken, since it would pass and leave no quote. `--adopt` takes over an `in-flight` that stands
-    with no record, as every claim made before records existed does, on
-    the operator's word, which it requires and the record quotes as
-    `abandon`'s does: it writes the record under the same
-    preconditions, and refuses an issue without `in-flight` or one that
-    already carries a record.
+    taken, since it would pass and leave no quote. An issue whose
+    `in-flight` stands with no record is refused; `dispatch abandon`
+    ends that claim on the operator's word, and the issue is then
+    claimed afresh.
 
     Once every precondition passes, the brief goes to the gates whose
     trigger names a brief (§3): a pattern rooted at `:brief/` that
