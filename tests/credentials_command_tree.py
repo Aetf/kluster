@@ -13,9 +13,7 @@ A refusal or a prompt names its remedy as a `credentials …` command in a code
 span. `named_commands` parses each with the CLI's own parser, and
 `named_leaves` reads off what each runs, so a case that reads a message here
 fails where the message names a leaf the tree no longer carries, rather than
-matching a literal that the same formula rebuilt. `parse` is that reading for
-a command a case has found some other way, as the help suite finds the ones
-the hand-written bring-up order runs.
+matching a literal that the same formula rebuilt.
 """
 
 from __future__ import annotations
