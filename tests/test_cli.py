@@ -1,26 +1,17 @@
-"""Every leaf of the command tree reaches the handler its shape implies.
+"""What the `credentials` commands hand the functions they run, and what they open on the way.
 
-The tree is generated from the registers (`entries.SEEDS`, `masters.ROOTS`),
-so the test that covers it is generated too: it walks the real parser, builds
-the shortest argument vector that reaches each leaf, and drives it through the
-real `main`. A register row nothing can dispatch — or a subparser added
-without a `case` for it — fails here rather than on an operator's first run,
-and a row added later is covered without anyone editing this file.
+Each leaf of the tree carries its handler (`cli._leaf`), so which function a
+command runs is read off the leaf rather than checked here. What is checked is
+what a command does around that call: the arguments it forwards, the stack it
+delivers into, the order in which it reads its input and opens the kit, and
+the refusals it makes on its own. The functions a command reaches are stubbed
+(`Dispatch`); a case that needs one real says so.
 
-What each leaf is expected to reach is derived from its own path, not from a
-copy of today's tree: `seed <member> create` must reach the one minting
-entrypoint, `seed <member> rotate` must reach the module that owns that
-member or refuse by name, `root <name> <verb>` must reach the account-root
-handler of that name, and `derived <row> mint` must reach the function whose
-identifier is that row name with `_` for `-`. A row's `repair` action is the one shape that cannot be
-derived — it exists for one row and does one thing — so it is named here, and
-the walk still proves it is reachable. The handlers themselves are stubbed; what is under test
-is the dispatch, not what the dispatch calls.
-
-The same walk carries a second property: the global `--escrow` reaches every
-command that opens an escrow. Which those are is read off the handlers'
-signatures rather than listed, so neither half of that census is a list of
-names anyone has to keep.
+Two properties are walked over every leaf of the real parser, so a command
+added later is covered without anyone editing this file: the global
+`--escrow` reaches every command that opens an escrow, read off the handlers'
+signatures rather than listed; and every leaf runs through `main`, which is
+where a leaf built without a handler would fail.
 """
 
 from __future__ import annotations
@@ -57,131 +48,6 @@ def pinned_age() -> None:
 needs_age = pytest.mark.usefixtures('pinned_age')
 
 
-def _module_for(member: str) -> types.ModuleType | None:
-    """The module that owns a seed member, found the way `cli` imports it.
-
-    `oci` is served by `oci_iam`, so the match is by prefix; a member with no
-    module is a register row whose implementation does not exist yet.
-    """
-    wanted = member.replace('-', '_')
-    for value in vars(cli).values():
-        if (
-            isinstance(value, types.ModuleType)
-            and value.__name__.rsplit('.', 1)[-1].startswith(wanted)
-            and hasattr(value, 'rotate_seed')
-        ):
-            return value
-    return None
-
-
-def expected(path: list[str]) -> str | None:
-    """Which stub this leaf must reach, or None if it must refuse by name."""
-    match [part for part in path if not part.startswith('-') and not part.startswith('placeholder')]:
-        case ['root', 'ls']:
-            return 'masters.stored'
-        case ['root', _, action]:
-            return f'masters.{action}'
-        case ['kit', 'ls']:
-            return 'store.entries'
-        case ['kit', 'show']:
-            return 'store.describe'
-        case ['kit', 'password', verb]:
-            return f'store.{verb}'
-        case ['kit', 'rewrap']:
-            return 'escrow.rewrap'
-        case ['kit', verb]:
-            return f'lifecycle.{verb}'
-        case ['derived', 'ls']:
-            # `ls` prints the map, and the map's own module is where the
-            # register's machine-readable half lives.
-            return 'slots.describe'
-        case ['derived', 'check']:
-            return 'escrow.check'
-        case ['derived', 'sync']:
-            return 'slots.sync'
-        case ['derived', cli.derived.OCI_PHYSICAL_ROW, verb] if verb in cli.oci_recovery.VERBS:
-            # The OCI calls a recovery procedure makes, signed with this row's
-            # credential: one function per verb in `oci_recovery.py`.
-            return f'oci_recovery.{verb}'
-        case ['derived', row, 'mint']:
-            # The row name is the function's identifier with `-` for `_`, which
-            # is the whole of the convention tying the tree to `derived.py`.
-            return f'derived.{row}'.replace('-', '_')
-        case [
-            'derived',
-            cli.derived.DRILL_AGE_IDENTITY_ROW
-            | cli.derived.ETCD_DRILL_AGE_IDENTITY_ROW
-            | cli.derived.STATE_BACKEND_HOST_KEY_ROW as row,
-            'generate',
-        ] | ['derived', cli.derived.STATE_BACKEND_SERVER_ROW as row, 'issue']:
-            # The `generate` rows that escrow nothing, and the `issue` of a
-            # key under the escrowed CA: each drawn and delivered by its own
-            # function in `derived.py`, under the mint rows' convention.
-            return f'derived.{row}'.replace('-', '_')
-        case ['derived', row, 'generate'] if row in devices.SEALED_DRAWS:
-            # A row drawn here whose one delivery is a seal.
-            return 'devices.generate_sealed'
-        case ['derived', row, 'generate'] if escrow.rows()[row].single:
-            # A backup generation: escrowed where the escrow has none, and its
-            # public half written into the committed recipients file.
-            return 'derived.backup_age_recipient'
-        case ['derived', row, 'record'] if row in devices.DEVICES:
-            # One handler for every device row: what differs between them is
-            # the table in `devices.py`, not the code that reads it.
-            return 'devices.deliver'
-        case ['derived', cli.derived.B2_WRITER_ROW, 'seal']:
-            # The writer keys `physical` minted, sealed out of its state.
-            return 'derived.b2_writer_seal'
-        case ['derived', cli.derived.B2_READER_ROW, 'seal']:
-            # The read-only keys `physical` minted, sealed out of its state.
-            return 'derived.b2_reader_seal'
-        case ['derived', cli.derived.STATE_BACKEND_UPKEEP_ROW as row, 'seal']:
-            # A client bundle issued under the escrowed CA and sealed in the
-            # same run, by its own function under the mint rows' convention.
-            return f'derived.{row}'.replace('-', '_')
-        case ['derived', cli.derived.AUTHELIA_STORAGE_KEY_ROW as row, 'import' | 'seal' as verb]:
-            # The escrowed row the cluster consumes: escrowed, then sealed from
-            # the escrow, by a function of its own per verb in `derived.py`,
-            # under the mint rows' convention with the verb after the row.
-            return f'derived.{row}_{verb}'.replace('-', '_')
-        case ['derived', row, 'seal'] if row in devices.DEVICES:
-            # The sealed copy of a device row recorded before the cluster
-            # existed, read back out of the stack that holds the value.
-            return 'devices.seal'
-        case ['derived', row, 'record'] if row in devices.SEALED_RECORDS:
-            # A row made by hand whose one delivery is a seal.
-            return 'devices.record_sealed'
-        case ['derived', _, 'record']:
-            # The same verb for a console-made row whose consumer is not a
-            # stack: what it is delivered into is the escrow, so the writer is
-            # the registry's rather than the config slot's.
-            return 'escrow.record'
-        case ['derived', _, 'recover']:
-            return 'escrow.Vault.open'
-        case ['derived', _, 'import']:
-            # `import` is a keyword, so the register's verb and the function
-            # that implements it cannot share a name.
-            return 'escrow.adopt'
-        case ['derived', row, 're-encrypt'] if row == escrow.row_name(escrow.PASSPHRASE):
-            # The stack passphrase's rotation: every stack under it, moved
-            # onto its newest generation.
-            return 'lifecycle.re_encrypt_stacks'
-        case ['derived', _, 're-encrypt']:
-            # `physical`, onto its own passphrase.
-            return 'lifecycle.re_encrypt_physical'
-        case ['derived', _, verb]:
-            return f'escrow.{verb}'
-        case ['seed', _, 'create']:
-            return 'lifecycle.create_seed'
-        case ['seed', member, 'rotate']:
-            module = _module_for(member)
-            return None if module is None else f'{module.__name__.rsplit(".", 1)[-1]}.rotate_seed'
-        case ['seed', 'oci', 'domain']:
-            return 'oci_iam.adopt_domain'
-        case unknown:  # pragma: no cover - a leaf shape this test has no rule for
-            raise AssertionError(f'no expectation for {unknown}; the tree grew a shape the walk does not know')
-
-
 @pytest.fixture(scope='module')
 def kit(tmp_path_factory: pytest.TempPathFactory) -> KdbxStore:
     """One real database for the whole module: creating one is the slow part."""
@@ -200,11 +66,11 @@ def _no_stack(name: str) -> cli.pulumi_config.Stack:
 
 
 class Dispatch:
-    """Every handler `main` can reach, replaced by a recorder.
+    """Every function a command can reach, replaced by a recorder.
 
-    Recording the name rather than asserting inside each stub is what lets the
-    expectation be computed from the leaf's path: the test compares two
-    derived strings instead of maintaining a table.
+    Recording the name and the arguments rather than asserting inside each
+    stub is what lets a case read, after the command ran, what it reached and
+    what it handed over.
     """
 
     def __init__(self) -> None:
@@ -374,67 +240,23 @@ def dispatch(kit: KdbxStore, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
         yield recorder
 
 
-def test_the_walk_finds_every_register_row() -> None:
-    # The walk is only worth anything if it really enumerates the registers:
-    # every seed has a `create`, every self-reproducing one a `rotate`, every
-    # account root its two actions.
-    found = commands()
-
-    for member, seed in entries.SEEDS.items():
-        assert ['seed', member, 'create'] in found
-        assert (['seed', member, 'rotate'] in found) == seed.mints_own_successor
-        if seed.repair is not None:
-            assert ['seed', member, seed.repair.verb] in found
-    for member in masters.ROOTS:
-        assert ['root', member, 'remember'] in found
-    for member, device in devices.DEVICES.items():
-        assert ['derived', member, 'record'] in found
-        # `seal` exists exactly where the cluster needs a copy of the value.
-        assert (['derived', member, 'seal'] in found) == (device.sealed is not None)
-    for member in devices.SEALED_RECORDS:
-        assert ['derived', member, 'record'] in found
-    for member in devices.SEALED_DRAWS:
-        assert ['derived', member, 'generate'] in found
-    for row, label in escrow.rows().items():
-        # The verb an escrowed row carries follows from its origin: a value
-        # drawn here is generated, one made in a console is recorded, and
-        # offering the wrong one would advertise a mint of a credential this
-        # side cannot produce.
-        assert ['derived', row, label.verb] in found
-        assert ['derived', row, 'recover'] in found
-    assert ['kit', 'bootstrap'] in found
-
-
-@pytest.mark.parametrize('argv', commands(), ids=lambda argv: ' '.join(argv))
-def test_every_leaf_dispatches(argv: list[str], dispatch: Dispatch, caplog: pytest.LogCaptureFixture) -> None:
-    target = expected(argv)
-
-    code = cli.main(argv)
-
-    if target is None:
-        # A seed row with no implementation is a subcommand that refuses by
-        # name, which is the documented behavior, not a crash.
-        assert code == 1
-        assert argv[1] in caplog.text, 'the refusal names the member'
-        return
-    assert code == 0, caplog.text
-    assert target in dispatch.reached
-
-
 def test_a_seed_row_with_no_module_refuses_its_rotation_by_name(
     dispatch: Dispatch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # The walk above reaches this branch only on the day a register row has no
-    # module behind it, and no row is that today, so the row is installed here.
-    # A seed that mints its own successor gets a `rotate` from the register
-    # alone; with nothing to implement it, the subcommand refuses and names the
-    # member rather than crashing on an arm `main` does not have.
+    # No register row is unwritten today, so the row is installed here. A seed
+    # that mints its own successor gets a `rotate` from the register alone;
+    # with nothing to implement it, the subcommand refuses and names the
+    # member.
     member = 'a-seed-nothing-implements'
     unwritten = entries.Seed(
-        member=member, title='A seed', identifier='an id', mints='a credential', mints_own_successor=True
+        member=member,
+        title='A seed',
+        identifier='an id',
+        kind='minted',
+        mints='a credential',
+        mints_own_successor=True,
     )
     monkeypatch.setattr(entries, 'SEEDS', {**entries.SEEDS, member: unwritten})
-    assert _module_for(member) is None
 
     assert cli.main(['seed', member, 'rotate']) == 1
 
@@ -530,7 +352,7 @@ def test_rotate_hands_the_walk_an_opener_and_a_creator_for_its_destination(dispa
     _ = destination.open(successor)
     _ = destination.create(successor)
 
-    # The one open before the walk's is the kit's own (`_kit`, by `--kdbx`).
+    # The one open before the walk's is the kit's own (`_Context.kit`, by `--kdbx`).
     assert [args[0] for name, args, _ in dispatch.calls if name == 'store.from_env'] == [None, successor]
     assert [args[0] for name, args, _ in dispatch.calls if name == 'store.create'] == [successor]
 
@@ -701,9 +523,6 @@ def test_the_drill_credentials_reach_their_mint_with_both_seeds_as_the_admin_tok
 
 @pytest.mark.parametrize('argv', derived_commands_taking('--entry'), ids=lambda argv: argv[1])
 def test_a_mint_command_hands_its_function_the_entry_it_names(argv: list[str], dispatch: Dispatch) -> None:
-    target = expected(argv)
-    assert target is not None
-
     assert cli.main([*argv, '--entry', ELSEWHERE_ENTRY]) == 0
 
     # `--entry` is how a mint is pointed at a seed kept anywhere but its
@@ -713,12 +532,15 @@ def test_a_mint_command_hands_its_function_the_entry_it_names(argv: list[str], d
     # and mint and retire in that seed's account. Defaults applied, so a
     # dropped flag reads as the entry the function is left holding. The
     # function is a stub here: that it opens the entry it is handed is the
-    # function's own claim, not the dispatch's.
+    # function's own claim, not the dispatch's. The function is the one the
+    # command reached that reads a seed, found by its parameter.
     (bound,) = [
-        dispatch.signatures[name].bind(*args, **kwargs) for name, args, kwargs in dispatch.calls if name == target
+        dispatch.signatures[name].bind(*args, **kwargs)
+        for name, args, kwargs in dispatch.calls
+        if 'seed_entry' in dispatch.signatures[name].parameters
     ]
     bound.apply_defaults()
-    assert bound.arguments.get('seed_entry') == ELSEWHERE_ENTRY
+    assert bound.arguments['seed_entry'] == ELSEWHERE_ENTRY
 
 
 def test_a_half_the_drill_does_not_have_is_refused_by_the_parser(capsys: pytest.CaptureFixture[str]) -> None:
@@ -883,12 +705,26 @@ def test_import_refuses_an_empty_slot(
     assert 'escrow.adopt' not in dispatch.reached
 
 
-def test_check_runs_without_opening_a_kit(dispatch: Dispatch) -> None:
-    # The one command a stranger with a clone can run. Opening the kit here
-    # would make a check into a ceremony.
-    assert cli.main(['derived', 'check']) == 0
+@pytest.mark.parametrize(
+    ('argv', 'reaches'),
+    [
+        # The one command a stranger with a clone can run. Opening the kit
+        # here would make a check into a ceremony.
+        pytest.param(['derived', 'check'], 'escrow.check', id='derived-check'),
+        # The map is a checked-in file, and the roots are not in the kit.
+        pytest.param(['derived', 'ls'], 'slots.describe', id='derived-ls'),
+        pytest.param(['root', 'ls'], 'masters.stored', id='root-ls'),
+        # Signed with a key read out of `physical`'s configuration, opened
+        # with its passphrase's workstation slot.
+        pytest.param(['derived', 'oci-physical', 'read', 'ocid1.instance.test'], 'oci_recovery.read', id='oci-read'),
+    ],
+)
+def test_a_command_that_needs_no_kit_runs_without_looking_for_one(
+    argv: list[str], reaches: str, dispatch: Dispatch
+) -> None:
+    assert cli.main(argv) == 0
 
-    assert 'escrow.check' in dispatch.reached
+    assert reaches in dispatch.reached
     assert not [name for name in dispatch.reached if name.startswith('store.')]
 
 

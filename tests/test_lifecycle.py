@@ -174,6 +174,7 @@ def test_a_console_only_seed_is_stored_from_what_the_operator_pastes(
         member='example',
         title='Example console seed',
         identifier='the name the console shows it under',
+        kind='console',
         mints='a successor of its own class',
         mints_own_successor=False,
         console='the provider console → API tokens → New token.',
@@ -208,7 +209,7 @@ def test_every_seed_that_needs_a_root_has_one_registered() -> None:
     # A minter whose account root is not in the register is one that can only
     # fail at the moment it is reached.
     for member, seed in entries.SEEDS.items():
-        if member == 'recovery' or seed.manual:
+        if seed.kind != 'minted':
             continue
         assert member in masters.ROOTS
 
@@ -825,6 +826,7 @@ def test_a_self_reproducing_family_with_no_account_check_is_refused_before_the_w
         member='example',
         title='Example minting seed',
         identifier='its key id',
+        kind='minted',
         mints='a successor of its own class',
         mints_own_successor=True,
     )
@@ -832,6 +834,7 @@ def test_a_self_reproducing_family_with_no_account_check_is_refused_before_the_w
         member='pasted',
         title='Example console seed',
         identifier='the name the console shows it under',
+        kind='console',
         mints='a successor of its own class',
         mints_own_successor=False,
         console='the provider console → API tokens → New token.',

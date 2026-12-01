@@ -203,7 +203,7 @@ def create_seed(
             _ = cloudflare.adopt_seed(token=_read_console_token(seed), seeds=kit, seed_entry=where)
         case entries.B2:
             _ = b2.create_seed(root=root(masters.B2, prompt), seeds=kit, seed_entry=where)
-        case _ if seed.manual:
+        case _ if seed.kind == 'console':
             _record_console_seed(seed, prompt, into=kit, entry=where)
         case _:  # pragma: no cover - every §2 row is one of the above
             raise KdbxError(f'minting {seed.member} is in the register (§2) but not yet implemented')
@@ -693,7 +693,7 @@ def rotate(
                     _ = _adopt_pasted_seed(seed, into=into, rotated=rotated)
             case entries.B2:
                 _ = b2.rotate_seed(kit, seed_entry=seed.entry, into=into)
-            case _ if seed.manual:
+            case _ if seed.kind == 'console':
                 # No verifier to run: a row the successor holds is what the
                 # operator pasted, and asking again would replace it.
                 if holds(into, seed):
