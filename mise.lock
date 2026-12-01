@@ -298,9 +298,6 @@ version = "18.7.0"
 backend = "github:ltex-plus/ltex-ls-plus"
 specifiers = ["18.7.0"]
 
-[tools."github:ltex-plus/ltex-ls-plus".options]
-version_prefix = ""
-
 [tools."github:ltex-plus/ltex-ls-plus"."platforms.linux-x64"]
 checksum = "sha256:1e16df6c578dc76ff97d644445d126ba6fba5c2e8e174178ab86372652fd7612"
 url = "https://github.com/ltex-plus/ltex-ls-plus/releases/download/18.7.0/ltex-ls-plus-18.7.0-linux-x64.tar.gz"

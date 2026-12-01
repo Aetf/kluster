@@ -2,7 +2,6 @@
 
     dispatch file --title <title> --body-file <file> --label <label>... --milestone <milestone>
     dispatch claim <issue> <brief> [--operator-word <quote>] [--adopt]
-    dispatch queue <issue> <brief> [--operator-word <quote>]
     dispatch abandon <issue> [--dispatch <workspace or branch>] [--operator-word <quote>]
     dispatch audit
     dispatch gates <pr>
@@ -12,12 +11,12 @@
     dispatch merge <pr> <head> [--remains <what remains>]
 
 Run from the dispatcher's checkout under `mise x uv -- uv run`, which puts the
-pinned `gh` and `jj` on `PATH`. `claim`, `queue`, `abandon` and `merge` name
+pinned `gh` and `jj` on `PATH`. `claim`, `abandon` and `merge` name
 the dispatcher by `CLAUDE_CODE_SESSION_ID`, which a Claude Code session's
 commands inherit, and refuse without it. Every command that asks a model
 gate (`gates/`) asks with the key the register files for them, and nothing
-else here reads it: today `gates` and `gates calibrate`, and `claim` and
-`queue`, which ask about the brief. docs/framework/dispatch.md is the protocol.
+else here reads it: today `gates` and `gates calibrate`, and `claim`, which
+asks about the brief. docs/framework/dispatch.md is the protocol.
 """
 
 from __future__ import annotations
@@ -69,23 +68,22 @@ def build_parser() -> argparse.ArgumentParser:
     _ = filing_.add_argument('--body-file', type=Path, required=True)
     _ = filing_.add_argument('--label', action='append', default=[], help='repeated, one label each')
     _ = filing_.add_argument('--milestone')
-    for name, help_ in (
-        ('claim', 'label an issue in-flight and post its dispatch record'),
-        ('queue', "post an issue's brief and record, and label it cloud/ready"),
-    ):
-        command = commands.add_parser(name, help=help_, description=f'{help_[0].upper()}{help_[1:]} (dispatch.md §2).')
-        _ = command.add_argument('issue', type=int)
-        _ = command.add_argument('brief', type=Path, help='the brief, opening with its front matter')
-        _ = command.add_argument('--operator-word', help=_WORD_HELP)
-        if name == 'claim':
-            _ = command.add_argument(
-                '--adopt',
-                action='store_true',
-                help=(
-                    'write the record of a claim whose in-flight stands with no record, on --operator-word; '
-                    'refused where one exists'
-                ),
-            )
+    claiming = commands.add_parser(
+        'claim',
+        help='label an issue in-flight and post its dispatch record',
+        description='Label an issue in-flight and post its dispatch record (dispatch.md §2).',
+    )
+    _ = claiming.add_argument('issue', type=int)
+    _ = claiming.add_argument('brief', type=Path, help='the brief, opening with its front matter')
+    _ = claiming.add_argument('--operator-word', help=_WORD_HELP)
+    _ = claiming.add_argument(
+        '--adopt',
+        action='store_true',
+        help=(
+            'write the record of a claim whose in-flight stands with no record, on --operator-word; '
+            'refused where one exists'
+        ),
+    )
     abandoning = commands.add_parser(
         'abandon',
         help="end an issue's dispatches, or one of them",
@@ -271,18 +269,15 @@ def _run(args: argparse.Namespace) -> int:
         brief=brief.read(content),
         session=session,
         operator_word=args.operator_word,
-        adopt=bool(getattr(args, 'adopt', False)),
+        adopt=bool(args.adopt),
         file=claim.BriefFile(Path(args.brief).name, content.decode()),
     )
-    if args.command == 'claim':
-        verdict = claim.claim(forge, dispatch, args.issue, serialized.read())
-    else:
-        verdict = claim.queue(forge, dispatch, args.issue, serialized.read(), content.decode())
+    verdict = claim.claim(forge, dispatch, args.issue, serialized.read())
     for passed in verdict.passed:
         log.warning("past on the operator's word: %s", passed)
     for overlap in verdict.overlaps:
         log.warning('overlap, recorded and settled at merge: %s', overlap)
-    log.info('#%d is %s', args.issue, 'claimed' if args.command == 'claim' else 'queued')
+    log.info('#%d is claimed', args.issue)
     return DONE
 
 

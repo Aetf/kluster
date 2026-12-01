@@ -27,7 +27,7 @@ model are architecture.md §4.1. The audit's premises were a single
 $0-trust cloud tenancy holding etcd, a home network the cluster is wired
 into at L3, and a design that treats off-site backups as the last line.
 The model does not carry the first as a scope line, since it accepts a
-platform's compromise (threat-model.md §2.7); the controls built on it,
+platform's compromise (threat-model.md §2.6); the controls built on it,
 etcd encrypted at rest among them, stay.
 
 ---
@@ -156,7 +156,7 @@ and a SealedSecret is an object of its own kind, which etcd's encryption
 at rest does not cover. So the password is in clear in that object, and
 in every etcd snapshot the bucket keeps. The actor is whoever reads the
 snapshots: the holder of the `etcd/` scope's key, or the platform
-(threat-model.md §2.7). The first holds no key to any `volsync/<ns>/`
+(threat-model.md §2.6). The first holds no key to any `volsync/<ns>/`
 prefix, so it reads no repository to open, and gains nothing it can use
 (threat-model.md §4, clause 2). The platform already holds the
 repositories, and its compromise is accepted. Accepted.
@@ -283,7 +283,7 @@ source would hold it. The residual is therefore narrowed rather than
 closed: a flood of echo or of the error types from anywhere, or of any
 type from a source forged into the subnet's block, still spends the
 allowance. It is accepted under threat-model.md §4: the actor is anyone
-on the internet (threat-model.md §2.9), and the forged-source path gives
+on the internet (threat-model.md §2.8), and the forged-source path gives
 that actor nothing an unforged echo flood does not already give it.
 `tests/test_cloud_network.py` holds the list to that shape.
 
@@ -377,7 +377,7 @@ confined to the AdGuard APIs alone (L5), and every `personal` and
 `infra` member, whose reach is the LAN's through the rules' final
 `accept` (physical/gateway.md §2.3), the legacy cluster's
 self-authorized CI members among them until kluster-code retires
-(threat-model.md §2.10) — and from inside the home: the LAN reaches its
+(threat-model.md §2.9) — and from inside the home: the LAN reaches its
 own resolvers, and a pod the kubeconfig places on the cluster's worker,
 outside the application base's egress block (declarative/workloads.md,
 "Network policy"), reaches them through the cluster zone's allow toward

@@ -11,9 +11,9 @@ answers to an SMTP session, and what it does with a queued message, are what
 say whom it relays for and how it hands mail on, not a reading of the file.
 
 Those cases run as `pinned_image` has them: skipped where podman is not on
-`PATH`, as in a cloud session, and failed on CI's runner, which has podman;
-the image pulled by its digest; and every container carrying `--rm`, a
-`--timeout` and the module's label (framework/testing.md §1).
+`PATH`, and failed on CI's runner, which has podman; the image pulled by its
+digest; and every container carrying `--rm`, a `--timeout` and the module's
+label (framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: exim's
 configuration options, command-line options and SMTP reply codes, the

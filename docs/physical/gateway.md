@@ -1595,7 +1595,7 @@ Central token held as a secret of that repository, and delete the
 member when the job ends. This design rejects the mechanism for its own
 CI (§2.6); the legacy cluster's stays because that cluster is trusted
 until it retires, the residual
-[threat-model.md](../threat-model.md) §2.10 accepts. No entry admits
+[threat-model.md](../threat-model.md) §2.9 accepts. No entry admits
 such a member and no flow rule names it, so it reaches the final
 `accept`, a personal member's reach (§2.3). It is a Linux client on its
 defaults, so it installs the subnet route alone (§2.2).
@@ -1735,7 +1735,7 @@ policing layer (§2.3). **The tunnel reaches the home subnets, and that
 is intended**: it is the escape hatch's general form, what reaches a
 raw port, a passthrough row, a device's own page and the home
 resolvers. A personal member is trusted at the network layer
-([threat-model.md](../threat-model.md) §2.10), and a managed route
+([threat-model.md](../threat-model.md) §2.9), and a managed route
 distributes without authorizing, so the tunnel hands that member a
 path its reach already allowed. A CI identity gains nothing by it: its
 drops precede the final `accept` (§2.3), so a runner that installed the
@@ -2641,7 +2641,7 @@ is decided in the daemons, and the device's daemon is the gateway
 stand-in's binary, so a confined peer would read nothing §2.4.1 did
 not. And a CI identity outside its Environment is a second live copy of
 it, in scope because it can leak
-([threat-model.md](../threat-model.md) §2.10), and the flap rule of §2.6
+([threat-model.md](../threat-model.md) §2.9), and the flap rule of §2.6
 would make its safety an ordering nothing enforces: the copy dead before
 CI's first join.
 
@@ -3048,7 +3048,7 @@ Facts that shape it (decided 2026-08-24):
     every environment that joins, dissolving the confinement the flow
     rules exist to provide. The legacy cluster's CI joins exactly
     this way until kluster-code retires: not part of this design, and
-    the residual threat-model.md §2.10 names (§2.1).
+    the residual threat-model.md §2.9 names (§2.1).
 -   **Join latency**: kluster-code's measured 1–2 min wait-for-peer is
     dominated by NAT traversal toward a NATed host member (relay first,
     then a hole-punched direct path). Here the peer is the UDM itself,
@@ -4253,7 +4253,7 @@ leg itself, and the controller stores the shape with the flag off (read
     held no custom policy when read (§4.1), so the census owns it whole
     from its first apply: a WAN-local rule made by hand, a VPN port
     say, is drift there as anywhere and becomes a row. What it exposes
-    and why that passes is threat-model.md §2.9.
+    and why that passes is threat-model.md §2.8.
 
     **No two rows open the same port and transport at the WAN
     address**, the forwards, the allows to Gateway and the mapping rule
@@ -4368,7 +4368,7 @@ leg itself, and the controller stores the shape with the flag off (read
     Every other device on the server LAN may map ports for itself as
     well, and over IPv6 ask for a pinhole, which the daemon's IPv6
     chain holds (§4.1). What it opens is its own, and why that exposure
-    is accepted is threat-model.md §2.9–§2.10.
+    is accepted is threat-model.md §2.8–§2.9.
 
     **A lapsed mapping** goes unreported by the host: its daemon keeps
     pushing the last mapped address after the gateway stops holding it,

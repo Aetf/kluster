@@ -1,4 +1,4 @@
-"""`dispatch file`, `claim`, `queue`, `abandon` and `audit`, against a forge of the cases' own.
+"""`dispatch file`, `claim`, `abandon` and `audit`, against a forge of the cases' own.
 
 Each check's pair from the gates design (Aetf/kluster-ops#917, D§5) is here: a
 case it must catch, taken from what slipped, and a case it must pass. The
@@ -285,7 +285,7 @@ def test_a_claim_ends_with_abandon_and_frees_its_paths(forge: MemoryForge) -> No
     forge.add(23, PARALLEL, *LABELS)
     _ = _claimed(forge, _dispatch(17, 'tests/test_apps_placement.py'), 17)
     claim.abandon(forge, 17, SESSION, None)
-    assert not forge.issues_[17].labels & set(ledger.CLAIMS)
+    assert ledger.CLAIMED not in forge.issues_[17].labels
     assert _claimed(forge, _dispatch(23, 'tests/test_apps_placement.py', session=OTHER_SESSION), 23).live.overlaps == ()
 
 
@@ -398,17 +398,6 @@ def test_a_review_is_recorded_under_the_build_claim_this_session_holds(forge: Me
 def test_a_review_refuses_an_issue_no_claim_of_this_session_holds(forge: MemoryForge) -> None:
     forge.add(17, PARALLEL, *LABELS)
     assert _refused(forge, _dispatch(17, role='review', pr=924), 17) == {Precondition.NOT_HELD}
-
-
-def test_queueing_hands_the_claim_to_the_cloud_queue_and_keeps_its_paths(forge: MemoryForge) -> None:
-    forge.add(17, PARALLEL, *LABELS)
-    forge.add(23, PARALLEL, *LABELS)
-    _ = _claimed(forge, _dispatch(17, 'tests/test_one.py'), 17)
-    queued = _dispatch(17, 'tests/test_one.py')
-    _ = claim.queue(forge, queued, 17, serialized.read(), 'the brief, whole')
-    assert ledger.QUEUED in forge.issues_[17].labels and ledger.CLAIMED not in forge.issues_[17].labels
-    assert any(c.body.startswith(claim.BRIEF_HEADING) for c in forge.comments(17))
-    assert _claimed(forge, _dispatch(23, 'tests/test_one.py', session=OTHER_SESSION), 23).live.overlaps
 
 
 def test_abandoning_another_sessions_claim_takes_the_operators_word(forge: MemoryForge) -> None:
@@ -529,7 +518,7 @@ def test_abandoning_a_named_dispatch_ends_it_alone(forge: MemoryForge) -> None:
     assert standing == [d.name.workspace for d in ledger.claims(forge).live[17]] == ['b-one']
     assert ledger.CLAIMED in forge.issues_[17].labels
     assert claim.abandon(forge, 17, SESSION, None, 'b-one-work').standing == ()
-    assert not forge.issues_[17].labels & set(ledger.CLAIMS)
+    assert ledger.CLAIMED not in forge.issues_[17].labels
 
 
 def test_an_end_naming_no_dispatch_ends_every_dispatch_live_at_it(forge: MemoryForge) -> None:
@@ -606,9 +595,8 @@ def test_adopting_without_the_operators_word_refuses(forge: MemoryForge) -> None
     assert _refused(forge, _adopting(17, word=None), 17) == {Precondition.CLAIMED}
 
 
-@pytest.mark.parametrize('labels', [(), (ledger.QUEUED,)], ids=['no claim label', 'queued'])
-def test_adopting_refuses_an_issue_without_in_flight(forge: MemoryForge, labels: tuple[str, ...]) -> None:
-    forge.add(17, PARALLEL, *LABELS, *labels)
+def test_adopting_refuses_an_issue_without_in_flight(forge: MemoryForge) -> None:
+    forge.add(17, PARALLEL, *LABELS)
     assert _refused(forge, _adopting(17), 17) == {Precondition.NOT_HELD}
 
 

@@ -1,11 +1,11 @@
 # The tools the `checks` job adds to `mise.toml`'s, and nothing else reads.
 # mise loads this file beside `mise.toml` only where `MISE_ENV` is `ci`, which
-# the `checks` job sets and nothing else does, so a workstation's or a cloud
-# session's `mise x` never puts these on its path. Its lock is `mise.ci.lock`,
-# held as `mise.lock` is: `mise.toml`'s `[tool_config] locked` binds it too,
-# `mise lock` with `MISE_ENV=ci` moves an entry, and `tests/test_mise_lock.py`
-# holds every pin here to an entry carrying a sum. Renovate reads this file
-# and writes its lock the same way, by its name.
+# the `checks` job sets and nothing else does, so a workstation's `mise x`
+# never puts these on its path. Its lock is `mise.ci.lock`, held as
+# `mise.lock` is: `mise.toml`'s `[tool_config] locked` binds it too, `mise
+# lock` with `MISE_ENV=ci` moves an entry, and `tests/test_mise_lock.py` holds
+# every pin here to an entry carrying a sum. Renovate reads this file and
+# writes its lock the same way, by its name.
 [tools]
 # The podman every case that runs a container runs on in CI: a podman 6
 # release, the line the workstations run, moved by renovate once it is a

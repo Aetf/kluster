@@ -120,46 +120,25 @@ Neither bounds the code a session runs, which is §3.3's. The rule narrows
 the path generic injected instructions take and does not close it: a rule
 a session is told to follow is what a successful injection overrides.
 
-### 2.4 Agent sessions in the cloud
+What a session writes under the account is data to every other session
+outside the shapes the protocol gives an instruction
+(framework/dispatch.md §1). A steered session can post something in the
+shape of a ruling or a brief, and that is accepted: forging those shapes
+takes this protocol's decision labels and hand-offs, which makes it an
+attack on this installation in particular (§1).
 
-Claude Code on claude.ai. They hold no credential
-([framework/dispatch.md](framework/dispatch.md) §1.4). They push their
-own branches as the operator's account, and they write issues, comments
-and labels in the repositories attached to them, under that account.
-**In scope.**
-
--   At the first half of the merge boundary their reach into
-    credentials is an unmerged branch's (§3.1).
--   At the second half they are the operator's account, which no rule the
-    forge offers tells from the operator, so today one merges any green
-    pull request (§3.2). Under the clearance check the operator
-    has ruled for (§3.2), one merges only a head
-    that carries the clearance, since the key that clears one is not in a
-    cloud session's reach; the account's administration of the
-    repository, which can remove that requirement, is held by the
-    protocol alone unless the session platform refuses the call.
--   Like anything that can push a branch, they reach `main` through the
-    unattended route wherever its admission takes their head (§3.2).
-
-What they write under the account is data to every other session outside
-the shapes the protocol gives an instruction (framework/dispatch.md §1).
-A cloud session can post something in the shape of a ruling or a brief,
-and that is accepted: forging those shapes takes this protocol's decision
-labels and hand-offs, which makes it an attack on this installation in
-particular (§1).
-
-### 2.5 Third parties that write into the repositories on their own schedule
+### 2.4 Third parties that write into the repositories on their own schedule
 
 Today that is Renovate, Mend's hosted App, installed on `kluster` with
 write access to code, workflows, pull requests, issues, checks and commit
-statuses. **Trusted, as a platform is (§2.7): its compromise is accepted,
+statuses. **Trusted, as a platform is (§2.6): its compromise is accepted,
 and nothing here is built against it.** What it carries is not trusted:
 
--   the releases it proposes are §2.6's, held by their pins and their age,
+-   the releases it proposes are §2.5's, held by their pins and their age,
     and at the merge boundary by what the unattended route admits (§3.2);
 -   the text it writes, the upstream release notes in its pull requests
     and its Dependency Dashboard, is data (framework/dispatch.md §1), since
-    in the poisoned-release case of §2.6 the attacker wrote the notes.
+    in the poisoned-release case of §2.5 the attacker wrote the notes.
 
 It does what the configuration on the default branch of the repository
 it updates tells it, so whatever can write that branch directs a trusted
@@ -168,7 +147,7 @@ operations repository, where the dispatch App's token can write the
 default branch: nothing there that can write a workflow takes instructions from a
 file that token can write (cluster/architecture.md §4.3).
 
-### 2.6 Code the installation runs and did not write
+### 2.5 Code the installation runs and did not write
 
 Every release the installation runs and did not write:
 
@@ -256,9 +235,7 @@ Each of these carries its reason, and these are accepted residuals:
 -   mise itself in CI, whose version every workflow hands `jdx/mise-action`
     and renovate moves by pull request, under the release age: the action
     takes no sum renovate could fill, so a release asset replaced under a
-    version already reviewed passes (Aetf/kluster-ops#504). A cloud
-    session installs the same version from `npm`, which refuses a second
-    publish under a version, so that route is not this residual;
+    version already reviewed passes (Aetf/kluster-ops#504);
 -   the ZeroTier client, installed from ZeroTier's apt repository at the
     version the action pins and renovate moves by pull request, with the
     repository's signing key trusted only at its fingerprint: an upload
@@ -315,17 +292,17 @@ dependencies runs them with the operator's credentials (§3.3).
 
 A compromise planted to outlast the waiting period is accepted.
 
-### 2.7 The platforms the installation runs on
+### 2.6 The platforms the installation runs on
 
 GitHub (the repositories, Actions and their secrets), OCI, Cloudflare,
-Backblaze B2, ZeroTier Central, the Sidero discovery service, the
-platform Anthropic runs cloud sessions on, and Mend, which runs Renovate
-(§2.5). **Their compromise is accepted, and their loss is in scope.** Each
+Backblaze B2, ZeroTier Central, the Sidero discovery service, Anthropic,
+whose models the agent sessions run on, and Mend, which runs Renovate
+(§2.4). **Their compromise is accepted, and their loss is in scope.** Each
 already holds whatever an attacker would want from it. An outage or a
 closed account is an availability event, answered by backups kept off the
 platform that failed ([cluster/storage.md](cluster/storage.md) §5).
 
-### 2.8 The installation's own GitHub Apps
+### 2.7 The installation's own GitHub Apps
 
 The dispatch App and the trigger App. **They are not actors of their
 own.** What an App's key reaches counts as reachable by whatever can
@@ -343,7 +320,7 @@ token to the code of the branch it regenerates (§3.2). On the operations
 repository, what a token reaches is held by that repository's fence
 (cluster/architecture.md §4.3).
 
-### 2.9 Anyone on the internet
+### 2.8 Anyone on the internet
 
 They reach every public address: the cloud nodes, the balancer, the state
 backend, and the gateway's WAN side. They also reach the public
@@ -366,7 +343,7 @@ attacks.** The controls:
 -   a port a device on the server LAN maps for itself, through the
     gateway's UPnP or NAT-PMP ([physical/gateway.md](physical/gateway.md)
     §4.2 rule 8), is that device's to open, and it is held to none of
-    the controls above. That is accepted under §2.10's trust of the
+    the controls above. That is accepted under §2.9's trust of the
     server LAN, on the third clause of §4. The actor is this section's;
 -   a fork's run receives no secret (framework/ci.md §3);
 -   text an outsider writes on the forge is data to every session
@@ -400,7 +377,7 @@ rule 8).
 
 A port moved to an unusual number quiets a log. It is not a control.
 
-### 2.10 Devices on the home network and the overlay
+### 2.9 Devices on the home network and the overlay
 
 Grouped by who controls their software:
 
@@ -408,7 +385,7 @@ Grouped by who controls their software:
     on it, whatever its software and whoever controls it. **Trusted at
     the network layer**, and the model takes no further account of what
     is on it. The trust includes the inbound ports a device on it maps
-    for itself (§2.9).
+    for itself (§2.8).
 -   **The container VLAN and the personal overlay members**: hosts whose
     software the operator chose, which are the gateway's own container
     services, the resolvers among them, and the household's devices on
@@ -431,7 +408,7 @@ Grouped by who controls their software:
     Their VLAN reaches the cluster's pool through an enumerated allow
     (cluster/security-audit.md, M2).
 -   **The cluster VLAN.** The node on it is the operator's, but what runs
-    on it is §2.6's and reachable from §2.9, so it is not trusted at the
+    on it is §2.5's and reachable from §2.8, so it is not trusted at the
     network layer. The cluster's own controls (cluster/architecture.md
     §4.1) answer for it.
 -   **The overlay's CI members**, the two the roster declares. **In
@@ -474,9 +451,8 @@ Grouped by who controls their software:
         the protocol* (§3.2).
 
     The boundary exists to hold every actor other than the operator that
-    can push a branch or hold a token: cloud sessions, whatever reads the
-    dispatch App's key, and a poisoned release riding a pin, Renovate's
-    bumps included.
+    can push a branch or hold a token: whatever reads the dispatch App's
+    key, and a poisoned release riding a pin, Renovate's bumps included.
 -   **The network boundary.** Every service reachable from the internet or
     from the IoT VLAN authenticates before it acts, or is contained, and
     every one runs a release that is kept current.
@@ -490,7 +466,7 @@ file to the `dns` run that sets it up
 ([declarative/dns.md](declarative/dns.md) §3), the instance answers no
 DNS and serves an unauthenticated setup wizard on port 3000, and its
 port 80 opens once it is set up. IoT devices and the cluster VLAN
-(§2.10) reach the container VLAN's ports 3000 and 80 throughout, each
+(§2.9) reach the container VLAN's ports 3000 and 80 throughout, each
 by its own path: IoT devices through the zone matrix's LAN-to-LAN
 accept, whose IoT drop is a later phase
 ([physical/gateway.md](physical/gateway.md) §4.3), and the cluster
@@ -577,10 +553,11 @@ workflow's token nor the dispatch App does. So any token that carries
 Contents write merges a pull request once its required checks are green,
 within that limit:
 
--   **the operator's account, and every session acting as it**, cloud
-    sessions included: the rule that a cloud session never merges
-    (framework/dispatch.md §1.4) is a rule, which a steered session does
-    not keep;
+-   **the operator's account, and every session acting as it**: a pull
+    request lands through `dispatch merge` by the protocol's rule
+    (framework/dispatch.md §2.2), which a steered session does not keep,
+    and the permission rule that denies `gh pr merge` holds that one
+    command, not a merge made through `gh api` or `dispatch merge`;
 -   **the dispatch App**, whose token the regeneration workflow
     (`sdk-regenerate.yml`) persists in the checkout where it then
     resolves, installs and tests the Renovate branch it regenerates, so a
@@ -594,7 +571,7 @@ within that limit:
     request that changes a workflow file, such a branch merges other pull
     requests, not itself.
 
-Renovate's App holds the same and is trusted (§2.5); the configuration on
+Renovate's App holds the same and is trusted (§2.4); the configuration on
 `kluster`'s `main` leaves merging to CI (`renovate.json5`). Worded:
 
 > Any token with Contents write merges a pull request whose required
@@ -624,15 +601,8 @@ the head the proof ran on. A check run belongs to a commit, so a push
 after the clearance leaves the new head blocked until it is cleared in
 turn, and nothing, the account included, merges a head nobody cleared.
 Under the check, the dispatch App and a workflow token each still merge,
-but only a head the dispatcher or the route has cleared, and two
-residuals stay. The cloud sessions':
-
-> A cloud session merges only a head that carries the clearance; as the
-> operator's account it can remove the requirement itself, held there
-> only by the protocol's rule that it never changes repository settings,
-
-unless the session platform refuses that call, in which case they are
-held at both halves. The unattended route's:
+but only a head the dispatcher or the route has cleared, and the
+unattended route's residual stays:
 
 > The unattended route clears, with nobody reading it, every head its
 > admission takes, so whatever can push such a head reaches `main` by
@@ -640,7 +610,7 @@ held at both halves. The unattended route's:
 > dispatch App's key.
 
 Renovate's own bumps are what the route exists for, and what they carry
-is §2.6's. The route's admission is that residual's bound
+is §2.5's. The route's admission is that residual's bound
 (framework/ci.md §3). A workflow token is not among its actors: a run
 that its push or its pull request causes waits for someone with write
 access to approve it, so no proof runs on a head it pushed.
@@ -671,7 +641,7 @@ by name. A pin a person or a session moves by hand in `mise.toml` or
 > age, where it has one, and a pin a person or a session moves by hand has
 > none.
 
-The hole it leaves, a compromise that outlasts the age, is the one §2.6
+The hole it leaves, a compromise that outlasts the age, is the one §2.5
 already accepts.
 
 ## 4. The test
@@ -695,13 +665,13 @@ protects nothing from an actor already in the room. The ZeroTier Central
 token is a configuration secret of the `physical` stack (credentials.md
 §3), and it writes the overlay's flow rules, so no flow rule constrains
 whatever opens that configuration, nor whatever holds the Central token
-kluster-code's CI keeps (§2.10). The flow rules are worth what they do
+kluster-code's CI keeps (§2.9). The flow rules are worth what they do
 against an actor who holds an overlay identity and nothing else, and
 against that actor they are the whole defense.
 
 The spend quota is the same shape. The `physical` key, which writes it,
 can raise or remove it (credentials.md §3), so no quota constrains
-whatever holds that key: code a run of `physical` executes (§2.6), or a
+whatever holds that key: code a run of `physical` executes (§2.5), or a
 session that opens its configuration (§2.3). The quota is worth what it
 does against a mistake made through the stack (§2.2), a shape outside the
 envelope refused at creation, and against that it is the only control
@@ -719,7 +689,7 @@ application namespace's egress block denies its pods the API's port at a
 node's identity, the path a call to `kubernetes.default` takes
 (declarative/workloads.md §1). The balancer publishes the same port at
 its public IPv4, which the block names no part of, and a pod reaches it
-there as anyone on the internet does (§2.9). **That an application pod
+there as anyone on the internet does (§2.8). **That an application pod
 reaches the API at the balancer is accepted.** The port authenticates
 before it acts, so what a pod gains there is what the roles bound to the
 account whose token it carries grant, as they would grant anyone on the

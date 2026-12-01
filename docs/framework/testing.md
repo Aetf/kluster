@@ -51,24 +51,25 @@ timeout 1200 mise x uv -- uv run pytest
 The run is spread over four worker processes by `pytest-xdist`, through
 `addopts` in `pyproject.toml`, so a workstation's gate and CI's run the
 same way. Four because the CI runner has four cores. The count is fixed
-rather than `auto` because a workstation here runs several agents' gates at
-once, and `auto` would start a worker per core for each of them. So a case
-shares the machine with three others of the suite's own, and holds only
-state that is its own: its `tmp_path`, its backend and its `PULUMI_HOME`, a
-container named for the case. A run aimed at one case passes `-n 0`, which
-runs it in the `pytest` process itself. `addopts` also passes `-rfEs`:
-the summary `pytest` gives by default, failures and errors, with every
-skipped case and its reason added. `tests/test_state_roles.py` skips
-where the Postgres image it runs is not local, and runs on CI as it does
-on a workstation, because `checks` pulls that image before the tests
-([ci.md](ci.md) §3), apart from the tripwire on each of its workarounds,
-whose verdict is the runner's: where the podman or pasta it runs on no
-longer has the defect a workaround answers, that tripwire fails on CI and
-skips anywhere else. The cases of `tests/test_monitoring.py` that run the
-backup and restore scripts skip where podman is not on `PATH`, as in a
-cloud session, because the `/bin/busybox` each script runs under is read
-out of its pinned image with podman (`tests/image_busybox.py`); on CI's
-runner, which has podman, they fail instead.
+rather than `auto` because a workstation here runs several agents' gates
+at once, and `auto` would start a worker per core for each of them. So a
+case shares the machine with three others of the suite's own, and holds
+only state that is its own: its `tmp_path`, its backend and its
+`PULUMI_HOME`, a container named for the case. A run aimed at one case
+passes `-n 0`, which runs it in the `pytest` process itself. `addopts`
+also passes `-rfEs`: the summary `pytest` gives by default, failures and
+errors, with every skipped case and its reason added.
+`tests/test_state_roles.py` skips where the Postgres image it runs is
+not local, and runs on CI as it does on a workstation, because `checks`
+pulls that image before the tests ([ci.md](ci.md) §3), apart from the
+tripwire on each of its workarounds, whose verdict is the runner's:
+where the podman or pasta it runs on no longer has the defect a
+workaround answers, that tripwire fails on CI and skips anywhere else.
+The cases of `tests/test_monitoring.py` that run the backup and restore
+scripts skip where podman is not on `PATH`, because the `/bin/busybox`
+each script runs under is read out of its pinned image with podman
+(`tests/image_busybox.py`); on CI's runner, which has podman, they fail
+instead.
 
 `tests/test_operator_updates.py` holds the tripwire of the layer in
 `components.monitoring.operator_updates`. It runs the VictoriaMetrics

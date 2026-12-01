@@ -223,7 +223,7 @@ RosterEntry = EnrolledMember | GeneratedMember
 #: reach, and this program admits no member the table lacks. The one admission
 #: it does not make is the legacy cluster's CI, which authorizes a fresh
 #: identity per job at Central itself and reaches that `accept` as an accepted
-#: residual until that cluster retires (threat-model.md §2.10); such a member
+#: residual until that cluster retires (threat-model.md §2.9); such a member
 #: draws its address from `assignment_pools`.
 #:
 #: The gateway's entry is the one a bring-up records rather than starts from:

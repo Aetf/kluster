@@ -601,8 +601,8 @@ belongs to — this section holds the cluster-level statements).
     endpoint, the residual security-audit.md H1 records.
 -   **Application pod → the home and the management plane, closed by
     the application base**: an application runs code the installation
-    did not write, reached from the internet (threat-model.md §2.6 and
-    threat-model.md §2.9). Once such a pod is compromised, two paths
+    did not write, reached from the internet (threat-model.md §2.5 and
+    threat-model.md §2.8). Once such a pod is compromised, two paths
     would otherwise carry it further: the allow from the cluster zone
     toward the home (physical/gateway.md §4.2 rule 3), to the home
     networks on every protocol, and KubeSpan's entry on every node, to
@@ -677,7 +677,7 @@ belongs to — this section holds the cluster-level statements).
     can, since traffic with no run at either end keeps the LAN's
     posture. Both answerers are trusted at the network layer — a host on
     the server LAN, or a personal overlay member (threat-model.md
-    §2.10) — so the residual is accepted as it stands for a dial made
+    §2.9) — so the residual is accepted as it stands for a dial made
     over the server LAN or from a personal overlay member, and nothing
     is owed to retire it. A dial made
     over the cluster VLAN, from a host with a leg on it as the homelab
@@ -893,7 +893,7 @@ Costs and facts on record:
     is unprotected on its plan, so such a file lands wherever a bot
     reads its configuration, and a bot that writes workflows would
     carry the token past the fence to the repository's secrets.
-    Renovate is trusted (threat-model.md §2.5), and the rule keeps it off the
+    Renovate is trusted (threat-model.md §2.4), and the rule keeps it off the
     ops repo only because its configuration would be such a file; the
     operator removed its installation there on 2026-10-01. So the ops
     repo's own pins move by hand, while the tool versions it shares
@@ -1082,7 +1082,7 @@ The entire stack is deployed via Pulumi using multiple providers:
     the control plane lives cloud-side, the homelab worker dials out
     (KubeSpan), and management traffic terminates at the NLB. What a
     device on the server LAN maps for itself is its own (threat-model.md
-    §2.10). A personal
+    §2.9). A personal
     device away from home reaches LAN services through the overlay's
     tunnel, as a home client (§5.3).
 4.  **Cloudflare (pulumi-cloudflare)**: **all** public DNS records move

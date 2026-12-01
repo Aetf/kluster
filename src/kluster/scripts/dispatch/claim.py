@@ -1,9 +1,9 @@
-"""`dispatch claim`, `queue` and `abandon`: a dispatch's start and end on the ledger.
+"""`dispatch claim` and `abandon`: a dispatch's start and end on the ledger.
 
 `check` reads the forge and returns every precondition the dispatch fails,
 each a `Refusal` naming its `Precondition`, so a refused claim reports all of
-what stands in its way at once. `claim` and `queue` change the forge only when
-`check` returns none. What each precondition is, and the section of
+what stands in its way at once. `claim` changes the forge only when `check`
+returns none. What each precondition is, and the section of
 dispatch.md it comes from, is `Precondition`'s.
 
 Every brief, whatever its role, is then asked about whole by each model
@@ -55,9 +55,6 @@ from .record import Event, Front, Record, RecordUnreadable, Waiver
 
 log = logging.getLogger(__name__)
 
-#: The heading of the comment a queued issue's brief is (dispatch.md §1.4).
-BRIEF_HEADING = '## Brief'
-
 
 class Precondition(enum.StrEnum):
     """A precondition of a dispatch, by what fails it."""
@@ -103,7 +100,7 @@ class Refusal:
 
 @dataclass(frozen=True)
 class Verdict:
-    """What a dispatch found: the refusals and the phases an operator's word let it past, which `check` reads, and the model gates' run over the brief, which `claim` and `queue` add once `check` passes."""
+    """What a dispatch found: the refusals and the phases an operator's word let it past, which `check` reads, and the model gates' run over the brief, which `claim` adds once `check` passes."""
 
     issue: Issue
     refusals: tuple[Refusal, ...]
@@ -436,33 +433,7 @@ def claim(
     labels = verdict.issue.labels
     if dispatch.brief.front.role is not Role.REVIEW and ledger.CLAIMED not in labels:
         log.info('labeling #%d `%s`', number, ledger.CLAIMED)
-        forge.relabel(number, add=[ledger.CLAIMED], remove=[ledger.QUEUED] if ledger.QUEUED in labels else [])
-    return verdict
-
-
-def queue(
-    forge: Forge, dispatch: Dispatch, number: int, serialized: frozenset[str], brief: str, asking: Asking | None = None
-) -> Verdict:
-    """Queue issue `number` for a cloud session: the brief, the record, then `cloud/ready`. Raises `Refused`.
-
-    `brief` is the brief's text, which the session reads from the comment. A
-    claim this dispatcher already holds gives up its `in-flight` to the queue
-    (dispatch.md §2 rule 1).
-    """
-    verdict = check(forge, dispatch, number, serialized)
-    refusals = list(verdict.refusals)
-    if dispatch.brief.front.role is Role.REVIEW:
-        refusals.append(Refusal(Precondition.NOT_HELD, 'a review is not queued: the cloud queue holds builds'))
-    if refusals:
-        raise Refused(refusals)
-    verdict = _ask(dispatch, verdict, asking)
-    log.info('posting the brief and the dispatch record on #%d', number)
-    forge.comment(number, f'{BRIEF_HEADING}\n\n{brief}')
-    forge.comment(number, _record(dispatch, Event.QUEUE, verdict))
-    log.info('labeling #%d `%s`', number, ledger.QUEUED)
-    forge.relabel(
-        number, add=[ledger.QUEUED], remove=[ledger.CLAIMED] if ledger.CLAIMED in verdict.issue.labels else []
-    )
+        forge.relabel(number, add=[ledger.CLAIMED])
     return verdict
 
 
@@ -472,7 +443,7 @@ class Abandoned:
 
     #: The names the `end` record gives.
     ended: tuple[record.Name, ...]
-    #: The dispatches of the issue still live, under the claim labels where any is.
+    #: The dispatches of the issue still live, under the claim label where it stands.
     standing: tuple[record.Dispatch, ...]
 
 
@@ -483,7 +454,7 @@ def abandon(
 
     With `dispatch`, a workspace or a branch, it ends the live dispatches
     whose name holds it, and refuses where none does; without, every
-    dispatch live on the issue. The claim labels come off once no dispatch
+    dispatch live on the issue. The claim label comes off once no dispatch
     on the issue stays live, and no workspace is touched. Ending a dispatch
     of another session, or a claim with no record or none that reads, takes
     the operator's word, which the `end` record quotes.
@@ -524,5 +495,5 @@ def abandon(
     forge.comment(number, Record(event=Event.END, session=session, waiver=waiver, ends=ends).render())
     standing = tuple(d for d in own if d.name not in ends)
     if not standing:
-        forge.relabel(number, remove=[label for label in ledger.CLAIMS if label in issue.labels])
+        forge.relabel(number, remove=[ledger.CLAIMED])
     return Abandoned(ended=ends, standing=standing)

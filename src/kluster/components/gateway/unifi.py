@@ -174,7 +174,7 @@ API_KEY = 'unifiApiKey'
 #: dialing the bootstrap address, which any host on the dialing workstation's
 #: segment can answer, and one made from a personal overlay member, which any
 #: member without the `ci` role can. Both answerers are trusted at the network
-#: layer (docs/threat-model.md §2.10), so architecture.md §4.1 accepts the
+#: layer (docs/threat-model.md §2.9), so architecture.md §4.1 accepts the
 #: residual as it stands for a dial over the server LAN or from a personal
 #: overlay member; a dial over the cluster VLAN is not covered by that
 #: acceptance.
@@ -889,7 +889,7 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
     # control API, which stays behind the drop. No address on either side,
     # since the device's WAN addresses are the zone and a ZeroTier peer may
     # be anywhere. ZeroTier authenticates every packet against its sender's
-    # identity before it acts on it (threat-model.md §2.9).
+    # identity before it acts on it (threat-model.md §2.8).
     Pair(
         order='overlay-member-order',
         source=Zone.EXTERNAL,
@@ -948,7 +948,7 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
     #
     # Every device on the server LAN may map ports for itself: that network is
     # trusted at the network layer, and what such a device opens is its own
-    # (threat-model.md §2.9, §2.10). Secure mode holds each UPnP request to
+    # (threat-model.md §2.8, §2.9). Secure mode holds each UPnP request to
     # the requester's own address, as NAT-PMP always is. The IoT VLAN, the
     # container VLAN and the cluster VLAN stay out: the cluster network is the
     # census's and declares its opt-in off, and the other two are the

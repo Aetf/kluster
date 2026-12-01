@@ -206,7 +206,7 @@ classes its objects fall into (§1.2):
     from their environment. A process's arguments are readable by every
     process that sees its PID, the node exporter among them, which runs
     in the host's PID namespace
-    ([threat-model.md](../threat-model.md) §2.6); its environment and
+    ([threat-model.md](../threat-model.md) §2.5); its environment and
     the pod's files are its own user's. What the node exporter still
     sees of these pods is their commands: the scripts' paths, the store's
     address and the bucket's, and the name of the snapshot, none of them
@@ -368,13 +368,13 @@ classes its objects fall into (§1.2):
     object carries one; the backup jobs mount the snapshot key from it
     as a file. Without them, code in any pod that reaches the store's
     Service, which includes code the installation runs and did not
-    write ([threat-model.md](../threat-model.md) §2.6), can delete the
+    write ([threat-model.md](../threat-model.md) §2.5), can delete the
     cluster's metrics. metrics-server reads each
     kubelet without verifying its certificate, which Talos' kubelet
     signs itself, as the chart's own kubelet scrapes do. **That is
     accepted** under threat-model.md §4, on its first clause: answering
     for a kubelet takes a node address on the kubelet's port, which
-    none of the actors of threat-model.md §2.6, §2.9 and §2.10 holds (a
+    none of the actors of threat-model.md §2.5, §2.8 and §2.9 holds (a
     workload, anyone on the internet, a device on the home network): a
     call to another node's kubelet rides KubeSpan between keyed peers,
     and a call to the worker's own never leaves the host. Signed serving certificates would take a rotation

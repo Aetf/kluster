@@ -25,7 +25,7 @@
     §9.3 describe the pins as they stood then. Since then the tools
     `mise.toml` pins, the charts served from an OCI registry and the
     Gateway API definitions record their bytes; the pins threat-model.md
-    §2.6 names as accepted residuals, and the cluster's unaged images and
+    §2.5 names as accepted residuals, and the cluster's unaged images and
     charts, are the operator's acceptances, and the members it names as
     awaiting a ruling are not. §5.1's cost list omits one cost the
     partition carries: the ciphertexts `physical`'s configuration held
@@ -63,6 +63,12 @@
     observed, both halves recorded on Aetf/kluster-ops#487, so the
     sentence that held it pending goes; threat-model.md §3.1 cites the
     refusal.
+*   **Updated:** 2026-11-30. The cloud-session actor is retired: no
+    cloud session is used on this repository. §4.4, its residual under
+    §5.2's clearance check, and the cloud sessions §2, §4.7, §5, §8,
+    §9.1 and §14 name describe an actor the installation no longer has,
+    and framework/dispatch.md §1.4, which §2, §4.4 and §5.2 cite, is
+    gone; threat-model.md leaves the actor out.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

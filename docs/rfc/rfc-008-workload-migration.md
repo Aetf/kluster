@@ -265,6 +265,10 @@
     stages is kept as the design was made in. What of it outlives the
     bring-up is in operations.md §3.5, credentials.md §4.1 and
     cluster/migration.md §1.
+*   **Updated:** 2026-11-30. threat-model.md is renumbered: the body
+    cites threat-model.md §2.10, which named the devices on the home
+    network and the overlay at acceptance; that section is now
+    threat-model.md §2.9.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

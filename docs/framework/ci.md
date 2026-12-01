@@ -494,8 +494,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     loads that configuration beside `mise.toml` only where `MISE_ENV`
     is `ci`. `checks` sets that on its job, so its install puts the
     pinned podman in and its `mise x` puts it on the path ahead of the
-    runner's. Nothing else sets it, so a workstation's or a cloud
-    session's `mise x` keeps that host's own podman. Its lock is
+    runner's. Nothing else sets it, so a workstation's `mise x` keeps
+    that host's own podman. Its lock is
     `mise.ci.lock`, which `mise.toml`'s `locked` binds as it binds
     `mise.lock`; `tests/test_mise_lock.py` holds every pin to an entry
     carrying a sum, and `MISE_ENV=ci mise lock <tool>` moves an entry.
@@ -774,14 +774,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     monthly: mise numbers releases by date, so `2026.9.1` to `2026.9.2`
     reads as a patch and is suppressed, a new month reads as a minor
     and opens a pull request, and a new year reads as a major and waits
-    on the dependency dashboard. A cloud session installs the same
-    version ([dispatch.md](dispatch.md) §1.4): the pin in
-    `deploy/cloud-session/toolchain.sh` is read by a custom manager under
-    the same name, `jdx/mise`, so it moves in the same pull request and
-    on the same cadence, and a test holds it equal to every workflow's.
-    One version matters beyond reproducibility there, because the
-    `ltex-ls-plus` install stays off the GitHub API only from a floor
-    release on, which `mise.toml` names beside that pin.
+    on the dependency dashboard.
 -   **Every action from outside this repository is pinned by commit.**
     Every `uses:` that does not name a path in this repository, in a
     workflow or in a composite action under `.github/actions/`, is

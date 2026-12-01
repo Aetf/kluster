@@ -4,15 +4,15 @@ Every row here is the test's own, under a name no census row carries, and so
 are the pin and the writer key: what is held is how the component composes
 what it is handed, never what the census happens to say.
 
-The case that starts the server runs the image `Pulumi.yaml` pins, with podman,
-as the pod runs it: the declared command, user, group and environment, with
-every capability dropped, on a read-only root that podman adds no scratch
+The case that starts the server runs the image `Pulumi.yaml` pins, with
+podman, as the pod runs it: the declared command, user, group and environment,
+with every capability dropped, on a read-only root that podman adds no scratch
 filesystem and no password-file entry to, as the kubelet adds none, with a
-scratch filesystem at each writable mount and at `/dev/shm`, and no network. It runs as `pinned_image` has it: skipped
-where podman is not on `PATH`, as in a cloud session, and failed on CI's
-runner, which has podman; the image pulled by its digest; and every container
-carrying `--rm`, a `--timeout` and the module's label (framework/testing.md
-§1).
+scratch filesystem at each writable mount and at `/dev/shm`, and no network.
+It runs as `pinned_image` has it: skipped where podman is not on `PATH`, and
+failed on CI's runner, which has podman; the image pulled by its digest; and
+every container carrying `--rm`, a `--timeout` and the module's label
+(framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: Kubernetes' Pod
 Security label, the Gateway API's spellings, and the file Shoko Server keeps
