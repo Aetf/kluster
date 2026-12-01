@@ -56,10 +56,9 @@ the configuration carries no `machine.kubelet.extraMounts`.
 from __future__ import annotations
 
 import datetime as dt
-import enum
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network, IPv6Network
@@ -84,52 +83,47 @@ from putils import Component, async_output, resolve
 Role = Literal['controlplane', 'worker']
 
 
-class Refusal(enum.Enum):
-    """Which rule the rolls handed to a `TalosCluster` or `TalosDay1` broke."""
+@dataclass(frozen=True, kw_only=True)
+class TalosNode:
+    """One node of the cluster: what its configuration is rendered from, beside its name in `TalosCluster`'s `nodes`.
 
-    #: No control-plane node at all.
-    NO_CONTROL_PLANE = enum.auto()
-    #: A node named as both a control plane and a worker; `nodes` are those.
-    BOTH_ROLES = enum.auto()
-    #: A node named more than once within one roll; `nodes` are those.
-    NAMED_TWICE = enum.auto()
-    #: BGP peers keyed by nodes the cluster does not have.
-    BGP_PEER_STRANGER = enum.auto()
-    #: Installers keyed by nodes the cluster does not have.
-    INSTALLER_STRANGER = enum.auto()
-    #: Nodes with no installer of their own.
-    INSTALLER_MISSING = enum.auto()
-    #: Sites keyed by nodes the cluster does not have.
-    SITE_STRANGER = enum.auto()
-    #: Nodes with no site.
-    SITE_MISSING = enum.auto()
-    #: Day 1 addresses keyed by nodes the cluster does not have.
-    ADDRESS_STRANGER = enum.auto()
-    #: Day 1 secondary addresses keyed by nodes the cluster does not have.
-    SECONDARY_ADDRESS_STRANGER = enum.auto()
-    #: Nodes day 1 has no address for.
-    ADDRESS_MISSING = enum.auto()
-    #: Volumes attached to nodes the cluster does not have; `volumes` are those.
-    VOLUME_STRANGER = enum.auto()
-    #: Nodes that more than one volume attaches to; `volumes` are theirs.
-    VOLUMES_CROWDED = enum.auto()
-
-
-class RollRefused(ValueError):
-    """Rolls a `TalosCluster` or `TalosDay1` refused: `refusal` says which rule, `nodes` which nodes broke it.
-
-    A `ValueError`, so a caller that catches one is unaffected; the message
-    is for a person, and the fields are what a program tells refusals apart
-    by. `volumes` names the volumes of a volume refusal.
+    The name the node is keyed by is also its hostname (`hostname_document`),
+    in the configuration it boots with and in every one applied to it.
     """
 
-    def __init__(
-        self, message: str, *, refusal: Refusal, nodes: Sequence[str] = (), volumes: Sequence[str] = ()
-    ) -> None:
-        super().__init__(message)
-        self.refusal: Refusal = refusal
-        self.nodes: tuple[str, ...] = tuple(nodes)
-        self.volumes: tuple[str, ...] = tuple(volumes)
+    #: What the node is to Kubernetes, which picks the configuration it is
+    #: rendered as.
+    role: Role
+    #: The site the node is at, which it carries as `conventions.SITE_LABEL`
+    #: (`node_patch`). It is the declaration's rather than the role's: where a
+    #: machine is and what it does for the cluster are two facts, and a pod
+    #: held to a site states it against the label.
+    site: conventions.Site
+    #: The installer image of the artifact the node boots
+    #: (`TalosArtifact.installer`), which its configuration names as its own
+    #: (`installer_patch`). It is the boot image's: the installer is built from
+    #: a schematic, and only the boot image's schematic carries what the node
+    #: runs.
+    installer: pulumi.Input[str]
+    #: The subnet allowed to open a BGP session with the node (the homelab
+    #: worker's gateway), or `None` for a node that takes no BGP session. It is
+    #: a site fact rather than a machine one, so it is part of what the machine
+    #: boots with. It has no default: a row that lost it would boot a worker
+    #: that refuses its gateway's session, and no check or test would object.
+    bgp_peer: pulumi.Input[str] | None
+
+
+@dataclass(frozen=True, kw_only=True)
+class NodeAddresses:
+    """The addresses `TalosDay1` reaches one running node by, beside its name in the cluster's `nodes`."""
+
+    #: The address the node is *named* by in every call, one it holds on an
+    #: interface (`TalosDay1`).
+    address: pulumi.Input[str]
+    #: An extra address to put on the node's physical link (the node's
+    #: dedicated VIP), applied over apid and never booted with
+    #: (`TalosCluster.configuration`).
+    secondary_address: pulumi.Input[str] | None = None
 
 
 #: What the kubelet keeps outside the pods' control group on every node
@@ -1182,29 +1176,10 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         in the configuration it boots with and so in every one applied to it,
         because a call verifies the certificate against the address it
         dialed and nothing else would put a NAT address there.
-    :param control_plane_nodes: node names, in the order they take the
-        cluster; the first one is the node that bootstraps etcd.
-    :param worker_nodes: node names that get a worker configuration. Required
-        even when there are none, like every roll a component receives: a
-        default here would let a call site that lost the argument declare a
-        cluster of zero workers, and the only objection would be the BGP
-        check below, which bites only while a peer names the missing worker.
-    :param bgp_peers: node name to the subnet allowed to open a BGP session
-        with it (the homelab worker's gateway). This is a site fact rather
-        than a machine one, so it is part of what the machine boots with.
-        Required like the node rolls above, and the one roll nothing else
-        would catch: a call site that lost it would boot a worker that
-        refuses its gateway's session, and no check or test would object.
-    :param installers: node name to the installer image of the artifact
-        that node boots (`TalosArtifact.installer`), which its configuration
-        names as its own (`installer_patch`). Every node needs one, and from
-        the artifact it boots: the installer is built from a schematic, and
-        only the boot image's schematic carries what the node runs.
-    :param sites: node name to the site the node is at, which the node carries
-        as `conventions.SITE_LABEL` (`node_patch`). Every node needs one, and
-        it is the declaration's rather than the role's: where a machine is
-        and what it does for the cluster are two facts, and a pod held to a
-        site states it against the label.
+    :param nodes: node name to the node (`TalosNode`), in the order the
+        nodes take the cluster: the first control plane is the node that
+        bootstraps etcd, and day 1 applies the nodes one after another in
+        this order. At least one is a control plane.
     :param volumes: the node volumes, by name (`conventions.NODE_VOLUMES`).
         Each is mounted, and its node labelled, in the configuration of the
         node it attaches to, so the volume is part of what that machine boots
@@ -1214,11 +1189,9 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         selector finds a node's data disk as the one disk that is not the
         boot disk, so it cannot tell two data disks apart.
 
-    A node's name in the rolls is also its hostname (`hostname_document`), in
-    the configuration it boots with and in every one applied to it. A node
-    named in `STATIC_ADDRESSES` also boots with its own address, its subnet's
-    prefix and a default route, rather than with whatever a DHCP server
-    offers it.
+    A node named in `STATIC_ADDRESSES` also boots with its own address, its
+    subnet's prefix and a default route, rather than with whatever a DHCP
+    server offers it.
     """
 
     def __init__(
@@ -1228,43 +1201,19 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         cluster_name: str,
         endpoint: pulumi.Input[str],
         management_address: pulumi.Input[str],
-        control_plane_nodes: Sequence[str],
-        worker_nodes: Sequence[str],
+        nodes: Mapping[str, TalosNode],
         talos_version: str,
-        bgp_peers: Mapping[str, pulumi.Input[str]],
-        installers: Mapping[str, pulumi.Input[str]],
-        sites: Mapping[str, conventions.Site],
         volumes: Mapping[str, conventions.NodeVolumeEntry],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
-        if not control_plane_nodes:
-            raise RollRefused('a cluster needs at least one control-plane node', refusal=Refusal.NO_CONTROL_PLANE)
-        self.control_plane_nodes = tuple(control_plane_nodes)
-        self.worker_nodes = tuple(worker_nodes)
-        self.roles: dict[str, Role] = {
-            **{node: cast('Role', 'controlplane') for node in self.control_plane_nodes},
-            **{node: cast('Role', 'worker') for node in self.worker_nodes},
-        }
-        if len(self.roles) != len(self.control_plane_nodes) + len(self.worker_nodes):
-            both = sorted(set(self.control_plane_nodes) & set(self.worker_nodes))
-            if both:
-                raise RollRefused(
-                    f'a node is both a control plane and a worker: {both}', refusal=Refusal.BOTH_ROLES, nodes=both
-                )
-            twice = sorted(
-                {
-                    node
-                    for roll in (self.control_plane_nodes, self.worker_nodes)
-                    for node in roll
-                    if roll.count(node) > 1
-                }
-            )
-            raise RollRefused(
-                f'a node is named once in its roll, and {twice} are named more than once',
-                refusal=Refusal.NAMED_TWICE,
-                nodes=twice,
-            )
+        self.nodes: dict[str, TalosNode] = dict(nodes)
+        self.control_plane_nodes: tuple[str, ...] = tuple(
+            node for node, it in self.nodes.items() if it.role == 'controlplane'
+        )
+        self.worker_nodes: tuple[str, ...] = tuple(node for node, it in self.nodes.items() if it.role == 'worker')
+        if not self.control_plane_nodes:
+            raise ValueError('a cluster needs at least one control-plane node')
 
         self.cluster_name = cluster_name
         self._endpoint = endpoint
@@ -1272,45 +1221,7 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         #: Where every Talos call is dialed, and what every control plane's
         #: certificates carry for it.
         self.management_address: pulumi.Output[str] = pulumi.Output.from_input(management_address)
-        self._bgp_peers = dict(bgp_peers)
-        unknown = sorted(set(self._bgp_peers) - set(self.roles))
-        if unknown:
-            raise RollRefused(
-                f'BGP peers name nodes that are not in the cluster: {unknown}',
-                refusal=Refusal.BGP_PEER_STRANGER,
-                nodes=unknown,
-            )
-        self._installers = dict(installers)
-        unknown = sorted(set(self._installers) - set(self.roles))
-        if unknown:
-            raise RollRefused(
-                f'installers name nodes that are not in the cluster: {unknown}',
-                refusal=Refusal.INSTALLER_STRANGER,
-                nodes=unknown,
-            )
-        missing = sorted(set(self.roles) - set(self._installers))
-        if missing:
-            raise RollRefused(
-                f'every node names its own installer, and {missing} name none',
-                refusal=Refusal.INSTALLER_MISSING,
-                nodes=missing,
-            )
-        self._sites = dict(sites)
-        unknown = sorted(set(self._sites) - set(self.roles))
-        if unknown:
-            raise RollRefused(
-                f'sites name nodes that are not in the cluster: {unknown}',
-                refusal=Refusal.SITE_STRANGER,
-                nodes=unknown,
-            )
-        missing = sorted(set(self.roles) - set(self._sites))
-        if missing:
-            raise RollRefused(
-                f'every node is at a site, and {missing} name none',
-                refusal=Refusal.SITE_MISSING,
-                nodes=missing,
-            )
-        self._volumes = _volumes_by_node(volumes, self.roles)
+        self._volumes = _volumes_by_node(volumes, self.nodes)
 
         self.secrets = machine.Secrets(
             f'{name}-secrets',
@@ -1321,7 +1232,7 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         # Part of the workaround layer at the end of this module.
         self._machine_secrets = self.secrets.machine_secrets.apply(_machine_secrets_input)
 
-        self.configurations = {node: self._render(node) for node in self.roles}
+        self.configurations = {node: self._render(node) for node in self.nodes}
 
         self.register_outputs({})
 
@@ -1352,32 +1263,32 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         *,
         secondary_address: pulumi.Input[str] | None = None,
     ) -> pulumi.Output[machine.GetConfigurationResult]:
-        role = self.roles[node]
         return machine.get_configuration_output(
             cluster_name=self.cluster_name,
             cluster_endpoint=self._endpoint,
-            machine_type=role,
+            machine_type=self.nodes[node].role,
             machine_secrets=self._machine_secrets,
             talos_version=self._talos_version,
             # The endpoint is the load balancer's address, which exists only
             # once that resource does — so the patches are computed inside an
             # async_output rather than at declaration time.
-            config_patches=async_output(partial(self._patches, node, role, secondary_address)),
+            config_patches=async_output(partial(self._patches, node, secondary_address)),
             opts=pulumi.InvokeOutputOptions(parent=self),
         )
 
-    async def _patches(self, node: str, role: Role, secondary_address: pulumi.Input[str] | None) -> list[str]:
+    async def _patches(self, node: str, secondary_address: pulumi.Input[str] | None) -> list[str]:
+        it = self.nodes[node]
         return patches(
-            installer=str(await resolve(self._installers[node])),
-            site=self._sites[node],
-            role=role,
+            installer=str(await resolve(it.installer)),
+            site=it.site,
+            role=it.role,
             # The node's name in the declaration is its hostname.
             hostname=node,
             cert_sans=[str(await resolve(self.management_address))],
-            secretbox_secret=await self._secretbox_secret() if role == 'controlplane' else None,
+            secretbox_secret=await self._secretbox_secret() if it.role == 'controlplane' else None,
             static_address=STATIC_ADDRESSES.get(node),
             secondary_address=await _resolved_one(secondary_address),
-            bgp_peer=await _resolved_one(self._bgp_peers.get(node)),
+            bgp_peer=await _resolved_one(it.bgp_peer),
             volume=self._volumes.get(node),
         )
 
@@ -1440,15 +1351,17 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
     :param cluster: the PKI and the day-0 configuration: what a machine boots with
         when it is launched, and what is applied to it here. Its management
         address is what every call is dialed at.
-    :param addresses: node name to the address the node is *named* by, one
-        it holds on an interface. Every node of the cluster needs one — a
-        cluster is not healthy because the nodes somebody listed are.
+    :param addresses: node name to the addresses of that running node
+        (`NodeAddresses`), keyed by exactly the names of the cluster's `nodes`:
+        every node needs one — a cluster is not healthy because the nodes
+        somebody listed are — and a name the cluster does not have is
+        refused. They are a map of their own rather than fields of
+        `TalosNode` because they are facts about running machines, which
+        exist only once the instances booting the cluster's configuration do.
     :param forward: what carries a call from the management address to apid:
         the listener on 50000 and the backends behind it. Every call here
         depends on them. The address exists before they do, so no input
         carries the order.
-    :param secondary_addresses: node name to an extra address to put on its
-        physical link (the node's dedicated VIP).
     """
 
     def __init__(
@@ -1456,30 +1369,19 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         name: str,
         *,
         cluster: TalosCluster,
-        addresses: Mapping[str, pulumi.Input[str]],
+        addresses: Mapping[str, NodeAddresses],
         forward: Sequence[pulumi.Resource],
-        secondary_addresses: Mapping[str, pulumi.Input[str]] | None = None,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
         self.cluster = cluster
         self._addresses = dict(addresses)
-        self._secondary_addresses = dict(secondary_addresses or {})
-        for label, keyed, refusal in (
-            ('addresses', self._addresses, Refusal.ADDRESS_STRANGER),
-            ('secondary addresses', self._secondary_addresses, Refusal.SECONDARY_ADDRESS_STRANGER),
-        ):
-            unknown = sorted(set(keyed) - set(cluster.roles))
-            if unknown:
-                raise RollRefused(
-                    f'{label} name nodes that are not in the cluster: {unknown}', refusal=refusal, nodes=unknown
-                )
-        missing = sorted(set(cluster.roles) - set(self._addresses))
-        if missing:
-            raise RollRefused(
-                f'day 1 needs an address for every node, and {missing} have none',
-                refusal=Refusal.ADDRESS_MISSING,
-                nodes=missing,
+        missing = sorted(set(cluster.nodes) - set(self._addresses))
+        unknown = sorted(set(self._addresses) - set(cluster.nodes))
+        if missing or unknown:
+            raise ValueError(
+                f'day 1 takes addresses for exactly the nodes of the cluster: {missing} have none, '
+                f'and {unknown} are not in the cluster'
             )
         endpoint = cluster.management_address
         forward = list(forward)
@@ -1489,8 +1391,8 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         # launched before a configuration change booted an older rendering, and
         # this apply brings it current.
         self.configurations = {
-            node: cluster.configuration(node, secondary_address=self._secondary_addresses.get(node))
-            for node in cluster.roles
+            node: cluster.configuration(node, secondary_address=self._addresses[node].secondary_address)
+            for node in cluster.nodes
         }
 
         # Every `_client_configuration_input` below is part of the workaround
@@ -1502,10 +1404,10 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         # so a change that reboots the machine never takes the quorum with it.
         self.applies: dict[str, machine.ConfigurationApply] = {}
         previous: list[pulumi.Resource] = []
-        for node in cluster.roles:
+        for node in cluster.nodes:
             applied = machine.ConfigurationApply(
                 f'{name}-{node}-config',
-                node=self._addresses[node],
+                node=self._addresses[node].address,
                 endpoint=endpoint,
                 client_configuration=client_configuration,
                 machine_configuration_input=self.configurations[node].machine_configuration,
@@ -1530,7 +1432,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         # a second control plane would try to start a second etcd cluster.
         self.bootstrap = machine.Bootstrap(
             f'{name}-bootstrap',
-            node=self._addresses[first],
+            node=self._addresses[first].address,
             endpoint=endpoint,
             client_configuration=client_configuration,
             opts=self.child_opts(depends_on=[*forward, self.applies[first]]),
@@ -1542,7 +1444,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         # resource takes (`conventions.cluster.KUBECONFIG_ALERT_MARGIN`).
         self.kubeconfig_source = Kubeconfig(
             f'{name}-kubeconfig',
-            node=self._addresses[first],
+            node=self._addresses[first].address,
             endpoint=endpoint,
             client_configuration=_client_configuration_input(generated, KubeconfigClientConfigurationArgs),
             certificate_renewal_duration=_go_duration(KUBECONFIG_RENEWAL),
@@ -1555,7 +1457,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
             cluster_name=cluster.cluster_name,
             client_configuration=_client_configuration_input(generated, client.GetConfigurationClientConfigurationArgs),
             endpoints=endpoint.apply(lambda address: [address]),
-            nodes=async_output(partial(self._addresses_of, tuple(cluster.roles))),
+            nodes=async_output(partial(self._addresses_of, tuple(cluster.nodes))),
             opts=pulumi.InvokeOutputOptions(parent=self),
         )
 
@@ -1584,7 +1486,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         return str(raw)
 
     async def _addresses_of(self, nodes: Sequence[str]) -> list[str]:
-        return await _resolved([self._addresses[node] for node in nodes])
+        return await _resolved([self._addresses[node].address for node in nodes])
 
     # -- outputs ------------------------------------------------------------
 
@@ -1607,26 +1509,19 @@ def _go_duration(delta: dt.timedelta) -> str:
     return f'{hours}h'
 
 
-def _volumes_by_node(volumes: Mapping[str, conventions.NodeVolumeEntry], nodes: Mapping[str, Role]) -> dict[str, str]:
+def _volumes_by_node(volumes: Mapping[str, conventions.NodeVolumeEntry], nodes: Collection[str]) -> dict[str, str]:
     """Node name to the name of the one volume attached to it, sentinels resolved."""
     unknown = sorted(name for name, entry in volumes.items() if entry.attached_node not in nodes)
     if unknown:
-        raise RollRefused(
-            f'volumes attach to nodes that are not in the cluster: {unknown}',
-            refusal=Refusal.VOLUME_STRANGER,
-            nodes=sorted({volumes[name].attached_node for name in unknown}),
-            volumes=unknown,
-        )
+        strays = {name: volumes[name].attached_node for name in unknown}
+        raise ValueError(f'volumes attach to nodes that are not in the cluster: {strays}')
     by_node: dict[str, list[str]] = {}
     for name, entry in sorted(volumes.items()):
         by_node.setdefault(entry.attached_node, []).append(name)
     crowded = {node: names for node, names in by_node.items() if len(names) > 1}
     if crowded:
-        raise RollRefused(
-            f'a node carries at most one volume, because its disk selector cannot tell two data disks apart: {crowded}',
-            refusal=Refusal.VOLUMES_CROWDED,
-            nodes=sorted(crowded),
-            volumes=sorted(name for names in crowded.values() for name in names),
+        raise ValueError(
+            f'a node carries at most one volume, because its disk selector cannot tell two data disks apart: {crowded}'
         )
     return {node: names[0] for node, names in by_node.items()}
 
