@@ -113,7 +113,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.cilium import InternetPoolMembers
-from kluster.components.cilium.gateways import apex_listener, sharing_annotations
+from kluster.components.cilium.gateways import apex_listener, gateway_addresses, sharing_annotations
 from kluster.components.dns.record import cname
 from kluster.components.gpu import GPU_NODE, GPU_RESOURCE
 from kluster.conventions.cluster import POOL_WORKER
@@ -148,7 +148,7 @@ from kluster.lib.k8s import (
     route,
     row_gateways,
 )
-from putils import async_output, resolve
+from putils import async_output
 
 __all__ = (
     'CLUSTER_ANCHOR',
@@ -316,7 +316,7 @@ def _front(row: Port, gateway: str, fronts: Fronts) -> _Front:
             case Balancer():
                 return _Front(
                     pool=conventions.POOL_INTERNET,
-                    addresses=async_output(lambda: _balancer_addresses(fronts.internet)),
+                    addresses=async_output(lambda: gateway_addresses(fronts.internet)),
                     families=_DUAL,
                     sharing=sharing_annotations(gateway),
                 )
@@ -347,23 +347,6 @@ def _front(row: Port, gateway: str, fronts: Fronts) -> _Front:
         families=_DUAL,
         sharing=sharing_annotations(gateway),
     )
-
-
-async def _balancer_addresses(members: InternetPoolMembers) -> list[str]:
-    """The node members, in node order, IPv4 then IPv6, then the balancer's IPv4 and IPv6.
-
-    The balancer's two answer a connection that starts in the cluster on the
-    caller's own node (architecture.md §3.2).
-    """
-    node_private_ips, node_guas, balancer_v4, balancer_v6 = await resolve(
-        members.node_private_ips, members.node_guas, members.balancer_v4, members.balancer_v6
-    )
-    return [
-        *(node_private_ips[node] for node in sorted(node_private_ips)),
-        *(node_guas[node] for node in sorted(node_guas)),
-        balancer_v4,
-        balancer_v6,
-    ]
 
 
 def dialed_names(row: Port) -> tuple[str, ...]:

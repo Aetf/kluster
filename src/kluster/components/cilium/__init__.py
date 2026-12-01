@@ -24,8 +24,7 @@ controller, and that controller is installed behind this component.
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from typing import Any
 
 import pulumi
@@ -34,7 +33,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.cilium.bgp import BgpSession
-from kluster.components.cilium.gateways import Gateways, InternetGatewayAddresses
+from kluster.components.cilium.gateways import Gateways, InternetPoolMembers, gateway_addresses
 from kluster.conventions.cluster import POOL_WORKER
 from kluster.conventions.routes import Exposure
 from kluster.lib import stack_addresses
@@ -208,28 +207,6 @@ def chart_values() -> dict[str, Any]:
     }
 
 
-@dataclass(frozen=True, kw_only=True)
-class InternetPoolMembers:
-    """The addresses the `internet` pool is made of, one class per field (rfc-007 §4.4).
-
-    Each is a machine fact the `physical` stack publishes, so each arrives as
-    an output of its own. The node addresses are the on-the-wire forms
-    traffic from outside arrives at; the balancer's are answered for
-    connections that start inside the cluster (architecture.md §3.2).
-    """
-
-    node_private_ips: pulumi.Input[Mapping[str, str]]
-    """Cloud node name → its primary private IPv4, which OCI 1:1-NATs its public IPv4 onto."""
-    node_guas: pulumi.Input[Mapping[str, str]]
-    """Cloud node name → its GUA."""
-    dedicated_vip: pulumi.Input[str]
-    """The secondary private IPv4 the reserved public address is 1:1-NATed onto."""
-    balancer_v4: pulumi.Input[str]
-    """The balancer's public IPv4."""
-    balancer_v6: pulumi.Input[str]
-    """The balancer's public IPv6."""
-
-
 def internet_pool_members(physical: pulumi.StackReference) -> InternetPoolMembers:
     """The `internet` pool's members, out of the physical stack, each refused unless it is an address.
 
@@ -332,12 +309,7 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
             f'{name}-gateways',
             gateway_class=GATEWAY_CLASS,
             exposures=exposures,
-            internet=InternetGatewayAddresses(
-                node_private_ips=internet_pool.node_private_ips,
-                node_guas=internet_pool.node_guas,
-                balancer_v4=internet_pool.balancer_v4,
-                balancer_v6=internet_pool.balancer_v6,
-            ),
+            internet=async_output(lambda: gateway_addresses(internet_pool)),
             after=[self.gateway_api, self.gateway_class],
             opts=self.child_opts(),
         )
@@ -425,22 +397,10 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
         self.register_outputs({})
 
     async def _internet_blocks(self) -> list[crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs]:
-        """One block per member address, each a single address: a node's, the dedicated VIP's or the balancer's."""
+        """One single-address block per member: `internet-gw`'s, the dedicated VIP ahead of the balancer's two."""
         members = self._internet_pool
-        node_private_ips, node_guas, dedicated_vip, balancer_v4, balancer_v6 = await resolve(
-            members.node_private_ips,
-            members.node_guas,
-            members.dedicated_vip,
-            members.balancer_v4,
-            members.balancer_v6,
-        )
-        addresses = [
-            *(node_private_ips[node] for node in sorted(node_private_ips)),
-            *(node_guas[node] for node in sorted(node_guas)),
-            dedicated_vip,
-            balancer_v4,
-            balancer_v6,
-        ]
+        *nodes, balancer_v4, balancer_v6 = await gateway_addresses(members)
+        addresses = [*nodes, await resolve(members.dedicated_vip), balancer_v4, balancer_v6]
         return [
             crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs(cidr=str(ipaddress.ip_network(address)))
             for address in addresses

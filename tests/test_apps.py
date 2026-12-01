@@ -45,8 +45,8 @@ from kluster.components.cilium import InternetPoolMembers
 from kluster.components.cilium.gateways import (
     SHARING_KEY,
     Gateways,
-    InternetGatewayAddresses,
     apex_listener,
+    gateway_addresses,
 )
 from kluster.components.dns import base as dns_base
 from kluster.conventions.cluster import POOL_WORKER, Transports
@@ -82,6 +82,7 @@ from kluster.lib.k8s import (
     bare_listener,
 )
 from kluster.lib.versions import ImagePin
+from putils import async_output
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 GATEWAY = 'crds:gateway.networking.k8s.io/v1:Gateway'
@@ -152,12 +153,7 @@ async def exposed() -> Recorder:
             'gateways',
             gateway_class='cilium',
             exposures=(),
-            internet=InternetGatewayAddresses(
-                node_private_ips=NODE_PRIVATE_IPS,
-                node_guas=NODE_GUAS,
-                balancer_v4=BALANCER_V4,
-                balancer_v6=BALANCER_V6,
-            ),
+            internet=async_output(lambda: gateway_addresses(FRONTS.internet)),
             after=(),
         )
         for application, exposure in EXPOSURES.items():

@@ -70,17 +70,18 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.conventions.routes import Apex, Bare, Exposure, Held, Passthrough, PortRedirect, Route, served_zones
 from kluster.lib.k8s import bare_listener, lb_pool_labels, namespace, refuse_passthrough
-from putils import Component, async_output, resolve
+from putils import Component, resolve
 
 __all__ = (
     'SHARING_CROSS_NAMESPACE',
     'SHARING_KEY',
     'Gateways',
-    'InternetGatewayAddresses',
+    'InternetPoolMembers',
     'apex_listener',
     'apex_zones',
     'bare_labels',
     'certificate_secret',
+    'gateway_addresses',
     'https_listener',
     'passthroughs',
     'sharing_annotations',
@@ -162,17 +163,42 @@ def https_listener(zone: str) -> str:
 
 
 @dataclass(frozen=True, kw_only=True)
-class InternetGatewayAddresses:
-    """What `internet-gw` asks for: the `internet` pool's node members and the balancer's two addresses.
+class InternetPoolMembers:
+    """The addresses the `internet` pool is made of, one class per field (rfc-007 §4.4).
 
-    The dedicated VIP is a member of the pool too, but it is hath's alone, and
-    no listener of the balancer forwards to it.
+    Each is a machine fact the `physical` stack publishes, so each arrives as
+    an output of its own. The node addresses are the on-the-wire forms
+    traffic from outside arrives at; the balancer's are answered for
+    connections that start inside the cluster (architecture.md §3.2).
     """
 
     node_private_ips: pulumi.Input[Mapping[str, str]]
+    """Cloud node name → its primary private IPv4, which OCI 1:1-NATs its public IPv4 onto."""
     node_guas: pulumi.Input[Mapping[str, str]]
+    """Cloud node name → its GUA."""
+    dedicated_vip: pulumi.Input[str]
+    """The secondary private IPv4 the reserved public address is 1:1-NATed onto."""
     balancer_v4: pulumi.Input[str]
+    """The balancer's public IPv4."""
     balancer_v6: pulumi.Input[str]
+    """The balancer's public IPv6."""
+
+
+async def gateway_addresses(members: InternetPoolMembers) -> list[str]:
+    """The addresses `internet-gw` sits at, which a `Balancer` raw port's Service shares under the same key.
+
+    The node members, in node order, IPv4 then IPv6, then the balancer's IPv4
+    and IPv6; never the dedicated VIP (cluster-infra.md §2, rfc-008 §4.1).
+    """
+    node_private_ips, node_guas, balancer_v4, balancer_v6 = await resolve(
+        members.node_private_ips, members.node_guas, members.balancer_v4, members.balancer_v6
+    )
+    return [
+        *(node_private_ips[node] for node in sorted(node_private_ips)),
+        *(node_guas[node] for node in sorted(node_guas)),
+        balancer_v4,
+        balancer_v6,
+    ]
 
 
 class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
@@ -182,10 +208,11 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
     HTTPS listener per served zone (`conventions.routes.served_zones`), and
     `certificates` names the Secret each zone's certificate is to be issued
     into; and the apex and bare listeners its rows ask for. A census holding a
-    `Passthrough` row is refused, naming it. `after` is what the Gateways are
-    declared behind -- the Gateway API's definitions and the class they name
-    -- stated on the children, since Pulumi does not push a component's own
-    `depends_on` down to them.
+    `Passthrough` row is refused, naming it. `internet` is the addresses
+    `internet-gw` sits at, `gateway_addresses` of the `internet` pool's members.
+    `after` is what the Gateways are declared behind -- the Gateway API's
+    definitions and the class they name -- stated on the children, since
+    Pulumi does not push a component's own `depends_on` down to them.
     """
 
     def __init__(
@@ -194,7 +221,7 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
         *,
         gateway_class: str,
         exposures: Sequence[Exposure],
-        internet: InternetGatewayAddresses,
+        internet: pulumi.Input[Sequence[str]],
         after: Sequence[pulumi.Resource],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -219,7 +246,7 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
                 conventions.GATEWAY_INTERNET,
                 gateway_class=gateway_class,
                 ports=ports,
-                addresses=async_output(lambda: _internet_addresses(internet)),
+                addresses=pulumi.Output.from_input(internet).apply(_ip_addresses),
                 pool=conventions.POOL_INTERNET,
                 opts=behind,
             ),
@@ -369,18 +396,3 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
 
 def _ip_addresses(addresses: Sequence[str]) -> list[crds.gateway.v1.GatewaySpecAddressesArgs]:
     return [crds.gateway.v1.GatewaySpecAddressesArgs(type='IPAddress', value=address) for address in addresses]
-
-
-async def _internet_addresses(internet: InternetGatewayAddresses) -> list[crds.gateway.v1.GatewaySpecAddressesArgs]:
-    """The node members, in node order, IPv4 then IPv6, then the balancer's IPv4 and IPv6."""
-    node_private_ips, node_guas, balancer_v4, balancer_v6 = await resolve(
-        internet.node_private_ips, internet.node_guas, internet.balancer_v4, internet.balancer_v6
-    )
-    return _ip_addresses(
-        [
-            *(node_private_ips[node] for node in sorted(node_private_ips)),
-            *(node_guas[node] for node in sorted(node_guas)),
-            balancer_v4,
-            balancer_v6,
-        ]
-    )
