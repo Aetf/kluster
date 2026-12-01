@@ -1101,7 +1101,7 @@ All decided behavior from architecture.md §3, expressed as config:
     `gate` of its `internet` side behind the proxy (dns.md §5), and it
     applies to that side alone: the home has no gate, so a gated name's
     home side is answered ungated. Each form of the gate asks the portal
-    at an endpoint of its own (`kluster.lib.k8s.PORTAL`): the session
+    at an endpoint of its own (`kluster.components.apps.exposure.PORTAL`): the session
     form, which redirects a browser to sign in, and the Basic form, which
     answers a challenge for a client that cannot follow a redirect. What
     the filter names — Authelia's namespace, Service, port and each

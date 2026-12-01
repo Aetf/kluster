@@ -21,8 +21,8 @@ from apps_stdiscosrv import EXPOSURE, FIND, FRONTS, IMAGE, ZONE_IDS
 from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
-from kluster.components.apps import WORLD_ENTITY
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
+from kluster.components.apps.exposure import WORLD_ENTITY
 from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.certificates import ISSUER
 from kluster.conventions.cluster import Transports

@@ -83,7 +83,8 @@ from dataclasses import dataclass
 import pulumi
 import pulumi_kubernetes as k8s
 
-from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, dialed_names, expose
+from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.storage import (
     Claim,
     Database,

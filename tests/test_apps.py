@@ -1,4 +1,4 @@
-"""The application base's exposure, declared against mocks: `expose`, `port`, the `route` it calls and its records.
+"""An application's exposure (`kluster.components.apps.exposure`), declared against mocks: `expose`, `port`, the `route` it calls and its records.
 
 Every row here is the test's own, one of each shape the census can hold, so
 what is held is how a row's fields decide what is emitted rather than what the
@@ -36,16 +36,17 @@ from kluster.components.apps import (
     BulkEgress,
     Fronts,
     declared_constraints,
-    dialed_names,
     expose,
-    published_once,
 )
 from kluster.components.apps.echo import Echo
+from kluster.components.apps.exposure import PORTAL, dialed_names, published_once
 from kluster.components.cilium import InternetPoolMembers
 from kluster.components.cilium.gateways import (
     SHARING_KEY,
     Gateways,
+    PassthroughRefused,
     apex_listener,
+    bare_listener,
     gateway_addresses,
 )
 from kluster.components.dns import base as dns_base
@@ -73,13 +74,10 @@ from kluster.conventions.routes import (
     Vip,
 )
 from kluster.lib.k8s import (
-    PORTAL,
     UNCONSTRAINED,
     Constraints,
-    PassthroughRefused,
     Reach,
     application_namespace,
-    bare_listener,
 )
 from kluster.lib.versions import ImagePin
 from putils import async_output
@@ -673,7 +671,8 @@ def test_the_k8s_base_program_reaches_neither_the_application_base_nor_cloudflar
     """The placements live below the components, so a platform component that takes one imports no application.
 
     `k8s-base` declares no application and opens no Cloudflare provider; the
-    application base imports Cloudflare's SDK for the records it publishes.
+    application area's `exposure` module, which the base imports, imports
+    Cloudflare's SDK for the records it publishes.
     The graph is import-linter's own (`grimp`), every import a module makes at
     any depth.
     """

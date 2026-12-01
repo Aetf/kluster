@@ -56,7 +56,8 @@ import pulumi
 import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
-from kluster.components.apps import Exposed, Fronts, declared_constraints, dialed_names, expose
+from kluster.components.apps import Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.cluster import Transports

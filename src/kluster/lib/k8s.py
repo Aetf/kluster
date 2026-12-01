@@ -16,16 +16,6 @@ belongs with that component, not here. A pinned release manifest is fetched
 by `kluster.lib.release_assets`, which imports no bindings, so `update_crds`
 can run it while it regenerates them.
 
-Two helpers here are the routes' and the applications': `route`, the
-`HTTPRoute`s of one `conventions.routes.Route` row, which both stacks call --
-every application, through `expose` on the application base
-(`kluster.components.apps`), and the monitoring dashboard's own row (rfc-007
-§9.1) -- with the names of the listeners a route attaches to by section
-(`bare_listener`) and the portal its gate asks (`PORTAL`); and `application_namespace`, an application's namespace with its
-route label, its ingress policy and its egress block, which the application base composes on. That one
-is `apps`' alone, built on `namespace` and needing nothing of the `apps` area,
-so it sits beside the helper it extends.
-
 These are functions returning provider resources rather than subclasses of
 them. A subclass buys nothing over a call — the resource is the resource — and
 it costs the caller's ability to see, in one place, exactly which arguments
@@ -44,7 +34,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_network
-from typing import Annotated, Any, Literal, NoReturn, TypedDict, cast
+from typing import Annotated, Any, Literal, TypedDict, cast
 
 import pulumi
 import pulumi_crds as crds
@@ -56,7 +46,6 @@ from ruamel.yaml.error import YAMLError
 
 from kluster import conventions
 from kluster.conventions.cluster import HELD_PRIORITY_CLASS, POOL_WORKER, SITE_LABEL, Site, Transports
-from kluster.conventions.routes import Bare, Gate, Passthrough, Port, PortRedirect, Proxied, Route
 from kluster.conventions.sealed import SealedValue, SealingScope
 from kluster.lib import install_order
 from kluster.lib.config import Shape, ShapeRefused, text
@@ -71,7 +60,6 @@ __all__ = (
     'NODE_ENTITIES',
     'NON_NODE_CLUSTER_RANGES',
     'POD_SECURITY_ENFORCE_LABEL',
-    'PORTAL',
     'PRIVATE_SPACE',
     'UNCONSTRAINED',
     'AbsentSealedValue',
@@ -79,7 +67,6 @@ __all__ = (
     'ApplicationNamespace',
     'Architecture',
     'BackedVolumeBesideNodeVolume',
-    'Backend',
     'Constraint',
     'Constraints',
     'HomeSite',
@@ -88,10 +75,8 @@ __all__ = (
     'LooserLevel',
     'MovingVolumeBesideVolume',
     'NodeRequirement',
-    'PassthroughRefused',
     'PodFields',
     'PodSecurity',
-    'Portal',
     'PortedSecret',
     'Reach',
     'SealingScope',
@@ -102,12 +87,9 @@ __all__ = (
     'application_namespace',
     'at_home',
     'await_admission_path',
-    'bare_listener',
     'client_certificate_expiry',
     'find_rendered',
-    'gate_filter',
     'helm_chart',
-    'identity_stripped',
     'in_denied_space',
     'kept',
     'kubeconfig_from',
@@ -115,11 +97,7 @@ __all__ = (
     'namespace',
     'on_architecture',
     'pick_resource',
-    'redirect_routes',
-    'refuse_passthrough',
     'rendered_template',
-    'route',
-    'row_gateways',
     'sealed_ciphertext',
     'sealed_secret',
     'sealed_value',
@@ -1680,334 +1658,3 @@ def on_architecture(architecture: Architecture, declaration: str) -> Constraints
 #: it on any node it fits. It is stated where the pod is declared, so that a
 #: free pod reads as a decision.
 UNCONSTRAINED = Constraints()
-
-
-# -- Routes ------------------------------------------------------------------
-
-
-@dataclass(frozen=True, kw_only=True)
-class Backend:
-    """What a route forwards to: a Service in the route's own namespace, on one of its ports."""
-
-    service: pulumi.Input[str]
-    port: int
-
-
-@dataclass(frozen=True, kw_only=True)
-class Portal:
-    """Where a gate asks for its authorization: the portal's Service, and the path each form of the gate asks at.
-
-    The authentication filter on a gated row's `internet` route (`route`)
-    sends each request it holds to `paths[gate]` on this Service first, and
-    passes the request on only on a `200` (cluster-infra.md §2). Each form
-    asks at its own endpoint, because each form is the portal's answer to a
-    different client: the session form redirects a browser to the portal to
-    sign in, and the Basic form answers `401` with a challenge, for a client
-    that cannot follow a redirect.
-
-    Authelia's component serves what this names (rfc-008 slice 7 and its
-    Wave A1): its Service under this namespace, name and port, an `ExtAuthz`
-    endpoint at each path -- the session form on the `CookieSession`
-    strategy, the Basic form on `HeaderAuthorization` with the Basic scheme
-    alone -- and the `ReferenceGrant` that lets a route in an application's
-    namespace name the Service across namespaces.
-
-    **Below Cilium 1.20.2 a target that is not declared drops the gate
-    rather than closing it.** There a filter whose Service is missing, or
-    whose reference no grant allows, is left out of the route, and the route
-    is programmed with its backend and no authentication; 1.20.2 marks such a
-    route invalid instead (cilium/cilium#47929). The floor is held at the
-    pin: the Cilium chart's pin carries a floor of 1.20.2, below which
-    `update_crds` refuses it (Aetf/kluster#682). Authelia's Service and grant
-    stand before any gated row does all the same, since a route marked
-    invalid serves nothing.
-
-    What the gate does not guard, which Authelia's component holds to:
-
-    -   **The identity headers** (`identity_headers`) are copied from the
-        portal's answer only where the answer carries them, and Authelia
-        sets them only for a signed-in subject: an answer under a `bypass`
-        rule carries none, and the client's own pass through. So an
-        application that trusts them sits under no `bypass` rule. On every
-        route that forwards a request without a gate, `route` removes them
-        from it.
-    -   **`X-Forwarded-For`'s first element is the client's own word.**
-        Envoy appends the peer it saw to what the client sent, and Authelia
-        reads the first element, so a client outside names any address it
-        likes. The portal's access rules and its regulation key on no
-        client network while the header is forwarded this way.
-    """
-
-    namespace: str
-    service: str
-    port: int
-    paths: Mapping[Gate, str]
-    """Each form's endpoint, as the prefix the filter puts ahead of the request's own path."""
-    identity_headers: tuple[str, ...]
-    """What the portal's answer names its signed-in subject in, which the filter
-    copies onto the request it passes; named, because an empty list copies
-    every header of the answer."""
-
-
-#: The portal the gate asks: every route that reads it is declared by the
-#: `apps` stack, where Authelia's component is declared too, so it is no
-#: convention two programs share and lives beside the helper that reads it.
-PORTAL = Portal(
-    # The legacy server's namespace, which the portal keeps: its ported
-    # ciphertexts open there alone (rfc-008 §4.6).
-    namespace='serving-system',
-    service='authelia',
-    port=9091,
-    paths={Gate.SESSION: '/api/authz/ext-authz/', Gate.BASIC: '/api/authz/ext-authz-basic/'},
-    identity_headers=('remote-user', 'remote-groups', 'remote-email', 'remote-name'),
-)
-
-#: The request headers each form of the gate hands the portal beside the ones
-#: the filter always sends (`Host`, the method, the path and `Authorization`).
-#: Both forms send the scheme, which the portal builds the address it sends a
-#: client back to from, and `X-Forwarded-For`, whose first element the client
-#: wrote (`Portal`). The session form adds the cookie that carries the
-#: session and the proxy's own credential header.
-_GATE_REQUEST_HEADERS: Mapping[Gate, tuple[str, ...]] = {
-    Gate.SESSION: ('cookie', 'proxy-authorization', 'accept', 'x-forwarded-proto', 'x-forwarded-for'),
-    Gate.BASIC: ('accept', 'x-forwarded-proto', 'x-forwarded-for'),
-}
-
-
-class PassthroughRefused(ValueError):
-    """A `Passthrough` row, which no Gateway can carry at the pinned Cilium."""
-
-
-def refuse_passthrough(host: str) -> NoReturn:
-    """Refuse a `Passthrough` row by its host, naming why and what reaches such a pod instead.
-
-    Cilium treats a TLS passthrough listener and an HTTPS listener on one
-    port as conflicting whenever their hostnames can match one name, and
-    drops both: a passthrough for a name under a served zone would take
-    that zone's wildcard listener, and every name in the zone, off the
-    Gateway with it (`listenerPairConflict`, v1.20.1 to `main`).
-    """
-    raise PassthroughRefused(
-        f'the passthrough {host!r} cannot be served: Cilium drops a TLS passthrough listener together with the '
-        "zone's wildcard HTTPS listener on the same port, and every name of the zone with it. A pod that "
-        'terminates its own TLS is reached at a raw port instead, and a client that names it with no port at a '
-        '`PortRedirect` to that port, as the discovery server is (Aetf/kluster-ops#723)'
-    )
-
-
-def bare_listener(label: str) -> str:
-    """The name of `lan-gw`'s plain HTTP listener for a `Bare` row's label."""
-    return f'http-{label}'
-
-
-def row_gateways(row: Route | Passthrough | PortRedirect | Port) -> tuple[str, ...]:
-    """The Gateways a row sets, `internet` first: each of the three fields is one Gateway."""
-    fields = (
-        (row.internet, conventions.GATEWAY_INTERNET),
-        (row.lan, conventions.GATEWAY_LAN),
-        (row.media, conventions.GATEWAY_MEDIA),
-    )
-    return tuple(gateway for side, gateway in fields if side is not None)
-
-
-def gate_filter(gate: Gate) -> crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs:
-    """The authentication filter of one form of the gate: ask `PORTAL` at the form's path, and pass on its identity headers.
-
-    `route` puts it on a gated row's `internet` route; a component whose route
-    guards one path of its own, the portal's canary, puts it there itself, so
-    the canary's route carries the filter every gated row does.
-    """
-    return crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs(
-        type='ExternalAuth',
-        external_auth=crds.gateway.v1.HTTPRouteSpecRulesFiltersExternalAuthArgs(
-            protocol='HTTP',
-            backend_ref=crds.gateway.v1.HTTPRouteSpecRulesFiltersExternalAuthBackendRefArgs(
-                name=PORTAL.service, namespace=PORTAL.namespace, port=PORTAL.port
-            ),
-            http=crds.gateway.v1.HTTPRouteSpecRulesFiltersExternalAuthHttpArgs(
-                path=PORTAL.paths[gate],
-                allowed_headers=list(_GATE_REQUEST_HEADERS[gate]),
-                allowed_response_headers=list(PORTAL.identity_headers),
-            ),
-        ),
-    )
-
-
-def identity_stripped() -> crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs:
-    """The filter that removes the portal's identity headers from a request no gate answered for.
-
-    On a route with no gate nothing writes them, so whatever arrives under
-    those names is the client's own (`Portal`). It does not go on a gated
-    route: there it would run after the gate and remove the portal's answer.
-    """
-    return crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs(
-        type='RequestHeaderModifier',
-        request_header_modifier=crds.gateway.v1.HTTPRouteSpecRulesFiltersRequestHeaderModifierArgs(
-            remove=list(PORTAL.identity_headers)
-        ),
-    )
-
-
-def redirect_routes(
-    resource_name: str,
-    row: PortRedirect,
-    *,
-    namespace: pulumi.Input[str],
-    opts: pulumi.ResourceOptions | None = None,
-) -> list[crds.gateway.v1.HTTPRoute]:
-    """The `HTTPRoute`s of one `PortRedirect` row: one per Gateway it sets, each a `308` to the row's port.
-
-    Each attaches to its Gateway by hostname, on the primary zone's wildcard
-    listener, as a `Route` in the primary does, and answers every request on
-    the row's name. The redirect names no hostname, no path and no scheme,
-    so the client is sent to the name it asked for, at the row's port, with
-    its path, its query and its scheme, which on the HTTPS listener is
-    `https`; a `308` keeps the method and the body, which a client's `POST`
-    needs. The scheme is left unset because Cilium guards a redirect that
-    names one with a match on `X-Forwarded-Proto` other than that scheme,
-    which a request on an HTTPS listener never satisfies, so the route would
-    never fire (cilium/cilium#48373). It forwards to no backend, so nothing
-    reaches a pod on this leg and there is no gate to ask.
-
-    It is the cell of the `PortRedirect` layer
-    (`kluster.conventions.routes.PortRedirect`), and goes with it.
-
-    :param resource_name: The logical name, which carries the declaring
-        component's name; each route's is this with its Gateway's name.
-    :param namespace: The namespace the routes are declared in, which
-        carries the route label.
-    """
-    return [
-        _redirect_route(resource_name, row, gateway, namespace=namespace, opts=opts) for gateway in row_gateways(row)
-    ]
-
-
-def _redirect_route(
-    resource_name: str,
-    row: PortRedirect,
-    gateway: str,
-    *,
-    namespace: pulumi.Input[str],
-    opts: pulumi.ResourceOptions | None,
-) -> crds.gateway.v1.HTTPRoute:
-    return crds.gateway.v1.HTTPRoute(
-        f'{resource_name}-{gateway}',
-        metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-{gateway}', namespace=namespace),
-        spec=crds.gateway.v1.HTTPRouteSpecArgs(
-            parent_refs=[
-                crds.gateway.v1.HTTPRouteSpecParentRefsArgs(name=gateway, namespace=conventions.GATEWAY_NAMESPACE)
-            ],
-            hostnames=[f'{row.host}.{zone}' for zone in row.zones],
-            rules=[
-                crds.gateway.v1.HTTPRouteSpecRulesArgs(
-                    filters=[
-                        crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs(
-                            type='RequestRedirect',
-                            request_redirect=crds.gateway.v1.HTTPRouteSpecRulesFiltersRequestRedirectArgs(
-                                port=row.port, status_code=308
-                            ),
-                        )
-                    ]
-                )
-            ],
-        ),
-        opts=opts,
-    )
-
-
-def route(
-    resource_name: str,
-    row: Route,
-    *,
-    namespace: pulumi.Input[str],
-    backend: Backend,
-    opts: pulumi.ResourceOptions | None = None,
-) -> list[crds.gateway.v1.HTTPRoute]:
-    """The `HTTPRoute`s of one route row: one per Gateway the row sets, and the redirect of a bare name.
-
-    Each route names the row's host in each of its zones and attaches to its
-    Gateway by hostname, which picks out that zone's wildcard listener
-    (rfc-007 §5.2). **The gate is `internet`'s alone**: a `Proxied` side with
-    a gate puts the authentication filter ahead of the backend on that route
-    and on no other, since the home has no gate (dns.md §5), so a gated
-    name's home side is answered ungated. Every route that forwards a
-    request without a gate removes the portal's identity headers from it
-    (`identity_stripped`). A `Bare` home
-    side adds one more
-    route on `lan-gw`: the bare label, at that Gateway's plain HTTP listener
-    for the label (`bare_listener`), answered with a redirect to the name in
-    the row's first zone over HTTPS, since a bare name has no certificate.
-
-    What the route publishes in DNS is not this helper's: the rewrite is the
-    `dns` stack's, from the same row, and this declares no record.
-
-    :param resource_name: The logical name, which carries the declaring
-        component's name; each route's is this with its Gateway's name.
-    :param row: The row, unwrapped: a row the legacy VPS holds attaches all
-        the same, which is how it is verified before its cut.
-    :param namespace: The namespace the routes are declared in, which carries
-        the route label and holds the backend.
-    :param backend: The Service the row's requests are forwarded to.
-    """
-    routes: list[crds.gateway.v1.HTTPRoute] = []
-    hostnames = [f'{row.host}.{zone}' for zone in row.zones]
-    for gateway in row_gateways(row):
-        gate = (
-            row.internet.gate if gateway == conventions.GATEWAY_INTERNET and isinstance(row.internet, Proxied) else None
-        )
-        routes.append(
-            crds.gateway.v1.HTTPRoute(
-                f'{resource_name}-{gateway}',
-                metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-{gateway}', namespace=namespace),
-                spec=crds.gateway.v1.HTTPRouteSpecArgs(
-                    parent_refs=[
-                        crds.gateway.v1.HTTPRouteSpecParentRefsArgs(
-                            name=gateway, namespace=conventions.GATEWAY_NAMESPACE
-                        )
-                    ],
-                    hostnames=hostnames,
-                    rules=[
-                        crds.gateway.v1.HTTPRouteSpecRulesArgs(
-                            filters=[identity_stripped() if gate is None else gate_filter(gate)],
-                            backend_refs=[
-                                crds.gateway.v1.HTTPRouteSpecRulesBackendRefsArgs(
-                                    name=backend.service, port=backend.port
-                                )
-                            ],
-                        )
-                    ],
-                ),
-                opts=opts,
-            )
-        )
-    if isinstance(row.lan, Bare):
-        routes.append(
-            crds.gateway.v1.HTTPRoute(
-                f'{resource_name}-bare',
-                metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-bare', namespace=namespace),
-                spec=crds.gateway.v1.HTTPRouteSpecArgs(
-                    parent_refs=[
-                        crds.gateway.v1.HTTPRouteSpecParentRefsArgs(
-                            name=conventions.GATEWAY_LAN,
-                            namespace=conventions.GATEWAY_NAMESPACE,
-                            section_name=bare_listener(row.host),
-                        )
-                    ],
-                    hostnames=[row.host],
-                    rules=[
-                        crds.gateway.v1.HTTPRouteSpecRulesArgs(
-                            filters=[
-                                crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs(
-                                    type='RequestRedirect',
-                                    request_redirect=crds.gateway.v1.HTTPRouteSpecRulesFiltersRequestRedirectArgs(
-                                        hostname=hostnames[0], scheme='https', status_code=301
-                                    ),
-                                )
-                            ]
-                        )
-                    ],
-                ),
-                opts=opts,
-            )
-        )
-    return routes

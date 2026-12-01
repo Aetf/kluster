@@ -857,15 +857,16 @@ block (`tests/test_dns_records.py`). The certificates follow
 not, and the primary; a `Passthrough` and a `Host` take none, and a
 `PortRedirect` is answered on the primary's.
 
-**`expose(exposure)` on the app component base is the one helper**
-(`kluster.components.apps`), and it takes the application's `Exposure`
+**`expose(exposure)` is the one helper**
+(`kluster.components.apps.exposure`, which the app component base
+re-exports), and it takes the application's `Exposure`
 from the census, not a host string a reader would have to match against
 the census by eye — so an application publishing a name `dns` never
 rewrites cannot be written. From that it emits the coherent set: an
-`HTTPRoute` per Gateway each `Route` sets (`kluster.lib.k8s.route`),
+`HTTPRoute` per Gateway each `Route` sets (`route`),
 `internet`'s gate on that one alone, and a redirect for a bare name at
 `lan-gw`'s listener for the label; an `HTTPRoute` per Gateway each
-`PortRedirect` sets (`kluster.lib.k8s.redirect_routes`), whose one rule
+`PortRedirect` sets (`redirect_routes`), whose one rule
 redirects to its port, with no backend;
 an `HTTPRoute` at `internet-gw`'s apex listeners for an `Apex`;
 and for each `Port`, a Service for each Gateway it sets, at that
@@ -880,10 +881,10 @@ exposure alone) it declares one CNAME to the cluster anchor in the
 name's zone, proxied exactly where its row is, through the `apps`
 stack's Cloudflare provider and in the zone whose identifier the `dns`
 stack exports as `zone_ids`
-(`kluster.components.apps.public_records`). Each application's
+(`public_records`). Each application's
 exposure declares its own, so two exposures one program wires never
 publish one name: the program refuses them, naming it
-(`kluster.components.apps.published_once`). The records are not
+(`published_once`). The records are not
 `route`'s, which sees a row with its `Held` wrapper taken off and never
 a raw port's `Host`; a component of another stack that publishes a row
 calls `public_records` beside `route`. It never writes a rewrite, which

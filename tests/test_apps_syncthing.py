@@ -49,6 +49,7 @@ from node_selection import CLOUD, NODES, schedulable
 from kluster import conventions
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
 from kluster.components.apps import syncthing as syncthing_app
+from kluster.components.apps.exposure import PORTAL
 from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX
 from kluster.components.apps.syncthing import Syncthing
@@ -57,7 +58,7 @@ from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
 from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Balancer, Exposure, Gate, Host, Port, Route
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PORTAL, PodSecurity
+from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 from kluster.lib.versions import ImagePin
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'

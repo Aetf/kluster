@@ -59,7 +59,7 @@ from workflow_files import (
 )
 
 from kluster import conventions
-from kluster.components.apps import published_once
+from kluster.components.apps.exposure import published_once
 from kluster.components.dns import base as dns_base
 from kluster.components.dns import legacy as dns_legacy
 from kluster.components.dns import record as dns_record
