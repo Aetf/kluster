@@ -109,7 +109,8 @@ property diff no caller declared (framework/pulumi.md §5.2). Neither is a chang
 to the device: an update whose declared inputs all match re-stamps the resource
 and writes nothing. That whole shape is `kluster.providers.configured`, which
 every custom provider here shares; what is this module's own is which key holds
-the credential and what an endpoint is.
+the credential and what an endpoint is, and `DeviceSessionProvider` holds both
+for every provider that dials the device.
 
 **Only the path is a replacement.** The bytes cannot be at two paths at once, so
 a moved file or tree is created before the old one is deleted; a moved
@@ -225,6 +226,7 @@ __all__ = (
     'DeviceFile',
     'DeviceFileProvider',
     'DeviceProvider',
+    'DeviceSessionProvider',
     'DirectoryNotEmpty',
     'HookFailed',
     'MakeDirectoryFailed',
@@ -338,18 +340,12 @@ LAYOUT_TAG = 'pinned'
 
 
 @final
-class HookFailed(Exception):
+class HookFailed(ssh.CommandFailed):
     """A post-apply hook exited non-zero, so the apply did not converge."""
-
-    def __init__(self, command: str, exit_status: int, stderr: str) -> None:
-        super().__init__(f'post-apply hook `{command}` exited {exit_status}: {stderr.strip() or "(no output)"}')
-        self.command: str = command
-        self.exit_status: int = exit_status
-        self.stderr: str = stderr
 
 
 @final
-class PullFailed(Exception):
+class PullFailed(ssh.CommandFailed):
     """The device could not fetch the pinned image, so nothing was unpacked.
 
     Everything between the device and the registry lands here -- name
@@ -359,55 +355,25 @@ class PullFailed(Exception):
     place that knows which it was.
     """
 
-    def __init__(self, image: str, exit_status: int, stderr: str) -> None:
-        super().__init__(f'pulling {image} on the device exited {exit_status}: {stderr.strip() or "(no output)"}')
-        self.image: str = image
-        self.exit_status: int = exit_status
-        self.stderr: str = stderr
-
 
 @final
-class UnpackFailed(Exception):
+class UnpackFailed(ssh.CommandFailed):
     """The unpack failed before any rename, so the tree the device boots is untouched."""
 
-    def __init__(self, directory: str, exit_status: int, stderr: str) -> None:
-        super().__init__(f'unpacking into {directory} exited {exit_status}: {stderr.strip() or "(no output)"}')
-        self.directory: str = directory
-        self.exit_status: int = exit_status
-        self.stderr: str = stderr
-
 
 @final
-class MakeDirectoryFailed(Exception):
+class MakeDirectoryFailed(ssh.CommandFailed):
     """The device could not create the directory or give it the declared shape."""
 
-    def __init__(self, path: str, exit_status: int, stderr: str) -> None:
-        super().__init__(f'making {path} on the device exited {exit_status}: {stderr.strip() or "(no output)"}')
-        self.path: str = path
-        self.exit_status: int = exit_status
-        self.stderr: str = stderr
-
 
 @final
-class RemoveDirectoryFailed(Exception):
+class RemoveDirectoryFailed(ssh.CommandFailed):
     """The device could not remove the directory, for a reason of its own."""
 
-    def __init__(self, path: str, exit_status: int, stderr: str) -> None:
-        super().__init__(f'removing {path} on the device exited {exit_status}: {stderr.strip() or "(no output)"}')
-        self.path: str = path
-        self.exit_status: int = exit_status
-        self.stderr: str = stderr
-
 
 @final
-class PurgeFailed(Exception):
+class PurgeFailed(ssh.CommandFailed):
     """The device could not take the tree away, so the claim about it stands."""
-
-    def __init__(self, directory: str, exit_status: int, stderr: str) -> None:
-        super().__init__(f'removing the tree at {directory} exited {exit_status}: {stderr.strip() or "(no output)"}')
-        self.directory: str = directory
-        self.exit_status: int = exit_status
-        self.stderr: str = stderr
 
 
 @final
@@ -424,7 +390,6 @@ class DirectoryNotEmpty(Exception):
         super().__init__(
             f"refusing to remove {path}: it is not empty, and its contents are not this resource's to delete"
         )
-        self.path: str = path
 
 
 @final
@@ -458,9 +423,9 @@ class Connection:
 def open_transport(device: ssh.Device) -> AbstractAsyncContextManager[ssh.Transport]:
     """Open the session an operation runs through.
 
-    The one seam between the provider and a real device: a test replaces this
-    module attribute with a fake, and everything above it is the code that runs
-    in production.
+    The one seam between every provider that dials the device and a real one
+    (`DeviceSessionProvider`): a test replaces this module attribute with a
+    fake, and everything above it is the code that runs in production.
     """
     return ssh.connect(device)
 
@@ -702,7 +667,7 @@ async def run_hook(transport: ssh.Transport, props: Mapping[str, Any]) -> None:
     command = str(hook)
     result = await transport.run(command)
     if not result.ok:
-        raise HookFailed(command, result.exit_status, result.stderr)
+        raise HookFailed(f'post-apply hook `{command}`', result.exit_status, result.stderr)
 
 
 def replacements(olds: Mapping[str, Any], news: Mapping[str, Any], location: str) -> list[str]:
@@ -811,15 +776,16 @@ def gone() -> dynamic.ReadResult:
     return dynamic.ReadResult(id_=None, outs={})
 
 
-class DeviceProvider(ConfiguredProvider, abc.ABC):
-    """What the device providers share: the session, and what it makes visible.
+class DeviceSessionProvider(ConfiguredProvider, abc.ABC):
+    """The session to the device, as every provider that dials it opens one.
 
     The stateless-provider machinery is `kluster.providers.configured`: the key
     is read in `configure`, nothing is pickled, and `check` stamps the session
     and the version. What this class adds is what those hooks mean for a device
     -- the key is `PRIVATE_KEY_CONFIG`, the endpoint is where a session dials,
-    and an update that only re-stamps must still ask the device whether it
-    agrees.
+    and a session goes to the device a property bag declares (`ADDRESS`,
+    `PIN`), through `open_transport`. A subclass supplies its own module's
+    version.
     """
 
     private_key: str
@@ -833,18 +799,26 @@ class DeviceProvider(ConfiguredProvider, abc.ABC):
     def _endpoint(self, props: Mapping[str, Any]) -> str:
         return endpoint(props)
 
-    def _version(self) -> str:
-        return VERSION
-
-    def _device(self, props: Mapping[str, Any]) -> ssh.Device:
-        """The device a property bag names, opened with the configured credential."""
-        return ssh.Device(
+    def _open(self, props: Mapping[str, Any]) -> AbstractAsyncContextManager[ssh.Transport]:
+        """A session to the device a property bag names, opened with the configured credential."""
+        device = ssh.Device(
             host=str(props['host']),
             port=int(props['port']),
             username=str(props['username']),
             private_key=self.private_key,
             host_key=str(props['host_key']),
         )
+        return open_transport(device)
+
+
+class DeviceProvider(DeviceSessionProvider, abc.ABC):
+    """What this module's providers share beyond the session: their version, and the re-stamp.
+
+    An update that only re-stamps must still ask the device whether it agrees.
+    """
+
+    def _version(self) -> str:
+        return VERSION
 
     async def _restamp_only(self, olds: Mapping[str, Any], news: Mapping[str, Any], declared: tuple[str, ...]) -> bool:
         """Whether this update has nothing for the device: only a stamp moved.
@@ -877,7 +851,7 @@ class DeviceProvider(ConfiguredProvider, abc.ABC):
         written = recorded(olds)
         if written is not None:
             return written
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             stat = await transport.stat(path)
         return None if stat is None else stat.identity
 
@@ -925,7 +899,7 @@ class DeviceFileProvider(DeviceProvider):
 
     async def _apply(self, props: Mapping[str, Any]) -> str:
         """Write the file, then run its hook; what it returns is the write's identity."""
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             written = await transport.write(
                 str(props['path']),
                 str(props['content']).encode(),
@@ -937,7 +911,7 @@ class DeviceFileProvider(DeviceProvider):
 
     async def _drifted(self, props: Mapping[str, Any]) -> bool:
         path = str(props['path'])
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             stat = await transport.stat(path)
             if stat is None or not stat.is_regular_file:
                 # The kind is asked about before the content, because `read`
@@ -954,7 +928,7 @@ class DeviceFileProvider(DeviceProvider):
 
     async def _read(self, id_: str, props: Mapping[str, Any]) -> dynamic.ReadResult:
         path = str(props['path'])
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             stat = await transport.stat(path)
             content = None if stat is None or not stat.is_regular_file else await transport.read(path)
             if stat is None or content is None:
@@ -973,7 +947,7 @@ class DeviceFileProvider(DeviceProvider):
         return dynamic.ReadResult(id_=id_, outs=outs)
 
     async def _delete(self, props: Mapping[str, Any]) -> None:
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             try:
                 await transport.remove(str(props['path']), written=recorded(props))
             except ssh.RewrittenAtPath as rewritten:
@@ -1045,15 +1019,15 @@ class DeviceArtifactProvider(DeviceProvider):
         root = str(props['root'])
         digest = str(props['digest'])
         image = reference(str(props['repository']), digest)
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             pull = await transport.run(pull_script(image, root))
             _refused(root, pull, 'push')
             if not pull.ok:
-                raise PullFailed(image, pull.exit_status, pull.stderr)
+                raise PullFailed(f'pulling {image} on the device', pull.exit_status, pull.stderr)
             unpack = await transport.run(unpack_script(root))
             _refused(root, unpack, 'push')
             if not unpack.ok:
-                raise UnpackFailed(root, unpack.exit_status, unpack.stderr)
+                raise UnpackFailed(f'unpacking into {root}', unpack.exit_status, unpack.stderr)
             # Before the hook: the hook reads this.
             written = await _mark(transport, root, digest)
             try:
@@ -1070,12 +1044,12 @@ class DeviceArtifactProvider(DeviceProvider):
     async def _drifted(self, props: Mapping[str, Any]) -> bool:
         root = str(props['root'])
         pinned = str(props['digest'])
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             return not await _tree_holds(transport, root, pinned)
 
     async def _read(self, id_: str, props: Mapping[str, Any]) -> dynamic.ReadResult:
         root = str(props['root'])
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             stat = await transport.stat(root)
             marker = None if stat is None or not stat.is_directory else await _marker(transport, root)
             if marker is None:
@@ -1104,7 +1078,7 @@ class DeviceArtifactProvider(DeviceProvider):
         """
         root = str(props['root'])
         written = recorded(props)
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             purged = await transport.run(purge_script(root, written))
             _refused(root, purged, 'delete')
             if written is not None and purged.exit_status == ssh.ReservedStatus.REWRITTEN:
@@ -1118,7 +1092,7 @@ class DeviceArtifactProvider(DeviceProvider):
                 # that is gone: every one of them leaves the tree where it is,
                 # and a delete that reported success would have the engine drop
                 # a resource the device still holds.
-                raise PurgeFailed(root, purged.exit_status, purged.stderr)
+                raise PurgeFailed(f'removing the tree at {root}', purged.exit_status, purged.stderr)
             await transport.remove(marker_path(root))
             await run_hook(transport, props)
 
@@ -1186,16 +1160,16 @@ class DeviceDirectoryProvider(DeviceProvider):
         and making a directory that is already there are the same three commands.
         """
         path = str(props['path'])
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             made = await transport.run(make_script(path, str(props['mode']), _owner(props)))
             if made.exit_status == ssh.ReservedStatus.SYMBOLIC_LINK:
                 raise ssh.SymbolicLinkAtPath(path)
             if not made.ok:
-                raise MakeDirectoryFailed(path, made.exit_status, made.stderr)
+                raise MakeDirectoryFailed(f'making {path} on the device', made.exit_status, made.stderr)
             await run_hook(transport, props)
 
     async def _drifted(self, props: Mapping[str, Any]) -> bool:
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             stat = await transport.stat(str(props['path']))
             if stat is None or not stat.is_directory:
                 # Which is the gap this resource closes: a directory removed by
@@ -1207,7 +1181,7 @@ class DeviceDirectoryProvider(DeviceProvider):
             return not ssh.same_mode(stat.mode, str(props['mode'])) or not ssh.same_owner(_owner(props), stat)
 
     async def _read(self, id_: str, props: Mapping[str, Any]) -> dynamic.ReadResult:
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             stat = await transport.stat(str(props['path']))
             if stat is None or not stat.is_directory:
                 # Gone from the device is gone, as it is for a file, and a path
@@ -1223,14 +1197,14 @@ class DeviceDirectoryProvider(DeviceProvider):
 
     async def _delete(self, props: Mapping[str, Any]) -> None:
         path = str(props['path'])
-        async with open_transport(self._device(props)) as transport:
+        async with self._open(props) as transport:
             removed = await transport.run(remove_script(path))
             if removed.exit_status == ssh.ReservedStatus.SYMBOLIC_LINK:
                 raise ssh.SymbolicLinkAtPath(path)
             if removed.exit_status == ssh.ReservedStatus.NOT_EMPTY:
                 raise DirectoryNotEmpty(path)
             if not removed.ok:
-                raise RemoveDirectoryFailed(path, removed.exit_status, removed.stderr)
+                raise RemoveDirectoryFailed(f'removing {path} on the device', removed.exit_status, removed.stderr)
             # And the hook on the way out, as a file's delete runs it: whatever
             # was told the directory had arrived is told it is gone.
             await run_hook(transport, props)

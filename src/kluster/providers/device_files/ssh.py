@@ -234,7 +234,6 @@ class SymbolicLinkAtPath(DeviceError):
             f'refusing to act on {path}: it is a symbolic link, and the declaration names that path '
             f'rather than whatever the link points at'
         )
-        self.path: str = path
 
 
 @final
@@ -245,19 +244,16 @@ class WrongKindAtPath(DeviceError):
     names what it declares, and a path holding something else is a decision for
     whoever put it there.
 
-    `declared` is `stat`'s word for the kind that would have satisfied the
-    declaration and `verb` is what was refused, because the answer a person
-    needs is which of the two to change -- and a message that named the wrong
-    kind would send them to undo the wrong end of it.
+    The message names what was refused and, in `stat`'s word, the kind that
+    would have satisfied the declaration (`declared`), because the answer a
+    person needs is which of the two to change -- and a message that named the
+    wrong kind would send them to undo the wrong end of it.
     """
 
     def __init__(self, path: str, declared: str, verb: str) -> None:
         super().__init__(
             f'refusing to {verb} {path}: the declaration names a {declared} at that path, and something else is there'
         )
-        self.path: str = path
-        self.declared: str = declared
-        self.verb: str = verb
 
 
 @final
@@ -272,19 +268,19 @@ class RewrittenAtPath(DeviceError):
 
     def __init__(self, path: str, written: str) -> None:
         super().__init__(f'leaving {path}: it holds another write than the one recorded ({written})')
-        self.path: str = path
-        self.written: str = written
 
 
-@final
 class CommandFailed(DeviceError):
-    """A command exited non-zero."""
+    """A command on the device exited non-zero, or answered in a form nothing here reads.
 
-    def __init__(self, command: str, exit_status: int, stderr: str) -> None:
-        super().__init__(f'`{command}` exited {exit_status}: {stderr.strip() or "(no output)"}')
-        self.command: str = command
-        self.exit_status: int = exit_status
-        self.stderr: str = stderr
+    The message carries the whole of it: what was run (`what`), the status,
+    and what the device wrote to standard error. A failure a caller has to
+    tell apart from this one is a subclass of its own, named for the
+    operation (`device_files.provider`).
+    """
+
+    def __init__(self, what: str, exit_status: int, stderr: str) -> None:
+        super().__init__(f'{what} exited {exit_status}: {stderr.strip() or "(no output)"}')
 
 
 @final
@@ -471,7 +467,7 @@ class SshTransport:
         # empty file`), so it takes whatever remains of the line.
         fields = result.text.split(None, 6)
         if len(fields) != 7 or not (fields[4].isdigit() and fields[5].isdigit()):
-            raise CommandFailed(f'stat {path}', result.exit_status, f'unreadable stat output: {result.text!r}')
+            raise CommandFailed(f'`stat {path}`', result.exit_status, f'unreadable stat output: {result.text!r}')
         owner, group, mode, size, number, changed, kind = fields
         return FileStat(
             owner=owner, group=group, mode=mode, size=int(size), identity=f'{number} {changed}', kind=kind.strip()
@@ -514,7 +510,7 @@ class SshTransport:
         identity = result.text.strip()
         number, _, changed = identity.partition(' ')
         if not (number.isdigit() and changed.isdigit()):
-            raise CommandFailed(f'write {path}', result.exit_status, f'unreadable identity: {result.text!r}')
+            raise CommandFailed(f'`write {path}`', result.exit_status, f'unreadable identity: {result.text!r}')
         return identity
 
     async def remove(self, path: str, *, written: str | None = None) -> None:
@@ -683,4 +679,4 @@ def same_owner(declared: str | None, stat: FileStat) -> bool:
 
 def _check(what: str, result: CommandResult) -> None:
     if not result.ok:
-        raise CommandFailed(what, result.exit_status, result.stderr)
+        raise CommandFailed(f'`{what}`', result.exit_status, result.stderr)
