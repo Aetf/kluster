@@ -72,9 +72,9 @@ seemed to guard moves into a test of behavior or into the design.
     default, with each exception carrying its reason.
 -   **A fragment of a message, telling two branches apart.** A match on
     the wording fails on a rewording, and passes when the wrong branch
-    raises a similar sentence. Branches are told apart by exception type
-    instead ("Refusals are told apart by type, and a type has a reader
-    beyond its tests", below).
+    raises a similar sentence. Branches are told apart by the exception's
+    type, or by what each leaves behind, instead ("Refusals are told
+    apart by type, and a type has a reader beyond its tests", below).
 -   **A wiring assertion symbolic on both sides**, such as an accessor's
     result held to its own body written again. It is deleted. Crossed
     wiring, an IPv4 value where an IPv6 one belongs, is prevented by the
@@ -179,22 +179,36 @@ guarded rather than its membership restated.
 
 ### Refusals are told apart by type, and a type has a reader beyond its tests
 
-**A test tells one refusal branch from another by the exception's
-type**, or by a structured field a program also reads. Where a test
-must tell apart two branches that share a type and no such field, the
-code gives each its own type. A structured field on an exception exists
-only where a program also reads it; a test may hold that field too, but
-a field is never added for a test to tell branches apart by. A word a
-program prints is such a read: an enum whose members print as the word
-that leads a line of the program's output, a refusal or a finding, is
-the vocabulary of that output, which the operator acts on, and stays.
-Today's instances include `Precondition` of
-`kluster.scripts.dispatch.claim` and of `.merge`, `Anomaly` of `.audit`,
-and `Check` of `.prcheck`. A branch that differs from another only in
-its sentence gets no test of its own
-([framework/testing.md](../framework/testing.md), "Every test earns its
-place"): the sentence is all that tells it apart, and a test of the
-sentence is the change detector "Tests verify behavior" rules out.
+**A refusal is its type and its sentence.** The sentence is what the
+operator reads. The type is what a program reads, and a test that
+expects the refusal names it in `pytest.raises`.
+
+**A type exists only where a program catches it by name.** A type whose
+only reader is a test is not written, and neither is a structured field
+on an exception: a field exists only where a program also reads it, and
+a test may hold it then. A word a program prints is such a read: an enum
+whose members print as the word that leads a line of the program's
+output, a refusal or a finding, is the vocabulary of that output, which
+the operator acts on, and stays. Today's instances include `Precondition`
+of `kluster.scripts.dispatch.claim` and of `.merge`, `Anomaly` of
+`.audit`, and `Check` of `.prcheck`.
+
+**Two branches need telling apart in a test only where they differ in
+more than their sentence:** in what they leave behind, or in how a
+program handles them. That difference is then what the test asserts,
+never a type made for the test. Where a program handles the two
+differently, it does so by a type or a field it reads, which the rule
+above already gives them, and the test names that. Where they differ in
+what they leave behind, the case sets up a state on which only its
+branch can refuse, and asserts what the refusal left: a refusal that
+keeps a key from being overwritten is held by the key being the same
+afterward, on a state where no other check refuses first.
+
+**Branches that differ only in their sentence share a type, and get no
+case each** ([framework/testing.md](../framework/testing.md), "Every
+test earns its place"): the sentence is all that tells them apart, and a
+test of the sentence is the change detector "Tests verify behavior"
+rules out.
 
 **The same holds of a value that is no refusal.** A value type or an
 enum whose only readers are its own `__str__` and the tests, such as a
