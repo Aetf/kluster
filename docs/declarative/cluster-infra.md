@@ -139,21 +139,13 @@ classes its objects fall into (§1.2):
     plane opens etcd's metrics listener to the pod ranges (below), and
     the node exporter runs on every node, at
     `system-node-critical`, so no free pod placed first leaves it
-    pending. **Its memory is budgeted at 0.7 GiB** (nodes.md §4.4),
-    planned at the home site, which rfc-008 §6.1 reserves as a request.
+    pending. **Its memory is planned at 0.7 GiB** (nodes.md §4.4),
+    at the home site, which rfc-008 §6.1 reserves as a request.
     Every container the component runs, its jobs' and the ones that
     restore each store before it starts among them, takes a request and a limit of CPU and of
     memory from one table, `components/monitoring/memory.py`, since the
-    scheduler may place any of its pods on a cloud node: each CPU request
-    is the container's p99 and each limit above its peak, read over 24
-    hours on 2026-11-20. The table charges each container's memory to
-    its line of nodes.md §4.4: the stack's containers to the monitoring
-    line, and metrics-server to the line for the rest of kube-system,
-    where that table counts it. A test holds the requests charged to the
-    monitoring line to the budget: 0.65 GiB of them, leaving 49 Mi,
-    against the 0.9 GiB of working set the stack measured on 2026-11-17
-    under the charts' and the operator's defaults, Grafana's pod 0.3 GiB
-    of it. Grafana fits by reading the
+    scheduler may place any of its pods on a cloud node; how the figures
+    are sized is nodes.md §4.4. Grafana stays within the plan by reading the
     data sources the stack renders when it starts, and starting again
     whenever what renders them changes, rather than through a second
     sidecar, and by downloading no plugin at start. **Two stores keep what is scraped**, so that every period
