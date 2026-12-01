@@ -779,9 +779,7 @@ def authelia_storage_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer) ->
         raise escrow.EscrowRefused(
             f'nothing escrowed for {label}, so there is nothing to seal: '
             f'`credentials derived {AUTHELIA_STORAGE_KEY_ROW} import` takes the key the legacy cluster holds, and '
-            f'`credentials derived {AUTHELIA_STORAGE_KEY_ROW} generate` draws one for an Authelia with no database yet',
-            refusal=escrow.Refusal.NOTHING_ESCROWED,
-            label=label,
+            f'`credentials derived {AUTHELIA_STORAGE_KEY_ROW} generate` draws one for an Authelia with no database yet'
         )
     _ = sealer.stack(conventions.sealed.AUTHELIA_STORAGE_KEY)
     return _seal_storage_key(vault, sealer=sealer)

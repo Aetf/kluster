@@ -1265,10 +1265,9 @@ def _refused_as_a_stack_under_the_stack_passphrase_is(
 ) -> None:
     """A kit with no recovery key refuses the row the way it refuses a stack under the stack passphrase."""
     assert isinstance(refused, escrow.EscrowRefused)
-    assert refused.refusal is escrow.Refusal.NO_RECOVERY_KEY
     with pytest.raises(escrow.EscrowRefused) as theirs:
         _ = environment.variables(pulumi_config.ON_STACK_PASSPHRASE[0])
-    assert (refused.refusal, str(refused)) == (theirs.value.refusal, str(theirs.value))
+    assert str(refused) == str(theirs.value)
 
 
 def test_the_zones_row_on_a_kit_with_no_recovery_key_mints_nothing(

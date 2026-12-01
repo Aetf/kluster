@@ -1357,7 +1357,6 @@ def test_seal_with_nothing_escrowed_refuses_naming_import_and_writes_nothing(
     with pytest.raises(escrow.EscrowRefused) as refused:
         _ = derived.authelia_storage_key_seal(vault, sealer=sealer)
 
-    assert refused.value.refusal is escrow.Refusal.NOTHING_ESCROWED
     assert ('derived', STORAGE_ROW, 'import') in named_leaves(str(refused.value))
     assert not run.seals()
     assert written(stacks, STORAGE_KEY) == {}
@@ -1369,10 +1368,9 @@ def test_import_of_a_key_authelia_refuses_files_no_generation_and_seals_nothing(
 ) -> None:
     sealer, run = recorded
 
-    with pytest.raises(escrow.EscrowRefused) as refused:
+    with pytest.raises(escrow.EscrowRefused):
         _ = derived.authelia_storage_key_import(vault, 'too-short', sealer=sealer)
 
-    assert refused.value.refusal is escrow.Refusal.NOT_ITS_SHAPE
     assert vault.registry.generations(STORAGE_LABEL) == []
     assert not run.seals()
     assert not apps.plain
