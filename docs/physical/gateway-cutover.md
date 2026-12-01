@@ -2411,8 +2411,9 @@ counted, because the counts move with every census change:
     imported block did not carry (Aetf/kluster-ops#510). The resolvers
     are no part of this step: the `dns` stack's state holds their
     configuration as one `kluster:dns:ResolverConfiguration` per entry
-    of `conventions.gateway.RESOLVERS`, each instance's setup and the
-    six kinds that configure it (declarative/dns.md §3), written by the
+    of `conventions.gateway.RESOLVERS`, each holding the one
+    `AdGuardConfiguration` that configures its instance
+    (declarative/dns.md §3), written by the
     apply that is sources-of-truth.md R2's flip and not by this one.
 -   **The updates** are read row by row: the right side of each field
     is the value of its row in the census.

@@ -1,14 +1,14 @@
-"""`AdGuardFilterLists`: the block and allow lists an instance subscribes to.
+"""The `filters` and `whitelist_filters` sections: the block and allow lists an instance subscribes to.
 
-**The two kinds are one set, keyed by URL.** `filters` are block lists and
+**The two sections are one set, keyed by URL.** `filters` are block lists and
 `whitelist_filters` allow lists, each `{url, name, enabled}` as `GET
 /control/filtering/status` reports them; the instance keeps a URL unique across
-both, so the set is compared by URL, and order is not compared, since matching
-does not depend on it: a kind is read and recorded in URL order. The
-instance's own `id`, `rules_count` and `last_updated` are not read.
+both. Order is not compared, since matching does not depend on it, so the
+normal form of each is its lists in URL order. The instance's own `id`,
+`rules_count` and `last_updated` are not read.
 
-**Each endpoint addresses one list, so a write reconciles against a fresh
-read**, never against the stored outputs:
+**Each endpoint addresses one list, so the write reconciles the two sections
+together** against what was read:
 
 1.  `POST /control/filtering/add_url` for a declared URL the instance lacks.
     The instance downloads the list before it stores it and refuses one it
@@ -22,21 +22,21 @@ read**, never against the stored outputs:
     new, the one place a remove comes first, since the URL may be in only one.
 4.  `POST /control/filtering/remove_url` for a URL nothing declares, last, so
     replacing one list with another leaves no moment with neither.
+
+An instance's first run leaves two lists of AdGuard's own registry, which a
+declaration that names them adopts through step 2.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, TypedDict, cast, final
-from urllib.parse import urlsplit
+from typing import Any, TypedDict, cast
 
-import pulumi
 import pulumi.dynamic as dynamic
 
-from kluster.providers.adguard.api import DOWNLOAD_TIMEOUT, Api
-from kluster.providers.adguard.base import ENDPOINT, INSTANCE, SETUP_ENDPOINT, AdGuardProvider, missing_or_extra
+from kluster.providers.adguard.api import DOWNLOAD_TIMEOUT, Api, Get
 
-__all__ = ('ALLOW', 'BLOCK', 'AdGuardFilterLists', 'AdGuardFilterListsProvider', 'FilterList')
+__all__ = ('ALLOW', 'BLOCK', 'AdGuardFilterListsProvider', 'FilterList', 'lists', 'read', 'write')
 
 #: The block lists.
 BLOCK = 'filters'
@@ -51,119 +51,60 @@ class FilterList(TypedDict):
     enabled: bool
 
 
-_KEYS = FilterList.__required_keys__
+_KEYS = sorted(FilterList.__required_keys__)
 
 
-def _lists(value: Any) -> dict[str, dict[str, Any]]:
-    """A kind's lists keyed by URL, each in the declared shape."""
-    return {
-        str(held['url']): {key: held.get(key) for key in _KEYS}
-        for held in (cast('Mapping[str, Any]', each) for each in cast('Sequence[Any]', value or []))
-    }
+def read(get: Get) -> dict[str, Any]:
+    status = cast('Mapping[str, Any]', get('filtering/status'))
+    return {BLOCK: status.get(BLOCK), ALLOW: status.get(ALLOW)}
 
 
-def _is_http(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme in ('http', 'https') and bool(parts.netloc)
+def lists(value: Any) -> list[dict[str, Any]]:
+    held = [cast('Mapping[str, Any]', each) for each in cast('Sequence[Any]', value or [])]
+    return sorted(({key: each.get(key) for key in _KEYS} for each in held), key=lambda each: str(each['url']))
 
 
-@final
-class AdGuardFilterListsProvider(AdGuardProvider):
-    kind = 'filter-lists'
-    sections = (BLOCK, ALLOW)
+def write(api: Api, declared: Mapping[str, Any], held: Mapping[str, Any]) -> None:
+    def by_url(bag: Mapping[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
+        return {
+            str(each['url']): (section, each)
+            for section in (BLOCK, ALLOW)
+            for each in cast('list[dict[str, Any]]', bag[section])
+        }
 
-    def _refusals(self, news: Mapping[str, Any], failures: list[dynamic.CheckFailure]) -> None:
-        seen: set[str] = set()
-        for section in self.sections:
-            declared = news.get(section)
-            if not isinstance(declared, Sequence) or isinstance(declared, str):
-                failures.append(dynamic.CheckFailure(section, f'{section} is not a list'))
-                continue
-            for each in cast('Sequence[Any]', declared):
-                if not missing_or_extra(section, each, _KEYS, failures, label=f'a list in {section}'):
-                    continue
-                url = str(cast('Mapping[str, Any]', each)['url'])
-                if not _is_http(url):
-                    failures.append(dynamic.CheckFailure(section, f'{url!r} is not an HTTP(S) URL'))
-                if url in seen:
-                    # The instance keeps a URL unique across both kinds.
-                    failures.append(dynamic.CheckFailure(section, f'{url} is declared twice'))
-                seen.add(url)
-
-    def _comparable(self, section: str, value: Any) -> object:
-        return _lists(value)
-
-    def _reported(self, section: str, value: Any) -> object:
-        # By URL, since the instance's order is the order lists were added in.
-        return [each for _url, each in sorted(_lists(value).items())]
-
-    def _read(self, api: Api) -> dict[str, Any]:
-        status = cast('Mapping[str, Any]', api.get('filtering/status'))
-        return {section: self._reported(section, status.get(section)) for section in self.sections}
-
-    def _write(self, api: Api, news: Mapping[str, Any], olds: Mapping[str, Any] | None) -> None:
-        held = self._read(api)
-        live = {url: (section, each) for section in self.sections for url, each in _lists(held[section]).items()}
-        declared = {url: (section, each) for section in self.sections for url, each in _lists(news[section]).items()}
-        for url, (section, each) in declared.items():
-            if url not in live:
-                self._add(api, section, each)
-        for url, (section, each) in declared.items():
-            if url in live and live[url][0] == section and live[url][1] != each:
-                api.post(
-                    'filtering/set_url',
-                    {'url': url, 'whitelist': section == ALLOW, 'data': each},
-                    timeout=DOWNLOAD_TIMEOUT,
-                )
-        for url, (section, each) in declared.items():
-            if url in live and live[url][0] != section:
-                api.post('filtering/remove_url', {'url': url, 'whitelist': live[url][0] == ALLOW})
-                self._add(api, section, each)
-        for url, (section, _each) in live.items():
-            if url not in declared:
-                api.post('filtering/remove_url', {'url': url, 'whitelist': section == ALLOW})
-
-    def _add(self, api: Api, section: str, each: Mapping[str, Any]) -> None:
-        whitelist = section == ALLOW
-        api.post(
-            'filtering/add_url',
-            {'name': each['name'], 'url': each['url'], 'whitelist': whitelist},
-            timeout=DOWNLOAD_TIMEOUT,
-        )
-        if not each['enabled']:
-            api.post('filtering/set_url', {'url': each['url'], 'whitelist': whitelist, 'data': dict(each)})
+    live, wanted = by_url(held), by_url(declared)
+    for url, (section, each) in wanted.items():
+        if url not in live:
+            _add(api, section, each)
+    for url, (section, each) in wanted.items():
+        if url in live and live[url][0] == section and live[url][1] != each:
+            api.post(
+                'filtering/set_url', {'url': url, 'whitelist': section == ALLOW, 'data': each}, timeout=DOWNLOAD_TIMEOUT
+            )
+    for url, (section, each) in wanted.items():
+        if url in live and live[url][0] != section:
+            api.post('filtering/remove_url', {'url': url, 'whitelist': live[url][0] == ALLOW})
+            _add(api, section, each)
+    for url, (section, _each) in live.items():
+        if url not in wanted:
+            api.post('filtering/remove_url', {'url': url, 'whitelist': section == ALLOW})
 
 
-@final
-class AdGuardFilterLists(dynamic.Resource, module='adguard', name='AdGuardFilterLists'):
-    """One instance's block and allow lists, as a set."""
+def _add(api: Api, section: str, each: Mapping[str, Any]) -> None:
+    whitelist = section == ALLOW
+    api.post(
+        'filtering/add_url',
+        {'name': each['name'], 'url': each['url'], 'whitelist': whitelist},
+        timeout=DOWNLOAD_TIMEOUT,
+    )
+    if not each['enabled']:
+        api.post('filtering/set_url', {'url': each['url'], 'whitelist': whitelist, 'data': dict(each)})
 
-    instance: pulumi.Output[str]
-    endpoint: pulumi.Output[str]
-    filters: pulumi.Output[list[dict[str, Any]]]
-    whitelist_filters: pulumi.Output[list[dict[str, Any]]]
 
-    def __init__(
-        self,
-        name: str,
-        *,
-        instance: pulumi.Input[str],
-        endpoint: pulumi.Input[str],
-        setup_endpoint: pulumi.Input[str],
-        filters: pulumi.Input[Sequence[FilterList]],
-        whitelist_filters: pulumi.Input[Sequence[FilterList]],
-        opts: pulumi.ResourceOptions | None = None,
-    ) -> None:
-        """Declare that `instance` subscribes to exactly these block and allow lists."""
-        super().__init__(
-            AdGuardFilterListsProvider(),
-            name,
-            {
-                INSTANCE: instance,
-                ENDPOINT: endpoint,
-                SETUP_ENDPOINT: setup_endpoint,
-                BLOCK: filters,
-                ALLOW: whitelist_filters,
-            },
-            opts,
-        )
+class AdGuardFilterListsProvider(dynamic.ResourceProvider):
+    """Retired, and does nothing.
+
+    State written before `AdGuardConfiguration` holds resources whose
+    `__provider` names this class, and the engine unpickles it to delete them.
+    It goes once no stack's state names it.
+    """

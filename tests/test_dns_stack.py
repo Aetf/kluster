@@ -3,7 +3,7 @@
 What it catches is wiring rather than data: that every zone is declared with
 its records, that the anchors carry the physical stack's addresses rather
 than literals, and that each resolver is handed the one configuration the
-censuses imply, through one resource of each kind.
+censuses imply, through one resource per instance.
 
 Every run here is under the parent backstop `kluster.main` installs before a
 real run declares anything, so a resource the program leaves unparented fails
@@ -47,20 +47,8 @@ def _dynamic_type(cls: type[Any]) -> str:
     return f'pulumi-python:{cls._resource_type_name}'
 
 
-#: Every kind one instance is configured through, by the suffix its logical name carries.
-KINDS: dict[str, str] = {
-    'setup': _dynamic_type(adguard.AdGuardSetup),
-    'user-rules': _dynamic_type(adguard.AdGuardUserRules),
-    'dns-server': _dynamic_type(adguard.AdGuardDnsServer),
-    'filtering': _dynamic_type(adguard.AdGuardFiltering),
-    'filter-lists': _dynamic_type(adguard.AdGuardFilterLists),
-    'clients': _dynamic_type(adguard.AdGuardClients),
-    'log-settings': _dynamic_type(adguard.AdGuardLogSettings),
-}
-SETUP = KINDS['setup']
-USER_RULES = KINDS['user-rules']
-DNS_SERVER = KINDS['dns-server']
-CLIENTS = KINDS['clients']
+#: The resource one instance is configured through.
+CONFIGURATION = _dynamic_type(adguard.AdGuardConfiguration)
 
 #: A rewrite as the rule list renders one: its name and what it answers with.
 REWRITE_RULE = re.compile(r'\|(?P<name>[^|^]+)\^\$dnsrewrite=NOERROR;(?P<type>[A-Z]+);(?P<answer>\S+)')
@@ -313,9 +301,9 @@ def test_no_record_still_points_at_the_retired_host(stack: AppliedPhysical) -> N
     assert not any('141.212.111.192' in content for content in contents)
 
 
-def resource(stack: AppliedPhysical, resolver: conventions.gateway.BridgedService, kind: str) -> dict[str, Any]:
-    """What one instance's resource of one kind was declared with."""
-    return stack.inputs_of(f'{resolver.name}-{kind}', KINDS[kind])
+def resource(stack: AppliedPhysical, resolver: conventions.gateway.BridgedService) -> dict[str, Any]:
+    """What one instance's resource was declared with."""
+    return stack.inputs_of(f'{resolver.name}-configuration', CONFIGURATION)
 
 
 def answers(rules: list[str]) -> dict[str, set[tuple[str, str]]]:
@@ -327,97 +315,66 @@ def answers(rules: list[str]) -> dict[str, set[tuple[str, str]]]:
     return found
 
 
-def test_one_resolver_configuration_per_resolver_with_one_resource_of_each_kind_under_it(
-    stack: AppliedPhysical,
-) -> None:
-    """Their independence is the design: an instance that is down fails its own resources and leaves the other's.
+def test_one_resolver_configuration_per_resolver_with_one_resource_under_it(stack: AppliedPhysical) -> None:
+    """One component per instance, named after it, and exactly one resource under each, so no endpoint has two writers.
 
-    One component per instance, named after it, and exactly one resource of
-    each kind under each, so no endpoint of an instance has two writers.
-    Counted per type rather than gathered by name, so a second resource of one
-    kind for one instance fails here instead of collapsing into the first.
+    Counted rather than gathered by name, so a second resource for one
+    instance fails here instead of collapsing into the first.
     """
     assert stack.names(RESOLVER_CONFIGURATION) == {resolver.name for resolver in conventions.gateway.RESOLVERS}
-    for kind, typ in KINDS.items():
-        declared = Counter(declaration.inputs['instance'] for declaration in stack.of_type(typ))
-        assert declared == {resolver.name: 1 for resolver in conventions.gateway.RESOLVERS}, kind
-        for resolver in conventions.gateway.RESOLVERS:
-            parent = stack.options_of(f'{resolver.name}-{kind}', typ).parent
-            assert parent.endswith(f'{RESOLVER_CONFIGURATION}::{resolver.name}'), (kind, parent)
+    declared = Counter(declaration.inputs['instance'] for declaration in stack.of_type(CONFIGURATION))
+    assert declared == {resolver.name: 1 for resolver in conventions.gateway.RESOLVERS}
+    for resolver in conventions.gateway.RESOLVERS:
+        parent = stack.options_of(f'{resolver.name}-configuration', CONFIGURATION).parent
+        assert parent.endswith(f'{RESOLVER_CONFIGURATION}::{resolver.name}'), parent
 
 
 def test_both_instances_are_handed_one_configuration(stack: AppliedPhysical) -> None:
     """alice and bob differ in no setting, so whatever one instance is declared with, the other is too.
 
-    Compared kind by kind with only what names the instance taken out, so a
-    rule list, a client or a setting handed to one instance alone fails here.
+    Compared with only what names the instance taken out, so a rule list, a
+    client or a setting handed to one instance alone fails here.
     """
     where = {'instance', 'endpoint', 'setup_endpoint'}
     alice, bob = conventions.gateway.RESOLVERS
-    for kind in KINDS:
-        declared = [
-            {key: value for key, value in resource(stack, resolver, kind).items() if key not in where}
-            for resolver in (alice, bob)
-        ]
-        assert declared[0] == declared[1], kind
+    declared = [
+        {key: value for key, value in resource(stack, resolver).items() if key not in where}
+        for resolver in (alice, bob)
+    ]
+    assert declared[0] == declared[1]
 
 
-def test_every_kind_depends_on_its_own_instances_setup(stack: AppliedPhysical) -> None:
-    """An instance started with no configuration file holds no account until its setup has run."""
-    for resolver in conventions.gateway.RESOLVERS:
-        setup = stack.one(f'{resolver.name}-setup', SETUP)
-        for kind, typ in KINDS.items():
-            if kind == 'setup':
-                continue
-            depends = stack.depends_on(f'{resolver.name}-{kind}', typ)
-            assert [urn for urn in depends if urn.endswith(f'::{setup.name}')], (resolver.name, kind, depends)
-            assert all(f'::{resolver.name}-setup' in urn for urn in depends if '-setup' in urn), depends
-
-
-#: The kinds whose write restarts an instance's DNS listener. AdGuard Home's
-#: `dns_config` handler is the one that reconfigures the server, and every
-#: other kind writes through endpoints that do not.
-RESTARTING = ('dns-server',)
-
-
-def test_the_restarting_writes_form_a_chain_over_the_resolvers_in_census_order(stack: AppliedPhysical) -> None:
+def test_the_resolvers_are_configured_one_after_another_in_census_order(stack: AppliedPhysical) -> None:
     """No two resolvers restart their DNS listeners at once, on the first create or on any later update.
 
-    Each instance's restarting resources wait for those of the instance before
-    it in `RESOLVERS`, and for no other instance's; every other kind waits for
-    no other instance at all, so the order holds the restarts apart and costs
-    the rest of the configuration nothing.
+    Any converge may write the DNS server's settings, which restarts the
+    instance's listener, so each instance's resource waits for the resource
+    of the instance before it in `RESOLVERS`, and for no other instance's.
     """
     resolvers = conventions.gateway.RESOLVERS
     assert len(resolvers) > 1, 'one resolver orders nothing; the census is what changed'
-
-    def foreign(resolver: conventions.gateway.BridgedService, kind: str) -> set[str]:
-        """The resources of other instances this one's resource of `kind` was declared to depend on."""
-        others = {f'{other.name}-{each}' for other in resolvers if other != resolver for each in KINDS}
-        depends = stack.depends_on(f'{resolver.name}-{kind}', KINDS[kind])
-        return {name for urn in depends if (name := urn.rpartition('::')[2]) in others}
+    names = {f'{resolver.name}-configuration' for resolver in resolvers}
 
     for index, resolver in enumerate(resolvers):
-        before: set[str] = {f'{resolvers[index - 1].name}-{each}' for each in RESTARTING} if index else set()
-        for kind in KINDS:
-            expected: set[str] = before if kind in RESTARTING else set()
-            assert foreign(resolver, kind) == expected, (resolver.name, kind)
+        depends = stack.depends_on(f'{resolver.name}-configuration', CONFIGURATION)
+        foreign = {name for urn in depends if (name := urn.rpartition('::')[2]) in names}
+        expected: set[str] = {f'{resolvers[index - 1].name}-configuration'} if index else set()
+        assert foreign == expected, (resolver.name, depends)
 
 
 def test_each_resource_names_its_instance_and_where_this_run_reaches_it(stack: AppliedPhysical) -> None:
     """The census name identifies the resource; the two addresses are the census entry's, derived the one way."""
     for resolver in conventions.gateway.RESOLVERS:
-        for kind in KINDS:
-            inputs = resource(stack, resolver, kind)
-            assert inputs['instance'] == resolver.name
-            assert inputs['endpoint'] == conventions.gateway.resolver_api_url(resolver)
-            assert inputs['setup_endpoint'] == conventions.gateway.resolver_setup_url(resolver)
+        inputs = resource(stack, resolver)
+        assert inputs['instance'] == resolver.name
+        assert inputs['endpoint'] == conventions.gateway.resolver_api_url(resolver)
+        assert inputs['setup_endpoint'] == conventions.gateway.resolver_setup_url(resolver)
 
 
 def test_the_setup_listens_where_the_stack_dials(stack: AppliedPhysical) -> None:
     """`listen.web.port` is the API endpoint's port, or the configured instance answers nowhere the stack asks."""
     for resolver in conventions.gateway.RESOLVERS:
-        listen = resource(stack, resolver, 'setup')['listen']
+        listen = resource(stack, resolver)['listen']
         assert listen['web']['port'] == urlsplit(conventions.gateway.resolver_api_url(resolver)).port
         assert listen['web']['port'] != listen['dns']['port']
 
@@ -432,10 +389,9 @@ def test_a_resource_is_named_after_the_instance_and_never_after_its_address(stac
     """
     for resolver in conventions.gateway.RESOLVERS:
         address = str(resolver.address)
-        for typ in KINDS.values():
-            for name in stack.names(typ):
-                assert address not in name
-                assert '-'.join(address.split('.')) not in name
+        for name in stack.names(CONFIGURATION):
+            assert address not in name
+            assert '-'.join(address.split('.')) not in name
 
 
 def test_no_resource_declares_a_credential_or_a_stamp(stack: AppliedPhysical) -> None:
@@ -443,12 +399,11 @@ def test_no_resource_declares_a_credential_or_a_stamp(stack: AppliedPhysical) ->
 
     The login is the provider's, read in `configure`; the two stamps are added
     by `check` in the plugin's process. A resource that carried either would
-    put it in state on both instances, for every kind.
+    put it in state on both instances.
     """
     for resolver in conventions.gateway.RESOLVERS:
-        for kind in KINDS:
-            inputs = resource(stack, resolver, kind)
-            assert not {'username', 'password', configured.SESSION, configured.PROVIDER_VERSION} & set(inputs), kind
+        inputs = resource(stack, resolver)
+        assert not {'username', 'password', configured.SESSION, configured.PROVIDER_VERSION} & set(inputs)
 
 
 def test_the_rule_list_is_rendered_from_the_censuses(stack: AppliedPhysical) -> None:
@@ -459,7 +414,7 @@ def test_the_rule_list_is_rendered_from_the_censuses(stack: AppliedPhysical) -> 
     """
     proxy = str(conventions.gateway.CADDY.address)
     for resolver in conventions.gateway.RESOLVERS:
-        answered = answers(resource(stack, resolver, 'user-rules')['rules'])
+        answered = answers(resource(stack, resolver)['rules'])
         for entry in conventions.overlay.ROSTER:
             name = f'{overlay_label(entry.name)}.{conventions.OVERLAY_LABEL}.{conventions.ZONE_PRIMARY}'
             assert answered[name] == {('A', str(entry.address))}, name
@@ -483,7 +438,7 @@ def test_a_route_in_the_census_is_answered_on_every_resolver(routed: AppliedPhys
     name = f'{ROUTE.host}.{conventions.ZONE_PRIMARY}'
     vip = conventions.LAN_POOL.default_vip
     for resolver in conventions.gateway.RESOLVERS:
-        answered = answers(resource(routed, resolver, 'user-rules')['rules'])
+        answered = answers(resource(routed, resolver)['rules'])
         assert answered[name] == {('A', str(vip.v4)), ('AAAA', str(vip.v6))}
 
 
@@ -496,7 +451,7 @@ def test_the_overlay_rows_reach_both_instances_while_no_app_declares_a_route(sta
     """
     overlay = {(entry.domain, 'A', str(entry.answer)) for entry in overlay_rewrites(conventions.overlay.ROSTER)}
     for resolver in conventions.gateway.RESOLVERS:
-        answered = answers(resource(stack, resolver, 'user-rules')['rules'])
+        answered = answers(resource(stack, resolver)['rules'])
         declared = {
             (name, typ, answer)
             for name, given in answered.items()
@@ -513,7 +468,7 @@ def test_no_cname_target_is_a_name_a_rule_answers(stack: AppliedPhysical) -> Non
     the device plane's answer for that name, not to the rule's, and the alias
     would point somewhere other than where the list says.
     """
-    answered = answers(resource(stack, conventions.gateway.ADGUARD_ALICE, 'user-rules')['rules'])
+    answered = answers(resource(stack, conventions.gateway.ADGUARD_ALICE)['rules'])
     targets = {answer for given in answered.values() for typ, answer in given if typ == 'CNAME'}
 
     assert targets, 'the list declares no alias; the pattern is what broke'
@@ -528,8 +483,8 @@ def test_every_cname_target_is_under_a_zone_forwarded_to_the_gateway(stack: Appl
     """
     gateway = str(conventions.CONTAINER_VLAN.require_gateway())
     for resolver in conventions.gateway.RESOLVERS:
-        answered = answers(resource(stack, resolver, 'user-rules')['rules'])
-        upstreams = resource(stack, resolver, 'dns-server')['dns']['upstream_dns']
+        answered = answers(resource(stack, resolver)['rules'])
+        upstreams = resource(stack, resolver)['dns']['upstream_dns']
         forwarded = {
             match['zone'] for line in upstreams if (match := FORWARDED.fullmatch(line)) and match['upstream'] == gateway
         }
@@ -551,7 +506,7 @@ def test_each_instance_asks_the_gateway_about_every_site_networks_pointers(stack
     """
     gateway = str(conventions.CONTAINER_VLAN.require_gateway())
     for resolver in conventions.gateway.RESOLVERS:
-        dns = resource(stack, resolver, 'dns-server')['dns']
+        dns = resource(stack, resolver)['dns']
         upstreams = dns['upstream_dns']
         forwarded = {match['zone']: match['upstream'] for line in upstreams if (match := FORWARDED.fullmatch(line))}
         for network in conventions.SITE_NETWORKS:
@@ -573,18 +528,16 @@ def test_the_client_set_holds_every_client_a_blocklist_rule_names(stack: Applied
     """
     for resolver in conventions.gateway.RESOLVERS:
         named = {
-            match['client']
-            for rule in resource(stack, resolver, 'user-rules')['rules']
-            if (match := CLIENT_RULE.fullmatch(rule))
+            match['client'] for rule in resource(stack, resolver)['rules'] if (match := CLIENT_RULE.fullmatch(rule))
         }
-        held = {client['name'] for client in resource(stack, resolver, 'clients')['clients']}
+        held = {client['name'] for client in resource(stack, resolver)['clients']}
         assert named, 'the list declares no blocking rule; the pattern is what broke'
         assert named <= held, (named, held)
 
 
 def test_the_rule_list_renders_what_the_derivation_renders(stack: AppliedPhysical) -> None:
     """The list a resource carries is the rendering whole, header first, and no line typed beside it."""
-    rules = resource(stack, conventions.gateway.ADGUARD_ALICE, 'user-rules')['rules']
+    rules = resource(stack, conventions.gateway.ADGUARD_ALICE)['rules']
 
     assert rules[0] == user_rules(())[0]
     assert all(rule.startswith('! ') or REWRITE_RULE.fullmatch(rule) or CLIENT_RULE.fullmatch(rule) for rule in rules)

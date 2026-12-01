@@ -3,8 +3,8 @@
 Three things, in the order a reader meets them: the rows (`Rewrite`, a name and
 its answer; `Blocklist`, a client and the hosts it may not resolve), the
 derivations that turn a census into rows, and `user_rules`, which renders
-blocks of rows into the list one `AdGuardUserRules` resource per instance owns
-whole (`kluster.providers.adguard`). The list is the instances' only source of
+blocks of rows into the list each instance's `AdGuardConfiguration` owns whole
+(`kluster.providers.adguard`). The list is the instances' only source of
 rules, so it is generated and never typed: a line in it that this module did
 not render was typed by hand, and a refresh reports it as drift.
 

@@ -94,9 +94,12 @@ that changes daily — reaches the cluster and Cloudflare and nothing on
 the LAN, because the split-horizon rewrites its routes imply are applied by `dns` from the
 same plain-data declaration (dns.md §3). A typical app image bump
 stays entirely public-endpoint, and ZeroTier's availability is not a
-dependency of it. An unreachable resolver fails its own
-resources, not the whole up: the zones and the other resolver's
-resources converge wherever their steps had already started
+dependency of it. An unreachable resolver does not fail the whole up:
+the zones converge wherever their steps had already started either way.
+The resolvers are configured one after the other, so an unreachable
+second resolver fails only its own configuration, while an unreachable
+first one holds back the second's too, until it answers again or
+`ci-stack dns up --target` updates the second alone
 (physical/gateway.md §3). Each CI overlay identity is **confined by Central flow rules**
 (managed with the rest of the Central config, architecture.md §5.3)
 to the targets its own stack calls — today `ci-physical` to UDM SSH,

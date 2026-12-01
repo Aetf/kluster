@@ -418,6 +418,22 @@ attempt.
 `src/kluster/providers/ruff.toml` bans `logging` there, so `ruff check`
 refuses an import of it anywhere under `src/kluster/providers/`.
 
+**A dynamic provider's `check` refuses what the operation would take and
+then leave wrong**, and nothing else: a value the target stores as sent
+but acts on as something else, one that leaves the target unreachable to
+the provider, or one that the provider's own write or record would not
+carry to the target — a field only a reset sets, a repeat its keyed
+reconcile drops. `check` is where a refusal reaches a preview, which
+dials nothing, so such a value is refused there, and the refusal names
+the source that shows it. A value the
+target refuses itself, with its own reason, is left to the write that
+meets it: refused again offline, it is a second copy of the target's
+rules, which goes stale as the target changes, and buys only an earlier
+failure. Nor does `check` refuse a shape the input's type already holds:
+a `TypedDict` that `basedpyright` strict holds on the caller is that
+refusal. The AdGuard provider's refusals are an instance of it
+(`kluster.providers.adguard.configuration`).
+
 **A child's logical name carries its component's `name`.** A URN
 qualifies a logical name by the chain of parent *types*, never by a
 parent's name, so two components of one type that each declare a child

@@ -475,43 +475,47 @@ answers an overlay client differently from a home one. The AdGuard pair
 (alice/bob) lives on the UDM, and this stack declares each instance's
 whole configuration, the split-horizon rewrites among it.
 
--   **Mechanism: dynamic resources over the administration API**,
-    applied **directly to both instances**
-    (`src/kluster/providers/adguard/`). Each instance gets its
-    first-run setup, `AdGuardSetup`, and six kinds that each own one
-    subsystem's endpoints: the rule list, the DNS server with its
-    protection switch and access lists, the filtering switches with
-    safe search and blocked services, the filter lists, the persistent
-    clients, and the query-log and statistics settings. Every key the
-    API can set belongs to exactly one of them, apart from those left
-    undeclared below. A `diff` calls no
-    instance, so a preview costs neither resolver anything; a `read`
-    dials, and reports what the instance holds as the inputs, so a
-    refreshing preview renders a hand edit as a property diff; an
-    update writes only the sections that differ, whole. What a dynamic
-    provider is, and the rules a `diff` here obeys — among them that its
-    two property bags are not symmetrical, so the comparison names its
-    keys instead of walking a bag — are
-    [framework/pulumi.md](../framework/pulumi.md) §5. The instances'
-    login is that section's provider credential: `adguardUsername` and
-    `adguardPassword` on this stack, read in the provider's own
-    `configure` and declared by no resource, so no resource carries it
-    into state. It is an admin login because AdGuard has no scoped API
-    token, and that residual is on record as M6
-    (cluster/security-audit.md). A rotation is visible all the same —
-    every resource is stamped with the door it was written through, the
+-   **Mechanism: one dynamic resource per instance over the
+    administration API**, applied **directly to both instances**
+    (`src/kluster/providers/adguard/`). Each instance's
+    `AdGuardConfiguration` holds its whole configuration, a section per
+    subsystem: the rule list, the DNS server with its protection switch
+    and access lists, the filtering switches with safe search and
+    blocked services, the filter lists, the persistent clients, and the
+    query-log and statistics settings. Every key the API can set belongs
+    to exactly one section, apart from those left undeclared below. A
+    `diff` calls no instance, so a preview costs neither resolver
+    anything; a `read` dials, and reports what the instance holds as the
+    inputs, so a refreshing preview renders a hand edit as a property
+    diff on its section; and a create or an update converges — it reads
+    the instance and writes each section that differs from what the
+    instance holds, whole, so an instance that already holds the
+    declaration is written nothing, and an update also repairs a hand
+    edit its diff did not name. What a dynamic provider is, and the
+    rules a `diff` here obeys — among them that its two property bags
+    are not symmetrical, so the comparison names its keys instead of
+    walking a bag — are [framework/pulumi.md](../framework/pulumi.md)
+    §5. The instances' login is that section's provider credential:
+    `adguardUsername` and `adguardPassword` on this stack, read in the
+    provider's own `configure` and declared by no resource, so no
+    resource carries it into state. It is an admin login because
+    AdGuard has no scoped API token, and that residual is on record as
+    M6 (cluster/security-audit.md). A rotation is visible all the same —
+    the resource is stamped with the door it was written through, the
     endpoint and a short digest of the login — so the preview names
-    what changed. Each instance is classified once per `pulumi` process,
-    before any resource sends it the login, so a wrong password costs
-    one refused login per instance rather than one per resource,
-    against an instance that blocks the caller for fifteen minutes
-    after five.
+    what changed. Each operation that dials an instance classifies it
+    once, before it sends the login, so a wrong password costs one
+    refused login per instance, against an instance that blocks the
+    caller for fifteen minutes after five.
 -   **No two instances restart their DNS listeners at once.** A write
-    of the DNS server's settings restarts that instance's listener, so
-    on every update it waits for the same write on the instance before
-    it in `conventions.gateway.RESOLVERS`: the LAN keeps resolving
-    through whichever instance is not restarting, which is the rule
-    `physical` keeps for the resolvers' machines too.
+    of the DNS server's settings restarts that instance's listener, and
+    any converge may make one, so on every update each instance's
+    configuration waits for the instance before it in
+    `conventions.gateway.RESOLVERS`: the LAN keeps resolving through
+    whichever instance is not restarting, which is the rule `physical`
+    keeps for the resolvers' machines too. A resolver whose
+    configuration failed therefore holds the next resolver's
+    configuration until the next run (physical/gateway.md §3).
 -   **The rule list is generated, and written whole.** No rule on
     either instance is written by hand: every line of the list is
     rendered by `rewrites.user_rules`, a header saying the stack
@@ -519,10 +523,10 @@ whole configuration, the split-horizon rewrites among it.
     the exposures' split-horizon rewrites, the overlay members (§2), the
     gateway's own names at its proxy, the legacy names until their
     application migrates (§4 item 3), the aliases to device-plane names
-    (§4 item 1), and the hosts one client may not resolve. One
-    `AdGuardUserRules`
-    resource per instance owns the list and replaces it in one request,
-    so a line added, edited or reordered in the UI is drift. A rewrite
+    (§4 item 1), and the hosts one client may not resolve. Each
+    instance's `AdGuardConfiguration` owns the list and replaces it in
+    one request, so a line added, edited or reordered in the UI is
+    drift. A rewrite
     takes the exact anchor, `|name^`, so a bare label answers for
     itself and not for a top-level domain of its spelling; its record
     type is its answer's; and no rule narrows the query type, so a
@@ -557,11 +561,12 @@ whole configuration, the split-horizon rewrites among it.
     state directory holds no `AdGuardHome.yaml` starts in **first
     run**: it answers no DNS, serves only its setup wizard, on port
     3000, and holds no account. Only the wizard's `install/configure`
-    makes an account, so `AdGuardSetup` calls it with the stack's own
-    login and the listen addresses it declares, and the kinds that
-    configure a running instance then write the configuration. A refreshing run reads a first-run
-    instance as holding none of its resources, so its refresh drops
-    them and its update re-creates them, the setup first; a plain `up`,
+    makes an account, so the instance's `AdGuardConfiguration` calls
+    it with the stack's own login and the listen addresses it declares,
+    and its converge then writes the configuration. A refreshing run
+    reads a first-run instance as holding no configuration, so its
+    refresh drops the resource and its update creates it again, setting
+    the instance up first; a plain `up`,
     which is CI's deploy, reads no instance and so cannot notice one,
     and the `ci-dns` identity reaches the API's port alone
     (physical/gateway.md §2.3). The run that sets an instance up
@@ -577,8 +582,8 @@ whole configuration, the split-horizon rewrites among it.
     `AdGuardHome.yaml` moved aside, its machine restarted — in the
     passes physical/gateway.md §3 gives, and no `up` may record a new
     login before the last of them. A rotation recorded without the
-    reset is refused at each setup, one refused login per instance, and
-    nothing is written.
+    reset is refused at the converge's classification, one refused
+    login per instance, and nothing is written.
 -   **Placement**: rewrites are emitted automatically for every row
     with a home side — `lan`, answered at the LAN VIP, or `media`,
     answered at the media VIP, with or without a public side, and a raw

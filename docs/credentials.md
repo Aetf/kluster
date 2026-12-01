@@ -1118,7 +1118,7 @@ first-run setup.** AdGuard Home has no scoped API, so its admin account
 M6 — and no endpoint of it makes, changes or deletes an account. The
 operator draws the login, `credentials derived adguard record`
 delivers it into the `dns` stack's configuration, and the stack's
-`AdGuardSetup` makes it the account of an instance started with no
+`AdGuardConfiguration` makes it the account of an instance started with no
 configuration file, through that instance's own first-run setup, which
 computes the hash itself (declarative/dns.md §3). Both instances
 answer to the same login, because the stack configures alice and bob
@@ -1129,8 +1129,8 @@ file (physical/gateway.md §1). So a rotation is the command and then a
 reset of each instance in turn, in the passes physical/gateway.md §3
 gives, with the new stack file kept off `main` until the last of them:
 no `up` may record the new login before then. A login recorded without
-the reset is refused at each instance's setup, one refused login per
-instance, and nothing is written.
+the reset is refused when `AdGuardConfiguration` classifies each
+instance, one refused login per instance, and nothing is written.
 
 **The GitHub admin token is read back as well as read.** It is the one
 row of this shape with consumers beyond its stack: every `credentials`

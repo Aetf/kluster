@@ -1274,8 +1274,12 @@ Four ways to get this wrong, each measured:
     `unsecret` call in the program.
 -   **The injected properties change without the target changing.** So
     `update` must distinguish them: when every declared input is equal
-    and only a stamp moved, the update re-stamps the resource and
-    touches the target not at all. Getting this wrong rewrites every
+    and only a stamp moved, the update re-stamps the resource and writes
+    to the target only where the target has drifted from the
+    declaration. It may read the target — the AdGuard provider's update
+    reads the instance with the new login, which is how a login rotated
+    without the instance's reset is refused — but it never rewrites the
+    far side because a stamp moved. Getting this wrong rewrites every
     file on the far side on every credential rotation, which is the
     opposite of what the mechanism is for.
 

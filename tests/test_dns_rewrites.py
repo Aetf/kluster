@@ -62,7 +62,7 @@ REASON = Direct('a reason')
 
 PROXY = conventions.gateway.BridgedService(name='proxy', address=IPv4Address('192.0.2.80'), artifact='caddy')
 
-#: A client as `AdGuardClients` takes one, every field but its name beside the point here.
+#: A client as the AdGuard provider's `clients` section takes one, every field but its name beside the point here.
 CONSOLE: Client = {
     'name': 'Console',
     'ids': ['02:00:00:00:00:01'],
