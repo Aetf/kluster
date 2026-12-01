@@ -36,7 +36,7 @@ from k8s_base_installation import (
 )
 
 from kluster import conventions
-from kluster.lib.k8s import PassthroughRefused
+from kluster.components.cilium.gateways import PassthroughRefused
 
 GATEWAY = 'crds:gateway.networking.k8s.io/v1:Gateway'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'

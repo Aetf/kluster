@@ -2,7 +2,7 @@
 
 Authelia is two things to the installation. It is the OpenID Connect provider
 every client of `conventions.sso.CLIENTS` signs in through, and it is the
-portal the gate asks (`kluster.lib.k8s.PORTAL`): the ExternalAuth filter on a
+portal the gate asks (`kluster.components.apps.exposure.PORTAL`): the ExternalAuth filter on a
 gated route asks one of its `ExtAuthz` endpoints before the request goes on.
 This component serves what `PORTAL` names -- its namespace, the Service and
 port, and each form's endpoint, whose name is the last element of the form's
@@ -54,7 +54,7 @@ costs (rfc-008 §4.2).
 namespace: its route reaches the portal across namespaces, as a gated route
 does. Its target is a static responder behind that route on the portal's
 name, whose path `CANARY_PATH` the session form of the gate guards
-(`kluster.lib.k8s.gate_filter`), and an access rule admits the
+(`kluster.components.apps.exposure.gate_filter`), and an access rule admits the
 administrators alone to it. The CronJob `auth-canary` requests that path with
 no credential at the balancer's IPv4, which Cilium answers on the caller's
 own node, under the portal's name, so it answers the same before the portal's
@@ -99,6 +99,7 @@ from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
+from kluster.components.apps.exposure import PORTAL, Portal, gate_filter
 from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
@@ -108,16 +109,7 @@ from kluster.conventions.routes import Exposure, Gate
 from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sso import Factor
 from kluster.lib import templates
-from kluster.lib.k8s import (
-    PORTAL,
-    ApplicationNamespace,
-    Constraints,
-    Portal,
-    PortedSecret,
-    application_namespace,
-    gate_filter,
-    sealed_value,
-)
+from kluster.lib.k8s import ApplicationNamespace, Constraints, PortedSecret, application_namespace, sealed_value
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -265,7 +257,7 @@ class AccessRule:
     It names a subject and never a network, and its policy is a factor: no
     rule lets a subject through that the portal has not signed in, which is
     what keeps a client's own identity headers away from an application that
-    trusts them (`kluster.lib.k8s.Portal`).
+    trusts them (`kluster.components.apps.exposure.Portal`).
     """
 
     hosts: tuple[str, ...]

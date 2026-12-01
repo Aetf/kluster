@@ -50,16 +50,12 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps.exposure import identity_stripped
 from kluster.components.apps.storage import NasClaim, nas_claim
 from kluster.components.cilium.gateways import apex_listener
 from kluster.conventions.routes import Apex, Exposure, Held, Passthrough, PortRedirect, Route
 from kluster.lib import templates
-from kluster.lib.k8s import (
-    ApplicationNamespace,
-    Constraints,
-    application_namespace,
-    identity_stripped,
-)
+from kluster.lib.k8s import ApplicationNamespace, Constraints, application_namespace
 from kluster.lib.versions import ImagePin
 from putils import Component
 

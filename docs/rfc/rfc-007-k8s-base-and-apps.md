@@ -229,6 +229,17 @@
     physical/bring-up.md, is gone: the links to it are plain text, and
     the sealing sitting they name is
     [credentials.md](../credentials.md) §4.1 stage 11.
+*   **Updated:** 2026-12-01 — this RFC's §9.1, the dns.md row of §13
+    and slice 12 of §14, as
+    [Aetf/kluster-ops#1081](https://github.com/Aetf/kluster-ops/issues/1081)
+    built it: `route` does not live in `kluster.lib.k8s`. It lives with
+    `expose`, `public_records` and everything else an exposure derives,
+    in `kluster.components.apps.exposure`, because component areas may
+    import each other ([style/pulumi.md](../style/pulumi.md),
+    "Layering"), so a second stack's component calls it there; the names
+    of the listeners a route attaches to are the Gateways', in
+    `kluster.components.cilium.gateways`
+    ([declarative/dns.md](../declarative/dns.md) §5).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

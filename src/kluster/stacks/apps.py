@@ -23,11 +23,11 @@ handed its `Exposure`, the providers and both reads. The reads:
     application's public records are declared in (rfc-007 §3.1, dns.md §1),
     read so that its absence stops the run naming it, and a zone a record is
     in and the mapping lacks stops it naming the zone
-    (`kluster.components.apps.public_records`).
+    (`kluster.components.apps.exposure.public_records`).
 
 The one application wired is the echo server, the front door's exit criterion
 (rfc-007 §9.2), which goes at Wave A1's land. No two exposures the program
-wires publish one name (`kluster.components.apps.published_once`). **The GPU
+wires publish one name (`kluster.components.apps.exposure.published_once`). **The GPU
 canary goes with the GPU's consumers**: the program declares it once, when a
 component it wires uses the GPU, and not while none does
 (`kluster.components.gpu.canary`). The
@@ -48,8 +48,9 @@ import pulumi_cloudflare as cloudflare
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Fronts, published_once
+from kluster.components.apps import Fronts
 from kluster.components.apps.echo import Echo
+from kluster.components.apps.exposure import published_once
 from kluster.components.cilium import internet_pool_members
 from kluster.components.gpu import uses_gpu
 from kluster.components.gpu.canary import GpuCanary

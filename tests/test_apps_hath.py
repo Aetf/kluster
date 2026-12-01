@@ -35,8 +35,8 @@ from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
 from kluster import conventions
-from kluster.components.apps import LB_IPAM_IPS, WORLD_ENTITY
 from kluster.components.apps import hath as hath_app
+from kluster.components.apps.exposure import LB_IPAM_IPS, WORLD_ENTITY
 from kluster.components.apps.hath import Hath, Stage
 from kluster.conventions.backup import BACKED_NAMESPACES
 from kluster.conventions.cloud import NodeVolumeEntry

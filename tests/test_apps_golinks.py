@@ -21,6 +21,7 @@ from mock_monitor import Recorder, declaring, run_with
 from kluster import conventions
 from kluster.components.apps import golinks as golinks_app
 from kluster.components.apps.golinks import Golinks
+from kluster.components.cilium.gateways import bare_listener
 from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
 from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
@@ -37,7 +38,7 @@ from kluster.conventions.routes import (
     Route,
     Vip,
 )
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity, bare_listener
+from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'

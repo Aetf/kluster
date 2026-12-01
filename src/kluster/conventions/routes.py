@@ -228,7 +228,8 @@ class PortRedirect:
     **It is a removable layer.** A pod that terminates its own TLS on 443 is a
     `Passthrough`, which no Gateway carries at the pinned Cilium, since
     Cilium drops a TLS passthrough listener together with the zone's wildcard
-    HTTPS listener on the same port (`kluster.lib.k8s.refuse_passthrough`).
+    HTTPS listener on the same port
+    (`kluster.components.cilium.gateways.refuse_passthrough`).
     When the pin serves an exact passthrough beside a wildcard
     (cilium/cilium#48092, after kubernetes-sigs/gateway-api#4271), the row
     becomes a `Passthrough` of the same host and sides, and the port it names
@@ -237,12 +238,12 @@ class PortRedirect:
 
     -   this class, and its member of the type parameters of `Held` and
         `RouteRow`, of `unwrapped`'s return, of `row_gateways`
-        (`kluster.lib.k8s`) and of the Gateways' row walk
+        (`kluster.components.apps.exposure`) and of the Gateways' row walk
         (`kluster.components.cilium.gateways`);
     -   its relation in `Exposure` (`_lands`);
-    -   its cell, `kluster.lib.k8s.redirect_routes`, and the split in
-        `kluster.components.apps.expose` that hands it the port redirects
-        and needs no backend for them;
+    -   its cell, `kluster.components.apps.exposure.redirect_routes`, and the
+        split in `kluster.components.apps.exposure.expose` that hands it the
+        port redirects and needs no backend for them;
     -   the acceptance in `kluster.components.apps.stdiscosrv._discovery`,
         and the arm in `kluster.components.apps.static_site.served_names`;
     -   the discovery server's row in `EXPOSURES`, which becomes the
@@ -262,8 +263,9 @@ class PortRedirect:
         on 443").
 
     The `Passthrough` it becomes is served once the refusals that stand in
-    for its listener today (`kluster.lib.k8s.refuse_passthrough`) give way
-    to that listener.
+    for its listener today
+    (`kluster.components.cilium.gateways.refuse_passthrough`) give way to
+    that listener.
     """
 
     host: str

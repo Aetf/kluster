@@ -269,6 +269,12 @@
     cites threat-model.md §2.10, which named the devices on the home
     network and the overlay at acceptance; that section is now
     threat-model.md §2.9.
+*   **Updated:** 2026-12-01. §4's placement sentence: a helper lives in
+    the area that owns it, whichever stacks call it, and `kluster.lib`
+    holds what no single area owns
+    ([style/pulumi.md](../style/pulumi.md), "Layering"); the exposure
+    helpers are `kluster.components.apps.exposure` (rfc-007's header,
+    2026-12-01).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

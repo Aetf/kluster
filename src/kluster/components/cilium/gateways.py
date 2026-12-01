@@ -15,13 +15,13 @@ Two more kinds of listener are derived from the exposure census
     apex beside the wildcard.
 -   **A bare listener** on `lan-gw` for each `Bare` row: plain HTTP on the
     row's label, where the route the row emits redirects the bare name to
-    the full one (`kluster.lib.k8s.route`). The HTTP listener above admits
+    the full one (`kluster.components.apps.exposure.route`). The HTTP listener above admits
     only the Gateways' own namespace, so a route an application declares
     attaches here instead.
 
 Cilium refuses two listeners of one protocol on one port only where their
 hostnames are identical, which neither kind ever is. **A `Passthrough` row is
-refused by name** (`kluster.lib.k8s.refuse_passthrough`): Cilium holds a TLS
+refused by name** (`refuse_passthrough`): Cilium holds a TLS
 passthrough listener and an HTTPS listener on one port to conflict whenever
 their hostnames can match one name, and drops both, so a passthrough for a
 name under a served zone would take the zone's wildcard listener, and every
@@ -62,14 +62,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from typing import NoReturn
 
 import pulumi
 import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.conventions.routes import Apex, Bare, Exposure, Held, Passthrough, PortRedirect, Route, served_zones
-from kluster.lib.k8s import bare_listener, lb_pool_labels, namespace, refuse_passthrough
+from kluster.conventions.routes import Apex, Bare, Exposure, Passthrough, PortRedirect, Route, served_zones, unwrapped
+from kluster.lib.k8s import lb_pool_labels, namespace
 from putils import Component, resolve
 
 __all__ = (
@@ -77,13 +78,16 @@ __all__ = (
     'SHARING_KEY',
     'Gateways',
     'InternetPoolMembers',
+    'PassthroughRefused',
     'apex_listener',
     'apex_zones',
     'bare_labels',
+    'bare_listener',
     'certificate_secret',
     'gateway_addresses',
     'https_listener',
     'passthroughs',
+    'refuse_passthrough',
     'sharing_annotations',
     'sharing_key',
 )
@@ -120,8 +124,7 @@ def sharing_annotations(gateway: str) -> dict[str, str]:
 def _rows(exposures: Iterable[Exposure]) -> Iterator[Route | Passthrough | PortRedirect | Apex]:
     """Every route row of the census, held or not: a held row's route attaches all the same."""
     for exposure in exposures:
-        for row in exposure.routes:
-            yield row.row if isinstance(row, Held) else row
+        yield from map(unwrapped, exposure.routes)
 
 
 def apex_zones(exposures: Iterable[Exposure]) -> tuple[str, ...]:
@@ -138,6 +141,27 @@ def passthroughs(exposures: Iterable[Exposure]) -> tuple[Passthrough, ...]:
     return tuple(row for row in _rows(exposures) if isinstance(row, Passthrough))
 
 
+class PassthroughRefused(ValueError):
+    """A `Passthrough` row, which no Gateway can carry at the pinned Cilium."""
+
+
+def refuse_passthrough(host: str) -> NoReturn:
+    """Refuse a `Passthrough` row by its host, naming why and what reaches such a pod instead.
+
+    Cilium treats a TLS passthrough listener and an HTTPS listener on one
+    port as conflicting whenever their hostnames can match one name, and
+    drops both: a passthrough for a name under a served zone would take
+    that zone's wildcard listener, and every name in the zone, off the
+    Gateway with it (`listenerPairConflict`, v1.20.1 to `main`).
+    """
+    raise PassthroughRefused(
+        f'the passthrough {host!r} cannot be served: Cilium drops a TLS passthrough listener together with the '
+        "zone's wildcard HTTPS listener on the same port, and every name of the zone with it. A pod that "
+        'terminates its own TLS is reached at a raw port instead, and a client that names it with no port at a '
+        '`PortRedirect` to that port, as the discovery server is (Aetf/kluster-ops#723)'
+    )
+
+
 def bare_labels(exposures: Iterable[Exposure]) -> tuple[str, ...]:
     """The label of every `Route` whose `lan` side is `Bare`, in census order."""
     return tuple(row.host for row in _rows(exposures) if isinstance(row, Route) and isinstance(row.lan, Bare))
@@ -146,6 +170,11 @@ def bare_labels(exposures: Iterable[Exposure]) -> tuple[str, ...]:
 def apex_listener(zone: str) -> str:
     """The name of `internet-gw`'s HTTPS listener on a zone's apex."""
     return f'apex-{zone}'
+
+
+def bare_listener(label: str) -> str:
+    """The name of `lan-gw`'s plain HTTP listener for a `Bare` row's label."""
+    return f'http-{label}'
 
 
 #: The plain HTTP listener, which the redirect off plain HTTP attaches to.

@@ -60,6 +60,7 @@ from pulumi import runtime
 from section_numbers import sections
 
 from kluster import conventions
+from kluster.components.apps import Backend
 from kluster.components.apps.authelia import (
     ACCESS_RULES,
     AUTH_CANARY,
@@ -77,12 +78,13 @@ from kluster.components.apps.authelia import (
 )
 from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
+from kluster.components.apps.exposure import PORTAL, Portal, route
 from kluster.components.apps.storage import claim_name
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.backup import BACKED_NAMESPACES, PRECIOUS, BackupFamily, duration, max_age
 from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Proxied, Route
 from kluster.conventions.sso import Factor
-from kluster.lib.k8s import PORTAL, Backend, Portal, route, sealed_ciphertext
+from kluster.lib.k8s import sealed_ciphertext
 
 ROOT = Path(__file__).resolve().parents[1]
 

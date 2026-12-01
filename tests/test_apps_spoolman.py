@@ -27,10 +27,11 @@ from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
 from kluster.components.apps import spoolman as spoolman_app
+from kluster.components.apps.exposure import PORTAL
 from kluster.components.apps.spoolman import Spoolman
 from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
 from kluster.conventions.routes import Gate
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PORTAL, PodSecurity
+from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SERVICE = 'kubernetes:core/v1:Service'

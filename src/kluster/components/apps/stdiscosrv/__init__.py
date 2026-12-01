@@ -18,10 +18,10 @@ device follows, method and body kept, and presents its certificate on the
 second leg, where the server asks for it. That leg on 443 carries no ID, so
 it is the one row by name the server takes. Any other is refused here, since a
 Gateway would end the TLS that carries a device's ID, and a `Passthrough` is
-no row the cluster can carry (`kluster.lib.k8s.refuse_passthrough`).
+no row the cluster can carry (`kluster.components.cilium.gateways.refuse_passthrough`).
 
 **Its certificate is the cluster issuer's, for each name the row is dialed at**
-(`kluster.components.apps.dialed_names`, whose first is the name syncthing's
+(`kluster.components.apps.exposure.dialed_names`, whose first is the name syncthing's
 component announces to): the names its balancer front publishes, held or not,
 and the name its home side is rewritten for, each under the primary zone. A
 balancer front that publishes none is dialed at its home side's name, which
@@ -55,7 +55,8 @@ import pulumi
 import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
-from kluster.components.apps import Exposed, Fronts, declared_constraints, dialed_names, expose
+from kluster.components.apps import Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps.exposure import dialed_names
 from kluster.components.certificates import ISSUER
 from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Port, PortRedirect, unwrapped
