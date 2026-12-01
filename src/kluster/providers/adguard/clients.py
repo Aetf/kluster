@@ -33,12 +33,10 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, TypedDict, cast
 
-import pulumi.dynamic as dynamic
-
 from kluster.providers.adguard.api import Api, Get
 from kluster.providers.adguard.filtering import SafeSearch, safe_search
 
-__all__ = ('CLIENTS', 'AdGuardClientsProvider', 'Client', 'clients', 'read', 'write')
+__all__ = ('CLIENTS', 'Client', 'clients', 'read', 'write')
 
 #: The persistent clients.
 CLIENTS = 'clients'
@@ -103,12 +101,3 @@ def write(api: Api, declared: Mapping[str, Any], held: Mapping[str, Any]) -> Non
     for name, client in wanted.items():
         if name not in live:
             api.post('clients/add', client)
-
-
-class AdGuardClientsProvider(dynamic.ResourceProvider):
-    """Retired, and does nothing.
-
-    State written before `AdGuardConfiguration` holds resources whose
-    `__provider` names this class, and the engine unpickles it to delete them.
-    It goes once no stack's state names it.
-    """

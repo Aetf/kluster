@@ -32,11 +32,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, TypedDict, cast
 
-import pulumi.dynamic as dynamic
-
 from kluster.providers.adguard.api import DOWNLOAD_TIMEOUT, Api, Get
 
-__all__ = ('ALLOW', 'BLOCK', 'AdGuardFilterListsProvider', 'FilterList', 'lists', 'read', 'write')
+__all__ = ('ALLOW', 'BLOCK', 'FilterList', 'lists', 'read', 'write')
 
 #: The block lists.
 BLOCK = 'filters'
@@ -99,12 +97,3 @@ def _add(api: Api, section: str, each: Mapping[str, Any]) -> None:
     )
     if not each['enabled']:
         api.post('filtering/set_url', {'url': each['url'], 'whitelist': whitelist, 'data': dict(each)})
-
-
-class AdGuardFilterListsProvider(dynamic.ResourceProvider):
-    """Retired, and does nothing.
-
-    State written before `AdGuardConfiguration` holds resources whose
-    `__provider` names this class, and the engine unpickles it to delete them.
-    It goes once no stack's state names it.
-    """
