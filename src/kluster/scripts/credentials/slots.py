@@ -1028,7 +1028,7 @@ _OPS_UNBUILT = 'the ops-repository workflow that would read it is not built, so 
 #: Why the restic passwords have no address: `claim` generates each one, and
 #: no application that calls it is wired into the `apps` program yet
 #: (declarative/workloads.md §3).
-_NO_CLAIM_WIRED = 'the `apps` program wires no application yet, so it declares no claim under a retention class'
+_NO_CLAIM_WIRED = 'no application the `apps` program wires calls `claim` under a retention class yet'
 
 #: Sinks this map used to carry, and where the fact each one delivered lives
 #: now. Retiring a sink moves a fact rather than deleting it, so the name that

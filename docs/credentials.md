@@ -1292,7 +1292,7 @@ name.
 | `credentials kit password remember` | Once per machine, so a run that lasts minutes is not guarded by a password typed into it. The password is proven against the kit before it is stored, keyed by the kit's file name, so the kit opens without the prompt from whichever directory it sits in, after a move as well, and two kits of one name share the entry. |
 | `credentials kit password forget` | Drops that remembered password again, for a machine that should stop holding it. |
 
-`credentials --help` carries the same ordering, because a command list
+§4.1 carries the ordering, because a command list
 shaped like the register answers neither "where do I start" nor "which
 of these destroys something". Every minting subcommand is **account
 check → mint → push to every slot → verify → retire the predecessor**,
@@ -1581,7 +1581,7 @@ against it:
 
 Bring-up is a sequence of commands rather than one command: each stage
 leaves behind the artifact the next one reads, and each is separately
-re-runnable. `credentials --help` prints the same order.
+re-runnable.
 
 **One database is opened: the kit.** The account roots the minters
 borrow are not in a database this repository reads — they come from the

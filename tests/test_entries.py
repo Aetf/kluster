@@ -6,20 +6,17 @@ for both of the seed's permissions. Which kind of row a member is -- minted,
 console-made, or the recovery key that alone mints nothing -- is its
 declaration's to say (`entries`), and the kinds' fields are what enforce it;
 what is held here is what each kind makes of a row. Beside them, the root
-listing that needs no kit, the console-only `create` that stops with its
-console steps, and the help's ordering of the lifecycle. That every register
+listing that needs no kit, and the console-only `create` that stops with its
+console steps. That every register
 row has a command is the walk over the real parser, `tests/test_cli.py`'s
 `test_the_walk_finds_every_register_row`.
 """
 
 from __future__ import annotations
 
-import itertools
-import re
 from pathlib import Path
 
 import pytest
-from credentials_command_tree import commands
 
 from kluster.scripts.credentials import cloudflare, entries, escrow, masters
 from kluster.scripts.credentials.cli import main
@@ -121,30 +118,3 @@ def test_a_row_no_api_can_create_stops_rather_than_inventing_one(
     assert main(['--kdbx', str(kit.path), 'seed', 'cloudflare', 'create']) == 1
     for line in entries.SEEDS['cloudflare'].console.splitlines():
         assert line.strip() in caplog.text
-
-
-def test_the_help_says_when_to_run_what(capsys: pytest.CaptureFixture[str]) -> None:
-    """The tree says what exists; the epilog says what to do with it.
-
-    A register-shaped command list answers neither "where do I start" nor
-    "which of these destroys something", so the ordering is part of the help
-    rather than a document someone has to know exists.
-    """
-    with pytest.raises(SystemExit):
-        _ = main(['--help'])
-
-    printed = capsys.readouterr().out
-    # Each command the ordering spells is a leaf the tree still carries, up
-    # to the first placeholder or option, so a verb renamed in the parser is
-    # red here while the hand-written ordering still names the old one. A
-    # command stands on a line of its own, step number aside: a line of prose
-    # that a wrap starts with the word reads on into punctuation.
-    spelled = [
-        list(itertools.takewhile(lambda word: '<' not in word and not word.startswith('-'), found.group(1).split()))
-        for line in printed.splitlines()
-        if (found := re.fullmatch(r'\s*(?:\d+\.\s+)?credentials((?: [a-z0-9<>-]+)+)\s*', line))
-    ]
-    leaves = commands()
-    assert spelled
-    for words in spelled:
-        assert words in [leaf[: len(words)] for leaf in leaves], words
