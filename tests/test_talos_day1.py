@@ -19,7 +19,8 @@ import json
 import logging
 import re
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from ipaddress import IPv4Interface
 from typing import Any, cast
 
@@ -32,7 +33,7 @@ from pulumiverse_talos.cluster import KubeconfigArgs, get_health_output
 from talos_secrets import declared_input_type, field_hint, generated_secrets, names_in, wire_names
 
 from kluster import conventions
-from kluster.components.talos import Refusal, RollRefused, TalosCluster, TalosDay1
+from kluster.components.talos import NodeAddresses, TalosCluster, TalosDay1, TalosNode
 from kluster.conventions.cluster import KUBECONFIG_RENEWAL
 
 #: The balancer in front of the control planes, in the two spellings the two
@@ -46,6 +47,8 @@ KUBECONFIG = 'apiVersion: v1\nkind: Config\n'
 TALOSCONFIG = 'context: kluster\n'
 ADDRESSES = {'cp1': '10.20.0.11', 'cp2': '10.20.0.12', 'cp3': '10.20.0.13', 'homelab': '192.168.70.51'}
 SECONDARY = '10.20.0.42'
+#: Who may open a BGP session with a worker: its gateway, as a /32.
+BGP_PEER = '192.168.70.1/32'
 
 
 class Talos(Recorder):
@@ -84,8 +87,13 @@ class Talos(Recorder):
         self.calls[args.token] = arguments
         match args.token:
             case 'talos:machine/getConfiguration:getConfiguration':
-                # The data source keeps its inputs, patches included.
-                return {'machineConfiguration': 'machine: {}', 'configPatches': arguments.get('configPatches')}
+                # The data source keeps its inputs, the machine type and the
+                # patches included.
+                return {
+                    'machineConfiguration': 'machine: {}',
+                    'machineType': arguments.get('machineType'),
+                    'configPatches': arguments.get('configPatches'),
+                }
             case 'talos:client/getConfiguration:getConfiguration':
                 return {'talosConfig': TALOSCONFIG}
             case 'talos:cluster/getHealth:getHealth':
@@ -104,6 +112,24 @@ def installer_of(node: str) -> str:
     return f'factory.talos.dev/example-installer/{node}:v1.11.0'
 
 
+def roll(
+    control_planes: tuple[str, ...] = ('cp1', 'cp2', 'cp3'), workers: tuple[str, ...] = ('homelab',)
+) -> dict[str, TalosNode]:
+    """Control planes in the cloud and workers at home, each with an installer of its own and each worker with its gateway as BGP peer."""
+    return {
+        **{
+            node: TalosNode(
+                role='controlplane', site=conventions.Site.CLOUD, installer=installer_of(node), bgp_peer=None
+            )
+            for node in control_planes
+        },
+        **{
+            node: TalosNode(role='worker', site=conventions.Site.HOME, installer=installer_of(node), bgp_peer=BGP_PEER)
+            for node in workers
+        },
+    }
+
+
 def build_cluster(name: str = 'kluster', **kwargs: Any) -> TalosCluster:
     """Day 0: the PKI and the configuration each machine boots with.
 
@@ -112,20 +138,7 @@ def build_cluster(name: str = 'kluster', **kwargs: Any) -> TalosCluster:
     the recorder refuses that the way the engine does. The cluster's own
     identity -- the name in every machine configuration -- is fixed either way.
     """
-    kwargs.setdefault('control_plane_nodes', ('cp1', 'cp2', 'cp3'))
-    kwargs.setdefault('worker_nodes', ('homelab',))
-    kwargs.setdefault('bgp_peers', {'homelab': '192.168.70.1/32'})
-    kwargs.setdefault(
-        'installers',
-        {node: installer_of(node) for node in (*kwargs['control_plane_nodes'], *kwargs['worker_nodes'])},
-    )
-    kwargs.setdefault(
-        'sites',
-        {
-            **dict.fromkeys(kwargs['control_plane_nodes'], conventions.Site.CLOUD),
-            **dict.fromkeys(kwargs['worker_nodes'], conventions.Site.HOME),
-        },
-    )
+    kwargs.setdefault('nodes', roll())
     kwargs.setdefault('volumes', {})
     return TalosCluster(
         name,
@@ -137,11 +150,14 @@ def build_cluster(name: str = 'kluster', **kwargs: Any) -> TalosCluster:
     )
 
 
-def refused(build_it: Callable[[], object]) -> RollRefused:
-    """The refusal `build_it` raises, for a case to compare by its rule and its nodes, never by its wording."""
-    with pytest.raises(RollRefused) as caught:
-        _ = build_it()
-    return caught.value
+def addressed(
+    addresses: Mapping[str, str] = ADDRESSES, secondary: Mapping[str, str] = {'cp1': SECONDARY}
+) -> dict[str, NodeAddresses]:
+    """Day 1's addresses: each node's own, and the secondary ones beside the nodes that hold them."""
+    return {
+        node: NodeAddresses(address=address, secondary_address=secondary.get(node))
+        for node, address in addresses.items()
+    }
 
 
 class Forward(pulumi.CustomResource):
@@ -164,8 +180,7 @@ def build(name: str = 'kluster', **kwargs: Any) -> TalosDay1:
         kwargs['cluster'] = build_cluster()
     if 'forward' not in kwargs:
         kwargs['forward'] = [Forward(f'{name}-forward')]
-    kwargs.setdefault('addresses', ADDRESSES)
-    kwargs.setdefault('secondary_addresses', {'cp1': SECONDARY})
+    kwargs.setdefault('addresses', addressed())
     return TalosDay1(name, **kwargs)
 
 
@@ -204,42 +219,32 @@ async def ordered_behind(monitor: Recorder, output: pulumi.Output[Any]) -> set[s
 
 
 @pytest.mark.asyncio
-async def test_every_node_gets_the_role_it_was_declared_with(fake: Talos) -> None:
+async def test_every_node_is_rendered_as_the_role_it_was_declared_with(fake: Talos) -> None:
     cluster = build_cluster()
-    assert cluster.roles == {
-        'cp1': 'controlplane',
-        'cp2': 'controlplane',
-        'cp3': 'controlplane',
-        'homelab': 'worker',
-    }
     assert set(cluster.machine_configs) == set(ADDRESSES)
-
-
-@pytest.mark.asyncio
-async def test_a_node_cannot_be_both_roles(fake: Talos) -> None:
-    refusal = refused(lambda: build_cluster(worker_nodes=('cp1',)))
-    assert (refusal.refusal, refusal.nodes) == (Refusal.BOTH_ROLES, ('cp1',))
-
-
-@pytest.mark.asyncio
-async def test_a_node_named_twice_in_one_roll_is_refused_as_that_and_not_as_both_roles(fake: Talos) -> None:
-    control = refused(lambda: build_cluster(control_plane_nodes=('cp1', 'cp1', 'cp2')))
-    assert (control.refusal, control.nodes) == (Refusal.NAMED_TWICE, ('cp1',))
-    worker = refused(lambda: build_cluster('kluster-worker', worker_nodes=('homelab', 'homelab')))
-    assert (worker.refusal, worker.nodes) == (Refusal.NAMED_TWICE, ('homelab',))
+    for node, declared in cluster.nodes.items():
+        rendered = await cluster.configurations[node].apply(lambda configuration: configuration.machine_type).future()
+        assert rendered == declared.role, node
 
 
 @pytest.mark.asyncio
 async def test_a_cluster_with_no_control_plane_is_refused(fake: Talos) -> None:
-    refusal = refused(lambda: build_cluster(control_plane_nodes=(), worker_nodes=('homelab',)))
-    assert (refusal.refusal, refusal.nodes) == (Refusal.NO_CONTROL_PLANE, ())
+    with pytest.raises(ValueError):
+        _ = build_cluster(nodes=roll(control_planes=()))
 
 
 @pytest.mark.asyncio
-async def test_day_one_needs_an_address_for_every_node(fake: Talos) -> None:
-    # A cluster is not healthy because the nodes somebody listed are.
-    refusal = refused(lambda: build(addresses={'cp1': '10.20.0.11', 'cp2': '10.20.0.12', 'cp3': '10.20.0.13'}))
-    assert (refusal.refusal, refusal.nodes) == (Refusal.ADDRESS_MISSING, ('homelab',))
+async def test_day_one_takes_an_address_for_exactly_the_nodes_of_the_cluster(fake: Talos) -> None:
+    # A cluster is not healthy because the nodes somebody listed are, and an
+    # address for a node the cluster does not have configures nothing. Each
+    # refused component is registered before it refuses, so each is named
+    # apart from the other, and both stand on one day 0.
+    cluster = build_cluster()
+    missing = {node: address for node, address in ADDRESSES.items() if node != 'homelab'}
+    with pytest.raises(ValueError):
+        _ = build('kluster-missing', cluster=cluster, addresses=addressed(missing))
+    with pytest.raises(ValueError):
+        _ = build('kluster-stranger', cluster=cluster, addresses=addressed({**ADDRESSES, 'nowhere': '10.20.0.99'}))
 
 
 @pytest.mark.asyncio
@@ -472,7 +477,7 @@ async def test_the_talosconfig_names_every_node_as_its_apply_does_and_dials_wher
     assert await day1.talosconfig.future() == TALOSCONFIG
     configuration = fake.calls['talos:client/getConfiguration:getConfiguration']
     names = await named(day1)
-    assert configuration['nodes'] == [names[node] for node in day1.cluster.roles]
+    assert configuration['nodes'] == [names[node] for node in day1.cluster.nodes]
     endpoints = {str(await applied.endpoint.future()) for applied in day1.applies.values()}
     assert set(configuration['endpoints']) == endpoints
 
@@ -531,7 +536,7 @@ async def test_the_worker_boots_with_the_address_the_gateway_was_told_about(fake
     # is on the seed the machine boots from rather than applied to a machine
     # that came up on a lease. Day 1 could not apply it in any case — it
     # reaches the worker at that very address.
-    cluster = build_cluster(worker_nodes=(conventions.HOMELAB_NODE,), bgp_peers={})
+    cluster = build_cluster(nodes=roll(workers=(conventions.HOMELAB_NODE,)))
     link = links(await patches_of(cluster, conventions.HOMELAB_NODE))[0]
     assert link['addresses'] == [{'address': str(STATIC_ADDRESSES[conventions.HOMELAB_NODE].address)}]
     # The very constant the gateway's neighbor statement reads, not merely
@@ -578,13 +583,13 @@ async def test_every_node_is_named_what_the_declaration_names_it(fake: Talos) ->
     from kluster import conventions
 
     nodes = (*conventions.CLOUD_NODES, conventions.HOMELAB_NODE)
-    cluster = build_cluster(
-        control_plane_nodes=conventions.CLOUD_NODES, worker_nodes=(conventions.HOMELAB_NODE,), bgp_peers={}
-    )
+    cluster = build_cluster(nodes=roll(conventions.CLOUD_NODES, (conventions.HOMELAB_NODE,)))
     day1 = build(
         cluster=cluster,
-        addresses={node: f'10.20.0.{11 + index}' for index, node in enumerate(nodes)},
-        secondary_addresses={conventions.DEDICATED_VIP_NODE: SECONDARY},
+        addresses=addressed(
+            {node: f'10.20.0.{11 + index}' for index, node in enumerate(nodes)},
+            {conventions.DEDICATED_VIP_NODE: SECONDARY},
+        ),
     )
     for node in nodes:
         assert hostnames_in(await patches_of(cluster, node)) == [node]
@@ -607,22 +612,6 @@ async def test_only_the_worker_takes_bgp(fake: Talos) -> None:
     assert (await bgp_rules('homelab'))[0]['ingress'] == [{'subnet': '192.168.70.1/32'}]
     for node in ('cp1', 'cp2', 'cp3'):
         assert not await bgp_rules(node)
-
-
-@pytest.mark.asyncio
-async def test_a_stranger_cannot_be_named_by_either_component(fake: Talos) -> None:
-    # Each refused component is registered before it refuses, so each is
-    # named apart from the others, and the three day-1 refusals stand on one
-    # day 0 rather than on one apiece.
-    peer = refused(lambda: build_cluster('kluster-peer', bgp_peers={'nowhere': '192.168.70.1/32'}))
-    assert (peer.refusal, peer.nodes) == (Refusal.BGP_PEER_STRANGER, ('nowhere',))
-    cluster = build_cluster()
-    secondary = refused(lambda: build('kluster-secondary', cluster=cluster, secondary_addresses={'nowhere': SECONDARY}))
-    assert (secondary.refusal, secondary.nodes) == (Refusal.SECONDARY_ADDRESS_STRANGER, ('nowhere',))
-    address = refused(
-        lambda: build('kluster-address', cluster=cluster, addresses={**ADDRESSES, 'nowhere': '10.20.0.99'})
-    )
-    assert (address.refusal, address.nodes) == (Refusal.ADDRESS_STRANGER, ('nowhere',))
 
 
 def installers_in(patches: list[dict[str, Any]]) -> list[str]:
@@ -650,21 +639,6 @@ async def test_each_node_names_its_own_installer_and_no_other(fake: Talos) -> No
         assert installers_in(await patches_of(day1, node)) == [installer_of(node)]
 
 
-@pytest.mark.asyncio
-async def test_every_node_names_an_installer_and_only_nodes_do(fake: Talos) -> None:
-    every = {node: installer_of(node) for node in ('cp1', 'cp2', 'cp3', 'homelab')}
-    missing = refused(
-        lambda: build_cluster(
-            'kluster-missing', installers={node: image for node, image in every.items() if node != 'homelab'}
-        )
-    )
-    assert (missing.refusal, missing.nodes) == (Refusal.INSTALLER_MISSING, ('homelab',))
-    stranger = refused(
-        lambda: build_cluster('kluster-stranger', installers={**every, 'nowhere': installer_of('nowhere')})
-    )
-    assert (stranger.refusal, stranger.nodes) == (Refusal.INSTALLER_STRANGER, ('nowhere',))
-
-
 def site_in(patches: list[dict[str, Any]]) -> str | None:
     """The site a node's patches label it with, if any."""
     labels = {
@@ -686,25 +660,9 @@ async def test_every_node_is_labelled_with_the_site_it_is_handed(fake: Talos) ->
         'cp3': conventions.Site.CLOUD,
         'homelab': conventions.Site.CLOUD,
     }
-    cluster = build_cluster(sites=sites)
+    cluster = build_cluster(nodes={node: replace(it, site=sites[node]) for node, it in roll().items()})
     for node, site in sites.items():
         assert site_in(await patches_of(cluster, node)) == site, node
-
-
-@pytest.mark.asyncio
-async def test_every_node_is_at_a_site_and_only_nodes_are(fake: Talos) -> None:
-    every = {
-        **dict.fromkeys(('cp1', 'cp2', 'cp3'), conventions.Site.CLOUD),
-        'homelab': conventions.Site.HOME,
-    }
-    missing = refused(
-        lambda: build_cluster(
-            'kluster-missing', sites={node: site for node, site in every.items() if node != 'homelab'}
-        )
-    )
-    assert (missing.refusal, missing.nodes) == (Refusal.SITE_MISSING, ('homelab',))
-    stranger = refused(lambda: build_cluster('kluster-stranger', sites={**every, 'nowhere': conventions.Site.HOME}))
-    assert (stranger.refusal, stranger.nodes) == (Refusal.SITE_STRANGER, ('nowhere',))
 
 
 def volumes_in(patches: list[dict[str, Any]]) -> list[str]:
@@ -752,7 +710,7 @@ async def test_a_volume_that_follows_the_dedicated_vip_is_mounted_where_the_vip_
     assert volumes_in(await patches_of(cluster, conventions.DEDICATED_VIP_NODE)) == ['cache']
     # And only there: a second node carrying the label would let a `local`
     # PersistentVolume's pod schedule onto a node without the path.
-    for node in sorted(set(cluster.roles) - {conventions.DEDICATED_VIP_NODE}):
+    for node in sorted(set(cluster.nodes) - {conventions.DEDICATED_VIP_NODE}):
         assert not volumes_in(await patches_of(cluster, node)), node
         assert volume_label_in(await patches_of(cluster, node)) is None, node
     # And the second rendering, which day 1 applies to that node with its
@@ -762,34 +720,30 @@ async def test_a_volume_that_follows_the_dedicated_vip_is_mounted_where_the_vip_
 
 @pytest.mark.asyncio
 async def test_a_volume_on_a_node_outside_the_cluster_is_refused(fake: Talos) -> None:
-    refusal = refused(lambda: build_cluster(volumes={'stray': conventions.NodeVolumeEntry(node='nowhere', size_gb=1)}))
-    assert (refusal.refusal, refusal.nodes, refusal.volumes) == (Refusal.VOLUME_STRANGER, ('nowhere',), ('stray',))
+    with pytest.raises(ValueError):
+        _ = build_cluster(volumes={'stray': conventions.NodeVolumeEntry(node='nowhere', size_gb=1)})
 
 
 @pytest.mark.asyncio
 async def test_two_volumes_on_one_node_are_refused(fake: Talos) -> None:
     # The disk selector finds the data disk as the one that is not the boot
     # disk, which cannot tell two data disks apart.
-    crowded = refused(
-        lambda: build_cluster(
+    with pytest.raises(ValueError):
+        _ = build_cluster(
             volumes={
                 'one': conventions.NodeVolumeEntry(node='cp2', size_gb=1),
                 'two': conventions.NodeVolumeEntry(node='cp2', size_gb=1),
             }
         )
-    )
-    assert (crowded.refusal, crowded.nodes, crowded.volumes) == (Refusal.VOLUMES_CROWDED, ('cp2',), ('one', 'two'))
     # A following volume collides the same way, once it has resolved.
-    following = refused(
-        lambda: build_cluster(
+    with pytest.raises(ValueError):
+        _ = build_cluster(
             'kluster-following',
             volumes={
                 'one': conventions.NodeVolumeEntry(node=conventions.DEDICATED_VIP_NODE, size_gb=1),
                 'two': conventions.NodeVolumeEntry(node=conventions.FOLLOWS_DEDICATED_VIP, size_gb=1),
             },
         )
-    )
-    assert (following.refusal, following.nodes) == (Refusal.VOLUMES_CROWDED, (conventions.DEDICATED_VIP_NODE,))
 
 
 #: Every invoke that is handed something `Secrets` generated: the function's

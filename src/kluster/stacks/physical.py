@@ -65,7 +65,7 @@ from kluster.components.gateway import (
 from kluster.components.homelab import HomelabHost
 from kluster.components.overlay import Overlay
 from kluster.components.overlay.flow_rules import flow_rules
-from kluster.components.talos import TalosCluster, TalosDay1
+from kluster.components.talos import NodeAddresses, TalosCluster, TalosDay1, TalosNode
 from kluster.components.talos.image import TalosImage, TalosNocloudImage
 from kluster.conventions import backup as backup_conventions
 from kluster.conventions.backup import BackupFamily
@@ -233,29 +233,34 @@ async def main() -> None:
         # forwards: what every Talos call is dialed at, and so what every
         # control plane's apid certificate carries.
         management_address=load_balancer.address,
-        control_plane_nodes=conventions.CLOUD_NODES,
-        worker_nodes=(conventions.HOMELAB_NODE,),
         talos_version=talos_version,
-        # Who may open a BGP session with the worker: the gateway's leg on the
-        # cluster VLAN, as a /32. Scoping the opening to that one address
-        # rather than to the VLAN is what keeps every other node on it out of
-        # the worker's routing table. It is derived rather than configured
-        # because the VLAN and its gateway are this program's own decision
-        # (`conventions`), and a second place to state it is a second place
-        # for it to be wrong.
-        bgp_peers={conventions.HOMELAB_NODE: f'{conventions.CLUSTER_VLAN.require_gateway()}/32'},
-        # Each node's installer is the one the factory builds from the
-        # schematic of the image that node boots, so an upgrade that installs
-        # it keeps what the image carries (operations.md §2.1).
-        installers={
-            **dict.fromkeys(conventions.CLOUD_NODES, image.installer),
-            conventions.HOMELAB_NODE: worker_image.installer,
-        },
-        # Where each node is: the fleet this stack creates as OCI instances is
-        # the cloud site, and the domain on the homelab host is the home one.
-        sites={
-            **dict.fromkeys(conventions.CLOUD_NODES, conventions.Site.CLOUD),
-            conventions.HOMELAB_NODE: conventions.Site.HOME,
+        # Every node, once, in the order the nodes take the cluster: the cloud
+        # fleet, whose first node bootstraps etcd, and then the worker. Where
+        # each node is: the fleet this stack creates as OCI instances is the
+        # cloud site, and the domain on the homelab host is the home one. Each
+        # node's installer is the one the factory builds from the schematic of
+        # the image that node boots, so an upgrade that installs it keeps what
+        # the image carries (operations.md §2.1).
+        nodes={
+            **{
+                node: TalosNode(
+                    role='controlplane', site=conventions.Site.CLOUD, installer=image.installer, bgp_peer=None
+                )
+                for node in conventions.CLOUD_NODES
+            },
+            conventions.HOMELAB_NODE: TalosNode(
+                role='worker',
+                site=conventions.Site.HOME,
+                installer=worker_image.installer,
+                # Who may open a BGP session with the worker: the gateway's leg
+                # on the cluster VLAN, as a /32. Scoping the opening to that one
+                # address rather than to the VLAN is what keeps every other node
+                # on it out of the worker's routing table. It is derived rather
+                # than configured because the VLAN and its gateway are this
+                # program's own decision (`conventions`), and a second place to
+                # state it is a second place for it to be wrong.
+                bgp_peer=f'{conventions.CLUSTER_VLAN.require_gateway()}/32',
+            ),
         },
         # The same table the attachments below are declared from: the machine
         # mounts each volume its node will be handed, and is labelled with it.
@@ -306,8 +311,19 @@ async def main() -> None:
         conventions.CLUSTER_NAME,
         cluster=cluster,
         addresses={
-            **{node: instance.private_ip for node, instance in nodes.instances.items()},
-            conventions.HOMELAB_NODE: str(conventions.HOMELAB_NODE_IPV4),
+            **{
+                node: NodeAddresses(
+                    address=instance.private_ip,
+                    # The dedicated VIP, which the node holding it does not
+                    # otherwise answer for: OCI assigns the address to the VNIC
+                    # and leaves the guest alone.
+                    secondary_address=(
+                        nodes.secondary_ip.ip_address if node == conventions.DEDICATED_VIP_NODE else None
+                    ),
+                )
+                for node, instance in nodes.instances.items()
+            },
+            conventions.HOMELAB_NODE: NodeAddresses(address=str(conventions.HOMELAB_NODE_IPV4)),
         },
         # The forward the calls go through: the balancer's listeners and the
         # backends behind them, the machine API's among them. Both components
@@ -315,10 +331,6 @@ async def main() -> None:
         # one, which costs it nothing: it has no call to make before the
         # fleet is behind the balancer.
         forward=[load_balancer, *nodes.backends],
-        # The dedicated VIP, which the node holding it does not otherwise
-        # answer for: OCI assigns the address to the VNIC and leaves the guest
-        # alone.
-        secondary_addresses={conventions.DEDICATED_VIP_NODE: nodes.secondary_ip.ip_address},
         opts=on_talos,
     )
 

@@ -123,20 +123,22 @@ async def monitor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Providers:
 
 
 def build_cluster(worker_nodes: tuple[str, ...] = (WORKER,)) -> Any:
-    from kluster.components.talos import TalosCluster
+    from kluster.components.talos import Role, TalosCluster, TalosNode
+
+    def node(role: Role, site: conventions.Site, name: str) -> TalosNode:
+        # Any image reference serves: no case here reads the installer, and
+        # every node has to name one.
+        return TalosNode(role=role, site=site, installer=f'factory.talos.dev/installer/{name}:v1.11.0', bgp_peer=None)
 
     return TalosCluster(
         CLUSTER,
         cluster_name=CLUSTER,
         endpoint='https://203.0.113.10:6443',
         management_address='203.0.113.10',
-        control_plane_nodes=('cp1',),
-        worker_nodes=worker_nodes,
-        bgp_peers={},
-        # Any image reference serves: no case here reads the installer, and
-        # every node has to name one.
-        installers={node: f'factory.talos.dev/installer/{node}:v1.11.0' for node in ('cp1', *worker_nodes)},
-        sites={'cp1': conventions.Site.CLOUD, **dict.fromkeys(worker_nodes, conventions.Site.HOME)},
+        nodes={
+            'cp1': node('controlplane', conventions.Site.CLOUD, 'cp1'),
+            **{worker: node('worker', conventions.Site.HOME, worker) for worker in worker_nodes},
+        },
         volumes={},
         talos_version='v1.11.0',
     )
