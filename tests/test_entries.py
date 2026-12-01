@@ -4,12 +4,11 @@ What a §2 row must be: an entry one group deep, an identifier that is never
 blank, no kit row the escrow also holds, and the Cloudflare console text asking
 for both of the seed's permissions. Which kind of row a member is -- minted,
 console-made, or the recovery key that alone mints nothing -- is its
-declaration's to say (`entries`), and the kinds' fields are what enforce it;
-what is held here is what each kind makes of a row. Beside them, the root
-listing that needs no kit, and the console-only `create` that stops with its
-console steps. That every register
-row has a command is the walk over the real parser, `tests/test_cli.py`'s
-`test_the_walk_finds_every_register_row`.
+declaration's to say (`entries`), and a row whose fields contradict its kind
+is refused there. Beside them, the root listing that needs no kit, and the
+console-only `create` that stops with its console steps. That every register
+row has a command is the tree's own construction: `cli.build_parser` builds a
+member's leaves from its row.
 """
 
 from __future__ import annotations
@@ -35,28 +34,34 @@ def test_no_seed_leaves_its_identifier_empty() -> None:
         assert seed.identifier
 
 
-def test_a_console_seed_is_the_manual_kind_and_a_minted_one_is_not() -> None:
-    # What a rotation stops for: a console seed is manual by its steps. A
-    # minted seed has no steps to carry, whatever it can mint.
-    console = entries.ConsoleSeed(
-        member='example', title='Example', identifier='its id', mints='a credential', console='a console → a page.'
-    )
-    minted = entries.MintedSeed(
-        member='example', title='Example', identifier='its id', mints='a credential', mints_own_successor=True
-    )
-
-    assert console.manual
-    assert not minted.manual
-
-
-def test_the_recovery_kind_alone_is_declared_without_stating_what_it_mints() -> None:
-    # The one kind exempt from minting (§2): it is declared with its name and
-    # its identifier alone, and still has words for the listing that says what
-    # each seed mints.
-    recovery = entries.RecoverySeed(member='example', title='Example', identifier='its recipient')
-
-    assert recovery.mints.strip()
-    assert not recovery.manual
+@pytest.mark.parametrize(
+    ('kind', 'console', 'mints_own_successor'),
+    [
+        # A console-made seed with no steps: a rotation would stop for a visit
+        # it cannot describe.
+        pytest.param('console', '', False, id='console-without-steps'),
+        # Steps on a seed its platform mints, or on the recovery key: a walk
+        # would print a console visit nobody has to make.
+        pytest.param('minted', 'a console → a page.', False, id='minted-with-steps'),
+        pytest.param('recovery', 'a console → a page.', False, id='recovery-with-steps'),
+        # A successor minted by a seed whose platform cannot mint one.
+        pytest.param('console', 'a console → a page.', True, id='console-minting-its-successor'),
+        pytest.param('recovery', '', True, id='recovery-minting-its-successor'),
+    ],
+)
+def test_a_row_whose_fields_contradict_its_kind_is_refused_where_it_is_declared(
+    kind: entries.Kind, console: str, mints_own_successor: bool
+) -> None:
+    with pytest.raises(ValueError, match='example'):
+        _ = entries.Seed(
+            member='example',
+            title='Example',
+            identifier='its id',
+            kind=kind,
+            mints='a credential',
+            mints_own_successor=mints_own_successor,
+            console=console,
+        )
 
 
 def test_nothing_the_escrow_holds_is_also_a_kit_row() -> None:

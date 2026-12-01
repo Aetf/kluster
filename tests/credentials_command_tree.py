@@ -1,9 +1,10 @@
 """The `credentials` command tree: walked to every leaf a caller can run, and read off a message.
 
-Shared by the suites that hold the tree against something else: the dispatch
-test drives each leaf through `main`, the slot map's test holds each
-`credentials derived` command a row names against the leaves that exist, and
-the help suite renders every parser `tree` reaches, the inner ones included.
+Shared by the suites that hold the tree against something else: the CLI's
+`--escrow` census drives each leaf through `main`, the slot map's test holds
+each `credentials derived` command a row names against the leaves that exist,
+and the help suite renders every parser `tree` reaches, the inner ones
+included.
 The CLI and `derived` suites split one claim over the commands
 `derived_commands_taking` finds, so the two hold it over the same rows.
 The walks read the real parser, so a subcommand added later is in every suite
@@ -41,8 +42,8 @@ def _subparsers(parser: argparse.ArgumentParser) -> argparse._SubParsersAction[a
 def _fill(parser: argparse.ArgumentParser, into: list[str]) -> None:
     """Append whatever this level insists on, so a leaf can be reached at all.
 
-    Values are placeholders: a caller that runs a leaf stubs its handler, so
-    only the dispatch sees them. Required-ness is read off the parser rather
+    Values are placeholders: a caller that runs a leaf stubs what its handler
+    reaches, so only the handler sees them. Required-ness is read off the parser rather
     than listed here, which is what keeps a newly required option from
     silently going untested.
     """
@@ -177,9 +178,9 @@ def named_commands(message: str) -> list[NamedCommand]:
     return [parse(argv, parser) for argv in quoted_commands(message)]
 
 
-#: A leaf as the parser reads it and `cli.main` dispatches on it: the subject,
-#: the member under it and the action. A leaf one level up -- `kit bootstrap`,
-#: `derived sync` -- carries its own name as the action, which its parser sets.
+#: A leaf as the parser reads it: the subject, the member under it and the
+#: action. A leaf one level up -- `kit bootstrap`, `derived sync` -- carries its
+#: own name as the action, as every leaf does (`cli._leaf`).
 Leaf = tuple[str, str, str]
 
 
