@@ -36,6 +36,7 @@ from scratch_projects import scratch_project
 
 import kluster
 from kluster.providers import pd_lease
+from kluster.providers.device_files import provider as device_files_provider
 
 #: How long one case may take: its project's set-up and every command it runs
 #: against the engine, at the bounds of `tests/test_unifi_bgp_engine.py`, whose
@@ -243,7 +244,9 @@ def fresh(tmp_path: Path, device: Device) -> Engine:
     assert json.loads(listed.stdout) == []
     initialized = engine.pulumi('stack', 'init', STACK)
     assert initialized.returncode == 0, initialized.stderr
-    configured = engine.pulumi('config', 'set', '--secret', pd_lease.PRIVATE_KEY_CONFIG, '--', device.client_key)
+    configured = engine.pulumi(
+        'config', 'set', '--secret', device_files_provider.PRIVATE_KEY_CONFIG, '--', device.client_key
+    )
     assert configured.returncode == 0, configured.stderr
     return engine
 

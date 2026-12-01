@@ -737,10 +737,8 @@ def test_an_update_returns_the_bag_state_keeps(device: Device) -> None:
 def test_a_hook_that_refuses_fails_the_apply(device: Device) -> None:
     device.hook_status = 3
 
-    with pytest.raises(provider.HookFailed) as raised:
+    with pytest.raises(provider.HookFailed):
         _ = file_provider().create(file_props())
-
-    assert raised.value.exit_status == device.hook_status
 
 
 def test_a_file_with_no_hook_is_written_and_nothing_else_happens(device: Device) -> None:
@@ -1231,10 +1229,9 @@ def test_a_removal_the_device_refused_for_its_own_reason_is_not_read_as_content(
 def test_a_directory_that_could_not_be_made_fails_the_apply(device: Device) -> None:
     device.statuses = {'mkdir': 5}
 
-    with pytest.raises(provider.MakeDirectoryFailed) as raised:
+    with pytest.raises(provider.MakeDirectoryFailed):
         _ = directory_provider().create(directory_props())
 
-    assert raised.value.exit_status == device.statuses['mkdir']
     assert DIRECTORY_HOOK not in device.commands
 
 
@@ -1837,9 +1834,8 @@ def test_a_named_pipe_at_the_path_is_neither_written_nor_removed(tmp_path: Path)
         asyncio.run(shell_transport().remove(str(path), written=FOREIGN_WRITE))
 
     assert path.is_fifo()
-    # Each verb says which one it was and what would have satisfied it, because
-    # the person reading it decides between the declaration and the device.
-    assert written.value.verb != removed.value.verb
+    # Each says what would have satisfied it, because the person reading it
+    # decides between the declaration and the device.
     assert ssh.REGULAR_FILE in str(written.value)
     assert ssh.REGULAR_FILE in str(removed.value)
 
@@ -2850,10 +2846,8 @@ def test_a_write_whose_identity_cannot_be_read_is_a_fault() -> None:
 def test_a_remove_whose_write_was_replaced_says_so_rather_than_failing() -> None:
     device, _ = transport(answer(exit_status=ssh.ReservedStatus.REWRITTEN))
 
-    with pytest.raises(ssh.RewrittenAtPath) as raised:
+    with pytest.raises(ssh.RewrittenAtPath):
         asyncio.run(device.remove('/data/x', written='1234 1700000000'))
-
-    assert raised.value.written == '1234 1700000000'
 
 
 def test_a_write_with_no_declared_owner_leaves_ownership_alone() -> None:

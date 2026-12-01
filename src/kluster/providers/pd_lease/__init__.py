@@ -25,13 +25,13 @@ the ISP moved is a diff a plain preview shows, with no refresh.
     returns the state as stored, so `check` is the one place that observes;
     `delete` does nothing.
 
-**The session is the device's own**: the address, the user and the pinned
-host key are declared inputs (`Connection`, as every device resource declares
-them), the client key is `PRIVATE_KEY_CONFIG`, read in this provider's own
-`configure` and held by nothing else (framework/pulumi.md §5.2), and the
-transport is `kluster.providers.device_files.ssh`. The resource's identity is
-the WAN interface the prefix is delegated on: the address moving is the same
-device dialed elsewhere.
+**The session is the device's own**, opened by
+`device_files.provider.DeviceSessionProvider` as every device resource's is:
+the address, the user and the pinned host key are declared inputs
+(`Connection`), the client key is read in `configure` (framework/pulumi.md
+§5.2), and the transport is `kluster.providers.device_files.ssh`. The
+resource's identity is the WAN interface the prefix is delegated on: the
+address moving is the same device dialed elsewhere.
 
 **The lease is internal to UBIOS, so its format is an observation, not a
 contract.** Read on UniFi OS 6.0.17 with Network 10.6.109, every line is
@@ -73,7 +73,6 @@ looks again for that controller field (declarative/physical.md §6).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from ipaddress import IPv6Network
 from typing import Any, final
@@ -82,12 +81,12 @@ import pulumi
 import pulumi.dynamic as dynamic
 from pulumi.runtime import rpc
 
-from kluster.providers.configured import STAMPS, ConfiguredProvider, declared_change, has_unknowns
-from kluster.providers.device_files import ssh
+from kluster.providers.configured import STAMPS, declared_change, has_unknowns
 from kluster.providers.device_files.provider import (
     ADDRESS,
     PIN,
     Connection,
+    DeviceSessionProvider,
     endpoint,
     run_sync,
 )
@@ -98,7 +97,6 @@ __all__ = (
     'LEASES',
     'OBSERVED',
     'PREFIX',
-    'PRIVATE_KEY_CONFIG',
     'SUBNETS',
     'VERSION',
     'DelegatedPrefixLease',
@@ -107,17 +105,11 @@ __all__ = (
     'LeaseMisread',
     'NoDelegatedPrefix',
     'NoLease',
-    'open_transport',
     'parse',
 )
 
 #: Where the device's DHCPv6 client keeps the delegation it holds.
 LEASES = '/data/udapi-config/pd.leases'
-
-#: The stack-configuration key the session's credential is read from
-#: (`configured`): the device's own key, the one every device resource's
-#: session opens with, named here beside the provider that reads it.
-PRIVATE_KEY_CONFIG = 'gatewayPrivateKey'
 
 #: The interface the prefix is delegated on: the resource's identity.
 WAN = 'wan'
@@ -218,30 +210,9 @@ def parse(text: str, wan: str, *, path: str = LEASES) -> Lease:
     return Lease(prefix=prefixes.pop(), subnets=subnets)
 
 
-def open_transport(device: ssh.Device) -> AbstractAsyncContextManager[ssh.Transport]:
-    """Open the session the read runs through.
-
-    The one seam between the provider and a real device: a test replaces this
-    module attribute with a fake, and everything above it is the code that runs
-    in production.
-    """
-    return ssh.connect(device)
-
-
 @final
-class DelegatedPrefixLeaseProvider(ConfiguredProvider):
+class DelegatedPrefixLeaseProvider(DeviceSessionProvider):
     """The delegation the device holds, observed in `check`; every other operation sends nothing."""
-
-    private_key: str
-
-    def _read_credential(self, config: dynamic.Config) -> None:
-        self.private_key = str(config.require(PRIVATE_KEY_CONFIG))
-
-    def _credential(self) -> str:
-        return self.private_key
-
-    def _endpoint(self, props: Mapping[str, Any]) -> str:
-        return endpoint(props)
 
     def _version(self) -> str:
         return VERSION
@@ -275,15 +246,8 @@ class DelegatedPrefixLeaseProvider(ConfiguredProvider):
         return None
 
     async def _read(self, props: Mapping[str, Any]) -> Lease:
-        device = ssh.Device(
-            host=str(props['host']),
-            port=int(props['port']),
-            username=str(props['username']),
-            private_key=self.private_key,
-            host_key=str(props['host_key']),
-        )
         pulumi.log.info(f'reading the delegated prefix on {props[WAN]} from {LEASES} on {endpoint(props)}')
-        async with open_transport(device) as transport:
+        async with self._open(props) as transport:
             text = await transport.read(LEASES)
         if text is None:
             raise NoLease(f'{endpoint(props)} holds no {LEASES}, so its delegated prefix cannot be read')

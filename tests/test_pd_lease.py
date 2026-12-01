@@ -30,6 +30,7 @@ from kluster.components.gateway import NETWORK_BRIDGES
 from kluster.components.gateway.prefix import WAN_INTERFACE
 from kluster.providers import pd_lease
 from kluster.providers.configured import PROVIDER_VERSION, SESSION
+from kluster.providers.device_files import provider as device_files_provider
 from kluster.providers.device_files import ssh
 
 #: The lease as the gateway held it, with `2601:600:8583:` rewritten to
@@ -99,14 +100,14 @@ class Session:
 def device(monkeypatch: pytest.MonkeyPatch) -> Device:
     """The device holding the recorded lease, reached instead of a real one."""
     fake = Device(files={pd_lease.LEASES: RECORDED.encode()})
-    monkeypatch.setattr(pd_lease, 'open_transport', fake.open)
+    monkeypatch.setattr(device_files_provider, 'open_transport', fake.open)
     return fake
 
 
 def provider(credential: str = CREDENTIAL) -> pd_lease.DelegatedPrefixLeaseProvider:
     """A provider as an operation receives one: revived, then handed the configuration."""
     instance = pd_lease.DelegatedPrefixLeaseProvider()
-    config = dynamic.Config({f'{PROJECT}:{pd_lease.PRIVATE_KEY_CONFIG}': credential}, PROJECT)
+    config = dynamic.Config({f'{PROJECT}:{device_files_provider.PRIVATE_KEY_CONFIG}': credential}, PROJECT)
     instance.configure(dynamic.ConfigureRequest(config=config))
     return instance
 
@@ -232,14 +233,6 @@ def test_check_reads_the_lease_and_nothing_else(device: Device) -> None:
         'br5': '2001:db8:83:1712::/64',
         'br7': '2001:db8:83:1713::/64',
     }
-
-
-def test_the_session_dials_the_declared_device_with_the_configured_credential_and_pin(device: Device) -> None:
-    _ = checked()
-
-    assert [(it.host, it.port, it.username, it.host_key, it.private_key) for it in device.sessions] == [
-        (HOST, 22, 'root', HOST_KEY, CREDENTIAL)
-    ]
 
 
 def test_check_stamps_the_session_and_the_version(device: Device) -> None:
