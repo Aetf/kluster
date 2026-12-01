@@ -67,7 +67,7 @@ renders with the decrypted secret in its place, written by `toJson` as the
 legacy file wrote it, so whatever the secret holds stays one JSON string.
 What the file says beyond immich's defaults:
 
--   the server's external address, the route's name over HTTPS;
+-   the server's external address, its client's (`Client.served`);
 -   mail through the cluster's relay, `exim.HOST` on `exim.PORT`, in the
     clear, since the relay serves no certificate, from a send-as alias of the
     relay's account, which Gmail keeps as From; the server's pods carry
@@ -75,18 +75,18 @@ What the file says beyond immich's defaults:
 -   sign-in through the portal alone, as the census's client (`client`), with
     the password login off: every account is linked to a portal identity.
     The issuer is the portal's, and the scopes and the token endpoint's
-    authentication are the client's. A browser comes back to the route's
-    name, and the mobile app to `MOBILE_REDIRECT`, so a client that does not
-    register each of them, or a route under another name, is refused;
+    authentication are the client's. A browser comes back to the client's
+    host, and the mobile app to `MOBILE_REDIRECT`, so a client that does not
+    register each of them is refused (`kluster.components.apps.sign_in`);
 -   the job concurrency, the transcoding and the storage template the
     legacy file states, each with its reason beside it in
     `server_configuration`.
 
-**It is reached at one name**, its route row, which the Gateways terminate TLS
-for, with no gate: immich signs its users in itself, and its mobile app sends
-no portal session. A row that gates its `internet` side is refused. The row is
-`Direct` on `internet`, since the proxy refuses an upload over its body limit
-and immich sends an asset whole (rfc-008 §4.1); that is the row's to say.
+**It is reached at one name**, its client's host, which its route row serves
+with no gate: immich signs its users in itself, and its mobile app sends no
+portal session. That holds of every client's host (`conventions.sso`). The row
+is `Direct` on `internet`, since the proxy refuses an upload over its body
+limit and immich sends an asset whole (rfc-008 §4.1); that is the row's to say.
 
 **Its queue watchdog is a layer of its own** (`watchdog`): a CronJob that
 restarts the server when a job slot has leaked, watched by the scheduled-job
@@ -110,8 +110,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from enum import StrEnum
 from typing import Any
 
 import pulumi
@@ -131,11 +129,12 @@ from kluster.components.apps import (
 )
 from kluster.components.apps.database import Database, Drill, Recovery, Resources, database
 from kluster.components.apps.immich import watchdog
+from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.backup import PRECIOUS
-from kluster.conventions.routes import Exposure, Held, Proxied, Route
-from kluster.conventions.sso import Client, Issuer, redirect_uris
+from kluster.conventions.routes import Exposure
+from kluster.conventions.sso import Client, Issuer
 from kluster.lib.k8s import (
     ApiClients,
     ApplicationNamespace,
@@ -178,8 +177,6 @@ __all__ = (
     'USER',
     'WEB_REDIRECT_PATHS',
     'Immich',
-    'ImmichRefused',
-    'Refusal',
     'server_configuration',
 )
 
@@ -259,6 +256,11 @@ WEB_REDIRECT_PATHS = ('/auth/login', '/user-settings')
 #: Where the mobile app is sent back to: its own scheme, which the server
 #: hands the portal as it is while `oauth.mobileOverrideEnabled` is off.
 MOBILE_REDIRECT = 'app.immich:///oauth-callback'
+
+#: What the server holds fixed of its sign-in: where it sends a browser and
+#: the mobile app back to. It takes the scopes and the token endpoint's
+#: authentication from the client, in its configuration.
+_SIGN_IN = SignIn(paths=WEB_REDIRECT_PATHS, native=(MOBILE_REDIRECT,))
 
 #: The sign-in button's text, the legacy one.
 _BUTTON = 'Login with UnlimitedCodeWorks'
@@ -341,46 +343,7 @@ _API_CLIENTS = ApiClients(
 _SECRET_STANDIN = 'the client secret, which the controller renders in'
 
 
-class Refusal(StrEnum):
-    """What a declaration hands immich that it cannot run on, which `Immich` refuses before it declares anything."""
-
-    ROUTES = 'routes'
-    """An exposure other than one route row and no raw port."""
-    ROUTE_KIND = 'route-kind'
-    """A route row that is no `Route`, which the Gateways terminate TLS for."""
-    ZONES = 'zones'
-    """A route published in more than one zone, which is more than one address."""
-    GATED = 'gated'
-    """A route gated on `internet`, which the mobile app has no portal session for."""
-    CLIENT_HOST = 'client-host'
-    """A client whose redirect addresses are under another name than the route's."""
-    REDIRECT = 'redirect'
-    """A client that does not register an address immich comes back to."""
-    PORTED_KEYS = 'ported-keys'
-    """A ported ciphertext whose keys are not its Secret's."""
-
-
-class ImmichRefused(ValueError):
-    """A declaration refused, and which of its arguments refused it."""
-
-    def __init__(self, refusal: Refusal, message: str) -> None:
-        super().__init__(message)
-        self.refusal = refusal
-
-
 # -- the configuration -------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _Served:
-    """The one name the server is reached at."""
-
-    host: str
-    zone: str
-
-    @property
-    def url(self) -> str:
-        return f'https://{self.host}.{self.zone}'
 
 
 def server_configuration(served: str, client: Client, *, issuer: str, client_secret: str) -> dict[str, Any]:
@@ -489,54 +452,10 @@ def _constant(text: str) -> str:
 # -- refusals ------------------------------------------------------------------------
 
 
-def _served(exposure: Exposure) -> _Served:
-    """The exposure's one route row, held or not, served in one zone and gated nowhere; no raw port."""
-    if len(exposure.routes) != 1 or exposure.ports:
-        raise ImmichRefused(
-            Refusal.ROUTES,
-            f'immich is served at one name and no raw port, and its exposure holds {len(exposure.routes)} '
-            f'route rows and {len(exposure.ports)} raw ports',
-        )
-    (held,) = exposure.routes
-    row = held.row if isinstance(held, Held) else held
-    if not isinstance(row, Route):
-        raise ImmichRefused(Refusal.ROUTE_KIND, 'immich is served at a route row, which the Gateways terminate TLS for')
-    if len(row.zones) != 1:
-        raise ImmichRefused(
-            Refusal.ZONES, f'the route {row.host!r} is published in {len(row.zones)} zones, and immich has one address'
-        )
-    if isinstance(row.internet, Proxied) and row.internet.gate is not None:
-        raise ImmichRefused(
-            Refusal.GATED,
-            f'the route {row.host!r} is gated by {row.internet.gate}; immich signs its users in itself, and its '
-            'mobile app sends no portal session',
-        )
-    (zone,) = row.zones
-    return _Served(row.host, zone)
-
-
-def _refuse_client(served: _Served, client: Client) -> None:
-    """Refuse a client under another name than the route's, or one that does not register each address immich comes back to."""
-    if (client.host, client.zone) != (served.host, served.zone):
-        raise ImmichRefused(
-            Refusal.CLIENT_HOST,
-            f'the client {client.name!r} redirects to {client.host}.{client.zone}, and immich is served at '
-            f'{served.host}.{served.zone}',
-        )
-    registered = redirect_uris(client)
-    needed = (*(f'{served.url}{path}' for path in WEB_REDIRECT_PATHS), MOBILE_REDIRECT)
-    if missing := [uri for uri in needed if uri not in registered]:
-        raise ImmichRefused(
-            Refusal.REDIRECT,
-            f'the client {client.name!r} does not register {", ".join(missing)}, where immich comes back to',
-        )
-
-
 def _refuse_ported(ported: PortedSecret, ciphertext: Mapping[str, pulumi.Input[str]]) -> None:
     """Refuse a ciphertext that does not hold each key `ported` carries and no other: a pod would read a missing one."""
     if sorted(ciphertext) != sorted(ported.keys):
-        raise ImmichRefused(
-            Refusal.PORTED_KEYS,
+        raise ValueError(
             f'the ported {ported.name!r} Secret carries {sorted(ported.keys)}, and the ciphertext handed '
             f'holds {sorted(ciphertext)}',
         )
@@ -829,12 +748,11 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
-        served = _served(exposure)
-        _refuse_client(served, client)
+        refuse_sign_in(client, _SIGN_IN)
         _refuse_ported(REDIS, redis)
         _refuse_ported(CONFIG, config)
         _refuse_ported(RECOVERY, recovery)
-        template = _configuration_template(served.url, client, issuer=issuer.url)
+        template = _configuration_template(client.served, client, issuer=issuer.url)
         super().__init__(name, opts=opts)
 
         self.namespace = application_namespace(

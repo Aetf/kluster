@@ -26,6 +26,14 @@ zone, its redirect paths are registered under that name too, which
 leaves the client's registration with the vhost's row, and nothing here is
 edited for it.
 
+**A client is named after its application**, as `conventions.routes.EXPOSURES`
+keys each application's exposure, and the program hands an application's
+component the client and the exposure of one name. The census tests hold the
+pair: the client's host is its application's route row on `internet`, with no
+gate, in the client's zone alone, held by the legacy VPS or not. So a component
+renders the address it answers at from its client (`Client.served`) and checks
+its exposure against nothing.
+
 **A client's identifier and secret are not here.** Every client is
 confidential, and both halves are sealed in the configuration of the stack that
 declares its consumer: the legacy ciphertext as it is where the consumer keeps
@@ -215,6 +223,11 @@ class Client:
         if web := [uri for uri in self.native if urlsplit(uri).scheme in (*_WEB_SCHEMES, '')]:
             raise ValueError(f"{what} has a native redirect under a web scheme or none, which is a host's: {web}")
 
+    @property
+    def served(self) -> str:
+        """Where the application answers, which its web redirect paths are under: its host in its zone, over HTTPS."""
+        return f'https://{self.host}.{self.zone}'
+
 
 def redirect_uris(client: Client, vhosts: Iterable[LegacyVhost] | None = None) -> tuple[str, ...]:
     """Every redirect address the portal registers for `client`: its paths under each name it is served at, then its native ones.
@@ -224,8 +237,8 @@ def redirect_uris(client: Client, vhosts: Iterable[LegacyVhost] | None = None) -
     unless given.
     """
     legacy = LEGACY_VHOSTS if vhosts is None else vhosts
-    hosts = [f'{client.host}.{client.zone}', *(vhost.host for vhost in legacy if vhost.label == client.host)]
-    return (*(f'https://{host}{path}' for host in hosts for path in client.paths), *client.native)
+    served = [client.served, *(f'https://{vhost.host}' for vhost in legacy if vhost.label == client.host)]
+    return (*(f'{url}{path}' for url in served for path in client.paths), *client.native)
 
 
 @dataclass(frozen=True)

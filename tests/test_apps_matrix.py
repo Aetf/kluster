@@ -43,7 +43,7 @@ from kluster import conventions
 from kluster.components.apps.matrix import NAMESPACE, OIDC, RECEIVE, Matrix, delegation, server_configuration
 from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX, claim_name
 from kluster.conventions.backup import BACKED_NAMESPACES, PRECIOUS, BackupFamily
-from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Proxied, Route
+from kluster.conventions.routes import Exposure
 from kluster.lib.versions import ImagePin
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
@@ -314,28 +314,13 @@ def test_the_server_discovers_the_portal_at_the_issuer_it_is_handed(homeserver: 
     assert oidc_config(homeserver)['discovery_url'] == ISSUER
 
 
-def test_a_client_that_does_not_register_the_servers_address_is_refused() -> None:
-    client = dataclasses.replace(CLIENT, paths=('/elsewhere',))
-
-    with pytest.raises(ValueError, match='does not register'):
-        _ = declare(client=client)
-
-
 def test_a_client_whose_id_token_lacks_the_localpart_is_refused() -> None:
     """Without the claim, continuwuity fails every sign-in, since it asks for no localpart."""
     client = dataclasses.replace(
         CLIENT, id_token=tuple(it for it in CLIENT.id_token if it is not conventions.sso.Claim.PREFERRED_USERNAME)
     )
 
-    with pytest.raises(ValueError, match='preferred_username'):
-        _ = declare(client=client)
-
-
-def test_a_client_that_authenticates_in_the_form_body_is_refused() -> None:
-    """continuwuity's OpenID Connect library sends HTTP Basic, and the portal refuses a method it did not register."""
-    client = dataclasses.replace(CLIENT, token_endpoint_auth=conventions.sso.TokenEndpointAuth.POST)
-
-    with pytest.raises(ValueError, match='authenticates by'):
+    with pytest.raises(ValueError):
         _ = declare(client=client)
 
 
@@ -388,27 +373,6 @@ def test_the_delegation_and_the_servers_own_well_known_name_the_host_its_route_s
     assert documents['/.well-known/matrix/server'] == {'m.server': f'{host}:443'} == {'m.server': well_known['server']}
     assert documents['/.well-known/matrix/client'] == {'m.homeserver': {'base_url': well_known['client']}}
     assert well_known['client'] == f'https://{host}'
-
-
-@pytest.mark.parametrize(
-    'exposure',
-    [
-        Exposure(routes=(Route('elsewhere', internet=PROXIED),)),
-        Exposure(routes=(Route(CLIENT.host, internet=PROXIED, zones=('other.example',)),)),
-        Exposure(routes=(Route(CLIENT.host, lan=REWRITE),)),
-    ],
-    ids=['another host', 'another zone', 'home alone'],
-)
-def test_an_exposure_with_no_route_at_the_clients_host_is_refused(exposure: Exposure) -> None:
-    with pytest.raises(ValueError, match='no route at'):
-        _ = declare(exposure=exposure)
-
-
-def test_a_gated_route_at_the_clients_host_is_refused() -> None:
-    exposure = Exposure(routes=(Route(CLIENT.host, internet=Proxied(Gate.SESSION)),))
-
-    with pytest.raises(ValueError, match='gated'):
-        _ = declare(exposure=exposure)
 
 
 # -- the pinned images, run as the pod runs them ----------------------------------

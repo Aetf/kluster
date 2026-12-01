@@ -1,16 +1,16 @@
 """Jellyfin, the media server, at the home site (rfc-008 §5.6).
 
-One server, in a namespace of its own, reached two ways: its interface by
-name through the Gateways, on `internet` behind the proxy and on `media` for a
+One server, in a namespace of its own, reached two ways: its interface by name
+through the Gateways, on `internet` behind the proxy and on `media` for a
 television on either home VLAN, and its discovery on the raw port a client
 broadcasts to, heard on the home segments by a relay on the host that sends
 each broadcast to the media VIP. Both are rows of the exposure the component
 receives, and `expose` declares them. It signs a browser in through the portal
-with the client its census row is (`conventions.sso`), whose redirect
-addresses are under the route's name, so a row and a client that name two
-hosts are refused. The server finishes a sign-in itself, calling the portal's
-issuer by its public name from its single sign-on plugin, whose settings are
-in its data directory, so its pod carries the issuer's alias
+with the client its census row is (`conventions.sso`), and the address it is
+reached at is the client's (`Client.served`), which its route row serves. The
+server finishes a sign-in itself, calling the portal's issuer by its public
+name from its single sign-on plugin, whose settings are in its data directory,
+so its pod carries the issuer's alias
 (`kluster.components.apps.issuer_aliases`).
 
 **It runs at the home site**: the library and the server's previews are on the
@@ -101,14 +101,13 @@ address it publishes, is the dashboard's. What it owns today, and why:
     file holds it, since the server reads that only beside a filter.
 
 **Discovery replies with the one name.** `JELLYFIN_PublishedServerUrl` is the
-route's name as an `https` URL, which the server hands a client in reply to
-its broadcast whatever address the broadcast came from, so a client
-dials the name on 443 and reaches the server through the Gateway on its
-segment. The server prefers it to any address its network configuration
-publishes by subnet, so those stay as the file holds them. The server listens
-for discovery on `DISCOVERY_PORT` on every IPv4 address of the pod; the port
-is fixed in the server's code, so an exposure whose discovery row states
-another is refused.
+client's served address, which the server hands a client in reply to its
+broadcast whatever address the broadcast came from, so a client dials the name
+on 443 and reaches the server through the Gateway on its segment. The server
+prefers it to any address its network configuration publishes by subnet, so
+those stay as the file holds them. The server listens for discovery on
+`DISCOVERY_PORT` on every IPv4 address of the pod; the port is fixed in the
+server's code, so an exposure whose discovery row states another is refused.
 
 **The server transcodes on the A380**, through the namespace's request of
 the GPU (`kluster.components.gpu.gpu_request`), which the device plugin
@@ -145,7 +144,7 @@ from kluster.components.apps.storage import (
 from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.backup import STANDARD
 from kluster.conventions.cluster import Transports
-from kluster.conventions.routes import Exposure, Held, Port, Route
+from kluster.conventions.routes import Exposure, Port
 from kluster.conventions.sso import Client, Issuer
 from kluster.lib import templates
 from kluster.lib.k8s import ApplicationNamespace, application_namespace
@@ -285,21 +284,6 @@ class _NetworkParams:
     known_proxies: tuple[str, ...]
 
 
-def _route(exposure: Exposure) -> Route:
-    """The exposure's one route row, held or not, served in one zone."""
-    if len(exposure.routes) != 1:
-        raise ValueError(f'jellyfin is served at one name, and its exposure holds {len(exposure.routes)} route rows')
-    (held,) = exposure.routes
-    row = held.row if isinstance(held, Held) else held
-    if not isinstance(row, Route):
-        raise ValueError('jellyfin is served at a route row, which the Gateways terminate TLS for')
-    if len(row.zones) != 1:
-        raise ValueError(
-            f'the route {row.host!r} is published in {len(row.zones)} zones, and jellyfin publishes one address'
-        )
-    return row
-
-
 def _discovery(exposure: Exposure) -> Port:
     """The exposure's one raw port, the discovery the server listens for, refused unless it is on the server's fixed port."""
     if len(exposure.ports) != 1:
@@ -313,22 +297,6 @@ def _discovery(exposure: Exposure) -> Port:
             f'on {DISCOVERY_PORT} on UDP alone'
         )
     return row
-
-
-def _refuse_client(row: Route, client: Client) -> None:
-    """Refuse a client whose redirect addresses are under another name than the route's, which the portal would send a browser back to."""
-    (zone,) = row.zones
-    if (client.host, client.zone) != (row.host, zone):
-        raise ValueError(
-            f'the client {client.name!r} redirects to {client.host}.{client.zone}, and jellyfin is served at '
-            f'{row.host}.{zone}'
-        )
-
-
-def _published_url(row: Route) -> str:
-    """The server's address as a client is told it: the route's name, over HTTPS."""
-    (zone,) = row.zones
-    return f'https://{row.host}.{zone}'
 
 
 class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
@@ -370,8 +338,6 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
-        route = _route(exposure)
-        _refuse_client(route, client)
         discovery = _discovery(exposure)
         rendered = templates.render(
             __name__,
@@ -425,9 +391,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                     metadata=k8s.meta.v1.ObjectMetaArgs(
                         labels=dict(LABELS), annotations=dict(self.data.pod_annotations)
                     ),
-                    spec=self._pod(
-                        image=image, published_url=_published_url(route), discovery=discovery, issuer=issuer
-                    ),
+                    spec=self._pod(image=image, published_url=client.served, discovery=discovery, issuer=issuer),
                 ),
             ),
             opts=self.child_opts(),
