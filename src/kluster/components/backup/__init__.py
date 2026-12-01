@@ -300,7 +300,6 @@ class BackupBucket(Component, pulumi_type='kluster:backup:BackupBucket'):
         region: str,
         bucket_name: str,
         retention_days: int,
-        unfinished_upload_days: int = UNFINISHED_UPLOAD_DAYS,
         scopes: Sequence[Scope],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -333,7 +332,7 @@ class BackupBucket(Component, pulumi_type='kluster:backup:BackupBucket'):
                     # prefix whose consumer prunes for itself means deleting
                     # live backups on a schedule.
                     days_from_hiding_to_deleting=retention_days,
-                    days_from_starting_to_canceling_unfinished_large_files=unfinished_upload_days,
+                    days_from_starting_to_canceling_unfinished_large_files=UNFINISHED_UPLOAD_DAYS,
                 ),
                 # One hiding rule per consumer that leaves its retention to
                 # the bucket. Its prefix overlaps the rule above, and B2

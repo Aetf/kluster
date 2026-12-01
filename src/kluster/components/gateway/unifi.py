@@ -388,22 +388,6 @@ def return_flag(
     return True
 
 
-class Needs(enum.Enum):
-    """What a conditional row waits for before it is declared at all."""
-
-    #: The bulk-transfer application running on the worker rather than on the
-    #: legacy host, which holds the WAN port until then.
-    PEER_ON_WORKER = enum.auto()
-
-
-class Worker(enum.Enum):
-    """An address a row names that the program does not hold: it arrives as an input."""
-
-    #: The worker's global IPv6 address, which derives from the site's
-    #: delegated prefix as this run reads it (`Gateway.worker_gua`).
-    GUA = enum.auto()
-
-
 @dataclass(frozen=True)
 class AddressGroup:
     """A subnet as the controller lets a policy name one: a group, in the one family a group holds.
@@ -441,7 +425,7 @@ def _site_forwarded() -> conventions.routes.Port:
     """The raw port the site's forward and pinhole open: the census's one row through the site's forward.
 
     The forward lands on one address, the worker's, and the rows below wait
-    on one application, the bulk-transfer one (`Needs.PEER_ON_WORKER`), so
+    on one application, the bulk-transfer one (`needs_peer_on_worker`), so
     they are written for one such row. A second is a second forward, pinhole
     and condition, which this census grows rows for before it is admitted.
     """
@@ -493,8 +477,11 @@ class Policy:
     #: `None` is the whole zone.
     source: AddressGroup | IPv4Address | IPv6Address | None = None
     #: Narrows the pair's destination zone: a group, one literal address, or
-    #: an address the program is handed. `None` is the whole zone.
-    destination: AddressGroup | IPv4Address | IPv6Address | Worker | None = None
+    #: `'worker-gua'`, the worker's global IPv6 address, which the program
+    #: does not hold: it derives from the site's delegated prefix as this run
+    #: reads it (`Gateway.worker_gua`), and arrives as an input. `None` is the
+    #: whole zone.
+    destination: AddressGroup | IPv4Address | IPv6Address | Literal['worker-gua'] | None = None
     port: int | None = None
     #: Which packets of a connection the policy matches, by the controller's
     #: connection tracking: `ALL` is every packet, whatever its state, and
@@ -527,7 +514,10 @@ class Pair:
     source: Zone
     destination: Zone
     policies: tuple[Policy, ...]
-    needs: Needs | None = None
+    #: Whether the row waits for the bulk-transfer application to run on the
+    #: worker rather than on the legacy host, which holds the WAN port until
+    #: then, before it is declared at all.
+    needs_peer_on_worker: bool = False
 
 
 @dataclass(frozen=True)
@@ -540,7 +530,8 @@ class Forward:
     protocol: Literal['tcp', 'udp', 'tcp_udp']
     port: int
     to: IPv4Address
-    needs: Needs | None = None
+    #: As a `Pair`'s.
+    needs_peer_on_worker: bool = False
 
 
 #: The site networks whose UPnP opt-in is held in the console rather than
@@ -871,7 +862,7 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 action='ALLOW',
                 ip_version='IPV6',
                 protocol=PROTOCOL[PEER.transports],
-                destination=Worker.GUA,
+                destination='worker-gua',
                 port=PEER.port,
             ),
         ),
@@ -934,7 +925,7 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
         protocol=PROTOCOL[PEER.transports],
         port=PEER.port,
         to=conventions.HOMELAB_NODE_IPV4,
-        needs=Needs.PEER_ON_WORKER,
+        needs_peer_on_worker=True,
     ),
     # UPnP and NAT-PMP, for the server LAN alone. The homelab host's overlay
     # member sits behind the gateway's masquerade, so without a mapping a peer
@@ -985,8 +976,8 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
 class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
     """The cluster's network and zone, and the rows of `CENSUS` that apply.
 
-    A row with `needs` is declared only once what it names is met — today the
-    peer's IPv4 forward, on `peer_on_worker` — and every other row
+    A row with `needs_peer_on_worker` is declared only on `peer_on_worker` —
+    today the peer's IPv4 forward — and every other row
     unconditionally. `worker_gua` is the address the pinhole names, which
     derives from the delegated prefix as the run reads it. A row's
     address groups are declared because a policy present names them, once
@@ -1114,11 +1105,11 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
             opts=child,
         )
 
-        # The addresses a row may name that the program is handed rather than
-        # holds.
-        handed_in: dict[Worker, pulumi.Input[str]] = {Worker.GUA: worker_gua}
-        met = {Needs.PEER_ON_WORKER: peer_on_worker}
-        rows = [row for row in CENSUS if not isinstance(row, Pair | Forward) or row.needs is None or met[row.needs]]
+        rows = [
+            row
+            for row in CENSUS
+            if not isinstance(row, Pair | Forward) or not row.needs_peer_on_worker or peer_on_worker
+        ]
         pairs = [row for row in rows if isinstance(row, Pair)]
 
         self.groups: dict[str, unifi.FirewallGroup] = {}
@@ -1154,10 +1145,8 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
                     )
                 case IPv4Address() | IPv6Address() as address:
                     return unifi.FirewallZonePolicyDestinationArgs(zone_id=zone, ips=[str(address)], port=policy.port)
-                case Worker() as handed:
-                    return unifi.FirewallZonePolicyDestinationArgs(
-                        zone_id=zone, ips=[handed_in[handed]], port=policy.port
-                    )
+                case 'worker-gua':
+                    return unifi.FirewallZonePolicyDestinationArgs(zone_id=zone, ips=[worker_gua], port=policy.port)
                 case None:
                     return unifi.FirewallZonePolicyDestinationArgs(zone_id=zone, port=policy.port)
 
@@ -1255,9 +1244,9 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
         self.register_outputs({})
 
 
-def port_mapping(census: Sequence[object] = CENSUS) -> PortMapping:
+def port_mapping() -> PortMapping:
     """The census's one `PortMapping` row: the site has one gateway settings object, which one row renders."""
-    rows = [row for row in census if isinstance(row, PortMapping)]
+    rows = [row for row in CENSUS if isinstance(row, PortMapping)]
     if len(rows) != 1:
         raise ValueError(f'the site has one gateway settings object, and the census has {len(rows)} rows for it')
     return rows[0]

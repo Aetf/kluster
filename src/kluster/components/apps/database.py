@@ -6,18 +6,17 @@ One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
     cost the database's whole memory request again and add a writer to the
     boot volume's cap wherever it lands, and the restore drill covers the loss
     of the node (rfc-008 §4.3). Its data is a claim the operator makes under
-    the class it is handed, `local-path` unless a node volume's, and its
-    instance states the constraints it is handed, which is how a database
-    follows its application's (`kluster.lib.k8s.Constraints`), with its
-    claim's hold composed in: the claim keeps the instance to its node, so it
-    runs at the held priority. On `local-path` the instance writes in the
-    blockio class `conventions.ETCD_DISK_WRITER`, through the `Cluster`'s
-    `inheritedMetadata`, which caps what it writes to the disk etcd shares
-    where its node is a control plane (cluster/nodes.md §1.2). It is
-    protected, as every data-bearing resource is (storage.md §3.3), and it
-    has no disruption budget: over one instance, CNPG's budget would refuse
-    every eviction of it and hang each drain of its node, and it protects
-    nothing the archive does not.
+    `local-path`, and its instance states the constraints it is handed, which
+    is how a database follows its application's
+    (`kluster.lib.k8s.Constraints`), with its claim's hold composed in: the
+    claim keeps the instance to its node, so it runs at the held priority. The
+    instance writes in the blockio class `conventions.ETCD_DISK_WRITER`,
+    through the `Cluster`'s `inheritedMetadata`, which caps what it writes to
+    the disk etcd shares where its node is a control plane (cluster/nodes.md
+    §1.2). It is protected, as every data-bearing resource is (storage.md
+    §3.3), and it has no disruption budget: over one instance, CNPG's budget
+    would refuse every eviction of it and hang each drain of its node, and it
+    protects nothing the archive does not.
 -   **Its archive**: the Barman Cloud plugin as its WAL archiver, to the
     backup bucket at `conventions.barman_repo_path` of its namespace and its
     server name, through an `ObjectStore` whose credential is the namespace's
@@ -409,8 +408,6 @@ def database(
     shared_preload_libraries: Sequence[str] = (),
     parameters: Mapping[str, str] | None = None,
     post_init_application_sql: Sequence[str] = (),
-    post_init_template_sql: Sequence[str] = (),
-    storage_class: str = conventions.SC_LOCAL_PATH,
     opts: pulumi.ResourceOptions | None = None,
 ) -> Database:
     """One database instance, archived to the backup bucket by its class, recovered once where it migrates, and drilled.
@@ -450,9 +447,6 @@ def database(
     :param parameters: PostgreSQL's settings beside the operator's own.
     :param post_init_application_sql: What `initdb` runs in the application's
         database as the superuser, on an empty database alone.
-    :param post_init_template_sql: What `initdb` runs in `template1`, on an
-        empty database alone.
-    :param storage_class: `local-path`, or a node volume's class.
     """
     if size < 1:
         raise DatabaseRefused(
@@ -498,7 +492,7 @@ def database(
     )
     # The instance's claim keeps it to the node it is bound on; the drill's
     # recovered instance has a fresh claim each run, which keeps it nowhere.
-    held = constraints & claim_hold(f"the instance's claim of {name!r}", storage_class, backed=False)
+    held = constraints & claim_hold(f"the instance's claim of {name!r}", conventions.SC_LOCAL_PATH, backed=False)
     cluster = crds.postgresql.v1.Cluster(
         resource_name,
         metadata=k8s.meta.v1.ObjectMetaArgs(name=name, namespace=namespace),
@@ -509,21 +503,22 @@ def database(
             # nothing the archive does not.
             enable_pdb=False,
             image_name=instance.image,
-            storage=crds.postgresql.v1.ClusterSpecStorageArgs(storage_class=storage_class, size=f'{size}Gi'),
+            storage=crds.postgresql.v1.ClusterSpecStorageArgs(
+                storage_class=conventions.SC_LOCAL_PATH, size=f'{size}Gi'
+            ),
             resources=crds.postgresql.v1.ClusterSpecResourcesArgs(
                 requests=dict(resources.requests), limits=dict(resources.limits)
             ),
             affinity=_as_given(_affinity(held)),
             priority_class_name=held.priority_class_name,
             inherited_metadata=crds.postgresql.v1.ClusterSpecInheritedMetadataArgs(
-                labels=labels, annotations=dict(writer_annotations(storage_class)) or None
+                labels=labels, annotations=dict(writer_annotations(conventions.SC_LOCAL_PATH))
             ),
             postgresql=_postgresql(instance),
             bootstrap=_bootstrap(
                 dbname,
                 recovery=recovery,
                 post_init_application_sql=post_init_application_sql,
-                post_init_template_sql=post_init_template_sql,
             ),
             external_clusters=(
                 [_external(_RECOVERY_SOURCE, f'{name}-recovery', recovery.server_name)]
@@ -639,7 +634,6 @@ def _bootstrap(
     *,
     recovery: Recovery | None,
     post_init_application_sql: Sequence[str],
-    post_init_template_sql: Sequence[str],
 ) -> crds.postgresql.v1.ClusterSpecBootstrapArgs:
     """An empty database, or a recovery from the store a migrated one is handed."""
     if recovery is not None:
@@ -653,7 +647,6 @@ def _bootstrap(
             database=dbname,
             owner=dbname,
             post_init_application_sql=list(post_init_application_sql) or None,
-            post_init_template_sql=list(post_init_template_sql) or None,
         )
     )
 
@@ -849,9 +842,10 @@ def _drill_manifest(name: str, instance: _Instance, *, dbname: str, server: str,
     It recovers from the store the database archives to, under the
     database's server name, and has no WAL archiver: one would archive into
     an archive of its own, and a recovered cluster archiving under the
-    database's server name would write over the database's. It takes
-    `local-path` whatever the database's class, since its claim is removed
-    with it and that class reclaims `Delete`, and so it writes in
+    database's server name would write over the database's. Its claim is
+    under `local-path`, as the database's is: a class that reclaims `Delete`,
+    which a drill's claim needs, since it is removed with the recovered
+    cluster each run. On `local-path` it writes in
     `conventions.ETCD_DISK_WRITER`. It states the application's constraints
     and no hold: its claim is made fresh for each run, so nothing keeps it to
     a node, and at the held priority a drill would preempt a serving pod.

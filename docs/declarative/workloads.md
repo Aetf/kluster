@@ -335,17 +335,16 @@ per-app number:
     (storage.md §5):
     -   **One instance, and the call takes no count**: a CNPG `Cluster`
         with `instances: 1` and no standby, on a claim of `size` GiB the
-        operator makes under `local-path` or a node volume's class,
-        under its application's `constraints` with its claim's hold
-        composed in, in the claim's `blockio` class on `local-path`
-        (through `inheritedMetadata`), and protected. The drill's
-        recovered instance states the application's `constraints` and no
-        hold, since its claim is made fresh each run. A second instance
-        would cost the database's whole memory request again and add a
-        writer to the boot volume's cap wherever it lands, so the
-        archive is the durability and the drill its proof. It
-        has no disruption budget, which over one instance would refuse
-        every eviction and hang each drain of its node.
+        operator makes under `local-path`, under its application's
+        `constraints` with its claim's hold composed in, in the claim's
+        `blockio` class (through `inheritedMetadata`), and protected. The
+        drill's recovered instance states the application's
+        `constraints` and no hold, since its claim is made fresh each
+        run. A second instance would cost the database's whole memory
+        request again and add a writer to the boot volume's cap wherever
+        it lands, so the archive is the durability and the drill its
+        proof. It has no disruption budget, which over one instance would
+        refuse every eviction and hang each drain of its node.
     -   **The archive**: the Barman Cloud plugin as its WAL archiver,
         to `conventions.barman_repo_path` of the namespace and the
         server name, `<name>-g<generation>`, through an `ObjectStore`
