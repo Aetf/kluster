@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import ast
 import builtins
+import hashlib
 import importlib
+import io
 import json
 import logging
 import re
@@ -187,6 +189,74 @@ def test_the_digest_a_reference_is_asked_by_is_the_manifest_requested(monkeypatc
     _ = provision._image_digest('docker.io/library/postgres', 'sha256:abc')  # pyright: ignore[reportPrivateUsage]
 
     assert requested[-1] == 'https://registry-1.docker.io/v2/library/postgres/manifests/sha256:abc'
+
+
+#: What the fake release download serves once GitHub stops answering 618.
+_TARBALL = b'an age release tarball'
+
+
+@pytest.mark.parametrize(
+    ('statuses', 'opens', 'refused'),
+    [
+        pytest.param([618], 2, None, id='a-618-then-the-file'),
+        pytest.param([618, 618, 618], 3, 618, id='three-618s'),
+        pytest.param([404], 1, 404, id='another-error'),
+    ],
+)
+def test_a_618_from_githubs_signed_redirect_is_asked_again_from_github_and_nothing_else_is(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    statuses: list[int],
+    opens: int,
+    refused: int | None,
+) -> None:
+    """The age download answers each status in turn, then the file, which the check hashes against its pin.
+
+    The file behind the last status is what tells an attempt too many from
+    the bound: a check that asked a fourth time after three 618s, or asked
+    again after a 404, would pass.
+    """
+    answers: list[int | bytes] = [*statuses, _TARBALL]
+    requested: list[str] = []
+
+    def urlopen(url: object, *_args: object, **_kwargs: object) -> io.BytesIO:
+        requested.append(url if isinstance(url, str) else cast('urllib_request.Request', url).full_url)
+        answer = answers.pop(0)
+        if isinstance(answer, int):
+            # As urllib raises it: the error names the signed URL it was
+            # redirected to, not the one it was asked for.
+            reason = 'jwt:expired' if answer == 618 else 'Not Found'
+            raise urllib_error.HTTPError(
+                'https://release-assets.githubusercontent.com/signed', answer, reason, Message(), None
+            )
+        return io.BytesIO(answer)
+
+    monkeypatch.setattr(provision.urllib_request, 'urlopen', urlopen)
+    monkeypatch.setattr(settings, 'AGE_SHA256', hashlib.sha256(_TARBALL).hexdigest())
+    monkeypatch.setattr(provision, '_postgres_pin_ok', lambda: True)
+    monkeypatch.setattr(provision, '_pgbouncer_pin_ok', lambda: True)
+    monkeypatch.setattr(
+        provision,
+        'fcos_artifact',
+        lambda: provision.FcosArtifact(
+            release=settings.FCOS_RELEASE, url='https://example.invalid/fcos', sha256=settings.FCOS_ARTIFACT_SHA256
+        ),
+    )
+    caplog.set_level(logging.WARNING)
+
+    if refused is None:
+        assert provision.verify_pins()
+    else:
+        with pytest.raises(urllib_error.HTTPError) as raised:
+            _ = provision.verify_pins()
+        assert raised.value.code == refused
+
+    assert requested == [settings.AGE_URL] * opens
+    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(warnings) == opens - 1
+    for retry, warning in enumerate(warnings, start=1):
+        assert settings.AGE_URL in warning
+        assert f'retry {retry} of 2' in warning
 
 
 # -- the readiness wait --------------------------------------------------------
