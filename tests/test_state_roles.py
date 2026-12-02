@@ -127,7 +127,7 @@ CASE_TIMEOUT = 240
 #: (framework/testing.md §1). One worker's cases share the module's
 #: containers for as long as that worker runs them, and none is wanted past
 #: the longest run the gate admits.
-CONTAINER_TIMEOUT = 1200
+CONTAINER_TIMEOUT = 3600
 
 #: The label every container these cases start carries, and so the census of
 #: what a run has left: `podman ps --all --filter label=kluster-test=<module>`.

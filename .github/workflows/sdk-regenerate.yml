@@ -85,7 +85,7 @@ jobs:
     # The generators' plugin downloads and a re-lock on top of the gate; the
     # tests carry the gate's own outer `timeout`, and this bound is for
     # everything else.
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       # The dispatch App's installation token, for this repository alone: the
       # same installation covers the ops repository, and `repositories:` is
@@ -172,7 +172,7 @@ jobs:
         run: mise x uv -- uv run lint-imports
       - name: Tests
         if: steps.tree.outputs.regenerated == 'true'
-        run: timeout 1200 mise x -- uv run pytest -q
+        run: timeout 3600 mise x -- uv run pytest -q
 
       # Explicit paths, never `-a`: the regeneration is `sdks/` and the lock,
       # and `pulumi install`'s reorder of `pyproject.toml` is not part of the

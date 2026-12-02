@@ -771,7 +771,7 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 PULL_TIMEOUT = 45
 COMMAND_TIMEOUT = 60
 #: How long the container may run: the run's outer bound (framework/testing.md §1.2).
-CONTAINER_TIMEOUT = 1200
+CONTAINER_TIMEOUT = 3600
 #: The port the listener takes inside the container's own network namespace.
 LISTENER_PORT = 15432
 

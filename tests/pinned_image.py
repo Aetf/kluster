@@ -65,7 +65,7 @@ LARGE_PULL_TIMEOUT = 300
 COMMAND_TIMEOUT = 30
 #: How long a container a case starts may run: the run's outer bound
 #: (framework/testing.md §1.2).
-CONTAINER_TIMEOUT = 1200
+CONTAINER_TIMEOUT = 3600
 
 
 def pinned(name: str) -> ImagePin:

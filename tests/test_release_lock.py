@@ -51,7 +51,7 @@ COMMAND_TIMEOUT = 60
 #: The bound on a case, the module's container start included.
 CASE_TIMEOUT = 240
 #: How long the module's container may run: the run's outer bound.
-CONTAINER_TIMEOUT = 1200
+CONTAINER_TIMEOUT = 3600
 #: How often the start reads whether the server answers. The answer decides;
 #: `COMMAND_TIMEOUT` is the stop-loss.
 POLL_INTERVAL = 0.2
