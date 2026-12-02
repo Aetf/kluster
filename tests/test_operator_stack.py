@@ -425,10 +425,9 @@ def test_a_machine_without_the_operator_passphrase_is_refused_naming_the_command
     _fill_slots(checkout)
     (workstation.slots(checkout) / stack_environment.OPERATOR_PASSPHRASE_SLOT).unlink()
 
-    with pytest.raises(stack_environment.NoOperatorPassphrase) as refusal:
+    with pytest.raises(stack_environment.EnvironmentRefused) as refusal:
         _ = driver.Run.open('github', checkout, pulumi=FakePulumi(), base=AMBIENT)
 
-    assert refusal.value.asked is stack_environment.Unanswered.NOBODY
     assert named_leaves(str(refusal.value)) == [('derived', stack_environment.OPERATOR_PASSPHRASE_ROW, 'recover')]
     assert stack_environment.OPERATOR_PASSPHRASE_ENV in str(refusal.value)
 
@@ -490,10 +489,9 @@ def test_an_empty_answer_at_the_prompt_is_refused(tmp_path: Path) -> None:
     _fill_slots(checkout)
     (workstation.slots(checkout) / stack_environment.OPERATOR_PASSPHRASE_SLOT).unlink()
 
-    with pytest.raises(stack_environment.NoOperatorPassphrase) as refusal:
+    with pytest.raises(stack_environment.EnvironmentRefused) as refusal:
         _ = stack_environment.operator_passphrase(checkout, lambda _question: '  ')
 
-    assert refusal.value.asked is stack_environment.Unanswered.EMPTY
     assert named_leaves(str(refusal.value)) == [('derived', stack_environment.OPERATOR_PASSPHRASE_ROW, 'recover')]
 
 

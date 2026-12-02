@@ -601,10 +601,10 @@ def test_the_current_generation_absent_from_the_recipients_file_is_refused(tmp_p
     _ = backup.write_text(f'{current.rsplit("/", 1)[0]}/{settings.AGE_GENERATION + 1} {CURRENT}\n')
     _ = drill.write_text(f'{DRILL}\n')
 
-    with pytest.raises(committed.CurrentMissing) as refused:
+    with pytest.raises(committed.Refused) as refused:
         _ = committed.age_recipients(backup=backup, drill=drill)
 
-    assert refused.value.label == current
+    assert _commands_named(refused.value) == _generating([escrow.row_name(current)])
 
 
 def test_the_box_encrypts_to_the_window_then_the_drill(tmp_path: Path) -> None:

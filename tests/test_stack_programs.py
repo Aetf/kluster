@@ -318,7 +318,7 @@ async def test_a_sealed_value_the_stack_does_not_hold_stops_k8s_base_at_its_read
     with pytest.raises(AbsentSealedValue) as refused:
         _ = await declare(conventions.STACK_NAMES.k8s_base, sealed=sealed_without(value))
 
-    assert refused.value.value == value
+    assert f'{value.name!r} ({value.namespace})' in str(refused.value)
 
 
 def test_the_kubeconfig_is_copied_under_the_key_both_programs_read() -> None:

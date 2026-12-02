@@ -48,7 +48,7 @@ from kluster import conventions
 from kluster.conventions.cluster import HELD_PRIORITY_CLASS, POOL_WORKER, SITE_LABEL, Site, Transports
 from kluster.conventions.sealed import SealedValue, SealingScope
 from kluster.lib import install_order
-from kluster.lib.config import Shape, ShapeRefused, text
+from kluster.lib.config import ShapeRefused, text
 from kluster.lib.secret import Secret
 from kluster.lib.versions import ChartPin
 
@@ -156,10 +156,9 @@ class PortedSecret:
 class AbsentSealedValue(ValueError):
     """The declaring stack holds no ciphertext for a sealed value its program reads.
 
-    `value` is the census row or the ported Secret, so a caller can tell
-    which one stopped the run without reading the message, which names the
-    remedy of its kind: the command that seals a row, or the copy from the
-    legacy cluster that brings a ported Secret.
+    The message names the census row or the ported Secret, and the remedy of
+    its kind: the command that seals a row, or the copy from the legacy
+    cluster that brings a ported Secret.
     """
 
     def __init__(self, value: SealedValue | PortedSecret) -> None:
@@ -176,7 +175,6 @@ class AbsentSealedValue(ValueError):
                 'what reads it (credentials.md §1 rule 6)'
             )
         super().__init__(message)
-        self.value = value
 
 
 def kubeconfig_from(configured: pulumi.Output[str] | None) -> pulumi.Output[str]:
@@ -1119,9 +1117,7 @@ def sealed_ciphertext(value: SealedValue | PortedSecret, configured: object) -> 
 
 
 def _not_a_mapping(what: str, found: object, expected: str) -> ShapeRefused:
-    return ShapeRefused(
-        f'{what} must hold {expected}, and is {type(found).__name__}', what=what, shape=Shape.WRONG_TYPE
-    )
+    return ShapeRefused(f'{what} must hold {expected}, and is {type(found).__name__}')
 
 
 def sealed_value(
