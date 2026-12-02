@@ -143,9 +143,6 @@ here for a `physical` run:
     zt-reading: member=ci-physical
       roots=DIRECT/26ms/ipv4,DIRECT/103ms/ipv4 mtu=1280 netconf=1280
       udm=RELAY/?ms Aetf-Arch-Homelab=DIRECT/16ms/ipv4
-      udm.up.small=ok udm.up.full=ok udm.down.small=ok udm.down.full=ok
-      Aetf-Arch-Homelab.up.small=ok Aetf-Arch-Homelab.up.full=ok
-      Aetf-Arch-Homelab.down.small=ok Aetf-Arch-Homelab.down.full=ok
 
 **The reading covers every member the join dials**, and the members
 come from the join's own inputs and the roster rather than from a list
@@ -163,48 +160,12 @@ the planet roots the same way. `mtu=` is the overlay interface's MTU as
 handed the daemon: the two agree once Central's value has reached the
 runner.
 
-The size probes ride the legs the run's flow rules already admit,
-because those rules admit a continuous-integration identity to its own
-TCP legs alone. An ICMP echo matches no rule that names a port, so it
-is dropped on the runner itself, and a ping would fail on every run.
-Each target the join waits for is probed on its own leg, and its four
-fields carry the leg's name: the gateway's, a member's shell, or a
-resolver's API. The targets that stand in for one another, the two
-resolvers, are one leg between them, probed in turn until one
-acknowledges the small segment, each under its own name. `up.*` is the
-runner sending towards the home: a small segment, then one filling the
-interface's MTU, with fragmentation forbidden, each read as
-acknowledged from the connection's `TCP_INFO`. `down.*` is the home
-sending to the runner: for a resolver, its status endpoint, which
-refuses a request with no session in a few hundred bytes, and its login
-page, which it serves to anyone; for the gateway, its SSH
-identification line and its TLS handshake, whose server flight carries
-the certificate chain; for another member's shell, its identification
-line and the reply to a post-quantum key exchange, whose ciphertext
-alone is 1088 bytes. The key exchange stops at that reply, before any
-authentication. The runner's share goes up in two writes of half a full
-segment each, the second once the first is acknowledged, so a path that
-drops full-size segments upward still delivers it, and the reply
-measures the downward direction alone. A server that offers no such
-exchange reads `short`.
-
-`small=ok` with `full=stalled` in one direction is a size fault in that
-direction. Both `ok` in both directions rules the MTU out for that leg.
-A small probe that fails as well is a path fault and says nothing about
-size. `full=short` is an exchange that completed without a packet of
-the MTU's size in it, which proves nothing either way. The same flow
-rules drop every ICMP message sent to a CI identity, "fragmentation
-needed" among them, so path MTU discovery never reaches the runner: on
-a CI leg, a path narrower than the overlay's MTU is a hard stall of
-every full-size segment, never a slower connection. A connect that
-fails reads `refused`, or `unreachable` when nothing answers for the
-address on the way (no route, or an ARP that goes unanswered), and any
-other failure reads as its `errno` name. The reading is a diagnostic:
+A field the reading could not read is the failure as one word: its
+`errno` name, or the exception's own. The reading is a diagnostic:
 nothing it finds fails the job, and it runs under a bound of its own
-inside the minute the join's deadline leaves before a caller's cap,
-each leg given an even share of what is left so that one that stalls
-leaves the others theirs. A reading the step's `timeout` ends still
-prints what it had taken, marked `cut=timeout`.
+inside the minute the join's deadline leaves before a caller's cap. A
+reading the step's `timeout` ends still prints what it had taken,
+marked `cut=timeout`.
 
 **A job that joined reads the paths again when it fails.** A path can
 lapse after the join has passed, so a failing job's reading at the join
@@ -213,8 +174,8 @@ it. The join's reading keeps what it was taken from in the job's
 temporary directory and exports `ZT_READING_KEPT`, naming that file, to
 the job's later steps. The last step of every job that joins runs on
 `failure()` wherever that variable is set, and takes the same reading
-again, printed as a `zt-reading(at-failure):` line under the join's
-deadline and a bound of its own step's. It never fails the job. `test_zerotier_action` finds every job
+again, printed as a `zt-reading(at-failure):` line under a bound of
+its own step's. It never fails the job. `test_zerotier_action` finds every job
 that joins in the workflows and runs that step after the action's own
 reading.
 

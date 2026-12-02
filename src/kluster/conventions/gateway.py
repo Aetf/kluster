@@ -92,11 +92,10 @@ ADGUARD_API_PORT = 80
 
 #: The gateway's own management ports, as reached over the overlay: the shell
 #: the desired-state push writes through, and the controller API the firewall
-#: resources call. Both terminate on the gateway itself. They are conventions
-#: because two declarations must agree on them: the overlay flow rules that
-#: admit `ci-physical` to exactly these ports, and the join's reading
-#: (`kluster.scripts.zt_reading`), which probes the gateway on them
-#: and cannot import the rules on the runner.
+#: resources call. Both terminate on the gateway itself. The overlay flow rules
+#: admit `ci-physical` to exactly these ports, and the shell a `physical` join
+#: waits for, which the workflows spell as text, has to be one the rules admit
+#: (`test_workflow_shape`).
 SSH_PORT = 22
 UNIFI_API_PORT = 443
 
