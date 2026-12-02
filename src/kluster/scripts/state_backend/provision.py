@@ -40,16 +40,9 @@ class DocumentIncomplete(RuntimeError):
 
     The FCOS stream metadata and the registry's token answer are both other
     projects' decisions, so a field they stop publishing is refused naming the
-    document (`what`), the descent asked for (`path`) and the first key that
-    was not there (`missing`), rather than surfacing as a `KeyError` several
-    levels into one expression.
+    document, the descent asked for and the first key that was not there,
+    rather than surfacing as a `KeyError` several levels into one expression.
     """
-
-    def __init__(self, message: str, *, what: str, path: tuple[str, ...], missing: str) -> None:
-        super().__init__(message)
-        self.what: str = what
-        self.path: tuple[str, ...] = path
-        self.missing: str = missing
 
 
 class DigestMissing(RuntimeError):
@@ -58,10 +51,6 @@ class DigestMissing(RuntimeError):
     An empty answer would otherwise be logged as a resolution, and the check
     that exists to catch a bad pin would report success.
     """
-
-    def __init__(self, message: str, *, image: str) -> None:
-        super().__init__(message)
-        self.image: str = image
 
 
 @dataclass(frozen=True)
@@ -105,9 +94,7 @@ def _descend(document: object, path: Sequence[str], *, what: str) -> object:
     found = document
     for step in path:
         if not isinstance(found, dict) or step not in found:
-            raise DocumentIncomplete(
-                f'{what} has no {".".join(path)}: nothing under {step}', what=what, path=tuple(path), missing=step
-            )
+            raise DocumentIncomplete(f'{what} has no {".".join(path)}: nothing under {step}')
         found = cast('dict[str, object]', found)[step]
     return found
 
@@ -116,7 +103,7 @@ def _string(document: object, key: str, *, what: str) -> str:
     """One non-empty string field of such a document, refused by name if absent."""
     value = cast('dict[str, object]', document).get(key) if isinstance(document, dict) else None
     if not isinstance(value, str) or not value:
-        raise DocumentIncomplete(f'{what} has no {key}, and holds {document!r}', what=what, path=(key,), missing=key)
+        raise DocumentIncomplete(f'{what} has no {key}, and holds {document!r}')
     return value
 
 
@@ -271,7 +258,7 @@ def _image_digest(repository: str, reference: str) -> str:
         # case below rather than a `KeyError` from inside a mapping.
         digest = response.headers.get(DIGEST_HEADER, '')
     if not digest:
-        raise DigestMissing(f'the registry answered for {image} without a {DIGEST_HEADER} header', image=image)
+        raise DigestMissing(f'the registry answered for {image} without a {DIGEST_HEADER} header')
     return str(digest)
 
 
