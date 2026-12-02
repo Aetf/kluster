@@ -1,4 +1,8 @@
-"""CI's Helm environment and the per-stack environment, as `manual_run` gives them.
+"""The manual-run preflight, CI's Helm environment and the per-stack environment, as `manual_run` gives them.
+
+The preflight's refusals are held here once, over the words a tool would
+pass through to `pulumi` and the checkout it would run from; each tool's own
+module holds that it calls it.
 
 The caller of each case carries a Helm configuration of its own, the way a
 workstation's shell does: homes elsewhere, and variables that name one of
@@ -12,16 +16,16 @@ refused.
 
 A ^C is the child's to answer when `started_leaving_sigint` starts it, held
 here once: `attached`, `operator-stack`'s driver and the drill start their
-commands through it. The main check, `manual_run.require_main`, the attached run and
-the refusal of a word that names a stack are held where their callers are:
-`test_operator_stack.py` and `test_ci_stack.py`, over a scratch forge and its
-clones, and `test_drill.py`.
+commands through it. The main check, `manual_run.require_main`, and the
+attached run are held where their callers are: `test_operator_stack.py` and
+`test_ci_stack.py`, over a scratch forge and its clones, and `test_drill.py`.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -178,15 +182,36 @@ def test_a_pulumi_environment_that_names_no_backend_is_refused(tmp_path: Path, b
             _ = environments.pulumi(stack)
 
 
-def test_helms_homes_are_an_empty_directory_of_the_runs_own_removed_with_it(tmp_path: Path) -> None:
-    with manual_run.helm_homes(tmp_path / 'checkout', prefix='case-') as directory:
+def test_helms_homes_are_an_empty_directory_of_the_runs_own_removed_with_it() -> None:
+    with manual_run.helm_homes(prefix='case-') as directory:
         assert list(directory.iterdir()) == []
         _ = (directory / 'repositories.yaml').write_text('written by the run\n')
 
     assert not directory.exists()
 
 
-def test_helms_homes_inside_the_checkout_are_refused_leaving_nothing(
+# --------------------------------------------------------------------------
+# The preflight.
+# --------------------------------------------------------------------------
+
+
+def test_a_checkout_the_preflight_passes_is_one_any_tool_may_run_from(tmp_path: Path) -> None:
+    manual_run.preflight(
+        tmp_path / 'kluster', passthrough=('dns', ['config', 'set', 'key', '--', '-s', 'dev', '-C', 'x'])
+    )
+
+
+@pytest.mark.parametrize('inside', ['.claude/workspaces/w', '.claude'])
+def test_a_checkout_under_claude_is_refused_naming_it(tmp_path: Path, inside: str) -> None:
+    checkout = tmp_path / 'kluster' / inside
+
+    with pytest.raises(manual_run.CheckRefused, match=r'under a \.claude/ directory') as refused:
+        manual_run.preflight(checkout)
+
+    assert str(checkout) in str(refused.value)
+
+
+def test_a_temporary_directory_inside_the_checkout_is_refused_naming_tmpdir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     checkout = tmp_path / 'checkout'
@@ -195,26 +220,60 @@ def test_helms_homes_inside_the_checkout_are_refused_leaving_nothing(
     monkeypatch.setenv('TMPDIR', str(inside))
     monkeypatch.setattr(tempfile, 'tempdir', None)
 
-    with (
-        pytest.raises(manual_run.HelmInCheckout, match='set TMPDIR outside the checkout'),
-        manual_run.helm_homes(checkout, prefix='case-'),
-    ):
-        pass
-
-    assert list(inside.iterdir()) == []
+    with pytest.raises(manual_run.CheckRefused, match='set TMPDIR outside the checkout'):
+        manual_run.preflight(checkout)
 
 
 @pytest.mark.parametrize(
-    'args',
+    ('args', 'naming'),
     [
-        ['--color', 'never', 'config', 'copy', '-d', 'dns'],
-        ['-v', '1', 'config', 'cp', '--dest', 'dns'],
-        ['config', 'copy', '--dest=dns'],
+        (['preview', '--stack', 'dns'], '--stack'),
+        (['preview', '--stack=dns'], '--stack=dns'),
+        (['preview', '-s', 'dns'], '-s'),
+        (['preview', '-sdns'], '-sdns'),
+        (['up', '-ys', 'dns'], '-ys'),
+        # `config cp` names the stack it writes with `--dest`.
+        (['config', 'cp', '--dest', 'dns'], '--dest'),
+        (['config', 'cp', '--dest=dns'], '--dest=dns'),
+        (['config', 'cp', '-d', 'dns'], '-d'),
+        # A flag, or a flag and its value, between the command's words.
+        (['config', '--color=never', 'cp', '--dest', 'dns'], '--dest'),
+        (['config', '--color', 'never', 'cp', '-d', 'dns'], '-d'),
+        # A global flag and its value ahead of the command's words.
+        (['--color', 'never', 'config', 'cp', '-d', 'dns'], '-d'),
+        (['--color=never', 'config', 'cp', '--dest=dns'], '--dest=dns'),
+        (['-v', '1', 'config', 'cp', '--dest', 'dns'], '--dest'),
+        # `config copy` is the command, `cp` its alias.
+        (['config', 'copy', '-d', 'dns'], '-d'),
+        (['config', 'copy', '--dest=dns'], '--dest=dns'),
+        (['--color', 'never', 'config', 'copy', '-d', 'dns'], '-d'),
     ],
-    ids=['global-copy-d', 'global-cp-dest', 'copy-dest='],
 )
-def test_a_config_copy_destination_is_a_stack_word_wherever_global_flags_put_config(args: list[str]) -> None:
-    assert manual_run.stack_word(args) is not None
+def test_a_word_that_names_a_stack_is_refused_naming_it(tmp_path: Path, args: list[str], naming: str) -> None:
+    with pytest.raises(manual_run.CheckRefused, match=f'`{re.escape(naming)}` names a stack'):
+        manual_run.preflight(tmp_path / 'kluster', passthrough=('physical', args))
+
+
+@pytest.mark.parametrize(
+    'naming',
+    [
+        '-C',
+        '-yC',
+        '--cwd',
+        '--cwd=/elsewhere/old-clone',
+        '--config-file',
+        '--config-file=Pulumi.other.yaml',
+        '--client',
+        '--client=127.0.0.1:50051',
+    ],
+)
+def test_a_word_that_points_pulumi_at_another_program_or_configuration_is_refused_naming_it(
+    tmp_path: Path, naming: str
+) -> None:
+    args = ['up', naming] if '=' in naming else ['up', naming, '/elsewhere/old-clone']
+
+    with pytest.raises(manual_run.CheckRefused, match=f'`{re.escape(naming)}` points pulumi at another program'):
+        manual_run.preflight(tmp_path / 'kluster', passthrough=('k8s-base', args))
 
 
 @pytest.mark.parametrize(('code', 'status'), [(0, 0), (1, 1), (-signal.SIGTERM, 128 + signal.SIGTERM)])

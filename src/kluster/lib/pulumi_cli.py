@@ -7,7 +7,9 @@ CLI (`mise.toml`) rather than the automation API, and both need the checkout
 that holds `Pulumi.yaml`, so the runner and that lookup live here, below both.
 
 A refusal is `PulumiRefused`, a run that outlasts its bound included, which is
-refused as its own kind of it (`StoppedAtBound`). Each caller says what a
+refused as its own kind of it (`StoppedAtBound`). It quotes the run's standard
+error and never its standard output, which is the command's answer and can
+carry secrets: a `--show-secrets` read, a stack export. Each caller says what a
 refusal means in its own terms: the `credentials` package turns it into a
 slot that would not take the value (`SlotRefused`), and a run stopped at its
 bound into a backend that did not answer in time; the restore turns either
@@ -90,6 +92,10 @@ def run_pulumi(
     before the run names the same three, so the wait has an explanation
     while it lasts. With no `timeout` the bound is `TIMEOUT`, read when the
     run starts, so a harness that replaces the constant bounds every run.
+
+    **A run that fails is refused quoting the last line of its standard
+    error**, or, where that is empty, naming its exit status. Its standard
+    output is never quoted: it is the command's answer, a secret among it.
     """
     bound = TIMEOUT if timeout is None else timeout
     command = f'`pulumi {" ".join(args)}`'
@@ -114,8 +120,12 @@ def run_pulumi(
             'does not reject -- ends a run this way'
         ) from exc
     if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout).strip().splitlines()
-        raise PulumiRefused(f'{command} failed: {detail[-1] if detail else completed.returncode}')
+        detail = completed.stderr.strip().splitlines()
+        if not detail:
+            raise PulumiRefused(
+                f'{command} failed with exit status {completed.returncode} and nothing on its standard error'
+            )
+        raise PulumiRefused(f'{command} failed: {detail[-1]}')
     return completed.stdout
 
 

@@ -4,9 +4,11 @@
     drill rebuild <step>     run one step again from its first part: 0 to 9, or `pass`
 
 Run as `mise x -- uv run drill rebuild` from the root of the checkout that
-holds `.credentials/`, as every command of operations.md §3.5 is. A run under
-a `.claude/` directory, where `jj` workspaces live, is refused: the slots do
-not answer there, and the run's directory would be the workspace's.
+holds `.credentials/`, as every command of operations.md §3.5 is. Before
+anything else, the manual-run preflight refuses a run under a `.claude/`
+directory, where `jj` workspaces live, since the slots do not answer there and
+the run's directory would be the workspace's; and a temporary directory inside
+the checkout (`manual_run.preflight`).
 """
 
 from __future__ import annotations
@@ -83,11 +85,6 @@ def rebuild(
     `configure` adjusts each step's context before its first part runs, as a
     case points the client configurations into its own directory.
     """
-    if '.claude' in checkout.absolute().parts:
-        say(
-            f'{checkout} is under a .claude/ directory, where jj workspaces live: run from the checkout that holds .credentials/.'
-        )
-        return REFUSED
     directory = checkout / record.DIRECTORY
     kept = record.Record.open(directory)
     environments = manual_run.Environments(base=base, helm=helm, physical=physical)
@@ -176,8 +173,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     checkout = workstation.repo_root()
     try:
-        with manual_run.helm_homes(checkout, prefix='drill-helm-') as helm:
-            return rebuild(checkout, args.step, base=dict(os.environ), helm=helm)
-    except manual_run.HelmInCheckout as exc:
+        manual_run.preflight(checkout)
+    except manual_run.CheckRefused as exc:
         print(exc, file=sys.stderr)
         return REFUSED
+    with manual_run.helm_homes(prefix='drill-helm-') as helm:
+        return rebuild(checkout, args.step, base=dict(os.environ), helm=helm)

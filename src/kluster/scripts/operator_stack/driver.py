@@ -6,14 +6,15 @@ What every run shares (framework/pulumi.md §3.3):
     stack's backend and the operator passphrase, and none of the
     caller's variables that could steer `pulumi` or its backend
     (`kluster.lib.stack_environment`); and CI's Helm environment over it,
-    Helm's homes under an empty directory of the run's own and none of the
-    caller's Helm settings (`manual_run.ci_helm`).
+    Helm's homes under the empty directory the command line hands the run
+    and none of the caller's Helm settings (`manual_run.ci_helm`).
 -   **Every command starts from the forge's `main`**: a working copy behind
     it is refused before `pulumi` starts (`manual_run.require_main`).
--   **The stack is the driver's argument**, never a flag it passes through
-    (`manual_run.stack_word`), nor is the program or the stack's
-    configuration file (`manual_run.elsewhere_word`), and a run refuses
+-   **The stack is the driver's argument**, never a flag it passes through,
+    nor is the program or the stack's configuration file; and a run refuses
     inside a `jj` workspace under `.claude/`, where the slots do not answer.
+    The command line holds all three, and a temporary directory inside the
+    checkout, before the run opens (`manual_run.preflight`).
 -   **`plan` is a refreshed preview** that exits 0 when nothing is planned
     and 1 when something is. Where the refreshed preview plans no step, a
     second preview, without a refresh, reads what an `up` would write with
@@ -42,11 +43,9 @@ import enum
 import json
 import logging
 import os
-import shutil
 import subprocess as sp
 import tempfile
 import time
-import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -73,10 +72,6 @@ FAILED = 2
 RESTORE_OWED = 3
 BACKEND_SILENT = 4
 
-#: How long one captured `pulumi` query — an export, a config read — may take.
-#: Every one of them reads the backend, so this is a network timeout.
-TIMEOUT = 120
-
 #: The step operations that change nothing: the engine's own `HasChanges` in
 #: `pkg/engine/update.go` counts every operation in a summary but these. A
 #: refresh's own steps are not in the summary at all.
@@ -101,8 +96,6 @@ FOUND = 'found'
 class Why(enum.Enum):
     """Why the driver refused a run."""
 
-    #: A `pulumi` query the driver needed an answer from failed.
-    PULUMI_FAILED = 'pulumi failed'
     #: The preview itself exited non-zero.
     PREVIEW_FAILED = 'preview failed'
     #: A line of the preview is not an engine event.
@@ -115,8 +108,6 @@ class Why(enum.Enum):
     PREVIEW_COUNTS_NOTHING = 'preview counts nothing'
     #: The preview names changing steps that its summary does not count.
     PREVIEW_DISAGREES = 'preview disagrees'
-    #: The run was started under a `.claude/` directory, where workspaces live.
-    UNDER_WORKSPACES = 'under workspaces'
     #: `--force` or `--replace` was given for a stack that holds no box.
     NO_BOX = 'no box'
     #: The preview creates a box beside a reserved address the state does not hold.
@@ -125,10 +116,6 @@ class Why(enum.Enum):
     REPLACES_AN_IMPORT = 'replaces an import'
     #: A passthrough named no `pulumi` command first.
     NO_COMMAND = 'no command'
-    #: A passthrough named a stack, or may have.
-    NAMES_A_STACK = 'names a stack'
-    #: A passthrough pointed `pulumi` at another program or configuration.
-    POINTS_ELSEWHERE = 'points elsewhere'
     #: A passthrough would import into a stack whose state is committed.
     IMPORTS_UNMARKED = 'imports unmarked'
     #: The preview without a refresh exited with neither 0 nor a step's refusal.
@@ -136,15 +123,10 @@ class Why(enum.Enum):
     #: The preview without a refresh does not say what an `up` would write.
     #: Its reading's own, it goes with `kluster.lib.state_only`.
     UNREFRESHED_UNREADABLE = 'preview without a refresh unreadable'
-    #: The temporary directory for that preview's event log is inside the
-    #: checkout. Its reading's own, it goes with `kluster.lib.state_only`.
-    UNREFRESHED_LOG_IN_CHECKOUT = 'preview without a refresh logs into the checkout'
-    #: The temporary directory for the run's Helm homes is inside the checkout.
-    HELM_IN_CHECKOUT = 'helm homes in the checkout'
 
 
 class Refused(RuntimeError):
-    """The run would not start, or `pulumi` failed where the driver needed an answer.
+    """The run would not start, or a preview did not say what it planned.
 
     `why` says which: one of the driver's own reasons, or, for a working copy
     a run may not start from, the working-copy check's, with its `remedy` as
@@ -178,7 +160,7 @@ class Pulumi(Protocol):
         ...
 
     def capture(self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str]) -> str:
-        """Run `pulumi` for its standard output, refused as `Refused` when it fails."""
+        """Run `pulumi` for its standard output, refused as `pulumi_cli.PulumiRefused` when it fails or outlasts its bound."""
         ...
 
 
@@ -197,6 +179,11 @@ class Cli:
     **A ^C is `pulumi`'s to answer** in a run handed to `stream` or `events`
     (`manual_run.started_leaving_sigint`): cancelling gracefully, it records
     the steps in flight and releases its lock.
+
+    **A query is `pulumi_cli.run_pulumi`'s** (`capture`): bounded, and
+    refused as `pulumi_cli.PulumiRefused` naming the command when it fails,
+    and the backend too when it does not answer in time. The refusal never
+    quotes the query's output, which carries secrets.
     """
 
     clock: Callable[[], float] = time.time
@@ -216,12 +203,9 @@ class Cli:
     def _observed(
         self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str], stdout: int | None, doing: str, shown: bool
     ) -> tuple[int, str]:
-        with progress.observed(doing, shown=shown, clock=self.clock, cwd=cwd) as observation:
-            # Ahead of any `--`, past which a word is not a flag.
-            args = list(args)
-            at = args.index('--') if '--' in args else len(args)
+        with progress.observed(doing, shown=shown, clock=self.clock) as observation:
             return self._run(
-                [*args[:at], *observation.args, *args[at:]],
+                manual_run.ahead_of_double_dash(args, observation.args),
                 cwd=cwd,
                 env=dict(env) | observation.env,
                 stdout=stdout,
@@ -248,23 +232,7 @@ class Cli:
                 return child.returncode, printed or ''
 
     def capture(self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str]) -> str:
-        completed = sp.run(
-            ['pulumi', *args, '--non-interactive'],
-            cwd=cwd,
-            env=dict(env),
-            capture_output=True,
-            text=True,
-            timeout=TIMEOUT,
-            check=False,
-        )
-        if completed.returncode != 0:
-            # Standard error, never standard output: every query here is one
-            # whose output carries secrets.
-            raise Refused(
-                f'`pulumi {" ".join(args[:2])}` failed: {completed.stderr.strip() or completed.returncode}',
-                why=Why.PULUMI_FAILED,
-            )
-        return completed.stdout
+        return pulumi_cli.run_pulumi(args, cwd=cwd, env=pulumi_cli.WholeEnvironment(env), stdin=None)
 
 
 def ask(question: str) -> bool:
@@ -436,6 +404,10 @@ class Run:
     checkout: Path
     #: The variables the stack's runs are given (`stack_environment`).
     variables: Mapping[str, str] = field(repr=False)
+    #: The directory Helm's homes are under for every `pulumi` run of the stack
+    #: (`manual_run.ci_helm`): the command line's, empty when the run opens
+    #: and removed with it (`manual_run.helm_homes`).
+    helm_homes: Path = field(repr=False)
     pulumi: Pulumi = field(default_factory=Cli)
     confirm: Callable[[str], bool] = ask
     #: The environment the driver itself was started in, which every run
@@ -443,45 +415,23 @@ class Run:
     base: Mapping[str, str] = field(default_factory=lambda: dict(os.environ), repr=False)
     #: The stack's own gate, where it has one (`appliance`).
     gate: appliance.Gate | None = None
-    #: The directory Helm's homes are under for every `pulumi` run of the stack
-    #: (`manual_run.ci_helm`): a fresh temporary directory, made empty with
-    #: the run and removed with it, on every way out the driver lives through.
-    #: A driver ended by a signal it does not handle (SIGKILL, SIGTERM, a
-    #: hang-up) leaves it in the temporary directory, as it leaves its
-    #: progress log (`progress.observed`).
-    helm_homes: Path = field(init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        """Make the run's Helm directory, refused inside the checkout, where `jj` would snapshot what Helm writes."""
-        helm = Path(tempfile.mkdtemp(prefix='operator-stack-helm-'))
-        if helm.resolve().is_relative_to(self.checkout.resolve()):
-            helm.rmdir()
-            raise Refused(
-                f'the temporary directory {helm} is inside {self.checkout}, where `jj` would snapshot what Helm '
-                f'writes in a run of {self.stack}: set TMPDIR outside the checkout',
-                why=Why.HELM_IN_CHECKOUT,
-            )
-        self.helm_homes = helm
-        _ = weakref.finalize(self, shutil.rmtree, helm, ignore_errors=True)
 
     @classmethod
-    def open(cls, stack: str, checkout: Path, **overrides: Any) -> Run:
+    def open(cls, stack: str, checkout: Path, *, helm_homes: Path, **overrides: Any) -> Run:
         """The run of `stack` from `checkout`, refused where the checkout holds no slots.
 
-        A `jj` workspace sits under the primary checkout's `.claude/`, holds no
-        slots of its own, and is not where a checkpoint lands, so a run there
-        is refused before any slot is looked for.
+        `checkout` has passed the manual-run preflight (`manual_run.preflight`),
+        which refuses a `jj` workspace under the primary checkout's `.claude/`:
+        it holds no slots of its own, and is not where a checkpoint lands.
         """
-        if '.claude' in checkout.absolute().parts:
-            raise Refused(
-                f'{checkout} is under a .claude/ directory, which is where jj workspaces live: the slots do not '
-                'answer there. Run from the checkout that holds .credentials/.',
-                why=Why.UNDER_WORKSPACES,
-            )
         if stack == appliance.STACK and 'gate' not in overrides:
             overrides['gate'] = appliance.Gate.for_checkout(checkout)
         run = cls(
-            stack=stack, checkout=checkout, variables=stack_environment.operator_variables(stack, checkout), **overrides
+            stack=stack,
+            checkout=checkout,
+            variables=stack_environment.operator_variables(stack, checkout),
+            helm_homes=helm_homes,
+            **overrides,
         )
         if run.committed:
             # A `file://` backend refuses a root that does not exist, and the
@@ -604,28 +554,19 @@ class Run:
         )
 
     def passthrough(self, args: Sequence[str]) -> int:
-        """`pulumi <args>` against this stack, under its environment."""
+        """`pulumi <args>` against this stack, under its environment.
+
+        The words that name a stack, or point `pulumi` elsewhere, are the
+        command line's preflight's to refuse (`manual_run.preflight`).
+        """
         if not args or args[0].startswith('-'):
             raise Refused(
                 f'name the pulumi command first, as in `operator-stack {self.stack} pulumi stack --show-urns`',
                 why=Why.NO_COMMAND,
             )
-        named = manual_run.stack_word(args)
-        if named is not None:
-            raise Refused(
-                f'`{named}` names a stack, or may: this run is against {self.stack} alone', why=Why.NAMES_A_STACK
-            )
-        named = manual_run.elsewhere_word(args)
-        if named is not None:
-            raise Refused(
-                f'`{named}` points pulumi at another program or configuration: this run is of the program in '
-                f"{self.checkout}, under the {self.stack} stack's own configuration",
-                why=Why.POINTS_ELSEWHERE,
-            )
-        words = _words(args)
         # `import` among the words wherever it stands, `stack import` and a
-        # global flag's value ahead of it included (`_words`).
-        imports = 'import' in words
+        # global flag's value ahead of it included (`manual_run.command_words`).
+        imports = 'import' in manual_run.command_words(args)
         if self.committed and imports:
             raise Refused(
                 f'the {self.stack} stack keeps its state in this repository, and `pulumi {" ".join(args)}` '
@@ -699,11 +640,12 @@ class Run:
         resource and planned, and so is a step it plans that the refreshed
         preview did not. Its event log goes in a fresh temporary directory,
         removed on every way out the driver lives through, and holds every
-        value the program does not mark secret. One that resolves inside the
-        checkout refuses the run, since the reading cannot go on without its
-        log and `jj` would snapshot the log there. Any other exit than 0 and a
-        step's refusal, and a record that does not say what an `up` writes,
-        refuse it too: "nothing to write" is the answer that stays quiet.
+        value the program does not mark secret; the command line's preflight
+        has held the temporary directory outside the checkout, where `jj`
+        would snapshot the log (`manual_run.preflight`). Any other exit than 0
+        and a step's refusal, and a record that does not say what an `up`
+        writes, refuse the run: "nothing to write" is the answer that stays
+        quiet.
         """
         # The fields are read off a second preview, without a refresh, and not
         # off the refreshed one. The comparison is the program's registration
@@ -726,12 +668,6 @@ class Run:
             self.stack,
         )
         with tempfile.TemporaryDirectory(prefix='operator-stack-state-only-') as directory:
-            if Path(directory).resolve().is_relative_to(self.checkout.resolve()):
-                raise Refused(
-                    f'the temporary directory {directory} is inside {self.checkout}, where `jj` would snapshot the '
-                    f'event log of the preview of {self.stack} without a refresh: set TMPDIR outside the checkout',
-                    why=Why.UNREFRESHED_LOG_IN_CHECKOUT,
-                )
             events = Path(directory) / 'events.jsonl'
             # No `doing`: `--event-log` names one file, and that file is the
             # reading's, so `progress` cannot hand the run a log of its own.
@@ -857,21 +793,3 @@ class Run:
                 if value not in known:
                     secrets[f'{where} before the command'] = value
         return checkpoint.cleartext(document, secrets) + checkpoint.undeclared(document)
-
-
-def _flags(args: Sequence[str]) -> list[str]:
-    """The words of `args` ahead of a `--`, past which a word is an argument rather than a flag."""
-    return list(args[: args.index('--')] if '--' in args else args)
-
-
-def _words(args: Sequence[str]) -> list[str]:
-    """Every word of `args` ahead of a `--` that is not a flag.
-
-    `pulumi` takes a flag anywhere among a command's words, so a refusal that
-    read only the words ahead of the first flag would miss
-    `stack --color=never import`. A flag's value written as a word of its own
-    (`--color never`) is among these too, since which flags take a value is
-    `pulumi`'s to know: a refusal asks whether a word is among them rather
-    than where it stands, which such a value cannot hide.
-    """
-    return [arg for arg in _flags(args) if not arg.startswith('-')]

@@ -34,6 +34,7 @@ from kluster.lib.versions import (
     ProjectFile,
     SourcePin,
     Versions,
+    read_project,
     versions,
 )
 from kluster.scripts.update_crds import sources
@@ -100,6 +101,16 @@ def pinned() -> Iterator[None]:
 def project_block() -> dict[str, object]:
     """The `config:` block of the repository's own `Pulumi.yaml`, loaded as `update_crds` loads it."""
     return sources.read_config(ROOT / 'Pulumi.yaml')
+
+
+def test_a_project_file_with_no_config_block_is_refused_by_name(tmp_path: Path) -> None:
+    # Read as a block that pins nothing, it would send its reader to the pin
+    # the refusal names rather than to the file.
+    project = tmp_path / 'Pulumi.yaml'
+    _ = project.write_text('name: kluster\nruntime: python\n')
+
+    with pytest.raises(RuntimeError, match=r'has no `config:` block'):
+        _ = read_project(project)
 
 
 def test_every_kind_shares_one_namespace_and_differs_by_key_prefix() -> None:

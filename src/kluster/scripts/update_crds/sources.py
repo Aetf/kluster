@@ -5,8 +5,8 @@ release asset, and — Cilium — as YAML that exists only in the source tree.
 None of them reads a live cluster: what the bundle describes is the chart set
 this repository pins, not whatever happens to be installed somewhere.
 
-The pins are read out of `Pulumi.yaml` (`read_project`), through the parser
-the stack program reads them with, so the script and the program cannot
+The pins are read out of `Pulumi.yaml` (`kluster.lib.versions.read_project`),
+through the parser the stack program reads them with, so the script and the program cannot
 disagree on a pin's shape.
 """
 
@@ -34,7 +34,7 @@ from ruamel.yaml import YAML
 from tqdm import tqdm
 
 from kluster.lib import stack_environment, workstation
-from kluster.lib.versions import ChartPin, ProjectFile
+from kluster.lib.versions import ChartPin
 from kluster.scripts import manual_run
 from kluster.scripts.update_crds import pins, spellings
 from kluster.scripts.update_crds.pins import SourceTree
@@ -208,16 +208,6 @@ def read_config(path: Path, *, required: bool = True) -> dict[str, object]:
     if not isinstance(config, dict):
         raise RuntimeError(f'{path} has no `config:` block')
     return cast('dict[str, object]', config)
-
-
-def read_project(path: Path) -> ProjectFile:
-    """The `versions:` block of the `Pulumi.yaml` at `path`, as `kluster.lib.versions` reads it.
-
-    The file rather than `pulumi config`: the CLI answers only for a selected
-    stack, which means reaching the state backend and holding its passphrase,
-    and a pin needs neither.
-    """
-    return ProjectFile(read_config(path))
 
 
 #: The `packages:` entry of `Pulumi.yaml` the bundle is the manifest of, and

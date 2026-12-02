@@ -6,6 +6,12 @@ the estate's backend set on the step that runs `pulumi`. A run started on a
 workstation has none of these for free, and each tool that starts one takes
 them from here:
 
+-   **`preflight`**: what a run may not start from or with, checked once at
+    a tool's entry, ahead of anything the run makes: a checkout under
+    `.claude/`, a temporary directory inside the checkout, and a word passed
+    through to `pulumi` that names a stack (`stack_word`) or points it
+    elsewhere (`elsewhere_word`). Every temporary directory a tool makes
+    after it is a plain one.
 -   **`require_main`**: the working copy holds the forge's current `main`.
     A run from an older one plans against older code, and for a stack whose
     state is committed, against an older checkpoint too.
@@ -31,11 +37,12 @@ them from here:
     a stack, which a tool that runs one stack refuses; and `elsewhere_word`,
     one that points `pulumi` at another program or configuration.
 
-`operator-stack` applies the main check and the Helm half around every run,
-and `update_crds` the Helm half around every `helm` it starts. `ci-stack`
-applies all of them around every run of a stack CI deploys, the drill around
-each command of a rebuild, and `perf record` takes the environment and the
-main check for its read of `physical`.
+`ci-stack`, `operator-stack`, the drill and `perf record` each call the
+preflight at their entry. `operator-stack` applies the main check and the
+Helm half around every run, and `update_crds` the Helm half around every
+`helm` it starts. `ci-stack` applies all of them around every run of a stack
+CI deploys, the drill around each command of a rebuild, and `perf record`
+takes the environment and the main check for its read of `physical`.
 """
 
 from __future__ import annotations
@@ -74,7 +81,7 @@ HELM_HOMES = {'HELM_CONFIG_HOME': 'config', 'HELM_CACHE_HOME': 'cache', 'HELM_DA
 
 
 class Unready(enum.Enum):
-    """Why a working copy is not one a run may start from."""
+    """Why a run by hand may not start: from this working copy, or with these words."""
 
     #: The forge's `main` answered with no commit.
     NO_MAIN = 'no main'
@@ -87,6 +94,14 @@ class Unready(enum.Enum):
     CONFLICTED = 'conflicted'
     #: A `git` or `jj` query failed, a stale working copy among them.
     UNREADABLE = 'unreadable'
+    #: The checkout is under a `.claude/` directory, where workspaces live.
+    UNDER_WORKSPACES = 'under workspaces'
+    #: The temporary directory is inside the checkout.
+    TEMPORARY_IN_CHECKOUT = 'temporary directory in the checkout'
+    #: A word passed through to `pulumi` names a stack, or may.
+    NAMES_A_STACK = 'names a stack'
+    #: A word passed through points `pulumi` at another program or configuration.
+    POINTS_ELSEWHERE = 'points elsewhere'
 
 
 #: A remedy: the commands that clear a refusal, in the order they run.
@@ -99,7 +114,7 @@ def spelled(remedy: Remedy) -> str:
 
 
 class CheckRefused(RuntimeError):
-    """The working copy is not one a run may start from.
+    """A run by hand may not start: from this working copy, or with these words.
 
     `why` says which, and `remedy` is what clears it, as commands rather than
     words, so a reader can run them and a case can hold them to the tool's own
@@ -110,6 +125,55 @@ class CheckRefused(RuntimeError):
         super().__init__(message)
         self.why: Unready = why
         self.remedy: Remedy = remedy
+
+
+# --------------------------------------------------------------------------
+# What a run may not start from, or with.
+# --------------------------------------------------------------------------
+
+
+def preflight(checkout: Path, *, passthrough: tuple[str, Sequence[str]] | None = None) -> None:
+    """Refuse, as `CheckRefused`, a run by hand that may not start from `checkout`, or with the words it passes through.
+
+    Every tool that runs a stack by hand calls it once, at its entry, before
+    it makes anything. In this order, it refuses:
+
+    -   a checkout under a `.claude/` directory, which is where `jj`
+        workspaces live: the slots do not answer there;
+    -   in `passthrough`, a tool's stack and the words it passes through to
+        `pulumi` against it, a word that names a stack (`stack_word`) or
+        points `pulumi` at another program or configuration
+        (`elsewhere_word`). A tool that passes no words through gives none;
+    -   a temporary directory (`tempfile.gettempdir`, which `TMPDIR` sets)
+        inside the checkout, where `jj` would snapshot whatever a run
+        writes there: Helm's homes, a preview's event log. Every temporary
+        directory a tool makes is under it, so none is checked again.
+    """
+    if '.claude' in checkout.absolute().parts:
+        raise CheckRefused(
+            f'{checkout} is under a .claude/ directory, which is where jj workspaces live: the slots do not answer '
+            'there. Run from the checkout that holds .credentials/.',
+            why=Unready.UNDER_WORKSPACES,
+        )
+    if passthrough is not None:
+        stack, args = passthrough
+        if (word := stack_word(args)) is not None:
+            raise CheckRefused(
+                f'`{word}` names a stack, or may: this run is against {stack} alone', why=Unready.NAMES_A_STACK
+            )
+        if (word := elsewhere_word(args)) is not None:
+            raise CheckRefused(
+                f'`{word}` points pulumi at another program or configuration: this run is of the program in '
+                f"{checkout}, under the {stack} stack's own configuration",
+                why=Unready.POINTS_ELSEWHERE,
+            )
+    temporary = Path(tempfile.gettempdir())
+    if temporary.resolve().is_relative_to(checkout.resolve()):
+        raise CheckRefused(
+            f'the temporary directory {temporary} is inside {checkout}, where `jj` would snapshot what a run '
+            'writes there: set TMPDIR outside the checkout',
+            why=Unready.TEMPORARY_IN_CHECKOUT,
+        )
 
 
 # --------------------------------------------------------------------------
@@ -210,27 +274,17 @@ def ci_helm(base: Mapping[str, str], directory: Path) -> dict[str, str]:
     return kept | {name: str(directory / under) for name, under in HELM_HOMES.items()}
 
 
-class HelmInCheckout(stack_environment.EnvironmentRefused):
-    """The temporary directory for Helm's homes resolves inside the checkout, where `jj` would snapshot it."""
-
-
 @contextlib.contextmanager
-def helm_homes(checkout: Path, *, prefix: str) -> Generator[Path]:
-    """A directory of the run's own for Helm's homes: empty, outside `checkout`, and removed on the way out.
+def helm_homes(*, prefix: str) -> Generator[Path]:
+    """A directory of the run's own for Helm's homes: empty, and removed on the way out.
 
-    One that resolves inside `checkout` is refused (`HelmInCheckout`), since
-    what Helm writes there would enter the next `jj` snapshot. The directory
-    goes on every way out the caller lives through; a caller ended by a signal
-    it does not handle (SIGKILL, SIGTERM, a hang-up) leaves it in the
-    temporary directory.
+    It is in the temporary directory, which `preflight` has held outside the
+    checkout. The directory goes on every way out the caller lives through;
+    a caller ended by a signal it does not handle (SIGKILL, SIGTERM, a
+    hang-up) leaves it in the temporary directory.
     """
     directory = Path(tempfile.mkdtemp(prefix=prefix))
     try:
-        if directory.resolve().is_relative_to(checkout.resolve()):
-            raise HelmInCheckout(
-                f'the temporary directory {directory} is inside {checkout}, where `jj` would snapshot what Helm '
-                'writes: set TMPDIR outside the checkout'
-            )
         yield directory
     finally:
         shutil.rmtree(directory, ignore_errors=True)
@@ -394,9 +448,8 @@ def stack_word(args: Sequence[str]) -> str | None:
     alias a release adds does not reopen it: no other `config` subcommand
     takes either flag.
     """
-    flags = _flags(args)
-    copies = 'config' in (arg for arg in flags if not arg.startswith('-'))
-    for arg in flags:
+    copies = 'config' in command_words(args)
+    for arg in _flags(args):
         if (
             _short_cluster(arg, 's')
             or _long(arg, '--stack')
@@ -424,10 +477,27 @@ def elsewhere_word(args: Sequence[str]) -> str | None:
 
 
 def with_stack(args: Sequence[str], stack: str) -> list[str]:
-    """`args` with `--stack <stack>` ahead of any `--`, past which a word is not a flag."""
-    args = list(args)
-    at = args.index('--') if '--' in args else len(args)
-    return [*args[:at], '--stack', stack, *args[at:]]
+    """`args` with `--stack <stack>` ahead of any `--`."""
+    return ahead_of_double_dash(args, ['--stack', stack])
+
+
+def ahead_of_double_dash(args: Sequence[str], words: Sequence[str]) -> list[str]:
+    """`args` with `words` added ahead of any `--`, past which a word is not a flag."""
+    at = list(args).index('--') if '--' in args else len(args)
+    return [*args[:at], *words, *args[at:]]
+
+
+def command_words(args: Sequence[str]) -> list[str]:
+    """Every word of `args` ahead of a `--` that is not a flag.
+
+    `pulumi` takes a flag anywhere among a command's words, so a refusal that
+    read only the words ahead of the first flag would miss
+    `stack --color=never import`. A flag's value written as a word of its own
+    (`--color never`) is among these too, since which flags take a value is
+    `pulumi`'s to know: a refusal asks whether a word is among them rather
+    than where it stands, which such a value cannot hide.
+    """
+    return [arg for arg in _flags(args) if not arg.startswith('-')]
 
 
 def _flags(args: Sequence[str]) -> list[str]:

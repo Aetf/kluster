@@ -34,7 +34,7 @@ from typing import Any, Literal, cast
 
 from kluster import conventions
 from kluster.conventions import backup, schedule, sealed
-from kluster.lib import versions, workstation
+from kluster.lib import stack_addresses, versions, workstation
 from kluster.lib.monitoring.vmsingle import vmsingle_workload
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import devices
@@ -43,7 +43,6 @@ from kluster.scripts.drill.readings import NoReading, Reading
 from kluster.scripts.drill.record import Record, Verdict, now
 from kluster.scripts.drill.tools import Completed, Mode, Session
 from kluster.scripts.perf import cluster
-from kluster.scripts.update_crds import sources
 
 PASS, FAIL, NO_READING = Verdict.PASS, Verdict.FAIL, Verdict.NO_READING
 
@@ -147,17 +146,24 @@ class Context:
         return self.pulumi(PHYSICAL, 'stack', 'output', name, *(['--json'] if json_form else []))
 
     def node_addresses(self) -> dict[str, str] | NoReading:
-        """Each cloud node's VCN address, from `physical`'s `node_private_ips`."""
-        done = self.output(conventions.PHYSICAL_OUTPUTS.node_private_ips, json_form=True)
+        """Each cloud node's VCN address, from `physical`'s `node_private_ips`, read as `perf` reads it.
+
+        Anything but a mapping of names to IPv4 addresses is no reading
+        (`stack_addresses.usable_addresses`), saying what it held and never
+        the value itself.
+        """
+        output = conventions.PHYSICAL_OUTPUTS.node_private_ips
+        done = self.output(output, json_form=True)
         if not done.ok:
-            return readings.failed(done, 'the read of node_private_ips')
+            return readings.failed(done, f'the read of {output}')
         try:
             found = cast('object', json.loads(done.out or 'null'))
         except ValueError:
-            return NoReading('what node_private_ips printed is not JSON')
-        if not isinstance(found, dict) or not found:
-            return NoReading('node_private_ips holds no address')
-        return {str(name): str(address) for name, address in cast('dict[str, object]', found).items()}
+            return NoReading(f'what {output} printed is not JSON')
+        try:
+            return stack_addresses.usable_addresses(output, 4, found)
+        except stack_addresses.UnusableAddressOutput as exc:
+            return NoReading(str(exc))
 
     def sealing(self) -> Completed:
         return self.run(
@@ -795,7 +801,7 @@ def _clients(ctx: Context) -> Verdict:
 
 
 def _talos_pin(ctx: Context) -> str:
-    return versions.Versions(sources.read_project(ctx.checkout / 'Pulumi.yaml')).talos
+    return versions.Versions(versions.read_project(ctx.checkout / 'Pulumi.yaml')).talos
 
 
 def _all_nodes(ctx: Context) -> list[str] | None:

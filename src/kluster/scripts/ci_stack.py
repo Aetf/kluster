@@ -11,16 +11,18 @@ The stack is the first argument, one of the stacks CI deploys: the census
 `--stack <stack>` added ahead of any `--`, and nothing else added. Before
 `pulumi` starts, in this order:
 
-1.  a run under a `.claude/` directory, where `jj` workspaces live, is
-    refused: the slots do not answer there;
-2.  a word that names a stack is refused (`manual_run.stack_word`), and so
-    is one that points `pulumi` at another program or configuration
-    (`manual_run.elsewhere_word`): `-C`/`--cwd`, `--config-file`, `--client`;
-3.  the environment is the stack's own (`manual_run.Environments`): its
+1.  the manual-run preflight (`manual_run.preflight`): a run under a
+    `.claude/` directory, where `jj` workspaces live, is refused, since the
+    slots do not answer there; so is a word that names a stack
+    (`manual_run.stack_word`), and one that points `pulumi` at another
+    program or configuration (`manual_run.elsewhere_word`): `-C`/`--cwd`,
+    `--config-file`, `--client`; and so is a temporary directory inside the
+    checkout;
+2.  the environment is the stack's own (`manual_run.Environments`): its
     passphrase, the estate's backend, CI's Helm environment. One that names
     no backend is refused, and so is a `physical` run on a machine whose slot
     holds no passphrase for it;
-4.  a working copy that does not hold the forge's `main` is refused
+3.  a working copy that does not hold the forge's `main` is refused
     (`manual_run.require_main`), for every command, reads included.
 
 `pulumi` then runs from the checkout, attached to the terminal
@@ -126,21 +128,8 @@ def run(
         raise Refused(f'{stack} is not a stack CI deploys: name one of {", ".join(stacks())}')
     if not args:
         raise Refused(f'name the pulumi command, as in `ci-stack {stack} preview --diff`')
-    if '.claude' in checkout.absolute().parts:
-        raise Refused(
-            f'{checkout} is under a .claude/ directory, which is where jj workspaces live: the slots do not answer '
-            'there. Run from the checkout that holds .credentials/.'
-        )
-    word = manual_run.stack_word(args)
-    if word is not None:
-        raise Refused(f'`{word}` names a stack, or may: this run is against {stack} alone, which ci-stack adds')
-    word = manual_run.elsewhere_word(args)
-    if word is not None:
-        raise Refused(
-            f'`{word}` points pulumi at another program or configuration: this run is of the program in '
-            f"{checkout}, under the {stack} stack's own configuration"
-        )
-    with manual_run.helm_homes(checkout, prefix='ci-stack-helm-') as helm:
+    manual_run.preflight(checkout, passthrough=(stack, args))
+    with manual_run.helm_homes(prefix='ci-stack-helm-') as helm:
         env = manual_run.Environments(base=base, helm=helm, physical=physical).pulumi(stack)
         log.info("checking the working copy against the forge's main")
         require_main(checkout)

@@ -508,7 +508,9 @@ def test_a_run_not_asked_to_be_observed_gets_neither_the_flag_nor_the_variable(
 
     assert '--event-log' not in record['args']
     assert record['debug'] is None
-    assert lines == []
+    # A query says what it runs before it starts (`pulumi_cli.run_pulumi`),
+    # and nothing narrates it.
+    assert [line for line in lines if not line.startswith('INFO: running `pulumi ')] == []
 
 
 def test_an_apply_at_a_live_terminal_is_not_observed(tmp_path: Path) -> None:
@@ -538,31 +540,6 @@ def test_an_apply_at_a_live_terminal_is_not_observed(tmp_path: Path) -> None:
     assert record['debug'] is None
 
 
-def test_a_temporary_directory_inside_the_checkout_is_not_used(tmp_path: Path) -> None:
-    # `jj` would snapshot a log there, and it holds every value the program
-    # does not mark secret: the run goes unnarrated, and says so.
-    env, release = _driver(tmp_path, events=[])
-    with process_sessions.started(
-        [sys.executable, '-c', DRIVING, 'stream', APPLYING],
-        cwd=tmp_path,
-        env=env,
-        stdout=process_sessions.DEVNULL,
-        stderr=process_sessions.PIPE,
-        text=True,
-    ) as command:
-        assert command.stderr is not None
-        said = command.stderr.readline()
-        _stand_in_waits(tmp_path)
-        with release.open('w'):
-            pass
-        assert command.wait(timeout=WAIT) == 0
-    record = json.loads((tmp_path / 'record.json').read_text())
-
-    assert said.startswith('WARNING:') and APPLYING in said, said
-    assert '--event-log' not in record['args']
-    assert os.listdir(tmp_path / 'tmp') == []
-
-
 #: An event the narrator cannot read: a step whose body is not an object.
 UNREADABLE = {'sequence': 1, 'timestamp': 1020, 'resourcePreEvent': [1]}
 
@@ -586,11 +563,10 @@ def test_after_an_event_the_narrator_cannot_read_no_tick_narrates(
     # The ticks are called here, so "no more" is every tick after the
     # unreadable event rather than whichever came before a release.
     (tmp_path / 'tmp').mkdir()
-    (tmp_path / 'checkout').mkdir()
     monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'tmp'))
     with (
         caplog.at_level(logging.INFO, logger=progress.__name__),
-        progress.observed(APPLYING, shown=False, clock=lambda: 1030.0, cwd=tmp_path / 'checkout') as observation,
+        progress.observed(APPLYING, shown=False, clock=lambda: 1030.0) as observation,
     ):
         assert observation.beat is not None
         log_path = Path(observation.args[observation.args.index(progress.EVENT_LOG_FLAG) + 1])

@@ -35,6 +35,7 @@ from physical_installation import install
 
 from kluster import conventions
 from kluster.conventions import schedule, sealed
+from kluster.lib import workstation
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import devices, oci_recovery
 from kluster.scripts.drill import capacity, chain, cli, readings, record, scope, steps, tools
@@ -461,12 +462,13 @@ def test_a_named_step_is_refused_until_step_0_has_passed(drill: Drill, step: str
     assert any(steps.LOSS_MODE in line for line in drill.said)
 
 
-def test_a_run_under_a_claude_directory_is_refused(drill: Drill, tmp_path: Path) -> None:
-    drill.checkout = tmp_path / '.claude' / 'workspaces' / 'probe'
-    drill.checkout.mkdir(parents=True)
+def test_a_run_the_manual_run_preflight_refuses_starts_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    checkout = tmp_path / '.claude' / 'workspaces' / 'probe'
+    checkout.mkdir(parents=True)
+    monkeypatch.setattr(workstation, 'repo_root', lambda: checkout)
 
-    assert drill.run('0') == cli.REFUSED
-    assert drill.stand.calls == []
+    assert cli.main(['rebuild', '0']) == cli.REFUSED
+    assert list(checkout.iterdir()) == []
 
 
 # --------------------------------------------------------------------------
@@ -504,6 +506,10 @@ NOT_WHOLE: dict[str, tuple[tuple[str, ...], Reply]] = {
     'ids: no partition found': (('talosctl', 'get', 'discoveredvolumes'), done(_discovered('u', 'p', label='other'))),
     'ids: a partition with no GUID': (('talosctl', 'get', 'discoveredvolumes'), done(_discovered('u', None))),
     'ids: a read that failed': (('talosctl', 'get', 'discoveredvolumes'), _no_answer),
+    'ids: a node whose address is not one': (
+        ('pulumi', 'stack', 'output', 'node_private_ips', '--json'),
+        done(json.dumps(dict.fromkeys(NODES, 'not an address'))),
+    ),
     'sealing: two certificates': (('kubeseal',), done(OLD_CERTIFICATE + NEW_CERTIFICATE)),
     'sealing: a fetch that failed': (('kubeseal',), _no_answer),
     'metrics: a read that failed, so no rows': (('kubectl', 'get', '--raw', cluster.history('/metrics')), _no_answer),

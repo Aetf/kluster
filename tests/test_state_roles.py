@@ -2373,7 +2373,7 @@ def test_an_operator_stack_in_the_box_is_stored_as_the_stacks_ci_deploys_are(
     checkpoints = {key for key in _keys(box) if table.kind(key, settings.DATABASE) is table.Kind.CHECKPOINT}
     assert checkpoints == {f'{stored}{stack}.json.zst'}
 
-    run = driver.Run.open(stack, checkout)
+    run = driver.Run.open(stack, checkout, helm_homes=tmp_path / 'helm')
     _ = pulumi_config.run_pulumi(
         ['up', '--yes', '--skip-preview', '--stack', stack], cwd=checkout, env=run.env, stdin=None
     )
