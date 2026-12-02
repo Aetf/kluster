@@ -43,13 +43,14 @@ import re
 import shutil
 import subprocess as sp
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, cast
 
 from . import ledger, prbody, record
 from .brief import Role
+from .claim import Precondition, Refusal, Refused
 from .forge import CODE, LEDGER, TIMEOUT, ForgeError
 from .prcheck import Dispatched, PullForge, PullGh, PullRequest, dispatched
 from .record import Event, Record, RecordUnreadable
@@ -79,50 +80,6 @@ BEHIND = 'BEHIND'
 BLOCKED = 'BLOCKED'
 UNKNOWN = 'UNKNOWN'
 MERGED = 'MERGED'
-
-
-class Precondition(enum.StrEnum):
-    """A precondition of a merge, by what fails it."""
-
-    #: The pull request is closed without a merge.
-    CLOSED = 'closed'
-    #: A live dispatch another dispatcher session holds (§2 rule 4).
-    NOT_HELD = 'not-held'
-    #: An issue the merge closes carries a live dispatch the merge does not
-    #: end: on the dispatch's own issue, one beside the dispatches of the pull
-    #: request; on any other issue the description closes, any at all.
-    OTHERS_LIVE = 'others-live'
-    #: An issue the merge closes carries a claim label and records that do
-    #: not read, so nothing says no dispatch on it is live (§2.1).
-    RECORD_UNREADABLE = 'record-unreadable'
-    #: The title does not lead with the record's RFC slice (rfc.md §3.4).
-    RFC_TITLE = 'rfc-title'
-    #: The description does not hold its form (§1.1).
-    DESCRIPTION = 'description'
-    #: The reported head is not a full SHA, or the forge's head is neither it
-    #: nor the dispatcher's own rebase of it (§2 rule 8).
-    HEAD = 'head'
-    #: No review dispatched for the pull request names the reported head (§3).
-    REVIEW = 'review'
-    #: A record that leaves its issue open, and no word of what remains (§4).
-    REMAINS = 'remains'
-
-
-@dataclass(frozen=True)
-class Refusal:
-    precondition: Precondition
-    detail: str
-
-    def __str__(self) -> str:
-        return f'{self.precondition.value}: {self.detail}'
-
-
-class Refused(Exception):
-    """The merge fails a precondition; nothing on the forge or in the repository was changed."""
-
-    def __init__(self, refusals: Sequence[Refusal]) -> None:
-        super().__init__('\n'.join(map(str, refusals)))
-        self.refusals = tuple(refusals)
 
 
 class Stopped(Exception):
@@ -348,7 +305,7 @@ def _review(dispatch: Dispatched, pull: PullRequest, head: str) -> Refusal | Non
         r
         for d in dispatch.ending
         for r in d.records
-        if r.front is not None and r.front.role is Role.REVIEW and r.front.fields.get('pr') == pull.number
+        if r.front is not None and r.front.role is Role.REVIEW and r.front.pr == pull.number
     ]
     if not reviews:
         return Refusal(
@@ -372,7 +329,7 @@ def _review(dispatch: Dispatched, pull: PullRequest, head: str) -> Refusal | Non
 
 def _closing(pull: PullRequest, dispatch: Dispatched) -> set[int]:
     """The issues the merge closes: each the description closes, and the dispatch's own where its record says so."""
-    own = {dispatch.issue.number} if dispatch.closes else set[int]()
+    own = {dispatch.issue.number} if dispatch.front.closes else set[int]()
     return {int(n) for n in ledger.CLOSES.findall(pull.body)} | own
 
 
@@ -429,7 +386,7 @@ def _refusal(pull: PullRequest, dispatch: Dispatched, standing: Standing) -> Ref
         f'End each that has no pull request to merge with `dispatch abandon {issue} --dispatch <workspace or branch>`, '
         'merge the others first, or '
     )
-    if issue == dispatch.issue.number and dispatch.closes:
+    if issue == dispatch.issue.number and dispatch.front.closes:
         return Refusal(
             Precondition.OTHERS_LIVE,
             f'the record closes #{issue}, and these dispatches on it are live: {names}. '
@@ -469,7 +426,7 @@ def check(
         refusals.append(
             Refusal(Precondition.NOT_HELD, f'#{dispatch.issue.number} is claimed by dispatcher session {live.session}')
         )
-    closes = dispatch.closes
+    closes = dispatch.front.closes
     if closes is None:
         refusals.append(
             Refusal(Precondition.DESCRIPTION, f'the record of #{dispatch.issue.number} says nothing of `closes`')
@@ -485,8 +442,8 @@ def check(
     if merged:
         return Checked(pull, dispatch, pull.head, tuple(refusals))
     refusals += [_refusal(pull, dispatch, standing) for standing in _standing(forge, pull, dispatch)]
-    rfc = dispatch.front.fields.get('rfc')
-    if isinstance(rfc, str) and not pull.title.startswith(f'{rfc}:'):
+    rfc = dispatch.front.rfc
+    if rfc is not None and not pull.title.startswith(f'{rfc}:'):
         refusals.append(Refusal(Precondition.RFC_TITLE, f'the title of #{number} does not lead with `{rfc}:`'))
     if closes is not None:
         refusals += [
@@ -708,7 +665,7 @@ def close_out(
         if forge.issue(issue).open:
             log.info('closing #%d, which the merge left open', issue)
             forge.close(issue, f'Closed by {pull.url}, merged through `dispatch merge`.')
-    if not dispatch.closes:
+    if not dispatch.front.closes:
         said = any(c.mine and pull.url in c.body and REMAINS in c.body for c in forge.comments(number))
         if not said:
             log.info('commenting on #%d what remains', number)

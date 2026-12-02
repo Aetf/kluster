@@ -96,7 +96,7 @@ def _refused(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> set[P
 def _claimed(forge: MemoryForge, dispatch: claim.Dispatch, number: int) -> record.Dispatch:
     """Claim, and the live dispatch of the brief the forge then holds."""
     _ = claim.claim(forge, dispatch, number, serialized.read())
-    name = record.Front.of(dispatch.brief.front).name
+    name = record.Name.of(dispatch.brief.front)
     (live,) = [found for found in ledger.claims(forge).live[number] if found.name == name]
     return live
 
@@ -577,11 +577,33 @@ def test_an_unreadable_record_refuses_its_own_issue_and_passes_an_unrelated_clai
     assert ledger.claims(forge).unreadable.keys() == {30}
 
 
-def test_a_record_carrying_a_front_matter_field_this_reader_does_not_know_reads(forge: MemoryForge) -> None:
-    front = {'issue': 30, 'role': 'builder', 'owned': ['tests/test_y.py'], 'a_later_field': 'x'}
-    _plant(forge, 30, _block({'event': 'claim', 'session': SESSION, 'front': front}))
+#: A claim record's front matter as the live ledger's records carry it: every field `FrontMatter.as_json` writes.
+RECORDED: dict[str, object] = {
+    'issue': 30,
+    'role': 'builder',
+    'done': 'It merges.',
+    'owned': ['tests/test_y.py'],
+    'closes': True,
+    'rfc': None,
+    'workspace': 'b-30',
+    'branch': 'b-30',
+    'pr': None,
+}
+
+
+@pytest.mark.parametrize(
+    'front',
+    [{**RECORDED, 'a_later_field': 'x'}, {**RECORDED, 'closes': None, 'rfc': 'an earlier slice name'}],
+    ids=['a field this reader does not know', 'rules a brief is held to'],
+)
+def test_a_record_an_earlier_reader_wrote_reads(forge: MemoryForge, front: dict[str, object]) -> None:
+    """A record is read as it was written, whatever a later reader refuses in a brief."""
+    with pytest.raises(brief.BriefRefused):
+        _ = brief.front_matter(front)
+    block = {'version': record.VERSION, 'event': 'claim', 'session': SESSION, 'start': True, 'brief': '0' * 64}
+    _plant(forge, 30, _block({**block, 'front': front}))
     (live,) = ledger.claims(forge).live[30]
-    assert live.owned == (OwnedPath.parse('tests/test_y.py'),)
+    assert (live.front.done, live.owned) == ('It merges.', (OwnedPath.parse('tests/test_y.py'),))
 
 
 # -- milestone titles ----------------------------------------------------------
@@ -690,7 +712,7 @@ def test_a_record_reads_its_own_block_and_quotes_every_line_of_the_word() -> Non
     written = record.Record(
         event=record.Event.CLAIM,
         session=SESSION,
-        front=record.Front.of(front),
+        front=front,
         waiver=record.Waiver(quote=QUOTE, passed=('M1 — bring-up: the milestone is open',)),
     ).render()
     assert '\n```json\n{"event": "end"' in written, 'the forged block stands where a block is read'

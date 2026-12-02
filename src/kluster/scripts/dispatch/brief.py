@@ -134,14 +134,27 @@ def _owned(raw: dict[str, Any], role: Role | None, problems: list[str]) -> tuple
     return tuple(owned)
 
 
-def front_matter(raw: object) -> FrontMatter:
-    """The front matter in `raw`, the block as YAML loaded it; every problem refused at once."""
+def front_matter(raw: object, *, recorded: bool = False) -> FrontMatter:
+    """The front matter in `raw`, the block as YAML loaded it; every problem refused at once.
+
+    A brief's is read whole: a field this reader does not know is refused,
+    and so is what a rule of the brief's role, or of a field's form, refuses.
+    With `recorded`, it is read as a dispatch record carries it (`record`),
+    written when a reader of its own day read the brief: it requires the
+    issue, the role, `done` and the owned paths, reads every other field as
+    absent where the record lacks it, drops a field this reader does not
+    know, and refuses nothing else but a field of the wrong type, an empty
+    string, or an owned path that does not parse. So a field a later brief
+    adds, or a rule of a role or of `rfc`'s form tightened later, leaves
+    every earlier record readable; what an owned path may be is a rule over
+    records as well as briefs.
+    """
     if not isinstance(raw, dict):
         raise BriefRefused(['the front matter is not a mapping'])
     fields = cast(dict[str, Any], raw)
     problems: list[str] = []
     unknown = sorted(set(fields) - set(FrontMatter.__dataclass_fields__))
-    if unknown:
+    if unknown and not recorded:
         problems.append(f'unknown fields {", ".join(unknown)}')
     issue = _optional_int(fields, 'issue', problems)
     if issue is None and 'issue' not in fields:
@@ -151,20 +164,22 @@ def front_matter(raw: object) -> FrontMatter:
         role = Role(fields.get('role'))
     except ValueError:
         problems.append(f'`role` is not one of {", ".join(member.value for member in Role)}')
+    #: The role whose rules apply: none, for a record.
+    ruled = None if recorded else role
     done = _optional_str(fields, 'done', problems)
     if done is None and 'done' not in fields:
         problems.append('`done` is missing')
-    owned = _owned(fields, role, problems)
+    owned = _owned(fields, ruled, problems)
     closes = fields.get('closes')
     if closes is not None and not isinstance(closes, bool):
         problems.append('`closes` is not true or false')
-    if closes is None and role is Role.BUILDER:
+    if closes is None and ruled is Role.BUILDER:
         problems.append("`closes` is missing, and it decides a builder's issue line")
     rfc = _optional_str(fields, 'rfc', problems)
-    if rfc is not None and not RFC_SLICE.fullmatch(rfc):
+    if rfc is not None and not recorded and not RFC_SLICE.fullmatch(rfc):
         problems.append(f'`rfc` is not of the form `rfc-NNN slice N`: {rfc!r}')
     pr = _optional_int(fields, 'pr', problems)
-    if pr is None and role is Role.REVIEW:
+    if pr is None and ruled is Role.REVIEW:
         problems.append('`pr` is missing, and a review names the pull request it reads')
     workspace = _optional_str(fields, 'workspace', problems)
     branch = _optional_str(fields, 'branch', problems)

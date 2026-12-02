@@ -51,13 +51,16 @@ from .gates.run import Prepared, asked, messages, prepare
 from .gates.tree import Tree, checkout
 from .gates.verdict import reason
 from .paths import OwnedPath
-from .record import Event, Front, Record, RecordUnreadable, Waiver
+from .record import Event, Record, RecordUnreadable, Waiver
 
 log = logging.getLogger(__name__)
 
 
 class Precondition(enum.StrEnum):
-    """A precondition of a dispatch, by what fails it."""
+    """A precondition of a claim, an abandonment or a merge (`merge`), by what fails it.
+
+    Its value is the word that leads the refusal's line.
+    """
 
     #: The issue is closed (dispatch.md §4: a dispatch is of an open task).
     ISSUE_CLOSED = 'issue-closed'
@@ -68,15 +71,19 @@ class Precondition(enum.StrEnum):
     #: Another dispatcher holds a live dispatch of the issue, or a claim label
     #: stands with no live dispatch to say whose it is (§2 rule 1).
     CLAIMED = 'claimed'
-    #: A review of an issue this dispatcher holds no live dispatch of (§3), or
-    #: an abandonment of a dispatch no live one is named by.
+    #: A review of an issue this dispatcher holds no live dispatch of (§3), an
+    #: abandonment of a dispatch no live one is named by, or a merge of a pull
+    #: request whose live dispatch another dispatcher session holds (§2 rule 4).
     NOT_HELD = 'not-held'
     #: A brief naming neither a workspace nor a branch, which would leave its
     #: dispatch without a name to amend it or end it by alone (§2.1).
     UNNAMED = 'unnamed'
-    #: The issue's own records do not read (§2.1).
+    #: Records do not read (§2.1): the issue's own, or those of an issue a
+    #: merge closes that carries a claim label, so nothing says no dispatch on
+    #: it is live.
     RECORD_UNREADABLE = 'record-unreadable'
-    #: An RFC slice's issue title does not lead with the slice (rfc.md §3.4).
+    #: The title of an RFC slice's issue, or of the pull request a merge
+    #: lands, does not lead with the slice (rfc.md §3.4).
     RFC_TITLE = 'rfc-title'
     #: An earlier phase is not formally closed, or a milestone's title can be
     #: placed neither among the phases nor beside them (§3.1, §4; `milestones`).
@@ -86,6 +93,21 @@ class Precondition(enum.StrEnum):
     #: A serialized file is already held by another claim or an open pull
     #: request (§2 rule 3).
     SERIALIZED = 'serialized'
+    #: The pull request a merge lands is closed without a merge.
+    CLOSED = 'closed'
+    #: An issue the merge closes carries a live dispatch the merge does not
+    #: end: on the dispatch's own issue, one beside the dispatches of the pull
+    #: request; on any other issue the description closes, any at all.
+    OTHERS_LIVE = 'others-live'
+    #: The description of the pull request a merge lands does not hold its form (§1.1).
+    DESCRIPTION = 'description'
+    #: The head a merge is given is not a full SHA, or the forge's head is
+    #: neither it nor the dispatcher's own rebase of it (§2 rule 8).
+    HEAD = 'head'
+    #: No review dispatched for the pull request names the reported head (§3).
+    REVIEW = 'review'
+    #: A record that leaves its issue open, and no word of what remains (§4).
+    REMAINS = 'remains'
 
 
 @dataclass(frozen=True)
@@ -95,6 +117,14 @@ class Refusal:
 
     def __str__(self) -> str:
         return f'{self.precondition.value}: {self.detail}'
+
+
+class Refused(Exception):
+    """A claim, an abandonment or a merge fails a precondition; nothing on the forge or in the repository was changed."""
+
+    def __init__(self, refusals: Sequence[Refusal]) -> None:
+        super().__init__('\n'.join(map(str, refusals)))
+        self.refusals = tuple(refusals)
 
 
 @dataclass(frozen=True)
@@ -312,7 +342,7 @@ def _record(dispatch: Dispatch, event: Event, verdict: Verdict) -> str:
     return Record(
         event=event,
         session=dispatch.session,
-        front=Front.of(dispatch.brief.front),
+        front=dispatch.brief.front,
         brief=dispatch.brief.sha256,
         waiver=waiver,
         start=not ledger.claimed(verdict.issue),
@@ -395,14 +425,6 @@ def _ask(dispatch: Dispatch, verdict: Verdict, asking: Asking | None) -> Verdict
     evidence = ask_about_brief(dispatch.file, verdict.issue, dispatch.brief.sha256, asking or workstation_asking())
     _logged(evidence)
     return replace(verdict, brief_evidence=evidence)
-
-
-class Refused(Exception):
-    """The dispatch fails a precondition; nothing on the forge was changed."""
-
-    def __init__(self, refusals: Sequence[Refusal]) -> None:
-        super().__init__('\n'.join(map(str, refusals)))
-        self.refusals = tuple(refusals)
 
 
 def claim(

@@ -284,7 +284,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(arguments(sys.argv[1:] if argv is None else argv))
     try:
         return _run(args)
-    except (claim.Refused, merge.Refused, appeal.AppealRefused) as exc:
+    except (claim.Refused, appeal.AppealRefused) as exc:
         for refusal in exc.refusals:
             log.error('refused: %s', refusal)
     except merge.Stopped as exc:
