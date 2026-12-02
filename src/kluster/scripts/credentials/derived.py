@@ -1352,9 +1352,10 @@ def drill_age_identity(forge: Forge, *, recipient_file: Path, rotate: bool) -> s
     log.info('drawing the drill age identity with %s', age.KEYGEN)
     identity = age.generate()
     # The secret line alone, as `age-keygen` prints it minus its comment
-    # lines and with no trailing newline: a GitHub secret is stored exactly
-    # as it is piped in, and the drill writes the value to a file it hands
-    # `state-backend restore --identity-file`, which reads it line by line.
+    # lines and with no trailing newline, which `gh` would trim in any case
+    # (`github_secrets.Forge.put`): the drill writes the value to a file it
+    # hands `state-backend restore --identity-file`, which reads it line by
+    # line.
     _push(forge, slot, identity.secret)
     log.info('%s holds the private half; writing the public half to %s', slot, recipient_file)
     _ = recipient_file.write_text(

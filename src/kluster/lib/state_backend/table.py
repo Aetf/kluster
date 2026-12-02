@@ -222,6 +222,12 @@ def execute(
     which step ran out rather than surfacing a `TimeoutExpired`. `env` is
     overlaid on this process's environment rather than replacing it. `hint`
     says where the tool comes from, for a refusal that it is not on `PATH`.
+
+    **A tool that fails is refused quoting a line of its standard error**,
+    or, where that is empty, naming its exit status. Its standard output is
+    never quoted: it is the tool's answer, and the answer can be the state
+    table's own rows (`pg_restore --data-only`), every stack's checkpoint
+    with whatever its resources hold.
     """
     try:
         proc = sp.run(
@@ -237,11 +243,13 @@ def execute(
     except sp.TimeoutExpired as exc:
         raise StateError(f'{what} did not finish within {timeout}s') from exc
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout).strip().splitlines()
+        detail = proc.stderr.strip().splitlines()
+        if not detail:
+            raise StateError(f'{what} failed with exit status {proc.returncode} and nothing on its standard error')
         # psql echoes the failing statement after the diagnosis, so the last
         # line is as likely to be a fragment of SQL as the error itself.
         found = next((line for line in reversed(detail) if 'error' in line.lower()), None)
-        raise StateError(f'{what} failed: {found or (detail[-1] if detail else f"exit {proc.returncode}")}')
+        raise StateError(f'{what} failed: {found or detail[-1]}')
     return proc.stdout
 
 
@@ -259,6 +267,16 @@ def query(
     `variables` -- quoted as literals, `:'name'` -- so no key is spliced into
     SQL text here. `env` is overlaid on the target's own variables, as a
     read's session setting is. `what` names the statement in a refusal.
+
+    **A statement run through `query` selects nothing that can hold a
+    secret**, which is what lets a refusal of its answer quote it, unlike
+    `execute`'s: the head of an answer that is not JSON here, and an entry
+    of the wrong shape in a caller's own reading of it. Today's statements
+    select keys, sizes and clauses (this module's) and each lock's own value
+    (`kluster.scripts.state_backend.locks.LISTING_QUERY`), which is
+    `lockContent`'s pid, user, host and time. A statement that selects a
+    checkpoint, or any other value that can hold a secret, goes through
+    something else.
     """
     argv = [
         PSQL,

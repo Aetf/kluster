@@ -111,6 +111,15 @@ def run_gh(args: Sequence[str], *, token: str, stdin: str | None) -> str:
     Both token variables are set: `gh` prefers `GH_TOKEN`, and leaving
     `GITHUB_TOKEN` alone would let whatever the shell already exported decide
     who this run is.
+
+    A failure is refused quoting its standard error, or its standard output
+    where that is empty (`_why`), and neither carries a secret. By `gh`'s
+    source, the two subcommands print this much to standard output and no
+    more: `secret list` the fields `--json` names, none of which holds a
+    value; `secret set` a line naming the secret, only to a terminal, which
+    captured output is not, or the sealed value under `--no-store`, which
+    nothing here passes. The value goes in on standard input and the token
+    in the environment, and neither is printed back.
     """
     environment = {**os.environ, 'GH_TOKEN': token, 'GITHUB_TOKEN': token}
     try:
@@ -216,7 +225,9 @@ class Forge:
 
         `--body` is deliberately not passed: it takes the value as an argument
         and has no standard-input spelling, and omitting it is exactly what
-        makes `gh` read the value from the pipe. What is piped is written
-        verbatim, so a trailing newline would become part of the secret.
+        makes `gh` read the value from the pipe. `gh` drops every trailing
+        carriage return and newline from what it reads there (`getBody` in
+        `pkg/cmd/secret/set/set.go`), so a value that must end in one cannot
+        be stored through this path.
         """
         _ = self.run(['secret', 'set', slot.name, *slot.scope], token=self.token, stdin=value)

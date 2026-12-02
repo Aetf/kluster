@@ -126,6 +126,16 @@ class Gh:
     """`Forge` through the `gh` on `PATH`, which `mise x` makes the pinned one."""
 
     def _run(self, args: Sequence[str], *, stdin: str | None = None) -> str:
+        """One `gh` command, its standard output, and its failure turned into a `ForgeError`.
+
+        The refusal quotes the last line of standard error, or of standard
+        output where that is empty, and no secret can reach either: what these
+        commands print is the ledger's issues, comments and milestones, the
+        code repository's pull requests, and the URL of an issue filed or
+        edited or of a comment written, all of which the caller reads anyway;
+        `gh` prints its own credential only from its `auth` commands, which
+        nothing here runs.
+        """
         try:
             completed = sp.run(['gh', *args], input=stdin, capture_output=True, text=True, timeout=TIMEOUT, check=False)
         except FileNotFoundError as exc:

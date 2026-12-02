@@ -1062,10 +1062,10 @@ def test_the_client_bundle_is_issued_once_and_split_across_its_carriers() -> Non
     assert certificate.public_key() == key.public_key()
     # The Common Name is the Postgres role the box maps the certificate to.
     assert certificate.subject.rfc4514_string() == f'CN={appliance_settings.CI_ROLE}'
-    # No trailing newline on any of them: a secret is stored exactly as it is
-    # piped in, and the action writes it out with a `printf` that appends one.
-    # A carrier that ends in a newline reaches the runner's slot as a file with
-    # two, which is not what a workstation's own bundle looks like.
+    # No trailing newline on any of them, which `gh` would trim in any case
+    # (`github_secrets.Forge.put`): the action writes each out with a `printf`
+    # that appends one, so the runner's slot holds what a workstation's own
+    # bundle does.
     assert not [name for name, carried in carriers.items() if carried != carried.strip()]
 
 
