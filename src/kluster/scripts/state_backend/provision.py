@@ -21,6 +21,7 @@ import logging
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
+from http.client import HTTPResponse
 from pathlib import Path
 from typing import NoReturn, cast
 from urllib import error as urllib_error
@@ -307,6 +308,57 @@ def _pgbouncer_pin_ok() -> bool:
     return _image_pin_ok(settings.PGBOUNCER_REPOSITORY, settings.PGBOUNCER_TAG, settings.PGBOUNCER_DIGEST)
 
 
+#: The status GitHub answers a release download with when the redirect it has
+#: just signed carries an already-expired token (`HTTP Error 618:
+#: jwt:expired`), and how many times `_open_release_download` asks again.
+_EXPIRED_REDIRECT = 618
+_EXPIRED_REDIRECT_RETRIES = 2
+
+
+def _open_release_download(url: str, *, timeout: float) -> HTTPResponse:
+    """`urlopen` of a GitHub release download, asked again while GitHub's redirect arrives expired.
+
+    A workaround for a defect of GitHub's (style/README.md, "A workaround for
+    an upstream defect is a layer of its own"). GitHub answers a
+    `github.com/.../releases/download/...` URL with a redirect to a signed
+    URL, and urllib follows it at once; GitHub has answered that signed URL
+    with a 618 within milliseconds of signing it, so the token was expired
+    when first used rather than by a slow fetch.
+
+    -   **Boundary**: this function and the two constants above it. It asks
+        again only on an `HTTPError` whose code is `_EXPIRED_REDIRECT`, at most
+        `_EXPIRED_REDIRECT_RETRIES` times, and each time opens `url` itself --
+        the `github.com` URL, never the signed one the error names -- so
+        GitHub signs a new redirect. Every other status and error, and a 618
+        on the last attempt, raises as `urlopen` does. `verify_pins` calls it
+        where it would call `urlopen`, and nothing else knows it exists.
+    -   **Removal condition**: GitHub's release redirect stops handing out
+        tokens that are expired at first use. The warning below is what a
+        reading of CI logs looks for to see whether the layer still fires;
+        a fault of a party nothing of ours can observe admits no tripwire,
+        so this condition is the guard.
+    -   **Held by** the case of a 618 in `tests/test_provision.py`: a 618
+        and then the file passes, three 618s refuse, any other error is not
+        asked again.
+    """
+    for retry in range(1, _EXPIRED_REDIRECT_RETRIES + 1):
+        try:
+            return urllib_request.urlopen(url, timeout=timeout)
+        except urllib_error.HTTPError as exc:
+            if exc.code != _EXPIRED_REDIRECT:
+                raise
+            exc.close()
+            log.warning(
+                '%s: GitHub answered %d (%s), an expired signed redirect; asking github.com again, retry %d of %d',
+                url,
+                exc.code,
+                exc.reason,
+                retry,
+                _EXPIRED_REDIRECT_RETRIES,
+            )
+    return urllib_request.urlopen(url, timeout=timeout)
+
+
 def verify_pins() -> bool:
     """Check the pinned artifacts are what settings.py claims they are.
 
@@ -323,7 +375,7 @@ def verify_pins() -> bool:
 
     log.info('downloading age %s to hash it against its pin: %s', settings.AGE_VERSION, settings.AGE_URL)
     hasher = hashlib.sha256()
-    with urllib_request.urlopen(settings.AGE_URL, timeout=300) as response:
+    with _open_release_download(settings.AGE_URL, timeout=300) as response:
         for chunk in iter(lambda: response.read(1 << 20), b''):
             hasher.update(chunk)
     age_digest = hasher.hexdigest()
