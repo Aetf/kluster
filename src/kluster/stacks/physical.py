@@ -372,9 +372,7 @@ async def main() -> None:
         recipients = config.require_secret_object(BUDGET_ALERT_RECIPIENTS)
     except pulumi.ConfigTypeError:
         raise lib_config.ShapeRefused(
-            f'{BUDGET_ALERT_RECIPIENTS} must be a JSON list of addresses, and is not JSON',
-            what=BUDGET_ALERT_RECIPIENTS,
-            shape=lib_config.Shape.NOT_JSON,
+            f'{BUDGET_ALERT_RECIPIENTS} must be a JSON list of addresses, and is not JSON'
         ) from None
     _ = Guardrails(
         conventions.CLUSTER_NAME,

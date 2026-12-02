@@ -48,7 +48,7 @@ from ruamel.yaml import YAML
 
 from kluster import conventions
 from kluster.conventions import Transports
-from kluster.lib.config import Shape, ShapeRefused
+from kluster.lib.config import ShapeRefused
 from kluster.lib.install_order import DEPENDS_ON
 from kluster.lib.k8s import (
     HOME_NODE_SELECTOR,
@@ -1112,9 +1112,9 @@ def test_a_value_the_stack_does_not_hold_stops_the_run_naming_the_command_that_s
 ) -> None:
     """Absent from the stack, or the stack holding no sealed value at all, the read refuses it, as an unusable kubeconfig is.
 
-    The refusal carries the row, and names the value, the namespace it is
-    sealed to and the command that seals it, so the operator runs that
-    command rather than searching the register for the row.
+    The refusal names the value, the namespace it is sealed to and the
+    command that seals it, so the operator runs that command rather than
+    searching the register for the row.
     """
     from kluster.lib.k8s import AbsentSealedValue, sealed_ciphertext
 
@@ -1129,7 +1129,6 @@ def test_a_value_the_stack_does_not_hold_stops_the_run_naming_the_command_that_s
         _ = sealed_ciphertext(value, configured)
 
     message = str(refused.value)
-    assert refused.value.value == value
     assert repr(value.name) in message
     assert f'({value.namespace})' in message
     assert f'`{value.sealed_by}`' in message
@@ -1143,21 +1142,17 @@ REFUSED_KEY = REFUSED.keys[0]
 
 
 @pytest.mark.parametrize(
-    ('configured', 'what', 'shape'),
+    ('configured', 'what'),
     [
-        ({REFUSED.name: {}}, REFUSED.path(REFUSED_KEY), Shape.WRONG_TYPE),
-        ({REFUSED.name: dict.fromkeys(REFUSED.keys, '')}, REFUSED.path(REFUSED_KEY), Shape.EMPTY),
-        ({REFUSED.name: dict.fromkeys(REFUSED.keys, 3)}, REFUSED.path(REFUSED_KEY), Shape.WRONG_TYPE),
-        (
-            {REFUSED.name: 'AgB-not-a-mapping'},
-            f'{conventions.sealed.CONFIG_KEY}["{REFUSED.name}"]',
-            Shape.WRONG_TYPE,
-        ),
-        ('AgB-not-a-mapping', conventions.sealed.CONFIG_KEY, Shape.WRONG_TYPE),
+        ({REFUSED.name: {}}, REFUSED.path(REFUSED_KEY)),
+        ({REFUSED.name: dict.fromkeys(REFUSED.keys, '')}, REFUSED.path(REFUSED_KEY)),
+        ({REFUSED.name: dict.fromkeys(REFUSED.keys, 3)}, REFUSED.path(REFUSED_KEY)),
+        ({REFUSED.name: 'AgB-not-a-mapping'}, f'{conventions.sealed.CONFIG_KEY}["{REFUSED.name}"]'),
+        ('AgB-not-a-mapping', conventions.sealed.CONFIG_KEY),
     ],
     ids=['no-key', 'blank', 'not-text', 'value-not-a-mapping', 'sealed-key-not-a-mapping'],
 )
-def test_a_value_held_but_not_whole_is_refused_naming_its_path(configured: object, what: str, shape: Shape) -> None:
+def test_a_value_held_but_not_whole_is_refused_naming_its_path(configured: object, what: str) -> None:
     """A value whose ciphertext is missing a key, or is not text, is a write gone wrong, never a value still to come.
 
     Refused by where it is and what it is instead, never by what it holds:
@@ -1168,7 +1163,7 @@ def test_a_value_held_but_not_whole_is_refused_naming_its_path(configured: objec
     with pytest.raises(ShapeRefused) as refused:
         _ = sealed_ciphertext(REFUSED, configured)
 
-    assert (refused.value.what, refused.value.shape) == (what, shape)
+    assert str(refused.value).startswith(f'{what} ')
     assert 'AgB-not-a-mapping' not in str(refused.value)
 
 
@@ -1189,12 +1184,11 @@ def test_a_ported_secret_is_read_back_from_where_its_path_says_it_is_held() -> N
     'configured', [None, {}, {'another-app': {'user': 'AgB-other'}}], ids=['no-sealed-value', 'empty', 'others-only']
 )
 def test_an_absent_ported_secret_stops_the_run_naming_the_copy_that_brings_it(configured: object) -> None:
-    """The refusal carries the Secret, and sends the operator to the legacy cluster rather than to a sealing command."""
+    """The refusal names the Secret, and sends the operator to the legacy cluster rather than to a sealing command."""
     with pytest.raises(AbsentSealedValue) as refused:
         _ = sealed_ciphertext(PORTED, configured)
 
     message = str(refused.value)
-    assert refused.value.value == PORTED
     assert f'{PORTED.name!r} ({PORTED.namespace})' in message
     assert 'copied as it is from the legacy cluster' in message
 
@@ -1213,7 +1207,7 @@ def test_a_ported_secret_held_but_not_whole_is_refused_naming_its_path(configure
     with pytest.raises(ShapeRefused) as refused:
         _ = sealed_ciphertext(PORTED, configured)
 
-    assert (refused.value.what, refused.value.shape) == (what, Shape.WRONG_TYPE)
+    assert str(refused.value).startswith(f'{what} ')
     assert 'AgB-not-a-mapping' not in str(refused.value)
 
 

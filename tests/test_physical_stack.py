@@ -1703,9 +1703,7 @@ async def test_a_recipient_list_that_is_not_a_list_of_addresses_is_refused() -> 
     with pytest.raises(lib_config.ShapeRefused) as refused:
         async with declaring():
             await physical.main()
-    assert refused.value.what == physical.BUDGET_ALERT_RECIPIENTS
-    assert refused.value.shape is lib_config.Shape.WRONG_TYPE
-    assert refused.value.entry is None
+    assert str(refused.value).startswith(f'{physical.BUDGET_ALERT_RECIPIENTS} ')
     assert 'one@example.invalid' not in str(refused.value)
 
 
@@ -1725,8 +1723,7 @@ async def test_a_recipient_list_that_is_not_json_is_refused_without_its_value() 
 
     with pytest.raises(lib_config.ShapeRefused) as refused:
         await physical.main()
-    assert refused.value.what == physical.BUDGET_ALERT_RECIPIENTS
-    assert refused.value.shape is lib_config.Shape.NOT_JSON
+    assert str(refused.value).startswith(f'{physical.BUDGET_ALERT_RECIPIENTS} ')
     printed = ''.join(traceback.format_exception(refused.value))
     assert 'one@example.invalid' not in printed
     assert 'two@example.invalid' not in printed

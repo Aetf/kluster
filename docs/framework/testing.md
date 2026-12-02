@@ -244,7 +244,7 @@ file in that directory too, unless `KLUSTER_KDBX` names one elsewhere.
     such a machine. The chain passes over the file to the variable and the
     prompt, `KdbxStore.from_env` refuses naming the kit's path under
     `/dev/null`, and the operator passphrase is refused as
-    `NoOperatorPassphrase`, naming its slot. A write is refused by the
+    `EnvironmentRefused`, naming its slot. A write is refused by the
     operating system, which makes nothing below a device file, for root as
     for anyone: it fails as an `OSError` naming a path at or under
     `/dev/null`. Refusing the write rather than taking it somewhere shared

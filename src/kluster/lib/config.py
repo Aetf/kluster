@@ -17,38 +17,19 @@ by name instead of by traceback (rfc-002 §10.4).
 
 from __future__ import annotations
 
-import enum
 from pathlib import Path
 from typing import cast
 
-__all__ = ('Shape', 'ShapeRefused', 'lines', 'strings', 'text')
-
-
-class Shape(enum.Enum):
-    """What a value was instead of the shape it was read as."""
-
-    #: Not JSON at all: what the stack's configuration object holds would not parse.
-    NOT_JSON = enum.auto()
-    #: Of another type: a value, or an entry of a list, that is not what was asked.
-    WRONG_TYPE = enum.auto()
-    #: An empty string, where a value or an entry must say something.
-    EMPTY = enum.auto()
+__all__ = ('ShapeRefused', 'lines', 'strings', 'text')
 
 
 class ShapeRefused(TypeError):
     """A configuration value refused for its shape, by name and never by value.
 
-    A `TypeError`, as every refusal of a shape here is, and the fields say
-    which: `what` is the value's name as the caller gave it, `shape` what it
-    was instead, and `entry` the 1-based position of the list entry at fault,
-    or `None` where the value as a whole is.
+    A `TypeError`, as every refusal of a shape here is. Its sentence names the
+    value as the caller gave it, what the value was instead, and, for a list,
+    the 1-based position of the entry at fault.
     """
-
-    def __init__(self, message: str, *, what: str, shape: Shape, entry: int | None = None) -> None:
-        super().__init__(message)
-        self.what: str = what
-        self.shape: Shape = shape
-        self.entry: int | None = entry
 
 
 def text(value: object, what: str) -> str:
@@ -67,11 +48,9 @@ def text(value: object, what: str) -> str:
     already names which value it was.
     """
     if not isinstance(value, str):
-        raise ShapeRefused(
-            f'{what} must be a non-empty string, and is {type(value).__name__}', what=what, shape=Shape.WRONG_TYPE
-        )
+        raise ShapeRefused(f'{what} must be a non-empty string, and is {type(value).__name__}')
     if not value:
-        raise ShapeRefused(f'{what} must be a non-empty string, and is empty', what=what, shape=Shape.EMPTY)
+        raise ShapeRefused(f'{what} must be a non-empty string, and is empty')
     return value
 
 
@@ -85,23 +64,15 @@ def strings(value: object, what: str) -> tuple[str, ...]:
     entry is wrong by its position and what it is instead: a type, or empty.
     """
     if not isinstance(value, list):
-        raise ShapeRefused(f'{what} must be a list, not {type(value).__name__}', what=what, shape=Shape.WRONG_TYPE)
+        raise ShapeRefused(f'{what} must be a list, not {type(value).__name__}')
     entries = cast('list[object]', value)
     for position, entry in enumerate(entries, start=1):
         if not isinstance(entry, str):
             raise ShapeRefused(
-                f'{what} must be a list of non-empty strings, and entry {position} is {type(entry).__name__}',
-                what=what,
-                shape=Shape.WRONG_TYPE,
-                entry=position,
+                f'{what} must be a list of non-empty strings, and entry {position} is {type(entry).__name__}'
             )
         if not entry:
-            raise ShapeRefused(
-                f'{what} must be a list of non-empty strings, and entry {position} is empty',
-                what=what,
-                shape=Shape.EMPTY,
-                entry=position,
-            )
+            raise ShapeRefused(f'{what} must be a list of non-empty strings, and entry {position} is empty')
     return tuple(cast('list[str]', entries))
 
 
