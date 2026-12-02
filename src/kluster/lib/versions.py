@@ -40,7 +40,7 @@ renovate-maintained pin wants anyway.
 
 **One parser, two sources.** A stack program reads the block through its
 configuration (`ProgramConfig`), and a script reads it out of `Pulumi.yaml`
-itself (`ProjectFile`), so a pin a program and a script both read is read the
+itself (`read_project`, which gives a `ProjectFile`), so a pin a program and a script both read is read the
 same way by both and lives in the block whatever reads it. The two sources
 hand a value over in different shapes — the engine passes a structured pin to
 the program as the JSON text of its `value:`, the file holds the object under
@@ -56,9 +56,11 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import NamedTuple, Protocol, cast, final
 
 import pulumi
+from ruamel.yaml import YAML
 
 #: The one namespace every pin a stack program reads lives in.
 NAMESPACE = 'versions'
@@ -209,6 +211,24 @@ class ProjectFile:
                 'type declaration; write it as `value:` followed by the object'
             )
         return cast('Mapping[str, object]', value)['value']
+
+
+def read_project(path: Path) -> ProjectFile:
+    """The `versions:` block of the Pulumi project file at `path`, as a script reads it.
+
+    The file rather than `pulumi config`: the CLI answers only for a selected
+    stack, which means reaching the state backend and holding its passphrase,
+    and a pin needs neither. A file with no `config:` block is refused by
+    name, as a file the block was never written to rather than one that pins
+    nothing.
+    """
+    # ruamel.yaml ships no annotation for what `load` returns; the document is
+    # narrowed below, as any parsed document is.
+    document: object = YAML(typ='safe').load(path.read_text())  # pyright: ignore[reportUnknownMemberType]
+    config = cast('Mapping[str, object]', document).get('config') if isinstance(document, Mapping) else None
+    if not isinstance(config, Mapping):
+        raise RuntimeError(f'{path} has no `config:` block')
+    return ProjectFile(cast('Mapping[str, object]', config))
 
 
 # --- The kinds ----------------------------------------------------------------

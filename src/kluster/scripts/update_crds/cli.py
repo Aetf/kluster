@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 from tqdm.contrib.logging import logging_redirect_tqdm
 
 from kluster.lib.release_assets import fetch_manifest
-from kluster.lib.versions import CHART, MANIFEST, ProjectFile, Versions
+from kluster.lib.versions import CHART, MANIFEST, ProjectFile, Versions, read_project
 from kluster.scripts.update_crds import pins, record, sources
 from kluster.scripts.update_crds.values import ValuePaths
 
@@ -262,7 +262,7 @@ def _run(argv: list[str] | None) -> int:
             documents = [from_bundle.read_text()]
         else:
             log.info(f'Reading the pins in {project_file}')
-            project = sources.read_project(project_file)
+            project = read_project(project_file)
             documents, declared, value_paths = collect_documents(workdir, project)
 
         crds = sources.select_crds(documents)

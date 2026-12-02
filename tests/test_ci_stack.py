@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import signal
 import sys
 from dataclasses import dataclass
@@ -203,71 +202,6 @@ def test_the_command_line_exits_125_on_a_refusal_and_on_a_usage_error(capsys: py
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    'args',
-    [
-        ['preview', '--stack', 'dns'],
-        ['preview', '--stack=dns'],
-        ['preview', '-s', 'dns'],
-        ['up', '-ys', 'dns'],
-        ['config', 'cp', '-d', 'dns'],
-        ['config', '--color', 'never', 'cp', '--dest=dns'],
-        # A global flag and its value ahead of the command's words.
-        ['--color', 'never', 'config', 'cp', '-d', 'dns'],
-        ['--color', 'never', 'config', 'cp', '--dest', 'dns'],
-        ['--color=never', 'config', 'cp', '--dest=dns'],
-        # `config copy` is the command, `cp` its alias.
-        ['config', 'copy', '-d', 'dns'],
-        ['config', 'copy', '--dest=dns'],
-        ['--color', 'never', 'config', 'copy', '-d', 'dns'],
-    ],
-    ids=[
-        'stack',
-        'stack=',
-        's',
-        'ys',
-        'config-cp-d',
-        'config-cp-dest',
-        'global-config-cp-d',
-        'global-config-cp-dest',
-        'global=-config-cp-dest=',
-        'config-copy-d',
-        'config-copy-dest=',
-        'global-config-copy-d',
-    ],
-)
-def test_a_word_that_names_a_stack_is_refused_naming_it(stand_in: StandIn, tmp_path: Path, args: list[str]) -> None:
-    named = next(arg for arg in args if arg.startswith('-') and not arg.startswith('--color'))
-
-    with pytest.raises(ci_stack.Refused, match=f'`{named}` names a stack'):
-        _ = _run(stand_in, identity.STACK_NAMES.physical, *args, checkout=tmp_path)
-
-    assert not stand_in.started
-
-
-@pytest.mark.parametrize(
-    ('args', 'named'),
-    [
-        (['up', '-C', '/elsewhere/old-clone'], '-C'),
-        (['up', '-yC', '/elsewhere/old-clone'], '-yC'),
-        (['up', '--cwd', '/elsewhere/old-clone'], '--cwd'),
-        (['up', '--cwd=/elsewhere/old-clone'], '--cwd=/elsewhere/old-clone'),
-        (['up', '--config-file', 'Pulumi.apps.yaml'], '--config-file'),
-        (['up', '--config-file=Pulumi.apps.yaml'], '--config-file=Pulumi.apps.yaml'),
-        (['up', '--client', '127.0.0.1:50051'], '--client'),
-        (['up', '--client=127.0.0.1:50051'], '--client=127.0.0.1:50051'),
-    ],
-    ids=['C', 'yC', 'cwd', 'cwd=', 'config-file', 'config-file=', 'client', 'client='],
-)
-def test_a_word_that_points_pulumi_at_another_program_or_configuration_is_refused_naming_it(
-    stand_in: StandIn, tmp_path: Path, args: list[str], named: str
-) -> None:
-    with pytest.raises(ci_stack.Refused, match=f'`{re.escape(named)}` points pulumi at another program'):
-        _ = _run(stand_in, 'k8s-base', *args, checkout=tmp_path)
-
-    assert not stand_in.started
-
-
 def test_a_run_that_names_no_pulumi_command_is_refused(stand_in: StandIn, tmp_path: Path) -> None:
     with pytest.raises(ci_stack.Refused, match='name the pulumi command'):
         _ = _run(stand_in, 'dns', checkout=tmp_path)
@@ -283,12 +217,23 @@ def test_the_stack_goes_ahead_of_a_double_dash_and_words_after_it_are_the_caller
     assert stand_in.read()['argv'] == ['config', 'set', 'key', '--stack', 'dns', '--', '-s']
 
 
-def test_a_run_under_claude_is_refused(stand_in: StandIn, tmp_path: Path) -> None:
-    checkout = tmp_path / 'kluster' / '.claude' / 'workspaces' / 'probe'
+@pytest.mark.parametrize(
+    ('under', 'args', 'refusal'),
+    [
+        ('.claude/workspaces/probe', ['preview'], r'under a \.claude/ directory'),
+        ('', ['preview', '-s', 'physical'], '`-s` names a stack'),
+    ],
+    ids=['claude-checkout', 'stack-word'],
+)
+def test_a_run_the_manual_run_preflight_refuses_starts_nothing(
+    stand_in: StandIn, tmp_path: Path, under: str, args: list[str], refusal: str
+) -> None:
+    # The checkout and the passed-through words both reach the preflight.
+    checkout = tmp_path / 'kluster' / under
     checkout.mkdir(parents=True)
 
-    with pytest.raises(ci_stack.Refused, match=r'under a \.claude/ directory'):
-        _ = _run(stand_in, 'dns', 'preview', checkout=checkout)
+    with pytest.raises(manual_run.CheckRefused, match=refusal):
+        _ = _run(stand_in, 'dns', *args, checkout=checkout)
 
     assert not stand_in.started
 

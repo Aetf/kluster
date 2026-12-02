@@ -731,6 +731,14 @@ def test_a_line_cut_off_by_a_killed_recorder_is_skipped_and_dropped_before_the_n
     assert len(recorded_lines(path)) == 2 * whole
 
 
+@pytest.fixture
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The checkout `physical` is read from: the case's own, which the manual-run preflight passes wherever the case runs."""
+    monkeypatch.setattr(pulumi_cli, 'project_dir', lambda: tmp_path)
+    return tmp_path
+
+
+@pytest.mark.usefixtures('checkout')
 def test_the_control_planes_are_physicals_addresses_read_under_its_own_passphrase(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -762,7 +770,7 @@ def test_the_control_planes_are_physicals_addresses_read_under_its_own_passphras
 
 
 def test_the_control_planes_are_read_only_from_a_working_copy_that_holds_the_forges_main(
-    monkeypatch: pytest.MonkeyPatch,
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv('PULUMI_BACKEND_URL', 'postgres://operator@192.0.2.10:5432/pulumi_state')
     read: list[Sequence[str]] = []
@@ -780,7 +788,26 @@ def test_the_control_planes_are_read_only_from_a_working_copy_that_holds_the_for
     with pytest.raises(manual_run.CheckRefused):
         _ = cluster.control_planes(pulumi, physical=lambda: 'physicals-own-passphrase', require_main=behind)
 
-    assert checked == [pulumi_cli.project_dir()]
+    assert checked == [checkout]
+    assert read == []
+
+
+def test_the_control_planes_are_read_only_from_a_checkout_the_manual_run_preflight_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / 'kluster' / '.claude' / 'workspaces' / 'w'
+    monkeypatch.setattr(pulumi_cli, 'project_dir', lambda: workspace)
+    monkeypatch.setenv('PULUMI_BACKEND_URL', 'postgres://operator@192.0.2.10:5432/pulumi_state')
+    read: list[Sequence[str]] = []
+
+    def pulumi(args: Sequence[str], *, cwd: Path, env: Mapping[str, str], stdin: str | None) -> str:
+        del cwd, env, stdin
+        read.append(args)
+        return json.dumps({'cp1': '10.0.0.11'})
+
+    with pytest.raises(manual_run.CheckRefused, match=r'under a \.claude/ directory'):
+        _ = cluster.control_planes(pulumi, physical=lambda: 'physicals-own-passphrase', require_main=lambda _: None)
+
     assert read == []
 
 
@@ -789,6 +816,7 @@ def test_the_control_planes_are_read_only_from_a_working_copy_that_holds_the_for
     [({'cp1': 'not an address'}, stack_addresses.UnusableAddressOutput), ({}, stack_addresses.UnusableAddressOutput)],
     ids=['not-an-address', 'empty'],
 )
+@pytest.mark.usefixtures('checkout')
 def test_an_output_that_holds_no_control_plane_to_record_is_refused(
     output: dict[str, str], refused: type[Exception], monkeypatch: pytest.MonkeyPatch
 ) -> None:

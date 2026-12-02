@@ -65,8 +65,8 @@ or exists only so that they can be read, in either caller. Today that is:
 -   in `src/kluster/scripts/operator_stack/driver.py`, how `Run._unrefreshed`
     reads the preview: the document and the event log, the temporary
     directory that holds the log, the section it prints, and the refusals
-    only that reading makes (`Why.UNREFRESHED_UNREADABLE`,
-    `Why.UNREFRESHED_LOG_IN_CHECKOUT`); and the sentences that say so in
+    only that reading makes (`Why.UNREFRESHED_UNREADABLE`); and the
+    sentences that say so in
     the docstrings of the module, `Pulumi` (why the preview is given no
     `doing`), `Run.plan`, `Run.up` and `Run._unrefreshed`;
 -   `src/kluster/scripts/operator_stack/progress.py`'s paragraph on why

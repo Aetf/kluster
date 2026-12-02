@@ -57,7 +57,6 @@ import site
 import struct
 import subprocess as sp
 import sys
-import tempfile
 import termios
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -261,9 +260,7 @@ class FakePulumi:
         self.envs.append(dict(env))
         if args[:2] == ['stack', 'export']:
             if sum(1 for call in self.captured if call[:2] == ['stack', 'export']) == self.failing_export:
-                raise driver.Refused(
-                    '`pulumi stack export` failed: the backend did not answer', why=driver.Why.PULUMI_FAILED
-                )
+                raise pulumi_cli.PulumiRefused('`pulumi stack export` failed: the backend did not answer')
             return json.dumps(self.exports.pop(0) if len(self.exports) > 1 else self.exports[0])
         if args[0] == 'config':
             return json.dumps(self.config)
@@ -314,6 +311,11 @@ def repository(tmp_path: Path) -> Repository:
     _ = _git('clone', '-q', str(forge), str(other), cwd=tmp_path)
     _fill_slots(checkout)
     return Repository(checkout=checkout, other=other)
+
+
+def _open(stack: str, checkout: Path, **overrides: Any) -> driver.Run:
+    """The run of `stack` the command line opens, its Helm homes under a directory beside the checkout."""
+    return driver.Run.open(stack, checkout, helm_homes=checkout.parent / 'helm', **overrides)
 
 
 def _fill_slots(checkout: Path) -> None:
@@ -379,7 +381,7 @@ def _plaintext(value: object) -> dict[str, str]:
 def test_the_estate_backend_stack_runs_under_its_slots_and_nothing_its_caller_carries(repository: Repository) -> None:
     checkout = repository.checkout
     fake = FakePulumi()
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     assert run.plan() == driver.NOTHING_PLANNED
 
@@ -404,7 +406,7 @@ def test_the_estate_backend_stack_runs_under_its_slots_and_nothing_its_caller_ca
 
 def test_the_committed_stack_runs_against_the_checkouts_checkpoints(repository: Repository, committed: str) -> None:
     fake = FakePulumi()
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.plan() == driver.NOTHING_PLANNED
 
@@ -426,7 +428,7 @@ def test_a_machine_without_the_operator_passphrase_is_refused_naming_the_command
     (workstation.slots(checkout) / stack_environment.OPERATOR_PASSPHRASE_SLOT).unlink()
 
     with pytest.raises(stack_environment.EnvironmentRefused) as refusal:
-        _ = driver.Run.open('github', checkout, pulumi=FakePulumi(), base=AMBIENT)
+        _ = _open('github', checkout, pulumi=FakePulumi(), base=AMBIENT)
 
     assert named_leaves(str(refusal.value)) == [('derived', stack_environment.OPERATOR_PASSPHRASE_ROW, 'recover')]
     assert stack_environment.OPERATOR_PASSPHRASE_ENV in str(refusal.value)
@@ -518,7 +520,7 @@ def test_a_run_at_a_terminal_is_asked_for_the_operator_passphrase_the_chain_does
     monkeypatch.setattr('getpass.getpass', typed)
     fake = FakePulumi()
 
-    assert driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT).plan() == driver.NOTHING_PLANNED
+    assert _open('github', checkout, pulumi=fake, base=AMBIENT).plan() == driver.NOTHING_PLANNED
 
     assert len(asked) == 1
     assert fake.envs, 'the driver started no pulumi, so the passphrase was never handed on'
@@ -536,7 +538,7 @@ def test_an_unreadable_slot_is_refused_naming_it(tmp_path: Path, monkeypatch: py
 
     try:
         with pytest.raises(stack_environment.EnvironmentRefused) as refusal:
-            _ = driver.Run.open('github', checkout, pulumi=FakePulumi(), base=AMBIENT)
+            _ = _open('github', checkout, pulumi=FakePulumi(), base=AMBIENT)
     finally:
         slot.chmod(0o600)
 
@@ -554,71 +556,9 @@ def test_the_slots_the_driver_reads_are_the_ones_the_credentials_commands_write(
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ('args', 'naming'),
-    [
-        (['preview', '--stack', 'dev'], '--stack'),
-        (['preview', '--stack=dev'], '--stack=dev'),
-        (['preview', '-s', 'dev'], '-s'),
-        (['preview', '-sdev'], '-sdev'),
-        (['up', '-ys', 'dev'], '-ys'),
-        # `config cp` names the stack it writes with `--dest`.
-        (['config', 'cp', '--dest', 'dev'], '--dest'),
-        (['config', 'cp', '--dest=dev'], '--dest=dev'),
-        (['config', 'cp', '-d', 'dev'], '-d'),
-        # A flag, or a flag and its value, between the command's words.
-        (['config', '--color=never', 'cp', '--dest', 'dev'], '--dest'),
-        (['config', '--color', 'never', 'cp', '-d', 'dev'], '-d'),
-        # `config copy` is the command, `cp` its alias.
-        (['config', 'copy', '-d', 'dev'], '-d'),
-        (['config', 'copy', '--dest=dev'], '--dest=dev'),
-        (['config', '--color', 'never', 'copy', '-d', 'dev'], '-d'),
-    ],
-)
-def test_an_argument_naming_another_stack_is_refused_naming_it(tmp_path: Path, args: list[str], naming: str) -> None:
-    checkout = tmp_path / 'kluster'
-    _fill_slots(checkout)
-    fake = FakePulumi()
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
-
-    with pytest.raises(driver.Refused) as refused:
-        _ = run.passthrough(args)
-    assert f'`{naming}`' in str(refused.value)
-    assert fake.streamed == []
-
-
-@pytest.mark.parametrize(
-    'naming',
-    [
-        '-C',
-        '-yC',
-        '--cwd',
-        '--cwd=/elsewhere/old-clone',
-        '--config-file',
-        '--config-file=Pulumi.other.yaml',
-        '--client',
-        '--client=127.0.0.1:50051',
-    ],
-)
-def test_an_argument_pointing_pulumi_at_another_program_or_configuration_is_refused_naming_it(
-    tmp_path: Path, naming: str
-) -> None:
-    checkout = tmp_path / 'kluster'
-    _fill_slots(checkout)
-    fake = FakePulumi()
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
-    args = ['up', naming] if '=' in naming else ['up', naming, '/elsewhere/old-clone']
-
-    with pytest.raises(driver.Refused) as refused:
-        _ = run.passthrough(args)
-    assert refused.value.why is driver.Why.POINTS_ELSEWHERE
-    assert f'`{naming}`' in str(refused.value)
-    assert fake.streamed == []
-
-
 def test_a_passed_through_pulumi_killed_by_a_signal_exits_128_plus_the_signal(repository: Repository) -> None:
     fake = FakePulumi(code=-signal.SIGTERM)
-    run = driver.Run.open('github', repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['up', '--yes']) == 128 + signal.SIGTERM
 
@@ -626,24 +566,63 @@ def test_a_passed_through_pulumi_killed_by_a_signal_exits_128_plus_the_signal(re
 def test_the_stack_goes_ahead_of_a_double_dash_and_words_after_it_are_the_callers(repository: Repository) -> None:
     checkout = repository.checkout
     fake = FakePulumi()
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['config', 'set', 'key', '--', '-s', 'dev']) == 0
 
     assert fake.streamed == [['config', 'set', 'key', '--stack', 'github', '--', '-s', 'dev']]
 
 
-@pytest.mark.parametrize('inside', ['.claude/workspaces/w', '.claude'])
-def test_a_run_under_claude_is_refused(tmp_path: Path, inside: str) -> None:
-    checkout = tmp_path / 'kluster'
-    _fill_slots(checkout)
-    workspace = checkout / inside
-    workspace.mkdir(parents=True, exist_ok=True)
+@pytest.mark.parametrize(
+    ('under', 'argv', 'refusal'),
+    [
+        ('.claude/workspaces/w', ['github', 'plan'], 'under a .claude/ directory'),
+        ('', ['github', 'pulumi', 'stack', '-s', 'other'], '`-s` names a stack'),
+    ],
+    ids=['claude-checkout', 'stack-word'],
+)
+def test_the_command_line_opens_no_run_the_manual_run_preflight_refuses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    under: str,
+    argv: list[str],
+    refusal: str,
+) -> None:
+    # The checkout and the passed-through words both reach the preflight.
+    workspace = tmp_path / 'kluster' / under
     _fill_slots(workspace)
+    opened: list[object] = []
 
-    with pytest.raises(driver.Refused) as refused:
-        _ = driver.Run.open('github', workspace, pulumi=FakePulumi(), base=AMBIENT)
-    assert str(workspace) in str(refused.value)
+    def recorded(_cls: type[driver.Run], *args: object, **_kwargs: object) -> driver.Run:
+        opened.append(args)
+        raise AssertionError('a run opened past the preflight')
+
+    monkeypatch.setattr(workstation, 'repo_root', lambda: workspace)
+    monkeypatch.setattr(driver.Run, 'open', classmethod(recorded))
+
+    assert cli.main(argv) == driver.FAILED
+    assert opened == []
+    assert refusal in caplog.text
+
+
+def test_a_query_the_backend_does_not_answer_is_a_refusal_line_and_exit_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    stopped = '`pulumi stack export` against postgres://192.0.2.10:5432 did not finish within its bound of 120s'
+
+    class Silent:
+        def passthrough(self, args: Sequence[str]) -> int:
+            raise pulumi_cli.StoppedAtBound(stopped)
+
+    def opened(_cls: type[driver.Run], *_args: object, **_kwargs: object) -> Silent:
+        return Silent()
+
+    monkeypatch.setattr(workstation, 'repo_root', lambda: tmp_path)
+    monkeypatch.setattr(driver.Run, 'open', classmethod(opened))
+
+    assert cli.main(['github', 'pulumi', 'refresh', '--yes']) == driver.FAILED
+    assert stopped in caplog.text
 
 
 def test_the_command_line_refuses_a_stack_outside_the_census(capsys: pytest.CaptureFixture[str]) -> None:
@@ -670,7 +649,7 @@ def test_a_passed_through_import_is_refused_for_a_committed_stack(
     repository: Repository, committed: str, args: list[str]
 ) -> None:
     fake = FakePulumi()
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     with pytest.raises(driver.Refused) as refused:
         _ = run.passthrough(args)
@@ -683,7 +662,7 @@ def test_a_passed_through_import_reaches_pulumi_for_a_backend_stack(repository: 
     # published, and `framework/github.md` §3.1's adoption runs this way.
     checkout = repository.checkout
     fake = FakePulumi()
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['import', 'github:index/repository:Repository', 'kluster', 'kluster']) == 0
     assert fake.streamed[0][0] == 'import'
@@ -708,7 +687,7 @@ def test_plan_previews_with_a_refresh_and_makes_no_up(
 ) -> None:
     checkout = repository.checkout
     fake = FakePulumi(changes=changes)
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     assert run.plan() == expected
 
@@ -721,7 +700,7 @@ def test_plan_previews_with_a_refresh_and_makes_no_up(
 def test_up_with_nothing_planned_makes_no_up(repository: Repository) -> None:
     checkout = repository.checkout
     fake = FakePulumi()
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     assert run.up(yes=True) == driver.NOTHING_PLANNED
     assert fake.ups() == []
@@ -753,7 +732,7 @@ def test_a_plan_and_an_up_ask_for_their_runs_progress_and_a_passthrough_for_none
     # the run before it; the narration itself is `Cli`'s (`progress`).
     checkout = repository.checkout
     fake = Marking(changes={'same': 2, 'update': 1})
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     with caplog.at_level(logging.INFO):
         _ = run.plan()
@@ -782,7 +761,7 @@ def test_up_applies_what_is_planned_once_confirmed(repository: Repository, yes: 
         asked.append(question)
         return answer
 
-    run = driver.Run.open('github', checkout, pulumi=fake, confirm=confirm, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, confirm=confirm, base=AMBIENT)
 
     assert run.up(yes=yes) == (0 if ups else driver.PLANNED)
 
@@ -873,7 +852,7 @@ def test_a_field_the_preview_without_a_refresh_finds_is_planned_and_applied_once
         asked.append(question)
         return answer
 
-    run = driver.Run.open('github', checkout, pulumi=fake, confirm=confirm, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, confirm=confirm, base=AMBIENT)
 
     assert run.plan() == driver.PLANNED
     shown = capsys.readouterr().out.splitlines()
@@ -902,7 +881,7 @@ def test_a_preview_without_a_refresh_that_finds_nothing_plans_nothing_and_makes_
 ) -> None:
     checkout = repository.checkout
     fake = FakePulumi(unrefreshed=unrefreshed)
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     assert run.plan() == driver.NOTHING_PLANNED
     assert run.up(yes=True) == driver.NOTHING_PLANNED
@@ -915,7 +894,7 @@ def test_a_step_only_the_preview_without_a_refresh_plans_is_planned(repository: 
     # provider reads, and an `up`'s refresh writes it.
     checkout = repository.checkout
     fake = FakePulumi(unrefreshed=Unrefreshed(status=state_only.REFUSED, document='', events=None))
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     assert run.plan() == driver.PLANNED
     assert run.up(yes=True) == 0
@@ -928,7 +907,7 @@ def test_the_preview_without_a_refresh_is_given_no_progress_of_its_own(repositor
     # writes only the last one it is given.
     checkout = repository.checkout
     fake = FakePulumi(unrefreshed=DEPENDENCY_ADDED)
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     assert run.plan() == driver.PLANNED
 
@@ -942,7 +921,7 @@ def test_a_refreshed_preview_that_plans_a_step_makes_no_preview_without_a_refres
     # what the question is about.
     checkout = repository.checkout
     fake = FakePulumi(changes={'same': 2, 'update': 1}, unrefreshed=Unrefreshed(status=255, document='', events=None))
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     assert run.plan() == driver.PLANNED
     assert run.up(yes=True) == 0
@@ -999,7 +978,7 @@ def test_a_preview_without_a_refresh_that_does_not_say_what_an_up_writes_is_refu
     # a refusal, exit 2 at the command line, rather than a plan of nothing.
     checkout = repository.checkout
     fake = FakePulumi(unrefreshed=unrefreshed)
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     for command in (run.plan, lambda: run.up(yes=True)):
         with pytest.raises(driver.Refused) as refused:
@@ -1010,38 +989,6 @@ def test_a_preview_without_a_refresh_that_does_not_say_what_an_up_writes_is_refu
     assert fake.ups() == []
 
 
-def test_the_preview_without_a_refresh_writes_its_event_log_outside_the_checkout_or_refuses(
-    repository: Repository, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    checkout = repository.checkout
-    fake = FakePulumi(unrefreshed=DEPENDENCY_ADDED)
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
-    inside = checkout / 'tmp'
-    inside.mkdir()
-    monkeypatch.setattr(tempfile, 'tempdir', str(inside))
-
-    with pytest.raises(driver.Refused) as refused:
-        _ = run.plan()
-
-    assert refused.value.why is driver.Why.UNREFRESHED_LOG_IN_CHECKOUT
-    assert fake.previewed_without_refresh == []
-    assert list(inside.iterdir()) == []
-
-
-def test_a_run_whose_helm_homes_would_be_inside_the_checkout_is_refused_leaving_nothing(
-    repository: Repository, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    inside = repository.checkout / 'tmp'
-    inside.mkdir()
-    monkeypatch.setattr(tempfile, 'tempdir', str(inside))
-
-    with pytest.raises(driver.Refused) as refused:
-        _ = driver.Run.open('github', repository.checkout, pulumi=FakePulumi(), base=AMBIENT)
-
-    assert refused.value.why is driver.Why.HELM_IN_CHECKOUT
-    assert list(inside.iterdir()) == []
-
-
 # --------------------------------------------------------------------------
 # The working copy, over a scratch repository.
 # --------------------------------------------------------------------------
@@ -1050,7 +997,7 @@ def test_a_run_whose_helm_homes_would_be_inside_the_checkout_is_refused_leaving_
 def test_a_forge_main_never_fetched_is_refused_naming_the_fetch(repository: Repository, committed: str) -> None:
     repository.advance_the_forge()
     fake = FakePulumi()
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     with pytest.raises(driver.Refused) as refused:
         _ = run.plan()
@@ -1065,7 +1012,7 @@ def test_a_forge_main_fetched_but_not_under_the_working_copy_is_refused_naming_t
     repository.advance_the_forge()
     repository.fetch()
     fake = FakePulumi()
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     with pytest.raises(driver.Refused) as refused:
         _ = run.plan()
@@ -1081,7 +1028,7 @@ def test_a_conflicted_checkpoint_is_refused_naming_the_reconcile(repository: Rep
     path = _checkpoint(repository.checkout, [])
     _ = path.write_text(CONFLICTED)
     fake = FakePulumi()
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     with pytest.raises(driver.Refused) as refused:
         _ = run.plan()
@@ -1100,7 +1047,7 @@ def test_behind_the_forge_and_conflicted_the_ancestry_is_what_is_refused(
     _ = path.write_text(CONFLICTED)
     repository.advance_the_forge()
     repository.fetch()
-    run = driver.Run.open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT)
 
     with pytest.raises(driver.Refused) as refused:
         _ = run.plan()
@@ -1127,7 +1074,7 @@ def test_an_estate_stack_behind_the_forge_is_refused_before_pulumi_starts(
     if fetched:
         repository.fetch()
     fake = FakePulumi()
-    run = driver.Run.open('github', repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', repository.checkout, pulumi=fake, base=AMBIENT)
 
     with pytest.raises(driver.Refused) as refused:
         _ = COMMANDS[command](run)
@@ -1152,16 +1099,19 @@ Path(os.environ['STAND_IN_RECORD']).write_text(
 """
 
 #: A passed-through command of `github`'s, run by the production `Cli` in a
-#: process of its own, the secret store empty as the fixture `secret_store`
-#: leaves it.
+#: process of its own under Helm homes as the command line makes them, the
+#: secret store empty as the fixture `secret_store` leaves it.
 PASSED_THROUGH_IN_A_PROCESS = """\
 import json, sys
 from pathlib import Path
 sys.path.insert(0, {tests!r})
 from memory_keyring import MemoryKeyring, installed
+from kluster.scripts import manual_run
 from kluster.scripts.operator_stack import driver
-with installed(MemoryKeyring()):
-    sys.exit(driver.Run.open('github', Path({checkout!r}), base=json.loads({base!r})).passthrough(['about']))
+with installed(MemoryKeyring()), manual_run.helm_homes(prefix='case-') as helm:
+    run = driver.Run.open('github', Path({checkout!r}), helm_homes=helm, base=json.loads({base!r}))
+    code = run.passthrough(['about'])
+sys.exit(code)
 """
 
 #: A caller's Helm configuration: homes of its own, a variable that names
@@ -1225,21 +1175,21 @@ def test_in_a_jj_checkout_the_working_copy_is_jjs(repository: Repository, commit
     ).stdout
 
     assert manual_run.working_copy(repository.checkout) == at
-    assert driver.Run.open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT).plan() == 0
+    assert _open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT).plan() == 0
 
     # Fetched as an operator fetches in a jj checkout, which moves the main
     # bookmark the remedy rebases onto.
     repository.advance_the_forge()
     _ = process_sessions.run(['jj', 'git', 'fetch'], cwd=repository.checkout, env=jj_env, check=True, timeout=60)
     with pytest.raises(driver.Refused) as refused:
-        _ = driver.Run.open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT).plan()
+        _ = _open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT).plan()
     assert refused.value.why is manual_run.Unready.BEHIND_MAIN
 
     # The remedy is commands this checkout's jj runs as written, and once they
     # have run the working copy is one a run starts from.
     for command in refused.value.remedy:
         _ = process_sessions.run(command, cwd=repository.checkout, env=jj_env, check=True, timeout=60)
-    assert driver.Run.open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT).plan() == 0
+    assert _open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT).plan() == 0
 
 
 def _jj(*args: str, cwd: Path) -> str:
@@ -1326,7 +1276,7 @@ def test_a_secret_value_in_the_clear_fails_the_run_naming_the_property(
 ) -> None:
     fake = FakePulumi(exports=[_export([resource])], config=config)
     fake.effect = _write_run(repository.checkout, fake, [resource])
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['state', 'unprotect', 'urn:box', '--yes']) == driver.FAILED
 
@@ -1363,7 +1313,7 @@ def test_a_secret_value_from_the_state_is_searched_for_too(
     exported = {**resource, 'outputs': {'secret': _plaintext(TOKEN), 'copy': TOKEN}}
     fake = FakePulumi(exports=[_export([exported])])
     fake.effect = _write_run(repository.checkout, fake, [resource])
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['refresh', '--yes']) == driver.FAILED
     path = stack_environment.checkpoint(repository.checkout, committed)
@@ -1395,7 +1345,7 @@ def test_a_declared_secret_property_in_the_clear_fails_the_run_naming_it(
 ) -> None:
     fake = FakePulumi(exports=[_export([resource])])
     fake.effect = _write_run(repository.checkout, fake, [resource])
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['refresh', '--yes']) == driver.FAILED
     path = stack_environment.checkpoint(repository.checkout, committed)
@@ -1417,7 +1367,7 @@ def test_a_checkpoint_holding_its_secrets_as_ciphertext_passes(repository: Repos
     }
     fake = FakePulumi(exports=[_export([exported])], config={'probe:token': {'value': TOKEN, 'secret': True}})
     fake.effect = _write_run(repository.checkout, fake, [resource])
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['refresh', '--yes']) == 0
     path = stack_environment.checkpoint(repository.checkout, committed)
@@ -1443,7 +1393,7 @@ def test_a_write_over_an_unchanged_deployment_keeps_the_files_bytes(repository: 
         )
 
     fake.effect = rewrite
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['state', 'unprotect', 'urn:box', '--yes']) == 0
     assert path.read_bytes() == before
@@ -1484,7 +1434,7 @@ def test_a_write_that_lists_dependencies_in_another_order_keeps_the_files_bytes(
         _ = _checkpoint(repository.checkout, [written], time=time)
 
     fake.effect = rewrite
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['up', '--yes', '--skip-preview']) == 0
     assert path.read_bytes() == before
@@ -1504,7 +1454,7 @@ def test_a_secret_that_lost_its_marking_in_the_run_fails_it(
     _ = _checkpoint(repository.checkout, [{**before, 'outputs': {'key': _ciphertext(TOKEN)}}])
     fake = FakePulumi(exports=[_export([before]), _export([after])])
     fake.effect = _write_run(repository.checkout, fake, [after])
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['up', '--yes', '--skip-preview']) == driver.FAILED
     # The one source is the place's own value, read from the state before
@@ -1528,7 +1478,7 @@ def test_a_file_for_the_stack_beside_its_checkpoint_fails_the_run_naming_it(
         _ = (path.parent / stray).write_text('a copy of the state the checks never read')
 
     fake.effect = effect
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['up', '--yes', '--skip-preview']) == driver.FAILED
     written = stack_environment.checkpoint(repository.checkout, committed)
@@ -1545,11 +1495,10 @@ def test_a_run_stopped_before_its_checks_leaves_the_record_and_the_next_up_check
     # The export before the write answers and the one after it does not.
     fake = FakePulumi(exports=[_export([resource])], failing_export=2)
     fake.effect = _write_run(repository.checkout, fake, [resource])
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
-    with pytest.raises(driver.Refused) as refused:
+    with pytest.raises(pulumi_cli.PulumiRefused):
         _ = run.passthrough(['refresh', '--yes'])
-    assert refused.value.why is driver.Why.PULUMI_FAILED
 
     record = checkpoint.record(repository.checkout, committed)
     assert ' '.join(['refresh', '--yes']) in record.read_text().splitlines()[0]
@@ -1578,7 +1527,7 @@ def test_each_export_around_a_write_is_announced_before_it_starts(
         return answer(args, cwd=cwd, env=env)
 
     fake.capture = announcing
-    run = driver.Run.open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
     before = len(caplog.records)
 
     assert run.passthrough(['state', 'unprotect', 'urn:box', '--yes']) == 0
@@ -1806,9 +1755,8 @@ class Bounded:
     def capture(self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str]) -> str:
         ran = self._run([*args, '--non-interactive'], cwd=cwd, env=env)
         if ran.returncode != 0:
-            raise driver.Refused(
-                f'`pulumi {" ".join(args[:2])}` failed: {ran.stderr.strip() or ran.returncode}',
-                why=driver.Why.PULUMI_FAILED,
+            raise pulumi_cli.PulumiRefused(
+                f'`pulumi {" ".join(args[:2])}` failed: {ran.stderr.strip() or ran.returncode}'
             )
         return ran.stdout
 
@@ -1844,7 +1792,7 @@ def _initialized(repository: Repository, stack: str, tmp_path: Path, program: st
             'UV_CACHE_DIR': uv_env['UV_CACHE_DIR'],
         }
     )
-    made = Scratch(run=driver.Run.open(stack, checkout, base=base, pulumi=Bounded()), checkout=checkout, base=base)
+    made = Scratch(run=_open(stack, checkout, base=base, pulumi=Bounded()), checkout=checkout, base=base)
     assert made.run.passthrough(['stack', 'init']) == 0
     return made
 
@@ -2167,7 +2115,8 @@ from kluster.scripts.operator_stack import driver
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 identity.OPERATOR_STACKS = {{**identity.OPERATOR_STACKS, {stack!r}: identity.StateHome.COMMITTED}}
 with installed(MemoryKeyring()):
-    sys.exit(driver.Run.open({stack!r}, Path({checkout!r}), base=json.loads({base!r})).up(yes=True))
+    run = driver.Run.open({stack!r}, Path({checkout!r}), helm_homes=Path({checkout!r}).parent / 'helm', base=json.loads({base!r}))
+    sys.exit(run.up(yes=True))
 """
 
 #: A cursor moved up a line or more: how `pulumi`'s interactive display
@@ -2281,7 +2230,7 @@ logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 progress.INTERVAL = {interval!r}
 identity.OPERATOR_STACKS = {{**identity.OPERATOR_STACKS, {stack!r}: identity.StateHome.COMMITTED}}
 with installed(MemoryKeyring()):
-    run = driver.Run.open({stack!r}, Path({checkout!r}), base=json.loads({base!r}))
+    run = driver.Run.open({stack!r}, Path({checkout!r}), helm_homes=Path({checkout!r}).parent / 'helm', base=json.loads({base!r}))
     sys.exit(run.up(yes=True) if {how!r} == 'up' else run.plan())
 """
 
@@ -2405,7 +2354,7 @@ def test_a_real_run_under_a_callers_state_switch_writes_the_checkpoint_the_check
 ) -> None:
     # Each switch would write the stack's state as a file beside the
     # checkpoint, or in its place, where the checks never look.
-    run = driver.Run.open(PROBE, scratch.checkout, base=scratch.base | switch, pulumi=Bounded())
+    run = _open(PROBE, scratch.checkout, base=scratch.base | switch, pulumi=Bounded())
     scratch.settings(gen='g2')
 
     assert run.passthrough(['up', '--yes', '--skip-preview']) == 0
@@ -2700,7 +2649,7 @@ class Backend:
 
 def _appliance(repository: Repository, fake: FakePulumi, backend: Backend | None = None) -> driver.Run:
     gate = appliance.Gate(served=(backend or Backend()).served, now=lambda: NOW)
-    return driver.Run.open(STATE_BACKEND, repository.checkout, pulumi=fake, base=AMBIENT, gate=gate)
+    return _open(STATE_BACKEND, repository.checkout, pulumi=fake, base=AMBIENT, gate=gate)
 
 
 def test_a_pending_replacement_without_force_makes_no_up_and_names_what_moved(
@@ -2952,7 +2901,7 @@ def test_the_callers_permission_never_reaches_a_run(repository: Repository) -> N
         )
     )
     gate = appliance.Gate(served=Backend().served, now=lambda: NOW)
-    run = driver.Run.open(
+    run = _open(
         STATE_BACKEND,
         repository.checkout,
         pulumi=fake,
@@ -2972,7 +2921,7 @@ def test_force_and_replace_are_the_appliances_alone(tmp_path: Path) -> None:
     checkout = tmp_path / 'kluster'
     _fill_slots(checkout)
     fake = FakePulumi()
-    run = driver.Run.open('github', checkout, pulumi=fake, base=AMBIENT)
+    run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     for flags in ({'force': True}, {'replace': True}):
         with pytest.raises(driver.Refused) as refused:
@@ -3013,7 +2962,7 @@ def _served(stacks: list[str]) -> Callable[[state.Connection], list[str]]:
     return answer
 
 
-def test_the_command_line_carries_force_and_replace_to_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_command_line_carries_force_and_replace_to_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: dict[str, object] = {}
 
     class Recorded:
@@ -3024,6 +2973,7 @@ def test_the_command_line_carries_force_and_replace_to_the_run(monkeypatch: pyte
     def opened(_cls: type[driver.Run], *_args: object, **_kwargs: object) -> Recorded:
         return Recorded()
 
+    monkeypatch.setattr(workstation, 'repo_root', lambda: tmp_path)
     monkeypatch.setattr(driver.Run, 'open', classmethod(opened))
 
     assert cli.main([STATE_BACKEND, 'up', '--force']) == 0
@@ -3128,7 +3078,7 @@ def test_a_real_replacement_of_the_box_names_only_the_digest_that_moved_and_wait
     _ = (boxes.checkout / 'settings.json').write_text(json.dumps({'bom': {'butane': 'a', 'image': 'd'}}))
     pulumi = AsTheBox()
     gate = appliance.Gate(served=Backend().served, now=lambda: NOW)
-    run = driver.Run.open(PROBE, boxes.checkout, base=boxes.base, pulumi=pulumi, gate=gate)
+    run = _open(PROBE, boxes.checkout, base=boxes.base, pulumi=pulumi, gate=gate)
 
     assert run.up(yes=True) == driver.PLANNED
 
@@ -3241,7 +3191,7 @@ def test_a_backend_whose_traffic_is_dropped_does_not_answer(
     repository: Repository, unanswered: list[Mapping[str, str]]
 ) -> None:
     fake = FakePulumi(printed=_planned(*_address('')))
-    run = driver.Run.open(STATE_BACKEND, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(STATE_BACKEND, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.plan() == driver.BACKEND_SILENT
 
@@ -3259,7 +3209,7 @@ def test_a_checkout_with_no_bundle_is_refused_before_anything_runs(repository: R
     # through it, so a run without one would fail only after it had written.
     shutil.rmtree(workstation.slots(repository.checkout) / stack_environment.BUNDLE_SLOT)
     fake = FakePulumi(printed=_planned(*_address('')))
-    run = driver.Run.open(STATE_BACKEND, repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(STATE_BACKEND, repository.checkout, pulumi=fake, base=AMBIENT)
 
     for act in (run.plan, lambda: run.up(yes=True)):
         with pytest.raises(appliance.Refused) as refusal:

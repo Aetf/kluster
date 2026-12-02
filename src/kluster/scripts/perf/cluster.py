@@ -9,8 +9,9 @@ plane by its VCN address;
 proxy to etcd's metrics listener and its service proxy to the history store;
 and the `pulumi` CLI for `physical`'s `node_private_ips`, under `physical`'s
 own passphrase (credentials.md §4.4), in the environment `ci-stack` gives a
-run of that stack (`manual_run.Environments`) and from a working copy that
-holds the forge's `main` (`manual_run.require_main`). Every call is bounded,
+run of that stack (`manual_run.Environments`), from a checkout the manual-run
+preflight passes (`manual_run.preflight`) and a working copy that holds the
+forge's `main` (`manual_run.require_main`). Every call is bounded,
 so a node that does not answer costs a round its bound and nothing more.
 """
 
@@ -164,11 +165,14 @@ def control_planes(
     a passphrase file of the caller's back. It starts from a working copy that
     holds the forge's `main` (`require_main`), refused as
     `manual_run.CheckRefused` otherwise, since the rule for a manual run of a
-    stack CI deploys covers reads (framework/pulumi.md §3.4).
+    stack CI deploys covers reads (framework/pulumi.md §3.4); and before
+    anything else, from a checkout the manual-run preflight passes
+    (`manual_run.preflight`), refused as the same type.
     """
     output = conventions.PHYSICAL_OUTPUTS.node_private_ips
     checkout = pulumi_cli.project_dir()
-    with manual_run.helm_homes(checkout, prefix='perf-helm-') as helm:
+    manual_run.preflight(checkout)
+    with manual_run.helm_homes(prefix='perf-helm-') as helm:
         environments = manual_run.Environments(base=os.environ, helm=helm, physical=physical)
         env = pulumi_cli.WholeEnvironment(environments.pulumi(stack_environment.PHYSICAL_STACK))
         require_main(checkout)

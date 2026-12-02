@@ -317,26 +317,21 @@ class Observation:
 
 
 @contextmanager
-def observed(doing: str, *, shown: bool, clock: Callable[[], float], cwd: Path) -> Generator[Observation]:
+def observed(doing: str, *, shown: bool, clock: Callable[[], float]) -> Generator[Observation]:
     """A run of `pulumi` doing `doing`, narrated at every `beat` from an event log in a directory of its own.
 
     The directory is fresh, private to its owner (`tempfile.mkdtemp`), and
     removed on every way out the driver lives through. A driver ended by a
     signal it does not handle (SIGKILL, SIGTERM, a hang-up) leaves it, and
-    the log in it holds every value the program does not mark secret. One
-    that resolves inside the checkout `cwd` is not used, and the run goes
-    without progress lines: `jj` would snapshot the log there. `shown` says
+    the log in it holds every value the program does not mark secret. The
+    command line's preflight has held the temporary directory outside the
+    checkout, where `jj` would snapshot the log (`manual_run.preflight`).
+    `shown` says
     `pulumi`'s display prints the run, and adds `--suppress-progress`, whose
     dots would otherwise wait on a newline.
     """
     directory = Path(tempfile.mkdtemp(prefix='operator-stack-events-'))
     try:
-        if directory.resolve().is_relative_to(cwd.resolve()):
-            log.warning(
-                'the temporary directory %s is inside %s: %s goes without progress lines', directory, cwd, doing
-            )
-            yield Observation()
-            return
         events = EventLog(directory / 'events.jsonl')
         narrator = Narrator(doing=doing, shown=shown, started=clock())
         failed = False

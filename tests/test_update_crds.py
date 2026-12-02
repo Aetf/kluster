@@ -51,7 +51,7 @@ from renovate_text import (
 from tqdm import tqdm
 
 from kluster.lib import source_files
-from kluster.lib.versions import CHART, MANIFEST, SOURCE, ChartPin, Floor, ProjectFile, Versions
+from kluster.lib.versions import CHART, MANIFEST, SOURCE, ChartPin, Floor, ProjectFile, Versions, read_project
 from kluster.scripts.update_crds import cli, pins, record, sources, spellings, values
 from kluster.scripts.update_crds.values import (
     CustomResourceSpec,
@@ -1569,7 +1569,7 @@ def test_a_chart_renders_for_the_release_the_pinned_talos_defaults_to(probe: Cha
     _ = pinned_tools.located(sources.HELM)
     _ = pinned_tools.located(sources.TALOSCTL)
 
-    kube_version = sources.kube_version(talos=Versions(sources.read_project(ROOT / 'Pulumi.yaml')).talos)
+    kube_version = sources.kube_version(talos=Versions(read_project(ROOT / 'Pulumi.yaml')).talos)
 
     assert rendered_for(sources.find_helm(), probe, tmp_path / 'render', kube_version) == f'rendered for {kube_version}'
 

@@ -7,8 +7,12 @@
 
 The stack is the first argument and one of the operator-stack census
 (`conventions.identity.OPERATOR_STACKS`); everything after `pulumi` goes to
-`pulumi` whole, with the stack added and any word that would name another one
-refused. Exit codes are `driver`'s: `plan` answers 0 when nothing is planned
+`pulumi` whole, with the stack added. Before the run opens, the manual-run
+preflight refuses a checkout under `.claude/`, a passed-through word that
+names a stack or points `pulumi` elsewhere, and a temporary directory inside
+the checkout (`manual_run.preflight`); the run's Helm homes are then a
+directory of its own (`manual_run.helm_homes`). A `pulumi` query that fails,
+or a backend that does not answer one in time, is a refusal. Exit codes are `driver`'s: `plan` answers 0 when nothing is planned
 and 1 when something is, and 2 is a refusal or a failed check. The
 `state-backend` stack's `plan` and `up` answer 3 while the estate's backend
 serves no stack and 4 while it does not answer, and its `up` holds a
@@ -21,7 +25,8 @@ import argparse
 import logging
 
 from kluster.conventions import identity
-from kluster.lib import stack_environment, workstation
+from kluster.lib import pulumi_cli, stack_environment, workstation
+from kluster.scripts import manual_run
 from kluster.scripts.operator_stack import appliance, driver
 
 log = logging.getLogger(__name__)
@@ -68,18 +73,24 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
     args = build_parser().parse_args(argv)
     stack: str = args.stack
+    passed = list[str](args.args) if args.command == 'pulumi' else []
     try:
-        run = driver.Run.open(stack, workstation.repo_root())
-        match args.command:
-            case 'plan':
-                return run.plan()
-            case 'up':
-                return run.up(yes=bool(args.yes), force=bool(args.force), replace=bool(args.replace))
-            case _:
-                return run.passthrough(list[str](args.args))
+        checkout = workstation.repo_root()
+        manual_run.preflight(checkout, passthrough=(stack, passed))
+        with manual_run.helm_homes(prefix='operator-stack-helm-') as helm:
+            run = driver.Run.open(stack, checkout, helm_homes=helm)
+            match args.command:
+                case 'plan':
+                    return run.plan()
+                case 'up':
+                    return run.up(yes=bool(args.yes), force=bool(args.force), replace=bool(args.replace))
+                case _:
+                    return run.passthrough(passed)
     except (
         driver.Refused,
         appliance.Refused,
+        manual_run.CheckRefused,
+        pulumi_cli.PulumiRefused,
         stack_environment.EnvironmentRefused,
         workstation.WorkstationError,
     ) as exc:

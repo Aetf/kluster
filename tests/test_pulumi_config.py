@@ -415,6 +415,26 @@ def test_a_run_that_outlasts_its_bound_is_refused_naming_the_command_the_backend
     assert 'a-password' not in message, message
 
 
+#: A line a failed `--show-secrets` read printed on its standard output.
+PRINTED_SECRET = 'a-secret-the-failed-read-printed'
+
+
+@SIDES
+def test_a_failed_run_is_refused_quoting_nothing_of_its_standard_output(
+    side: Side, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Standard output is the command's answer, and a `--show-secrets` read's
+    # answer is secrets: a refusal is read and logged where they must not be.
+    _plant(tmp_path, monkeypatch, f'import sys\nprint({PRINTED_SECRET!r})\nsys.exit(3)\n')
+
+    with pytest.raises(side.refusal) as refused:
+        _ = side.run_pulumi(['stack', 'output', '--show-secrets'], cwd=tmp_path, env={}, stdin=None)
+
+    message = str(refused.value)
+    assert PRINTED_SECRET not in message, message
+    assert 'exit status 3' in message, message
+
+
 def test_a_run_given_no_bound_is_held_to_the_constant_as_it_stands_when_the_run_starts(
     unanswering: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
