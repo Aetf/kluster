@@ -441,6 +441,33 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     authentication and its dump script to a real server. A pull that fails fails the step rather
     than leaving the module to skip, since a green run that skipped it
     would read as one that proved it.
+-   **Every other image a case runs is pulled in a step of its own,
+    `Images`, before `Tests`.** A runner's image store starts empty, and
+    a pull inside the suite competes with the four workers' containers,
+    and with the other workers pulling the same image for a module
+    fixture of their own: such pulls have run past their 45-second bound
+    at an eighth of the rate the same runner pulls at with nothing else
+    running, and the cases waiting on them failed. What the step pulls is
+    the census in `tests/pinned_image.py`, every image a case pulls, and
+    `pulled`, through which every case pulls, refuses an image the
+    census does not hold, so an image cannot reach the suite without
+    reaching the step. The step runs `pytest --pull-images`, an option
+    `tests/conftest.py` registers, which pulls the census and exits
+    before collecting anything: the census is part of the suite, which a
+    console script under `src/` cannot import. It pulls four images at a time.
+    A registry's "too many requests" answer is tried again after a wait
+    that doubles, a bounded number of times: `mirror.gcr.io` limits
+    requests by address as Docker Hub does, the address is shared with
+    other tenants, and podman does not retry the answer. Any other
+    failure fails the step, naming the image and podman's error. Inside
+    the suite, `pulled` then finds each image local, and its bound stays
+    the stop-loss for one the step did not fetch. The step's bound, 15
+    minutes, is derived from what it does until its green runs say
+    otherwise: the census is about 4 GB to download, which the slowest
+    idle rate measured on these runners, 161 MB in 12 s, pulls in about
+    five minutes one image at a time. Its log names each image, its size
+    on disk and the seconds its pull took, which is what the bound is
+    read again from, by the rule of the step-bound bullet below.
 -   **The podman every case runs containers on is pinned: a podman 6
     release, the line the workstations run, moved by renovate once it
     is a release-age old.** A case that runs a container judges the

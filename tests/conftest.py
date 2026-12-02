@@ -39,6 +39,12 @@ The committed stack files are read through one fixture, which a plugin
 module of its own carries (`committed_stack_files`); this file loads it for
 every suite.
 
+`pytest --pull-images` runs no suite: it pulls every image the suite runs
+and exits before collecting anything, as `--fixtures` exits after listing
+them (`pinned_image.pull_images`). The option is here, in the `pytest`
+process, because the census it pulls is test code, which no console script
+under `src/` can import.
+
 The last two are workarounds for the Pulumi SDK, each kept apart so that it
 can be deleted whole: `mocked_runs_release_their_tasks` drops from the SDK's
 set of tracked outputs every task whose event loop has closed; and the last
@@ -62,6 +68,7 @@ from typing import TYPE_CHECKING, Any
 
 import file_layer
 import mock_monitor
+import pinned_image
 import pykeepass.pykeepass as pykeepass_module
 import pytest
 import root_credentials
@@ -102,6 +109,21 @@ pytest_plugins = ('committed_stack_files',)
 #: library's own template asks for 14 passes over 64 MiB in 2 lanes, which is
 #: a fifth of a second per derivation.
 FLOOR = {'I': 1, 'M': 8192, 'P': 1}
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        pinned_image.PULL_IMAGES,
+        action='store_true',
+        help='pull every image the suite runs (pinned_image.census) and exit without collecting',
+    )
+
+
+def pytest_cmdline_main(config: pytest.Config) -> int | None:
+    """The census pulled, and the run's exit status, where `--pull-images` is passed; otherwise the run goes on."""
+    if config.getoption(pinned_image.PULL_IMAGES):
+        return pinned_image.pull_images(pinned_image.census())
+    return None
 
 
 #: Where the patch that closes the file layer is kept between the two hooks below.

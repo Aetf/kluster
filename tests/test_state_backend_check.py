@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-import image_busybox
+import pinned_image
 import process_sessions
 import pytest
 from b2_api import FakeApi
@@ -829,9 +829,7 @@ def _require_podman() -> None:
 def _in_image(leaf: pki.Credential, *, margin: dt.timedelta) -> sp.CompletedProcess[bytes]:
     """The certificate check, run by the pinned image's interpreter and `openssl`, against a listener serving `leaf`."""
     _require_podman()
-    reference = image_busybox.source(image_busybox.pinned('oci-sdk'))
-    if process_sessions.run(['podman', 'image', 'exists', reference], timeout=COMMAND_TIMEOUT).returncode != 0:
-        _ = process_sessions.run(['podman', 'pull', '--quiet', reference], timeout=PULL_TIMEOUT, check=True)
+    reference = pinned_image.pulled(pinned_image.pinned('oci-sdk'), timeout=PULL_TIMEOUT)
     rendered = json.loads(state_backend.settings()) | {
         'address': '127.0.0.1',
         'port': LISTENER_PORT,

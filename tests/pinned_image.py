@@ -2,16 +2,34 @@
 
 A pin is the one `Pulumi.yaml` holds (`pinned`) where the deployment pulls
 the image, so a move of the pin moves what the suite runs with it. An image
-nothing deploys is pinned in the module whose cases run it, or in the helper
-module the suites that run it share, beside what keeps the pin on the fleet's:
-today the control plane's, in `tests/control_plane.py`, held to the Talos
-release's listing. An image the deployment pulls through a chart's
-default, with no pin of its own in `Pulumi.yaml`, is pinned in the module
-whose cases run it: today the VictoriaMetrics operator's, in
-`tests/test_operator_updates.py`, which nothing yet holds to the chart's
-release (Aetf/kluster-ops#909). The image is pulled from Google's mirror
-where its repository is Docker Hub's, by digest (`source`, `pulled`), and
-only where it is not already local.
+nothing deploys is pinned in the helper module the suites that run it share,
+beside what keeps the pin on the fleet's: today the control plane's, in
+`tests/control_plane.py`, held to the Talos release's listing. An image the
+deployment pulls through a chart's default, with no pin of its own in
+`Pulumi.yaml`, is pinned here, beside the census: today the VictoriaMetrics
+operator's (`VICTORIA_METRICS_OPERATOR`), which
+`tests/test_operator_updates.py` runs and which nothing yet holds to the
+chart's release (Aetf/kluster-ops#909). Neither is pinned in a test module,
+since the census reads every pin and no module imports a test module
+(framework/testing.md §2). The image is pulled from Google's mirror where its
+repository is Docker Hub's, by digest (`source`, `pulled`), and only where it
+is not already local.
+
+**Every image a case pulls is in one census** (`census`), and `pulled`
+refuses an image the census does not hold, by its name, so a pull added
+without its entry fails on its first run. The census is what CI fetches
+ahead of the suite: `pytest --pull-images` (`PULL_IMAGES`, registered in
+`conftest`) pulls the whole of it and exits before collecting anything
+(`pull_images`), and the `Images` step of `checks` runs it before `Tests`
+(framework/ci.md §3). A pull inside the suite competes with the four
+workers' containers, and with the other workers pulling the same image for
+a module fixture of their own, and has been seen at a fraction of the rate
+the same runner pulls at idle; pulled ahead, every image is local when the
+cases ask for it, and `pulled`'s bound stays the stop-loss for one the step
+did not fetch. The step pulls four images at a time, and retries a pull a
+registry answered "too many requests", the answer that means "try again
+later" (RFC 6585): Google's mirror limits requests by address, as Docker
+Hub does, and podman does not retry it.
 
 **The cases run where podman is on `PATH`.** Anywhere else such a case is
 skipped, naming why, except on CI's runner, which has podman and where the
@@ -27,8 +45,14 @@ that removes it, armed before the command that creates it
 
 from __future__ import annotations
 
+import functools
 import os
+import re
 import shutil
+import subprocess
+import time
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import process_sessions
@@ -43,29 +67,89 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCKER_HUB = 'docker.io/'
 DOCKER_HUB_MIRROR = 'mirror.gcr.io/'
 
-#: The bound on a pull, which reaches a registry: a stop-loss, below the case
-#: bound, which nothing asserts on. An image's size here is its download, the
+#: The bound on a pull a case makes, which reaches a registry: a stop-loss,
+#: below the case bound, which nothing asserts on. On CI the `Images` step has
+#: pulled every image of the census already, so there it bounds only the pull
+#: of an image the step did not fetch; on a workstation it bounds every pull
+#: of an image that is not local. An image's size here is its download, the
 #: compressed layers its manifest lists for the platform, which a reviewer can
 #: read before pulling it. This bound is for a download of up to half a
-#: gigabyte; the largest that pulls inside it on CI's runner is the drill
-#: client's, `database-restore-drill`, at 0.32 GB. A larger download takes
+#: gigabyte; the largest a case pulls inside it is the drill client's,
+#: `database-restore-drill`, at 0.32 GB. A larger download takes
 #: `LARGE_PULL_TIMEOUT`.
 PULL_TIMEOUT = 45
-#: The bound on a pull of an image whose download is over half a gigabyte,
-#: which the caller passes to `pulled` and builds its case bound on: the caller
-#: names the pin, and the size is the pin's. One figure sized for these would
-#: hold a stalled pull of a small image as long, in every case that pulls one,
-#: and a case that pulls several images adds the bound once for each. The
-#: basis is `immich-server` v3.3.3, a 0.61 GB download: a cold pull takes 16 s
-#: on a workstation and took more than `PULL_TIMEOUT` on CI's runner, where
-#: the suite's other cases run beside it. The bound is an order of magnitude
-#: above the first and several times the second's floor.
+#: The bound on a pull a case makes of an image whose download is over half a
+#: gigabyte, which the caller passes to `pulled` and builds its case bound on:
+#: the caller names the pin, and the size is the pin's. One figure sized for
+#: these would hold a stalled pull of a small image as long, in every case that
+#: pulls one, and a case that pulls several images adds the bound once for
+#: each. The basis is `immich-server` v3.3.3, a 0.61 GB download: a cold pull
+#: takes 16 s on a workstation and took more than `PULL_TIMEOUT` on CI's
+#: runner, where the suite's other cases run beside it. The bound is an order
+#: of magnitude above the first and several times the second's floor.
+#:
+#: It is also each pull's bound in `pull_images`, whatever the image's size,
+#: on a basis of its own: the step's four pulls share the runner's link, so a
+#: pull there takes longer than its own download, and the slowest, the same
+#: `immich-server` beside three others, took 42 s on CI's runner.
 LARGE_PULL_TIMEOUT = 300
 #: The bound on each other podman command, every one local.
 COMMAND_TIMEOUT = 30
 #: How long a container a case starts may run: the run's outer bound
 #: (framework/testing.md §1.2).
 CONTAINER_TIMEOUT = 3600
+
+#: The image of the VictoriaMetrics operator the stack chart installs: the
+#: operator chart's default, at the release the cluster runs.
+VICTORIA_METRICS_OPERATOR = ImagePin(
+    'docker.io/victoriametrics/operator',
+    'v0.74.0',
+    'sha256:c4fde419a4f03c7c45d7ee554e7039c12c75af161f7f7e1baef1b343015e3df9',
+)
+
+#: The `Pulumi.yaml` pins a case pulls, by the name `pinned` takes.
+DEPLOYED = (
+    'auth-canary',
+    'authelia',
+    'authelia-redis',
+    'database-restore-drill',
+    'etcd-verify',
+    'exim',
+    'hath',
+    'immich-database',
+    'immich-server',
+    'jellyfin',
+    'matrix',
+    'metrics-backup',
+    'metrics-bucket',
+    'metrics-history',
+    'metrics-restore',
+    'oci-sdk',
+    'qbittorrent',
+    'seedwatch',
+    'shoko',
+    'splitpro',
+    'splitpro-database',
+    'spoolman',
+    'static-site',
+    'static-site-git-sync',
+    'syncthing-config',
+    'volsync-mover',
+    'volume-judge',
+)
+
+#: The option `pytest` takes to pull the census and exit (`pull_images`).
+PULL_IMAGES = '--pull-images'
+#: How many pulls `pull_images` runs at once: one per core of CI's runner.
+PULLS_AT_ONCE = 4
+#: How many times `pull_images` tries a pull a registry keeps answering "too
+#: many requests", and the wait before the first retry, which doubles with
+#: each one after it: 15, 30, 60 and 120 seconds, under four minutes in all.
+RATE_LIMIT_ATTEMPTS = 5
+RATE_LIMIT_FIRST_WAIT = 15
+#: What podman's error carries where the registry answered 429: `too many
+#: requests to registry`, and Docker Hub's code `TOOMANYREQUESTS`.
+TOO_MANY_REQUESTS = re.compile(r'too\s*many\s*requests', re.IGNORECASE)
 
 
 def pinned(name: str) -> ImagePin:
@@ -98,12 +182,101 @@ def source(image: ImagePin) -> str:
     return f'{repository}@{image.digest}'
 
 
+@functools.cache
+def census() -> frozenset[ImagePin]:
+    """Every image a case pulls: the `DEPLOYED` pins, the control plane's, and `VICTORIA_METRICS_OPERATOR`.
+
+    `control_plane` is imported here rather than at the top, since it
+    imports this module.
+    """
+    import control_plane
+
+    return frozenset(
+        {
+            *(pinned(name) for name in DEPLOYED),
+            *control_plane.CONTROL_PLANE_PINS.values(),
+            VICTORIA_METRICS_OPERATOR,
+        }
+    )
+
+
+def _local(reference: str) -> bool:
+    return process_sessions.run(['podman', 'image', 'exists', reference], timeout=COMMAND_TIMEOUT).returncode == 0
+
+
 def pulled(image: ImagePin, *, timeout: int = PULL_TIMEOUT) -> str:
     """`source(image)`, pulled first where it is not local, the pull bounded by `timeout`.
 
     An image whose download is over half a gigabyte passes `LARGE_PULL_TIMEOUT`.
+    An image the census does not hold fails the case, naming it.
     """
+    if image not in census():
+        pytest.fail(
+            f'{image} is not in the census of images the suite pulls: name it in `pinned_image.census`, '
+            'so that CI pulls it ahead of the tests'
+        )
     reference = source(image)
-    if process_sessions.run(['podman', 'image', 'exists', reference], timeout=COMMAND_TIMEOUT).returncode != 0:
+    if not _local(reference):
         _ = process_sessions.run(['podman', 'pull', '--quiet', reference], timeout=timeout, check=True)
     return reference
+
+
+class PullFailed(Exception):
+    """A pull of `pull_images` that failed, or that the registry still refused after the last attempt."""
+
+
+def _fetched(image: ImagePin, wait: Callable[[float], None]) -> str:
+    """Pulls `image` where it is not local, and says what it took; a "too many requests" answer is retried after a wait."""
+    reference = source(image)
+    if _local(reference):
+        return f'{image} is already local'
+    started = time.monotonic()
+    for attempt in range(1, RATE_LIMIT_ATTEMPTS + 1):
+        print(f'pulling {image}', flush=True)
+        try:
+            done = process_sessions.run(['podman', 'pull', '--quiet', reference], timeout=LARGE_PULL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            raise PullFailed(f'{image}: the pull ran past its {LARGE_PULL_TIMEOUT} s bound') from None
+        if done.returncode == 0:
+            break
+        error = done.stderr.decode().strip()
+        if not TOO_MANY_REQUESTS.search(error) or attempt == RATE_LIMIT_ATTEMPTS:
+            raise PullFailed(f'{image}: {error}')
+        delay = RATE_LIMIT_FIRST_WAIT * 2 ** (attempt - 1)
+        print(f'{image}: the registry answered "too many requests"; trying again in {delay} s', flush=True)
+        wait(delay)
+    size = process_sessions.run(
+        ['podman', 'image', 'inspect', '--format', '{{.Size}}', reference], timeout=COMMAND_TIMEOUT, check=True
+    )
+    return f'pulled {image}: {int(size.stdout) / 1e6:.0f} MB on disk, in {time.monotonic() - started:.1f} s'
+
+
+def pull_images(images: Iterable[ImagePin], *, wait: Callable[[float], None] = time.sleep) -> int:
+    """Pulls each of `images` that is not local, `PULLS_AT_ONCE` at a time, and returns the exit status: 1 where any failed.
+
+    Each pull takes `LARGE_PULL_TIMEOUT`, whatever its size: the pulls here
+    share the runner's link, so a pull's time is not its own download's. A
+    pull the registry answers "too many requests" is tried
+    `RATE_LIMIT_ATTEMPTS` times in all; any other failure fails it at once.
+    Every image is tried either way, and each that failed is named at the
+    end, with podman's error: a failure of the pull, or of a podman command
+    around it, the check for a local copy or the size read after it.
+    """
+    images = sorted(images)
+    print(f'pulling the {len(images)} images the suite runs, {PULLS_AT_ONCE} at a time', flush=True)
+    failed: list[str] = []
+
+    def one(image: ImagePin) -> None:
+        try:
+            print(_fetched(image, wait), flush=True)
+        except PullFailed as error:
+            failed.append(str(error))
+        except (subprocess.SubprocessError, ValueError) as error:
+            # A podman command around the pull that failed or ran past its bound.
+            failed.append(f'{image}: {error}')
+
+    with ThreadPoolExecutor(PULLS_AT_ONCE) as pool:
+        _ = list(pool.map(one, images))
+    for line in failed:
+        print(f'failed to pull {line}', flush=True)
+    return 1 if failed else 0
