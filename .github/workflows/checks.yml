@@ -1,7 +1,7 @@
 name: checks
 
 # Everything that can be judged without touching the cloud: formatting, lint,
-# types, unit tests, the appliance's pinned digests, and the prose of the
+# types, the appliance's pinned digests, unit tests, and the prose of the
 # markdown a change touches. The checks read no secret, so they run for forks
 # too; the one job that does -- `alert`, on a red push to `main` -- never runs
 # for a pull request. A pull request and a push run the same steps
@@ -27,7 +27,7 @@ jobs:
     # the alert below fires for it. This one is the sum of theirs, a `uses:`
     # step twice for its `post` phase, plus five minutes for the runner's own
     # phases -- a backstop for what no step bound reaches (framework/ci.md §3).
-    timeout-minutes: 155
+    timeout-minutes: 190
     # Every mise command in the job reads `mise.ci.toml` beside `mise.toml`,
     # so the install puts the pinned podman in, and every `mise x` puts it on
     # the path ahead of the runner image's (framework/ci.md §3).
@@ -191,21 +191,28 @@ jobs:
           id=$(mise x -- podman pull --quiet "$repository@$digest")
           mise x -- podman tag "$id" "$repository:$tag"
 
-      # A hung case fails by name under the per-case bound `pyproject.toml`
-      # configures; the outer `timeout` is the hang guard for what that
-      # cannot reach, an order of magnitude above the run so that the
-      # ordinary run never meets it (framework/testing.md §1). The step's own
-      # bound sits above that outer one, so the hang that one can catch is
-      # reported by it.
-      - name: Tests
-        timeout-minutes: 30
-        run: timeout 1200 mise x -- uv run pytest -q
-
       # Renovate can bump a pinned version but cannot recompute its digest;
-      # this is what stops a stale hash from reaching the appliance.
+      # this is what stops a stale hash from reaching the appliance. It takes
+      # seconds, so it runs ahead of the tests, and a stale pin fails the job
+      # before a full run rather than after one.
       - name: Pinned artifacts
         timeout-minutes: 5
         run: mise x uv -- uv run state-backend pins
+
+      # A hung case fails by name under the per-case bound `pyproject.toml`
+      # configures; the outer `timeout` is the hang guard for what that
+      # cannot reach, about three times the run on the slower class of
+      # hosted runner, so that the ordinary run never meets it
+      # (framework/testing.md §1). The step's own bound sits above that outer
+      # one, so the hang that one can catch is reported by it. The runner's
+      # CPU model and the slowest cases and setups (`--durations`) are in the
+      # log, which is what the bound is next read from.
+      - name: Tests
+        timeout-minutes: 65
+        run: |
+          set -euo pipefail
+          grep -m1 '^model name' /proc/cpuinfo || echo 'model name: not in /proc/cpuinfo'
+          timeout 3600 mise x -- uv run pytest -q --durations=30
 
       # The prose gate AGENTS.md describes, run the way it says: the two word
       # lists under `.vscode/` become one client configuration, which

@@ -1,9 +1,10 @@
 """Every place the gate's test run is written carries one form and one outer bound.
 
-The gate runs the whole suite under an outer `timeout`, a hang guard an order
-of magnitude above the run (docs/framework/testing.md §1). The number is
-written wherever the command is, and a copy that drifts low is one no run
-notices until the suite outgrows it and a run is killed with no summary.
+The gate runs the whole suite under an outer `timeout`, a hang guard about
+three times the run on CI's slower runners (docs/framework/testing.md §1).
+The number is written wherever the command is, and a copy that drifts low is
+one no run notices until the suite outgrows it and a run is killed with no
+summary.
 
 **Where a launch is looked for** differs by what reads the text:
 
@@ -160,8 +161,8 @@ def every_launch() -> list[Launch]:
 @pytest.mark.parametrize(
     ('text', 'executed', 'bound', 'gate'),
     [
-        ('timeout 1200 mise x -- uv run pytest -q', True, '1200', True),
-        ('timeout 1200 mise x -- uv run pytest -q -p no:cacheprovider -n auto', True, '1200', True),
+        ('timeout 3600 mise x -- uv run pytest -q', True, '3600', True),
+        ('timeout 3600 mise x -- uv run pytest -q -p no:cacheprovider -n auto', True, '3600', True),
         # Every spelling a shell runs the suite by is a launch, and each one
         # off the form is refused as such.
         ('mise x -- pytest -q', True, None, True),
@@ -196,7 +197,7 @@ def every_launch() -> list[Launch]:
         ('timeout 60 mise x -- uv run pytest -q test_b2::test_one', True, '60', False),
         # Prose launches only through `run`; it names the script and its path
         # without running them.
-        ('timeout 1200 mise x uv -- uv run pytest', False, '1200', True),
+        ('timeout 3600 mise x uv -- uv run pytest', False, '3600', True),
         ('uv run pytest', False, None, True),
         ('mise x uv -- uv run --frozen -- pytest', False, None, True),
     ],
@@ -226,7 +227,7 @@ jobs:
     steps:
       - run: |
           echo one
-          timeout 1200 mise x -- uv run \\
+          timeout 3600 mise x -- uv run \\
             pytest -q
       - uses: some/retry@v1
         with:
@@ -237,7 +238,7 @@ jobs:
 def test_a_workflow_runs_its_run_lines_and_its_with_strings() -> None:
     assert list(_scripts(yaml.safe_load(STEPS))) == [
         'echo one',
-        'timeout 1200 mise x -- uv run pytest -q',
+        'timeout 3600 mise x -- uv run pytest -q',
         'timeout 300 mise x -- uv run pytest -q',
     ]
 

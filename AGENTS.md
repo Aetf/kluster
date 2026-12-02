@@ -39,11 +39,13 @@ except where a bullet says otherwise:
   (`kluster.scripts.typecheck`). The environment may be kept outside the
   workspace ([dispatch.md](docs/framework/dispatch.md) §1.2).
 * `mise x uv -- uv run lint-imports` — the layering contract below
-* `timeout 1200 mise x uv -- uv run pytest` — a per-case bound inside
+* `timeout 3600 mise x uv -- uv run pytest` — a per-case bound inside
   the run (`pytest-timeout`, configured in `pyproject.toml`) fails a hung
   case by name and lets the run go on to its summary; the outer `timeout`
-  is a hang guard for what that bound cannot reach, an order of magnitude
-  above the run's duration. Which form and why:
+  is a hang guard for what that bound cannot reach, about three times the
+  run's duration on the slower class of CI's hosted runners, read off the
+  record of CI's runs and read again when the suite outgrows it. Which
+  form and why:
   [docs/framework/testing.md](docs/framework/testing.md) §1.
 * `ltex-cli-plus` on every markdown file touched outside the generated
   `sdks/`, one file at a time — how it reaches the repository's word

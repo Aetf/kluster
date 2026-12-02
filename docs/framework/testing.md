@@ -45,7 +45,7 @@ The project uses `pytest` and `pytest-asyncio` for unit testing.
 To run the tests:
 
 ```bash
-timeout 1200 mise x uv -- uv run pytest
+timeout 3600 mise x uv -- uv run pytest
 ```
 
 The run is spread over four worker processes by `pytest-xdist`, through
@@ -111,9 +111,20 @@ and the run is bounded twice against that, at two scales:
 -   **Around the run**, by the outer `timeout` above, for what a per-case
     bound cannot reach: collection, and a process still alive after the
     summary is printed. A kill there ends with status 124 and no summary,
-    which is why it is an order of magnitude above the run's duration
-    rather than a budget the ordinary run approaches — the suite takes
-    about two minutes on four cores, and it grows with every campaign.
+    so the bound is a hang guard the ordinary run never approaches rather
+    than a budget: about three times the suite's duration on the slower
+    class of the GitHub-hosted runners `checks` runs on, read off the
+    `Tests` step of its green runs, and read again from that record when
+    the suite outgrows it. The suite's duration there falls into two
+    classes, and the `Types` step, one `basedpyright` process, splits the
+    same way, so the classes are read as two speeds of machine rather
+    than as load: as of 2026-12-01 the faster runs the suite in 683–987 s,
+    median 813 s, and the slower, about a third of the runs, in 1070 s to
+    past 1200 s (one run was killed at the old bound), median 1121 s,
+    which puts the bound at 3600 s. The step prints the runner's CPU model, which
+    turns that reading into an observation, and through `--durations=30`
+    the slowest cases and setups, which are what the next reading splits
+    the suite by.
 
 The outer number is carried wherever the gate's command is written out,
 and the per-case number lives in `pyproject.toml`, apart from the
@@ -1041,7 +1052,7 @@ mkdir -p .claude/mutation
 cp <file> .claude/mutation/orig
 # every run in the round, the baseline, each mutation, and the run after the restore:
 rm -rf "$(dirname <file>)/__pycache__" && PYTHONDONTWRITEBYTECODE=1 \
-    timeout 1200 mise x uv -- uv run pytest -p no:cacheprovider <cases>
+    timeout 3600 mise x uv -- uv run pytest -p no:cacheprovider <cases>
 # mutate <file> in place and run as above; restore, then run as above once more:
 cp .claude/mutation/orig .claude/mutation/back
 mv .claude/mutation/back <file>      # restore: a rename, not a write through <file>

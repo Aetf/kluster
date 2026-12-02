@@ -38,7 +38,7 @@ Managed with [uv](https://github.com/astral-sh/uv) and
 
 ```sh
 mise x uv -- uv sync
-timeout 1200 mise x uv -- uv run pytest   # the outer hang guard; the per-case
+timeout 3600 mise x uv -- uv run pytest   # the outer hang guard; the per-case
                                           # bound is pyproject.toml's
 mise x uv -- uv run ruff check .
 mise x uv -- uv run typecheck

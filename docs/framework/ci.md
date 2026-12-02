@@ -368,8 +368,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
                                covers — see the alert-producer bullet)
 ```
 
--   **The prose gate is what makes `checks` long, and one file per
-    invocation is a measured constraint rather than caution.**
+-   **The prose gate's whole-tree pass is the longest step of `checks`
+    after the tests, and one file per invocation is a measured constraint
+    rather than caution.**
     `ltex-cli-plus` checks the markdown files an event added or
     modified — a pull request's against the `main` it merges onto, a
     push's against the commit `main` moved from — one file per
@@ -435,9 +436,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     serves the pinned image or nothing. The cost is
     small beside what it buys: the pull takes seconds, and the module
     runs in about ten seconds under the suite's four workers, inside a
-    `Tests` step of two minutes. Those cases are the only ones
-    that hold the box's roles, its client authentication and its dump
-    script to a real server. A pull that fails fails the step rather
+    `Tests` step of 11 to 20 minutes ([testing.md](testing.md) §1).
+    Those cases are the only ones that hold the box's roles, its client
+    authentication and its dump script to a real server. A pull that fails fails the step rather
     than leaving the module to skip, since a green run that skipped it
     would read as one that proved it.
 -   **The podman every case runs containers on is pinned: a podman 6
@@ -799,9 +800,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     hung `dns` drift check would block every deploy job and join proof
     of that stack behind it. `timeout-minutes` is what bounds
     how long a hung job holds that group. The bound follows the rule
-    [testing.md](testing.md) §1 sets for tests: a hang guard an order of
-    magnitude above the job's normal duration, not a budget a healthy
-    run approaches. It is read off the job's recent green runs, or, for
+    [testing.md](testing.md) §1 sets for a test case: a hang guard an
+    order of magnitude above the job's normal duration, not a budget a
+    healthy run approaches. It is read off the job's recent green runs, or, for
     a job that has not run green yet, derived from what it does. A job
     of a few seconds gets a floor of minutes instead, since at that
     scale a runner's own start-up varies by more than the job takes.
