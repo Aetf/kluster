@@ -16,7 +16,7 @@ of it so that a script can read them. `putils` is the other home for shared
 code — the Pulumi framework, which knows nothing about this installation.
 
 Nothing here is a component, and nothing here imports a component, a provider,
-a stack program or a script. Two of the Kubernetes helpers do declare a resource —
-`k8s.helm_chart` and `k8s.sealed_secret` each build one, under the options the
-caller passes, and return it — and nothing else here declares any.
+a stack program or a script. A helper here that declares resources is one of
+the Kubernetes helpers (`k8s`): it declares them under the options its caller
+passes, and returns what it declared.
 """

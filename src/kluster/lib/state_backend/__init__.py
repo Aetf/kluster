@@ -19,7 +19,6 @@ beside it (docs/style/pulumi.md, "Layering"):
 -   `table`: the state table, read and pruned in place -- its key grammar,
     the census, the prunes and the ceiling. It imports the standard library
     alone, so a cluster job runs it as a program of its own.
--   `readiness`: waiting for a box to answer.
 -   `permission`: the permission a run carries to replace the box.
 
 Nothing here imports a script, which is what lets the package render without

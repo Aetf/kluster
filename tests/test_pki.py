@@ -170,8 +170,8 @@ def test_openssl_accepts_the_chain_for_the_leaf_s_purpose(authority: pki.Authori
 
     A server certificate carrying the client purpose chains to the CA just as
     well, and every `verify-full` client refuses the box that serves it --
-    while the readiness wait's `s_client -brief`, which checks no purpose,
-    still reads the box as up.
+    while a client that checks no purpose, `openssl s_client -brief`, still
+    reads the box as up.
     """
     ca = authority.certificate().cert_pem
 

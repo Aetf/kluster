@@ -1040,8 +1040,8 @@ def sealed_secret(
     carries the rest of the Secret in the clear.
 
     The name is fixed rather than autonamed, because the workload that mounts
-    the resulting Secret names it, and because every scope but `cluster-wide`
-    seals the ciphertext against it. A replacement therefore deletes first:
+    the resulting Secret names it, and because a value sealed `strict` is
+    sealed against it. A replacement therefore deletes first:
     two objects of one name cannot coexist.
 
     :param resource_name: The logical name, which carries the declaring

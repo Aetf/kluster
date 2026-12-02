@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from kluster.lib.state_backend import readiness, settings, state
+from kluster.lib.state_backend import settings, state
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +66,13 @@ log = logging.getLogger(__name__)
 #: of two `table.LISTING_TIMEOUT`s, stays well inside that step's bound.
 WAIT = 600
 INTERVAL = 15
+
+
+def duration(seconds: float) -> str:
+    """A span of seconds the way the wait's progress lines say it: `4m05s`, or `45s`."""
+    minutes, secs = divmod(int(seconds), 60)
+    return f'{minutes}m{secs:02d}s' if minutes else f'{secs}s'
+
 
 #: The directory, under the database's own prefix, that holds every lock.
 LOCKS = f'{state.BOOKKEEPING}{state.Kind.LOCKS.value}'
@@ -259,7 +266,7 @@ def release(
                 log.error('%s', refusal)
                 log.error(
                     'the backend did not answer within %s, so a lock this run took on %s may be left',
-                    readiness.duration(wait),
+                    duration(wait),
                     stack,
                 )
                 return 1
@@ -267,8 +274,8 @@ def release(
             log.info(
                 'waiting for the backend to answer: a Postgres that was killed recovers before it serves '
                 '(trying again in %s, for up to %s more)',
-                readiness.duration(min(interval, left)),
-                readiness.duration(left),
+                duration(min(interval, left)),
+                duration(left),
             )
             sleep(min(interval, left))
         else:
