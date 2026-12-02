@@ -38,10 +38,9 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from . import ledger, prbody, record
-from .brief import Role
+from .brief import FrontMatter, Role
 from .forge import CODE, Comment, Forge, ForgeError, Gh, Issue
 from .paths import OwnedPath
-from .record import Front
 
 log = logging.getLogger(__name__)
 
@@ -121,7 +120,7 @@ class Dispatched:
     #: The builder's dispatch: live, or, where `ended`, the latest one an `end` ended.
     builder: record.Dispatch
     #: The front matter of its latest builder record.
-    front: Front
+    front: FrontMatter
     #: Every dispatch live on the issue, `builder` among them unless it has ended.
     live: tuple[record.Dispatch, ...]
     #: What merging the pull request ends, `builder` first: every dispatch on
@@ -132,18 +131,13 @@ class Dispatched:
     ended: bool = False
 
     @property
-    def closes(self) -> bool | None:
-        closes = self.front.fields.get('closes')
-        return closes if isinstance(closes, bool) else None
-
-    @property
     def others(self) -> tuple[record.Dispatch, ...]:
         """The dispatches live on the issue that merging the pull request leaves standing."""
         ending = {d.name for d in self.ending}
         return tuple(d for d in self.live if d.name not in ending)
 
 
-def _builder(found: Sequence[record.Dispatch], branch: str) -> tuple[record.Dispatch, Front] | None:
+def _builder(found: Sequence[record.Dispatch], branch: str) -> tuple[record.Dispatch, FrontMatter] | None:
     """The latest of `found` named for `branch` that holds a builder record, with that record's front matter."""
     for dispatch in reversed(found):
         fronts = [r.front for r in dispatch.records if r.front is not None and r.front.role is Role.BUILDER]
@@ -159,7 +153,7 @@ def _ending(
     of_pull = {
         d.name: d
         for d in found
-        if d.name != builder.name and (d.name.branch == pull.branch or d.front.fields.get('pr') == pull.number)
+        if d.name != builder.name and (d.name.branch == pull.branch or d.front.pr == pull.number)
     }
     return (builder, *of_pull.values())
 

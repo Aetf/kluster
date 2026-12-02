@@ -27,8 +27,9 @@ import pytest
 from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch import audit, brief, claim, hooks, ledger, prcheck, record
+from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import Comment, ForgeError, Milestone
-from kluster.scripts.dispatch.merge import ATTEMPTS, Bucket, Check, Jj, Precondition, Refused, Stopped, Wait, merge
+from kluster.scripts.dispatch.merge import ATTEMPTS, Bucket, Check, Jj, Stopped, Wait, merge
 from kluster.scripts.dispatch.prcheck import PullRequest
 
 #: Each command's bound: a stop-loss, which nothing asserts on.

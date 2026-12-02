@@ -21,13 +21,17 @@ Only comments the account `gh` runs as wrote are read: anyone else's comment
 is data whatever its first line says. Within that account, who posted a
 comment proves nothing (every session writes as the operator's account,
 dispatch.md §1), so a record states its dispatcher session itself. An edited
-record is read as it now stands. A record is read with what reading needs —
-the event, the session, the issue, the role, the owned paths, the workspace
-and the branch, and the names an `end` ends — and every other front-matter
-field rides along unread, so a brief field added later leaves every earlier
-record readable. A record whose `version` is newer than `VERSION`, whose
-front matter names another issue than the one it sits on, or a claim
-record with no front matter, does not read.
+record is read as it now stands. Its front matter is the brief's type, read
+as a record carries it (`brief.front_matter`, `recorded`): it requires the
+issue, the role, `done` and the owned paths, reads every other field as
+absent where the record lacks it, drops a field the reader does not know,
+and refuses nothing else but a field of the wrong type, an empty string, or
+an owned path that does not parse. So a brief field added later, or a rule
+of a role or of `rfc`'s form tightened later, leaves every earlier record
+readable; what an owned path may be is a rule over records as well as
+briefs. A record whose `version` is newer than `VERSION`, whose front
+matter does not read or names another issue than the one it sits on, or a
+claim record with no front matter, does not read.
 
 The ledger repository is private, so a record may carry what a brief carries.
 """
@@ -41,7 +45,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 
-from .brief import FrontMatter, Role
+from .brief import FrontMatter, Role, front_matter
 from .forge import Comment
 from .paths import OwnedPath
 
@@ -102,46 +106,10 @@ class Name:
     def read(cls, raw: Mapping[str, Any]) -> Name:
         return cls(workspace=_optional(raw, 'workspace'), branch=_optional(raw, 'branch'))
 
-
-@dataclass(frozen=True)
-class Front:
-    """A record's front matter: the fields reading needs, and all of it as written."""
-
-    issue: int
-    role: Role
-    owned: tuple[OwnedPath, ...]
-    workspace: str | None
-    branch: str | None
-    #: The whole front matter as the record carries it.
-    fields: Mapping[str, object]
-
-    @property
-    def name(self) -> Name:
-        """The name of the dispatch the record is of."""
-        return Name(workspace=self.workspace, branch=self.branch)
-
     @classmethod
-    def of(cls, front: FrontMatter) -> Front:
-        return cls(
-            issue=front.issue,
-            role=front.role,
-            owned=front.owned,
-            workspace=front.workspace,
-            branch=front.branch,
-            fields=front.as_json(),
-        )
-
-    @classmethod
-    def read(cls, raw: Mapping[str, Any]) -> Front:
-        name = Name.read(raw)
-        return cls(
-            issue=int(raw['issue']),
-            role=Role(raw['role']),
-            owned=tuple(OwnedPath.parse(str(path)) for path in cast(list[object], raw['owned'])),
-            workspace=name.workspace,
-            branch=name.branch,
-            fields=raw,
-        )
+    def of(cls, front: FrontMatter) -> Name:
+        """The name of the dispatch of the brief whose front matter is `front`."""
+        return cls(workspace=front.workspace, branch=front.branch)
 
 
 @dataclass(frozen=True)
@@ -152,7 +120,7 @@ class Record:
     #: The `CLAUDE_CODE_SESSION_ID` of the dispatcher that posted it.
     session: str
     #: The brief's front matter; None on an `end`.
-    front: Front | None = None
+    front: FrontMatter | None = None
     #: The brief's sha256; None on an `end`.
     brief: str | None = None
     waiver: Waiver | None = None
@@ -176,8 +144,8 @@ class Record:
         if self.overlaps:
             data['overlaps'] = list(self.overlaps)
         if self.front is not None:
-            data |= {'front': dict(self.front.fields), 'brief': self.brief}
-            summary += f', role `{self.front.role.value}`, done when: {self.front.fields.get("done")}'
+            data |= {'front': self.front.as_json(), 'brief': self.brief}
+            summary += f', role `{self.front.role.value}`, done when: {self.front.done}'
         lines = [HEADING, '', summary + '.']
         if self.overlaps:
             lines += ['', 'Overlaps, settled at merge:', *(f'- {overlap}' for overlap in self.overlaps)]
@@ -206,8 +174,8 @@ def parse(issue: int, comment: Comment) -> Record | None:
         if int(data.get('version', VERSION)) > VERSION:
             raise RecordUnreadable(f'#{issue}: a record of version {data["version"]}, newer than this reader')
         waiver = cast(dict[str, Any] | None, data.get('waiver'))
-        raw = cast(dict[str, Any] | None, data.get('front'))
-        front = Front.read(raw) if raw is not None else None
+        raw: object = data.get('front')
+        front = front_matter(raw, recorded=True) if raw is not None else None
         if front is not None and front.issue != issue:
             raise RecordUnreadable(f'#{issue}: a record whose front matter names #{front.issue}')
         event = Event(data['event'])
@@ -246,7 +214,7 @@ class Dispatch:
         return self.records[-1]
 
     @property
-    def front(self) -> Front:
+    def front(self) -> FrontMatter:
         """The latest record's front matter."""
         front = self.live.front
         assert front is not None, 'a claim record carries its front matter (`parse`)'
@@ -294,7 +262,7 @@ def read(issue: int, comments: Sequence[Comment]) -> History:
         if found.start:
             end(list(standing))
         assert found.front is not None, 'a claim record carries its front matter (`parse`)'
-        standing.setdefault(found.front.name, []).append(found)
+        standing.setdefault(Name.of(found.front), []).append(found)
     live = tuple(Dispatch(issue, name, tuple(records)) for name, records in standing.items())
     return History(issue=issue, live=live, ended=tuple(ended))
 

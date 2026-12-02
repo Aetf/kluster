@@ -555,7 +555,7 @@ def _pr_creates(command: str) -> list[list[str]] | None:
     ]
 
 
-def _branch_record(forge: Forge, branch: str) -> record.Front | str:
+def _branch_record(forge: Forge, branch: str) -> brief.FrontMatter | str:
     """The front matter of the latest live dispatch that names `branch`; why there is none, where there is none.
 
     Several dispatches of one issue may name the branch, one dispatched
@@ -621,10 +621,9 @@ def pr_create(event: Event, forge: HookForge) -> Deny | None:
         front = _branch_record(forge, branch)
         if isinstance(front, str):
             return Deny(f'This pull request belongs to no dispatch: {front}')
-        closes = front.fields.get('closes')
-        if not isinstance(closes, bool):
+        if front.closes is None:
             return Deny(f'The record of #{front.issue} for branch {branch} says nothing of `closes`')
-        problems = prbody.lint(body, issue=front.issue, closes=closes)
+        problems = prbody.lint(body, issue=front.issue, closes=front.closes)
         if problems:
             return Deny('The description does not hold its form: ' + '; '.join(problems) + ' (dispatch.md §1.1)')
     return None
