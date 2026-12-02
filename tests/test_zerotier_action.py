@@ -499,11 +499,11 @@ def test_the_waits_peer_listing_goes_through_the_filter(tmp_path: Path) -> None:
 
 def test_the_reading_ends_inside_the_headroom_and_leaves_the_wait_half_of_it() -> None:
     """The reading runs after the wait's own error, inside the minute every caller's cap leaves past the deadline."""
-    env, script = _step("Take the join's reading")
-    bound = re.search(r'timeout "\$\(\(READING_SECONDS \+ (\d+)\)\)"', script)
+    _, script = _step("Take the join's reading")
+    bound = re.search(r'\btimeout (\d+) ', script)
     assert bound, script
 
-    assert int(env['READING_SECONDS']) + int(bound.group(1)) <= HEADROOM_SECONDS // 2
+    assert int(bound.group(1)) <= HEADROOM_SECONDS // 2
 
 
 #: The checkout the action and the workflows run from.
@@ -566,10 +566,7 @@ def _reading_step(
 
 
 def _joined(tmp_path: Path) -> tuple[dict[str, str], Path]:
-    """What a `physical`-shaped join's reading leaves the rest of its job: the variables it exports, and `PATH`'s stand-ins.
-
-    The runner's address is no identity's, so no leg is probed.
-    """
+    """What a `physical`-shaped join's reading leaves the rest of its job: the variables it exports, and `PATH`'s stand-ins."""
     line, variables, bin_dir = _reading_step(
         tmp_path, {'TARGETS': f'{conventions.overlay.UDM}:22'}, runner='192.0.2.200', mtu=1280
     )
@@ -577,17 +574,13 @@ def _joined(tmp_path: Path) -> tuple[dict[str, str], Path]:
     return variables, bin_dir
 
 
-def test_a_dns_joins_reading_reads_the_gateway_its_routes_go_through_and_the_resolvers_it_waited_for(
-    tmp_path: Path,
-) -> None:
+def test_a_dns_joins_reading_reads_the_gateway_its_routes_go_through(tmp_path: Path) -> None:
     """A `dns` join names its targets in `wait_for_any` and reaches them by `routes`, and the step hands the reading both.
 
     The inputs are a `dns` join's shape: resolvers no member holds, each
     routed through the gateway's overlay address. The gateway's path is read
-    only through the route, and the resolvers' legs only through the targets.
-    The runner holds the `dns` identity's address, so the legs are the ones
-    the reading would probe; `ip` reports no MTU, so it probes none of them
-    and the case dials nothing.
+    only through the route, and the resolvers, which are no member, add no
+    field of their own.
     """
     resolvers = conventions.gateway.RESOLVERS
     port = conventions.gateway.ADGUARD_API_PORT
@@ -596,13 +589,12 @@ def test_a_dns_joins_reading_reads_the_gateway_its_routes_go_through_and_the_res
         'ROUTES': ''.join(f'{resolver.address}/32 via {conventions.overlay.UDM}\n' for resolver in resolvers),
     }
 
-    line, _, _ = _reading_step(tmp_path, inputs, runner=str(conventions.overlay.CI_DNS), mtu=None)
+    line, _, _ = _reading_step(tmp_path, inputs, runner=str(conventions.overlay.CI_DNS), mtu=1280)
 
     fields = dict(field.split('=', 1) for field in line.split()[1:])
     assert fields['member'] == conventions.overlay.MEMBER_CI_DNS, line
     assert fields[conventions.overlay.MEMBER_UDM] == 'DIRECT/23ms/ipv4', line
-    first = resolvers[0].name
-    assert [fields.get(f'{first}.{probe}') for probe in zt_reading.PROBES] == ['skipped'] * 4, line
+    assert not {zt_reading.key(resolver.name) for resolver in resolvers} & set(fields), line
 
 
 def test_every_job_that_joins_takes_the_reading_again_as_its_last_step_once_it_has_failed(tmp_path: Path) -> None:
@@ -644,14 +636,12 @@ def test_every_job_that_joins_takes_the_reading_again_as_its_last_step_once_it_h
     assert findings == {}, findings
 
 
-def test_the_reading_a_failing_job_takes_again_ends_inside_its_step_and_the_readings_own_deadline_inside_that() -> None:
-    """The step's `timeout` lets the reading's own deadline end it, and ends it before the step's cap does."""
-    env, _ = _step("Take the join's reading")
-    seconds = int(env['READING_SECONDS'])
+def test_the_reading_a_failing_job_takes_again_ends_inside_its_step() -> None:
+    """The step's `timeout` ends the reading before the step's cap does, so the line it prints when cut still prints."""
     for where, steps in _joining_jobs().items():
         last = steps[-1]
         bound = re.search(r'\btimeout (\d+) ', str(last.get('run')))
         assert bound, f'{where}: {last.get("run")!r}'
         cap = last.get('timeout-minutes')
         assert isinstance(cap, int), where
-        assert seconds < int(bound.group(1)) < cap * 60, where
+        assert int(bound.group(1)) < cap * 60, where
