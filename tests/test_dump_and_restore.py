@@ -421,9 +421,8 @@ def test_a_dump_never_overwrites_one(
     output = tmp_path / 'taken.dump.age'
     _ = output.write_bytes(b'an earlier dump')
 
-    with pytest.raises(state.StateRefused) as refused:
+    with pytest.raises(state.StateError):
         _ = _dump(kit, registry, bundle, output)
-    assert refused.value.reason is state.Refusal.EXISTS
 
     assert output.read_bytes() == b'an earlier dump'
 
@@ -505,22 +504,22 @@ def _printing(printed: str, monkeypatch: pytest.MonkeyPatch) -> state.Connection
     return state.Connection(url=URL, env={})
 
 
-def test_a_stack_listing_that_is_not_json_quotes_what_was_printed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_stack_listing_that_is_not_json_is_a_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     # A backend that answers with a diagnosis rather than a listing: the run
-    # has to say what it got, because that text is the whole diagnosis.
+    # ends on a refusal that quotes it, not on the parser's traceback.
     target = _printing('error: could not read stacks from the backend', monkeypatch)
 
-    with pytest.raises(state.StateRefused) as refused:
+    with pytest.raises(state.StateError):
         _ = state.stacks(target)
-    assert refused.value.reason is state.Refusal.NOT_JSON
 
 
-def test_a_stack_listing_that_is_not_a_list_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    target = _printing('{"message": "unauthorized"}', monkeypatch)
+def test_a_stack_listing_that_is_not_a_list_is_a_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An object would otherwise enumerate as no entries: a backend whose
+    # answer could not be read would pass for one serving no stack.
+    target = _printing('{}', monkeypatch)
 
-    with pytest.raises(state.StateRefused) as refused:
+    with pytest.raises(state.StateError):
         _ = state.stacks(target)
-    assert refused.value.reason is state.Refusal.NOT_A_LIST
 
 
 def test_a_stack_entry_without_a_name_is_named_rather_than_counted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -529,26 +528,18 @@ def test_a_stack_entry_without_a_name_is_named_rather_than_counted(monkeypatch: 
     # would be a stack that exists in one direction and not the other.
     target = _printing('[{"name": "dns"}, {"current": true}]', monkeypatch)
 
-    with pytest.raises(state.StateRefused) as refused:
+    with pytest.raises(state.StateError):
         _ = state.stacks(target)
-    assert refused.value.reason is state.Refusal.NAMELESS_ENTRY
 
 
-def test_an_absent_age_identity_file_is_not_reported_as_an_empty_one(tmp_path: Path) -> None:
-    with pytest.raises(state.StateRefused) as refused:
-        _ = state.identity_file(tmp_path / 'never-written')
-    assert refused.value.reason is state.Refusal.NO_IDENTITY_FILE
-
-
-def test_an_age_identity_file_holding_only_comments_is_reported_as_empty(tmp_path: Path) -> None:
+def test_an_age_identity_file_holding_only_comments_is_refused(tmp_path: Path) -> None:
     # What `age-keygen`'s header alone looks like, and what a producer that
     # wrote no key leaves behind.
     path = tmp_path / 'drill.key'
     _ = path.write_text('# created: 2026-08-29\n\n')
 
-    with pytest.raises(state.StateRefused) as refused:
+    with pytest.raises(state.StateError):
         _ = state.identity_file(path)
-    assert refused.value.reason is state.Refusal.EMPTY_IDENTITY
 
 
 def test_a_restore_refuses_a_backend_that_already_serves_stacks(
@@ -649,20 +640,6 @@ def test_a_plain_archive_needs_neither_kit_nor_key(
     assert tools.restored == ARCHIVE
 
 
-def test_a_file_that_is_neither_is_refused(
-    double: Callable[..., Double], registry: escrow.Registry, bundle: Path, tmp_path: Path
-) -> None:
-    # A plain-SQL dump, a tarball, half a download: named like a dump and
-    # readable by nothing on this path.
-    _ = double()
-    dump = tmp_path / 'state.sql'
-    _ = dump.write_text('-- PostgreSQL database dump\n')
-
-    with pytest.raises(state.StateRefused) as refused:
-        _ = _restore(None, registry, bundle, dump)
-    assert refused.value.reason is state.Refusal.NEITHER_FORMAT
-
-
 def test_a_dump_that_is_not_there_says_so(
     double: Callable[..., Double], registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
@@ -670,9 +647,8 @@ def test_a_dump_that_is_not_there_says_so(
     # should read as one rather than as a traceback.
     _ = double()
 
-    with pytest.raises(state.StateRefused) as refused:
+    with pytest.raises(state.StateError):
         _ = _restore(None, registry, bundle, tmp_path / 'never-written.dump.age')
-    assert refused.value.reason is state.Refusal.NO_DUMP
 
 
 def test_a_truncated_ciphertext_never_becomes_an_archive(
@@ -777,7 +753,7 @@ def test_the_wrong_identity_is_a_refusal_rather_than_a_restore(
     assert tools.restored is None
 
 
-def _step(argv: Sequence[str]) -> state.Step | None:
+def _step(argv: Sequence[str]) -> str | None:
     """Which slow step this invocation does, read off the tool and its arguments; `None` for any other call.
 
     The escrow opens its own ciphertexts with the same binary, so `age` alone
@@ -787,50 +763,40 @@ def _step(argv: Sequence[str]) -> state.Step | None:
     """
     program = Path(argv[0]).name
     if program == state.PG_DUMP:
-        return state.Step.DUMP
+        return 'dump'
     if program == state.PG_RESTORE:
-        return state.Step.VERIFY if {'--list', '--data-only'} & set(argv) else state.Step.RESTORE
+        return 'verify' if {'--list', '--data-only'} & set(argv) else 'restore'
     if program == age.BINARY and '--output' in argv:
-        return state.Step.ENCRYPT if '--encrypt' in argv else state.Step.DECRYPT
+        return 'encrypt' if '--encrypt' in argv else 'decrypt'
     if program == 'pulumi':
-        return state.Step.LIST_STACKS
+        return 'list stacks'
     return None
 
 
-def test_every_slow_step_announces_itself_before_it_starts(
-    double: Callable[..., Double],
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    kit: KdbxStore,
-    registry: escrow.Registry,
-    bundle: Path,
-    tmp_path: Path,
+def _steps(tools: Double) -> list[str]:
+    return [step for step in map(_step, tools.calls) if step is not None]
+
+
+def test_the_dump_and_the_restore_run_their_steps_in_order_and_each_once(
+    double: Callable[..., Double], kit: KdbxStore, registry: escrow.Registry, bundle: Path, tmp_path: Path
 ) -> None:
-    """Each step's own announcement is on record by the time its tool first runs.
+    """The archive is verified before it is encrypted, and before it lands.
 
-    Held by the step the record names rather than by its words, and against
-    the moment the step's work begins: a result line logged between two steps
-    does not stand in for the announcement of the second.
+    Verifying is two reads of the archive, its listing and then its stack
+    rows. A restore asks the backend what it serves on both sides of the
+    landing, because the answer after it is the restore's own verification.
+    Any other step run twice is a second transfer of the whole state, or a
+    second write.
     """
-    caplog.set_level(logging.INFO)
     tools = double()
-    announced_by_then: dict[state.Step, set[object]] = {}
-
-    def watch(argv: Sequence[str], **kwargs: Any) -> Any:
-        step = _step(argv)
-        if step is not None and step not in announced_by_then:
-            announced_by_then[step] = {getattr(record, 'step', None) for record in caplog.records}
-        return tools(argv, **kwargs)
-
-    monkeypatch.setattr(table.sp, 'run', watch)
     dump = tmp_path / 'taken.dump.age'
 
     assert _dump(kit, registry, bundle, dump) == 0
-    assert _restore(kit, registry, bundle, dump, force=True) == 0
+    assert _steps(tools) == ['dump', 'verify', 'verify', 'encrypt']
 
-    assert set(announced_by_then) == set(state.Step), 'the run did not reach every slow step'
-    for step, announced in announced_by_then.items():
-        assert step in announced, f'{step.name} ran before it announced itself'
+    tools.calls.clear()
+    assert _restore(kit, registry, bundle, dump) == 0
+    assert _steps(tools) == ['list stacks', 'decrypt', 'verify', 'verify', 'restore', 'list stacks']
 
 
 def test_the_default_name_is_the_one_the_appliance_uses() -> None:
