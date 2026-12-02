@@ -227,25 +227,22 @@ def test_select_crds_refuses_a_shared_python_name_with_no_one_camel_case_spellin
 
 
 @pytest.mark.parametrize(
-    ('document', 'reason'),
+    'document',
     [
         pytest.param(
             'apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nspec:\n  group: example.com\n',
-            sources.Malformed.NO_NAME,
             id='no-name',
         ),
         pytest.param(
             'apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\n'
             'metadata:\n  name: widgets.example.com\n',
-            sources.Malformed.NO_GROUP,
             id='no-group',
         ),
     ],
 )
-def test_select_crds_names_what_a_definition_lacks(document: str, reason: sources.Malformed) -> None:
-    with pytest.raises(sources.SourceError) as refused:
+def test_select_crds_refuses_a_definition_without_a_name_or_a_group(document: str) -> None:
+    with pytest.raises(RuntimeError):
         _ = sources.select_crds([document])
-    assert refused.value.reason is reason
 
 
 def test_yaml_file_urls_keeps_the_yaml_entries_of_a_contents_listing() -> None:
@@ -261,11 +258,14 @@ def test_yaml_file_urls_keeps_the_yaml_entries_of_a_contents_listing() -> None:
     ]
 
 
-def test_yaml_file_urls_names_the_directory_when_the_answer_is_not_a_listing() -> None:
-    """A rate-limited contents call answers an object, and every entry lookup would then fail."""
-    with pytest.raises(sources.SourceError) as refused:
-        _ = sources.yaml_file_urls({'message': 'API rate limit exceeded'}, what='example/repo@v1:crds')
-    assert refused.value.reason is sources.Malformed.NOT_A_LISTING
+def test_yaml_file_urls_refuses_an_answer_that_is_not_a_listing() -> None:
+    """An object where a listing was expected is refused, even one holding no entry to fail on.
+
+    A rate-limited contents call answers an object. `{}`, read as a listing,
+    would select no files from the directory and refuse nothing.
+    """
+    with pytest.raises(RuntimeError) as refused:
+        _ = sources.yaml_file_urls({}, what='example/repo@v1:crds')
     assert 'example/repo@v1:crds' in str(refused.value)
 
 
@@ -281,16 +281,14 @@ def test_yaml_file_urls_skips_the_entries_that_are_not_files() -> None:
 
 def test_yaml_file_urls_names_the_yaml_entry_that_has_no_download_url() -> None:
     """Demanded of the files that survive the filter, and of nothing else."""
-    with pytest.raises(sources.SourceError) as refused:
+    with pytest.raises(RuntimeError) as refused:
         _ = sources.yaml_file_urls([{'name': 'widget.yaml', 'download_url': None}], what='example/repo@v1:crds')
-    assert refused.value.reason is sources.Malformed.NO_DOWNLOAD_URL
     assert 'widget.yaml' in str(refused.value)
 
 
 def test_yaml_file_urls_names_the_directory_when_an_entry_has_no_name() -> None:
-    with pytest.raises(sources.SourceError) as refused:
+    with pytest.raises(RuntimeError) as refused:
         _ = sources.yaml_file_urls([{'download_url': 'https://example.com/widget.yaml'}], what='example/repo@v1:crds')
-    assert refused.value.reason is sources.Malformed.NO_ENTRY_NAME
     assert 'example/repo@v1:crds' in str(refused.value)
 
 
@@ -874,7 +872,7 @@ def test_a_chart_whose_operator_is_below_its_floor_is_refused_by_name(app_versio
     is the chart's `appVersion`, which the refusal names beside the document
     stating the floor.
     """
-    with pytest.raises(sources.BelowFloor, match='versions:chart-cloudnative-pg') as refused:
+    with pytest.raises(RuntimeError, match='versions:chart-cloudnative-pg') as refused:
         sources.check_floor(FLOORED, app_version)
     assert app_version in str(refused.value)
     assert 'cluster-infra.md §1 item 5' in str(refused.value)
@@ -1158,24 +1156,18 @@ _A_PIN = ChartPin(
 )
 
 
-def test_a_chart_that_declares_no_app_version_is_refused_by_reason(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_chart_that_declares_no_app_version_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sources, '_helm', _helm_printing('name: widgets\nversion: 1.0.0\n'))
 
-    with pytest.raises(sources.SourceError) as refused:
+    with pytest.raises(RuntimeError):
         _ = sources.chart_app_version(tmp_path / 'helm', _A_PIN, workdir=tmp_path)
-    assert refused.value.reason is sources.Malformed.NO_APP_VERSION
 
 
-def test_a_chart_that_unpacks_into_no_chart_is_refused_with_the_count(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_chart_that_unpacks_into_no_chart_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sources, '_helm', _helm_printing(''))
 
-    with pytest.raises(sources.SourceError) as refused:
+    with pytest.raises(RuntimeError):
         _ = sources.chart_value_paths(tmp_path / 'helm', _A_PIN, workdir=tmp_path)
-    assert (refused.value.reason, refused.value.count) == (sources.Malformed.CHART_COUNT, 0)
 
 
 def test_a_stack_file_with_no_config_block_overrides_nothing(tmp_path: Path) -> None:
@@ -1184,9 +1176,8 @@ def test_a_stack_file_with_no_config_block_overrides_nothing(tmp_path: Path) -> 
     _ = stack.write_text('encryptionsalt: v1:abc\n')
 
     assert sources.read_config(stack, required=False) == {}
-    with pytest.raises(sources.SourceError) as refused:
+    with pytest.raises(RuntimeError):
         _ = sources.read_config(stack)
-    assert refused.value.reason is sources.Malformed.NO_CONFIG
 
 
 # -- renovate's managers on the block ---------------------------------------------
@@ -1393,23 +1384,19 @@ def test_find_helm_takes_the_pinned_release_off_path(tmp_path: Path, monkeypatch
     assert sources.find_helm() == helm
 
 
-def test_find_helm_refuses_another_release_by_the_version_it_reports(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_find_helm_refuses_another_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A host's Helm 4, found on `PATH` by a run outside `mise x`, renders nothing."""
     _ = on_path(monkeypatch, tmp_path, reports='v4.0.0')
 
-    with pytest.raises(sources.NotThePinnedHelm) as refused:
+    with pytest.raises(RuntimeError):
         _ = sources.find_helm()
-    assert refused.value.found == 'v4.0.0'
 
 
 def test_find_helm_refuses_a_path_without_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _ = on_path(monkeypatch, tmp_path, reports=None)
 
-    with pytest.raises(sources.NotThePinnedHelm) as refused:
+    with pytest.raises(RuntimeError):
         _ = sources.find_helm()
-    assert refused.value.found is None
 
 
 def test_the_pin_is_read_from_a_table_as_from_a_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1425,15 +1412,12 @@ def test_the_pin_is_read_from_a_table_as_from_a_version(tmp_path: Path, monkeypa
 
 
 @pytest.mark.parametrize('entry', ['{ url = "https://example.invalid/helm.tar.gz" }', '3', 'false'])
-def test_a_pin_of_another_shape_is_refused_by_reason(
-    entry: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_pin_of_another_shape_is_refused(entry: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sources.workstation, 'repo_root', lambda: tmp_path)
     _ = (tmp_path / 'mise.toml').write_text(f'[tools]\nhelm = {entry}\n')
 
-    with pytest.raises(sources.SourceError) as refused:
+    with pytest.raises(RuntimeError):
         _ = sources.pinned_helm_version()
-    assert refused.value.reason is sources.Malformed.NO_HELM_VERSION
 
 
 #: How long installing the provider plugin may take before the case fails
@@ -1590,17 +1574,14 @@ def test_a_chart_renders_for_the_release_the_pinned_talos_defaults_to(probe: Cha
     assert rendered_for(sources.find_helm(), probe, tmp_path / 'render', kube_version) == f'rendered for {kube_version}'
 
 
-def test_a_listing_without_the_api_server_is_refused_by_reason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_listing_without_the_api_server_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     talosctl_naming(tmp_path / 'bin', monkeypatch, release=FLEET, images='registry.k8s.io/etcd:v3.6.0\n')
 
-    with pytest.raises(sources.SourceError) as refused:
+    with pytest.raises(RuntimeError):
         _ = sources.kube_version(talos=FLEET)
-    assert refused.value.reason is sources.Malformed.NO_KUBE_APISERVER
 
 
-def test_kube_version_refuses_another_talos_release_by_the_one_it_reports(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_kube_version_refuses_another_talos_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A host's own `talosctl`, found on `PATH` by a run outside `mise x`, names its own release's Kubernetes."""
     talosctl_naming(
         tmp_path / 'bin',
@@ -1609,17 +1590,15 @@ def test_kube_version_refuses_another_talos_release_by_the_one_it_reports(
         images='registry.k8s.io/kube-apiserver:v1.35.0\n',
     )
 
-    with pytest.raises(sources.NotTheFleetsTalosctl) as refused:
+    with pytest.raises(RuntimeError):
         _ = sources.kube_version(talos=FLEET)
-    assert refused.value.found == 'v1.12.0'
 
 
 def test_a_path_without_talosctl_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('PATH', str(tmp_path))
 
-    with pytest.raises(sources.NotTheFleetsTalosctl) as refused:
+    with pytest.raises(RuntimeError):
         _ = sources.kube_version(talos=FLEET)
-    assert refused.value.found is None
 
 
 def test_the_cilium_chart_travels_alone() -> None:
@@ -1720,27 +1699,20 @@ def test_the_bundle_path_is_the_one_the_entry_names(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ('packages', 'reason', 'count'),
+    'packages',
     [
-        ({}, sources.Malformed.NO_PACKAGES_ENTRY, None),
-        ({'crds': {'source': 'kubernetes', 'version': '1.0.0'}}, sources.Malformed.NO_PACKAGES_ENTRY, None),
-        ({'crds': {'source': 'kubernetes', 'extensions': ['name=crds']}}, sources.Malformed.MANIFEST_COUNT, 0),
-        (
-            {'crds': {'source': 'kubernetes', 'extensions': ['crd-manifest=a.yaml', 'crd-manifest=b.yaml']}},
-            sources.Malformed.MANIFEST_COUNT,
-            2,
-        ),
+        {},
+        {'crds': {'source': 'kubernetes', 'version': '1.0.0'}},
+        {'crds': {'source': 'kubernetes', 'extensions': ['name=crds']}},
+        {'crds': {'source': 'kubernetes', 'extensions': ['crd-manifest=a.yaml', 'crd-manifest=b.yaml']}},
     ],
 )
-def test_a_project_whose_entry_names_no_one_manifest_is_refused_by_name(
-    tmp_path: Path, packages: dict[str, object], reason: sources.Malformed, count: int | None
-) -> None:
+def test_a_project_whose_entry_names_no_one_manifest_is_refused(tmp_path: Path, packages: dict[str, object]) -> None:
     project = tmp_path / 'Pulumi.yaml'
     _ = project.write_text(json.dumps({'name': 'p', 'packages': packages}))
 
-    with pytest.raises(sources.SourceError) as refused:
+    with pytest.raises(RuntimeError):
         _ = sources.bundle_path(project)
-    assert (refused.value.reason, refused.value.count) == (reason, count)
 
 
 def test_the_committed_bundle_is_the_scripts_own_output() -> None:
@@ -1920,7 +1892,7 @@ def test_a_run_with_no_pulumi_on_path_is_refused_before_it_reads_anything(
     monkeypatch.setenv('PATH', str(tmp_path))
     missing = tmp_path / 'no-such-project.yaml'
 
-    with pytest.raises(cli.NoPulumi):
+    with pytest.raises(RuntimeError):
         _ = cli.main(['--project', str(missing)])
 
 

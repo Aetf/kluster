@@ -17,7 +17,6 @@ disagree on a pin's shape.
 
 from __future__ import annotations
 
-import enum
 import logging
 import os
 import re
@@ -51,52 +50,6 @@ CRD_KIND = 'CustomResourceDefinition'
 YAML_SUFFIXES = ('.yaml', '.yml')
 
 _GITHUB_API = 'https://api.github.com'
-
-
-class Malformed(enum.Enum):
-    """What a fetched document lacks, or holds in the wrong shape."""
-
-    #: A project or stack file with no `config:` block.
-    NO_CONFIG = enum.auto()
-    #: A project file with no `packages:` entry carrying `extensions:`.
-    NO_PACKAGES_ENTRY = enum.auto()
-    #: A `packages:` entry naming other than one manifest; `count` says how many.
-    MANIFEST_COUNT = enum.auto()
-    #: A chart that declares no `appVersion`.
-    NO_APP_VERSION = enum.auto()
-    #: A chart that unpacked into other than one chart.
-    CHART_COUNT = enum.auto()
-    #: A contents-API answer that is not a listing.
-    NOT_A_LISTING = enum.auto()
-    #: A listing entry with no name.
-    NO_ENTRY_NAME = enum.auto()
-    #: A YAML entry with no `download_url`.
-    NO_DOWNLOAD_URL = enum.auto()
-    #: A CRD document with no `metadata.name`.
-    NO_NAME = enum.auto()
-    #: A CRD document with no `spec.group`.
-    NO_GROUP = enum.auto()
-    #: A `mise.toml` whose `helm` entry is neither a version nor a table carrying one.
-    NO_HELM_VERSION = enum.auto()
-    #: A `talosctl images default` listing that names no `kube-apiserver` image.
-    NO_KUBE_APISERVER = enum.auto()
-
-
-class SourceError(RuntimeError):
-    """A fetched document is not shaped the way the thing it claims to be is: `reason` says how.
-
-    `count` is the number found where a `MANIFEST_COUNT` or a `CHART_COUNT`
-    wanted one, and `None` for every other reason.
-    """
-
-    def __init__(self, message: str, *, reason: Malformed, count: int | None = None) -> None:
-        super().__init__(message)
-        self.reason: Malformed = reason
-        self.count: int | None = count
-
-
-class BelowFloor(RuntimeError):
-    """A chart pin ships an operator older than the floor its design document states."""
 
 
 @dataclass(frozen=True)
@@ -152,18 +105,6 @@ def _yaml() -> YAML:
 HELM = 'helm'
 
 
-class NotThePinnedHelm(RuntimeError):
-    """The `helm` on `PATH` is not the release `mise.toml` pins, or there is none.
-
-    `found` is the version the binary on `PATH` reports, and `None` when
-    `PATH` holds no `helm` at all.
-    """
-
-    def __init__(self, message: str, *, found: str | None) -> None:
-        super().__init__(message)
-        self.found: str | None = found
-
-
 def pinned_helm_version() -> str:
     """The Helm release `mise.toml` pins, as `helm version` spells it: with its leading `v`.
 
@@ -174,10 +115,7 @@ def pinned_helm_version() -> str:
     pinned: object = tomllib.loads(path.read_text())['tools'].get(HELM)
     version = cast('dict[str, object]', pinned).get('version') if isinstance(pinned, dict) else pinned
     if not isinstance(version, str) or not version:
-        raise SourceError(
-            f'the `{HELM}` entry of {path} is {pinned!r}, neither a version nor a table carrying one',
-            reason=Malformed.NO_HELM_VERSION,
-        )
+        raise RuntimeError(f'the `{HELM}` entry of {path} is {pinned!r}, neither a version nor a table carrying one')
     return f'v{version}'
 
 
@@ -195,14 +133,11 @@ def find_helm() -> Path:
     pinned = pinned_helm_version()
     located = shutil.which(HELM)
     if located is None:
-        raise NotThePinnedHelm(
-            f'no `{HELM}` on PATH; run under `mise x --`, which puts the {pinned} mise.toml pins there', found=None
-        )
+        raise RuntimeError(f'no `{HELM}` on PATH; run under `mise x --`, which puts the {pinned} mise.toml pins there')
     found = sp.check_output([located, 'version', '--template', '{{.Version}}'], text=True).strip()
     if found != pinned:
-        raise NotThePinnedHelm(
-            f'the `{HELM}` on PATH, {located}, is {found}, not the {pinned} mise.toml pins; run under `mise x --`',
-            found=found,
+        raise RuntimeError(
+            f'the `{HELM}` on PATH, {located}, is {found}, not the {pinned} mise.toml pins; run under `mise x --`'
         )
     log.info(f'{HELM} {found}: {located}')
     return Path(located)
@@ -216,18 +151,6 @@ _TALOS_CLIENT = re.compile(r'^Talos (v\S+)$', re.MULTILINE)
 
 #: The image line of `talosctl images default` whose tag is the Kubernetes release.
 _KUBE_APISERVER = re.compile(r'/kube-apiserver:(v\d+\.\d+\.\d+)$', re.MULTILINE)
-
-
-class NotTheFleetsTalosctl(RuntimeError):
-    """The `talosctl` on `PATH` is not the fleet's Talos release, or there is none.
-
-    `found` is the release the binary on `PATH` reports, and `None` when
-    `PATH` holds no `talosctl` or the binary names no release.
-    """
-
-    def __init__(self, message: str, *, found: str | None) -> None:
-        super().__init__(message)
-        self.found: str | None = found
 
 
 def kube_version(*, talos: str) -> str:
@@ -248,26 +171,22 @@ def kube_version(*, talos: str) -> str:
     """
     located = shutil.which(TALOSCTL)
     if located is None:
-        raise NotTheFleetsTalosctl(
+        raise RuntimeError(
             f'no `{TALOSCTL}` on PATH to read the Kubernetes release from; run under `mise x --`, '
-            f'which puts the {talos} mise.toml pins there',
-            found=None,
+            f'which puts the {talos} mise.toml pins there'
         )
     client = sp.check_output([located, 'version', '--client', '--short'], text=True)
     reported = _TALOS_CLIENT.search(client)
     found = None if reported is None else reported[1]
     if found != talos:
-        raise NotTheFleetsTalosctl(
+        raise RuntimeError(
             f"the `{TALOSCTL}` on PATH, {located}, is {found or 'no Talos release'}, not the fleet's {talos} "
-            f'(versions:talos); run under `mise x --`',
-            found=found,
+            f'(versions:talos); run under `mise x --`'
         )
     images = sp.check_output([located, 'images', 'default'], text=True)
     default = _KUBE_APISERVER.search(images)
     if default is None:
-        raise SourceError(
-            f'`{located} images default` names no kube-apiserver image:\n{images}', reason=Malformed.NO_KUBE_APISERVER
-        )
+        raise RuntimeError(f'`{located} images default` names no kube-apiserver image:\n{images}')
     log.info(f'Rendering for Kubernetes {default[1]}, the release Talos {talos} defaults to')
     return default[1]
 
@@ -287,7 +206,7 @@ def read_config(path: Path, *, required: bool = True) -> dict[str, object]:
     if config is None and not required:
         return {}
     if not isinstance(config, dict):
-        raise SourceError(f'{path} has no `config:` block', reason=Malformed.NO_CONFIG)
+        raise RuntimeError(f'{path} has no `config:` block')
     return cast('dict[str, object]', config)
 
 
@@ -320,9 +239,7 @@ def bundle_path(path: Path) -> Path:
     entry = packages.get(EXTENSION) if isinstance(packages, dict) else None
     extensions = entry.get('extensions') if isinstance(entry, dict) else None
     if not isinstance(extensions, list):
-        raise SourceError(
-            f'{path} has no `packages:` entry `{EXTENSION}` carrying `extensions:`', reason=Malformed.NO_PACKAGES_ENTRY
-        )
+        raise RuntimeError(f'{path} has no `packages:` entry `{EXTENSION}` carrying `extensions:`')
     manifests = [
         value
         for item in extensions
@@ -331,10 +248,8 @@ def bundle_path(path: Path) -> Path:
         if key == MANIFEST_PARAMETER and separator and value
     ]
     if len(manifests) != 1:
-        raise SourceError(
-            f'the `packages:` entry `{EXTENSION}` of {path} names {len(manifests)} `{MANIFEST_PARAMETER}=` paths, not one',
-            reason=Malformed.MANIFEST_COUNT,
-            count=len(manifests),
+        raise RuntimeError(
+            f'the `packages:` entry `{EXTENSION}` of {path} names {len(manifests)} `{MANIFEST_PARAMETER}=` paths, not one'
         )
     return path.parent / manifests[0]
 
@@ -398,7 +313,7 @@ def chart_app_version(helm: Path, pin: ChartPin, *, workdir: Path) -> str:
     metadata = _yaml().load(_helm(helm, ['show', 'chart', *_chart_location(pin)], workdir=workdir))
     app_version = metadata.get('appVersion') if isinstance(metadata, dict) else None
     if not isinstance(app_version, str) or not app_version:
-        raise SourceError(f'chart {pin.name} {pin.version} declares no appVersion', reason=Malformed.NO_APP_VERSION)
+        raise RuntimeError(f'chart {pin.name} {pin.version} declares no appVersion')
     return app_version
 
 
@@ -410,11 +325,7 @@ def chart_value_paths(helm: Path, pin: ChartPin, *, workdir: Path) -> ValuePaths
     _ = _helm(helm, ['pull', *_chart_location(pin), '--untar', '--untardir', str(destination)], workdir=workdir)
     unpacked = [path for path in destination.iterdir() if (path / 'Chart.yaml').is_file()]
     if len(unpacked) != 1:
-        raise SourceError(
-            f'chart {pin.name} {pin.version} unpacked into {len(unpacked)} charts, not one',
-            reason=Malformed.CHART_COUNT,
-            count=len(unpacked),
-        )
+        raise RuntimeError(f'chart {pin.name} {pin.version} unpacked into {len(unpacked)} charts, not one')
     return read_chart(unpacked[0])
 
 
@@ -447,7 +358,7 @@ def check_floor(pin: ChartPin, app_version: str) -> None:
     if floor is None:
         return
     if version_tuple(app_version) < version_tuple(floor.operator):
-        raise BelowFloor(
+        raise RuntimeError(
             f'versions:chart-{pin.name} {pin.version} ships operator {app_version}, '
             f'below its floor {floor.operator}: {floor.document}'
         )
@@ -499,22 +410,17 @@ def yaml_file_urls(listing: object, *, what: str) -> list[str]:
     demanded only of the entries that survive the filter.
     """
     if not isinstance(listing, list):
-        raise SourceError(
-            f'{what}: the contents API answered a {type(listing).__name__}, not a list of entries',
-            reason=Malformed.NOT_A_LISTING,
-        )
+        raise RuntimeError(f'{what}: the contents API answered a {type(listing).__name__}, not a list of entries')
     urls: list[str] = []
     for entry in cast('list[Any]', listing):
         name = entry.get('name') if isinstance(entry, dict) else None
         if not isinstance(name, str) or not name:
-            raise SourceError(f'{what}: an entry carries no name, and is {entry!r}', reason=Malformed.NO_ENTRY_NAME)
+            raise RuntimeError(f'{what}: an entry carries no name, and is {entry!r}')
         if not name.endswith(YAML_SUFFIXES):
             continue
         url = entry.get('download_url')
         if not isinstance(url, str) or not url:
-            raise SourceError(
-                f'{what}: the entry {name} carries no download_url, and is {entry!r}', reason=Malformed.NO_DOWNLOAD_URL
-            )
+            raise RuntimeError(f'{what}: the entry {name} carries no download_url, and is {entry!r}')
         urls.append(url)
     return urls
 
@@ -535,11 +441,9 @@ def definition(document: dict[str, Any]) -> Definition:
     name = metadata.get('name') if isinstance(metadata, dict) else None
     group = spec.get('group') if isinstance(spec, dict) else None
     if not isinstance(name, str) or not name:
-        raise SourceError(
-            f'a {CRD_KIND} document has no metadata.name, and holds {sorted(document)}', reason=Malformed.NO_NAME
-        )
+        raise RuntimeError(f'a {CRD_KIND} document has no metadata.name, and holds {sorted(document)}')
     if not isinstance(group, str) or not group:
-        raise SourceError(f'{CRD_KIND} {name} has no spec.group', reason=Malformed.NO_GROUP)
+        raise RuntimeError(f'{CRD_KIND} {name} has no spec.group')
     return Definition(name=name, group=group, document=document)
 
 

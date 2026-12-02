@@ -103,10 +103,6 @@ def collect_documents(workdir: Path, project: ProjectFile) -> tuple[list[str], d
     return documents, declared, value_paths
 
 
-class NoPulumi(RuntimeError):
-    """The `pulumi` CLI the SDK is generated with is not on `PATH`."""
-
-
 def find_pulumi() -> Path:
     """The `pulumi` CLI on `PATH`, refused by name before anything is fetched.
 
@@ -115,7 +111,7 @@ def find_pulumi() -> Path:
     """
     found = shutil.which('pulumi')
     if found is None:
-        raise NoPulumi(
+        raise RuntimeError(
             'no `pulumi` on PATH to generate the SDK with; run `mise x -- uv run update_crds`, '
             'which puts the CLI mise.toml pins there'
         )

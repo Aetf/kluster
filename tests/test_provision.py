@@ -70,31 +70,19 @@ def test_a_manifest_without_a_digest_header_is_refused(monkeypatch: pytest.Monke
     """
     _registry(monkeypatch, _Answer(body={'token': 'a-pull-token'}), _Answer(headers={}))
 
-    with pytest.raises(provision.DigestMissing) as refused:
+    with pytest.raises(provision.DigestMissing):
         _ = provision._image_digest('docker.io/library/postgres', '17')  # pyright: ignore[reportPrivateUsage]
 
-    assert refused.value.image == 'docker.io/library/postgres:17'
 
-
-def test_a_token_response_without_a_token_names_the_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_token_response_without_a_token_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     _registry(monkeypatch, _Answer(body={'errors': ['nope']}))
 
-    with pytest.raises(provision.DocumentIncomplete) as refused:
+    with pytest.raises(provision.DocumentIncomplete):
         _ = provision._image_digest('docker.io/library/postgres', '17')  # pyright: ignore[reportPrivateUsage]
 
-    assert refused.value.missing == 'token'
-    assert 'library/postgres' in refused.value.what
 
-
-def test_a_stream_that_stops_publishing_the_platform_is_refused_at_the_step_that_failed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Fedora's stream metadata is another project's document: a platform it drops is named, not a `KeyError`.
-
-    The descent stops at the first key the document does not hold, so the
-    refusal says which step of the path failed rather than that the whole
-    path is absent.
-    """
+def test_a_stream_that_stops_publishing_the_platform_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fedora's stream metadata is another project's document: a platform it drops is refused, not a `KeyError`."""
     path = provision._ARTIFACT_PATH  # pyright: ignore[reportPrivateUsage]
     stream: dict[str, object] = {}
     level = stream
@@ -103,11 +91,8 @@ def test_a_stream_that_stops_publishing_the_platform_is_refused_at_the_step_that
         level = cast('dict[str, object]', level[step])
     _registry(monkeypatch, _Answer(body=stream))
 
-    with pytest.raises(provision.DocumentIncomplete) as refused:
+    with pytest.raises(provision.DocumentIncomplete):
         _ = provision.fcos_artifact()
-
-    assert refused.value.path == path
-    assert refused.value.missing == path[-1]
 
 
 def test_a_resolved_manifest_answers_its_digest(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -155,8 +140,8 @@ def test_a_pinned_digest_the_registry_does_not_serve_fails(monkeypatch: pytest.M
 @pytest.mark.parametrize(
     'refusal',
     [
-        provision.DigestMissing('no digest', image=settings.POSTGRES_IMAGE),
-        provision.DocumentIncomplete('no token', what='the token', path=('token',), missing='token'),
+        provision.DigestMissing('no digest'),
+        provision.DocumentIncomplete('no token'),
     ],
     ids=['no-digest', 'no-token'],
 )
