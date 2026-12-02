@@ -1,4 +1,4 @@
-"""`kluster.lib.state_backend.table` as a program of its own: what it imports, and the settings file it reads.
+"""`kluster.lib.state_backend.table` as a program of its own: what it imports, the settings file it reads, and a tool's refusal.
 
 What it does against a table is held in `tests/test_state_roles.py`, beside
 the box it needs.
@@ -64,3 +64,19 @@ def test_a_bundle_is_read_as_its_connection_string_and_the_files_beside_it(tmp_p
 
     assert client.url == 'postgres://upkeep@192.0.2.1:5432/pulumi_state?sslmode=verify-full'
     assert client.env == bundle.ssl_env(tmp_path)
+
+
+def test_a_tool_that_fails_is_refused_without_its_standard_output() -> None:
+    """A failure with nothing on standard error names its exit status, and what the tool answered stays out.
+
+    The answer can be the state table's own rows, so a line of it is what a
+    refusal must not carry.
+    """
+    answer = '{"secrets_providers": {"state": {"salt": "v1:not-a-real-salt"}}}'
+    argv = [sys.executable, '-I', '-c', f'print({answer!r}); raise SystemExit(3)']
+
+    with pytest.raises(table.StateError) as refused:
+        _ = table.execute(argv, what='the restore', timeout=60)
+
+    assert 'exit status 3' in str(refused.value)
+    assert 'not-a-real-salt' not in str(refused.value)

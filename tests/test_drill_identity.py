@@ -87,9 +87,9 @@ def test_the_private_half_lands_in_the_ops_repo_drill_environment_under_its_name
 
 
 def test_the_pushed_value_is_the_secret_line_alone(forge: Forge, gh: RecordedGh, recipient_file: Path) -> None:
-    # No `age-keygen` comment lines and no trailing newline: a GitHub secret
-    # is stored exactly as piped in, and the drill writes it to the identity
-    # file `state-backend restore --identity-file` reads.
+    # No `age-keygen` comment lines and no trailing newline, which `gh` would
+    # trim in any case (`github_secrets.Forge.put`): the drill writes it to
+    # the identity file `state-backend restore --identity-file` reads.
     _ = derived.drill_age_identity(forge, recipient_file=recipient_file, rotate=False)
 
     pushed = _pushed(gh)

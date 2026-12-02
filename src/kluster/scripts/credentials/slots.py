@@ -622,11 +622,11 @@ class Issued(Source):
         issuance, and a sink naming something that is not one of them is
         refused where the row knows which sink asked (`Row.resolve`).
 
-        Each PEM goes in without its trailing newline. A secret is stored
-        exactly as it is piped in (`github_secrets.py`) and the composite
-        action writes it out with a `printf` that appends one, so stripping
-        here is what makes the file in a runner's slot byte-identical to the
-        one `state-backend bundle` writes on a workstation.
+        Each PEM goes in without its trailing newline, which `gh` trims from
+        what it is piped in any case (`github_secrets.Forge.put`), and the
+        composite action writes it out with a `printf` that appends one, so
+        the file in a runner's slot is byte-identical to the one
+        `state-backend bundle` writes on a workstation.
         """
         _ = into
         address = _appliance_address(context)
