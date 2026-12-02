@@ -75,8 +75,9 @@ import uuid
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
-from typing import Any, NoReturn, cast
+from typing import IO, Any, NoReturn, cast
 from urllib import parse as urllib_parse
 
 import host_ports
@@ -470,18 +471,22 @@ class Box:
             raise state.StateError(done.stderr.strip())
         return done.stdout.strip()
 
-    def pools(self) -> list[dict[str, str]]:
-        """The pooler's `SHOW POOLS`, a row per pool: its statistics console, on its own socket."""
+    def console(self, command: str) -> str:
+        """A `SHOW` command of the pooler's statistics console, on its own socket, as CSV with its header."""
         assert self.pooler is not None, f'{self.name} has no pooler'
         done = process_sessions.run(
             ['podman', 'exec', self.pooler, 'psql', '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '--csv']  # noqa: RUF005 -- keeps -h, -U and -c beside their values
-            + ['-h', '/tmp', '-p', str(settings.PORT), '-U', 'pgbouncer', '-c', 'SHOW POOLS', 'pgbouncer'],
+            + ['-h', '/tmp', '-p', str(settings.PORT), '-U', 'pgbouncer', '-c', command, 'pgbouncer'],
             text=True,
             timeout=COMMAND_TIMEOUT,
         )
         if done.returncode != 0:
             raise AssertionError(done.stderr.strip())
-        header, *rows = done.stdout.strip().splitlines()
+        return done.stdout.strip()
+
+    def pools(self) -> list[dict[str, str]]:
+        """The pooler's `SHOW POOLS`, a row per pool."""
+        header, *rows = self.console('SHOW POOLS').splitlines()
         return [dict(zip(header.split(','), row.split(','), strict=True)) for row in rows]
 
 
@@ -797,7 +802,10 @@ def tools(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     network. Before each call the tool is handed a fresh copy of this
     directory at the same path, so every path a caller names means the same
     inside as out; and the file `pg_dump` writes, the one its `--file=`
-    names, is copied back out once it has written it.
+    names, is copied back out once it has written it. The copy replaces each
+    file, which is missing for a moment inside, so a call that starts while
+    another is still reading its bundle can make that one fail: calls that
+    overlap start once the one before has connected (`_hold`).
     """
     directory = tmp_path_factory.mktemp('clients')
     name = f'kluster-test-pgclient-{uuid.uuid4().hex[:12]}'
@@ -2410,11 +2418,14 @@ def test_the_census_reads_in_a_session_that_cannot_write(
     assert box.local(f'DROP TABLE {after}') == 'DROP TABLE'
 
 
-def _until(read: Callable[[], object], done: Callable[[Any], bool], what: str) -> Any:
+def _until(
+    read: Callable[[], object], done: Callable[[Any], bool], what: str, explain: Callable[[], str] | None = None
+) -> Any:
     """Read until `done` holds of what was read, and return it; fail naming `what` at the stop-loss.
 
     The condition is the judgement. The bound, `COMMAND_TIMEOUT`, only ends a
-    wait whose condition never comes.
+    wait whose condition never comes, and the failure then carries what
+    `explain` reads at that moment, as a note.
     """
     deadline = time.monotonic() + COMMAND_TIMEOUT
     while True:
@@ -2422,7 +2433,10 @@ def _until(read: Callable[[], object], done: Callable[[Any], bool], what: str) -
         if done(found):
             return found
         if time.monotonic() > deadline:
-            raise AssertionError(f'{what} never happened; last read: {found!r}')
+            failure = AssertionError(f'{what} never happened; last read: {found!r}')
+            if explain is not None:
+                failure.add_note(explain())
+            raise failure
         time.sleep(POLL_INTERVAL)
 
 
@@ -2461,6 +2475,89 @@ def _say(session: process_sessions.Command, sql: str) -> None:
     session.stdin.flush()
 
 
+def _unread(stream: IO[str] | None) -> str:
+    """What has been written to `stream` and not yet read, without waiting for more."""
+    if stream is None:
+        return ''
+    reader = stream.fileno()
+    os.set_blocking(reader, False)
+    chunks: list[bytes] = []
+    with suppress(BlockingIOError):
+        while chunk := os.read(reader, 65536):
+            chunks.append(chunk)
+    return b''.join(chunks).decode(errors='replace')
+
+
+def _cap_view(box: Box, sessions: list[process_sessions.Command]) -> str:
+    """What each client session, Postgres and the pooler show, for a wait on the cap that ran out.
+
+    Each session's status with what it has printed, which for one that has
+    exited includes why; the client roles' rows of `pg_stat_activity`; and
+    the pooler's pools, clients and servers. The sessions come first, since
+    reading them starts no command. A read that fails says so in its place,
+    so that one dead reader does not hide the others, and once one reaches
+    its bound the rest are skipped: the wait and that one bound stay inside
+    the case's (framework/testing.md §8), so a stalled pooler still fails by
+    the wait's name.
+    """
+    lines: list[str] = []
+    for session in sessions:
+        try:
+            status = f'exited {session.wait(timeout=0)}'
+        except sp.TimeoutExpired:
+            status = 'running'
+        lines += [
+            f'--- session {session.pid} {next(arg for arg in session.args if arg.startswith("--dbname="))}: {status}',
+            f'stdout: {_unread(session.stdout)!r}',
+            f'stderr: {_unread(session.stderr)!r}',
+        ]
+    activity = (
+        'pid, usename, state, wait_event_type, wait_event, backend_start, xact_start, query',
+        f"FROM pg_stat_activity WHERE usename IN ('{settings.CI_ROLE}', '{settings.OPERATOR_ROLE}') "
+        'ORDER BY backend_start',
+    )
+    reads: list[tuple[str, Callable[[], str]]] = [
+        (f'pg_stat_activity: {activity[0]}', partial(box.local, f'SELECT {activity[0]} {activity[1]}')),
+        *((command, partial(box.console, command)) for command in ('SHOW POOLS', 'SHOW CLIENTS', 'SHOW SERVERS')),
+    ]
+    bounded = False
+    for title, read in reads:
+        if bounded:
+            shown = 'unread: skipped, an earlier read reached its bound'
+        else:
+            try:
+                shown = read()
+            except sp.TimeoutExpired as error:
+                bounded = True
+                shown = f'unread: {error!r}'
+            except (AssertionError, state.StateError) as error:
+                shown = f'unread: {error!r}'
+        lines += [f'--- {title}', shown]
+    return '\n'.join(lines)
+
+
+def _hold(stack: ExitStack, box: Box, clients: Path, targets: list[state.Connection]) -> list[process_sessions.Command]:
+    """A session for each of `targets`, each in a transaction that holds its server process, ended with `stack`.
+
+    Each session starts once the one before it holds its transaction. Every
+    call of a client tool first copies the bundles in again (`tools`), and
+    the copy replaces each file, so a session started while another is still
+    connecting can take that one's certificate or key from under it, and it
+    exits.
+    """
+    holders: list[process_sessions.Command] = []
+    for target in targets:
+        holders.append(_session(stack, clients, target))
+        _say(holders[-1], 'BEGIN; SELECT 1;')
+        _ = _until(
+            lambda: _client_backends(box, 'idle in transaction'),
+            lambda held: held == len(holders),
+            f'{len(holders)} of {len(targets)} transactions held',
+            partial(_cap_view, box, holders),
+        )
+    return holders
+
+
 def test_a_client_beyond_the_cap_waits_and_runs_once_a_transaction_commits(
     start: Start, ignition: dict[str, Any], roots: config.Roots, clients: Path
 ) -> None:
@@ -2479,10 +2576,7 @@ def test_a_client_beyond_the_cap_waits_and_runs_once_a_transaction_commits(
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     roles = [operator] * (cap // 2) + [ci] * (cap - cap // 2)
     with ExitStack() as stack:
-        holders = [_session(stack, clients, target) for target in roles]
-        for holder in holders:
-            _say(holder, 'BEGIN; SELECT 1;')
-        _ = _until(lambda: _client_backends(box, 'idle in transaction'), lambda held: held == cap, 'the cap held')
+        holders = _hold(stack, box, clients, roles)
 
         waiter = stack.enter_context(
             process_sessions.started(
@@ -2493,7 +2587,12 @@ def test_a_client_beyond_the_cap_waits_and_runs_once_a_transaction_commits(
                 text=True,
             )
         )
-        _ = _until(lambda: _waiting(box), lambda waiting: waiting == 1, 'a client waiting in the pooler')
+        _ = _until(
+            lambda: _waiting(box),
+            lambda waiting: waiting == 1,
+            'a client waiting in the pooler',
+            partial(_cap_view, box, [*holders, waiter]),
+        )
         assert waiter.returncode is None
         assert _client_backends(box) == cap
 
@@ -2517,13 +2616,15 @@ def test_an_idle_server_process_of_one_role_yields_to_the_others_client(
     ci = _bundle(roots, box, clients, settings.CI_ROLE)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     with ExitStack() as stack:
-        holders = [_session(stack, clients, ci) for _ in range(cap)]
-        for holder in holders:
-            _say(holder, 'BEGIN; SELECT 1;')
-        _ = _until(lambda: _client_backends(box, 'idle in transaction'), lambda held: held == cap, 'the cap held')
+        holders = _hold(stack, box, clients, [ci] * cap)
         for holder in holders:
             _say(holder, 'COMMIT;')
-        _ = _until(lambda: _client_backends(box, 'idle'), lambda idle: idle == cap, 'the idle server processes')
+        _ = _until(
+            lambda: _client_backends(box, 'idle'),
+            lambda idle: idle == cap,
+            'the idle server processes',
+            partial(_cap_view, box, holders),
+        )
 
     assert _psql(clients, operator, 'SELECT current_user') == 'state_owner'
 
