@@ -405,7 +405,7 @@ class FakeAsset:
 
 def serve(monkeypatch: pytest.MonkeyPatch, content: bytes) -> list[str]:
     """Replace the download seam, and hand back the list of URLs it was asked for."""
-    from kluster.lib import release_assets as helpers
+    from kluster.lib import source_files
 
     requested: list[str] = []
 
@@ -413,7 +413,7 @@ def serve(monkeypatch: pytest.MonkeyPatch, content: bytes) -> list[str]:
         requested.append(url)
         return FakeAsset(content)
 
-    monkeypatch.setattr(helpers.requests, 'get', get)
+    monkeypatch.setattr(source_files.requests, 'get', get)
     return requested
 
 
@@ -434,12 +434,13 @@ def test_a_manifest_whose_digest_differs_is_refused(monkeypatch: pytest.MonkeyPa
     The refusal names the pin's key and both digests, since what the caller
     has to decide is which of the two is wrong.
     """
-    from kluster.lib.release_assets import ManifestDigestMismatch, fetch_manifest
+    from kluster.lib.release_assets import fetch_manifest
+    from kluster.lib.source_files import PinnedDigestMismatch
 
     altered = ASSET.replace(b'gateways', b'gatewayz')
     _ = serve(monkeypatch, altered)
 
-    with pytest.raises(ManifestDigestMismatch, match='versions:manifest-gateway-api') as refused:
+    with pytest.raises(PinnedDigestMismatch, match='versions:manifest-gateway-api') as refused:
         _ = fetch_manifest(MANIFEST)
     assert hashlib.sha256(altered).hexdigest() in str(refused.value)
     assert MANIFEST.sha256 in str(refused.value)

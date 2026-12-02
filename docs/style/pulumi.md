@@ -28,8 +28,8 @@ The layers, from the top, and what each is for:
     that an area's component and a script both run, with the files that
     code reads beside it (below). `kluster.lib.state_backend` is that code for
     the state-backend appliance — its machine and the files committed
-    beside it, its dump and restore, its readiness wait — which the
-    `state-backend` script and the appliance's component run.
+    beside it, its dump and restore — which the `state-backend` script
+    and the appliance's component run.
 -   `kluster.conventions` holds the decisions and identities that no
     layer owns, one module per domain (the next section); every layer
     above it may read them except `kluster.providers` (below).

@@ -26,7 +26,6 @@ import base64
 import hashlib
 import json
 import re
-import subprocess as sp
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
@@ -68,7 +67,7 @@ from state_dump_box import (
     standing,
 )
 
-from kluster.lib.state_backend import readiness, render, settings, state
+from kluster.lib.state_backend import render, settings, state
 
 #: The URL B2 documents `b2_authorize_account` under, up to the API version:
 #: the one host the script knows before B2 names the account's own.
@@ -692,38 +691,6 @@ def test_the_run_names_the_object_under_the_prefix_and_a_stamp(tmp_path: Path) -
     assert re.fullmatch(r'kluster/state/\d{8}T\d{6}Z\.dump\.age', name), name
     # The run's last word is the object it stored, once B2 has taken it.
     assert name in ran.stdout.splitlines()[-1]
-
-
-def test_the_backend_wait_survives_a_hanging_probe(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Postgres binds 5432 before initdb finishes, so the probe hangs.
-
-    A `TimeoutExpired` escaping the loop ends the wait at exactly the moment
-    the appliance is coming up, which is what it did the first time it ran.
-
-    The clock is the test's, advanced only by the wait's own `sleep`, so the
-    budget is a number of probes rather than of seconds: a probe that never
-    answers runs out of deadline after `600 / 15` of them, and a process
-    stalled between computing the deadline and checking it -- swap, a
-    contended machine -- moves nothing the wait reads.
-    """
-    calls: list[int] = []
-    clock = [0.0]
-
-    def probe(*_args: object, **_kwargs: object) -> sp.CompletedProcess[str]:
-        calls.append(1)
-        if len(calls) < 3:
-            raise sp.TimeoutExpired(cmd='openssl', timeout=30)
-        return sp.CompletedProcess(args=[], returncode=0, stdout='', stderr='')
-
-    def nap(seconds: float) -> None:
-        clock[0] += seconds
-
-    monkeypatch.setattr(readiness.sp, 'run', probe)
-    monkeypatch.setattr(readiness.time, 'monotonic', lambda: clock[0])
-    monkeypatch.setattr(readiness.time, 'sleep', nap)
-
-    assert readiness.wait_for_backend('192.0.2.10', timeout=600) is True, f'gave up after {len(calls)} probes'
-    assert len(calls) == 3
 
 
 # -- the unit that runs it ----------------------------------------------------

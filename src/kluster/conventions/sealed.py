@@ -103,9 +103,6 @@ class SealingScope(StrEnum):
     ciphertext serves every Secret of its namespace that backs up, under that
     Secret's own name (`writer_key`)."""
 
-    CLUSTER_WIDE = 'cluster-wide'
-    """Neither fixed — a secret any namespace can decrypt. Never a default."""
-
 
 #: The structured configuration key every sealed value lives under, keyed by
 #: the value's name and then by its data key. Bare, and therefore in the

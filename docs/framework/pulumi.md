@@ -457,17 +457,17 @@ release, as the Gateway API definitions are. A source pin where the
 upstream publishes the files in its source tree and nowhere else, with
 no chart and no release asset — `external-snapshotter`'s volume snapshot
 definitions (storage.md §3.1). Each kind that names a file holds the
-bytes to what was proposed, and is fetched and refused the same way: a
-manifest through `lib/release_assets.py`, a source pin's files through
-`lib/source_files.py`, from `raw.githubusercontent.com` at the commit
+bytes to what was proposed, and every such file goes through one fetch,
+`fetch_pinned` in `lib/source_files.py`, which refuses it unless its
+sha256 is the pin's: a manifest through `lib/release_assets.py`, a
+source pin's files from `raw.githubusercontent.com` at the commit
 rather than the tag, since a tag can be moved and a commit cannot, each
-file refused unless its sha256 is the one the pin writes beside its
-path. Renovate tracks every kind: a source pin through the `github-tags`
-data source, which resolves a tag to the commit it names and moves the
-two together. It cannot recompute the files' sha256s, so a bump arrives
-with the old ones and every run of the program refuses it, naming the
-file and both digests, until a person records the new ones on the
-branch.
+file against the sha256 the pin writes beside its path. Renovate tracks
+every kind: a source pin through the `github-tags` data source, which
+resolves a tag to the commit it names and moves the two together. It
+cannot recompute the files' sha256s, so a bump arrives with the old
+ones and every run of the program refuses it, naming the file and both
+digests, until a person records the new ones on the branch.
 
 A pin no stack program reads lives with the tool that reads it: Python
 dependencies in `pyproject.toml` and `uv.lock`, the command-line tools

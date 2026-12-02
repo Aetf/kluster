@@ -9,17 +9,10 @@ start when that SDK does not import.
 
 from __future__ import annotations
 
-import hashlib
-
-import requests
-
+from kluster.lib.source_files import fetch_pinned
 from kluster.lib.versions import ManifestPin
 
-__all__ = ('ManifestDigestMismatch', 'fetch_manifest')
-
-
-class ManifestDigestMismatch(ValueError):
-    """A downloaded release asset is not the bytes its pin records."""
+__all__ = ('fetch_manifest',)
 
 
 def fetch_manifest(pin: ManifestPin) -> str:
@@ -27,15 +20,8 @@ def fetch_manifest(pin: ManifestPin) -> str:
 
     Both readers read the same bytes and refuse the same substitution: a
     release asset can be uploaded again under its tag, and the pin's sha256 is
-    what holds the tag to what was proposed. The whole body is held before it
-    is checked, so nothing reads an asset whose digest has not matched. A
-    mismatch names both digests, because the one thing the caller has to
-    decide is whether the pin is stale or the download is not the artifact it
-    claims to be.
+    what holds the tag to what was proposed. The fetch and the check are
+    `kluster.lib.source_files.fetch_pinned`'s, the one every `versions:` pin's
+    file goes through, which raises `PinnedDigestMismatch`.
     """
-    response = requests.get(pin.url, timeout=60)
-    _ = response.raise_for_status()
-    digest = hashlib.sha256(response.content).hexdigest()
-    if digest != pin.sha256:
-        raise ManifestDigestMismatch(f'{pin.key}: {pin.url} has sha256 {digest}, and the pin records {pin.sha256}')
-    return response.content.decode()
+    return fetch_pinned(pin.key, pin.url, pin.sha256)

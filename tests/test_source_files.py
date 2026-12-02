@@ -12,7 +12,7 @@ import hashlib
 import pytest
 
 from kluster.lib import source_files
-from kluster.lib.source_files import SourceDigestMismatch, fetch_source_files
+from kluster.lib.source_files import PinnedDigestMismatch, fetch_source_files
 from kluster.lib.versions import SourcePin
 
 #: Two files, small enough to read; the pin below records their sha256s.
@@ -78,7 +78,7 @@ def test_a_file_whose_digest_differs_refuses_the_pin(monkeypatch: pytest.MonkeyP
     altered = FILES['client/config/crd/snapshots.yaml'].replace(b'snapshots', b'snapshotz')
     _ = serve(monkeypatch, FILES | {'client/config/crd/snapshots.yaml': altered})
 
-    with pytest.raises(SourceDigestMismatch, match='versions:source-external-snapshotter') as refused:
+    with pytest.raises(PinnedDigestMismatch, match='versions:source-external-snapshotter') as refused:
         _ = fetch_source_files(PIN)
     message = str(refused.value)
     assert '/client/config/crd/snapshots.yaml' in message

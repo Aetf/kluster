@@ -28,7 +28,7 @@ from kluster.conventions import CompartmentMissing
 from kluster.lib import config as lib_config
 from kluster.lib import stack_environment
 from kluster.lib.pulumi_cli import PulumiRefused
-from kluster.lib.state_backend import committed, readiness, render, settings, state
+from kluster.lib.state_backend import committed, render, settings, state
 from kluster.lib.state_backend.state import StateError
 from kluster.scripts.credentials import escrow, pki, workstation
 from kluster.scripts.credentials.age import AgeError
@@ -166,7 +166,7 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             'exit status: 0 the backend answered, and the stack holds no lock that process took; '
-            f'1 the backend did not answer within {readiness.duration(locks.WAIT)}, or the bundle is missing.'
+            f'1 the backend did not answer within {locks.duration(locks.WAIT)}, or the bundle is missing.'
         ),
     )
     _ = releasing.add_argument('--stack', required=True, help='the stack, as `pulumi --stack` names it')

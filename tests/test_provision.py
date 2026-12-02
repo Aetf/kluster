@@ -1,8 +1,8 @@
 """The `state-backend` console script: what is left of it once the stack declares the appliance.
 
-The pins check and the pinned SSH login, which make no OCI call; the
-readiness wait the playbooks lean on; the dump that needs no kit; and
-`main`, which turns every refusal the program can raise into one line.
+The pins check and the pinned SSH login, which make no OCI call; the dump
+that needs no kit; and `main`, which turns every refusal the program can
+raise into one line.
 """
 
 from __future__ import annotations
@@ -14,19 +14,18 @@ import importlib
 import io
 import json
 import logging
-import re
 import types
 from collections.abc import Iterator, Sequence
 from email.message import Message
 from importlib import util as importlib_util
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 
 import pytest
 
-from kluster.lib.state_backend import committed, readiness, settings
+from kluster.lib.state_backend import committed, settings
 from kluster.scripts.state_backend import cli, provision
 
 #: A host key's public half, as the committed file holds it.
@@ -257,127 +256,6 @@ def test_a_618_from_githubs_signed_redirect_is_asked_again_from_github_and_nothi
     for retry, warning in enumerate(warnings, start=1):
         assert settings.AGE_URL in warning
         assert f'retry {retry} of 2' in warning
-
-
-# -- the readiness wait --------------------------------------------------------
-
-
-def test_the_readiness_probe_closes_its_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Otherwise the wait can never finish on a workstation.
-
-    `openssl s_client` keeps the connection open reading stdin once the
-    handshake is done, so with a terminal inherited from the operator's shell
-    a *successful* probe hangs until the timeout and is reported as no answer.
-    On a machine that came up in 90 seconds this looked like packets being
-    dropped for as long as the operator was willing to wait.
-
-    The clock is the test's, advanced only by the wait's own `sleep`, so the
-    one-second budget bounds a fake that never answers to a single probe and
-    is not a second of wall time: a process stalled between computing the
-    deadline and checking it -- swap, a contended machine -- cannot decide a
-    case whose subject is the probe's stdin.
-    """
-    seen: dict[str, object] = {}
-    clock = [0.0]
-
-    def fake_run(argv: list[str], **kwargs: object) -> Any:
-        seen.update(kwargs)
-        seen['argv'] = argv
-        return type('Completed', (), {'returncode': 0, 'stderr': ''})()
-
-    def nap(seconds: float) -> None:
-        clock[0] += seconds
-
-    monkeypatch.setattr(readiness.sp, 'run', fake_run)
-    monkeypatch.setattr(readiness.time, 'monotonic', lambda: clock[0])
-    monkeypatch.setattr(readiness.time, 'sleep', nap)
-
-    assert readiness.wait_for_backend('192.0.2.10', timeout=1) is True
-    assert seen['stdin'] is readiness.sp.DEVNULL
-
-
-def test_the_readiness_wait_states_its_condition_before_probing(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The longest silence in a provision run is the one after the launch.
-
-    The announcement names the address it waits on, the cadence the wait
-    then keeps and the ceiling, which is the wait's `timeout`. The clock the
-    wait reads against is the test's, advanced only by the wait's own
-    `sleep`, and the fake answers the second probe, so the cadence announced
-    is held to the one interval the wait sleeps.
-    """
-    caplog.set_level(logging.INFO)
-    said: list[str] = []
-    probes: list[int] = []
-    naps: list[float] = []
-    clock = [0.0]
-
-    def fake_run(_argv: list[str], **_kwargs: object) -> Any:
-        probes.append(1)
-        said.extend(caplog.messages)
-        return type('Completed', (), {'returncode': 0 if len(probes) > 1 else 1, 'stderr': ''})()
-
-    def nap(seconds: float) -> None:
-        naps.append(seconds)
-        clock[0] += seconds
-
-    monkeypatch.setattr(readiness.sp, 'run', fake_run)
-    monkeypatch.setattr(readiness.time, 'monotonic', lambda: clock[0])
-    monkeypatch.setattr(readiness.time, 'sleep', nap)
-
-    assert readiness.wait_for_backend('192.0.2.10', timeout=900) is True, f'gave up after {len(probes)} probes'
-    [interval] = naps
-    # Said before the first probe, so it is among what the first probe saw.
-    announcement = next(message for message in said if '192.0.2.10' in message)
-    assert readiness.duration(interval) in announcement
-    assert readiness.duration(900) in announcement
-
-
-def test_the_readiness_wait_that_gives_up_says_what_it_last_saw_and_where_to_look(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The wait's failure is the run's last word, and it has to be a lead.
-
-    A port that never answers has two very different causes -- a box still
-    starting or broken, and a route dropping the packets -- and the wait
-    cannot tell them apart from here. So it reports the last thing the probe
-    said, verbatim, and the one command that separates the two from another
-    host. A `False` with neither is an operator left to guess.
-
-    The clock is the test's, advanced only by the wait's own `sleep`: a
-    one-minute budget here is four refusals of a fake, not a minute of wall
-    time.
-    """
-    caplog.set_level(logging.ERROR)
-    clock = [0.0]
-    probe: list[str] = []
-
-    def fake_run(argv: list[str], **_kwargs: object) -> Any:
-        probe[:] = argv
-        return type('Completed', (), {'returncode': 1, 'stderr': '\nconnect: Connection refused\n'})()
-
-    def nap(seconds: float) -> None:
-        clock[0] += seconds
-
-    monkeypatch.setattr(readiness.sp, 'run', fake_run)
-    monkeypatch.setattr(readiness.time, 'monotonic', lambda: clock[0])
-    monkeypatch.setattr(readiness.time, 'sleep', nap)
-
-    assert readiness.wait_for_backend('192.0.2.10', timeout=60) is False
-
-    # The probe's own last word, which is the fake's first line of stderr.
-    assert any('connect: Connection refused' in message for message in caplog.messages)
-    # The command the operator runs is the probe the wait ran, spelled for a
-    # shell with the stdin the probe closes -- so that the answer from another
-    # host is comparable to the wait's own.
-    separating = next(message for message in caplog.messages if ' '.join(probe) in message)
-    assert f'{" ".join(probe)} </dev/null' in separating
-    # And the other way in, which has to be a command this program carries.
-    named = re.findall(r'`state-backend ([^`]+)`', separating)
-    assert named
-    for words in named:
-        _ = cli.build_parser().parse_args(words.split())
 
 
 # -- ssh, held to the committed host key ------------------------------------------
