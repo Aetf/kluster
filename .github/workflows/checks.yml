@@ -27,7 +27,7 @@ jobs:
     # the alert below fires for it. This one is the sum of theirs, a `uses:`
     # step twice for its `post` phase, plus five minutes for the runner's own
     # phases -- a backstop for what no step bound reaches (framework/ci.md §3).
-    timeout-minutes: 190
+    timeout-minutes: 205
     # Every mise command in the job reads `mise.ci.toml` beside `mise.toml`,
     # so the install puts the pinned podman in, and every `mise x` puts it on
     # the path ahead of the runner image's (framework/ci.md §3).
@@ -198,6 +198,26 @@ jobs:
       - name: Pinned artifacts
         timeout-minutes: 5
         run: mise x uv -- uv run state-backend pins
+
+      # Every image a case runs, pulled ahead of the cases that run it: the
+      # census in `tests/pinned_image.py`, which `pulled` holds every pull of
+      # the suite to. A pull inside the suite competes with the workers'
+      # containers, and with the other workers pulling the same image, and
+      # has been seen at a fraction of the idle rate, past its bound; here
+      # the pulls run four at a time with nothing else on the runner, and a
+      # registry's "too many requests" is retried after a wait. Each line
+      # of the log names an image, its size on disk and the seconds its
+      # pull took, which is what this bound is next read from. A failed pull
+      # fails the step, naming the image (framework/ci.md §3).
+      #
+      # The bound is derived from what the step does until it has green runs
+      # to read it from: the census is about 4 GB to download, which the
+      # slowest idle rate measured here, 161 MB in 12 s, pulls in about five
+      # minutes one at a time. The outer `timeout` sits under the step's
+      # bound, so the hang it catches is reported by it.
+      - name: Images
+        timeout-minutes: 15
+        run: timeout 840 mise x -- uv run pytest --pull-images
 
       # A hung case fails by name under the per-case bound `pyproject.toml`
       # configures; the outer `timeout` is the hang guard for what that

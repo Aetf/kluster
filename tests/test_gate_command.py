@@ -24,8 +24,10 @@ summary.
 -- uv run pytest [arguments]`: timed, and through the pinned toolchain.
 **Part of the suite** is a launch whose positional argument names a path under
 `tests/`, a `.py` file or a node id, a drill's `tests/live` (testing.md §5)
-among them, and it carries its own `<N>`. Every other launch is **the gate**,
-and every gate launch carries one `<N>`.
+among them, and it carries its own `<N>`. So does a launch that passes
+`--pull-images`, which runs no case: it pulls the images the suite runs and
+exits (`pinned_image.PULL_IMAGES`). Every other launch is **the gate**, and
+every gate launch carries one `<N>`.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ from types import ModuleType
 from typing import NamedTuple, cast
 
 import fences
+import pinned_image
 import pytest
 import yaml
 from workflow_files import GITHUB, workflows_and_actions
@@ -66,8 +69,8 @@ class Launch(NamedTuple):
     gate: bool
 
 
-def _part_of_the_suite(arguments: str) -> bool:
-    """Whether a positional argument, up to the command's end, selects tests."""
+def _the_gate(arguments: str) -> bool:
+    """Whether a launch runs the whole suite: up to the command's end, no positional argument selects tests, and no option pulls the images instead."""
     try:
         words = iter(shlex.split(arguments, comments=True))
     except ValueError:  # a quote opened before the launch closes after it
@@ -75,11 +78,13 @@ def _part_of_the_suite(arguments: str) -> bool:
     for word in words:
         if any(operator in word for operator in '|;&<>'):
             break
+        if word == pinned_image.PULL_IMAGES:
+            return False
         if word in TAKES_A_VALUE:
             next(words, None)
         elif not word.startswith('-') and PART_OF_THE_SUITE.match(word):
-            return True
-    return False
+            return False
+    return True
 
 
 def classify(place: str, text: str, *, executed: bool) -> Launch | None:
@@ -88,7 +93,7 @@ def classify(place: str, text: str, *, executed: bool) -> Launch | None:
     if launch is None:
         return None
     form = FORM.fullmatch(text)
-    return Launch(place, text, form.group(1) if form else None, not _part_of_the_suite(text[launch.end() :]))
+    return Launch(place, text, form.group(1) if form else None, _the_gate(text[launch.end() :]))
 
 
 def _fold(text: str) -> str:
@@ -195,6 +200,9 @@ def every_launch() -> list[Launch]:
         ('uv run pytest tests/live', True, None, False),
         ('timeout 60 mise x -- uv run pytest test_b2.py', True, '60', False),
         ('timeout 60 mise x -- uv run pytest -q test_b2::test_one', True, '60', False),
+        # So is the launch that pulls the suite's images and runs no case.
+        ('timeout 840 mise x -- uv run pytest --pull-images', True, '840', False),
+        ('timeout 3600 mise x -- uv run pytest -q && echo --pull-images', True, '3600', True),
         # Prose launches only through `run`; it names the script and its path
         # without running them.
         ('timeout 3600 mise x uv -- uv run pytest', False, '3600', True),

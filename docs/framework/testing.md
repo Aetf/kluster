@@ -71,6 +71,15 @@ each script runs under is read out of its pinned image with podman
 (`tests/image_busybox.py`); on CI's runner, which has podman, they fail
 instead.
 
+Every image a case pulls is in the census of `tests/pinned_image.py`, and
+`pulled`, through which every case pulls one, refuses an image the census
+does not hold, naming it. On CI the `Images` step of `checks` pulls the
+whole census before the run, with `pytest --pull-images`, which pulls and
+exits without collecting a case, so each case finds its images local rather
+than pulling them beside the workers' containers ([ci.md](ci.md) §3). On a
+workstation, a case pulls an image that is not local itself, under
+`pulled`'s bound.
+
 `tests/test_operator_updates.py` holds the tripwire of the layer in
 `components.monitoring.operator_updates`. It runs the VictoriaMetrics
 operator image the cluster runs against the control plane's API server in
@@ -78,7 +87,7 @@ containers (`tests/control_plane.py`), with the Talos release's
 `kube-controller-manager` running the workload controllers beside it, and
 skips and fails as the cases above do. It pulls the server's images, the
 controller manager's and the operator's, each by its digest (§7, item 4),
-the operator's pinned in the module beside the cases that run it. A case
+the operator's pinned in `tests/pinned_image.py` beside the census. A case
 judges by no elapsed time: it waits until the operator reports the
 resource's generation reconciled, `status.observedGeneration` at the
 generation with `status.updateStatus` at `operational`, which the operator
@@ -138,7 +147,9 @@ of `checks.yml` and of `sdk-regenerate.yml`. The prose it reads is a
 named set of documents, each read whole — AGENTS.md, README.md and this
 one, the ones that write the command out. Any other document points at
 one of those rather than writing its own. A run aimed at part of the
-suite, such as a drill's (§5), is not the gate and carries its own number.
+suite, such as a drill's (§5), is not the gate and carries its own number,
+and so does the launch that pulls the census and runs no case,
+`pytest --pull-images`, whose number is its step's.
 
 ### 1.1 A test process reaches none of the operator's credentials
 

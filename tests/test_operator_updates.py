@@ -1,10 +1,10 @@
 """The layer that makes the VictoriaMetrics operator's updates whole (`components.monitoring.operator_updates`), and its tripwire.
 
-**The tripwire** runs the operator image the cluster runs, `OPERATOR`,
-against the control plane's API server in containers
-(`tests/control_plane.py`), with the release's controller manager running
-the workload controllers beside it, so that a workload is reported ready and
-the operator finishes each reconcile. The operator watches one namespace,
+**The tripwire** runs the operator image the cluster runs
+(`pinned_image.VICTORIA_METRICS_OPERATOR`) against the control plane's API
+server in containers (`tests/control_plane.py`), with the release's
+controller manager running the workload controllers beside it, so that a
+workload is reported ready and the operator finishes each reconcile. The operator watches one namespace,
 with its webhook off, as the server's admin, and its definitions are the
 bundle `update_crds` writes from the charts the cluster installs
 (`packages/crds/crds.yaml`). Each case is run on
@@ -71,13 +71,6 @@ BUNDLE = ROOT / 'packages' / 'crds' / 'crds.yaml'
 #: The operator's group.
 GROUP = API_VERSION.split('/', 1)[0]
 
-#: The image of the operator the stack chart installs: the operator chart's
-#: default, at the release the cluster runs.
-OPERATOR = ImagePin(
-    'docker.io/victoriametrics/operator',
-    'v0.74.0',
-    'sha256:c4fde419a4f03c7c45d7ee554e7039c12c75af161f7f7e1baef1b343015e3df9',
-)
 #: The controllers a workload of the tripwire's needs to be reported ready.
 CONTROLLERS = ('deployment', 'replicaset', 'statefulset')
 #: The label a container started here carries, the census of what a run left.
@@ -146,7 +139,7 @@ class Operated:
 @pytest.fixture(scope='module')
 def operated(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Operated]:
     pinned_image.require_podman('the tripwire runs the operator image the cluster runs')
-    operator = pinned_image.pulled(OPERATOR)
+    operator = pinned_image.pulled(pinned_image.VICTORIA_METRICS_OPERATOR)
     kubectl = pinned_tools.located('kubectl')
     files = tmp_path_factory.mktemp('apiserver')
     with running(LABEL, files, InServer(kubectl), controllers=CONTROLLERS) as apiserver:
