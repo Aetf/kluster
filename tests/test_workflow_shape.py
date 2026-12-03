@@ -1253,9 +1253,9 @@ PROJECT_SCRIPTS = frozenset(tomllib.loads((ROOT / 'pyproject.toml').read_text())
 #: subcommand of the program: `stack-plan` previews the stack it is given
 #: (`kluster.scripts.stack_plan.cli`), `stack-up` runs `pulumi up` with the
 #: arguments it is given (`kluster.scripts.stack_up`), `state-backend` prints
-#: pins, `typecheck` runs `basedpyright`, and `interpreter`,
-#: `appliance-image` and `ltex-config` print or write what they read and run
-#: nothing.
+#: pins, `typecheck` runs `basedpyright`, `prose` runs the prose checker,
+#: and `interpreter`, `appliance-image` and `ltex-config` print or write what
+#: they read and run nothing.
 SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'stack-plan': 'preview',
     'stack-up': 'up',
@@ -1264,6 +1264,7 @@ SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'interpreter': None,
     'appliance-image': None,
     'ltex-config': None,
+    'prose': None,
 }
 
 
