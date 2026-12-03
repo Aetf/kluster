@@ -8,8 +8,9 @@ its providers, `test_cilium.py` for what Cilium declares, and every suite that
 takes an `applied` fixture for what the other components install. `applied`
 is that run, and `Run` reads what it registered. Its configuration holds what
 the committed stack file holds: every sealed value the stack declares, sealed
-in (`SEALED`). `sealed_values` builds those values for any stack, and
-`test_stack_programs.py` seals in each of its programs' values through it.
+in (`SEALED`). `sealed_values` builds those values for any stack, with the
+Secrets ported to it as they are (`PORTED`), and `test_stack_programs.py`
+seals in each of its programs' values through it.
 
 `sealed_without` is that configuration less the values it names: a stack
 file missing a value its program reads, which stops the run at that read.
@@ -32,7 +33,8 @@ from client_kubeconfig import KUBECONFIG
 from mock_monitor import Recorder, declaring, run_under_backstop
 
 from kluster import conventions
-from kluster.lib.k8s import KUBECONFIG_KEY
+from kluster.components.apps import authelia, exim
+from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
 from kluster.lib.stack_addresses import UnusableAddressOutput
 from kluster.lib.versions import ManifestPin, SourcePin
 
@@ -187,7 +189,12 @@ VERSIONS_CONFIG = {
     'versions:image-etcd-verify-bucket': f'registry.example.invalid/rclone:9.21.0@sha256:{"9" * 64}',
     'versions:image-volsync-mover': f'registry.example.invalid/volsync:9.20.0@sha256:{"8" * 64}',
     'versions:image-postgres-client': f'registry.example.invalid/postgres-client:99-{"b" * 12}@sha256:{"6" * 64}',
-    'versions:image-echo': f'registry.example.invalid/whoami:v9.19.0@sha256:{"7" * 64}',
+    'versions:image-volume-judge': f'registry.example.invalid/volume-judge:99-{"d" * 12}@sha256:{"a" * 64}',
+    'versions:image-exim': f'registry.example.invalid/exim-relay:9.22.0@sha256:{"b" * 64}',
+    'versions:image-authelia': f'registry.example.invalid/authelia:v9.23.0@sha256:{"c" * 64}',
+    'versions:image-authelia-redis': f'registry.example.invalid/redis:9.24.0@sha256:{"d" * 64}',
+    'versions:image-auth-canary': f'registry.example.invalid/curl:9.25.0@sha256:{"e" * 64}',
+    'versions:image-auth-canary-target': f'registry.example.invalid/nginx-unprivileged:9.26.0@sha256:{"f" * 64}',
     'versions:manifest-gateway-api': json.dumps(
         {
             'repository': 'example/gateway-api',
@@ -332,16 +339,25 @@ class Run:
         ]
 
 
-def sealed_values(stack: str) -> dict[str, object]:
-    """A ciphertext for every key of every sealed value the census has `stack` declare.
+#: Each Secret ported from the legacy cluster as it is that a stack's program
+#: reads, by stack: its ciphertext is copied into the stack's configuration
+#: beside the census's values (declarative/workloads.md §5).
+PORTED: dict[str, tuple[PortedSecret, ...]] = {
+    conventions.STACK_NAMES.apps: (exim.SMTP, authelia.SECRETS, authelia.CONFIG_SECRETS),
+}
 
-    That is what the stack's configuration holds once each is sealed in. It is
-    built from the census, so a row added to it is sealed in here too.
+
+def sealed_values(stack: str) -> dict[str, object]:
+    """A ciphertext for every key of every sealed value the census has `stack` declare, and of every Secret `PORTED` to it.
+
+    That is what the stack's configuration holds once each is sealed in or
+    copied. The census's part is built from the census, so a row added to it
+    is sealed in here too.
     """
+    census = [value for value in conventions.sealed.VALUES.values() if value.stack == stack]
     return {
         value.name: {key: f'AgB-sealed-{value.name}-{key}' for key in value.keys}
-        for value in conventions.sealed.VALUES.values()
-        if value.stack == stack
+        for value in (*census, *PORTED.get(stack, ()))
     }
 
 

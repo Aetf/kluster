@@ -6,7 +6,7 @@ the kubeconfig read so that anything but a kubeconfig stops the run -- what
 each reads across a StackReference, with every sealed value configured, as the
 stack files hold them, read so that anything but the machine fact it names
 stops the run, that what `apps` reads reaches
-the application it wires, and that each committed stack file turns a missed
+the applications it wires, and that each committed stack file turns a missed
 provider into an error. What `k8s-base` installs is `test_cilium.py`'s and
 `test_standing_set.py`'s; what an application's component declares is
 `test_apps.py`'s.
@@ -29,7 +29,6 @@ from committed_stack_files import StackFiles
 from k8s_base_installation import (
     PUBLISHED,
     VERSIONS_CONFIG,
-    ZONE_IDS,
     Physical,
     release_assets,
     sealed_values,
@@ -50,7 +49,6 @@ ZONES_TOKEN = 'a-fake-zones-token-that-opens-nothing'
 
 KUBERNETES_PROVIDER = 'pulumi:providers:kubernetes'
 CLOUDFLARE_PROVIDER = 'pulumi:providers:cloudflare'
-RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 
 #: The prefix every provider resource's type carries; what follows it is the
@@ -399,20 +397,19 @@ async def test_a_front_apps_reads_that_is_not_an_address_stops_its_run_by_name(o
     assert repr(output) in str(refused.value)
 
 
-def test_apps_declares_the_echo_servers_record_in_the_zone_identifier_dns_publishes(applied: dict[str, Run]) -> None:
-    """The record goes in the zone the `dns` stack holds, by the identifier that stack published for it."""
-    found = {
-        inputs['name']: inputs['zoneId'] for inputs in applied[conventions.STACK_NAMES.apps].by_name(RECORD).values()
+def test_apps_runs_the_relay_and_the_portal_from_their_pins(applied: dict[str, Run]) -> None:
+    """The relay's Deployment and the portal's two, its server's or its receiver's and its sessions', each run the image its pin names.
+
+    Each pin reaches a workload only through the program's wiring of the
+    application, with the ciphertexts the stack holds for it.
+    """
+    images = {
+        container['image']
+        for deployment in applied[conventions.STACK_NAMES.apps].by_name(DEPLOYMENT).values()
+        for container in deployment['spec']['template']['spec']['containers']
     }
 
-    assert found == {f'echo.{conventions.ZONE_PRIMARY}': ZONE_IDS[conventions.ZONE_PRIMARY]}
-
-
-def test_apps_runs_the_echo_server_from_its_pin(applied: dict[str, Run]) -> None:
-    (deployment,) = applied[conventions.STACK_NAMES.apps].by_name(DEPLOYMENT).values()
-    (container,) = deployment['spec']['template']['spec']['containers']
-
-    assert container['image'] == VERSIONS_CONFIG['versions:image-echo']
+    assert {VERSIONS_CONFIG[f'versions:image-{pin}'] for pin in ('exim', 'authelia', 'authelia-redis')} <= images
 
 
 @pytest.mark.asyncio

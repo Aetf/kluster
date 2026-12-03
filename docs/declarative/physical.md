@@ -1322,12 +1322,13 @@ and the Gateways are up, a transcript per item on its ops issue:
     opening the cluster's ranges have (§2); a scrape of another node's
     rides `kubespan`, which the ingress chain accepts ahead of every
     rule, and exercises no opening.
--   A pod on each cloud node and one on the worker, in the echo
-    server's namespace and meeting `restricted`, resolve the echo row's
-    name to the NLB's two addresses; a request to the name answers on
-    each family, and the client the echo server reports is the pod's
-    own address, which only the Envoy on the pod's own node would
-    report (rfc-007 §4.4). Beside it, what those addresses route
+-   A pod on each cloud node and one on the worker, in the
+    authentication canary's namespace, `auth-canary`, and meeting
+    `restricted`, requests the portal's name at each of the NLB's two
+    addresses; the request answers on each family, and the client the
+    access log records is the pod's own address, in the log of the
+    Envoy on the pod's own node, which alone would record it (rfc-007
+    §4.4). Beside it, what those addresses route
     around: from a pod under the baseline policy alone, ten connections
     on each family to the NLB's 6443, a port no Service claims at that
     address. IPv4 answers from every node, and IPv6 fails from every

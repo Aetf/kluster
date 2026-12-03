@@ -12,9 +12,6 @@ Literals written here are the upstream projects' contracts: the Gateway API's
 filter and listener spellings, the annotation and the families LB IPAM and
 Kubernetes read, the entity Cilium names a client outside the cluster, the
 fields of a Cloudflare record.
-
-The echo server, the one component the `apps` program wires, is declared on
-its own against its census row, with an image pin of the test's.
 """
 
 from __future__ import annotations
@@ -38,7 +35,6 @@ from kluster.components.apps import (
     declared_constraints,
     expose,
 )
-from kluster.components.apps.echo import Echo
 from kluster.components.apps.exposure import PORTAL, dialed_names, published_once
 from kluster.components.cilium import InternetPoolMembers
 from kluster.components.cilium.gateways import (
@@ -78,7 +74,6 @@ from kluster.lib.k8s import (
     Reach,
     application_namespace,
 )
-from kluster.lib.versions import ImagePin
 from putils import async_output
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -87,7 +82,6 @@ SERVICE = 'kubernetes:core/v1:Service'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 IPS = 'lbipam.cilium.io/ips'
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
-DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 
 NODE_PRIVATE_IPS = {'cp-1': '10.0.1.11', 'cp-2': '10.0.1.12'}
 NODE_GUAS = {'cp-1': '2001:db8:1::11', 'cp-2': '2001:db8:1::12'}
@@ -795,71 +789,3 @@ def test_two_exposures_that_publish_one_name_are_refused_naming_it() -> None:
     published_once([held_peer, discovery])
     with pytest.raises(ValueError, match=rf'sync\.{conventions.ZONE_PRIMARY}'):
         published_once([peer, discovery])
-
-
-# -- the echo server -------------------------------------------------------------
-
-#: The pin the echo server is declared with here: a reference that is no
-#: published image, so a container carrying it carries the pin.
-ECHO_IMAGE = ImagePin('registry.example.invalid/whoami', 'v9.9.9', f'sha256:{"e" * 64}')
-
-
-@pytest_asyncio.fixture(scope='module', loop_scope='module')
-async def echo() -> Recorder:
-    """The echo server, declared from its row of the census."""
-    monitor = await run_with(Recorder(), stack='apps')
-    async with declaring():
-        _ = Echo(
-            'echo',
-            exposure=conventions.routes.EXPOSURES['echo'],
-            image=ECHO_IMAGE,
-            fronts=FRONTS,
-            zone_ids=ZONE_IDS,
-        )
-    return monitor
-
-
-def pod_of(monitor: Recorder) -> dict[str, Any]:
-    (deployment,) = [it.inputs for it in monitor.of_type(DEPLOYMENT)]
-    return deployment['spec']['template']
-
-
-def test_the_echo_server_runs_as_a_numeric_user_that_is_not_root_and_escalates_nothing(echo: Recorder) -> None:
-    """Its image names no user, and `restricted` refuses a pod that does not say it runs as one that is not root."""
-    spec = pod_of(echo)['spec']
-    context = spec['securityContext']
-    (container,) = spec['containers']
-
-    assert context['runAsNonRoot'] is True
-    # The mock hands numbers back as floats, so the user is held to a whole one.
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    assert container['securityContext']['allowPrivilegeEscalation'] is False
-    assert container['securityContext']['capabilities'] == {'drop': ['ALL']}
-    assert container['image'] == str(ECHO_IMAGE)
-
-
-def test_the_echo_servers_route_reaches_its_pods(echo: Recorder) -> None:
-    """The route forwards to the Service, whose selector picks the pods and whose port is the one they listen on."""
-    (service_inputs,) = in_namespace(echo, SERVICE, 'echo')
-    (route,) = in_namespace(echo, HTTP_ROUTE, 'echo')
-    pod = pod_of(echo)
-    (container,) = pod['spec']['containers']
-    (port,) = service_inputs['spec']['ports']
-    named = {it['name']: it['containerPort'] for it in container['ports']}
-
-    assert parents(route) == [conventions.GATEWAY_INTERNET]
-    assert route['spec']['hostnames'] == [f'echo.{conventions.ZONE_PRIMARY}']
-    assert route['spec']['rules'][0]['backendRefs'] == [
-        {'name': service_inputs['metadata']['name'], 'port': port['port']}
-    ]
-    assert service_inputs['spec']['selector'].items() <= pod['metadata']['labels'].items()
-    assert named[port['targetPort']] == port['port']
-    assert container['args'] == ['--port', str(int(port['port']))]
-
-
-def test_the_echo_servers_name_is_published_direct(echo: Recorder) -> None:
-    """Past the proxy, so the request crosses the balancer with the client's own address (rfc-007 §9.2)."""
-    assert {name: record['proxied'] for name, record in records(echo).items()} == {
-        f'echo.{conventions.ZONE_PRIMARY}': False
-    }
