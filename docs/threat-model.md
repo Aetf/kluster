@@ -232,10 +232,11 @@ Each of these carries its reason, and these are accepted residuals:
     chart image with a digest pin of its own was weighed and rejected, its
     cost growing with every chart and image against a publisher pushing a
     tag again (the operator's ruling, Aetf/kluster-ops#503);
--   mise itself in CI, whose version every workflow hands `jdx/mise-action`
-    and renovate moves by pull request, under the release age: the action
-    takes no sum renovate could fill, so a release asset replaced under a
-    version already reviewed passes (Aetf/kluster-ops#504);
+-   mise itself in CI, whose version CI hands `jdx/mise-action` wherever
+    it calls it, and renovate moves by pull request, under the release
+    age: the action takes no sum renovate could fill, so a release asset
+    replaced under a version already reviewed passes
+    (Aetf/kluster-ops#504);
 -   the ZeroTier client, installed from ZeroTier's apt repository at the
     version the action pins and renovate moves by pull request, with the
     repository's signing key trusted only at its fingerprint: an upload

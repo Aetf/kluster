@@ -375,27 +375,13 @@ jobs:
     # (framework/ci.md §2).
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
-        with:
-          # Pinned like every tool `mise.toml` manages, and for the same
-          # reason (framework/ci.md §3). This is the action's own input, and
-          # the one renovate bumps.
-          version: 2026.10.5
-          experimental: true
-      - run: mise x uv -- uv sync --locked
+      - uses: ./.github/actions/stack-tools
       - uses: ./.github/actions/state-backend
         with:
           url: ${{ secrets.PULUMI_BACKEND_URL }}
           ca: ${{ secrets.PULUMI_BACKEND_CA }}
           certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
-      # Before the program runs, with the job's token, and that token in
-      # this step alone: deploy.yml's `plan-physical` says why
-      # (framework/ci.md §3).
-      - name: Install plugins
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise x -- pulumi plugin install
       - name: Prove the preview is empty
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}

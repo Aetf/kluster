@@ -1947,6 +1947,36 @@ def _step_pulumi_commands(step: dict[str, object], where: str) -> list[PulumiCom
     return _pulumi_commands(run, where) if isinstance(run, str) else []
 
 
+#: A step's `uses:` of an action in this repository, by its directory.
+LOCAL_ACTION_DIRECTORY = re.compile(r'^(?:\./|\$/)(?P<path>[^\s@]+)$')
+
+
+def _steps_as_run(steps: list[dict[str, object]], where: str) -> list[tuple[str, dict[str, object]]]:
+    """`steps` in the order the runner runs them, with where each is, and a local action's steps in its step's place.
+
+    A composite action of this repository runs its own steps where the step
+    that uses it stands, each under that step's `env:` and then its own, so
+    each is read here as a step of the job carrying both.
+    """
+    found: list[tuple[str, dict[str, object]]] = []
+    for index, step in enumerate(steps):
+        label = f'{where} step {index}'
+        local = LOCAL_ACTION_DIRECTORY.match(str(step.get('uses', '')))
+        if local is None:
+            found.append((label, step))
+            continue
+        (action,) = [path for path in workflows_and_actions() if path.parent == ROOT / local['path']]
+        runs = mapping(read_workflow(action).get('runs'), f'{github_name(action)} runs:')
+        outer = mapping(step.get('env', {}), f'{label} env:')
+        inner = [
+            mapping(entry, f'{github_name(action)} step') for entry in cast('list[object]', runs.get('steps') or [])
+        ]
+        for inner_label, inner_step in _steps_as_run(inner, f'{label} -> {github_name(action)}'):
+            env = {**outer, **mapping(inner_step.get('env', {}), f'{inner_label} env:')}
+            found.append((inner_label, {**inner_step, 'env': env}))
+    return found
+
+
 def _installs_the_projects_plugins(command: PulumiCommand) -> bool:
     """`pulumi plugin install` with no plugin named: the set the project's packages name."""
     arguments = [argument for argument in command.arguments if not argument.startswith('-')]
@@ -1964,19 +1994,11 @@ def test_every_job_that_runs_the_program_installs_its_plugins_first_with_the_job
     step that runs the program, nor the job around it, carries
     `GITHUB_TOKEN`, which the github provider takes as its credential.
 
-    A composite action's steps are not ordered against the job's here, so an
-    action that runs the program fails instead.
+    A job's steps are read as the runner runs them, a composite action of
+    this repository's steps in the place of the step that uses it
+    (`_steps_as_run`), so the install in `stack-tools` is a step of every job
+    that uses that action, and a program an action runs is ordered against it.
     """
-    in_actions = [
-        command
-        for path in workflows_and_actions()
-        if path.parent.name != 'workflows'
-        for step in cast('list[object]', mapping(read_workflow(path).get('runs'), github_name(path)).get('steps') or [])
-        for command in _step_pulumi_commands(mapping(step, github_name(path)), github_name(path))
-        if command.subcommand in PROGRAM_SUBCOMMANDS
-    ]
-    assert in_actions == [], f'a composite action runs the program: {in_actions}'
-
     held: list[str] = []
     findings: list[str] = []
     for path in workflows_and_actions():
@@ -1984,11 +2006,13 @@ def test_every_job_that_runs_the_program_installs_its_plugins_first_with_the_job
             continue
         for name, job in workflow_jobs(read_workflow(path), github_name(path)).items():
             where = f'{github_name(path)}: {name}'
-            steps = [mapping(step, f'{where} step') for step in cast('list[object]', job.get('steps') or [])]
+            steps = _steps_as_run(
+                [mapping(step, f'{where} step') for step in cast('list[object]', job.get('steps') or [])], where
+            )
             program = [
                 index
-                for index, step in enumerate(steps)
-                if any(command.subcommand in PROGRAM_SUBCOMMANDS for command in _step_pulumi_commands(step, where))
+                for index, (label, step) in enumerate(steps)
+                if any(command.subcommand in PROGRAM_SUBCOMMANDS for command in _step_pulumi_commands(step, label))
             ]
             if not program:
                 continue
@@ -1997,19 +2021,20 @@ def test_every_job_that_runs_the_program_installs_its_plugins_first_with_the_job
             if 'GITHUB_TOKEN' in job_env:
                 findings.append(f'{where}: the job sets GITHUB_TOKEN for every step')
             installs = [
-                index
-                for index, step in enumerate(steps[: program[0]])
-                if any(_installs_the_projects_plugins(command) for command in _step_pulumi_commands(step, where))
+                (label, step)
+                for label, step in steps[: program[0]]
+                if any(_installs_the_projects_plugins(command) for command in _step_pulumi_commands(step, label))
             ]
             if not installs:
-                findings.append(f'{where}: no step installs the project plugins before step {program[0]}')
-            for index in installs:
-                token = mapping(steps[index].get('env', {}), f'{where} step {index} env:').get('GITHUB_TOKEN')
+                findings.append(f'{where}: no step installs the project plugins before {steps[program[0]][0]}')
+            for label, step in installs:
+                token = mapping(step.get('env', {}), f'{label} env:').get('GITHUB_TOKEN')
                 if not (isinstance(token, str) and JOB_TOKEN.match(token)):
-                    findings.append(f"{where} step {index}: the plugin install's GITHUB_TOKEN is {token!r}")
+                    findings.append(f"{label}: the plugin install's GITHUB_TOKEN is {token!r}")
             for index in program:
-                if 'GITHUB_TOKEN' in mapping(steps[index].get('env', {}), f'{where} step {index} env:'):
-                    findings.append(f'{where} step {index}: runs the program with GITHUB_TOKEN set')
+                label, step = steps[index]
+                if 'GITHUB_TOKEN' in mapping(step.get('env', {}), f'{label} env:'):
+                    findings.append(f'{label}: runs the program with GITHUB_TOKEN set')
 
     # A read that stopped finding the plan and the apply would pass on nothing.
     assert {'workflows/deploy.yml: plan-physical', 'workflows/deploy.yml: up-physical'} <= set(held), held

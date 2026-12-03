@@ -1,0 +1,43 @@
+name: Install the stack tools
+description: >
+  Everything a job needs on the runner before it runs a stack's program:
+  mise at its pinned release, the tools `mise.toml` pins, the project's
+  Python environment, and every Pulumi plugin the program needs. Every job
+  that previews, applies or refreshes a stack uses it after its checkout, and
+  then adds the state-backend action, its join where it joins, and then its
+  own steps: the `pulumi` command it runs (`up-physical-state` runs two, the
+  guarding plan and the apply), and, in a job that joined, the join's
+  reading again on failure (framework/ci.md §3). The steps here carry no bound of their own:
+  they run under the bound of the step that uses this action.
+
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
+      with:
+        # Pinned like every tool `mise.toml` manages, and for the same reason
+        # (framework/ci.md §3). This is the action's own input, and the one
+        # renovate bumps.
+        version: 2026.10.5
+        experimental: true
+
+    - name: Sync the Python environment
+      shell: bash
+      run: mise x uv -- uv sync --locked
+
+    # Every plugin the program needs, installed before it runs rather than
+    # fetched in the middle of the job's `pulumi` command: with no arguments,
+    # `pulumi plugin install` asks the language host for the set the
+    # installed packages name, which is the set that command resolves. The
+    # talos provider's package names a `github://` server, which the CLI
+    # reaches through GitHub's API; that API limits an unauthenticated
+    # address, and a runner's address is shared, so the step sends the job's
+    # own token, the one the CLI reads from `GITHUB_TOKEN`. This step alone
+    # holds it: the github provider takes `GITHUB_TOKEN` as its credential,
+    # so a step that runs the program with it set would hand the token to any
+    # github provider declared without one (framework/ci.md §3).
+    - name: Install plugins
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: mise x -- pulumi plugin install
