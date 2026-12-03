@@ -34,8 +34,7 @@ from referenced_stack import reading_back
 
 from kluster import conventions
 from kluster.components.dns.base import overlay_label
-from kluster.lib.stack_addresses import Held
-from kluster.stacks.dns import UnusableAnchorAddress
+from kluster.lib.stack_addresses import Family, UnusableAddressOutput, usable_address
 
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 
@@ -46,7 +45,7 @@ OUTPUTS = conventions.PHYSICAL_OUTPUTS
 
 #: Every output an anchor reads, with the family its record needs, and an
 #: address of that family `physical` could publish under it.
-ANCHOR_OUTPUTS: dict[str, tuple[int, str]] = {
+ANCHOR_OUTPUTS: dict[str, tuple[Family, str]] = {
     OUTPUTS.cluster_endpoint: (4, '203.0.113.10'),
     OUTPUTS.cluster_endpoint_v6: (6, '2001:db8::10'),
     OUTPUTS.vip1: (4, '203.0.113.20'),
@@ -60,21 +59,27 @@ ANCHOR_RECORDS = {
 }
 
 #: What a StackReference can read back in place of an IPv4 address: the value,
-#: whether a preview or an update is where it is read back, and what the
-#: refusal must call it. The string values carry a marker the refusal must not
-#: quote.
-UNUSABLE: dict[str, tuple[object, bool, Held]] = {
+#: and whether a preview or an update is where it is read back. The string
+#: values carry a marker the refusal must not quote.
+UNUSABLE: dict[str, tuple[object, bool]] = {
     # An output `physical` has not published, and in an update the sentinel a
     # targeted apply wrote, plain or encrypted.
-    'absent': (None, False, Held.ABSENT),
+    'absent': (None, False),
     # Every output of a `physical` holding the sentinel anywhere, previewed.
-    'unknown': (UNKNOWN, True, Held.UNKNOWN),
+    'unknown': (UNKNOWN, True),
     # A secret the reader cannot decrypt, elided by the engine.
-    'elided-secret': ({}, False, Held.MAPPING),
-    'empty': ('', False, Held.EMPTY_STRING),
-    'hostname': ('marker.example', False, Held.NOT_AN_ADDRESS),
-    'not-a-string': ([], False, Held.OTHER),
+    'elided-secret': ({}, False),
+    'empty': ('', False),
+    'hostname': ('marker.example', False),
+    'not-a-string': ([], False),
 }
+
+
+def refusal(output: str, value: object) -> str:
+    """What the address read says of `value` read as `output`, for the family its anchor needs."""
+    with pytest.raises(UnusableAddressOutput) as refused:
+        _ = usable_address(output, ANCHOR_OUTPUTS[output][0], value)
+    return str(refused.value)
 
 
 class Physical(Recorder):
@@ -93,12 +98,12 @@ class Physical(Recorder):
 class Run:
     """One run of the program: what it registered, and the refusals that stopped it, if any did."""
 
-    def __init__(self, monitor: Physical, refused: UnusableAnchorAddress | None) -> None:
+    def __init__(self, monitor: Physical, refused: UnusableAddressOutput | None) -> None:
         self.monitor = monitor
         #: The refusal that surfaced first, which is the one the program raises.
         self.refused = refused
         #: Every other refusal the run met, each failing a record's registration.
-        self.also_refused: list[UnusableAnchorAddress] = []
+        self.also_refused: list[UnusableAddressOutput] = []
 
     def records(self) -> dict[str, dict[str, Any]]:
         return self.monitor.by_name(RECORD)
@@ -120,7 +125,7 @@ async def declare(published: dict[str, Any], *, preview: bool) -> Run:
     try:
         async with declaring():
             await dns.main()
-    except UnusableAnchorAddress as error:
+    except UnusableAddressOutput as error:
         refused = error
     return Run(monitor, refused)
 
@@ -160,23 +165,20 @@ async def unapplied(request: pytest.FixtureRequest) -> Run:
     """
     preview: bool = request.param
     run = await declare({}, preview=preview)
-    run.also_refused = await the_run_failed_with_each(UnusableAnchorAddress)
+    run.also_refused = await the_run_failed_with_each(UnusableAddressOutput)
     return run
 
 
 def test_an_unapplied_physical_stops_the_run_at_every_anchor_by_name(unapplied: Run) -> None:
-    """Each anchor refuses once, naming the output it reads, its family, and that the output is absent.
+    """Each anchor refuses once, as the address read refuses an absent output under its name and family.
 
     Which refusal surfaces first is the order the reads resolve in, so the
     case asks for every anchor among all of them rather than for a particular
     one first.
     """
     assert unapplied.refused is not None
-    refusals = [unapplied.refused, *unapplied.also_refused]
-    assert Counter(refusal.output for refusal in refusals) == dict.fromkeys(ANCHOR_OUTPUTS, 1)
-    for refusal in refusals:
-        assert refusal.held is Held.ABSENT, refusal
-        assert refusal.family == ANCHOR_OUTPUTS[refusal.output][0], refusal
+    refusals = [str(refused) for refused in (unapplied.refused, *unapplied.also_refused)]
+    assert Counter(refusals) == Counter(refusal(output, None) for output in ANCHOR_OUTPUTS)
 
 
 def test_no_record_is_declared_with_content_that_is_not_an_address(unapplied: Run) -> None:
@@ -216,15 +218,13 @@ async def test_an_anchor_output_that_is_not_an_address_stops_the_run_by_name(fou
     The other two anchors read addresses, so the refusal is the one output's
     and the records they carry are declared.
     """
-    value, preview, held = UNUSABLE[found]
+    value, preview = UNUSABLE[found]
     output = OUTPUTS.cluster_endpoint
 
     run = await declare_reading(output, value, preview=preview)
 
     assert run.refused is not None
-    assert run.refused.output == output
-    assert run.refused.family == ANCHOR_OUTPUTS[output][0]
-    assert run.refused.held is held
+    assert str(run.refused) == refusal(output, value)
     if isinstance(value, str) and value:
         assert value not in str(run.refused)
     assert non_addresses(run) == {}
@@ -246,8 +246,6 @@ async def test_each_anchor_takes_only_its_own_family(output: str) -> None:
     run = await declare_reading(output, other, preview=True)
 
     assert run.refused is not None
-    assert run.refused.output == output
-    assert run.refused.family == family
-    assert run.refused.held is Held.WRONG_FAMILY
+    assert str(run.refused) == refusal(output, other)
     assert other not in str(run.refused)
     assert non_addresses(run) == {}

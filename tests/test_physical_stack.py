@@ -847,7 +847,7 @@ async def test_every_output_dns_reads_across_the_reference_is_one_this_program_e
     field `dns` reads that nothing here writes under. The anchors are declared
     against a reference carrying this program's exports, resolved, and nothing
     else. An output the reference does not carry is one the anchors refuse,
-    naming it (`UnusableAnchorAddress`), so a dropped export fails the run here;
+    naming it (`UnusableAddressOutput`), so a dropped export fails the run here;
     and each anchor is checked to carry the address of its own family, or a
     dual-stack anchor could be two records of one family.
     """

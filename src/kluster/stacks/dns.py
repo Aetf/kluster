@@ -60,13 +60,6 @@ from kluster.providers.adguard import Configuration
 CLOUDFLARE_API_TOKEN = 'cloudflareApiToken'
 
 
-#: What an anchor's read raises when the `physical` output it reads is not an
-#: address of the anchor's family: the refusal every address read across a
-#: StackReference raises, which names the output, the family read from it, and
-#: what it held instead, and never quotes the value.
-UnusableAnchorAddress = stack_addresses.UnusableAddressOutput
-
-
 async def main() -> None:
     config = pulumi.Config()
 
@@ -167,7 +160,7 @@ def _anchor_addresses(physical: pulumi.StackReference) -> base.AnchorAddresses:
     value that is not an address has to stop: each goes through
     `kluster.lib.stack_addresses`, which refuses anything but an address of
     the record's family by name, in a preview as in an update
-    (`UnusableAnchorAddress`).
+    (`UnusableAddressOutput`).
     """
     outputs = conventions.PHYSICAL_OUTPUTS
     return base.AnchorAddresses(

@@ -7,8 +7,7 @@ is one: test modules import it.
     handed as given, and every other output through the mock monitor. A
     stack the monitor publishes reads back as the SDK reads one: in a
     preview an unknown anywhere in it makes every output unknown
-    (`kluster.lib.stack_outputs.Held.UNKNOWN`), and a `None` reads as an
-    absence. Answering one output here is what lets a case meet that one
+    (`kluster.lib.stack_outputs`), and a `None` reads as an absence. Answering one output here is what lets a case meet that one
     read with an unknown while every other read meets its value.
 -   `read_through` runs a reader of a referenced stack's output -- a function
     of the reference, as `kluster.lib.stack_addresses.address` is once its

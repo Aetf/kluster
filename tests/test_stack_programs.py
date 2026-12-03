@@ -42,7 +42,7 @@ from referenced_stack import reading_back
 
 from kluster import conventions, stacks
 from kluster.lib.k8s import KUBECONFIG_KEY
-from kluster.lib.stack_addresses import Held, UnusableAddressOutput
+from kluster.lib.stack_addresses import UnusableAddressOutput
 from kluster.stacks import apps
 
 #: A stand-in for the zones token, which says what it is if it ever reaches a
@@ -398,17 +398,15 @@ def test_each_stack_file_disables_the_defaults_of_every_package_its_program_uses
 
 
 @pytest.mark.parametrize(
-    ('output', 'value', 'held'),
+    ('output', 'value'),
     [
-        (conventions.PHYSICAL_OUTPUTS.node_private_ips, UNKNOWN, Held.UNKNOWN),
-        (conventions.PHYSICAL_OUTPUTS.worker_gua, None, Held.ABSENT),
+        (conventions.PHYSICAL_OUTPUTS.node_private_ips, UNKNOWN),
+        (conventions.PHYSICAL_OUTPUTS.worker_gua, None),
     ],
     ids=['node-ips-unknown', 'worker-gua-absent'],
 )
 @pytest.mark.asyncio
-async def test_a_front_apps_reads_that_is_not_an_address_stops_its_run_by_name(
-    output: str, value: object, held: Held
-) -> None:
+async def test_a_front_apps_reads_that_is_not_an_address_stops_its_run_by_name(output: str, value: object) -> None:
     """`apps` reads the fronts' addresses so that anything but an address stops the run, naming the output.
 
     The run stops whether or not a component it wires declares a raw port:
@@ -419,7 +417,6 @@ async def test_a_front_apps_reads_that_is_not_an_address_stops_its_run_by_name(
         _ = await declare(conventions.STACK_NAMES.apps, preview=value is UNKNOWN)
 
     assert repr(output) in str(refused.value)
-    assert (refused.value.output, refused.value.held) == (output, held)
 
 
 def test_apps_declares_the_echo_servers_record_in_the_zone_identifier_dns_publishes(applied: dict[str, Run]) -> None:

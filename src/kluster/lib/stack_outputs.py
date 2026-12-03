@@ -26,21 +26,18 @@ value itself.
 
 What every such reader shares is here: `read`, which hands the output to the
 reader's check unknowns included (`run_with_unknowns`), so a preview refuses
-what an update would; `Held`, the kinds of thing a reader finds in place of a
-value whatever the value's shape; and the classification that finds them --
-`not_a_mapping` where a mapping goes, `not_a_string` where a string goes,
-`not_a_name` where a mapping's key goes. A missing key is caught only where
-the reader knows to expect it, so that check stays with each reader.
-
-A reader's own `Held` is a `Kinds`: it carries the shared kinds and adds the
-ones only its values have, and `Kinds` holds it to carrying every shared kind
-at its definition. The classification takes nothing else. Today's readers are
-`kluster.lib.stack_addresses` and `kluster.lib.stack_volumes`.
+what an update would; and the classification that finds, whatever the value's
+shape, what stands in its place, and says it in words for the reader's
+refusal -- `not_a_mapping` where a mapping goes, `not_a_string` where a string
+goes, `not_a_name` where a mapping's key goes. Each answers with that
+sentence, or `None` for a value of its shape, and the reader raises its own
+refusal with the sentence in it. A missing key is caught only where the
+reader knows to expect it, so that check stays with each reader. Today's
+readers are `kluster.lib.stack_addresses` and `kluster.lib.stack_volumes`.
 """
 
 from __future__ import annotations
 
-import enum
 from collections.abc import Callable, Mapping
 from typing import cast
 
@@ -48,8 +45,6 @@ import pulumi
 from pulumi.output import Unknown
 
 __all__ = (
-    'Held',
-    'Kinds',
     'not_a_mapping',
     'not_a_name',
     'not_a_string',
@@ -63,43 +58,6 @@ _UNAPPLIED = (
 )
 
 
-class Held(enum.Enum):
-    """What a stack output, or an entry of one, held in place of a value, whatever shape the value has."""
-
-    #: Unknown, as a preview reads every output of a stack holding the unknown sentinel.
-    UNKNOWN = enum.auto()
-    #: Absent: not published, or written as the sentinel by a targeted apply.
-    ABSENT = enum.auto()
-    #: An empty mapping, which is also how an undecryptable secret reads back.
-    EMPTY_MAPPING = enum.auto()
-    #: A mapping where a string goes, which is how an undecryptable secret reads back.
-    MAPPING = enum.auto()
-    #: A mapping keyed by something other than a name.
-    NOT_A_NAME = enum.auto()
-    #: An empty string.
-    EMPTY_STRING = enum.auto()
-    #: A value of another type altogether.
-    OTHER = enum.auto()
-
-
-class Kinds(enum.Enum):
-    """A reader's own kinds, held to carrying every shared kind under its own name.
-
-    A reader's `Held` subclasses this and names each shared kind with the
-    shared member as its value (`UNKNOWN = stack_outputs.Held.UNKNOWN`), so the
-    classification here hands a reader its own member. One that leaves a
-    shared kind out, or names it with another value, is refused where it is
-    defined, rather than at the first run that finds that kind.
-    """
-
-    def __init_subclass__(cls, **kwargs: object) -> None:
-        super().__init_subclass__(**kwargs)
-        members = cast('Mapping[str, enum.Enum]', cls.__members__)
-        missing = [kind.name for kind in Held if kind.name not in members or members[kind.name].value is not kind]
-        if missing:
-            raise TypeError(f'{cls.__qualname__} does not carry the shared kinds {missing} (kluster.lib.stack_outputs)')
-
-
 def read[T](reference: pulumi.StackReference, output: str, check: Callable[[object], T]) -> pulumi.Output[T]:
     """The output `output` of the referenced stack, passed through `check`, in a preview as in an update.
 
@@ -110,46 +68,46 @@ def read[T](reference: pulumi.StackReference, output: str, check: Callable[[obje
     return reference.get_output(output).apply(check, run_with_unknowns=True)
 
 
-def not_a_mapping[H: Kinds](held: type[H], value: object) -> tuple[H, str] | None:
-    """What `value` is, as `held`'s kind and in words, if it is not a non-empty mapping; `None` if it is one."""
+def not_a_mapping(value: object) -> str | None:
+    """What `value` is, in words, if it is not a non-empty mapping; `None` if it is one."""
     if isinstance(value, Mapping):
         if cast('Mapping[object, object]', value):
             return None
-        return held(Held.EMPTY_MAPPING), (
+        return (
             'an empty mapping, which is also how a StackReference reads back a secret it could not decrypt: '
             "either the producing stack published no entries, or this stack cannot open the producer's secrets"
         )
-    return _absent_or_other(held, value)
+    return _absent_or_other(value)
 
 
-def not_a_string[H: Kinds](held: type[H], value: object) -> tuple[H, str] | None:
-    """What `value` is, as `held`'s kind and in words, if it is not a non-empty string; `None` if it is one.
+def not_a_string(value: object) -> str | None:
+    """What `value` is, in words, if it is not a non-empty string; `None` if it is one.
 
     A non-empty string is what a reader parses further, as the address or the
     identifier it reads.
     """
     if isinstance(value, str):
-        return None if value else (held(Held.EMPTY_STRING), 'an empty string')
+        return None if value else 'an empty string'
     if isinstance(value, Mapping):
-        return held(Held.MAPPING), (
+        return (
             'a mapping, which is how a StackReference reads back a secret it could not decrypt: this stack '
             "cannot open the producing stack's secrets"
         )
-    return _absent_or_other(held, value)
+    return _absent_or_other(value)
 
 
-def not_a_name[H: Kinds](held: type[H], key: object) -> tuple[H, str] | None:
-    """What `key`, a mapping's key, is, as `held`'s kind and in words, if it is not a name; `None` if it is one."""
-    return None if isinstance(key, str) else (held(Held.NOT_A_NAME), f'a {type(key).__name__} key')
+def not_a_name(key: object) -> str | None:
+    """What `key`, a mapping's key, is, in words, if it is not a name; `None` if it is one."""
+    return None if isinstance(key, str) else f'a {type(key).__name__} key'
 
 
-def _absent_or_other[H: Kinds](held: type[H], value: object) -> tuple[H, str]:
+def _absent_or_other(value: object) -> str:
     """What `value` is, for a value that is neither a string nor a mapping."""
     if value is None:
-        return held(Held.ABSENT), f'absent: the producing stack has not published it, or {_UNAPPLIED}'
+        return f'absent: the producing stack has not published it, or {_UNAPPLIED}'
     if isinstance(value, Unknown):
-        return held(Held.UNKNOWN), (
+        return (
             "unknown, which is how a preview reads every output of a stack holding Pulumi's unknown sentinel in any "
             f'of them: {_UNAPPLIED}'
         )
-    return held(Held.OTHER), f'a {type(value).__name__}'
+    return f'a {type(value).__name__}'
