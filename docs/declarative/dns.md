@@ -724,8 +724,7 @@ plane names:
 > the `dns`, `physical` and `k8s-base` stacks read it. `expose`, on the
 > `apps` stack's application base, emits everything below. The
 > `apps` program wires the mail relay, which has no row, and the
-> portal, whose row is held while the legacy VPS serves its name
-> (§6).
+> portal, whose row is cut, so `apps` publishes its record (§6).
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers

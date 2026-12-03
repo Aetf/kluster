@@ -524,9 +524,8 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # hath leaves and arrives on one address of its own.
         'hath': Exposure(ports=(Port('hath', 60011, Transports.TCP, internet=Dedicated()),)),
         # The portal, through the proxy and at home on `lan`
-        # (`conventions.sso.portal_row`); held while the legacy VPS serves
-        # its name (rfc-008 §5.2).
-        'authelia': Exposure(routes=(Held(Route('auth', internet=PROXIED, lan=REWRITE)),)),
+        # (`conventions.sso.portal_row`).
+        'authelia': Exposure(routes=(Route('auth', internet=PROXIED, lan=REWRITE),)),
     }
 )
 

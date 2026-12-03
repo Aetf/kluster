@@ -15,12 +15,12 @@ from kluster.components.apps.authelia import (
 )
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
-from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Held, Route
+from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Route
 from kluster.lib.versions import ImagePin
 from putils import Component
 
-#: The route row the portal is declared with, held as the land declares it.
-EXPOSURE = Exposure(routes=(Held(Route('auth', internet=PROXIED, lan=REWRITE)),))
+#: The route row the portal is declared with.
+EXPOSURE = Exposure(routes=(Route('auth', internet=PROXIED, lan=REWRITE),))
 
 #: The pins it is declared with here: references that are no published
 #: image, so a container carrying one carries that pin.
@@ -58,7 +58,7 @@ SPOT_RESTORE = SpotRestoreImages(
 )
 
 
-def declare(*, exposure: Exposure = EXPOSURE, receiving: bool = False) -> Authelia:
+def declare(*, exposure: Exposure = EXPOSURE) -> Authelia:
     return Authelia(
         'authelia',
         exposure=exposure,
@@ -74,7 +74,6 @@ def declare(*, exposure: Exposure = EXPOSURE, receiving: bool = False) -> Authel
         gated=(GATED,),
         fronts=FRONTS,
         zone_ids=ZONE_IDS,
-        receiving=receiving,
     )
 
 

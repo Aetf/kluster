@@ -648,8 +648,8 @@ def test_a_row_in_the_website_co_host_carries_no_name_of_the_primarys_applicatio
         (routes.Exposure(routes=(routes.Route('photos', internet=routes.PROXIED, zones=web),)),)
     ) == {'photos'}
     assert _cohost_names_of_primary_applications(
-        (routes.Exposure(routes=(routes.Held(routes.Route('auth', internet=routes.PROXIED, zones=cohost)),)),)
-    ) == {'auth'}
+        (routes.Exposure(routes=(routes.Held(routes.Route('split', internet=routes.PROXIED, zones=cohost)),)),)
+    ) == {'split'}
 
 
 def test_the_legacy_anchor_and_the_overlay_block_are_the_primary_zones_alone() -> None:

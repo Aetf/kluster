@@ -71,8 +71,6 @@ LEGACY: tuple[Block, ...] = (
             ),
         ),
     ),
-    # authelia -- Wave A
-    _vps('auth', 'Authelia portal'),
     # splitpro -- Wave A
     _vps('split', 'splitpro'),
     # matrix -- Wave A. The identity SRV rides with the homeserver: it names
