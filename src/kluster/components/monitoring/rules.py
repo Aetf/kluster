@@ -79,10 +79,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from kluster.conventions import backup, schedule
+from kluster import conventions
+from kluster.conventions import schedule
 from kluster.conventions.alert import Playbook, Tier
-from kluster.conventions.cluster import KUBECONFIG_ALERT_MARGIN
-from kluster.conventions.providers import OCI_BLOCKSTORE_METRICS
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import ETCD_JOB, SCRAPE_INTERVAL
@@ -136,7 +135,7 @@ HEARTBEAT_REPEAT = dt.timedelta(minutes=10)
 #: every check-in and every backup is held to (`conventions.backup.max_age`),
 #: over the check-in's repeat. Home Assistant's side is configured by hand to
 #: it (operations.md §4).
-HEARTBEAT_TIMER = backup.max_age(HEARTBEAT_REPEAT)
+HEARTBEAT_TIMER = conventions.max_age(HEARTBEAT_REPEAT)
 
 #: The series a volume's backup freshness is read from: the time of each
 #: VolSync source's last sync, `.status.lastSyncTime`, one series per source.
@@ -367,7 +366,7 @@ READING_GROUPS: Sequence[RuleGroup] = tuple(
 )
 
 
-def _freshness(retention: backup.RetentionClass) -> AlertRule:
+def _freshness(retention: conventions.RetentionClass) -> AlertRule:
     """The backup-freshness rule for one retention class: a backup whose last success is older than the class allows.
 
     A backup is a VolSync source or a database's store, each its own series,
@@ -439,7 +438,7 @@ _JOB_LABELS = 'namespace, cronjob'
 def _bridged(metric: str, job: ScheduledJob) -> str:
     """The job's CronJob's series `metric`, read across a gap in kube-state-metrics' series (`_SERIES_BRIDGE`)."""
     selector = f'namespace="{job.namespace}", cronjob="{job.cronjob}"'
-    return f'last_over_time({metric}{{{selector}}}[{backup.duration(_SERIES_BRIDGE)}])'
+    return f'last_over_time({metric}{{{selector}}}[{conventions.duration(_SERIES_BRIDGE)}])'
 
 
 def _last_success(job: ScheduledJob) -> str:
@@ -464,7 +463,7 @@ def stale(job: ScheduledJob) -> AlertRule:
     """
     return AlertRule(
         alert=f'{job.alert}Stale',
-        expr=f'time() - {_last_success(job)} > {backup.duration(backup.max_age(job.period))}',
+        expr=f'time() - {_last_success(job)} > {conventions.duration(conventions.max_age(job.period))}',
         tier=Tier.ACTIONABLE,
         summary=f'{job.cronjob} has not succeeded for one and a half of its periods',
         playbook=job.playbook,
@@ -509,7 +508,7 @@ def _rule_spec(rule: AlertRule | RecordingRule) -> dict[str, object]:
     return {
         'alert': rule.alert,
         'expr': rule.expr,
-        **({'for': backup.duration(rule.pending)} if rule.pending is not None else {}),
+        **({'for': conventions.duration(rule.pending)} if rule.pending is not None else {}),
         'labels': {**rule.labels, TIER_LABEL: rule.tier.value},
         'annotations': {'summary': rule.summary, 'playbook': str(rule.playbook)},
     }
@@ -551,7 +550,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             ),
         ),
     ),
-    RuleGroup('backup-freshness', tuple(_freshness(retention) for retention in backup.RETENTION_CLASSES)),
+    RuleGroup('backup-freshness', tuple(_freshness(retention) for retention in conventions.RETENTION_CLASSES)),
     RuleGroup(
         'metrics-store',
         (
@@ -591,7 +590,7 @@ def kubeconfig_copy(expiry: dt.datetime) -> RuleGroup:
     """
     if expiry.tzinfo is None:
         raise ValueError(f'{expiry} names no time zone, so it is no instant')
-    threshold = expiry - KUBECONFIG_ALERT_MARGIN
+    threshold = expiry - conventions.KUBECONFIG_ALERT_MARGIN
     return RuleGroup(
         'kubeconfig-copy',
         (
@@ -664,7 +663,7 @@ def target_down(job: str) -> AlertRule:
 #: No target stands for them and no `up` is written for them, so the
 #: scrape-target family has nothing to watch; the pull's own rows of the
 #: scheduled-job family watch them instead (`conventions.schedule.OCI_METRICS_PULL`).
-IMPORTED = f'{OCI_BLOCKSTORE_METRICS}_.+'
+IMPORTED = f'{conventions.OCI_BLOCKSTORE_METRICS}_.+'
 
 
 def recorded(groups: Sequence[RuleGroup]) -> dict[str, str]:

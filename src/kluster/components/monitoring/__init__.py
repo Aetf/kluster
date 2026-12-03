@@ -205,10 +205,8 @@ from kluster.components.monitoring import (
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.operator_updates import marked_spec, marked_values
 from kluster.components.monitoring.stores import Store, stack_fullname
-from kluster.conventions import CONTROL_PLANE_LABEL, backup, schedule
+from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
-from kluster.conventions.backup import BackupFamily
-from kluster.conventions.outputs import BOOT_VOLUME
 from kluster.lib.k8s import (
     UNCONSTRAINED,
     Keeper,
@@ -297,7 +295,7 @@ EVALUATION_INTERVAL = dt.timedelta(seconds=20)
 #: `SCRAPE_INTERVAL`, which `conventions.schedule.REPORT_LAG` leaves room for.
 KUBE_STATE_METRICS_ENDPOINT: Mapping[str, Any] = {
     'port': 'http',
-    'interval': backup.duration(SCRAPE_INTERVAL),
+    'interval': conventions.duration(SCRAPE_INTERVAL),
     'honorLabels': True,
     'metricRelabelConfigs': [{'action': 'labeldrop', 'regex': '(uid|container_id|image_id)'}],
 }
@@ -491,7 +489,7 @@ def _store_keys() -> dict[str, object]:
         'secrets': [AUTH_KEYS_SECRET],
         'extraArgs': {
             **{flag: f'file://{_SECRETS_DIR}/{AUTH_KEYS_SECRET}/{flag}' for flag in AUTH_KEYS},
-            'snapshotsMaxAge': backup.duration(SNAPSHOTS_MAX_AGE),
+            'snapshotsMaxAge': conventions.duration(SNAPSHOTS_MAX_AGE),
         },
     }
 
@@ -580,7 +578,7 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
                 # claim made before any class is the default would be made with
                 # none, and never bind.
                 'storage': {'storageClassName': conventions.SC_LOCAL_PATH},
-                'retentionPeriod': backup.duration(stores.RECENT_RETENTION),
+                'retentionPeriod': conventions.duration(stores.RECENT_RETENTION),
                 # Each key read from its file at start, so none is in the
                 # object the operator renders the store's arguments from.
                 **_store_keys(),
@@ -588,7 +586,7 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
             },
         },
         'vmagent': {
-            'spec': {**UNCONSTRAINED.pod_fields_json(), 'scrapeInterval': backup.duration(SCRAPE_INTERVAL)},
+            'spec': {**UNCONSTRAINED.pod_fields_json(), 'scrapeInterval': conventions.duration(SCRAPE_INTERVAL)},
             'additionalRemoteWrites': [stores.history_remote_write(history)],
         },
         # The recording rules reach the stores through vmagent, so the history
@@ -596,7 +594,7 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
         'vmalert': {
             'spec': {
                 **UNCONSTRAINED.pod_fields_json(),
-                'evaluationInterval': backup.duration(EVALUATION_INTERVAL),
+                'evaluationInterval': conventions.duration(EVALUATION_INTERVAL),
                 # Every `VMRule` in every namespace: a component that declares a
                 # CronJob and its rules beside it, as a database's drill does,
                 # declares them in its application's namespace. The chart's
@@ -810,7 +808,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         )
         # Behind the sealing controller, whose chart defines the kind, and the
         # namespace the key is sealed to.
-        writer = conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, BackupFamily.VM)
+        writer = conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, conventions.BackupFamily.VM)
         self.writer_key = sealed_value(
             f'{name}-writer-key',
             writer,
@@ -962,7 +960,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
                 oci_metrics.targets(
                     ids,
                     nodes=conventions.CLOUD_NODES,
-                    boot_volume=BOOT_VOLUME,
+                    boot_volume=conventions.BOOT_VOLUME,
                     node_volumes=conventions.NODE_VOLUMES,
                 ),
                 compartment=compartment,
@@ -1103,7 +1101,7 @@ def etcd_scrape_spec() -> dict[str, object]:
     of the port admits (`components.talos.CONTROL_PLANE_OPENINGS`).
     """
     return {
-        'selector': {'matchExpressions': [{'key': CONTROL_PLANE_LABEL, 'operator': 'Exists'}]},
+        'selector': {'matchExpressions': [{'key': conventions.CONTROL_PLANE_LABEL, 'operator': 'Exists'}]},
         'port': str(conventions.ETCD_METRICS_PORT),
         'path': '/metrics',
         'scheme': 'http',
@@ -1166,8 +1164,8 @@ def receiver_spec() -> dict[str, object]:
                     'receiver': RECEIVER,
                     'matchers': [f'{rules.TIER_LABEL}="{Tier.HEARTBEAT.value}"'],
                     'group_wait': '0s',
-                    'group_interval': backup.duration(HEARTBEAT_GROUP_INTERVAL),
-                    'repeat_interval': backup.duration(rules.HEARTBEAT_REPEAT),
+                    'group_interval': conventions.duration(HEARTBEAT_GROUP_INTERVAL),
+                    'repeat_interval': conventions.duration(rules.HEARTBEAT_REPEAT),
                 }
             ],
         },

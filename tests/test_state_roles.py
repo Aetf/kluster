@@ -87,9 +87,9 @@ import pytest
 from root_credentials import fake
 from scratch_projects import cli_directories
 
+from kluster import conventions
 from kluster.components.monitoring import state_backend as monitored
 from kluster.components.monitoring import state_backend_check as check
-from kluster.conventions import identity
 from kluster.lib import bundle, pulumi_cli, stack_environment, workstation
 from kluster.lib.bundle import CA_ENV, CERT_ENV, KEY_ENV, ssl_env
 from kluster.lib.state_backend import render, settings, state, table
@@ -2325,8 +2325,8 @@ def test_a_credentials_run_against_an_operator_stack_in_the_box_reaches_it_with_
     as the `operator-stack` driver hands them, and reaches the box with them
     while the caller's own name files that do not exist.
     """
-    stack = identity.STACK_NAMES.github
-    assert stack_environment.home(stack) is identity.StateHome.BACKEND
+    stack = conventions.STACK_NAMES.github
+    assert stack_environment.home(stack) is conventions.StateHome.BACKEND
     box = _appliance(start, ignition)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
     for variable in (CA_ENV, CERT_ENV, KEY_ENV):
@@ -2363,8 +2363,8 @@ def test_an_operator_stack_in_the_box_is_stored_as_the_stacks_ci_deploys_are(
     each switch, and neither run keeps it, so what the stack is given is the
     module's to give.
     """
-    stack = identity.STACK_NAMES.github
-    assert stack_environment.home(stack) is identity.StateHome.BACKEND
+    stack = conventions.STACK_NAMES.github
+    assert stack_environment.home(stack) is conventions.StateHome.BACKEND
     for variable in STATE_SWITCHES_ENV:
         monkeypatch.delenv(variable, raising=False)
     for variable in ('PULUMI_DIY_BACKEND_ZSTD', 'PULUMI_DIY_BACKEND_DISABLE_CHECKPOINT_BACKUPS'):

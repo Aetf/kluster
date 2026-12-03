@@ -52,8 +52,6 @@ import pytest
 
 from kluster import conventions
 from kluster.components.monitoring import stores
-from kluster.conventions.backup import duration
-from kluster.conventions.providers import OCI_BLOCKSTORE_METRICS
 from kluster.lib import pulumi_cli, stack_addresses, stack_environment
 from kluster.lib.monitoring.jobs import ETCD_JOB, KUBE_STATE_METRICS_JOB, NODE_EXPORTER_JOB, SCRAPE_INTERVAL
 from kluster.lib.monitoring.readings import (
@@ -1195,7 +1193,9 @@ def scene(
             if member.etcd(seconds):
                 lines.extend(_line_of(sample, f'job="{ETCD_JOB}",{at}', at_ms) for sample in etcd)
             lines.extend(_line_of(sample, f'job="{NODE_EXPORTER_JOB}",{at}', at_ms) for sample in exporter)
-            lines.append(_line_of((f'{OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs', 'volume="boot"', 0), at, at_ms))
+            lines.append(
+                _line_of((f'{conventions.OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs', 'volume="boot"', 0), at, at_ms)
+            )
             if (reachable := member.kubespan(seconds)) is not None:
                 lines.append(_line_of((_reading('kubespan_paths_reachable').record, '', reachable), at, at_ms))
     for pod, unscheduled in pods.items():
@@ -1647,7 +1647,9 @@ def test_a_reading_with_no_node_is_read_where_any_of_its_series_is(store: Store,
     reading = Reading(
         name='pods_scheduled',
         window=dt.timedelta(minutes=5),
-        compute=lambda window: f'max by (namespace, pod) (min_over_time({scheduled}[{duration(window)}]) == 0)',
+        compute=lambda window: (
+            f'max by (namespace, pod) (min_over_time({scheduled}[{conventions.duration(window)}]) == 0)'
+        ),
         unit='short',
         title='Pods scheduled',
         resource=Resource.LOAD_CLASSES,

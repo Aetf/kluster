@@ -57,7 +57,6 @@ from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
-from kluster.conventions.backup import PRECIOUS
 from kluster.conventions.routes import Exposure
 from kluster.lib import templates
 from kluster.lib.k8s import ApplicationNamespace, PortedSecret, application_namespace, sealed_value
@@ -435,7 +434,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
             _CLAIM,
             _CLAIM_GIB,
             backed(
-                PRECIOUS,
+                conventions.PRECIOUS,
                 writer_key,
                 databases=(Database(Engine.ROCKSDB, _DATABASE_PATH, excluding=(_MEDIA,)),),
                 images=spot_restore,

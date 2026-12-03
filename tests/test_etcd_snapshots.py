@@ -69,7 +69,7 @@ async def drilled(tmp_path_factory: pytest.TempPathFactory) -> tuple[Run, age.Id
     recipient_file = tmp_path_factory.mktemp('etcd-drill') / 'recipient.txt'
     _ = recipient_file.write_text(f'# the restore-verify, public half\n{identity.public}\n')
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(etcd_backup, 'ETCD_DRILL_RECIPIENT', recipient_file)
+        patch.setattr(conventions, 'ETCD_DRILL_RECIPIENT', recipient_file)
         run = await applied()
     return run, identity
 

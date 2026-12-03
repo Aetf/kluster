@@ -79,7 +79,6 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.storage import Claim, NasClaim, Seeding, claim, nas_claim, off
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib.k8s import ApplicationNamespace, PortedSecret, application_namespace, sealed_value
 from kluster.lib.versions import ImagePin
@@ -171,7 +170,7 @@ def _port(exposure: Exposure) -> Port:
             f'and {len(exposure.routes)} route rows'
         )
     (row,) = exposure.ports
-    if row.transports is not Transports.TCP:
+    if row.transports is not conventions.Transports.TCP:
         raise ValueError(f'hath serves over TCP alone, and its port {row.name!r} is on {row.transports.value}')
     if not isinstance(row.internet, Dedicated):
         raise ValueError(

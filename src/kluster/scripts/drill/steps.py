@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from kluster import conventions
-from kluster.conventions import backup, schedule, sealed
+from kluster.conventions import schedule, sealed
 from kluster.lib import stack_addresses, versions, workstation
 from kluster.lib.monitoring.vmsingle import vmsingle_workload
 from kluster.scripts import manual_run
@@ -1192,7 +1192,7 @@ def _copies(ctx: Context) -> Verdict:
 def sealed_files(checkout: Path) -> list[str]:
     """What the sitting and the sync write, relative to `checkout`: every stack file a census row names, and the recipient."""
     stacks = dict.fromkeys(value.stack for value in sealed.VALUES.values())
-    recipient = backup.ETCD_DRILL_RECIPIENT.resolve()
+    recipient = conventions.ETCD_DRILL_RECIPIENT.resolve()
     named = recipient.relative_to(checkout.resolve()) if recipient.is_relative_to(checkout.resolve()) else recipient
     return [*(f'Pulumi.{stack}.yaml' for stack in stacks), str(named)]
 

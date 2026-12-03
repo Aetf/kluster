@@ -43,7 +43,6 @@ from kluster.components.cloud.nodes import (
     UdpOnlyPort,
     user_data,
 )
-from kluster.conventions import ManagementPorts, Transports
 from kluster.conventions.routes import Balancer, Dedicated, Exposure, Port, SiteForward, Vip
 from kluster.stacks import physical
 
@@ -420,7 +419,7 @@ def balancer_rows() -> list[Forwarded]:
     gateway_ports = conventions.GATEWAY_PORTS
     return [
         *(
-            Forwarded(field, port, Transports.TCP)
+            Forwarded(field, port, conventions.Transports.TCP)
             for field, port in zip(gateway_ports._fields, gateway_ports, strict=True)
         ),
         *(
@@ -433,7 +432,7 @@ def balancer_rows() -> list[Forwarded]:
 
 def forwarded_names() -> set[str]:
     """What the balancer forwards, by name: the management ports' fields, the Gateway ports' and the raw ports'."""
-    return {*ManagementPorts._fields, *(row.name for row in balancer_rows())}
+    return {*conventions.ManagementPorts._fields, *(row.name for row in balancer_rows())}
 
 
 @pytest.mark.asyncio
@@ -545,7 +544,7 @@ LISTENER = 'oci:NetworkLoadBalancer/listener:Listener'
 BACKEND = 'oci:NetworkLoadBalancer/backend:Backend'
 
 
-async def declared_fleet(ports: ManagementPorts, monkeypatch: pytest.MonkeyPatch) -> Oci:
+async def declared_fleet(ports: conventions.ManagementPorts, monkeypatch: pytest.MonkeyPatch) -> Oci:
     """The fleet and its balancer declared under `ports`, as the run recorded them."""
     recorder = await run_with(Oci(), stack='physical')
     monkeypatch.setattr(conventions, 'MANAGEMENT_PORTS', ports)
@@ -555,7 +554,7 @@ async def declared_fleet(ports: ManagementPorts, monkeypatch: pytest.MonkeyPatch
     return recorder
 
 
-async def declared_per_port(ports: ManagementPorts, monkeypatch: pytest.MonkeyPatch) -> list[Declaration]:
+async def declared_per_port(ports: conventions.ManagementPorts, monkeypatch: pytest.MonkeyPatch) -> list[Declaration]:
     """The fleet and its balancer declared under `ports`, read back per management port."""
     recorder = await declared_fleet(ports, monkeypatch)
     return [it for it in recorder.declared if it.typ in {BACKEND_SET, LISTENER, BACKEND}]
@@ -628,7 +627,7 @@ async def test_moving_a_management_port_renames_nothing(monkeypatch: pytest.Monk
     changes inputs and no name.
     """
     census = conventions.MANAGEMENT_PORTS
-    moved = ManagementPorts(*(port + 1 for port in census))
+    moved = conventions.ManagementPorts(*(port + 1 for port in census))
     declared = await declared_per_port(census, monkeypatch)
     redeclared = await declared_per_port(moved, monkeypatch)
 
@@ -678,10 +677,14 @@ async def test_a_balancer_row_yields_a_listener_and_a_backend_set_per_family_nam
 #: A raw port of each front, and one on a home Gateway alone: the balancer
 #: forwards the first and nothing of the other three.
 EACH_FRONT = {
-    'at-the-balancer': Exposure(ports=(Port('at-the-balancer', 4001, Transports.TCP, internet=Balancer()),)),
-    'dedicated': Exposure(ports=(Port('dedicated', 4002, Transports.TCP, internet=Dedicated()),)),
-    'site-forwarded': Exposure(ports=(Port('site-forwarded', 4003, Transports.TCP_AND_UDP, internet=SiteForward()),)),
-    'at-home': Exposure(ports=(Port('at-home', 4004, Transports.TCP, lan=Vip('at-home')),)),
+    'at-the-balancer': Exposure(
+        ports=(Port('at-the-balancer', 4001, conventions.Transports.TCP, internet=Balancer()),)
+    ),
+    'dedicated': Exposure(ports=(Port('dedicated', 4002, conventions.Transports.TCP, internet=Dedicated()),)),
+    'site-forwarded': Exposure(
+        ports=(Port('site-forwarded', 4003, conventions.Transports.TCP_AND_UDP, internet=SiteForward()),)
+    ),
+    'at-home': Exposure(ports=(Port('at-home', 4004, conventions.Transports.TCP, lan=Vip('at-home')),)),
 }
 
 
@@ -714,20 +717,20 @@ async def test_the_listener_protocol_follows_the_rows_transports(monkeypatch: py
     """
     declared = await declared_per_port(conventions.MANAGEMENT_PORTS, monkeypatch)
     protocols = {it.inputs['name']: it.inputs['protocol'] for it in declared if it.typ == LISTENER}
-    expected = {Transports.TCP: 'TCP', Transports.TCP_AND_UDP: 'TCP_AND_UDP'}
+    expected = {conventions.Transports.TCP: 'TCP', conventions.Transports.TCP_AND_UDP: 'TCP_AND_UDP'}
 
     # Both kinds the census holds are exercised, or the case says nothing of one.
     assert {row.transports for row in balancer_rows()} == set(expected)
     for row in balancer_rows():
         assert protocols[row.name] == protocols[f'{row.name}-ipv6'] == expected[row.transports], row.name
-    for field in ManagementPorts._fields:
+    for field in conventions.ManagementPorts._fields:
         assert protocols[field] == protocols[f'{field}-ipv6'] == 'TCP', field
 
 
 @pytest.mark.asyncio
 async def test_a_row_served_on_udp_alone_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """Its backend set would have no TCP port to check, and a UDP check needs a reply a row cannot state."""
-    udp_only = Port('udp-only', 3478, Transports.UDP, internet=Balancer())
+    udp_only = Port('udp-only', 3478, conventions.Transports.UDP, internet=Balancer())
     monkeypatch.setattr(
         conventions.routes, 'EXPOSURES', {**conventions.routes.EXPOSURES, 'udp-only': Exposure(ports=(udp_only,))}
     )

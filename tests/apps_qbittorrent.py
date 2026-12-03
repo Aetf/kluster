@@ -11,7 +11,6 @@ from kluster.components.apps.qbittorrent import Qbittorrent
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Tracker
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import REWRITE, Exposure, Gate, Port, Proxied, Route, SiteForward
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -29,7 +28,7 @@ FRONTS = Fronts(
 ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id'}
 
 #: The server's interface, gated from outside and at home, and its peer port.
-PEER = Port('qb-peer', 41234, Transports.TCP_AND_UDP, internet=SiteForward())
+PEER = Port('qb-peer', 41234, conventions.Transports.TCP_AND_UDP, internet=SiteForward())
 SERVER = Exposure(routes=(Route('qb-ui', internet=Proxied(Gate.SESSION), lan=REWRITE),), ports=(PEER,))
 #: seedwatch's interface, at home.
 WATCH = Exposure(routes=(Route('qb-watch', lan=REWRITE),))

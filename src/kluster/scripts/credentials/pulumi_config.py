@@ -31,7 +31,7 @@ from typing import Annotated, Any, cast
 
 from ruamel.yaml import YAML
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.lib import bundle, pulumi_cli, stack_environment
 from kluster.lib.pulumi_cli import Runner
 from kluster.lib.secret import Secret
@@ -115,7 +115,7 @@ PASSPHRASE_ENV = stack_environment.PASSPHRASE_ENV
 #: rather than written beside it: what sets a stack apart is that no CI job
 #: runs it, and every stack of that kind is under the operator passphrase, the
 #: one no CI Environment holds (framework/pulumi.md §3.3).
-APART: Mapping[str, str] = dict.fromkeys(identity.OPERATOR_STACKS, stack_environment.OPERATOR_PASSPHRASE_ROW)
+APART: Mapping[str, str] = dict.fromkeys(conventions.OPERATOR_STACKS, stack_environment.OPERATOR_PASSPHRASE_ROW)
 
 #: The stack CI runs that is **not** on the stack passphrase either, and the
 #: register row its own passphrase comes from. `physical`'s provider
@@ -135,7 +135,7 @@ PHYSICAL_ROW = stack_environment.PHYSICAL_PASSPHRASE_ROW
 #: second edit, and the test holding it asks `BackendEnvironment.variables`
 #: which stacks a run hands the stack passphrase to.
 ON_STACK_PASSPHRASE: tuple[str, ...] = tuple(
-    name for name in identity.STACK_NAMES.names() if name not in APART and name != PHYSICAL
+    name for name in conventions.STACK_NAMES.names() if name not in APART and name != PHYSICAL
 )
 
 
@@ -239,9 +239,9 @@ class BackendEnvironment:
         if chosen is not None:
             values[PASSPHRASE_ENV] = chosen
         home = stack_environment.home(stack)
-        if checkout is None and home is identity.StateHome.COMMITTED:
+        if checkout is None and home is conventions.StateHome.COMMITTED:
             checkout = project_dir()
-        if home is identity.StateHome.BACKEND and self.url is not None and self.bundle_dir is not None:
+        if home is conventions.StateHome.BACKEND and self.url is not None and self.bundle_dir is not None:
             values |= bundle.ssl_env(self.bundle_dir)
         return values | stack_environment.backend_variables(stack, checkout=checkout, estate_url=self.url)
 

@@ -29,7 +29,6 @@ from kluster.components.dns.rewrites import (
     rewrites,
     user_rules,
 )
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
     BARE,
     PROXIED,
@@ -281,19 +280,19 @@ def test_each_shape_is_rewritten_at_the_vip_of_the_gateway_it_sets() -> None:
         Exposure(routes=(Passthrough('relay', media=REWRITE),)),
         Exposure(
             routes=(PortRedirect('find', 8443, media=REWRITE),),
-            ports=(Port('find', 8443, Transports.TCP, media=Vip('find')),),
+            ports=(Port('find', 8443, conventions.Transports.TCP, media=Vip('find')),),
         ),
         Exposure(routes=(Apex(('unlimited-code.works',)),)),
         Exposure(routes=(Held(Route('mon', internet=PROXIED, lan=REWRITE)),)),
-        Exposure(ports=(Port('imap', 1993, Transports.TCP, lan=Vip('imap')),)),
-        Exposure(ports=(Port('cast', 8009, Transports.TCP, media=Vip('cast')),)),
-        Exposure(ports=(Port('discovery', 7359, Transports.UDP, media=Heard()),)),
+        Exposure(ports=(Port('imap', 1993, conventions.Transports.TCP, lan=Vip('imap')),)),
+        Exposure(ports=(Port('cast', 8009, conventions.Transports.TCP, media=Vip('cast')),)),
+        Exposure(ports=(Port('discovery', 7359, conventions.Transports.UDP, media=Heard()),)),
         Exposure(
             ports=(
                 Port(
                     'peer',
                     22000,
-                    Transports.TCP_AND_UDP,
+                    conventions.Transports.TCP_AND_UDP,
                     internet=Balancer((Held(Host('peer')),)),
                     lan=Vip('peer'),
                 ),
@@ -324,14 +323,14 @@ def test_rows_that_share_a_host_publish_one_rewrite() -> None:
     census = [
         Exposure(
             routes=(PortRedirect('syncapi', 8443, internet=REASON, lan=REWRITE),),
-            ports=(Port('stdiscosrv', 8443, Transports.TCP, internet=Balancer(), lan=Vip('syncapi')),),
+            ports=(Port('stdiscosrv', 8443, conventions.Transports.TCP, internet=Balancer(), lan=Vip('syncapi')),),
         ),
         Exposure(
             ports=(
                 Port(
                     'syncthing',
                     22000,
-                    Transports.TCP_AND_UDP,
+                    conventions.Transports.TCP_AND_UDP,
                     internet=Balancer((Host('syncapi'),)),
                     lan=Vip('syncapi'),
                 ),

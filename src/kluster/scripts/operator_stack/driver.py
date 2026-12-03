@@ -50,7 +50,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, cast
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.lib import pulumi_cli, stack_environment, state_only
 from kluster.lib.state_backend import permission
 from kluster.scripts import manual_run
@@ -399,7 +399,7 @@ class Run:
 
     @property
     def committed(self) -> bool:
-        return stack_environment.home(self.stack) is identity.StateHome.COMMITTED
+        return stack_environment.home(self.stack) is conventions.StateHome.COMMITTED
 
     def plan(self) -> int:
         """Preview with a refresh, and without one where that plans no step; 0 when nothing is planned, 1 when something is.

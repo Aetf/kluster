@@ -35,13 +35,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from kluster import conventions
 from kluster.components.monitoring.rules import (
     BASE_BACKUP_STORE_CREATED,
     BASE_BACKUP_TIME,
     CLASS_LABEL,
     SERVER_LABEL,
 )
-from kluster.conventions.cluster import RETENTION_LABEL
 
 __all__ = ('OBJECT_STORE', 'RESOURCES', 'Resource', 'values')
 
@@ -84,7 +84,7 @@ OBJECT_STORE = Resource(
     labels={
         'namespace': ['metadata', 'namespace'],
         'name': ['metadata', 'name'],
-        CLASS_LABEL: ['metadata', 'labels', RETENTION_LABEL],
+        CLASS_LABEL: ['metadata', 'labels', conventions.RETENTION_LABEL],
     },
     metrics=(
         {

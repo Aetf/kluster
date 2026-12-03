@@ -22,8 +22,6 @@ from kluster import conventions
 from kluster.components.apps import golinks as golinks_app
 from kluster.components.apps.golinks import Golinks
 from kluster.components.cilium.gateways import bare_listener
-from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
     BARE,
     PROXIED,
@@ -212,7 +210,7 @@ def test_a_gated_internet_side_reaches_the_editor_behind_the_portal(gated: Recor
 
 
 def test_the_namespace_is_one_whose_writer_key_is_sealed() -> None:
-    assert BackupFamily.VOLSYNC in BACKED_NAMESPACES[golinks_app.NAME]
+    assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[golinks_app.NAME]
 
 
 def test_the_store_is_the_backed_up_claim_read_by_a_mover_as_the_pod(declared: Recorder) -> None:
@@ -236,7 +234,8 @@ def test_the_store_is_the_backed_up_claim_read_by_a_mover_as_the_pod(declared: R
     [
         pytest.param(Exposure(routes=(Route('gl-a', lan=BARE), Route('gl-b', lan=REWRITE))), id='two-routes'),
         pytest.param(
-            Exposure(routes=LINKS.routes, ports=(Port('gl-p', 1, Transports.TCP, lan=Vip('gl-p')),)), id='a-port'
+            Exposure(routes=LINKS.routes, ports=(Port('gl-p', 1, conventions.Transports.TCP, lan=Vip('gl-p')),)),
+            id='a-port',
         ),
     ],
 )

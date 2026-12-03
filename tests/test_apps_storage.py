@@ -52,7 +52,6 @@ from kluster.components.apps.storage import (
     off,
 )
 from kluster.components.backup import s3_endpoint
-from kluster.conventions.backup import RetentionClass
 from kluster.lib.k8s import (
     UNCONSTRAINED,
     BackedVolumeBesideNodeVolume,
@@ -79,7 +78,9 @@ PASSWORD = 'random:index/randomPassword:RandomPassword'
 GENERATED = 'generated-in-state'
 
 #: A class of the test's own, unlike any of `conventions`.
-WEEKDAY = RetentionClass(name='weekday', schedule='17 5 * * 2', period=dt.timedelta(weeks=1), daily=9, monthly=2)
+WEEKDAY = conventions.RetentionClass(
+    name='weekday', schedule='17 5 * * 2', period=dt.timedelta(weeks=1), daily=9, monthly=2
+)
 
 #: The images every backed claim's spot-restore runs, of the test's own.
 IMAGES = SpotRestoreImages(

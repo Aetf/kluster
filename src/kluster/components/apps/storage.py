@@ -149,8 +149,6 @@ from kluster.components.backup import s3_endpoint
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Playbook
-from kluster.conventions.backup import SPOT_RESTORE_PERIOD, RetentionClass
-from kluster.conventions.cluster import RETENTION_LABEL, SITE_LABEL, WRITER_KEY_FIELDS, Site
 from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sealed import SealingScope
 from kluster.lib import templates
@@ -343,7 +341,7 @@ class SpotRestoreImages:
 class Backed:
     """A claim backed up under a retention class: the writer key its repository Secret carries, its databases and its drill's images."""
 
-    retention: RetentionClass
+    retention: conventions.RetentionClass
     writer_key: Mapping[str, pulumi.Input[str]]
     """The ciphertext of the namespace's sealed writer key, as the program read it."""
     databases: tuple[Database, ...]
@@ -358,7 +356,7 @@ _UNCARRIED = frozenset(' \t\n*?[]\\')
 
 
 def backed(
-    retention: RetentionClass,
+    retention: conventions.RetentionClass,
     writer_key: Mapping[str, pulumi.Input[str]],
     *,
     databases: Sequence[Database],
@@ -372,10 +370,10 @@ def backed(
     and carrying no blank and no glob character. `databases` is required, and empty for a claim that
     holds none, so that each backed claim states what its drill opens.
     """
-    if frozenset(writer_key) != WRITER_KEY_FIELDS:
+    if frozenset(writer_key) != conventions.WRITER_KEY_FIELDS:
         raise ValueError(
             f'a writer key under {retention.name!r} holds {sorted(writer_key)}, '
-            f'and a repository Secret carries {sorted(WRITER_KEY_FIELDS)}'
+            f'and a repository Secret carries {sorted(conventions.WRITER_KEY_FIELDS)}'
         )
     declared: list[Database] = []
     for database in databases:
@@ -448,7 +446,7 @@ def spot_restore_job(namespace: str, name: str) -> ScheduledJob:
         alert='VolumeSpotRestore',
         namespace=namespace,
         cronjob=f'{name}{SPOT_RESTORE_SUFFIX}',
-        period=SPOT_RESTORE_PERIOD,
+        period=conventions.SPOT_RESTORE_PERIOD,
         deadline=_SPOT_RESTORE_DEADLINE,
         starting_deadline=_SPOT_RESTORE_STARTING_DEADLINE,
         playbook=SPOT_RESTORE_PLAYBOOK,
@@ -969,7 +967,7 @@ def _restic(
     resource_name: str,
     name: str,
     generation: int,
-    retention: RetentionClass,
+    retention: conventions.RetentionClass,
     *,
     namespace: str,
     uid: int,
@@ -981,7 +979,7 @@ def _restic(
     return v.ReplicationSource(
         f'{resource_name}-restic-g{generation}',
         metadata=k8s.meta.v1.ObjectMetaArgs(
-            name=claim_name(name, generation), namespace=namespace, labels={RETENTION_LABEL: retention.name}
+            name=claim_name(name, generation), namespace=namespace, labels={conventions.RETENTION_LABEL: retention.name}
         ),
         spec=v.ReplicationSourceSpecArgs(
             source_pvc=claim_name(name, generation),
@@ -1066,7 +1064,7 @@ def _spot_restore(
     metadata = k8s.meta.v1.ObjectMetaArgs(name=job.cronjob, namespace=namespace)
     judge = k8s.core.v1.ConfigMap(resource, metadata=metadata, data={_JUDGE_SCRIPT: _JUDGE_PY}, opts=opts)
 
-    in_memory = NodeRequirement(SITE_LABEL, Site.HOME) not in requirements
+    in_memory = NodeRequirement(conventions.SITE_LABEL, conventions.Site.HOME) not in requirements
     databases = backing.databases
 
     # Each directory the restores fill, and its bound in memory and on disk.
@@ -1110,7 +1108,7 @@ def _spot_restore(
                 secret_key_ref=k8s.core.v1.SecretKeySelectorArgs(name=name, key=key)
             ),
         )
-        for key in ('RESTIC_REPOSITORY', 'RESTIC_PASSWORD', *sorted(WRITER_KEY_FIELDS))
+        for key in ('RESTIC_REPOSITORY', 'RESTIC_PASSWORD', *sorted(conventions.WRITER_KEY_FIELDS))
     ]
 
     def restore(container: str, volume: str, previous: int, options: str) -> k8s.core.v1.ContainerArgs:

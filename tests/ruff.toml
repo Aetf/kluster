@@ -61,3 +61,16 @@ extend-select = ["TID251"]
 "concurrent.futures.ProcessPoolExecutor".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
 "concurrent.futures.process.ProcessPoolExecutor".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
 "psutil.Popen".msg = "start it through `process_sessions` (framework/testing.md §1.2)"
+
+# The root's entries, which this table replaces rather than extends: a module
+# whose names `kluster.conventions` re-exports is never imported by path, or
+# read through, outside the package (`src/kluster/conventions/__init__.py`).
+"kluster.conventions.backup".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.cloud".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.cluster".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.dns".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.homelab".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.identity".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.outputs".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.providers".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.site".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"

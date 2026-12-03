@@ -72,14 +72,6 @@ import pulumi
 import pulumi_b2 as b2
 
 from kluster import conventions
-from kluster.conventions.backup import (
-    ETCD_READER_SCOPE,
-    ETCD_SCOPE,
-    ETCD_SNAPSHOT_RETENTION_DAYS,
-    BackupFamily,
-    metrics_repo_path,
-    writer_scope,
-)
 from putils import Component, own_provider_opts, with_provider
 
 #: The base set of a writer key whose consumer keeps a store in the bucket.
@@ -225,9 +217,9 @@ def etcd_scope() -> Scope:
     name either. Reading the snapshots back is `etcd_reader_scope`'s.
     """
     return Scope(
-        name=ETCD_SCOPE,
+        name=conventions.ETCD_SCOPE,
         prefix=f'{conventions.ETCD_SNAPSHOT_PREFIX}/',
-        hide_after_days=ETCD_SNAPSHOT_RETENTION_DAYS,
+        hide_after_days=conventions.ETCD_SNAPSHOT_RETENTION_DAYS,
         capabilities=UPLOADER_CAPABILITIES,
     )
 
@@ -247,7 +239,7 @@ def etcd_reader_scope() -> Scope:
     a refused one.
     """
     return Scope(
-        name=ETCD_READER_SCOPE,
+        name=conventions.ETCD_READER_SCOPE,
         prefix=f'{conventions.ETCD_SNAPSHOT_PREFIX}/',
         capabilities=READER_CAPABILITIES,
     )
@@ -260,7 +252,7 @@ def volsync_scope(namespace: str) -> Scope:
     `credentials` reads the key by when it seals it.
     """
     return Scope(
-        name=writer_scope(namespace, BackupFamily.VOLSYNC),
+        name=conventions.writer_scope(namespace, conventions.BackupFamily.VOLSYNC),
         prefix=conventions.volsync_repo_path(namespace, ''),
         capabilities=STORE_WRITER_CAPABILITIES,
     )
@@ -269,7 +261,7 @@ def volsync_scope(namespace: str) -> Scope:
 def barman_scope(namespace: str) -> Scope:
     """One namespace's database archives, base backups and WAL alike, under its family's scope (`writer_scope`)."""
     return Scope(
-        name=writer_scope(namespace, BackupFamily.BARMAN),
+        name=conventions.writer_scope(namespace, conventions.BackupFamily.BARMAN),
         prefix=conventions.barman_repo_path(namespace, ''),
         capabilities=STORE_WRITER_CAPABILITIES,
     )
@@ -278,8 +270,8 @@ def barman_scope(namespace: str) -> Scope:
 def metrics_scope(namespace: str) -> Scope:
     """One namespace's `vmbackup` copies, every VictoriaMetrics store it holds, under its family's scope."""
     return Scope(
-        name=writer_scope(namespace, BackupFamily.VM),
-        prefix=metrics_repo_path(namespace, ''),
+        name=conventions.writer_scope(namespace, conventions.BackupFamily.VM),
+        prefix=conventions.metrics_repo_path(namespace, ''),
         capabilities=STORE_WRITER_CAPABILITIES,
     )
 

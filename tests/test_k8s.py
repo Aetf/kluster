@@ -47,7 +47,6 @@ from node_selection import ARCHITECTURE_LABEL, CLOUD, NODES, schedulable, select
 from ruamel.yaml import YAML
 
 from kluster import conventions
-from kluster.conventions import Transports
 from kluster.lib.config import ShapeRefused
 from kluster.lib.install_order import DEPENDS_ON
 from kluster.lib.k8s import (
@@ -556,10 +555,10 @@ def admitted_peers(rules: list[dict[str, Any]]) -> set[str]:
 #: opens is not shut by the other's rule; the same machine in the other
 #: family; and an address on the cluster VLAN, which the nodes share.
 REACHED = (
-    (conventions.HOME_ASSISTANT.v4, 8123, Transports.TCP),
-    (conventions.HOME_ASSISTANT.v4, 5683, Transports.UDP),
-    (conventions.HOME_ASSISTANT.v6, 8123, Transports.TCP),
-    (conventions.HOMELAB_HOST_LEG_IPV4, 8480, Transports.TCP_AND_UDP),
+    (conventions.HOME_ASSISTANT.v4, 8123, conventions.Transports.TCP),
+    (conventions.HOME_ASSISTANT.v4, 5683, conventions.Transports.UDP),
+    (conventions.HOME_ASSISTANT.v6, 8123, conventions.Transports.TCP),
+    (conventions.HOMELAB_HOST_LEG_IPV4, 8480, conventions.Transports.TCP_AND_UDP),
 )
 
 
@@ -994,7 +993,8 @@ async def test_a_reach_of_many_ports_opens_each_of_them_in_a_policy_cilium_accep
             'many',
             name='many',
             reaches=[
-                Reach(address=address, port=port, transports=Transports.TCP, reason='a stand-in') for port in ports
+                Reach(address=address, port=port, transports=conventions.Transports.TCP, reason='a stand-in')
+                for port in ports
             ],
         )
 
@@ -1017,7 +1017,7 @@ def test_a_reach_to_an_address_the_base_does_not_deny_is_refused(address: IPv4Ad
     from kluster.lib.k8s import Reach
 
     with pytest.raises(ValueError, match=re.escape(str(address))):
-        _ = Reach(address=address, port=443, transports=Transports.TCP, reason='a stand-in')
+        _ = Reach(address=address, port=443, transports=conventions.Transports.TCP, reason='a stand-in')
 
 
 def test_a_reach_to_a_node_is_refused_by_name() -> None:
@@ -1025,7 +1025,12 @@ def test_a_reach_to_a_node_is_refused_by_name() -> None:
     from kluster.lib.k8s import Reach
 
     with pytest.raises(ValueError, match=re.escape(f'{conventions.HOMELAB_NODE_IPV4} is a node')):
-        _ = Reach(address=conventions.HOMELAB_NODE_IPV4, port=50000, transports=Transports.TCP, reason='a stand-in')
+        _ = Reach(
+            address=conventions.HOMELAB_NODE_IPV4,
+            port=50000,
+            transports=conventions.Transports.TCP,
+            reason='a stand-in',
+        )
 
 
 @pytest.mark.parametrize('port', [-1, 0, 65536])
@@ -1034,7 +1039,9 @@ def test_a_reach_on_a_port_no_socket_listens_on_is_refused(port: int) -> None:
     from kluster.lib.k8s import Reach
 
     with pytest.raises(ValueError, match=f'on port {port},'):
-        _ = Reach(address=conventions.HOME_ASSISTANT.v4, port=port, transports=Transports.TCP, reason='a stand-in')
+        _ = Reach(
+            address=conventions.HOME_ASSISTANT.v4, port=port, transports=conventions.Transports.TCP, reason='a stand-in'
+        )
 
 
 @pytest.mark.parametrize('node', [Peer.OWN_NODE, Peer.OTHER_NODE])

@@ -10,7 +10,6 @@ from kluster.components.apps import emailproxy as emailproxy_app
 from kluster.components.apps.emailproxy import EmailProxy
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Port, Vip
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -28,7 +27,7 @@ FRONTS = Fronts(
 ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id'}
 
 #: The raw port, dialed at one name at the LAN VIP.
-MAIL = Port('ep-mail', 1994, Transports.TCP, lan=Vip('ep-mail'))
+MAIL = Port('ep-mail', 1994, conventions.Transports.TCP, lan=Vip('ep-mail'))
 PROXY = Exposure(ports=(MAIL,))
 
 IMAGE = ImagePin('registry.example.invalid/emailproxy', 'v9.9.9', f'sha256:{"4" * 64}')

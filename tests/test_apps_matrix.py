@@ -42,7 +42,6 @@ from pulumi import runtime
 from kluster import conventions
 from kluster.components.apps.matrix import NAMESPACE, OIDC, RECEIVE, Matrix, delegation, server_configuration
 from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX, claim_name
-from kluster.conventions.backup import BACKED_NAMESPACES, PRECIOUS, BackupFamily
 from kluster.conventions.routes import Exposure
 from kluster.lib.versions import ImagePin
 
@@ -215,7 +214,7 @@ def test_the_database_is_on_the_claim_backed_up_as_precious_and_protected(homese
 
     assert volume['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
-    assert source['metadata']['labels'][conventions.RETENTION_LABEL] == PRECIOUS.name
+    assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
     (logical,) = [it.name for it in homeserver.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
     assert homeserver.options_of(logical, CLAIM).protect is True
 
@@ -234,7 +233,7 @@ def test_the_namespace_is_one_whose_backups_the_bucket_holds_and_its_writer_key_
     namespace = the_one(homeserver, NAMESPACE_TYPE)['metadata']['name']
     (repository,) = [it.inputs for it in homeserver.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == 'data']
 
-    assert BackupFamily.VOLSYNC in BACKED_NAMESPACES[namespace]
+    assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[namespace]
     assert repository['metadata']['namespace'] == namespace
     assert repository['spec']['encryptedData'] == WRITER_KEY
 

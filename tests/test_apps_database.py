@@ -57,7 +57,6 @@ from kluster.components.apps.database import (
     recovery_window,
 )
 from kluster.components.monitoring.operator_objects import type_token
-from kluster.conventions.backup import RetentionClass, duration
 from kluster.lib.k8s import UNCONSTRAINED, application_namespace, at_home
 from kluster.lib.versions import ImagePin
 
@@ -76,7 +75,9 @@ VMRULE = type_token('VMRule')
 
 
 #: A class of the test's own, unlike any of `conventions`.
-WEEKDAY = RetentionClass(name='weekday', schedule='17 5 * * 2', period=dt.timedelta(weeks=1), daily=9, monthly=2)
+WEEKDAY = conventions.RetentionClass(
+    name='weekday', schedule='17 5 * * 2', period=dt.timedelta(weeks=1), daily=9, monthly=2
+)
 
 OPERAND = ImagePin('registry.example.invalid/postgres', '17.9', f'sha256:{"a" * 64}')
 #: The pin the drill's image is configured from, whose `python3` runs its script.
@@ -255,19 +256,24 @@ def test_base_backups_are_scheduled_and_kept_by_the_retention_class(declared: Re
 @pytest.mark.parametrize(
     ('retention', 'window'),
     [
-        (RetentionClass(name='a', schedule='0 3 * * *', period=dt.timedelta(days=1), daily=30, monthly=12), '12m'),
-        (RetentionClass(name='b', schedule='0 4 * * 0', period=dt.timedelta(weeks=1), weekly=4), '4w'),
-        (RetentionClass(name='c', schedule='0 3 * * *', period=dt.timedelta(days=1), daily=30), '30d'),
+        (
+            conventions.RetentionClass(
+                name='a', schedule='0 3 * * *', period=dt.timedelta(days=1), daily=30, monthly=12
+            ),
+            '12m',
+        ),
+        (conventions.RetentionClass(name='b', schedule='0 4 * * 0', period=dt.timedelta(weeks=1), weekly=4), '4w'),
+        (conventions.RetentionClass(name='c', schedule='0 3 * * *', period=dt.timedelta(days=1), daily=30), '30d'),
     ],
 )
-def test_the_window_reaches_as_far_back_as_the_deepest_tier(retention: RetentionClass, window: str) -> None:
+def test_the_window_reaches_as_far_back_as_the_deepest_tier(retention: conventions.RetentionClass, window: str) -> None:
     """barman thins nothing inside its window, so the window is the class's reach, in its deepest tier's unit."""
     assert recovery_window(retention) == window
 
 
 def test_a_class_that_keeps_nothing_has_no_window() -> None:
     with pytest.raises(ValueError, match='keeps nothing'):
-        _ = recovery_window(RetentionClass(name='none', schedule='0 3 * * *', period=dt.timedelta(days=1)))
+        _ = recovery_window(conventions.RetentionClass(name='none', schedule='0 3 * * *', period=dt.timedelta(days=1)))
 
 
 # -- The bootstrap ----------------------------------------------------------------------
@@ -537,7 +543,7 @@ def test_the_drills_rules_watch_the_cronjob_declared_beside_them(declared: Recor
     (failed,) = (rule for name, rule in rules.items() if name.endswith('Failed'))
 
     assert len(rules) == 2
-    assert failed['for'] == duration(dt.timedelta(seconds=spec['activeDeadlineSeconds']))
+    assert failed['for'] == conventions.duration(dt.timedelta(seconds=spec['activeDeadlineSeconds']))
     # A run on one day of every month succeeds inside the threshold whatever
     # the month's length: 31 days is the longest gap between two runs of a
     # cron line that names a day every month has.

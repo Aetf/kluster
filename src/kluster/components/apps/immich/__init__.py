@@ -132,7 +132,6 @@ from kluster.components.apps.immich import watchdog
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
 from kluster.components.gpu import GpuRequest, gpu_request
-from kluster.conventions.backup import PRECIOUS
 from kluster.conventions.routes import Exposure
 from kluster.conventions.sso import Client, Issuer
 from kluster.lib.k8s import (
@@ -793,7 +792,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             f'{name}-database',
             DATABASE,
             _DATABASE_GIB,
-            PRECIOUS,
+            conventions.PRECIOUS,
             namespace=NAMESPACE,
             image=database_image,
             dbname=DBNAME,

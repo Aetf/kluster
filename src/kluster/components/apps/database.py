@@ -94,8 +94,6 @@ from kluster.components.backup import s3_endpoint
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Playbook
-from kluster.conventions.backup import RetentionClass
-from kluster.conventions.cluster import RETENTION_LABEL, WRITER_KEY_FIELDS
 from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sealed import SealingScope
 from kluster.lib import templates
@@ -297,7 +295,7 @@ def server_name(name: str, generation: int) -> str:
     return f'{name}-g{generation}'
 
 
-def barman_schedule(retention: RetentionClass) -> str:
+def barman_schedule(retention: conventions.RetentionClass) -> str:
     """A retention class's schedule as a `ScheduledBackup` reads it, with a seconds field ahead of the cron line's.
 
     Its schedule "does not follow the same format used in Kubernetes
@@ -307,7 +305,7 @@ def barman_schedule(retention: RetentionClass) -> str:
     return f'0 {retention.schedule}'
 
 
-def recovery_window(retention: RetentionClass) -> str:
+def recovery_window(retention: conventions.RetentionClass) -> str:
     """A retention class as barman keeps backups: a recovery window as deep as the class's deepest tier.
 
     barman keeps every backup inside its window and thins nothing, so the
@@ -393,7 +391,7 @@ def database(
     resource_name: str,
     name: str,
     size: int,
-    retention: RetentionClass,
+    retention: conventions.RetentionClass,
     *,
     namespace: str,
     image: ImagePin,
@@ -456,11 +454,11 @@ def database(
         raise DatabaseRefused(
             Refusal.GENERATION, f'{resource_name}: a generation counts from 0, and {name!r} is at {generation}'
         )
-    if frozenset(writer_key) != WRITER_KEY_FIELDS:
+    if frozenset(writer_key) != conventions.WRITER_KEY_FIELDS:
         raise DatabaseRefused(
             Refusal.WRITER_KEY,
             f'{resource_name}: the writer key of {namespace!r} holds {sorted(writer_key)}, '
-            f'and the archive reads {sorted(WRITER_KEY_FIELDS)}',
+            f'and the archive reads {sorted(conventions.WRITER_KEY_FIELDS)}',
         )
     if recovery is not None:
         _check_recovery(resource_name, name, recovery)
@@ -542,7 +540,9 @@ def database(
     )
     backup = crds.postgresql.v1.ScheduledBackup(
         resource_name,
-        metadata=k8s.meta.v1.ObjectMetaArgs(name=name, namespace=namespace, labels={RETENTION_LABEL: retention.name}),
+        metadata=k8s.meta.v1.ObjectMetaArgs(
+            name=name, namespace=namespace, labels={conventions.RETENTION_LABEL: retention.name}
+        ),
         spec=crds.postgresql.v1.ScheduledBackupSpecArgs(
             schedule=barman_schedule(retention),
             # A new archive holds WAL and no base backup until the first one,
@@ -703,7 +703,7 @@ def _sidecar() -> crds.barmancloud.v1.ObjectStoreSpecInstanceSidecarConfiguratio
 def _store(
     resource_name: str,
     name: str,
-    retention: RetentionClass,
+    retention: conventions.RetentionClass,
     *,
     namespace: str,
     opts: pulumi.ResourceOptions | None,
@@ -724,7 +724,9 @@ def _store(
     namespace_path = conventions.barman_repo_path(namespace, '').rstrip('/')
     return b.ObjectStore(
         f'{resource_name}-store',
-        metadata=k8s.meta.v1.ObjectMetaArgs(name=secret, namespace=namespace, labels={RETENTION_LABEL: retention.name}),
+        metadata=k8s.meta.v1.ObjectMetaArgs(
+            name=secret, namespace=namespace, labels={conventions.RETENTION_LABEL: retention.name}
+        ),
         spec=b.ObjectStoreSpecArgs(
             configuration=b.ObjectStoreSpecConfigurationArgs(
                 destination_path=f's3://{conventions.BUCKET_BACKUP}/{namespace_path}',

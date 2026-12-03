@@ -24,7 +24,7 @@ from typing import Any, cast
 import process_sessions
 import pytest
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.scripts import ci_stack, manual_run
 
 #: What `mise x` starts `ci-stack` with, beside the caller's own: the stack
@@ -175,12 +175,12 @@ def _run(stand_in: StandIn, stack: str, *args: str, checkout: Path, main: bool =
 
 
 def test_the_stacks_it_runs_are_the_census_less_the_operator_stacks() -> None:
-    assert set(ci_stack.stacks()) | set(identity.OPERATOR_STACKS) == set(identity.STACK_NAMES.names())
-    assert set(ci_stack.stacks()) & set(identity.OPERATOR_STACKS) == set()
+    assert set(ci_stack.stacks()) | set(conventions.OPERATOR_STACKS) == set(conventions.STACK_NAMES.names())
+    assert set(ci_stack.stacks()) & set(conventions.OPERATOR_STACKS) == set()
 
 
 def test_an_operator_stack_is_refused_naming_operator_stack(stand_in: StandIn, tmp_path: Path) -> None:
-    stack = next(iter(identity.OPERATOR_STACKS))
+    stack = next(iter(conventions.OPERATOR_STACKS))
 
     with pytest.raises(ci_stack.Refused, match=f'`operator-stack {stack}`'):
         _ = _run(stand_in, stack, 'preview', checkout=tmp_path)
@@ -189,7 +189,7 @@ def test_an_operator_stack_is_refused_naming_operator_stack(stand_in: StandIn, t
 
 
 def test_the_command_line_exits_125_on_a_refusal_and_on_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
-    assert ci_stack.main([next(iter(identity.OPERATOR_STACKS)), 'preview']) == ci_stack.REFUSED
+    assert ci_stack.main([next(iter(conventions.OPERATOR_STACKS)), 'preview']) == ci_stack.REFUSED
     with pytest.raises(SystemExit) as usage:
         _ = ci_stack.main([])
 
@@ -276,7 +276,7 @@ def test_a_working_copy_on_the_forges_main_starts_pulumi(stand_in: StandIn, repo
 
 
 def test_physical_runs_under_its_own_passphrase_and_cis_helm_environment(stand_in: StandIn, tmp_path: Path) -> None:
-    assert _run(stand_in, identity.STACK_NAMES.physical, 'preview', '--diff', checkout=tmp_path) == 0
+    assert _run(stand_in, conventions.STACK_NAMES.physical, 'preview', '--diff', checkout=tmp_path) == 0
 
     started = stand_in.read()
     env = cast('dict[str, str]', started['env'])
@@ -288,11 +288,11 @@ def test_physical_runs_under_its_own_passphrase_and_cis_helm_environment(stand_i
     assert all(Path(env[name]).parent == helm for name in manual_run.HELM_HOMES)
     assert started['held'] == [], "the Helm homes' directory held something when pulumi started"
     assert not helm.exists(), "the Helm homes' directory outlived the run"
-    assert started['argv'] == ['preview', '--diff', '--stack', identity.STACK_NAMES.physical]
+    assert started['argv'] == ['preview', '--diff', '--stack', conventions.STACK_NAMES.physical]
 
 
 def test_every_other_stack_runs_under_the_callers_stack_passphrase(stand_in: StandIn, tmp_path: Path) -> None:
-    assert _run(stand_in, identity.STACK_NAMES.dns, 'preview', checkout=tmp_path) == 0
+    assert _run(stand_in, conventions.STACK_NAMES.dns, 'preview', checkout=tmp_path) == 0
 
     env = cast('dict[str, str]', stand_in.read()['env'])
     assert env['PULUMI_CONFIG_PASSPHRASE'] == AMBIENT['PULUMI_CONFIG_PASSPHRASE']

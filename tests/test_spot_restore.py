@@ -58,7 +58,6 @@ from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinne
 from kluster import conventions
 from kluster.components.apps.storage import Database, Engine, SpotRestoreImages, backed, claim
 from kluster.components.monitoring.operator_objects import type_token
-from kluster.conventions.backup import STANDARD
 from kluster.lib.k8s import UNCONSTRAINED
 from kluster.lib.versions import Versions, read_project
 
@@ -126,7 +125,7 @@ async def declared_fixture() -> Recorder:
                 name,
                 'data',
                 1,
-                backed(STANDARD, key, databases=databases, images=images),
+                backed(conventions.STANDARD, key, databases=databases, images=images),
                 namespace=name,
                 uid=1234,
                 constraints=UNCONSTRAINED,

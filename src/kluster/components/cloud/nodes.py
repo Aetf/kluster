@@ -62,7 +62,6 @@ import pulumi
 import pulumi_oci as oci
 
 from kluster import conventions
-from kluster.conventions import Transports
 from putils import Component, async_output, resolve
 
 #: How the two families are told apart in the balancer's address list. The
@@ -135,10 +134,10 @@ def management_ports() -> list[tuple[str, int]]:
 #: The listener protocol that carries each set of transports. A port served
 #: on both is one listener of `TCP_AND_UDP`, not a listener per transport
 #: (OCI: Managing listeners).
-LISTENER_PROTOCOL: Mapping[Transports, str] = {
-    Transports.TCP: 'TCP',
-    Transports.UDP: 'UDP',
-    Transports.TCP_AND_UDP: 'TCP_AND_UDP',
+LISTENER_PROTOCOL: Mapping[conventions.Transports, str] = {
+    conventions.Transports.TCP: 'TCP',
+    conventions.Transports.UDP: 'UDP',
+    conventions.Transports.TCP_AND_UDP: 'TCP_AND_UDP',
 }
 
 
@@ -149,7 +148,7 @@ class Forwarded(NamedTuple):
     """What everything declared for it is named after: a management port's
     field or a Gateway port's, or a raw port's name."""
     port: int
-    transports: Transports
+    transports: conventions.Transports
 
 
 def forwarded() -> list[Forwarded]:
@@ -162,10 +161,11 @@ def forwarded() -> list[Forwarded]:
     every set here does, and a UDP check needs a request the application
     answers with a known reply, which a row cannot state (rfc-007 §5.3).
     """
-    management = [Forwarded(field, port, Transports.TCP) for field, port in management_ports()]
+    management = [Forwarded(field, port, conventions.Transports.TCP) for field, port in management_ports()]
     gateway_ports = conventions.GATEWAY_PORTS
     gateways = [
-        Forwarded(field, port, Transports.TCP) for field, port in zip(gateway_ports._fields, gateway_ports, strict=True)
+        Forwarded(field, port, conventions.Transports.TCP)
+        for field, port in zip(gateway_ports._fields, gateway_ports, strict=True)
     ]
     raw = [
         Forwarded(row.name, row.port, row.transports)

@@ -34,7 +34,6 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.cilium.bgp import BgpSession
 from kluster.components.cilium.gateways import Gateways, InternetPoolMembers, gateway_addresses
-from kluster.conventions.cluster import POOL_WORKER
 from kluster.conventions.routes import Exposure
 from kluster.lib import stack_addresses
 from kluster.lib.k8s import helm_chart, lb_pool_labels
@@ -346,8 +345,8 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
         # there (`conventions.routes.SiteForward`). No advertisement selects
         # it, since the addresses are already the worker's.
         self.worker_pool = crds.cilium.v2.CiliumLoadBalancerIPPool(
-            f'{name}-{POOL_WORKER}',
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=POOL_WORKER),
+            f'{name}-{conventions.POOL_WORKER}',
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=conventions.POOL_WORKER),
             spec=crds.cilium.v2.CiliumLoadBalancerIPPoolSpecArgs(
                 blocks=[
                     crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs(
@@ -358,7 +357,7 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
                     ),
                 ],
                 service_selector=crds.cilium.v2.CiliumLoadBalancerIPPoolSpecServiceSelectorArgs(
-                    match_labels=lb_pool_labels(POOL_WORKER)
+                    match_labels=lb_pool_labels(conventions.POOL_WORKER)
                 ),
             ),
             opts=after_the_chart,

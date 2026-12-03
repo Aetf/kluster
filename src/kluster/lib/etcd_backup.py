@@ -27,7 +27,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from kluster import conventions
-from kluster.conventions.backup import ETCD_DRILL_RECIPIENT
 from kluster.lib import config as lib_config
 from kluster.lib.state_backend import committed
 
@@ -42,7 +41,7 @@ DRILL_RECIPIENT_ROW = f'{conventions.sealed.ETCD_DRILL_IDENTITY.name}-age-identi
 
 def drill_recipient(path: Path | None = None, *, check: committed.Check = committed.form_only) -> str:
     """The restore-verify's recipient: the one line `path` holds, `conventions.backup.ETCD_DRILL_RECIPIENT` by default."""
-    path = ETCD_DRILL_RECIPIENT if path is None else path
+    path = conventions.ETCD_DRILL_RECIPIENT if path is None else path
     if not path.is_file():
         raise committed.Refused(
             f'no {path}: `credentials derived {DRILL_RECIPIENT_ROW} generate` writes it, and it is committed'

@@ -48,7 +48,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NoReturn, Protocol, override
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.lib import stack_environment, workstation
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import oci_recovery, pulumi_config
@@ -66,7 +66,7 @@ INVOCATION = 'mise x uv -- uv run ci-stack'
 
 def stacks() -> tuple[str, ...]:
     """Every stack CI deploys: the census less the operator stacks, in declaration order."""
-    return tuple(name for name in identity.STACK_NAMES.names() if name not in identity.OPERATOR_STACKS)
+    return tuple(name for name in conventions.STACK_NAMES.names() if name not in conventions.OPERATOR_STACKS)
 
 
 class Start(Protocol):
@@ -122,7 +122,7 @@ def run(
     `base` is the environment `mise x` started `ci-stack` with. A refusal
     raises `Refused`, or the refusal of the check that made it.
     """
-    if stack in identity.OPERATOR_STACKS:
+    if stack in conventions.OPERATOR_STACKS:
         raise Refused(f'{stack} is an operator stack, which no CI job runs: run it with `operator-stack {stack}`')
     if stack not in stacks():
         raise Refused(f'{stack} is not a stack CI deploys: name one of {", ".join(stacks())}')

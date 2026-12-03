@@ -17,6 +17,16 @@ structure rather than a flat namespace, so using one without its siblings does
 not parse (rfc-002 §10.1). Most of the surface is re-exported here, so a reader
 says `conventions.X` and does not have to know which module owns `X`.
 
+**Outside this package, `conventions.X` is the one spelling of a re-exported
+name.** A module this file imports names from by path re-exports here every
+name that code outside the package reads, and that code neither imports from
+the module by path nor reads the name through the module. A ruff `banned-api`
+entry per such module refuses the path and through-module spellings:
+`pyproject.toml` holds them, and `tests/ruff.toml` repeats them, since its table
+replaces the root's. The member form, `from kluster.conventions import X`, is an
+import of this package itself, which `banned-api` cannot single out, and review
+keeps it out. Inside the package the modules import each other by path.
+
 **A module whose names need its own name beside them is read qualified
 instead** — `conventions.<module>.X`, never re-exported. Today that is
 `gateway`, `overlay`, `sealed`, `forge`, `routes`, `alert` and `sso`, for one
@@ -236,18 +246,29 @@ from __future__ import annotations
 
 from kluster.conventions import alert, forge, gateway, overlay, routes, sealed, sso
 from kluster.conventions.backup import (
+    BACKED_NAMESPACES,
     BACKUP_VERSION_RETENTION_DAYS,
     BUCKET_BACKUP,
     BULKY,
+    DURATION_UNITS,
+    ETCD_DRILL_RECIPIENT,
     ETCD_READER_SCOPE,
+    ETCD_SCOPE,
     ETCD_SNAPSHOT_PREFIX,
+    ETCD_SNAPSHOT_RETENTION_DAYS,
     PRECIOUS,
     RETENTION_CLASSES,
+    SPOT_RESTORE_PERIOD,
     STANDARD,
     STATE_DUMP_PREFIX,
+    BackupFamily,
     RetentionClass,
     barman_repo_path,
+    duration,
+    max_age,
+    metrics_repo_path,
     volsync_repo_path,
+    writer_scope,
 )
 from kluster.conventions.cloud import (
     ALL_NODES,
@@ -288,6 +309,8 @@ from kluster.conventions.cluster import (
     HELD_PRIORITY_CLASS,
     HISTORY_STORE,
     INTEL_DEVICE_PLUGINS_NAMESPACE,
+    KUBECONFIG_ALERT_MARGIN,
+    KUBECONFIG_RENEWAL,
     KUBEPRISM_PORT,
     KUBESPAN_MTU,
     LB_POOL_LABEL,
@@ -302,6 +325,7 @@ from kluster.conventions.cluster import (
     POD_CIDR_V4,
     POD_CIDR_V6,
     POOL_INTERNET,
+    POOL_WORKER,
     RELOADER_NAMESPACE,
     RETENTION_LABEL,
     SC_LOCAL_PATH,
@@ -311,6 +335,7 @@ from kluster.conventions.cluster import (
     SERVICE_CIDR_V4,
     SERVICE_CIDR_V6,
     SITE_LABEL,
+    STATE_UPKEEP_NAMESPACE,
     UDM_ASN,
     VOLSYNC_NAMESPACE,
     WRITER_KEY_FIELDS,
@@ -341,8 +366,10 @@ from kluster.conventions.dns import (
 from kluster.conventions.homelab import (
     HOMELAB_BRIDGE,
     HOMELAB_DISK_GIB,
+    HOMELAB_HOST,
     HOMELAB_HOST_KEY,
     HOMELAB_HOST_LEG_IPV4,
+    HOMELAB_HOST_NAME,
     HOMELAB_MEMORY_GIB,
     HOMELAB_NODE,
     HOMELAB_NODE_IPV4,
@@ -356,15 +383,18 @@ from kluster.conventions.identity import (
     CLUSTER_NAME,
     DRILL,
     LABEL_DOMAIN,
+    OPERATOR_STACKS,
     PHYSICAL,
     STACK_NAMES,
     STATE_BACKEND,
     StackNames,
+    StateHome,
 )
-from kluster.conventions.outputs import PHYSICAL_OUTPUTS, PhysicalOutputs
+from kluster.conventions.outputs import BOOT_VOLUME, PHYSICAL_OUTPUTS, PhysicalOutputs
 from kluster.conventions.providers import (
     B2_ACCOUNT,
     CLOUDFLARE_ACCOUNT,
+    OCI_BLOCKSTORE_METRICS,
     OCI_SEED_USER_EMAIL,
     OCI_TENANCY,
     B2Account,
@@ -404,9 +434,11 @@ __all__ = (
     'ANCHOR_VIP1',
     'API_CLIENT_LABEL',
     'B2_ACCOUNT',
+    'BACKED_NAMESPACES',
     'BACKUP_VERSION_RETENTION_DAYS',
     'BGP_SECRETS_NAMESPACE',
     'BLOCKIO_POD_ANNOTATION',
+    'BOOT_VOLUME',
     'BUCKET_BACKUP',
     'BULKY',
     'CERT_MANAGER_NAMESPACE',
@@ -422,12 +454,16 @@ __all__ = (
     'DEDICATED_VIP_NODE',
     'DKIM_K8S',
     'DRILL',
+    'DURATION_UNITS',
     'ETCD_BACKUP_NAMESPACE',
     'ETCD_DISK_WRITER',
+    'ETCD_DRILL_RECIPIENT',
     'ETCD_METRICS_PORT',
     'ETCD_READER_SCOPE',
+    'ETCD_SCOPE',
     'ETCD_SNAPSHOT_GRANT',
     'ETCD_SNAPSHOT_PREFIX',
+    'ETCD_SNAPSHOT_RETENTION_DAYS',
     'FOLLOWS_DEDICATED_VIP',
     'GATEWAY_INTERNET',
     'GATEWAY_LAN',
@@ -438,8 +474,10 @@ __all__ = (
     'HISTORY_STORE',
     'HOMELAB_BRIDGE',
     'HOMELAB_DISK_GIB',
+    'HOMELAB_HOST',
     'HOMELAB_HOST_KEY',
     'HOMELAB_HOST_LEG_IPV4',
+    'HOMELAB_HOST_NAME',
     'HOMELAB_MEMORY_GIB',
     'HOMELAB_NODE',
     'HOMELAB_NODE_IPV4',
@@ -452,6 +490,8 @@ __all__ = (
     'HOME_ASSISTANT_WEBHOOK_PATH',
     'INTEL_DEVICE_PLUGINS_NAMESPACE',
     'IOT_VLAN',
+    'KUBECONFIG_ALERT_MARGIN',
+    'KUBECONFIG_RENEWAL',
     'KUBEPRISM_PORT',
     'KUBESPAN_MTU',
     'LABEL_DOMAIN',
@@ -472,8 +512,10 @@ __all__ = (
     'NODE_VOLUMES',
     'NODE_VOLUME_LABEL',
     'NODE_VOLUME_VPUS',
+    'OCI_BLOCKSTORE_METRICS',
     'OCI_SEED_USER_EMAIL',
     'OCI_TENANCY',
+    'OPERATOR_STACKS',
     'OVERLAY_LABEL',
     'PARKED_ZONES',
     'PHYSICAL',
@@ -481,6 +523,7 @@ __all__ = (
     'POD_CIDR_V4',
     'POD_CIDR_V6',
     'POOL_INTERNET',
+    'POOL_WORKER',
     'PRECIOUS',
     'PRIMARY_ONLY',
     'RELOADER_NAMESPACE',
@@ -496,10 +539,12 @@ __all__ = (
     'SITE_LABEL',
     'SITE_NETWORKS',
     'SITE_ULA',
+    'SPOT_RESTORE_PERIOD',
     'STACK_NAMES',
     'STANDARD',
     'STATE_BACKEND',
     'STATE_DUMP_PREFIX',
+    'STATE_UPKEEP_NAMESPACE',
     'UDM_ASN',
     'USER_VOLUME_ROOT',
     'VCN_CIDR',
@@ -513,6 +558,7 @@ __all__ = (
     'ZONE_SHORT',
     'AddressPool',
     'B2Account',
+    'BackupFamily',
     'BlockioClass',
     'CloudflareAccount',
     'Compartment',
@@ -528,16 +574,20 @@ __all__ = (
     'SiteHost',
     'SiteNetwork',
     'StackNames',
+    'StateHome',
     'TalosGrant',
     'Transports',
     'Vip',
     'alert',
     'barman_repo_path',
     'delegated_subnet',
+    'duration',
     'eui64_address',
     'eui64_link_local',
     'forge',
     'gateway',
+    'max_age',
+    'metrics_repo_path',
     'node_volume_class',
     'node_volume_mount',
     'overlay',
@@ -547,4 +597,5 @@ __all__ = (
     'subnet_id',
     'ula_subnet',
     'volsync_repo_path',
+    'writer_scope',
 )

@@ -80,11 +80,8 @@ from kluster.components.monitoring.rules import (
     scheduled_job_rules,
     target_down,
 )
-from kluster.conventions import backup, schedule
+from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
-from kluster.conventions.cluster import KUBECONFIG_ALERT_MARGIN
-from kluster.conventions.outputs import BOOT_VOLUME
-from kluster.conventions.providers import OCI_BLOCKSTORE_METRICS
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import (
@@ -142,7 +139,7 @@ T0 = 946684800
 #: When the client certificate in the copy the program is declared with
 #: expires: the alert's margin and ten minutes after `T0`, so the kubeconfig
 #: copy's threshold lies ten minutes into its cases.
-COPY_NOT_AFTER = dt.datetime.fromtimestamp(T0, dt.UTC) + KUBECONFIG_ALERT_MARGIN + dt.timedelta(minutes=10)
+COPY_NOT_AFTER = dt.datetime.fromtimestamp(T0, dt.UTC) + conventions.KUBECONFIG_ALERT_MARGIN + dt.timedelta(minutes=10)
 
 #: A staleness marker: the sample a scraper writes when a target leaves
 #: service discovery, after which the series has no sample.
@@ -176,7 +173,7 @@ def _pending(rule: Rule) -> dt.timedelta:
     if 'for' not in rule:
         return dt.timedelta(0)
     text: str = rule['for']
-    return dict(backup.DURATION_UNITS)[text[-1]] * int(text[:-1])
+    return dict(conventions.DURATION_UNITS)[text[-1]] * int(text[:-1])
 
 
 def _equalities(expr: str) -> frozenset[tuple[str, str]]:
@@ -377,19 +374,19 @@ def _test(case: Case, group: str) -> dict[str, object]:
 
     return {
         'name': case.name,
-        'interval': backup.duration(case.interval),
+        'interval': conventions.duration(case.interval),
         'input_series': [{'series': f'{one.metric}{{{labels(one)}}}', 'values': one.values} for one in case.series],
         'metricsql_expr_test': [
             {
                 'expr': one.record,
-                'eval_time': backup.duration(one.at),
+                'eval_time': conventions.duration(one.at),
                 'exp_samples': [sample(one.record, at, value) for at, value in one.values],
             }
             for one in case.samples
         ],
         'alert_rule_test': [
             {
-                'eval_time': backup.duration(check.at),
+                'eval_time': conventions.duration(check.at),
                 'groupname': group,
                 'alertname': check.alert,
                 'exp_alerts': [expected(check, alert) for alert in check.firing],
@@ -516,7 +513,7 @@ REPLICATION_SOURCE = {
 
 def _source(
     name: str,
-    retention: backup.RetentionClass,
+    retention: conventions.RetentionClass,
     syncs: Sequence[dt.timedelta],
     until: dt.timedelta,
     kind: Labels = REPLICATION_SOURCE,
@@ -527,7 +524,7 @@ def _source(
 
 
 def _store(
-    name: str, retention: backup.RetentionClass, backups: Mapping[str, Sequence[dt.timedelta]], until: dt.timedelta
+    name: str, retention: conventions.RetentionClass, backups: Mapping[str, Sequence[dt.timedelta]], until: dt.timedelta
 ) -> list[Series]:
     """A database's store of the class, in the namespace `app`, created at the case's start, and its base backups.
 
@@ -566,14 +563,14 @@ def backup_freshness(group: Group) -> Iterator[Case]:
     every case, the classes apart from the case's own backing up throughout,
     so a rule that read another class's would fire on them.
     """
-    for retention in backup.RETENTION_CLASSES:
+    for retention in conventions.RETENTION_CLASSES:
         rule = group.rule('BackupStale', **{CLASS_LABEL: retention.name})
-        age = backup.max_age(retention.period)
+        age = conventions.max_age(retention.period)
         until = age + 2 * BACKUP_CLOCK
         before, after = age - 2 * BACKUP_CLOCK, age + 2 * BACKUP_CLOCK
         others = [
             one
-            for other in backup.RETENTION_CLASSES
+            for other in conventions.RETENTION_CLASSES
             if other != retention
             for one in (
                 _source(f'{other.name}-data', other, _every(other.period / 2, until), until),
@@ -774,7 +771,7 @@ def scheduled_jobs(group: Group) -> Iterator[Case]:
 
     for job in SCHEDULED_ROWS:
         stale, failed = alerts(job)
-        period, deadline, age = job.period, job.deadline, backup.max_age(job.period)
+        period, deadline, age = job.period, job.deadline, conventions.max_age(job.period)
         clock = _clock(job)
         margin, run = clock * MARGIN_STEPS, clock * RUN_STEPS
         name = f'{job.namespace}/{job.cronjob}'
@@ -856,7 +853,7 @@ def _restarted(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
     the failed alert at once, which the last value before the restart does
     not hold back.
     """
-    period, deadline, age = job.period, job.deadline, backup.max_age(job.period)
+    period, deadline, age = job.period, job.deadline, conventions.max_age(job.period)
     clock = _clock(job)
     margin = clock * MARGIN_STEPS
     labels = {'namespace': job.namespace, 'cronjob': job.cronjob}
@@ -1013,7 +1010,7 @@ def kubeconfig_copy(group: Group) -> Iterator[Case]:
     expression. The rule reads no series, so no case writes one.
     """
     rule = group.rule(KUBECONFIG_COPY)
-    fires = COPY_NOT_AFTER - KUBECONFIG_ALERT_MARGIN - dt.datetime.fromtimestamp(T0, dt.UTC)
+    fires = COPY_NOT_AFTER - conventions.KUBECONFIG_ALERT_MARGIN - dt.datetime.fromtimestamp(T0, dt.UTC)
     yield Case(
         'the copy is short of the margin ahead of its expiry',
         [],
@@ -1422,13 +1419,13 @@ def _oci_inputs(throttled: dt.timedelta, until: dt.timedelta) -> list[Series]:
         return {'node': CONTROL, 'volume': name}
 
     def oci(metric: str, labels: Labels, points: Mapping[dt.timedelta, Point]) -> Series:
-        return series(f'{OCI_BLOCKSTORE_METRICS}_{metric}', labels, points, until, OCI_STEP)
+        return series(f'{conventions.OCI_BLOCKSTORE_METRICS}_{metric}', labels, points, until, OCI_STEP)
 
     return [
-        oci('VolumeThrottledIOs', volume(BOOT_VOLUME), {start: 0, throttled: 5, throttled + OCI_STEP: 0}),
+        oci('VolumeThrottledIOs', volume(conventions.BOOT_VOLUME), {start: 0, throttled: 5, throttled + OCI_STEP: 0}),
         oci('VolumeThrottledIOs', volume('hath-cache'), {start: 7}),
-        oci('VolumeGuaranteedIOPS', volume(BOOT_VOLUME), {start: 3000}),
-        oci('VolumeGuaranteedThroughput', volume(BOOT_VOLUME), {start: 24}),
+        oci('VolumeGuaranteedIOPS', volume(conventions.BOOT_VOLUME), {start: 3000}),
+        oci('VolumeGuaranteedThroughput', volume(conventions.BOOT_VOLUME), {start: 24}),
     ]
 
 
@@ -1473,7 +1470,7 @@ def disk(group: Group) -> Iterator[Case]:
     window = readings.OCI_WINDOW
     throttled = window + _minutes(10)
     oci_until = throttled + window + _minutes(10)
-    boot = {'node': CONTROL, 'volume': BOOT_VOLUME}
+    boot = {'node': CONTROL, 'volume': conventions.BOOT_VOLUME}
     yield Case(
         'a boot volume throttled for a minute',
         _oci_inputs(throttled, oci_until),
@@ -2039,7 +2036,7 @@ def test_the_groups_alerts_are_what_each_case_says_they_are(
         yaml.safe_dump(
             {
                 'rule_files': [rules.name],
-                'evaluation_interval': backup.duration(evaluations.pop()),
+                'evaluation_interval': conventions.duration(evaluations.pop()),
                 'tests': [_test(case, group.name) for case in cases],
             },
             sort_keys=False,

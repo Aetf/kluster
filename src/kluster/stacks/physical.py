@@ -66,9 +66,6 @@ from kluster.components.overlay import Overlay
 from kluster.components.overlay.flow_rules import flow_rules
 from kluster.components.talos import NodeAddresses, TalosCluster, TalosDay1, TalosNode
 from kluster.components.talos.image import TalosImage, TalosNocloudImage
-from kluster.conventions import backup as backup_conventions
-from kluster.conventions.backup import BackupFamily
-from kluster.conventions.outputs import BOOT_VOLUME
 from kluster.lib import config as lib_config
 from kluster.lib.versions import NAMESPACE as VERSIONS
 from kluster.lib.versions import ImagePin, versions
@@ -130,14 +127,14 @@ FIXED_SCOPES: tuple[Scope, ...] = (etcd_scope(), etcd_reader_scope())
 
 #: The scope each backup family's writer key reaches, by the namespace it
 #: backs up.
-FAMILY_SCOPES: Mapping[BackupFamily, Callable[[str], Scope]] = {
-    BackupFamily.VOLSYNC: volsync_scope,
-    BackupFamily.BARMAN: barman_scope,
-    BackupFamily.VM: metrics_scope,
+FAMILY_SCOPES: Mapping[conventions.BackupFamily, Callable[[str], Scope]] = {
+    conventions.BackupFamily.VOLSYNC: volsync_scope,
+    conventions.BackupFamily.BARMAN: barman_scope,
+    conventions.BackupFamily.VM: metrics_scope,
 }
 
 
-def backup_scopes(backed: Mapping[str, frozenset[BackupFamily]]) -> tuple[Scope, ...]:
+def backup_scopes(backed: Mapping[str, frozenset[conventions.BackupFamily]]) -> tuple[Scope, ...]:
     """Every key the bucket carries: the fixed consumers', and a writer key per family of each backed namespace.
 
     `backed` is `conventions.backup.BACKED_NAMESPACES`, the census
@@ -415,7 +412,7 @@ async def main() -> None:
         region=conventions.B2_ACCOUNT.region,
         bucket_name=conventions.BUCKET_BACKUP,
         retention_days=conventions.BACKUP_VERSION_RETENTION_DAYS,
-        scopes=backup_scopes(backup_conventions.BACKED_NAMESPACES),
+        scopes=backup_scopes(conventions.BACKED_NAMESPACES),
     )
 
     # §4: the gateway and the overlay it is the site's member of. Two top-level
@@ -547,7 +544,7 @@ def _volume_ids(
 ) -> dict[str, dict[str, pulumi.Output[str]]]:
     """Cloud node → volume name → OCID: each node's boot volume, and each node volume on the node its row names."""
     ids: dict[str, dict[str, pulumi.Output[str]]] = {
-        node: {BOOT_VOLUME: instance.boot_volume_id} for node, instance in instances.items()
+        node: {conventions.BOOT_VOLUME: instance.boot_volume_id} for node, instance in instances.items()
     }
     for name, volume in volumes.items():
         ids[rows[name].attached_node][name] = volume.volume.id

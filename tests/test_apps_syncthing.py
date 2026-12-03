@@ -55,8 +55,6 @@ from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX
 from kluster.components.apps.syncthing import Syncthing
 from kluster.components.apps.syncthing import webdav as webdav_app
 from kluster.components.apps.syncthing.webdav import WebDav
-from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Balancer, Exposure, Gate, Host, Port, Route
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 from kluster.lib.versions import ImagePin
@@ -74,7 +72,7 @@ CERTIFICATE = 'crds:cert-manager.io/v1:Certificate'
 
 
 #: The same instance with a peer port on TCP alone, and no device retired.
-TCP_PEER = Port('st-peer', 22001, Transports.TCP, internet=Balancer((Host('st-dial'),)))
+TCP_PEER = Port('st-peer', 22001, conventions.Transports.TCP, internet=Balancer((Host('st-dial'),)))
 
 #: Device IDs that syncthing 2.1.2 generated (`syncthing generate`), check
 #: characters and all: the instance's own, one it keeps, and the two it
@@ -454,7 +452,7 @@ def test_each_pod_and_its_claims_mover_run_at_the_home_site_alone(declared: Reco
 @pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])
 def test_each_namespace_is_one_whose_writer_key_is_sealed(namespace: str) -> None:
     """Each declares a claim backed up by VolSync, whose repository Secret carries the namespace's sealed writer key."""
-    assert BackupFamily.VOLSYNC in BACKED_NAMESPACES[namespace]
+    assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[namespace]
 
 
 @pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])
@@ -528,7 +526,7 @@ def test_an_exposure_without_exactly_one_peer_port_is_refused(ports: tuple[Port,
 
 def test_a_discovery_port_dialed_at_no_name_is_refused() -> None:
     with pytest.raises(ValueError, match='names no host'):
-        declare_syncthing(discovery=Port('st-find', 8444, Transports.TCP, internet=Balancer(())))
+        declare_syncthing(discovery=Port('st-find', 8444, conventions.Transports.TCP, internet=Balancer(())))
 
 
 # -- the merge -----------------------------------------------------------------------

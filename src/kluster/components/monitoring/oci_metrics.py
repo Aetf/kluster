@@ -46,8 +46,6 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.monitoring import memory
-from kluster.conventions.cloud import NodeVolumeEntry
-from kluster.conventions.providers import OCI_BLOCKSTORE_METRICS
 from kluster.conventions.schedule import OCI_METRICS_PULL
 from kluster.lib import templates
 from kluster.lib.k8s import Constraints
@@ -116,7 +114,7 @@ def targets(
     *,
     nodes: Sequence[str],
     boot_volume: str,
-    node_volumes: Mapping[str, NodeVolumeEntry],
+    node_volumes: Mapping[str, conventions.NodeVolumeEntry],
 ) -> dict[str, Target]:
     """Each volume the census declares, by its OCID in `volume_ids`: every node's boot volume, each node volume on its node.
 
@@ -140,7 +138,7 @@ def settings(found: Mapping[str, Target], *, compartment: str, history: str, imp
     """The run's settings file, as `oci_pull.Job.read` reads it."""
     return json.dumps(
         {
-            'namespace': OCI_BLOCKSTORE_METRICS,
+            'namespace': conventions.OCI_BLOCKSTORE_METRICS,
             'compartment': compartment,
             'tenancy': conventions.OCI_TENANCY.tenancy_ocid,
             'region': conventions.OCI_TENANCY.region,

@@ -9,7 +9,6 @@ from kluster.components.apps import Fronts
 from kluster.components.apps import hath as hath_app
 from kluster.components.apps.hath import Hath, Stage
 from kluster.components.cilium import InternetPoolMembers
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -27,7 +26,7 @@ FRONTS = Fronts(
 ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id'}
 
 #: The raw port, at the dedicated node's own address.
-SERVE = Port('hh-serve', 60123, Transports.TCP, internet=Dedicated())
+SERVE = Port('hh-serve', 60123, conventions.Transports.TCP, internet=Dedicated())
 CLIENT = Exposure(ports=(SERVE,))
 
 FINAL = Stage('a-final-pass', final=True)

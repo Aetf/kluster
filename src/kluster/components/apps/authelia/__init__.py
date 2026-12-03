@@ -104,7 +104,6 @@ from kluster.components.apps.storage import Claim, Database, Engine, SpotRestore
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Playbook
-from kluster.conventions.backup import PRECIOUS
 from kluster.conventions.routes import Exposure, Gate
 from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sso import Factor
@@ -880,7 +879,12 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             f'{name}-storage',
             _CLAIM,
             _CLAIM_GIB,
-            backed(PRECIOUS, writer_key, databases=(Database(Engine.SQLITE, _DATABASE_FILE),), images=spot_restore),
+            backed(
+                conventions.PRECIOUS,
+                writer_key,
+                databases=(Database(Engine.SQLITE, _DATABASE_FILE),),
+                images=spot_restore,
+            ),
             namespace=NAMESPACE,
             uid=AUTHELIA_USER,
             constraints=self.constraints,

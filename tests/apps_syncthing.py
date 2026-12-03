@@ -14,7 +14,6 @@ from kluster.components.apps.syncthing import Syncthing
 from kluster.components.apps.syncthing import webdav as webdav_app
 from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.components.cilium import InternetPoolMembers
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Balancer, Exposure, Gate, Held, Host, Port, Proxied, Route, Vip
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -36,13 +35,13 @@ ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id'}
 PEER = Port(
     'st-peer',
     22001,
-    Transports.TCP_AND_UDP,
+    conventions.Transports.TCP_AND_UDP,
     internet=Balancer((Held(Host('st-dial')),)),
     lan=Vip('st-home'),
 )
 SYNC = Exposure(routes=(Route('st-ui', internet=Proxied(Gate.SESSION)),), ports=(PEER,))
 
-DISCOVERY = Port('st-find', 8444, Transports.TCP, internet=Balancer((Host('st-find'),)))
+DISCOVERY = Port('st-find', 8444, conventions.Transports.TCP, internet=Balancer((Host('st-find'),)))
 DAV = Exposure(routes=(Route('st-files', internet=Proxied(Gate.BASIC)),))
 
 RETIRED = '3RC4PLI-37YMKAT-PKEXMJM-QKPPZ4Z-T7IG4QT-OM7E3O2-JZ6GWX5-RRKBJQN'

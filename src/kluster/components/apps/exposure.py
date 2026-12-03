@@ -78,7 +78,6 @@ from kluster.components.cilium.gateways import (
     sharing_annotations,
 )
 from kluster.components.dns.record import cname
-from kluster.conventions.cluster import POOL_WORKER
 from kluster.conventions.routes import (
     Apex,
     Balancer,
@@ -491,7 +490,7 @@ def _front(row: Port, gateway: str, fronts: Fronts) -> _Front:
                 )
             case SiteForward():
                 return _Front(
-                    pool=POOL_WORKER,
+                    pool=conventions.POOL_WORKER,
                     addresses=pulumi.Output.from_input(fronts.worker_gua).apply(
                         lambda gua: [str(conventions.HOMELAB_NODE_IPV4), gua]
                     ),

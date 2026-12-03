@@ -260,6 +260,7 @@ select = [
     "SIM",  # branches and context managers that say the same thing more plainly
     "RUF",  # ruff's own rules; RUF100 fails a `noqa` that suppresses nothing
     "ICN",  # import conventions; what is configured below is the member imports banned
+    "TID251",  # banned APIs, configured below; not the family whole, whose TID252 refuses the relative imports used here
 ]
 # Deliberately not selected: `S` (bandit). What it reports here is the test
 # suite's asserts and fixtures, names and arguments that look like credentials,
@@ -276,6 +277,26 @@ allowed-confusables = ["–"]
 # module and never by member (docs/style/python.md, "Repository rules"):
 # `from module import name` binds a copy the replacement never reaches.
 banned-from = ["kluster.lib.state_backend.table", "kluster.lib.workstation"]
+
+[tool.ruff.lint.per-file-ignores]
+# The hub re-exports its modules' names by path, and the modules import each
+# other by path: inside the package a name is read where it is declared.
+"src/kluster/conventions/**" = ["TID251"]
+
+# A module whose names `kluster.conventions` re-exports is never imported by
+# path, or read through, outside the package: a re-exported name has the one
+# spelling `conventions.X` (`src/kluster/conventions/__init__.py`).
+# `tests/ruff.toml` repeats these entries, since its table replaces this one.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"kluster.conventions.backup".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.cloud".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.cluster".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.dns".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.homelab".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.identity".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.outputs".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.providers".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
+"kluster.conventions.site".msg = "import `conventions` and read the name as `conventions.X` (conventions/__init__.py)"
 
 ##
 ## Type checker

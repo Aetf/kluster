@@ -65,8 +65,6 @@ from kluster.components.apps import jellyfin as jellyfin_app
 from kluster.components.apps.jellyfin import Jellyfin
 from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX
 from kluster.components.gpu import GPU_RESOURCE
-from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
     Balancer,
     Exposure,
@@ -841,7 +839,7 @@ def test_the_server_answers_the_probe_and_every_route_through_the_filter_the_fil
 
 def test_the_namespace_is_one_whose_writer_key_is_sealed() -> None:
     """It declares a claim backed up by VolSync, whose repository Secret carries the namespace's sealed writer key."""
-    assert BackupFamily.VOLSYNC in BACKED_NAMESPACES[jellyfin_app.NAME]
+    assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[jellyfin_app.NAME]
 
 
 def test_the_data_directory_is_a_backed_claim_read_by_a_mover_as_the_server(declared: Recorder) -> None:
@@ -929,7 +927,7 @@ def declare_jellyfin(**changed: Any) -> None:
     'ports',
     [
         pytest.param((), id='none'),
-        pytest.param((DISCOVERY, Port('jf-ssdp', 1900, Transports.UDP, media=Heard())), id='two'),
+        pytest.param((DISCOVERY, Port('jf-ssdp', 1900, conventions.Transports.UDP, media=Heard())), id='two'),
     ],
 )
 def test_an_exposure_without_exactly_one_raw_port_is_refused(ports: tuple[Port, ...]) -> None:
@@ -940,8 +938,10 @@ def test_an_exposure_without_exactly_one_raw_port_is_refused(ports: tuple[Port, 
 @pytest.mark.parametrize(
     'port',
     [
-        pytest.param(Port('jf-find', 7360, Transports.UDP, media=Heard()), id='another-port'),
-        pytest.param(Port('jf-find', 7359, Transports.TCP, internet=Balancer((Host('jf-find'),))), id='tcp'),
+        pytest.param(Port('jf-find', 7360, conventions.Transports.UDP, media=Heard()), id='another-port'),
+        pytest.param(
+            Port('jf-find', 7359, conventions.Transports.TCP, internet=Balancer((Host('jf-find'),))), id='tcp'
+        ),
     ],
 )
 def test_a_discovery_port_the_server_does_not_listen_on_is_refused(port: Port) -> None:

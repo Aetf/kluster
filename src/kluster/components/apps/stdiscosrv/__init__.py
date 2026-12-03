@@ -55,10 +55,10 @@ import pulumi
 import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
+from kluster import conventions
 from kluster.components.apps import Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.certificates import ISSUER
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Port, PortRedirect, unwrapped
 from kluster.lib.k8s import ApplicationNamespace, application_namespace
 from kluster.lib.versions import ImagePin
@@ -95,7 +95,7 @@ def _discovery(exposure: Exposure) -> Port:
     if len(exposure.ports) != 1:
         raise ValueError(f'the discovery server listens on one port, and its exposure holds {len(exposure.ports)}')
     (row,) = exposure.ports
-    if row.transports is not Transports.TCP:
+    if row.transports is not conventions.Transports.TCP:
         raise ValueError(
             f'the discovery server speaks HTTPS over TCP alone, and its port {row.name!r} is on {row.transports.value}'
         )

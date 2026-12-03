@@ -25,7 +25,7 @@ from typing import cast
 
 import pulumi
 
-from kluster.conventions.outputs import BOOT_VOLUME
+from kluster import conventions
 from kluster.lib import stack_outputs
 
 __all__ = (
@@ -79,9 +79,9 @@ def _not_volume_ids(value: object) -> str | None:
             said = _not_an_ocid(ocid)
             if said is not None:
                 return f'a mapping whose {node!r} entry maps {volume!r} to {said}'
-        if BOOT_VOLUME not in cast('Mapping[object, object]', volumes):
+        if conventions.BOOT_VOLUME not in cast('Mapping[object, object]', volumes):
             return (
-                f'a mapping whose {node!r} entry holds no {BOOT_VOLUME!r} volume, which is how a StackReference '
+                f'a mapping whose {node!r} entry holds no {conventions.BOOT_VOLUME!r} volume, which is how a StackReference '
                 'reads back a null: the producing stack holds no OCID for that boot volume'
             )
     return None

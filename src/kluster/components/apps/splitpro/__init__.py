@@ -53,7 +53,6 @@ from kluster.components.apps import Backend, Exposed, Fronts, declared_constrain
 from kluster.components.apps.database import API_CLIENTS, Database, Drill, Recovery, Resources, database
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
-from kluster.conventions.backup import PRECIOUS
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
     ApplicationNamespace,
@@ -453,7 +452,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             f'{name}-database',
             DATABASE,
             _DATABASE_GIB,
-            PRECIOUS,
+            conventions.PRECIOUS,
             namespace=NAMESPACE,
             image=database_image,
             dbname=DBNAME,
@@ -476,7 +475,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             f'{name}-receipts',
             _RECEIPTS,
             _RECEIPTS_GIB,
-            backed(PRECIOUS, receipts_writer_key, databases=(), images=spot_restore),
+            backed(conventions.PRECIOUS, receipts_writer_key, databases=(), images=spot_restore),
             namespace=NAMESPACE,
             uid=SPLITPRO_USER,
             constraints=self.constraints,

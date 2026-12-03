@@ -49,7 +49,6 @@ from referenced_stack import reading_back
 from kluster import conventions
 from kluster.components import talos
 from kluster.components.gateway import routing
-from kluster.conventions.cluster import POOL_WORKER
 from kluster.lib.versions import versions
 
 CONFIG_GROUP = 'kubernetes:yaml/v2:ConfigGroup'
@@ -403,12 +402,12 @@ def test_the_worker_pool_is_the_workers_two_addresses_and_selects_its_own_servic
     pinhole end at the worker's own address (rfc-008 §4.1); no other address
     belongs here, and the label is the pool's own.
     """
-    spec = _pool(applied, POOL_WORKER)
+    spec = _pool(applied, conventions.POOL_WORKER)
 
     assert sorted(block['cidr'] for block in spec['blocks']) == sorted(
         [f'{conventions.HOMELAB_NODE_IPV4}/32', f'{PUBLISHED[OUTPUTS.worker_gua]}/128']
     )
-    assert _selects_its_own_name(applied, POOL_WORKER)
+    assert _selects_its_own_name(applied, conventions.POOL_WORKER)
 
 
 # -- The baseline policy -------------------------------------------------------
@@ -453,8 +452,8 @@ def test_what_the_operator_defines_waits_for_the_chart(applied: Run) -> None:
         (OUTPUTS.cluster_endpoint_v6, '203.0.113.10', False, conventions.POOL_INTERNET),
         (OUTPUTS.vip1_private, {}, False, conventions.POOL_INTERNET),
         # Unset until the bring-up reads it off the worker's advertisement.
-        (OUTPUTS.worker_gua, None, False, POOL_WORKER),
-        (OUTPUTS.worker_gua, '192.168.70.10', False, POOL_WORKER),
+        (OUTPUTS.worker_gua, None, False, conventions.POOL_WORKER),
+        (OUTPUTS.worker_gua, '192.168.70.10', False, conventions.POOL_WORKER),
     ],
     ids=[
         'guas-unknown',

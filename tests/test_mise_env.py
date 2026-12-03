@@ -41,7 +41,7 @@ import process_sessions
 import pytest
 import yaml
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.lib import bundle as bundle_files
 from kluster.lib import stack_environment
 from kluster.lib import workstation as lib_workstation
@@ -387,14 +387,14 @@ def _runs_an_operator_stack(task: object) -> bool:
     """Whether a task's definition runs `pulumi` against an operator stack, or the driver for one."""
     return any(
         re.search(rf'(?:--stack|-s)[\s=]+{re.escape(stack)}\b|operator-stack\s+{re.escape(stack)}\b', str(task))
-        for stack in identity.OPERATOR_STACKS
+        for stack in conventions.OPERATOR_STACKS
     )
 
 
 def test_the_operator_stack_predicate_finds_each_spelling_of_one() -> None:
     """The check below can only pass if it can fail: each way a task could name an operator stack is found."""
-    assert identity.OPERATOR_STACKS
-    for stack in identity.OPERATOR_STACKS:
+    assert conventions.OPERATOR_STACKS
+    for stack in conventions.OPERATOR_STACKS:
         for run in (f'pulumi up --stack {stack}', f'pulumi preview -s {stack}', f'pulumi refresh --stack={stack}'):
             assert _runs_an_operator_stack({'run': run}), run
         assert _runs_an_operator_stack({'run': f'operator-stack {stack} plan'})

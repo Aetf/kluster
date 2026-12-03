@@ -35,7 +35,7 @@ import pinned_tools
 import process_sessions
 import pytest
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.scripts import manual_run
 from kluster.scripts.update_crds import sources
 
@@ -154,7 +154,7 @@ BASE = {
 def test_every_command_runs_under_cis_helm_environment_and_its_stacks_passphrase(tmp_path: Path) -> None:
     helm = tmp_path / 'helm'
     environments = manual_run.Environments(base=BASE, helm=helm, physical=lambda: 'physicals-own-passphrase')
-    names = identity.STACK_NAMES
+    names = conventions.STACK_NAMES
 
     handed = {stack: environments.pulumi(stack) for stack in (names.physical, names.dns, names.apps)}
 
@@ -177,7 +177,7 @@ def test_a_pulumi_environment_that_names_no_backend_is_refused(tmp_path: Path, b
         base['PULUMI_BACKEND_URL'] = backend
     environments = manual_run.Environments(base=base, helm=tmp_path, physical=lambda: 'physicals-own-passphrase')
 
-    for stack in (identity.STACK_NAMES.physical, identity.STACK_NAMES.dns):
+    for stack in (conventions.STACK_NAMES.physical, conventions.STACK_NAMES.dns):
         with pytest.raises(manual_run.NoBackend, match='names no PULUMI_BACKEND_URL'):
             _ = environments.pulumi(stack)
 

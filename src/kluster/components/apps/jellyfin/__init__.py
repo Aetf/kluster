@@ -141,8 +141,6 @@ from kluster.components.apps.storage import (
     nas_claim,
 )
 from kluster.components.gpu import GpuRequest, gpu_request
-from kluster.conventions.backup import STANDARD
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Port
 from kluster.conventions.sso import Client, Issuer
 from kluster.lib import templates
@@ -282,7 +280,7 @@ def _discovery(exposure: Exposure) -> Port:
             f'jellyfin listens for discovery on one raw port, and its exposure holds {len(exposure.ports)}'
         )
     (row,) = exposure.ports
-    if row.port != DISCOVERY_PORT or row.transports is not Transports.UDP:
+    if row.port != DISCOVERY_PORT or row.transports is not conventions.Transports.UDP:
         raise ValueError(
             f'the port {row.name!r} is {row.port} on {row.transports.protocols}, and jellyfin listens for discovery '
             f'on {DISCOVERY_PORT} on UDP alone'
@@ -354,7 +352,12 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
             f'{name}-data',
             'data',
             _DATA_SIZE,
-            backed(STANDARD, writer_key, databases=(Database(Engine.SQLITE, _DATABASE_DIR),), images=spot_restore),
+            backed(
+                conventions.STANDARD,
+                writer_key,
+                databases=(Database(Engine.SQLITE, _DATABASE_DIR),),
+                images=spot_restore,
+            ),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.derived.constraints & self.media.constraints & GPU_HOLD,

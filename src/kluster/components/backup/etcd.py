@@ -89,7 +89,6 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.backup import s3_endpoint
-from kluster.conventions.backup import max_age
 from kluster.conventions.schedule import ETCD_RESTORE_VERIFY, ETCD_SNAPSHOT
 from kluster.lib import templates
 from kluster.lib.k8s import UNCONSTRAINED, namespace, sealed_value
@@ -491,7 +490,7 @@ def _verify_environment() -> list[k8s.core.v1.EnvVarArgs]:
         'CLUSTER': conventions.CLUSTER_NAME,
         # The snapshot job's own `max_age`, which its stale alert holds the
         # last success to: a newest snapshot older than that is stale.
-        'MAX_AGE': str(int(max_age(ETCD_SNAPSHOT.period).total_seconds())),
+        'MAX_AGE': str(int(conventions.max_age(ETCD_SNAPSHOT.period).total_seconds())),
         'KEY': VERIFY_KEY,
         'CLIENT_PORT': str(VERIFY_CLIENT_PORT),
         'PEER_PORT': str(VERIFY_PEER_PORT),

@@ -90,7 +90,6 @@ import pulumi
 import pulumi_unifi as unifi
 
 from kluster import conventions
-from kluster.conventions.homelab import HOMELAB_HOST, HOMELAB_HOST_NAME
 from kluster.providers.unifi_bgp import BgpConfiguration
 from kluster.providers.unifi_zone_policy_order import ZonePolicyOrder
 from putils import Component, own_provider_opts, with_provider
@@ -952,7 +951,7 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
                 key='homelab-overlay-member',
                 protocol='udp',
                 port=conventions.overlay.HOMELAB_PORT,
-                host=HOMELAB_HOST,
+                host=conventions.HOMELAB_HOST,
             ),
         ),
     ),
@@ -966,9 +965,9 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
     # the host, so the reservation renames nothing a resolver could answer by.
     Reservation(
         key='homelab-host',
-        name=HOMELAB_HOST_NAME.partition('.')[0],
+        name=conventions.HOMELAB_HOST_NAME.partition('.')[0],
         note="kluster: the homelab overlay member's port mapping lands on this address.",
-        host=HOMELAB_HOST,
+        host=conventions.HOMELAB_HOST,
     ),
 )
 

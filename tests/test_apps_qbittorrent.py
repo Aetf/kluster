@@ -66,8 +66,6 @@ from kluster.components.apps import qbittorrent as qbittorrent_app
 from kluster.components.apps.qbittorrent import Qbittorrent, seedwatch, settings
 from kluster.components.apps.qbittorrent.seedwatch import Policy, policy_file
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting, Refused, merge
-from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
     PROXIED,
     REWRITE,
@@ -503,7 +501,7 @@ def test_seedwatch_reads_its_policy_where_the_environment_says(declared: Recorde
 
 
 def test_the_namespace_is_one_whose_writer_key_is_sealed() -> None:
-    assert BackupFamily.VOLSYNC in BACKED_NAMESPACES[qbittorrent_app.NAME]
+    assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[qbittorrent_app.NAME]
 
 
 def test_the_profile_is_the_backed_up_claim_the_server_runs_on(declared: Recorder) -> None:
@@ -952,12 +950,20 @@ def test_an_ungated_internet_side_on_either_interface_is_refused(internet: Proxi
 @pytest.mark.parametrize(
     ('peer', 'refusal'),
     [
-        pytest.param(Port('qb-peer', 41234, Transports.TCP, internet=SiteForward()), 'over TCP and over UDP', id='tcp'),
         pytest.param(
-            Port('qb-peer', 41234, Transports.TCP_AND_UDP, internet=Balancer()), "site's forward", id='balancer'
+            Port('qb-peer', 41234, conventions.Transports.TCP, internet=SiteForward()),
+            'over TCP and over UDP',
+            id='tcp',
         ),
         pytest.param(
-            Port('qb-peer', 41234, Transports.TCP_AND_UDP, lan=Vip('qb-peer')), "site's forward", id='home-alone'
+            Port('qb-peer', 41234, conventions.Transports.TCP_AND_UDP, internet=Balancer()),
+            "site's forward",
+            id='balancer',
+        ),
+        pytest.param(
+            Port('qb-peer', 41234, conventions.Transports.TCP_AND_UDP, lan=Vip('qb-peer')),
+            "site's forward",
+            id='home-alone',
         ),
     ],
 )
@@ -972,4 +978,6 @@ def test_an_exposure_other_than_one_route_and_one_peer_port_is_refused() -> None
     with pytest.raises(ValueError, match='one raw port'):
         _refused(exposure=Exposure(routes=SERVER.routes))
     with pytest.raises(ValueError, match='one route row alone'):
-        _refused(watch=Exposure(routes=WATCH.routes, ports=(Port('qb-w', 1, Transports.TCP, lan=Vip('qb-w')),)))
+        _refused(
+            watch=Exposure(routes=WATCH.routes, ports=(Port('qb-w', 1, conventions.Transports.TCP, lan=Vip('qb-w')),))
+        )

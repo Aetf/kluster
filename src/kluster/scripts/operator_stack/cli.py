@@ -24,7 +24,7 @@ from __future__ import annotations
 import argparse
 import logging
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.lib import pulumi_cli, stack_environment, workstation
 from kluster.scripts import manual_run
 from kluster.scripts.operator_stack import appliance, driver
@@ -47,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
             f'site before its first stack init -- and {driver.BACKEND_SILENT} while it does not answer.'
         ),
     )
-    _ = parser.add_argument('stack', choices=sorted(identity.OPERATOR_STACKS), help='the operator stack to run')
+    _ = parser.add_argument('stack', choices=sorted(conventions.OPERATOR_STACKS), help='the operator stack to run')
     commands = parser.add_subparsers(dest='command', required=True, metavar='command')
     _ = commands.add_parser('plan', help='preview with a refresh: exit 0 when nothing is planned, 1 when something is')
     up = commands.add_parser('up', help='preview with a refresh, then apply what it plans once confirmed')
