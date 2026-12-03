@@ -252,8 +252,8 @@ STATE_UPKEEP_BUNDLE = SealedValue(
 #: monitoring namespace, beside its push into the ops repository's secrets.
 #: Strict, because one Secret reads it under one name. Its data keys are a
 #: mover's fields (`WRITER_KEY_FIELDS`), the key's id and the key, and the
-#: dump-age check (`components.monitoring.state_backend`) mounts the Secret and
-#: reads the two as files.
+#: dump-age check (`components.monitoring.state_backend`) takes the two into
+#: its container's environment by `secretKeyRef`.
 B2_FRESHNESS_DUMPS = SealedValue(
     name='b2-freshness-dumps',
     namespace=MONITORING_NAMESPACE,

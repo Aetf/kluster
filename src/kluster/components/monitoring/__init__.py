@@ -49,11 +49,12 @@ of the scheduled-job family (`conventions.schedule.OCI_METRICS_PULL`): one older
 than its period allows raises `OciMetricsPullStale`, and one whose last run
 failed `OciMetricsPullFailed` (`rules`).
 
-**The state backend is checked from here every hour** (`state_backend`): two
-CronJobs run `state_backend_check`, a program of this repository rendered into
-a ConfigMap, in the same `oci-sdk` image. `state-backend-certificate` reads the
-server certificate off a handshake with the box and needs no credential.
-`state-backend-dumps` lists the dump prefix with the freshness key, which
+**The state backend is checked from here every hour** (`state_backend`) by
+two CronJobs, each running code of this repository rendered into one
+ConfigMap. `state-backend-certificate` runs `state_backend_check`, a program,
+in the same `oci-sdk` image, and reads the server certificate off a handshake
+with the box, which needs no credential. `state-backend-dumps` runs a script
+in rclone's image and lists the dump prefix with the freshness key, which
 `k8s-base` holds sealed (`conventions.sealed.B2_FRESHNESS_DUMPS`). Each is a
 row of the scheduled-job family
 (`conventions.schedule.STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`):
@@ -742,8 +743,9 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     `KubeconfigCopyExpiring` is built (`rules.kubeconfig_copy`).
 
     `oci_pull` is what the pull of OCI's block-volume series is declared
-    from. `oci_sdk_image` is the pin it runs, and the pin the state backend's checks
-    run.
+    from. `oci_sdk_image` is the pin it runs, and the pin the state backend's
+    certificate check runs. `dumps_image` is the pin the state backend's dump-age
+    check runs, rclone's.
 
     `freshness_key` is the ciphertext the stack's configuration holds for
     `conventions.sealed.B2_FRESHNESS_DUMPS`, which the dump-age check reads.
@@ -765,6 +767,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         bucket_image: ImagePin,
         oci_pull: OciPull,
         oci_sdk_image: ImagePin,
+        dumps_image: ImagePin,
         freshness_key: Mapping[str, str],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -990,10 +993,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=state_backend.CHECKS_CONFIGMAP, namespace=self.namespace.metadata.name
             ),
-            data={
-                state_backend.PROGRAM_FILE: state_backend.PROGRAM,
-                state_backend.SETTINGS_FILE: state_backend.settings(),
-            },
+            data=state_backend.checks_files(),
             opts=self.child_opts(depends_on=[self.namespace]),
         )
         # Behind what its pod mounts.
@@ -1013,13 +1013,13 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             ciphertext=freshness_key,
             opts=self.child_opts(depends_on=[*after, self.namespace]),
         )
-        # Behind what its pod mounts: the program's ConfigMap and the key.
+        # Behind what its pod reads: the script's ConfigMap and the key.
         self.state_backend_dumps = k8s.batch.v1.CronJob(
             f'{name}-{schedule.STATE_BACKEND_DUMPS.cronjob}',
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=schedule.STATE_BACKEND_DUMPS.cronjob, namespace=self.namespace.metadata.name
             ),
-            spec=state_backend.dumps_cronjob_spec(image=oci_sdk_image, constraints=UNCONSTRAINED),
+            spec=state_backend.dumps_cronjob_spec(image=dumps_image, constraints=UNCONSTRAINED),
             opts=self.child_opts(depends_on=[self.state_backend_checks, self.freshness_key]),
         )
 

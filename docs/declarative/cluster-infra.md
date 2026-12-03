@@ -242,17 +242,18 @@ classes its objects fall into (§1.2):
     `OciMetricsPullFailed`, and a pull older than an hour and a half
     `OciMetricsPullStale` (operations.md §6.3).
     **The state backend is checked every hour**, each of its two checks
-    a CronJob of its own, a free pod. Both run one program of this
-    repository, rendered into a `ConfigMap` beside the settings it
-    reads, in the same `oci-sdk`
-    image, whose Debian base carries the `openssl` one of them runs
-    (physical/state-backend.md §6). `state-backend-certificate` reads
-    the server certificate off a Postgres STARTTLS handshake with the
-    appliance and holds the leaf to the alert margin and the address;
-    it needs no credential and reads no CA. `state-backend-dumps` lists
-    the appliance's dump prefix in B2 with the freshness key, sealed in
-    the monitoring namespace (§1.1), which its pod alone mounts, and
-    holds the newest dump's age to the dumps' greatest age. Each prints
+    a CronJob of its own, a free pod, each running code of this
+    repository rendered into one `ConfigMap` (physical/state-backend.md
+    §6). `state-backend-certificate` runs a program, beside the settings
+    it reads, in the same `oci-sdk` image, whose Debian base carries the
+    `openssl` it runs: it reads the server certificate off a Postgres
+    STARTTLS handshake with the appliance and holds the leaf to the
+    alert margin and the address; it needs no credential and reads no
+    CA. `state-backend-dumps` runs a script in `rclone`'s image
+    (`versions:image-state-backend-dumps`): it lists the appliance's
+    dump prefix in B2 with the freshness key, sealed in the monitoring
+    namespace (§1.1), which reaches its container alone, and holds the
+    newest dump's age to the dumps' greatest age. Each prints
     every finding with its playbook and fails the run on any, and each
     is a row of the family: a failed run raises
     `StateBackendCertificateFailed` or `StateBackendDumpsFailed`, and a

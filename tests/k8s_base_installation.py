@@ -187,6 +187,7 @@ VERSIONS_CONFIG = {
     'versions:image-etcd-backup': f'registry.example.invalid/talos-backup:v9.18.0@sha256:{"5" * 64}',
     'versions:image-etcd-verify': f'registry.example.invalid/etcd-age:v9.19.0-{"c" * 12}@sha256:{"7" * 64}',
     'versions:image-etcd-verify-bucket': f'registry.example.invalid/rclone:9.21.0@sha256:{"9" * 64}',
+    'versions:image-state-backend-dumps': f'registry.example.invalid/rclone:9.27.0@sha256:{"9" * 32}{"0" * 32}',
     'versions:image-volsync-mover': f'registry.example.invalid/volsync:9.20.0@sha256:{"8" * 64}',
     'versions:image-postgres-client': f'registry.example.invalid/postgres-client:99-{"b" * 12}@sha256:{"6" * 64}',
     'versions:image-volume-judge': f'registry.example.invalid/volume-judge:99-{"d" * 12}@sha256:{"a" * 64}',

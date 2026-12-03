@@ -1071,9 +1071,14 @@ shell on it:
     thing that needs it, which is the only thing that cares.
 -   **The cluster checks the box every hour, twice.** Each check is a
     CronJob of its own in `monitoring`, a free pod the scheduler places
-    on any node: `state-backend-certificate` and `state-backend-dumps`. Both run one
-    program (`components.monitoring.state_backend_check`) in the
-    `oci-sdk` image. They are the cluster's under ci.md §3's rule,
+    on any node: `state-backend-certificate` and `state-backend-dumps`.
+    The certificate check is a program
+    (`components.monitoring.state_backend_check`) in the `oci-sdk`
+    image, and the dumps check a script
+    (`components/monitoring/state-backend-dumps.sh`) in `rclone`'s image,
+    the client every program here reads a bucket with
+    (`kluster.lib.bucket`); one `ConfigMap`, `state-backend-checks`,
+    carries both. They are the cluster's under ci.md §3's rule,
     since neither gives an unmerged ref's runs anything they do not
     already hold. Each is a row of the
     scheduled-job family (`conventions.schedule.STATE_BACKEND_CERTIFICATE`
@@ -1096,8 +1101,9 @@ shell on it:
     landing dumps. A run retries twice before its Job fails: both
     checks cross the internet, a dropped connection is no finding, and
     a finding repeats on every retry. Every threshold, the address and
-    the prefix are rendered from `settings` into the jobs' settings
-    file, so a change to one reaches the cluster with `up-k8s-base`.
+    the prefix are rendered from `settings`, into the certificate
+    check's settings file and the dumps check's environment, so a change
+    to one reaches the cluster with `up-k8s-base`.
     -   **Certificate.** `openssl s_client -connect <ADDRESS>:5432
         -starttls postgres -showcerts` — the same handshake the
         stack's readiness wait makes, credential-free because the
@@ -1117,12 +1123,14 @@ shell on it:
         for `ci` and `operator`, the next run of the state table's
         daily upkeep for `upkeep` — out of a network probe's reach by
         design. This pod holds no credential.
-    -   **Dumps.** Authorize as the freshness key (credentials.md §3,
-        `B2 freshness key (state dumps)`, the Secret
-        `monitoring/b2-freshness-dumps`, which this pod alone mounts)
-        on B2's v3 API, which names the one bucket the key is confined
-        to, list `pulumi-state/` page by page, and take the newest
-        object's stamp: older than `settings.DUMP_MAX_AGE` (§5) is
+    -   **Dumps.** List everything under `pulumi-state/` in
+        `settings.B2_BUCKET` over B2's S3-compatible API, with
+        `rclone lsf --recursive --files-only` as the freshness key
+        (credentials.md §3, `B2 freshness key (state dumps)`, the
+        Secret `monitoring/b2-freshness-dumps`, whose two halves reach
+        this container's environment alone, by `secretKeyRef`), and
+        take the newest object's stamp: older than
+        `settings.DUMP_MAX_AGE` (§5) is
         stale, into §7.3, whose restore path doubles as the diagnosis
         start. A box replaced and never restored reads as stale once
         that age has passed, because its nightly refuses an archive
@@ -1138,10 +1146,12 @@ shell on it:
         by its name, since nothing but the appliance's uploader can
         write there; all three go to §7.3. Names and their stamps are
         the whole of what the key can see: never a byte of a dump. A
-        key B2 refuses, at the authorization or at the listing, or one
-        confined to no bucket, is a failure of its own, into the mint
-        (credentials.md §4), named by its Secret and never by its id.
-        So is B2 not answering at all, which points back here rather
+        key B2 refuses, a listing it answers with 401 or 403, whose
+        line names the S3 code (`AccessDenied`, `InvalidAccessKeyId`,
+        `SignatureDoesNotMatch` and the like), is a failure of
+        its own, into the mint (credentials.md §4), named by its Secret
+        and never by its id. So is any other failure of the listing, B2
+        not answering, which points back here rather
         than at a playbook: the outage is B2's and not the box's,
         nothing is known about the dumps that run, and the next run is
         the retry.
@@ -1209,10 +1219,11 @@ the CronJob `state-backend-certificate`, the certificate check above.
     measured and its playbook: the newest dump older than
     `settings.DUMP_MAX_AGE`, no dump under the prefix, or an object
     there not named like a dump, each into §7.3; a freshness key B2
-    refuses, or one confined to no bucket, into the mint,
-    `credentials derived b2-freshness-dumps mint` (credentials.md §4).
-    B2 not answering at all points back here: the outage is B2's, and
-    the next run is the retry.
+    refuses, a listing it answers with 401 or 403, into the mint, `credentials derived b2-freshness-dumps
+    mint` (credentials.md §4). B2 not answering points back here: the
+    outage is B2's, and the next run is the retry. The lines `rclone`
+    prints above the verdict name the S3 error code or the network
+    error.
 2.  **A run with no verdict line** is a pod that never started: it
     waits on the `ConfigMap` `state-backend-checks`, or on the Secret
     `b2-freshness-dumps`, which a SealedSecret the controller cannot

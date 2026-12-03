@@ -91,6 +91,11 @@ config:
   # the program a ConfigMap of the monitoring component's. The digest is the
   # image index's.
   versions:image-oci-sdk: ghcr.io/aetf/oci-sdk:2.191.0-cc74b1a9273b@sha256:475a520f8c5b876b4470466152aa2386be41ac6452e0705aa75d18c52b888582
+  # The state backend's dump-age check, which lists the dump prefix of the
+  # appliance's bucket: rclone's own image, whose busybox runs the check's
+  # script, a ConfigMap of the monitoring component's (`kluster.lib.bucket`).
+  # The digest is the image index's.
+  versions:image-state-backend-dumps: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
   # The runtime the state table's daily upkeep runs in: the interpreter and the
   # Postgres client at the state backend's major, built by this repository
   # (`docker/postgres-client.conf`), with the program a ConfigMap of the
