@@ -9,9 +9,7 @@ owes after a replacement it took no dump for. `census` reads what the state
 table holds, prunes the rows nothing reads and holds every value to the
 ceiling the pooler's cap is derived for, `render` renders a scratch
 box for the rebuild drill, `ssh` logs in for diagnosis, `bundle` writes a
-client bundle, and `pins` checks the pinned artifacts. `release-lock` is the
-command written to run somewhere other than a workstation: the step of a
-deploy job that deletes the lock its own `pulumi up` left (`locks.py`).
+client bundle, and `pins` checks the pinned artifacts.
 """
 
 from __future__ import annotations
@@ -19,7 +17,6 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import logging
-import socket
 import sys
 import tempfile
 from pathlib import Path
@@ -36,7 +33,7 @@ from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
 from kluster.scripts.credentials.pulumi_config import SlotRefused
 from kluster.scripts.credentials.workstation import WorkstationError
 
-from . import census, config, locks, provision
+from . import census, config, provision
 
 log = logging.getLogger(__name__)
 
@@ -155,36 +152,6 @@ def build_parser() -> argparse.ArgumentParser:
         help='the client bundle whose connection string to read the state table over',
     )
 
-    # What a deploy's `Up` step runs after its `pulumi up` (framework/ci.md
-    # §3.3). Needs no offline database: the client bundle is the whole
-    # credential.
-    releasing = actions.add_parser(
-        'release-lock',
-        help='delete the lock a stack holds for the pulumi process this machine started, and no other',
-        description=locks.__doc__,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=(
-            'exit status: 0 the backend answered, and the stack holds no lock that process took; '
-            f'1 the backend did not answer within {locks.duration(locks.WAIT)}, or the bundle is missing.'
-        ),
-    )
-    _ = releasing.add_argument('--stack', required=True, help='the stack, as `pulumi --stack` names it')
-    _ = releasing.add_argument(
-        '--start-file',
-        type=Path,
-        required=True,
-        help=(
-            'the file recorded before the pulumi process started: its pid, then the time in seconds since the '
-            'epoch, on one line; a missing one proves no lock'
-        ),
-    )
-    _ = releasing.add_argument(
-        '--bundle',
-        type=Path,
-        default=workstation.bundle_dir(),
-        help='the client bundle whose connection string to read the locks over',
-    )
-
     restore = actions.add_parser('restore', help='feed a dump into a box that serves no stack')
     _ = restore.add_argument('dump', type=Path, help='an age-encrypted dump, or a raw pg_dump custom-format archive')
     # The unattended drill (§7.3) runs in the ops repo with one age key in a
@@ -298,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error('--yes deletes what --prune-superseded or --prune-expired lists, and is nothing without one')
 
     # One dispatch, and the kit is opened by the arms that need it rather than
-    # before them: `pins`, `ssh`, `census`, `release-lock` and a drill's `restore
+    # before them: `pins`, `ssh`, `census` and a drill's `restore
     # --identity-file` run on machines that have no offline database, and
     # asking for one would fail before the command started.
     def kit() -> KdbxStore:
@@ -321,13 +288,6 @@ def main(argv: list[str] | None = None) -> int:
                     ceiling=args.ceiling,
                     yes=args.yes,
                     out=sys.stdout,
-                )
-            case 'release-lock':
-                return locks.release(
-                    state.connection(args.bundle),
-                    stack=args.stack,
-                    start=locks.read_start(args.start_file),
-                    hostname=socket.gethostname(),
                 )
             case 'restore' if args.identity_file is not None:
                 return _restore(
