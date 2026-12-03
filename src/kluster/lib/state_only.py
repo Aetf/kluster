@@ -45,8 +45,8 @@ engine, compares its plaintext, and a change to its value alone is a step.
 **A value prints as the CLI serialized it**, and the CLI serializes a secret
 as the literal `SECRET` unless it is asked to show secrets, which nothing
 here asks. A secret in the event log is an object carrying the secret
-signature (`SECRET_SIG`), and it prints as `SECRET` whatever it holds beside
-the signature.
+signature (`pulumi_engine.SECRET_SIGNATURE`), and it prints as `SECRET`
+whatever it holds beside the signature.
 
 **This module is a layer that stands in for a flag the CLI does not have**
 (style/README.md, "A workaround for an upstream defect is a layer of its
@@ -60,8 +60,8 @@ or exists only so that they can be read, in either caller. Today that is:
 -   this module, but for `REFUSED`, which every route below still reads,
     and which moves to the reader that survives;
 -   `src/kluster/scripts/stack_plan/`, the `stack-plan` entry in
-    `pyproject.toml`'s `[project.scripts]`, its name in `AGENTS.md`'s list
-    of console scripts, and every step that runs `stack-plan`;
+    `pyproject.toml`'s `[project.scripts]`, and every step that runs
+    `stack-plan`;
 -   in `src/kluster/scripts/operator_stack/driver.py`, how `Run._unrefreshed`
     reads the preview: the document and the event log, the temporary
     directory that holds the log, the section it prints, and the refusal
@@ -77,7 +77,7 @@ or exists only so that they can be read, in either caller. Today that is:
     preview's fields and of the refusals only its reading makes, the case
     that holds the preview is given no `doing`
     (`test_the_preview_without_a_refresh_is_given_no_progress_of_its_own`),
-    the `state_only.DEBUG_COMMANDS_ENV` entry of `SET_BY_THE_DRIVER`, the
+    the `pulumi_engine.DEBUG_COMMANDS_ENV` entry of `SET_BY_THE_DRIVER`, the
     fake's support for them (`Unrefreshed`, `SUMMARY`, the `--refresh` dispatch in
     `FakePulumi.events` and `FakePulumi._without_refresh`,
     `FakePulumi.previewed_without_refresh`), the pass-through of a
@@ -131,14 +131,13 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
 **Deleting the layer**, on the bump that meets the condition:
 
 -   **deletes** this module, `stack-plan`'s package, its
-    `[project.scripts]` entry and its `AGENTS.md` name (both serialized
-    files, so the removal is one pull request holding both), its two test
-    modules, the driver's fake-`pulumi` cases of the second preview's fields
-    and of the refusals only its reading makes, with `Unrefreshed` and
-    `SUMMARY`, the case that holds the preview is given no `doing`, the
-    `DEBUG_COMMANDS_ENV` entry of `SET_BY_THE_DRIVER`, `progress.py`'s
-    paragraph on the preview's narration, and
-    the testing.md §8 paragraph and census entry;
+    `[project.scripts]` entry, its two test modules, the driver's
+    fake-`pulumi` cases of the second preview's fields and of the refusals
+    only its reading makes, with `Unrefreshed` and `SUMMARY`, the case that
+    holds the preview is given no `doing`, the
+    `pulumi_engine.DEBUG_COMMANDS_ENV` entry of `SET_BY_THE_DRIVER`,
+    `progress.py`'s paragraph on the preview's narration, and the
+    testing.md §8 paragraph and census entry;
 -   **rewrites** the command in every step that runs `stack-plan`;
     `Run._unrefreshed`, to run `pulumi preview --expect-no-changes` with no
     refresh and read 0, 7 or anything else, keeping `REFUSED`, now its own,
@@ -176,6 +175,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast, final
 
+from kluster.lib import pulumi_engine
 from kluster.lib.dependency_sets import by_members
 
 #: The fields of a resource's state that an `up` of a `same` step does not
@@ -184,13 +184,6 @@ from kluster.lib.dependency_sets import by_members
 #: `sourcePosition` and `stackTrace` say where the registration sits, and move
 #: with every edit above it. Every other field is compared.
 EXCLUDED = frozenset({'id', 'outputs', 'sourcePosition', 'stackTrace'})
-
-#: The key under which an engine event's property value names its special
-#: kind, and the kind that makes it a secret (`sig.Key` and `sig.Secret`,
-#: sdk/go/common/resource/sig). An asset or an archive carries the same key
-#: under kinds of its own.
-SIG_KEY = '4dabf18193072939515e22adb298388d'
-SECRET_SIG = '1b47061264138c4ac30d75fd1eb44270'
 
 #: How the CLI prints a secret it is not asked to show.
 SECRET = '[secret]'
@@ -384,7 +377,7 @@ def _fields(
 
 def _map_or_absent(value: object) -> bool:
     """Absent, or a map of keys: not a secret, an asset or an archive, which are values whole."""
-    return value is ABSENT or (isinstance(value, dict) and SIG_KEY not in value)
+    return value is ABSENT or (isinstance(value, dict) and pulumi_engine.SIGNATURE_KEY not in value)
 
 
 def _same(before: object, after: object) -> bool:
@@ -398,7 +391,7 @@ def _masked(value: object) -> object:
     """`value` with every secret in it replaced by `SECRET`."""
     if isinstance(value, dict):
         entry = cast('dict[str, object]', value)
-        if entry.get(SIG_KEY) == SECRET_SIG:
+        if pulumi_engine.is_secret(entry):
             return SECRET
         return {key: _masked(inner) for key, inner in entry.items()}
     if isinstance(value, list):
@@ -422,14 +415,9 @@ def section(stack: str, found: Sequence[Change]) -> str:
 #: planned (`ExitNoChanges`, sdk/go/common/util/cmdutil/exit.go).
 REFUSED = 7
 
-#: The variable that makes the CLI take `--event-log`, the flag the Automation
-#: API reads its events through: without it the flag is unknown and the run
-#: fails.
-DEBUG_COMMANDS_ENV = 'PULUMI_DEBUG_COMMANDS'
-
 #: What the second preview's environment adds to its caller's, on that run
-#: alone.
-ENVIRONMENT = {DEBUG_COMMANDS_ENV: 'true'}
+#: alone: the variable that makes the CLI take `--event-log`.
+ENVIRONMENT = {pulumi_engine.DEBUG_COMMANDS_ENV: 'true'}
 
 
 def arguments(events: Path) -> list[str]:

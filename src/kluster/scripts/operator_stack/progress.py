@@ -58,6 +58,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from kluster.lib import pulumi_engine
+
 log = logging.getLogger(__name__)
 
 #: How long a run may look still before the driver says what it is waiting on,
@@ -68,8 +70,8 @@ INTERVAL = 30
 #: counted.
 NAMED = 3
 
-#: The variable `pulumi` registers `--event-log` under, and the flag.
-DEBUG_COMMANDS_ENV = 'PULUMI_DEBUG_COMMANDS'
+#: The flag that has the CLI write the engine's events to a file; the CLI
+#: knows it only under `pulumi_engine.DEBUG_COMMANDS_ENV`.
 EVENT_LOG_FLAG = '--event-log'
 #: What takes the non-interactive display's dots away and leaves its lines.
 SUPPRESS_PROGRESS_FLAG = '--suppress-progress'
@@ -299,7 +301,7 @@ def observed(doing: str, *, shown: bool, clock: Callable[[], float]) -> Generato
 
         yield Observation(
             args=[EVENT_LOG_FLAG, str(events.path), *([SUPPRESS_PROGRESS_FLAG] if shown else [])],
-            env={DEBUG_COMMANDS_ENV: 'true'},
+            env={pulumi_engine.DEBUG_COMMANDS_ENV: 'true'},
             beat=beat,
         )
     finally:

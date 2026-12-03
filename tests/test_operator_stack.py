@@ -72,7 +72,7 @@ from memory_keyring import MemoryKeyring, installed
 from scratch_projects import cli_directories
 
 from kluster import conventions
-from kluster.lib import acquisition, bundle, pulumi_cli, stack_environment, state_only, workstation
+from kluster.lib import acquisition, bundle, pulumi_cli, pulumi_engine, stack_environment, state_only, workstation
 from kluster.lib.state_backend import permission, settings, state, table
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import derived, escrow
@@ -112,13 +112,13 @@ SET_BY_THE_DRIVER = {
     'PULUMI_DIY_BACKEND_DISABLE_CHECKPOINT_BACKUPS',
     *stack_environment.state_switches(),
     driver.STREAMING_JSON_ENV,
-    state_only.DEBUG_COMMANDS_ENV,
+    pulumi_engine.DEBUG_COMMANDS_ENV,
     bundle.CA_ENV,
     bundle.CERT_ENV,
     bundle.KEY_ENV,
 }
 SLOT_URL = 'postgres://operator@192.0.2.10:5432/pulumi_state'
-SECRET_SIG = {checkpoint.SECRET_SIG: checkpoint.SECRET_MARK}
+SECRET_ENVELOPE = {pulumi_engine.SIGNATURE_KEY: pulumi_engine.SECRET_SIGNATURE}
 
 GIT_ENV = {
     'GIT_CONFIG_GLOBAL': os.devnull,
@@ -368,11 +368,11 @@ def _export(resources: list[dict[str, Any]], *, time: str = 't0') -> dict[str, A
 
 
 def _ciphertext(text: str) -> dict[str, str]:
-    return {**SECRET_SIG, 'ciphertext': f'v1:{len(text)}:not-a-real-ciphertext'}
+    return {**SECRET_ENVELOPE, 'ciphertext': f'v1:{len(text)}:not-a-real-ciphertext'}
 
 
 def _plaintext(value: object) -> dict[str, str]:
-    return {**SECRET_SIG, 'plaintext': json.dumps(value)}
+    return {**SECRET_ENVELOPE, 'plaintext': json.dumps(value)}
 
 
 # --------------------------------------------------------------------------
@@ -2448,9 +2448,9 @@ def test_a_marking_the_real_engine_makes_below_the_top_is_found_once_lost(
     # as a string, the input of that name is an object with a secret inside
     # it rather than an envelope: the output is marked for a secret anywhere
     # under the input.
-    assert checkpoint.envelope(_at(resource, place))
-    assert not checkpoint.envelope(_at(resource, parent))
-    assert checkpoint.envelope(_at(resource, place.replace('outputs', 'inputs', 1))) is input_whole
+    assert pulumi_engine.is_secret(_at(resource, place))
+    assert not pulumi_engine.is_secret(_at(resource, parent))
+    assert pulumi_engine.is_secret(_at(resource, place.replace('outputs', 'inputs', 1))) is input_whole
     assert checkpoint.undeclared(document) == []
 
     _at(resource, parent)[key] = value
@@ -2471,7 +2471,7 @@ def test_the_real_engine_leaves_an_additional_secret_outputs_input_in_the_clear_
 
     # What the pinned engine writes for an ordinary program: the output
     # marked, the input of the same name as the program passed it.
-    assert checkpoint.envelope(resource['outputs']['x'])
+    assert pulumi_engine.is_secret(resource['outputs']['x'])
     assert resource['inputs']['x'] == ECHOED
     assert checkpoint.undeclared(document) == [
         checkpoint.Finding(f'{resource["urn"]} inputs.x', checkpoint.Kind.DECLARED_INPUT, input_to_mark='x')
@@ -2481,7 +2481,7 @@ def test_the_real_engine_leaves_an_additional_secret_outputs_input_in_the_clear_
     # write holds it as ciphertext.
     document, resource = _echo_up(echo, 'marked')
 
-    assert checkpoint.envelope(resource['inputs']['x'])
+    assert pulumi_engine.is_secret(resource['inputs']['x'])
     assert checkpoint.undeclared(document) == []
 
 
@@ -2586,7 +2586,7 @@ def _expiring(at: dt.datetime) -> dict[str, Any]:
     metadata = {
         'op': 'same',
         'urn': 'urn:stack',
-        'type': preview.STACK_TYPE,
+        'type': pulumi_engine.STACK_TYPE,
         'old': {'outputs': outputs},
         'new': {'outputs': outputs},
     }

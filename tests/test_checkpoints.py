@@ -14,6 +14,10 @@ whose input of the same name holds ciphertext anywhere, read down through
 objects as the engine reads them. The other check, no secret value in the
 clear, needs the stack's secrets in the clear, which CI does not hold.
 
+The engine's stack type is held to the same files: each records one
+resource of `pulumi_engine.STACK_TYPE`, the stack, which is what a preview's
+read of the stack's outputs and the drill's scope look for by that type.
+
 And `.gitignore` is held to the layout: what a `file://` backend writes beside
 a checkpoint and keeps on the machine stays out of every change, and the two
 files that travel do not.
@@ -30,7 +34,7 @@ from typing import Any
 import process_sessions
 import pytest
 
-from kluster.lib import stack_environment
+from kluster.lib import pulumi_engine, stack_environment
 from kluster.scripts.operator_stack import checkpoint
 
 ROOT = Path(__file__).parent.parent
@@ -60,8 +64,17 @@ def test_no_committed_checkpoint_holds_a_declared_secret_in_the_clear() -> None:
     assert findings(ROOT) == []
 
 
+def test_each_committed_checkpoint_records_its_stack_under_the_engines_stack_type() -> None:
+    paths = committed_checkpoints(ROOT)
+
+    assert paths
+    for path in paths:
+        types = [resource.get('type') for resource in checkpoint.resources(json.loads(path.read_text()))]
+        assert types.count(pulumi_engine.STACK_TYPE) == 1, path
+
+
 def _ciphertext() -> dict[str, str]:
-    return {checkpoint.SECRET_SIG: checkpoint.SECRET_MARK, 'ciphertext': 'v1:c2VjcmV0'}
+    return {pulumi_engine.SIGNATURE_KEY: pulumi_engine.SECRET_SIGNATURE, 'ciphertext': 'v1:c2VjcmV0'}
 
 
 def _lay_out(root: Path, resources: list[dict[str, Any]], pending: list[dict[str, Any]] | None = None) -> Path:
@@ -111,7 +124,7 @@ def _lay_out(root: Path, resources: list[dict[str, Any]], pending: list[dict[str
             {
                 'urn': 'urn:key',
                 'inputs': {},
-                'outputs': {'key': {checkpoint.SECRET_SIG: checkpoint.SECRET_MARK, 'plaintext': '"k"'}},
+                'outputs': {'key': {pulumi_engine.SIGNATURE_KEY: pulumi_engine.SECRET_SIGNATURE, 'plaintext': '"k"'}},
             },
             'urn:key outputs.key: is a secret envelope holding its plaintext',
         ),
