@@ -1,8 +1,7 @@
 """The manual-run preflight, CI's Helm environment and the per-stack environment, as `manual_run` gives them.
 
 The preflight's refusals are held here once, over the words a tool would
-pass through to `pulumi` and the checkout it would run from; each tool's own
-module holds that it calls it.
+pass through to `pulumi` and the checkout it would run from.
 
 The caller of each case carries a Helm configuration of its own, the way a
 workstation's shell does: homes elsewhere, and variables that name one of
@@ -15,10 +14,7 @@ passphrase and the caller's backend, and one that names no backend is
 refused.
 
 A ^C is the child's to answer when `started_leaving_sigint` starts it, held
-here once: `attached`, `operator-stack`'s driver and the drill start their
-commands through it. The main check, `manual_run.require_main`, and the
-attached run are held where their callers are: `test_operator_stack.py` and
-`test_ci_stack.py`, over a scratch forge and its clones, and `test_drill.py`.
+here once, over a child that answers it the way `pulumi` does.
 """
 
 from __future__ import annotations

@@ -1,23 +1,13 @@
 """Running the `pulumi` CLI as a tool, rather than as the engine of the program being run.
 
-Its callers ask `pulumi` something about a stack or a backend: the
-`credentials` commands, which write a stack's committed configuration; the
-appliance's restore, which asks a backend which stacks it serves
-(`kluster.lib.state_backend.state`), from `state-backend restore` and from
-the hook the replacement runs inside the `state-backend` program
-(`kluster.components.state_backend.hooks`); and the reads of the
-`operator-stack` driver and of `perf`. Each runs the pinned CLI (`mise.toml`)
-rather than the automation API, from the checkout that holds `Pulumi.yaml`,
-so the runner and that lookup live here, below all of them.
+A run is one command of the pinned CLI (`mise.toml`), whose standard output
+is its answer, started from the checkout that holds `Pulumi.yaml`
+(`project_dir`) with the environment it is handed whole (`run_pulumi`).
 
 A refusal is `PulumiRefused`, a run that outlasts its bound included, which is
-refused as its own kind of it (`StoppedAtBound`). It quotes the run's standard
-error and never its standard output, which is the command's answer and can
-carry secrets: a `--show-secrets` read, a stack export. Each caller says what a
-refusal means in its own terms: the `credentials` package turns it into a
-slot that would not take the value (`SlotRefused`), and a run stopped at its
-bound into a backend that did not answer in time; the restore turns either
-into a step that did not happen.
+refused as its own kind of it (`StoppedAtBound`). A refusal quotes the run's
+standard error and never its standard output, which is the command's answer
+and can carry secrets: a `--show-secrets` read, a stack export.
 """
 
 from __future__ import annotations
@@ -54,8 +44,7 @@ class StoppedAtBound(PulumiRefused):
     Its own type because it says nothing about the stack the run asked about:
     no answer came back at all, which is how a backend whose traffic is
     dropped looks from here. Asking that backend anything else is another
-    wait of the same length for the same silence, so a caller that would ask
-    again after a refusal tells this one apart by type.
+    wait of the same length for the same silence.
     """
 
 
@@ -74,7 +63,7 @@ def run_pulumi(
     needs a home directory and a PATH like any other tool, so a caller that
     adds the variables opening a stack's state lays them over its own
     environment at the call (`os.environ | {...}`), and one that keeps some
-    of its own out (`stack_environment.process`) hands over what it kept.
+    of its own out hands over what it kept.
     A secret value travels on `stdin`: an argument would put it in the process
     table of a shared machine.
 
@@ -158,8 +147,8 @@ def project_dir() -> Path:
     The checkout this package runs from (`workstation.repo_root`), so a command
     works from any working directory: the file it reads or writes is a file in
     *this* repository, not in whatever tree the operator happens to stand in.
-    Refused as `PulumiRefused` whichever way it fails, because that is the one
-    refusal a caller of this module translates into its own.
+    Refused as `PulumiRefused` whichever way it fails, the one refusal this
+    module raises.
     """
     try:
         root = workstation.repo_root()

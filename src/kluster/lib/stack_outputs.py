@@ -32,8 +32,7 @@ refusal -- `not_a_mapping` where a mapping goes, `not_a_string` where a string
 goes, `not_a_name` where a mapping's key goes. Each answers with that
 sentence, or `None` for a value of its shape, and the reader raises its own
 refusal with the sentence in it. A missing key is caught only where the
-reader knows to expect it, so that check stays with each reader. Today's
-readers are `kluster.lib.stack_addresses` and `kluster.lib.stack_volumes`.
+reader knows to expect it, so that check stays with each reader.
 """
 
 from __future__ import annotations
@@ -83,8 +82,7 @@ def not_a_mapping(value: object) -> str | None:
 def not_a_string(value: object) -> str | None:
     """What `value` is, in words, if it is not a non-empty string; `None` if it is one.
 
-    A non-empty string is what a reader parses further, as the address or the
-    identifier it reads.
+    A non-empty string is what a reader parses further.
     """
     if isinstance(value, str):
         return None if value else 'an empty string'
