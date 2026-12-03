@@ -124,7 +124,14 @@ which proves the route, the flow rules' leg and the gateway's
 forwarding before the stack runs. One resolver down fails only its own
 rewrites; both down, or no path to them, fails the job at its join,
 naming the targets. Both the route and the wait run under the join's
-one deadline. The route grants nothing the flow rules do not: they
+one deadline, as does the join's own wait for its service to answer
+before it joins. The deadline only ends a wait: what ends one early is
+the answer it waits for, and what the deadline ends it in is an error
+naming what never answered and how long it was waited for. Each wait is
+a subcommand of `kluster.scripts.zt_reading`, which the action runs by
+path from the checkout under the runner's own `python3` and its
+standard library, since the runner has no environment of this
+project's at those steps. The route grants nothing the flow rules do not: they
 admit `ci-dns` to exactly those two addresses on the API port, and
 whatever else the runner dials through the route is dropped at the
 first hop. `test_workflow_shape` holds every `dns` join's routes and
@@ -134,10 +141,8 @@ each of which has to answer before the join returns.
 
 **Every join ends in a reading, whether it passed or not**, so that a
 run that reached the home and one that did not can be compared on the
-same terms. The action's last step runs `kluster.scripts.zt_reading`
-by path from the checkout, under the runner's own `python3` and its
-standard library, since the runner has no environment of this
-project's at that step. It prints one `zt-reading:` line, shown wrapped
+same terms. The action's last step runs the same script's `reading`
+the same way, which prints one `zt-reading:` line, shown wrapped
 here for a `physical` run:
 
     zt-reading: member=ci-physical

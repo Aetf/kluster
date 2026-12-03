@@ -1,8 +1,25 @@
-"""The join's reading: how the run reaches each member it dials, and the overlay's MTU.
+"""The ZeroTier join's waits, and its reading of how the run reaches each member it dials.
 
-`action.yml` runs `reading` once a join has reached its targets or given up,
-passing or failing, and prints one `zt-reading:` line, so a run that could not
-reach the home and one that could are read side by side. A job that joined
+**The waits.** A join waits three times, and each wait ends at the one deadline
+the join's clock sets (`--deadline`, in seconds since the epoch). The deadline
+is a wall-clock instant because it is shared across steps, and it is only ever
+a cutoff: what ends a wait early is the event it waits for, and what the
+deadline ends is the wait, in an error naming what never came and how long it
+was waited for. A deadline the clock did not set, an empty one, is refused by
+name before anything is touched.
+
+* `join` installs the member's identity, starts the service, waits for it to
+  answer on its local control port, and joins the network.
+* `install-routes` installs each of the run's own routes once its next hop is
+  on a link of this host.
+* `wait` waits for the targets the run dials to accept a TCP connection.
+
+Everything a wait does to the host -- a command, a connect, the clock -- goes
+through one `Runner`, so each is a function a caller can stand in for.
+
+**The reading.** `reading` runs once a join has reached its targets or given
+up, passing or failing, and prints one `zt-reading:` line, so a run that could
+not reach the home and one that could are read side by side. A job that joined
 runs `again` as its last step once a later step has failed, which prints the
 same reading as a `zt-reading(at-failure):` line: the paths as they stood when
 the job failed, not only at the join. The line answers two questions:
@@ -24,13 +41,13 @@ A field the reading could not read is the failure as one word: an `OSError`'s
 `timeout` still prints what it had read by then, marked `cut=timeout`.
 
 The repository is public, so its logs are: nothing printed carries the address
-or port of a physical path. `redact` is the one filter, every line the reading
-prints passes through it whichever label it carries, and `action.yml` routes
-its own `zerotier-cli peers` dump through it too.
+or port of a physical path. `redact` is the one filter: every line the reading
+prints passes through it whichever label it carries, and so does the `peers`
+listing a wait prints.
 
-It is the `zt-reading` console script, and the action runs it by path from
-the checkout instead, with `python3 -I -S`: the runner has no environment of
-this project's at that step. Run that way it puts the checkout's `src/` on
+It is the `zt-reading` console script, and the join runs it by path from the
+checkout instead, with `python3 -I -S`: the runner has no environment of this
+project's at those steps. Run that way it puts the checkout's `src/` on
 `sys.path` itself and needs nothing past the standard library and
 `kluster.conventions`, so it reads the members' node ids and the identities'
 addresses from the roster rather than from literals of its own.
@@ -44,15 +61,18 @@ import errno
 import json
 import os
 import re
+import shlex
 import signal
+import socket
 import subprocess
 import sys
-from collections.abc import Callable, Iterable
+import time
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from ipaddress import IPv4Address, IPv4Network, ip_interface
 from pathlib import Path
 from types import FrameType
-from typing import cast
+from typing import Protocol, cast
 
 if not __package__:
     # Run by path, as the action runs it: the checkout's `src/` is not on the
@@ -72,8 +92,11 @@ ADDRESS = re.compile(
     r'|(?<![\w.:])(?=[0-9A-Fa-f.]*:[0-9A-Fa-f.]*:)[0-9A-Fa-f:.]+(?:%[\w.-]+)?(?:/\d+)?)'
     r'|(?P<v4>(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?:[/:]\d+)?(?!\w)(?!\.\d))'
 )
-#: The longest any one command the reading runs waits.
+#: The longest any one command the reading runs waits, and any one attempt a
+#: wait makes.
 STEP_SECONDS = 3.0
+#: The longest a listing a wait prints on its way to an error waits.
+LISTING_SECONDS = 5.0
 
 
 def redact(text: str) -> str:
@@ -89,7 +112,7 @@ def outcome(error: BaseException) -> str:
 
 
 def _hosts(text: str) -> list[IPv4Address]:
-    """The host of every `host:port` target in a wait input, as the wait step reads it: separated by spaces or newlines."""
+    """The host of every `host:port` target in a wait input, as `wait` reads it: separated by spaces or newlines."""
     hosts: list[IPv4Address] = []
     for word in text.split():
         host, _, _ = word.rpartition(':')
@@ -98,16 +121,28 @@ def _hosts(text: str) -> list[IPv4Address]:
     return hosts
 
 
+def route(line: str) -> tuple[str, str] | None:
+    """One line of a join's `routes` input as its target and next hop, or `None` for a blank line.
+
+    A line is `<target> via <next hop>`; a line of any other form raises
+    `ValueError` naming it.
+    """
+    match line.split():
+        case []:
+            return None
+        case [target, 'via', hop]:
+            return target, hop
+        case _:
+            raise ValueError(f"{line!r} is not a route of the form '<target> via <next hop>'")
+
+
 def _routes(text: str) -> list[tuple[IPv4Network, IPv4Address]]:
-    """A join's `routes` input, one `<target> via <next hop>` per line, as the route step reads it."""
+    """The routes of a join's `routes` input that name an IPv4 target and next hop, any other line passed over."""
     routes: list[tuple[IPv4Network, IPv4Address]] = []
     for line in text.splitlines():
-        match line.split():
-            case [target, 'via', hop]:
-                with contextlib.suppress(ValueError):
-                    routes.append((IPv4Network(target), IPv4Address(hop)))
-            case _:
-                pass
+        with contextlib.suppress(ValueError):
+            if (found := route(line)) is not None:
+                routes.append((IPv4Network(found[0]), IPv4Address(found[1])))
     return routes
 
 
@@ -267,6 +302,253 @@ def take(inputs: Callable[[], Inputs], taken: Reading) -> int:
     return 0
 
 
+##
+## The waits
+##
+
+
+class Run(Protocol):
+    """Runs `argv` to its end with `stdin` as its input, and returns its exit and both its outputs.
+
+    `bound` ends the command after that many seconds, as a failure.
+    """
+
+    def __call__(
+        self, argv: Sequence[str], *, bound: float | None = None, stdin: str = ''
+    ) -> subprocess.CompletedProcess[str]: ...
+
+
+@dataclass(frozen=True)
+class Runner:
+    """Everything a wait does to the host it runs on."""
+
+    run: Run
+    #: Whether a TCP connection to a `host:port` target opens within the given seconds.
+    connects: Callable[[str, float], bool]
+    #: The wall clock, in seconds since the epoch, which the deadline is written in.
+    now: Callable[[], float]
+    sleep: Callable[[float], None]
+
+
+class Unmet(Exception):
+    """What a wait waited for that never came, or a step of the join that failed, as one sentence."""
+
+
+def _run(argv: Sequence[str], *, bound: float | None = None, stdin: str = '') -> subprocess.CompletedProcess[str]:
+    # `timeout` rather than the call's own: it ends the command with a signal
+    # `sudo` hands on to what it runs, where the call's would kill `sudo` alone.
+    command = [*argv] if bound is None else ['timeout', f'{bound:g}', *argv]
+    return subprocess.run(command, input=stdin, capture_output=True, text=True, check=False)
+
+
+def _connects(target: str, bound: float) -> bool:
+    host, _, port = target.rpartition(':')
+    try:
+        with socket.create_connection((host, int(port)), timeout=bound):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+#: The host this runs on.
+RUNNER = Runner(run=_run, connects=_connects, now=time.time, sleep=time.sleep)
+
+
+def deadline(text: str) -> float:
+    """The join's deadline as the clock step wrote it, which an empty text never is.
+
+    A clock step that was skipped, or that wrote its output under another name,
+    leaves the deadline empty, which arithmetic on it would read as the epoch:
+    the wait would fail at once and blame what it waited for.
+    """
+    if not text.strip().isdigit():
+        raise Unmet(f"the join's clock set no deadline ({text!r}), so there is none to wait under")
+    return float(text)
+
+
+def _attempt(runner: Runner, until: float) -> float:
+    """The seconds one attempt may take: at most a step's, and at least one, so a spent deadline still tries once."""
+    return min(STEP_SECONDS, max(1.0, until - runner.now()))
+
+
+def _since(runner: Runner, started: float) -> int:
+    return int(runner.now() - started)
+
+
+def _shown(runner: Runner, argv: Sequence[str]) -> None:
+    """Print what a diagnostic command prints on the way to an error, whatever its exit."""
+    ran = runner.run(argv, bound=LISTING_SECONDS)
+    print(ran.stdout + ran.stderr, end='', flush=True)
+
+
+def _done(runner: Runner, argv: Sequence[str], *, stdin: str = '') -> str:
+    """Run a command the join cannot go on without, and return its standard output.
+
+    A failure names the command and its error output alone: `tee`, handed the
+    member's secret identity, echoes it to its standard output.
+    """
+    ran = runner.run(argv, stdin=stdin)
+    if ran.returncode != 0:
+        raise Unmet(f'{shlex.join(argv)} exited {ran.returncode}: {ran.stderr.strip() or "no error output"}')
+    return ran.stdout
+
+
+#: The ZeroTier service's home, which holds the member's identity.
+ZEROTIER_HOME = Path('/var/lib/zerotier-one')
+
+
+def join(runner: Runner, network_id: str, identity: str, until: float) -> None:
+    """Install `identity` as the member's, start the service, and join `network_id` once the service answers.
+
+    `systemctl start` returns once the service's process has started, which is
+    before the service listens on its local control port, and a `zerotier-cli`
+    command that cannot reach that port fails at once: the join prints
+    `0 join connection failed` and exits 1. So the join waits until
+    `zerotier-cli info` answers, which it does only once the service serves its
+    control API. A service that has not answered by `until` is never joined.
+    """
+    secret = str(ZEROTIER_HOME / 'identity.secret')
+    _done(runner, ['sudo', 'systemctl', 'stop', 'zerotier-one'])
+    _done(runner, ['sudo', 'tee', secret], stdin=identity)
+    _done(runner, ['sudo', 'chmod', '600', secret])
+    public = _done(runner, ['sudo', 'zerotier-idtool', 'getpublic', secret])
+    _done(runner, ['sudo', 'tee', str(ZEROTIER_HOME / 'identity.public')], stdin=public)
+    _done(runner, ['sudo', 'systemctl', 'start', 'zerotier-one'])
+
+    print(
+        'waiting for the ZeroTier service to answer on its local control port (zerotier-cli info) before it joins',
+        flush=True,
+    )
+    started, attempts = runner.now(), 0
+    while True:
+        attempts += 1
+        ran = runner.run(['sudo', 'zerotier-cli', 'info'], bound=_attempt(runner, until))
+        answer = (ran.stdout + ran.stderr).rstrip('\n')
+        if ran.returncode == 0:
+            break
+        if runner.now() >= until:
+            _shown(runner, ['sudo', 'systemctl', 'status', '--no-pager', 'zerotier-one'])
+            raise Unmet(
+                'the ZeroTier service never answered on its local control port, after '
+                f"{attempts} attempts, {_since(runner, started)} s; the join's deadline has passed "
+                f'(zerotier-cli info last printed: {answer or "nothing"})'
+            )
+        runner.sleep(1)
+    print(
+        'the ZeroTier service answered on its local control port after '
+        f'{attempts} attempts, {_since(runner, started)} s: {answer}',
+        flush=True,
+    )
+    joined = runner.run(['sudo', 'zerotier-cli', 'join', network_id])
+    answer = (joined.stdout + joined.stderr).strip()
+    if joined.returncode != 0:
+        raise Unmet(f'the ZeroTier service refused the join: {answer or "no answer"}')
+    print(answer, flush=True)
+
+
+def install_routes(runner: Runner, routes: str, until: float) -> None:
+    """Install each of `routes`, one `<target> via <next hop>` per line, once its next hop is on a link of this host.
+
+    Every line is read before any route is installed, so a line of another form
+    refuses the whole input rather than leaving the routes above it installed
+    and itself dropped. The kernel takes a `via` only on a link it is directly
+    connected to, which the next hop is once the member holds its overlay
+    address. A next hop on no link by `until` fails the join there, before the
+    run dials anything, with the network listing beside it.
+    """
+    try:
+        found = [each for line in routes.splitlines() if (each := route(line)) is not None]
+    except ValueError as error:
+        raise Unmet(str(error)) from None
+    for target, hop in found:
+        print(f'waiting for {hop} to be on a link of this host, to route {target} through it', flush=True)
+        started = runner.now()
+        # `ip route get` names a gateway of its own for an address that is not
+        # on a connected link, none for one that is, and fails for one it has
+        # no route to at all.
+        while (
+            asked := runner.run(['ip', '-4', 'route', 'get', hop], bound=STEP_SECONDS)
+        ).returncode != 0 or ' via ' in asked.stdout:
+            if runner.now() >= until:
+                _shown(runner, ['sudo', 'zerotier-cli', 'listnetworks'])
+                raise Unmet(
+                    f'{hop} is on no link of this host after {_since(runner, started)} s, so {target} '
+                    "cannot be routed through it; the join's deadline has passed"
+                )
+            runner.sleep(1)
+        _done(runner, ['sudo', 'ip', 'route', 'replace', target, 'via', hop])
+        print(f'{target} via {hop} installed', flush=True)
+
+
+def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
+    """Wait for each of the `every` targets to accept a TCP connection, and for the first of the `any_of` targets to.
+
+    Both are `host:port` targets separated by spaces or newlines. Each `every`
+    target is a dependency of its own, so a run that dials two members learns
+    here, and not at its own first dial, that one of them has no path yet. The
+    `any_of` targets are one dependency together, met by the first of them to
+    answer: equivalent services, of which one down fails only what depends on
+    it. The wait goes in rounds, each trying every target still unmet once; a
+    target that answers is reported and not tried again.
+
+    The flow rules drop a run's first packets until the peer's certificate of
+    ownership has arrived (physical/gateway.md §2.3), and a fresh runner needs a
+    moment to find a path to each peer, so readiness is asserted against the
+    targets rather than assumed. Every tenth round prints the `peers` listing
+    through `redact`. A dependency still unmet at `until` fails the join naming
+    every target it holds, with the network listing beside it.
+    """
+    each, first = every.split(), any_of.split()
+    pending = [[target] for target in each] + ([first] if first else [])
+    if not pending:
+        return
+    named = [f'each of {" ".join(each)}'] if each else []
+    named += [f'the first of {" ".join(first)}'] if first else []
+    print(f"waiting for {' and '.join(named)} to answer over ZeroTier, until the join's deadline", flush=True)
+    started, attempts = runner.now(), 0
+    while True:
+        attempts += 1
+        unmet: list[list[str]] = []
+        for alternatives in pending:
+            answered = next(
+                (target for target in alternatives if runner.connects(target, _attempt(runner, until))), None
+            )
+            if answered is None:
+                unmet.append(alternatives)
+            else:
+                # The line's form is fixed: physical/gateway-cutover.md §8.3
+                # takes gateway.md §2.4's item 4 off the gateway's leading
+                # `<host> reachable after N attempts` and item 7 off its
+                # trailing `S s`, the seconds from `zerotier-cli join` returning
+                # to this connect. N counts the rounds this target was tried in.
+                print(f'{answered} reachable after {attempts} attempts, {_since(runner, started)} s', flush=True)
+        if not unmet:
+            return
+        pending = unmet
+        if attempts % 10 == 0:
+            ran = runner.run(['sudo', 'zerotier-cli', 'peers'], bound=LISTING_SECONDS)
+            print(redact(ran.stdout + ran.stderr), end='', flush=True)
+        left = until - runner.now()
+        if left <= 0:
+            break
+        runner.sleep(min(left, STEP_SECONDS))
+    _shown(runner, ['sudo', 'zerotier-cli', 'listnetworks'])
+    raise Unmet(
+        f'{" ".join(target for alternatives in pending for target in alternatives)} unreachable over ZeroTier '
+        f"after {attempts} attempts, {_since(runner, started)} s; the join's deadline has passed"
+    )
+
+
+def _waited(text: str, waits: Callable[[float], None]) -> int:
+    """Run one of the waits under the deadline `text`, a failure printed as the step's error annotation."""
+    try:
+        waits(deadline(text))
+    except Unmet as unmet:
+        print(f'::error::{unmet}', flush=True)
+        return 1
+    return 0
+
+
 def _kept(path: Path) -> Inputs:
     kept = cast('dict[str, object]', json.loads(path.read_text()))
     return Inputs(
@@ -277,9 +559,20 @@ def _kept(path: Path) -> Inputs:
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, runner: Runner = RUNNER) -> int:
     parser = argparse.ArgumentParser(prog='zt-reading', description=__doc__.splitlines()[0] if __doc__ else None)
     commands = parser.add_subparsers(dest='command', required=True)
+    joining = commands.add_parser(
+        'join', help="install the member's identity, read from IDENTITY, and join once the service answers"
+    )
+    joining.add_argument('network_id')
+    routing = commands.add_parser('install-routes', help="install the run's own routes once each next hop is on-link")
+    routing.add_argument('--routes', default='', help="the run's own routes, one `<target> via <next hop>` per line")
+    waiting = commands.add_parser('wait', help='wait for the targets the run dials to answer')
+    waiting.add_argument('--every', default='', help='targets every one of which has to answer')
+    waiting.add_argument('--any', default='', help='targets the first of which to answer meets them all')
+    for waits in (joining, routing, waiting):
+        waits.add_argument('--deadline', required=True, help="the join's deadline, in seconds since the epoch")
     commands.add_parser('redact', help='filter standard input to standard output')
     taking = commands.add_parser('reading', help="take the join's reading")
     taking.add_argument('network_id')
@@ -291,6 +584,18 @@ def main(argv: list[str] | None = None) -> int:
     again.add_argument('kept', type=Path, help='the file the join kept its inputs in')
     arguments = parser.parse_args(sys.argv[1:] if argv is None else argv)
     match cast('str', arguments.command):
+        case 'join':
+            network_id = cast('str', arguments.network_id)
+            # From the environment rather than the command line, which every
+            # process on the host can read.
+            identity = os.environ.get('IDENTITY', '')
+            return _waited(arguments.deadline, lambda until: join(runner, network_id, identity, until))
+        case 'install-routes':
+            routes = cast('str', arguments.routes)
+            return _waited(arguments.deadline, lambda until: install_routes(runner, routes, until))
+        case 'wait':
+            every, any_of = cast('str', arguments.every), cast('str', arguments.any)
+            return _waited(arguments.deadline, lambda until: wait(runner, every, any_of, until))
         case 'redact':
             sys.stdout.write(redact(sys.stdin.read()))
             return 0

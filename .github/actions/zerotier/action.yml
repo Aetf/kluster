@@ -103,117 +103,32 @@ runs:
           -o APT::Get::List-Cleanup=0
         sudo apt-get install -y --no-install-recommends "zerotier-one=${ZEROTIER_VERSION}"
 
-    # `systemctl start` returns once the service's process has started,
-    # which is before the service listens on its local control port, and a
-    # `zerotier-cli` command that cannot reach that port fails at once: the
-    # join prints `0 join connection failed` and exits 1. So the join waits
-    # until `zerotier-cli info` answers, which it does only once the service
-    # serves its control API.
+    # The waits are `kluster.scripts.zt_reading`'s, run by path from the
+    # checkout this action is part of under the runner's own `python3` and its
+    # standard library, since the runner has no environment of this project's
+    # at these steps; the module says what each waits for and how it fails.
+    # Each runs under the clock step's deadline.
     - name: Install the member identity
       shell: bash
       env:
         IDENTITY: ${{ inputs.identity }}
         NETWORK_ID: ${{ inputs.network_id }}
         DEADLINE: ${{ steps.clock.outputs.deadline }}
-      run: |
-        set -euo pipefail
-        # A clock step that was skipped, or wrote its output under another
-        # name, leaves DEADLINE empty, which the arithmetic would read as the
-        # epoch: the wait would fail at once and blame the service.
-        if [ -z "$DEADLINE" ]; then
-          echo "::error::the join's clock set no deadline, so the wait for the ZeroTier service has none"
-          exit 1
-        fi
-        sudo systemctl stop zerotier-one
-        printf '%s' "$IDENTITY" | sudo tee /var/lib/zerotier-one/identity.secret >/dev/null
-        sudo chmod 600 /var/lib/zerotier-one/identity.secret
-        sudo zerotier-idtool getpublic /var/lib/zerotier-one/identity.secret \
-          | sudo tee /var/lib/zerotier-one/identity.public >/dev/null
-        sudo systemctl start zerotier-one
-        waiting=$(date +%s)
-        attempts=0
-        echo "waiting for the ZeroTier service to answer on its local control port (zerotier-cli info) before it joins"
-        while :; do
-          attempts=$((attempts + 1))
-          left=$((DEADLINE - $(date +%s)))
-          if answer="$(timeout "$((left < 1 ? 1 : left < 3 ? left : 3))" sudo zerotier-cli info 2>&1)"; then
-            break
-          fi
-          if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-            echo "::error::the ZeroTier service never answered on its local control port, after ${attempts} attempts, $(($(date +%s) - waiting)) s; the join's deadline has passed (zerotier-cli info last printed: ${answer:-nothing})"
-            timeout 5 sudo systemctl status --no-pager zerotier-one || true
-            exit 1
-          fi
-          sleep 1
-        done
-        echo "the ZeroTier service answered on its local control port after ${attempts} attempts, $(($(date +%s) - waiting)) s: ${answer}"
-        if ! joined="$(sudo zerotier-cli join "$NETWORK_ID")"; then
-          echo "::error::the ZeroTier service refused the join: ${joined:-no answer}"
-          exit 1
-        fi
-        echo "$joined"
+        ZT_READING: ${{ github.action_path }}/../../../src/kluster/scripts/zt_reading.py
+      run: python3 -I -S "$ZT_READING" join "$NETWORK_ID" --deadline "$DEADLINE"
 
     # A route only this run needs is installed here rather than carried by
     # the network, which would hand it to every member (framework/ci.md §2).
-    # The kernel takes a `via` only on a link it is directly connected to, so
-    # each route waits for its next hop to be on one: the member's overlay
-    # link, once the member holds its address. The flow rules, not the route,
-    # are what confine where the run may go.
+    # The flow rules, not the route, are what confine where the run may go.
     - name: Install the run's routes
       if: inputs.routes != ''
       shell: bash
       env:
         ROUTES: ${{ inputs.routes }}
         DEADLINE: ${{ steps.clock.outputs.deadline }}
-      run: |
-        set -euo pipefail
-        # A clock step that was skipped, or wrote its output under another
-        # name, leaves DEADLINE empty, which the arithmetic would read as the
-        # epoch: the wait would fail at once and blame the next hop.
-        if [ -z "$DEADLINE" ]; then
-          echo "::error::the join's clock set no deadline, so the routes have none to wait under"
-          exit 1
-        fi
-        routes=()
-        while IFS= read -r line; do
-          read -r target word hop rest <<<"$line" || true
-          [ -z "${target:-}" ] && continue
-          if [ "$word" != via ] || [ -z "$hop" ] || [ -n "$rest" ]; then
-            echo "::error::'${line}' is not a route of the form '<target> via <next hop>'"
-            exit 1
-          fi
-          routes+=("$target $hop")
-        done <<<"$ROUTES"
-        for route in "${routes[@]}"; do
-          read -r target hop <<<"$route"
-          waiting=$(date +%s)
-          echo "waiting for ${hop} to be on a link of this host, to route ${target} through it"
-          # `ip route get` names a gateway of its own for an address that is
-          # not on a connected link, none for one that is, and fails for one
-          # it has no route to at all.
-          until found="$(ip -4 route get "$hop" 2>/dev/null)" && [[ "$found" != *' via '* ]]; do
-            if [ "$(date +%s)" -ge "$DEADLINE" ]; then
-              echo "::error::${hop} is on no link of this host after $(($(date +%s) - waiting)) s, so ${target} cannot be routed through it; the join's deadline has passed"
-              timeout 5 sudo zerotier-cli listnetworks || true
-              exit 1
-            fi
-            sleep 1
-          done
-          sudo ip route replace "$target" via "$hop"
-          echo "${target} via ${hop} installed"
-        done
+        ZT_READING: ${{ github.action_path }}/../../../src/kluster/scripts/zt_reading.py
+      run: python3 -I -S "$ZT_READING" install-routes --routes "$ROUTES" --deadline "$DEADLINE"
 
-    # The flow rules drop a run's first packets until the peer's certificate
-    # of ownership has arrived (`chr ipauth`, physical/gateway.md §2.3), and a
-    # fresh runner needs a moment to find a path to each peer it dials, so
-    # readiness is asserted against the actual dependencies rather than
-    # assumed. Each `wait_for` target is a dependency of its own, and the wait
-    # ends only once every one has answered: a run that dials two members
-    # learns here, and not at its own first dial, that one of them has no path
-    # yet. The `wait_for_any` targets are one dependency together, met by the
-    # first of them to answer, so a caller that reaches several equivalent
-    # services -- the two resolvers -- fails here only when none of them
-    # does, and one that is down fails only what depends on it.
     - name: Wait for the target
       if: inputs.wait_for != '' || inputs.wait_for_any != ''
       shell: bash
@@ -222,76 +137,18 @@ runs:
         ANY_TARGETS: ${{ inputs.wait_for_any }}
         DEADLINE: ${{ steps.clock.outputs.deadline }}
         ZT_READING: ${{ github.action_path }}/../../../src/kluster/scripts/zt_reading.py
-      run: |
-        set -euo pipefail
-        # A clock step that was skipped, or wrote its output under another
-        # name, leaves DEADLINE empty, which the arithmetic would read as the
-        # epoch: the wait would fail at once and blame the target.
-        if [ -z "$DEADLINE" ]; then
-          echo "::error::the join's clock set no deadline, so the wait has none"
-          exit 1
-        fi
-        # Every line, not the first: a caller may write the targets one
-        # per line, as it writes `routes`. Each entry of `pending` is one
-        # dependency still unmet, as the targets any one of which meets it.
-        read -r -d '' -a every <<<"$TARGETS" || true
-        read -r -d '' -a any <<<"$ANY_TARGETS" || true
-        pending=("${every[@]}")
-        if [ "${#any[@]}" -gt 0 ]; then pending+=("${any[*]}"); fi
-        waiting=$(date +%s)
-        attempts=0
-        while :; do
-          attempts=$((attempts + 1))
-          unmet=()
-          for dependency in "${pending[@]}"; do
-            read -r -a alternatives <<<"$dependency"
-            met=''
-            for target in "${alternatives[@]}"; do
-              left=$((DEADLINE - $(date +%s)))
-              if timeout "$((left < 1 ? 1 : left < 3 ? left : 3))" \
-                bash -c "cat < /dev/null > /dev/tcp/${target/:/\/}" 2>/dev/null; then
-                # Read by physical/gateway-cutover.md §8.3, which takes gateway.md
-                # §2.4's item 4 off the gateway's leading `<host> reachable after
-                # N attempts` and item 7 off its trailing `S s`, the seconds from
-                # `zerotier-cli join` returning to this connect. N counts the
-                # rounds this target was tried in.
-                echo "${target} reachable after ${attempts} attempts, $(($(date +%s) - waiting)) s"
-                met=1
-                break
-              fi
-            done
-            if [ -z "$met" ]; then unmet+=("$dependency"); fi
-          done
-          if [ "${#unmet[@]}" -eq 0 ]; then exit 0; fi
-          pending=("${unmet[@]}")
-          # The listing names each peer's physical path, which a public
-          # repository's log must not carry: the reading's filter keeps the
-          # path's kind, latency and address family and drops the address and
-          # port, and a filter that fails prints nothing.
-          if [ $((attempts % 10)) -eq 0 ]; then
-            timeout 5 sudo zerotier-cli peers | python3 -I -S "$ZT_READING" redact || true
-          fi
-          left=$((DEADLINE - $(date +%s)))
-          if [ "$left" -le 0 ]; then break; fi
-          sleep "$((left < 3 ? left : 3))"
-        done
-        echo "::error::${pending[*]} unreachable over ZeroTier after ${attempts} attempts, $(($(date +%s) - waiting)) s; the join's deadline has passed"
-        timeout 5 sudo zerotier-cli listnetworks || true
-        exit 1
+      run: python3 -I -S "$ZT_READING" wait --every "$TARGETS" --any "$ANY_TARGETS" --deadline "$DEADLINE"
 
     # The join's reading, on every run whether the join passed or not, so that
     # a run that reached the home and one that did not are read side by side:
     # how each member the run dials and the roots are reached, and the MTU the
     # overlay interface received. The members are the ones this join's own
     # `wait_for`, `wait_for_any` and `routes` name.
-    # `kluster.scripts.zt_reading` says how to read the line it prints. The
-    # runner has no environment of this project's at this step, so the script
-    # runs by path from the checkout this action is part of, under the
-    # runner's own `python3` and its standard library. It is a diagnostic, so
-    # nothing it finds fails the join, and it runs inside the headroom the
-    # clock step leaves: each command it runs has a timeout of its own, and
-    # the `timeout` here bounds the whole, a reading it cuts short still
-    # printing what it had.
+    # `kluster.scripts.zt_reading` says how to read the line it prints, and
+    # runs as the waits do. It is a diagnostic, so nothing it finds fails the
+    # join, and it runs inside the headroom the clock step leaves: each command
+    # it runs has a timeout of its own, and the `timeout` here bounds the
+    # whole, a reading it cuts short still printing what it had.
     #
     # The reading keeps what it was taken from in the job's temporary
     # directory, and ZT_READING_KEPT names the file for every later step, so a
