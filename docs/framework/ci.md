@@ -379,17 +379,18 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     diff against, or when it changes the prose gate's machinery: a file,
     other than the prose it judges, that decides which checker runs or
     what it is configured with — today its pin and lock, the word lists,
-    the script that writes its configuration, and the workflow that runs
-    it. The `machinery` list in the prose step is the census of those
-    files, and `tests/test_prose_scope.py` fails when that list stops
-    naming the module that writes the checker's configuration, wherever
-    the module lives. The whole-tree pass is there so that
+    the scripts that write its configuration and run it, and the
+    workflow that runs them. The prose step runs the `prose` script
+    (`kluster.scripts.prose`), whose `MACHINERY` is the census of those
+    files, and `tests/test_prose_scope.py` fails when that census stops
+    naming the modules that write the checker's configuration and run
+    it, wherever they live. The whole-tree pass is there so that
     a bumped checker or a dropped dictionary word is proven against the
     prose it judges rather than landing for the next change to an
     affected file to fail on. Neither way picks
     up the generated SDKs under `sdks/`: their markdown is the
     generator's text, written back as it was on every regeneration, and
-    the step leaves the directory out the way `basedpyright` and `ruff` do,
+    the script leaves the directory out the way `basedpyright` and `ruff` do,
     which `tests/test_prose_scope.py` holds. That whole-tree pass
     is where the cost sits: a file is five to eight seconds on a
     workstation and longer on a runner, nearly all of it the checker's
@@ -405,7 +406,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     what is in a batch rather than how many files are in it, and no
     batch size stays safe as documents grow. The serial cost is
     accepted. What it buys is a bound that fires per file and a log that
-    says so: the step tells `timeout`'s exit 124 from the checker's own
+    says so: the script tells `timeout`'s exit 124 from the checker's own
     exit 3 for findings, and prints the stalled file and the elapsed
     seconds as an annotation, so a kill names its file the way a finding
     does. A kill is then retried once, on that file alone and under the
@@ -415,8 +416,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     notice, the number that tells a slow file from a stalled checker; a
     second kill fails the step naming the file, and any other exit is
     the checker's verdict and is not retried. `tests/test_prose_step.py`
-    runs the step against a stand-in checker and holds each annotation
-    whole.
+    runs the script's checking against a stand-in checker and holds each
+    annotation whole.
 
 -   **The images the appliance's roles are tested in are on the runner
     before the tests start.** `tests/test_state_roles.py` runs the

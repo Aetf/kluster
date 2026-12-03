@@ -129,16 +129,17 @@ ships with it rather than after it.
       mkdir -p .claude && mise x uv -- uv run ltex-config .claude/ltex.json
       mise x -- ltex-cli-plus --client-configuration=.claude/ltex.json <file.md>
 
-  The `checks` workflow runs exactly that, one invocation per markdown
-  file, and any finding fails it — the checker exits non-zero on `info`
-  findings too. Which files is decided in `checks.yml`'s prose step.
-  Ordinarily it is the markdown the change touched. It is **every**
-  markdown file in the tree when the run has no base commit to diff
-  against, and when the change touches the prose gate's machinery: a
-  file, other than the prose it judges, that decides which checker runs
-  or what it is configured with — today its pin and lock, the word
-  lists, the script that writes its configuration, and the workflow that
-  runs it. The `machinery` list in that step is the census of those files
+  The `checks` workflow runs exactly that through the `prose` script
+  (`kluster.scripts.prose`), one invocation per markdown file, and any
+  finding fails it — the checker exits non-zero on `info` findings too.
+  Which files is decided in that script. Ordinarily it is the markdown
+  the change touched. It is **every** markdown file in the tree when the
+  run has no base commit to diff against, and when the change touches
+  the prose gate's machinery: a file, other than the prose it judges,
+  that decides which checker runs or what it is configured with — today
+  its pin and lock, the word lists, the scripts that write its
+  configuration and run it, and the workflow that runs them. `MACHINERY`
+  in that script is the census of those files
   ([docs/framework/ci.md](docs/framework/ci.md) §3 says why). Outside
   those cases a file the change did not touch is not checked, so a
   finding an untouched file already carries on `main` surfaces on the

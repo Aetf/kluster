@@ -98,6 +98,7 @@ dispatch-hook = 'kluster.scripts.dispatch.hooks:main'
 interpreter = 'kluster.scripts.interpreter:main'
 appliance-image = 'kluster.scripts.appliance_image:main'
 ltex-config = 'kluster.scripts.ltex_config:main'
+prose = 'kluster.scripts.prose:main'
 etcd-snapshot = 'kluster.scripts.etcd_snapshot.cli:main'
 
 [dependency-groups]

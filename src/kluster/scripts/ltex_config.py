@@ -13,8 +13,8 @@ entry to each whitespace-separated word, in the file's order and with its
 case kept: the dictionary is case-sensitive, so `homelab` and `Homelab` are
 two entries and both go in.
 
-`checks.yml`'s prose step runs it, and its machinery list names this module:
-what it writes is what the checker reads, so a change to it checks every
+What it writes is what the checker reads, so this module is part of the
+prose gate's machinery (`kluster.scripts.prose`): a change to it checks every
 markdown file, as a change to either word list does (framework/ci.md §3).
 """
 
