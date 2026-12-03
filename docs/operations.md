@@ -3714,12 +3714,7 @@ portal's `ReferenceGrant`, as every gated route does. A run passes on a
 refusal alone, a `401` or a `302` to the portal. A failed run is an
 answer other than the portal's refusal, and every gated route rides the
 same filter, so the failed alert is the time from which no gated route
-is known to refuse a request that carries no session. While the land
-streams the portal's claim in, between Wave A1's land and the merge
-that starts the server, the portal's pod is a receiver that answers
-nothing: the gate fails closed for every request, every run fails by
-design, and `AuthCanaryFailed` fires through that window. The canary
-green Wave A1 verifies is read after the second merge (rfc-008 §5.2).
+is known to refuse a request that carries no session.
 
 **Gist**:
 
@@ -3749,8 +3744,7 @@ green Wave A1 verifies is read after the second merge (rfc-008 §5.2).
    is not declared is dropped from the route rather than closing it.
 4. **`FAILED — answered 403` or a 5xx: the gate fails closed, and the
    portal did not answer it.** Every gated route refuses everyone, the
-   signed-in included; through the receiving window of the trigger, this
-   is the expected answer. A `500` is the gateway's own for a filter whose
+   signed-in included. A `500` is the gateway's own for a filter whose
    target it cannot resolve: the `authelia` Service in `serving-system`
    missing, or the `ReferenceGrant` named `gate` beside it not naming
    the route's namespace, which

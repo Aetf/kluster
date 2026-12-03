@@ -71,7 +71,6 @@ from kluster.components.apps.authelia import (
     CONFIG_SECRETS,
     CONFIGURATION,
     NAMESPACE,
-    RECEIVE,
     SECRETS,
     AccessRule,
     Group,
@@ -163,7 +162,7 @@ def canary_pod(monitor: Recorder) -> dict[str, Any]:
 
 
 def every_pod(monitor: Recorder) -> list[dict[str, Any]]:
-    """Every pod template the component declares: the server's or the receiver's, Redis's, the target's, the canary's and the claim's spot-restore's."""
+    """Every pod template the component declares: the server's, Redis's, the target's, the canary's and the claim's spot-restore's."""
     return [
         *(it.inputs['spec']['template'] for it in monitor.of_type(DEPLOYMENT)),
         *(it.inputs['spec']['jobTemplate']['spec']['template'] for it in monitor.of_type(CRONJOB)),
@@ -289,12 +288,6 @@ def test_a_portal_path_the_server_serves_no_gate_endpoint_at_is_refused(paths: M
 # -- the pods --------------------------------------------------------------------
 
 
-@pytest.fixture(params=['portal', 'receiving'])
-def declared(request: pytest.FixtureRequest) -> Recorder:
-    """The portal, declared serving and declared receiving: each holds every pod to the same posture."""
-    return request.getfixturevalue(request.param)
-
-
 def test_the_namespaces_enforce_restricted_and_the_portals_is_the_one_the_ported_values_open_in(
     portal: Recorder,
 ) -> None:
@@ -308,9 +301,9 @@ def test_the_namespaces_enforce_restricted_and_the_portals_is_the_one_the_ported
         assert sealed_secret(portal, value.name)['metadata']['namespace'] == NAMESPACE == value.namespace
 
 
-def test_every_pod_runs_as_a_user_that_is_not_root_on_a_read_only_root(declared: Recorder) -> None:
+def test_every_pod_runs_as_a_user_that_is_not_root_on_a_read_only_root(portal: Recorder) -> None:
     """`restricted` refuses a pod that does not say it runs as a user that is not root."""
-    for pod in every_pod(declared):
+    for pod in every_pod(portal):
         context = pod['spec']['securityContext']
         assert context['runAsNonRoot'] is True
         assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
@@ -320,23 +313,23 @@ def test_every_pod_runs_as_a_user_that_is_not_root_on_a_read_only_root(declared:
         assert container['securityContext']['readOnlyRootFilesystem'] is True
 
 
-def test_a_pod_whose_image_names_no_numeric_user_states_one(declared: Recorder) -> None:
+def test_a_pod_whose_image_names_no_numeric_user_states_one(portal: Recorder) -> None:
     """The server's image runs as root, Redis's and curl's as a name: each pod states a number (rfc-008 §10.2)."""
-    for pod in (pod_of(declared), pod_of(declared, 'authelia-redis'), canary_pod(declared)):
+    for pod in (pod_of(portal), pod_of(portal, 'authelia-redis'), canary_pod(portal)):
         context = pod['spec']['securityContext']
         # The mock hands numbers back as floats, so the user is held to a whole one.
         assert context['runAsUser'] == int(context['runAsUser']) > 0
 
 
 def test_every_pod_keeps_working_while_the_uplink_is_down_at_home_with_cpu_and_memory_limits(
-    declared: Recorder,
+    portal: Recorder,
 ) -> None:
     """The portal declares it: every pod admits no cloud node and tolerates its node's unreachability.
 
     Every pod carries both limits, since a pod may be placed on a cloud node,
     where etcd shares the cores (declarative/workloads.md §1).
     """
-    for pod in every_pod(declared):
+    for pod in every_pod(portal):
         assert schedulable(pod['spec']) == set(NODES) - CLOUD
         assert {it['key'] for it in pod['spec']['tolerations']} == {'node.kubernetes.io/unreachable'}
         (container,) = pod['spec']['containers']
@@ -344,8 +337,8 @@ def test_every_pod_keeps_working_while_the_uplink_is_down_at_home_with_cpu_and_m
         assert {'cpu', 'memory'} <= container['resources']['requests'].keys()
 
 
-def test_no_pod_carries_a_service_account_token(declared: Recorder) -> None:
-    for pod in every_pod(declared):
+def test_no_pod_carries_a_service_account_token(portal: Recorder) -> None:
+    for pod in every_pod(portal):
         assert pod['spec']['automountServiceAccountToken'] is False
 
 
@@ -378,11 +371,11 @@ def test_the_users_and_the_database_are_on_the_claim_backed_up_as_precious_and_p
     assert portal.options_of(logical, CLAIM).protect is True
 
 
-def test_the_claims_movers_are_placed_where_the_server_runs(declared: Recorder) -> None:
+def test_the_claims_movers_are_placed_where_the_server_runs(portal: Recorder) -> None:
     """A mover binds the claim on a node first when it is scheduled first, so it is held to the server's nodes."""
-    (source,) = [it.inputs for it in declared.of_type(SOURCE)]
+    (source,) = [it.inputs for it in portal.of_type(SOURCE)]
 
-    assert schedulable({'affinity': source['spec']['restic']['moverAffinity']}) == schedulable(pod_of(declared)['spec'])
+    assert schedulable({'affinity': source['spec']['restic']['moverAffinity']}) == schedulable(pod_of(portal)['spec'])
 
 
 def test_the_claims_movers_run_as_the_server_so_they_read_and_write_its_files(portal: Recorder) -> None:
@@ -1320,64 +1313,3 @@ def test_a_pod_runs_as_the_user_its_pinned_image_creates(
 
     assert status == 0, out
     assert out.split() == [str(who.user), str(who.group)]
-
-
-# -- the receiving layer ---------------------------------------------------------
-
-
-@pytest_asyncio.fixture(scope='module', loop_scope='module')
-async def receiving() -> Recorder:
-    """The portal declared while the land streams its claim in."""
-    monitor = await run_with(Generating(), stack='apps')
-    async with declaring():
-        _ = declare(receiving=True)
-    return monitor
-
-
-def test_while_receiving_no_container_runs_the_server(portal: Recorder, receiving: Recorder) -> None:
-    """No container of the receiving pod starts the server or reads its configuration."""
-    server = container_of(portal)
-    pod = pod_of(receiving)
-
-    for container in pod['spec']['containers']:
-        assert container.get('command') != server['command']
-        assert all(mount['mountPath'] != CONFIGURATION for mount in container.get('volumeMounts', []))
-
-
-def test_the_receiver_mounts_the_claim_where_the_server_reads_its_data(portal: Recorder, receiving: Recorder) -> None:
-    users = configuration(portal)['authentication_backend']['file']['path']
-    (receiver,) = pod_of(receiving)['spec']['containers']
-
-    assert volume_at(pod_of(receiving), receiver, users) == volume_at(pod_of(portal), container_of(portal), users)
-
-
-def test_the_receiver_runs_as_the_server_and_is_placed_as_the_server(portal: Recorder, receiving: Recorder) -> None:
-    for key in ('securityContext', 'affinity', 'tolerations', 'priorityClassName'):
-        assert pod_of(receiving)['spec'][key] == pod_of(portal)['spec'][key]
-
-
-def test_the_pinned_server_image_extracts_the_lands_stream_as_the_servers_user(
-    portal: Recorder, receiving: Recorder
-) -> None:
-    """The receiver's `tar` reads the stream the land pipes into it, which carries the claim's root, root's, as `./`."""
-    archive = io.BytesIO()
-    with tarfile.open(fileobj=archive, mode='w') as tar:
-        root = tarfile.TarInfo('.')
-        root.type, root.mode, root.uid, root.gid = tarfile.DIRTYPE, 0o755, 0, 0
-        tar.addfile(root)
-        users = tarfile.TarInfo('./users.yaml')
-        users.size, users.mode, users.uid, users.gid = 6, 0o600, 0, 0
-        tar.addfile(users, io.BytesIO(b'users\n'))
-    who = AsPod.of(pod_of(receiving))
-    path = configuration(portal)['authentication_backend']['file']['path']
-
-    status, out = run_pinned(
-        'authelia',
-        who,
-        f'{" ".join(RECEIVE)} < /stream.tar && stat -c "%u %a" {path}',
-        {'/stream.tar': Placed(archive.getvalue())},
-        tmpfs=('/tmp', path.rsplit('/', 1)[0]),
-    )
-
-    assert status == 0, out
-    assert out.split() == [str(who.user), '600']

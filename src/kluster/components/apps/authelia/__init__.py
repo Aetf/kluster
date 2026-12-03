@@ -73,16 +73,15 @@ has a home side on `lan`, which the component refuses an exposure without
 (`conventions.sso.portal_row`): the `dns` stack rewrites the portal's name to
 the `lan` VIP for a browser at home, and an OpenID Connect client's pod dials
 the name at the same address (`conventions.sso.issuer`). Each pod
-carries CPU and memory limits. The server's and the receiver's state the
-claim's constraints, which compose its hold in, and run in its blockio
-class; the claim's movers bind it at home, where the pod runs.
+carries CPU and memory limits. The server's states the claim's
+constraints, which compose its hold in, and runs in its blockio class;
+the claim's movers bind it at home, where the pod runs.
 The server's, Redis's and the curl image's users are stated as numbers
 (rfc-008 §10.2). Nothing here calls the Kubernetes API.
 
-**Two migration layers** are the component's own, each described where it is
-declared below: the receiver the land streams the legacy claim into
-(`receiving`), and the endpoints the legacy cluster's forward-auth checks ask
-until the last gated legacy front is cut.
+**A migration layer** is the component's own, described where it is declared
+below: the endpoints the legacy cluster's forward-auth checks ask until the
+last gated legacy front is cut.
 """
 
 from __future__ import annotations
@@ -133,7 +132,6 @@ __all__ = (
     'LABELS',
     'NAME',
     'NAMESPACE',
-    'RECEIVE',
     'REDIS_USER',
     'SECRETS',
     'AccessRule',
@@ -596,73 +594,6 @@ def _server(
     )
 
 
-# -- the receiving layer ---------------------------------------------------------
-#
-# The land streams the legacy server's claim into this one, after the legacy
-# server has stopped (rfc-008 §5.2), through a pod that mounts the claim. The
-# stream's two ends, from the legacy claim's directory to this claim's mount:
-#
-#     tar -c -C <legacy claim> . |
-#         kubectl exec -i -n serving-system deploy/authelia -- tar -x --strip-components=1 -C /storage
-#
-# The receiving end is `RECEIVE`. `--strip-components=1` drops the stream's
-# `./`, which is root's, as the claim's own directory is: the receiver, which
-# is not root, can set neither its time nor its mode. The server started on an
-# empty claim would create a database of its own there, so under `receiving`
-# the Deployment runs a receiver in the server's place: an idle container of
-# the server's own image, which has `tar`, mounting the claim where the server
-# does. A second merge, without `receiving`, starts the server on what was
-# streamed. The receiver is a running pod with the server's constraints, never
-# zero replicas, because the claim binds to the node its first consumer is
-# scheduled on, and its backup's mover, the first consumer otherwise, selects
-# no node. It runs as the server's user, so what it extracts is the server's
-# to read and write.
-#
-# While it runs, the portal's Service has no endpoint, so the gate fails
-# closed for every request and the canary fails every run by design:
-# `AuthCanaryFailed` fires through the window, and the canary green that
-# Wave A1 verifies is read after the second merge (operations.md §10.2).
-#
-# The layer is everything in this module and in `tests/test_apps_authelia.py`
-# that names the receiver or `receiving`. Today that is the `receiving`
-# parameter of `Authelia`, `_receiver`, `_RECEIVER_COMMAND` and `RECEIVE`
-# here, with its entry in `__all__`; and there the `receiving` parameter of
-# `declare`, the `receiving` fixture, the `RECEIVE` import and the cases under
-# "the receiving layer". It goes with Wave A1's cut, once the server has
-# started on the streamed claim, since nothing streams into it after that
-# (rfc-008 §10.3, slice 29).
-
-#: What the receiver runs: nothing, until the land execs `tar` beside it.
-_RECEIVER_COMMAND = ('sleep', 'infinity')
-
-#: What the land execs in the receiver, reading the stream on its standard
-#: input: `tar -c -C <legacy claim> .` at the other end.
-RECEIVE = ('tar', '-x', '--strip-components=1', '-C', DATA)
-
-
-def _receiver(image: ImagePin, storage: Claim) -> k8s.core.v1.PodSpecArgs:
-    """The receiver's pod: an idle container of the server's image, mounting the claim at `DATA`, placed and run as the server is."""
-    container = k8s.core.v1.ContainerArgs(
-        name='receiver',
-        image=str(image),
-        command=list(_RECEIVER_COMMAND),
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            requests={'cpu': '10m', 'memory': '16Mi'},
-            limits={'cpu': '100m', 'memory': '64Mi'},
-        ),
-        security_context=restricted_container(),
-        volume_mounts=[k8s.core.v1.VolumeMountArgs(name='storage', mount_path=DATA)],
-    )
-    return k8s.core.v1.PodSpecArgs(
-        automount_service_account_token=False,
-        enable_service_links=False,
-        **storage.constraints.pod_fields(),
-        security_context=restricted_pod(AUTHELIA_USER, fs_group=AUTHELIA_USER),
-        containers=[container],
-        volumes=[_data_volume(storage)],
-    )
-
-
 # -- the sessions ----------------------------------------------------------------
 
 
@@ -801,10 +732,8 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     carry, and `spot_restore` the images their weekly drill runs. `gated` is each namespace whose routes the gate guards, which the
     grant names beside the canary's. `fronts` and `zone_ids` are what the
     program read for `expose`; the canary dials the balancer's IPv4 among the
-    fronts. `receiving`, while the land streams the claim in, runs the
-    receiver in the server's place (the receiving layer, above). The providers
-    arrive in `opts`: the Kubernetes provider for the cluster's objects and the
-    Cloudflare one for its record.
+    fronts. The providers arrive in `opts`: the Kubernetes provider for the
+    cluster's objects and the Cloudflare one for its record.
     """
 
     namespace: ApplicationNamespace
@@ -844,7 +773,6 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         gated: Sequence[str],
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
-        receiving: bool = False,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         configuration = portal_configuration(exposure)
@@ -912,9 +840,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                     metadata=k8s.meta.v1.ObjectMetaArgs(
                         labels={**LABELS, **conventions.MAIL_SENDER_LABEL}, annotations=dict(self.data.pod_annotations)
                     ),
-                    spec=_receiver(image, self.data)
-                    if receiving
-                    else _server(image, self.secrets.metadata.name, self.config_secrets.metadata.name, self.data),
+                    spec=_server(image, self.secrets.metadata.name, self.config_secrets.metadata.name, self.data),
                 ),
             ),
             opts=self.child_opts(depends_on=[self.storage_key]),
