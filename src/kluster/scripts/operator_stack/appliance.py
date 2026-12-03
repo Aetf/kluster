@@ -1,7 +1,9 @@
 """The `state-backend` stack's gate: what a run of it does beyond what every operator stack's run does (rfc-006 §7).
 
-The stack declares the box every other stack keeps its state in, so three
-things are read off each refreshed preview before anything is applied:
+The stack declares the box every other stack keeps its state in, so these
+things are read off each refreshed preview before anything is applied.
+`Gate.hold`, which `up` asks once, reads every one of them but the
+certificate's expiry:
 
 -   **A pending replacement**: a create, a replacement or a delete of the
     instance (`box_steps`). `up` writes nothing while one is planned, and names
@@ -38,7 +40,7 @@ import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 import pulumi
 import pulumi_oci as oci
@@ -49,9 +51,7 @@ from kluster.lib import workstation as lib_workstation
 from kluster.lib.state_backend import permission, settings, state, table
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import derived
-
-if TYPE_CHECKING:
-    from kluster.scripts.operator_stack.driver import Preview, Step
+from kluster.scripts.operator_stack.preview import Preview, Step
 
 log = logging.getLogger(__name__)
 
@@ -97,7 +97,13 @@ IMPORTED_REPLACEMENT = 'previously-imported resources that still specify an ID m
 
 
 class Refused(RuntimeError):
-    """The run would launch a box beside the one the reserved address is assigned to."""
+    """A refusal of the state-backend stack's gate, or of a read it makes, that stops the run where it stands.
+
+    Raised today for a create of the box beside a held address and a
+    replacement of an adopted resource (`Gate.hold`), a `--replace` with no one
+    box to name (`instance_urn`), and a slot that holds no connection to the
+    estate's backend (`_connection`).
+    """
 
 
 class Silent(RuntimeError):
@@ -341,6 +347,28 @@ class Gate:
             _ = _connection(bundle_dir)
 
         return cls(served=lambda: _served(bundle_dir), ready=ready)
+
+    @staticmethod
+    def hold(preview: Preview, *, force: bool) -> str | None:
+        """What holds an `up` of `preview` for `--force`, or None where it goes ahead; `Refused` where no flag lets it.
+
+        Refused, with `force` or without: a create of the box beside a held
+        address, and a replacement of an adopted resource. Held for `force`:
+        a create, replacement or delete of the box, said with what moved and
+        the run that does it.
+        """
+        if (beside := creates_beside_held_address(preview)) is not None:
+            raise Refused(beside)
+        if refused := imported_replacements(preview):
+            raise Refused(refuse_imported_replacements(refused))
+        box = box_steps(preview)
+        if not box or force:
+            return None
+        return (
+            f'this run would create, replace or delete the {STACK} box, for {", ".join(map(str, moved(box)))}; '
+            f'nothing is applied. `{permission.REMEDY}` is the run that does, dumping the box before it goes and '
+            'restoring into the new one'
+        )
 
     def report(self, preview: Preview) -> None:
         """Say what the preview shows that the operator acts on: a create beside a held address, an adopted resource replaced, and a renewal due."""

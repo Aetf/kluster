@@ -77,7 +77,7 @@ from kluster.lib.state_backend import permission, settings, state, table
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import derived, escrow
 from kluster.scripts.credentials import workstation as credential_slots
-from kluster.scripts.operator_stack import appliance, checkpoint, cli, driver
+from kluster.scripts.operator_stack import appliance, checkpoint, cli, driver, preview
 from kluster.scripts.state_backend import cli as state_backend_cli
 
 #: The stack a committed-state case adds to the census.
@@ -809,8 +809,8 @@ def _step(op: str) -> dict[str, Any]:
 def test_a_preview_whose_plan_cannot_be_read_is_refused(printed: str) -> None:
     # "Nothing planned" is the answer that stays quiet, so every way the
     # events stop saying what was planned refuses instead.
-    with pytest.raises(driver.Refused):
-        _ = driver.read_preview(printed)
+    with pytest.raises(preview.Unreadable):
+        _ = preview.read_preview(printed)
 
 
 #: A resource of the `github` stack, as the preview without a refresh names it.
@@ -2586,7 +2586,7 @@ def _expiring(at: dt.datetime) -> dict[str, Any]:
     metadata = {
         'op': 'same',
         'urn': 'urn:stack',
-        'type': driver.STACK_TYPE,
+        'type': preview.STACK_TYPE,
         'old': {'outputs': outputs},
         'new': {'outputs': outputs},
     }
@@ -2701,7 +2701,7 @@ def test_a_create_beside_a_held_address_is_refused_whatever_the_flags(repository
     # one: another workstation's launch, or a box the stack never declared.
     fake = FakePulumi(printed=_planned(_box('create', before=None), *_address('ocid1.privateip.elsewhere')))
 
-    with pytest.raises(driver.Refused) as refused:
+    with pytest.raises(appliance.Refused) as refused:
         _ = _appliance(repository, fake).up(yes=True, force=force)
     assert 'ocid1.privateip.elsewhere' in str(refused.value)
 
@@ -2800,7 +2800,7 @@ def test_a_create_beside_an_imported_held_address_is_named_by_plan_and_refused_b
 
     assert run.plan() == driver.PLANNED
     assert any('ocid1.privateip.elsewhere' in message for message in caplog.messages)
-    with pytest.raises(driver.Refused) as refused:
+    with pytest.raises(appliance.Refused) as refused:
         _ = run.up(yes=True, force=True)
     assert 'ocid1.privateip.elsewhere' in str(refused.value)
 
@@ -2809,7 +2809,7 @@ def test_a_create_beside_an_imported_held_address_is_named_by_plan_and_refused_b
 
 def _moved(printed: str) -> list[appliance.Moved]:
     """What the box would move for, as the hold reads it off the preview `printed`."""
-    return [movement.kind for movement in appliance.moved(appliance.box_steps(driver.read_preview(printed)))]
+    return [movement.kind for movement in appliance.moved(appliance.box_steps(preview.read_preview(printed)))]
 
 
 def test_a_create_beside_an_imported_address_assigned_to_nothing_is_a_launch(repository: Repository) -> None:
@@ -2830,7 +2830,7 @@ def test_a_create_beside_an_imported_address_assigned_to_nothing_is_a_launch(rep
     ids=['inside-the-margin', 'expired', 'outside-the-margin'],
 )
 def test_an_expiry_inside_the_margin_is_named(expiry: dt.datetime, due: bool) -> None:
-    renewal = appliance.renewal(driver.read_preview(_planned(*_address('ocid1.privateip.box'), expiry=expiry)), NOW)
+    renewal = appliance.renewal(preview.read_preview(_planned(*_address('ocid1.privateip.box'), expiry=expiry)), NOW)
 
     if not due:
         assert renewal is None
@@ -3063,8 +3063,8 @@ def test_a_real_replacement_of_the_box_names_only_the_digest_that_moved_and_wait
 
     assert run.up(yes=True) == driver.PLANNED
 
-    preview = driver.read_preview(pulumi.printed[-1])
-    assert [step.op for step in appliance.box_steps(preview)] == ['delete-replaced', 'replace', 'create-replacement']
+    planned = preview.read_preview(pulumi.printed[-1])
+    assert [step.op for step in appliance.box_steps(planned)] == ['delete-replaced', 'replace', 'create-replacement']
     (refusal,) = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
     assert 'image' in refusal
     assert 'butane' not in refusal
@@ -3139,7 +3139,7 @@ def test_a_replacement_of_an_adopted_resource_is_refused_before_up_naming_it(
     # -- the terminate of the box among them on the cutover's run.
     fake = FakePulumi(printed=_planned(*events, *_address('')))
 
-    with pytest.raises(driver.Refused) as refused:
+    with pytest.raises(appliance.Refused) as refused:
         _ = _appliance(repository, fake).up(yes=True, force=True)
     assert IMPORTED_URN in str(refused.value)
 
