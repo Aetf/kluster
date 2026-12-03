@@ -3,7 +3,7 @@
 The driver narrates two runs whose progress `pulumi` itself does not show:
 
 -   **The refreshed preview.** Its standard output is the engine's events,
-    which the driver reads for the plan (`driver.read_preview`), so `pulumi`
+    which the driver reads for the plan (`preview.read_preview`), so `pulumi`
     draws no display of it at all, at a terminal or not.
 -   **The apply, where `pulumi`'s display is not live** (`live`): under a pipe,
     a terminal that reports no size, or `TERM=dumb`. The non-interactive

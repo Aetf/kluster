@@ -27,7 +27,7 @@ import logging
 from kluster import conventions
 from kluster.lib import pulumi_cli, stack_environment, workstation
 from kluster.scripts import manual_run
-from kluster.scripts.operator_stack import appliance, driver
+from kluster.scripts.operator_stack import appliance, driver, preview
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     except (
         driver.Refused,
         appliance.Refused,
+        preview.Unreadable,
         manual_run.CheckRefused,
         pulumi_cli.PulumiRefused,
         stack_environment.EnvironmentRefused,

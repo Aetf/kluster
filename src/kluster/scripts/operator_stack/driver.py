@@ -55,6 +55,7 @@ from kluster.lib import pulumi_cli, stack_environment, state_only
 from kluster.lib.state_backend import permission
 from kluster.scripts import manual_run
 from kluster.scripts.operator_stack import appliance, checkpoint, progress
+from kluster.scripts.operator_stack.preview import Preview, read_preview, show
 
 log = logging.getLogger(__name__)
 
@@ -70,11 +71,6 @@ FAILED = 2
 #: (`appliance.Gate.backend`).
 RESTORE_OWED = 3
 BACKEND_SILENT = 4
-
-#: The step operations that change nothing: the engine's own `HasChanges` in
-#: `pkg/engine/update.go` counts every operation in a summary but these. A
-#: refresh's own steps are not in the summary at all.
-NO_CHANGE = frozenset({'same', 'read', 'discard', 'read-replacement'})
 
 #: What makes `pulumi preview --json` print the engine's events, one JSON
 #: object per line, rather than one document at the end: the variable the
@@ -191,148 +187,6 @@ def ask(question: str) -> bool:
         return False
 
 
-@dataclass(frozen=True)
-class Step:
-    """One step a preview planned, as its engine event records it."""
-
-    op: str
-    urn: str
-    type: str
-    #: The resource's state before the step and after it:
-    #: `apitype.StepEventStateMetadata`, whose `inputs` and `outputs` are the
-    #: resource's own. Empty where the step has no such side, as a create has
-    #: no state before it.
-    old: Mapping[str, Any] = field(default_factory=dict[str, Any])
-    new: Mapping[str, Any] = field(default_factory=dict[str, Any])
-    #: The top-level properties the provider names as different.
-    diffs: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class Preview:
-    """What a refreshed preview planned, read from its engine events."""
-
-    #: The summary's count of steps by operation.
-    changes: Mapping[str, int]
-    #: Every step the preview planned, as its operation and the resource's URN.
-    steps: tuple[tuple[str, str], ...] = ()
-    #: The same steps, whole.
-    details: tuple[Step, ...] = ()
-    #: What the refresh, or an import, read of each resource, by URN: its
-    #: outputs as the provider answers them now.
-    read: Mapping[str, Mapping[str, object]] = field(default_factory=dict[str, Mapping[str, object]])
-    #: The stack's outputs as the program computes them.
-    stack_outputs: Mapping[str, object] = field(default_factory=dict[str, object])
-    #: What the engine reported beside the steps: warnings and errors.
-    messages: tuple[str, ...] = ()
-    #: The same, each with the URN it is about (empty for none).
-    diagnostics: tuple[tuple[str, str], ...] = ()
-
-    @property
-    def stepped(self) -> bool:
-        """Whether the preview plans a step the engine's `HasChanges` counts."""
-        return any(count for op, count in self.changes.items() if op not in NO_CHANGE)
-
-
-#: The type of the resource every stack has, whose outputs are the stack's.
-STACK_TYPE = 'pulumi:pulumi:Stack'
-
-#: The operations whose outputs are what the provider answers now: a refresh's
-#: read of a resource the state holds, and an import's of one it does not. Each
-#: is on the step's `resOutputsEvent`, which a preview emits for every step once
-#: it has applied (`previewActions.OnResourceStepPost`, pkg/engine/update.go at
-#: 3.267.0); an import's `resourcePreEvent` comes before its read and carries no
-#: outputs (`ImportStep.Apply`, pkg/resource/deploy/step.go).
-READS = frozenset({'refresh', 'import', 'import-replacement'})
-
-
-def read_preview(printed: str) -> Preview:
-    """The preview recorded in `pulumi preview --json`'s streamed events, one JSON object per line.
-
-    **It fails closed.** "Nothing planned" is the one wrong answer that stays
-    quiet, so every way the events can stop saying what was planned is a
-    refusal rather than an empty plan: a line that is not an event, no summary
-    (`pulumi` writes one at the end of every preview that ran), a summary with
-    no count of steps or one that counts none (a real preview counts the stack
-    itself), and a summary that counts no change while a step event names one.
-    """
-    steps: list[tuple[str, str]] = []
-    details: list[Step] = []
-    read: dict[str, Mapping[str, object]] = {}
-    stack_outputs: dict[str, object] = {}
-    messages: list[str] = []
-    diagnostics: list[tuple[str, str]] = []
-    summary: object = None
-    for number, line in enumerate(printed.splitlines(), 1):
-        if not line.strip():
-            continue
-        try:
-            event = cast('dict[str, Any]', json.loads(line))
-        except ValueError as exc:
-            raise Refused(
-                f'line {number} of the preview is not an engine event, so what it planned is unknown'
-            ) from exc
-        if (pre := event.get('resourcePreEvent')) is not None:
-            metadata = cast('dict[str, Any]', pre.get('metadata') or {})
-            if metadata.get('op') != 'refresh':
-                steps.append((str(metadata.get('op')), str(metadata.get('urn'))))
-                details.append(
-                    Step(
-                        op=str(metadata.get('op')),
-                        urn=str(metadata.get('urn')),
-                        type=str(metadata.get('type')),
-                        old=cast('dict[str, Any]', metadata.get('old') or {}),
-                        new=cast('dict[str, Any]', metadata.get('new') or {}),
-                        diffs=tuple(str(key) for key in cast('list[object]', metadata.get('diffs') or [])),
-                    )
-                )
-        if (done := event.get('resOutputsEvent')) is not None:
-            metadata = cast('dict[str, Any]', done.get('metadata') or {})
-            if metadata.get('type') == STACK_TYPE and metadata.get('op') != 'refresh':
-                new = cast('dict[str, Any]', metadata.get('new') or {})
-                stack_outputs = dict(cast('dict[str, object]', new.get('outputs') or {}))
-            elif metadata.get('op') in READS:
-                new = cast('dict[str, Any]', metadata.get('new') or {})
-                read[str(metadata.get('urn'))] = cast('dict[str, object]', new.get('outputs') or {})
-        if (diagnostic := event.get('diagnosticEvent')) is not None and diagnostic.get('severity') != 'debug':
-            messages.append(str(diagnostic.get('message', '')).rstrip())
-            diagnostics.append((str(diagnostic.get('urn') or ''), messages[-1]))
-        if (ended := event.get('summaryEvent')) is not None:
-            summary = cast('dict[str, Any]', ended).get('resourceChanges')
-    if summary is None:
-        raise Refused('the preview recorded no summary of its steps, so what it planned is unknown')
-    if not isinstance(summary, dict) or not all(
-        isinstance(count, int) for count in cast('dict[str, object]', summary).values()
-    ):
-        raise Refused(f'the preview summarized its steps as {summary!r}, which is not a count by operation')
-    changes = cast('dict[str, int]', summary)
-    if sum(changes.values()) == 0:
-        raise Refused('the preview counted no step at all, not even the stack, so what it planned is unknown')
-    preview = Preview(
-        changes=changes,
-        steps=tuple(steps),
-        details=tuple(details),
-        read=read,
-        stack_outputs=stack_outputs,
-        messages=tuple(messages),
-        diagnostics=tuple(diagnostics),
-    )
-    changing = [step for step in steps if step[0] not in NO_CHANGE]
-    if changing and not any(count for op, count in changes.items() if op not in NO_CHANGE):
-        raise Refused(f'the preview names {len(changing)} changing steps and its summary counts none')
-    return preview
-
-
-def show(preview: Preview) -> None:
-    """Print what the refreshed `preview` planned: the engine's messages, each changing step, and the count."""
-    for message in preview.messages:
-        print(message)
-    for op, urn in preview.steps:
-        if op not in NO_CHANGE:
-            print(f'  {op:>20}  {urn}')
-    print('  ' + ', '.join(f'{count} {op}' for op, count in sorted(preview.changes.items())), flush=True)
-
-
 @dataclass
 class Run:
     """One operator stack, run from one checkout."""
@@ -431,7 +285,8 @@ class Run:
 
         A gated stack holds a create, replacement or delete of its box for
         `force`, naming what moved, and refuses a create beside a held address
-        whatever it is given; `replace` replaces the box whether or not
+        and a replacement of an adopted resource whatever it is given
+        (`appliance.Gate.hold`); `replace` replaces the box whether or not
         anything moved, and grants the permission as `force` does. The
         preview `replace` makes again plans that replacement, so it is made
         with no preview without a refresh.
@@ -451,20 +306,10 @@ class Run:
             preview = self._preview(replace=urn)
         recorded = self._recorded()
         if self.gate is not None:
-            if (beside := appliance.creates_beside_held_address(preview)) is not None:
-                raise Refused(beside)
-            if refused := appliance.imported_replacements(preview):
-                raise Refused(appliance.refuse_imported_replacements(refused))
+            held = self.gate.hold(preview, force=force or replace)
             self.gate.report(preview)
-            box = appliance.box_steps(preview)
-            if box and not (force or replace):
-                log.error(
-                    'this run would create, replace or delete the %s box, for %s; nothing is applied. `%s` is the run '
-                    'that does, dumping the box before it goes and restoring into the new one',
-                    self.stack,
-                    ', '.join(map(str, appliance.moved(box))),
-                    permission.REMEDY,
-                )
+            if held is not None:
+                log.error('%s', held)
                 return PLANNED
         planned = preview.stepped or (not replace and self._unrefreshed())
         if not planned and recorded is None:

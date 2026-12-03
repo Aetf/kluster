@@ -91,7 +91,7 @@ or exists only so that they can be read, in either caller. Today that is:
 
 **The driver's second preview itself is the driver's own and outlives the
 layer**: the preview without a refresh, made where the refreshed one plans
-no step (`Run.plan`, `Run.up`), `Preview.stepped`, the verdict that combines
+no step (`Run.plan`, `Run.up`), `preview.Preview.stepped`, the verdict that combines
 the two, the driver's refusal of a failed exit, and the rule framework/pulumi.md §3.3
 states, that a value only the refresh moved is not planned on its own.
 
@@ -155,7 +155,7 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
     case that runs the step against the pinned CLI;
 -   **leaves untouched** `kluster.lib.dependency_sets`, which the
     checkpoint's comparison of two deployments reads as well; the driver's
-    two previews, `Preview.stepped`, the calls in `Run.plan` and `Run.up`
+    two previews, `preview.Preview.stepped`, the calls in `Run.plan` and `Run.up`
     and the verdict they combine, the rule of pulumi.md §3.3, the driver's
     exit table and its question, its `up --refresh --yes --skip-preview`,
     the deploy chain's verdicts and the jobs that act on them, the guard of
