@@ -240,10 +240,10 @@ checkout and the join and nothing else, with `up-dns`'s routes and
 wait, in the `dns` Environment, and only when the change touches
 `.github/` or that script, by a path filter of its own, so that the
 previews' stack matrix never picks it up. It reports like the previews
-and is no required check. `test_workflow_shape` holds both the
-workflow's trigger and the job's filter to match the join action, every
-file of the checkout the action names in a step's `env:`, and every
-workflow that holds a join.
+and is no required check. Review holds both the workflow's trigger and
+the job's filter to match the join action, every file of the checkout
+the action names in a step's `env:`, and every workflow that holds a
+join.
 
 **Why the `dns` identity stays in the any-branch `dns` Environment.**
 Moving it to an Environment that only protected branches can name would
