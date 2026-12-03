@@ -160,9 +160,9 @@ def control_planes(
     is given (`manual_run.Environments`), as `ci-stack physical` gives it:
     `physical`'s passphrase from `physical`, its workstation slot, in place of
     the ambient stack passphrase, the estate's backend, and CI's Helm
-    environment. It is the run's whole environment
-    (`pulumi_cli.WholeEnvironment`): one laid over this process's would bring
-    a passphrase file of the caller's back. It starts from a working copy that
+    environment. The runner starts the run with it as it stands
+    (`pulumi_cli.run_pulumi`), so a passphrase file of the caller's, which it
+    leaves out, stays out. It starts from a working copy that
     holds the forge's `main` (`require_main`), refused as
     `manual_run.CheckRefused` otherwise, since the rule for a manual run of a
     stack CI deploys covers reads (framework/pulumi.md §3.4); and before
@@ -174,7 +174,7 @@ def control_planes(
     manual_run.preflight(checkout)
     with manual_run.helm_homes(prefix='perf-helm-') as helm:
         environments = manual_run.Environments(base=os.environ, helm=helm, physical=physical)
-        env = pulumi_cli.WholeEnvironment(environments.pulumi(stack_environment.PHYSICAL_STACK))
+        env = environments.pulumi(stack_environment.PHYSICAL_STACK)
         require_main(checkout)
         printed = run(
             ['stack', 'output', output, '--json', '--stack', stack_environment.PHYSICAL_STACK],

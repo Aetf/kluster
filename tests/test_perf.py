@@ -759,8 +759,6 @@ def test_the_control_planes_are_physicals_addresses_read_under_its_own_passphras
     ((args, env),) = seen
     assert args[:3] == ['stack', 'output', conventions.PHYSICAL_OUTPUTS.node_private_ips]
     assert args[args.index('--stack') + 1] == stack_environment.PHYSICAL_STACK
-    # A whole environment: one laid over this process's would bring the passphrase file back.
-    assert isinstance(env, pulumi_cli.WholeEnvironment)
     assert env['PULUMI_CONFIG_PASSPHRASE'] == 'physicals-own-passphrase'
     assert 'PULUMI_CONFIG_PASSPHRASE_FILE' not in env
     assert env['PULUMI_BACKEND_URL'] == 'postgres://operator@192.0.2.10:5432/pulumi_state'

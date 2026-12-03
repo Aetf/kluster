@@ -560,9 +560,8 @@ through `mise.toml`'s `[env]`, and no `mise` task runs one
     later CLI release adds. How an estate stack is stored is the
     mapping's to give, and a committed checkpoint is given no such
     switch. A `credentials` command's run against an operator stack
-    starts from the same environment, which its runner takes whole
-    rather than laying it over the caller's
-    (`pulumi_cli.WholeEnvironment`), and for `github` it carries the
+    starts from the same environment, which the runner starts as it
+    stands (`pulumi_cli.run_pulumi`), and for `github` it carries the
     three files of the bundle its URL was read from.
 -   **Helm's environment is a CI runner's.** The Kubernetes provider
     takes its Helm settings from the environment: the Helm SDK's

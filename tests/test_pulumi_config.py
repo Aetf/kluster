@@ -228,8 +228,8 @@ def live_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> pulumi_config
     state.mkdir()
     # A home of its own: nothing here may touch the operator's own credentials
     # file or their selected stack. It goes in the ambient environment because
-    # it is not part of what a `credentials` run knows -- `run_pulumi` overlays
-    # the stack's own variables on whatever is already there.
+    # it is not part of what a `credentials` run knows -- the run lays the
+    # stack's own variables over whatever is already there.
     for variable, directory in cli_directories(tmp_path).items():
         monkeypatch.setenv(variable, directory)
     monkeypatch.setenv('PULUMI_SKIP_UPDATE_CHECK', 'true')
@@ -346,7 +346,7 @@ def test_a_failing_invocation_names_the_command(side: Side, tmp_path: Path) -> N
         _ = side.run_pulumi(
             ['stack', 'ls', '--json'],
             cwd=tmp_path,
-            env=cli_directories(tmp_path) | {'PULUMI_BACKEND_URL': (tmp_path / 'state').as_uri()},
+            env=os.environ | cli_directories(tmp_path) | {'PULUMI_BACKEND_URL': (tmp_path / 'state').as_uri()},
             stdin=None,
         )
 
@@ -403,7 +403,7 @@ def test_a_run_that_outlasts_its_bound_is_refused_naming_the_command_the_backend
         _ = side.run_pulumi(
             ['stack', 'ls', '--json'],
             cwd=tmp_path,
-            env={'PULUMI_BACKEND_URL': GUARDED_URL},
+            env=os.environ | {'PULUMI_BACKEND_URL': GUARDED_URL},
             stdin=None,
             timeout=UNANSWERED_BOUND,
         )
@@ -428,7 +428,7 @@ def test_a_failed_run_is_refused_quoting_nothing_of_its_standard_output(
     _plant(tmp_path, monkeypatch, f'import sys\nprint({PRINTED_SECRET!r})\nsys.exit(3)\n')
 
     with pytest.raises(side.refusal) as refused:
-        _ = side.run_pulumi(['stack', 'output', '--show-secrets'], cwd=tmp_path, env={}, stdin=None)
+        _ = side.run_pulumi(['stack', 'output', '--show-secrets'], cwd=tmp_path, env=os.environ, stdin=None)
 
     message = str(refused.value)
     assert PRINTED_SECRET not in message, message
@@ -444,7 +444,7 @@ def test_a_run_given_no_bound_is_held_to_the_constant_as_it_stands_when_the_run_
     monkeypatch.setattr(pulumi_cli, 'TIMEOUT', UNANSWERED_BOUND)
 
     with pytest.raises(pulumi_config.SlotRefused, match=re.escape(f'{UNANSWERED_BOUND:g}s')):
-        _ = pulumi_config.run_pulumi(['stack', 'ls', '--json'], cwd=tmp_path, env={}, stdin=None)
+        _ = pulumi_config.run_pulumi(['stack', 'ls', '--json'], cwd=tmp_path, env=os.environ, stdin=None)
 
 
 def test_a_run_says_what_it_reaches_before_it_starts(
@@ -469,7 +469,7 @@ def test_a_run_says_what_it_reaches_before_it_starts(
             printed = pulumi_cli.run_pulumi(
                 ['stack', 'ls', '--json'],
                 cwd=tmp_path,
-                env={'PULUMI_BACKEND_URL': GUARDED_URL},
+                env=os.environ | {'PULUMI_BACKEND_URL': GUARDED_URL},
                 stdin=None,
                 timeout=ANSWERED_BOUND,
             )
@@ -916,7 +916,7 @@ def _under(stack: pulumi_config.Stack, passphrase: str, *args: str) -> str:
     return stack.run(
         [*args, '--stack', stack.name],
         cwd=stack.directory,
-        env={**stack.env, 'PULUMI_CONFIG_PASSPHRASE': passphrase},
+        env=os.environ | stack.env | {'PULUMI_CONFIG_PASSPHRASE': passphrase},
         stdin=None,
     )
 
@@ -1351,7 +1351,7 @@ def test_a_refusal_stops_the_rotation_at_that_stack(physical_project: tuple[Path
 
     def state(name: str) -> str:
         return pulumi_config.run_pulumi(
-            ['stack', 'export', '--stack', name], cwd=project, env=estate[name].env, stdin=None
+            ['stack', 'export', '--stack', name], cwd=project, env=os.environ | estate[name].env, stdin=None
         )
 
     untouched = {name: (_stack_file(estate[name]).read_text(), state(name)) for name in after}
@@ -1593,10 +1593,11 @@ def test_a_credentials_run_against_an_operator_stack_writes_its_checkpoint_witho
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, switch: dict[str, str]
 ) -> None:
     # `mise.toml` exports the compression switch to every process it starts,
-    # a `credentials` run included, and that run overlays the stack's own
-    # variables on its caller's environment. `stack init` of a committed
-    # operator stack under it still writes the one checkpoint the checks read,
-    # where the switch alone would have compressed it or kept a copy beside it.
+    # a `credentials` run included. Its run against an operator stack starts
+    # from `stack_environment.process`, which leaves the switch out, so
+    # `stack init` of a committed operator stack still writes the one
+    # checkpoint the checks read, where the switch alone would have
+    # compressed it or kept a copy beside it.
     stack = COMMITTED_OPERATOR_STACK
     assert stack_environment.home(stack) is conventions.StateHome.COMMITTED
     checkout = _scratch_cli(tmp_path, monkeypatch, switch)

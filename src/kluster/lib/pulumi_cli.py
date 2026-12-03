@@ -1,10 +1,14 @@
-"""Running the `pulumi` CLI from outside a stack program.
+"""Running the `pulumi` CLI as a tool, rather than as the engine of the program being run.
 
-Two callers run it: the `credentials` commands, which write a stack's
-committed configuration, and the appliance's restore, which asks a backend
-which stacks it serves (`kluster.lib.state_backend.state`). Both run the pinned
-CLI (`mise.toml`) rather than the automation API, and both need the checkout
-that holds `Pulumi.yaml`, so the runner and that lookup live here, below both.
+Its callers ask `pulumi` something about a stack or a backend: the
+`credentials` commands, which write a stack's committed configuration; the
+appliance's restore, which asks a backend which stacks it serves
+(`kluster.lib.state_backend.state`), from `state-backend restore` and from
+the hook the replacement runs inside the `state-backend` program
+(`kluster.components.state_backend.hooks`); and the reads of the
+`operator-stack` driver and of `perf`. Each runs the pinned CLI (`mise.toml`)
+rather than the automation API, from the checkout that holds `Pulumi.yaml`,
+so the runner and that lookup live here, below all of them.
 
 A refusal is `PulumiRefused`, a run that outlasts its bound included, which is
 refused as its own kind of it (`StoppedAtBound`). It quotes the run's standard
@@ -19,7 +23,6 @@ into a step that did not happen.
 from __future__ import annotations
 
 import logging
-import os
 import subprocess as sp
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -56,17 +59,6 @@ class StoppedAtBound(PulumiRefused):
     """
 
 
-class WholeEnvironment(dict[str, str]):
-    """An environment a `pulumi` run starts with as it stands, rather than laid over its caller's.
-
-    What a run against an operator stack is given (`stack_environment.process`):
-    its caller's variables that could steer `pulumi` or its backend are absent
-    from it, and a run that laid it over the caller's environment would bring
-    them back. A type rather than a flag, so the environment says which it is
-    wherever it travels, a recorded runner in a test included.
-    """
-
-
 class Runner(Protocol):
     """How a `pulumi` invocation is made. Substituted in tests."""
 
@@ -78,11 +70,11 @@ def run_pulumi(
 ) -> str:
     """Run one `pulumi` command, returning its standard output.
 
-    `env` is overlaid on the caller's environment rather than replacing it:
-    `pulumi` needs a home directory and a PATH like any other tool, and what
-    the caller adds is the backend URL and the passphrase that open the state.
-    A `WholeEnvironment` is the exception, and is the run's environment as it
-    stands: it already carries what it keeps of the caller's.
+    **`env` is the run's whole environment**, started as it stands: `pulumi`
+    needs a home directory and a PATH like any other tool, so a caller that
+    adds the variables opening a stack's state lays them over its own
+    environment at the call (`os.environ | {...}`), and one that keeps some
+    of its own out (`stack_environment.process`) hands over what it kept.
     A secret value travels on `stdin`: an argument would put it in the process
     table of a shared machine.
 
@@ -99,14 +91,13 @@ def run_pulumi(
     """
     bound = TIMEOUT if timeout is None else timeout
     command = f'`pulumi {" ".join(args)}`'
-    environment = dict(env) if isinstance(env, WholeEnvironment) else {**os.environ, **env}
-    backend = backend_named(environment.get(BACKEND_URL_ENV))
+    backend = backend_named(env.get(BACKEND_URL_ENV))
     log.info('running %s against %s, stopped if it has not finished in %gs', command, backend, bound)
     try:
         completed = sp.run(
             ['pulumi', *args, '--non-interactive'],
             cwd=cwd,
-            env=environment,
+            env=env,
             input=stdin,
             capture_output=True,
             text=True,

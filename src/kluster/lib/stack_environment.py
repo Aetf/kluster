@@ -28,10 +28,10 @@ checks never read; none of them may reach an operator stack's run, and none
 can once it is removed rather than overridden.
 
 **The `credentials` commands start the same environment** for a run against
-an operator stack (`kluster.scripts.credentials.pulumi_config`), a
-`pulumi_cli.WholeEnvironment` that the runner does not lay over its caller's,
-so a switch `mise.toml` or a shell exports reaches such a run by neither
-path.
+an operator stack (`kluster.scripts.credentials.pulumi_config`), and the
+runner starts a run with the environment it is handed and nothing of its
+caller's besides (`pulumi_cli.run_pulumi`), so a switch `mise.toml` or a
+shell exports reaches such a run by neither path.
 
 **Where a stack keeps its state decides how it is stored.** One in the
 estate's backend is stored the way the stacks CI deploys are: the switches
@@ -285,8 +285,6 @@ def operator_variables(stack: str, checkout: Path) -> dict[str, str]:
     return variables | backend_variables(stack, checkout=checkout, estate_url=url) | bundle.ssl_env(slot)
 
 
-def process(base: Mapping[str, str], variables: Mapping[str, str]) -> pulumi_cli.WholeEnvironment:
+def process(base: Mapping[str, str], variables: Mapping[str, str]) -> dict[str, str]:
     """The environment a run starts with: `base` less every variable that steers `pulumi`, plus `variables`."""
-    return pulumi_cli.WholeEnvironment(
-        {name: value for name, value in base.items() if not steers(name)} | dict(variables)
-    )
+    return {name: value for name, value in base.items() if not steers(name)} | dict(variables)

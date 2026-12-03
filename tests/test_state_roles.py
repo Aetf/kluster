@@ -913,7 +913,8 @@ def _pulumi(target: table.Connection, project: Path, args: list[str], env: dict[
     return pulumi_config.run_pulumi(
         args,
         cwd=project,
-        env={
+        env=os.environ
+        | {
             pulumi_config.BACKEND_URL_ENV: bundle.form(target.url, bundle.Purpose.PULUMI),
             pulumi_config.PASSPHRASE_ENV: fake(pulumi_config.PASSPHRASE_ENV),
             **target.env,

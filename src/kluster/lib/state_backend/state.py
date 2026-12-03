@@ -41,6 +41,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import os
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -362,7 +363,8 @@ def stacks(target: table.Connection) -> list[str]:
         printed = pulumi_cli.run_pulumi(
             ['stack', 'ls', '--all', '--json'],
             cwd=pulumi_cli.project_dir(),
-            env={
+            env=os.environ
+            | {
                 'PULUMI_BACKEND_URL': bundle.form(target.url, bundle.Purpose.PULUMI),
                 table.CONNECT_TIMEOUT_ENV: str(table.CONNECT_TIMEOUT),
                 **target.env,
