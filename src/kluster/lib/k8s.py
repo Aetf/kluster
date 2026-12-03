@@ -140,10 +140,8 @@ class PortedSecret:
     """What every legacy Secret is sealed at."""
 
     def path(self, key: str) -> str:
-        """Where the ciphertext of `key` is held, in `SealedValue.path`'s form; refused for a key it does not carry."""
-        if key not in self.keys:
-            raise KeyError(f'{self.name} carries {", ".join(self.keys)}, not {key}')
-        return f'{conventions.sealed.CONFIG_KEY}["{self.name}"]["{key}"]'
+        """Where the ciphertext of `key` is held (`conventions.sealed.config_path`); refused for a key it does not carry."""
+        return conventions.sealed.config_path(self.name, self.keys, key)
 
 
 def kubeconfig_from(configured: pulumi.Output[str] | None) -> pulumi.Output[str]:
