@@ -57,6 +57,7 @@ from kluster.components.gateway.nspawn import NspawnRuntime
 from kluster.components.gateway.persistence import TEMPLATE_PACKAGE
 from kluster.lib import templates
 from kluster.lib.secret import Secret
+from kluster.lib.versions import ImagePin
 from kluster.providers.device_files.provider import Connection, DeviceArtifact, DeviceFile
 from putils import Component
 
@@ -93,7 +94,6 @@ __all__ = (
     'MountedFile',
     'OverlayDaemon',
     'ResolverService',
-    'Rootfs',
     'ServiceDeclaration',
     'caddyfile',
     'mounted_path',
@@ -280,24 +280,6 @@ ENV_IPV6_TOKEN = 'IPV6_TOKEN'
 
 @final
 @dataclass(frozen=True)
-class Rootfs:
-    """A root filesystem built by continuous integration, pinned by digest.
-
-    The digest is the pin, and the repository and tag are only where those
-    bytes were found: bumping any of them is a previewed, reviewable deployment
-    event, which is the whole reason images are built elsewhere and referenced
-    here. What the device receives is the reference and nothing else — it pulls
-    the image itself and unpacks it into the directory `systemd-nspawn` boots
-    (`device_files.provider`).
-    """
-
-    repository: str
-    tag: str
-    digest: str
-
-
-@final
-@dataclass(frozen=True)
 class MountedFile:
     """A file written on the device and bind-mounted into the container.
 
@@ -365,7 +347,11 @@ class ContainerDeclaration[S: conventions.gateway.ContainerService]:
     """
 
     service: S
-    pin: Rootfs
+    #: The image the machine boots, pinned by digest, so that bumping it is a
+    #: previewed, reviewable deployment event. What the device receives is this
+    #: reference and nothing else: it pulls the image itself and unpacks it into
+    #: the directory `systemd-nspawn` boots (`device_files.provider`).
+    pin: ImagePin
 
     @property
     def state(self) -> str | None:

@@ -54,7 +54,6 @@ from kluster.components.gateway.container import (
     Container,
     OverlayDaemon,
     ResolverService,
-    Rootfs,
     ServiceDeclaration,
 )
 from kluster.components.gateway.nspawn import WATCHDOG_UNIT, NspawnRuntime
@@ -95,7 +94,6 @@ __all__ = (
     'Playbooks',
     'PublicKey',
     'ResolverService',
-    'Rootfs',
     'RoutingSession',
     'SubnetNotHeld',
     'gateway_address',
