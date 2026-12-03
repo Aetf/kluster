@@ -1,59 +1,22 @@
 """The Talos images: pinned Image Factory schematics, and what is built from them.
 
-The fleet runs two artifacts of the same family, and neither of them is a stock
-image:
+Each artifact is one schematic built for one platform and architecture, its
+id part of the declared state. The cloud nodes boot an OCI custom image of the
+stock schematic, imported from an archive in a bucket of the stack's own
+(declarative/physical.md §1); the homelab worker boots a `nocloud` disk image,
+written into a libvirt volume (declarative/physical.md §3), whose schematic
+carries what the host's GPU needs (physical/homelab-host.md §3). Each artifact
+also names the installer the factory builds from its schematic, which the
+node's configuration names as its own (declarative/physical.md §2, "Each node
+names its own factory installer").
 
--   the **cloud nodes** boot an OCI custom image. There is no official Talos
-    image in OCI's catalog, so one is built by the Image Factory and imported
-    from an archive in an Object Storage bucket of the stack's own (below).
--   the **homelab worker** boots a `nocloud` disk image written into a libvirt
-    volume. Its schematic is not the cloud one — it carries the driver,
-    firmware and GSC modules for the host's Arc A380, which the Wave C GPU
-    cutover passes through to the worker and needs present from day 0
-    (physical/homelab-host.md §3), and the cloud nodes have no use for it — so
-    what the two share is the shape rather than the resource: one schematic
-    each, one way of asking the factory where its artifact is.
-
-The schematic id is part of the declared state either way, which is what makes
-an image's contents reproducible rather than a thing someone once uploaded.
-
-**Each artifact also names its installer.** A node boots its disk image once;
-every later release reaches it through `talosctl upgrade`, which installs
-whatever installer image it is handed, and the default it is handed is the
-stock one, built from no schematic. So the factory lookup that finds an
-artifact's disk image also yields the installer the factory builds from the
-same schematic for the same platform, and the node's machine configuration
-names it (`kluster.components.talos.installer_patch`), where the upgrade
-runbook reads it (operations.md §2.1).
-
-**Both artifacts take a detour through the machine running the program.**
-`FactoryImage` — the custom provider in `kluster.providers.talos_factory` —
-fetches each where the program runs, into a file of the stack's own
-(`IMAGE_CACHE`), and what consumes the artifact is handed that file:
-
--   The factory serves `nocloud` as `.raw.xz`; the libvirt provider does not
-    decompress an xz source (dmacvicar/terraform-provider-libvirt#390) and a
-    raw image cannot back a copy-on-write chain, so there is no way to hand
-    libvirt the factory URL directly. `FactoryImage` decompresses it, and the
-    libvirt volume is created *from that file*, which the provider uploads into
-    the pool over its own connection.
--   The factory serves `oracle` as an uncompressed `.qcow2`, and OCI imports a
-    custom image only from an object in its own Object Storage: an external
-    URL is refused as an invalid `sourceUri`. Talos's Oracle guide (talos v1.13,
-    "Upload image") packages the qcow2 with an `image_metadata.json` that sets
-    the firmware to UEFI and names `VM.Standard.A1.Flex` among the image's
-    shapes, as one gzipped tar, uploads that to a bucket, and imports the image
-    from the object. `TalosImage` declares those steps: the file, the bucket,
-    the archive (`kluster.providers.oci_objects.ImageArchive`) and the import.
-
-**Nothing but the factory's TLS and a download that ended whole vouches for
-either file**: the worker's `xz` stream reaching its own end, the cloud qcow2
-reaching the length the factory declared for it (`talos_factory`). The public
-factory publishes no checksum for an artifact; its
-Enterprise service does (Talos v1.13, "Enterprise Image Factory", the feature
-comparison). The schematic id in the URL is the factory's content hash of the
-customization asked for, which pins what is built rather than the bytes
-served. The two artifacts take that trust alike.
+Both disk images are fetched to a file of the stack's own on the machine
+running the program (`IMAGE_CACHE`), by the custom provider in
+`kluster.providers.talos_factory`, which says why, and what vouches for
+either file is the factory's TLS and a download that ended whole
+(declarative/physical.md §1). The public factory publishes no checksum for an
+artifact; its Enterprise service does (Talos v1.13, "Enterprise Image
+Factory", the feature comparison).
 """
 
 from __future__ import annotations
@@ -91,25 +54,11 @@ HOMELAB_ARCHITECTURE = 'amd64'
 CLOUD_PLATFORM = 'oracle'
 HOMELAB_PLATFORM = 'nocloud'
 
-#: What each schematic carries beyond stock Talos. These rolls are stated here
-#: and not handed down by the stack program, because an extension set is what
-#: an artifact *is* — like its platform and architecture, which each subclass
-#: states the same way — rather than a table a caller chooses for it: the
-#: cloud image and the worker image are two schematics, and the subclass that
-#: is each artifact names its own. The cloud schematic is the
-#: stock one, because what the fleet adds to stock Talos is for a GPU the
-#: cloud nodes do not have: the Arc A380 the GPU cutover passes through to the
-#: worker. Each worker extension is one part of what that card needs:
-#:
-#: -   `siderolabs/i915` is its driver and its DG2 firmware: the `i915` module,
-#:     and linux-firmware's whole `i915/` directory, DMC, GuC and HuC included.
-#: -   `siderolabs/mei` is the path the DG2 HuC loads and authenticates through.
-#:     On DG2 the card's GSC does both, and `i915` reaches the GSC through the
-#:     `mei-gsc` and `mei_pxp` modules, which only this extension ships.
-#:
-#: The cutover needs them present *before* it happens, so the worker's
-#: schematic carries them from day 0 — harmless without a GPU, and the cutover
-#: then touches no OS image (physical/homelab-host.md §3).
+#: What each schematic carries beyond stock Talos, stated by the artifact it
+#: makes rather than handed down by a caller (`TalosArtifact`). The cloud
+#: schematic is stock; the worker's carries, from day 0, the Arc A380's driver
+#: and firmware (`siderolabs/i915`) and the path its media firmware loads
+#: through (`siderolabs/mei`) (physical/homelab-host.md §3).
 #:
 #: Each entry is an official extension the Image Factory lists for the pinned
 #: Talos version (`/version/<version>/extensions/official`). Nothing here
@@ -122,22 +71,14 @@ HOMELAB_EXTENSIONS = ('siderolabs/i915', 'siderolabs/mei')
 #: shapes from, packaged beside the disk image in the archive it imports.
 IMAGE_METADATA_TEMPLATE = 'templates/image_metadata.json.j2'
 
-#: Where the machine running the program keeps the factory's artifacts, a
-#: directory for each stack: `IMAGE_CACHE/<project>/<stack>/<file>`, the file
-#: named by what it holds (`TalosArtifact._cache_path`).
-#:
-#: The root is a constant rather than a home-relative or temporary directory on
-#: purpose: the path is an *input* of the image, so a workstation and a CI
-#: runner that spelled it differently would each replace the image whenever
-#: the program ran on the other one, fetching the whole artifact to change
-#: nothing. The project and the stack are under it because every stack's runs
-#: on a machine share the root, and a file two stacks declared would be the
-#: last writer's, whose delete removes it from under the other
-#: (`talos_factory.materialize`). Both are names the stack has on every
-#: machine, so they keep one declaration at one path wherever it runs.
-#:
-#: `/var/tmp` is disk-backed and survives a reboot, which a 1.25 GB artifact
-#: wants and `/tmp` does not promise.
+#: Where the machine running the program keeps the factory's artifacts:
+#: `IMAGE_CACHE/<project>/<stack>/<file>`, the file named by what it holds
+#: (`TalosArtifact._cache_path`). The root is a constant, the same on every
+#: machine, because the path is an input of the image, and a workstation and a
+#: CI runner that spelled it differently would each replace the image the
+#: other declared. The project and the stack keep one stack's file from
+#: another's delete (style/pulumi.md, "Resources and their contents"). `/var/tmp`
+#: survives a reboot, which `/tmp` does not promise.
 IMAGE_CACHE = Path('/var/tmp/kluster-talos-images')
 
 
@@ -162,24 +103,17 @@ class FactoryNamedNoInstaller(ValueError):
 class TalosArtifact(Component, abc.ABC):
     """A pinned Image Factory schematic, and where the factory serves it.
 
-    The half both artifacts share. A subclass supplies `_declare_artifact`,
-    which is what is done with the URL: imported into a cloud catalog, or
-    fetched onto the machine running the program — and the three facts that
-    pick its artifact out of the factory's matrix: `extensions`, the roll that
-    makes its schematic the one it is, and the `platform` and `architecture`
-    the factory builds that schematic for. All three are required here and
-    stated by the subclass, none taken from a caller: they are what each
-    artifact *is*, so no caller has a second opinion about them, and a
-    defaulted parameter nobody passes would be a property wearing a
-    parameter's clothes (style/pulumi.md). The roll is required rather than
-    defaulted to empty for the same reason, so a subclass says what it carries
-    even when that is nothing.
+    A subclass supplies `_declare_artifact`, what is done with the disk
+    image's URL, and the three facts that pick its artifact out of the
+    factory's matrix: `extensions`, `platform` and `architecture`. All three
+    are required and stated by the subclass, the roll even when it is empty,
+    since they are what the artifact is and no caller has a second opinion
+    about them (style/pulumi.md, "A census parameter has no default").
 
-    Abstract, and that is load-bearing rather than documentation. This class
-    opens the parent backstop's scope and the closing `register_outputs` is
-    here, after the subclass has declared its artifact, so the scope is closed
-    exactly once however the hierarchy grows — and a base built directly would
-    open a scope nothing closes.
+    Abstract because this class opens the parent backstop's scope and closes
+    it with `register_outputs` after the subclass has declared its artifact,
+    so the scope is closed exactly once; a base built directly would open a
+    scope nothing closes.
     """
 
     def __init__(
@@ -207,10 +141,8 @@ class TalosArtifact(Component, abc.ABC):
         #: and the installer, so the two cannot name different schematics.
         self._urls = async_output(self._factory_urls)
         #: The installer image the factory builds from this schematic for this
-        #: platform: `factory.talos.dev/<platform>-installer/<schematic id>:<version>`.
-        #: It carries what the disk image carries, extensions included, which
-        #: the stock `ghcr.io/siderolabs/installer` does not, so it is what an
-        #: upgrade of a node booted from this artifact has to install.
+        #: platform: `factory.talos.dev/<platform>-installer/<schematic id>:<version>`,
+        #: which carries the disk image's extensions.
         self.installer: pulumi.Output[str] = async_output(self._installer)
         self._declare_artifact(name)
         self.register_outputs({})
@@ -257,17 +189,12 @@ class TalosArtifact(Component, abc.ABC):
         return (await resolve(self._urls)).installer
 
     async def _cache_path(self, suffix: str) -> str:
-        """Where this artifact lives locally: in the stack's directory, named by what it contains.
+        """Where this artifact lives locally: in the stack's directory under `IMAGE_CACHE`, named by what it contains.
 
-        The directory is `IMAGE_CACHE/<project>/<stack>`, so no other stack's
-        run on the machine declares the file, and no other stack's delete
-        removes it (`talos_factory.materialize` states the rule). The Talos
-        version, the platform, the architecture and the schematic id are the
-        artifact's identity, and `suffix` is the format the file holds it in,
-        so they are the file name: two schematics never share a file, a stack
-        reuses an artifact it already holds on a machine rather than fetching
-        it again, and nothing about *when* or *where* the program ran enters
-        the path.
+        The Talos version, the platform, the architecture and the schematic id
+        are the artifact's identity and `suffix` its format, so two schematics
+        never share a file, a stack reuses an artifact it already holds, and
+        nothing about when or where the program ran enters the path.
         """
         schematic_id = await resolve(self.schematic.id)
         name = f'talos-{self.talos_version}-{self.platform}-{self.architecture}-{schematic_id}'
@@ -276,21 +203,13 @@ class TalosArtifact(Component, abc.ABC):
 
 
 class TalosImage(TalosArtifact, pulumi_type='kluster:talos:TalosImage'):
-    """One schematic and the OCI custom image built from it.
+    """One schematic and the OCI custom image built from it: the stock schematic, for OCI's image format on the cloud nodes' ARM shape.
 
-    The extension set, platform and architecture are stated here rather than
-    taken as parameters, for the same reason the worker's are
-    (`TalosNocloudImage`): they are what this artifact *is* — the stock
-    schematic, built for OCI's own image format on the ARM shape the cloud
-    nodes run — and no caller has a second opinion about any of them.
-
-    The image is imported from an object of the stack's own, the archive
-    Talos's Oracle guide prescribes (the module docstring): the factory's
-    qcow2 is fetched to a file, packaged with `IMAGE_METADATA_TEMPLATE`,
-    uploaded to the image bucket, and imported from there. The bucket and the
-    archive are in the compartment the image is, on the account the stack's
-    OCI credential signs into, whose region and tenancy are the account's
-    permanent facts (`conventions.OCI_TENANCY`).
+    The image is imported from an archive of the stack's own, the path
+    Talos's Oracle guide gives (declarative/physical.md §1): the factory's
+    qcow2 fetched to a file, packaged with `IMAGE_METADATA_TEMPLATE`, uploaded
+    to the image bucket and imported from there, in the image's compartment
+    on the account `conventions.OCI_TENANCY` names.
     """
 
     def __init__(
@@ -396,19 +315,10 @@ class TalosImage(TalosArtifact, pulumi_type='kluster:talos:TalosImage'):
 
 
 class TalosNocloudImage(TalosArtifact, pulumi_type='kluster:talos:TalosNocloudImage'):
-    """The worker's schematic, and its disk image on the machine that runs the program.
+    """The worker's schematic, as the `nocloud` x86 disk image, decompressed on the machine that runs the program.
 
-    The extension set, platform and architecture are stated here rather than
-    taken as parameters: they are what this artifact *is* — the schematic the
-    worker boots, the A380's driver and firmware included, as the `nocloud`
-    x86 image — and no caller has a second opinion about any of them. What varies
-    between artifacts is carried by the base's `extensions`, `platform` and
-    `architecture`, which is how this artifact differs from the cloud one.
-
-    `path` is what a libvirt volume is created from, and the file is the
-    image alone: the volume's capacity is the disk's declared one, stated in
-    the disk's stylesheet, and the provider uploads the image's bytes into the
-    head of it (`components.homelab`).
+    `path` is what a libvirt volume is created from: the image alone, whose
+    capacity the volume states (declarative/physical.md §3).
     """
 
     def __init__(
