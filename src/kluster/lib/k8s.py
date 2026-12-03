@@ -62,7 +62,6 @@ __all__ = (
     'POD_SECURITY_ENFORCE_LABEL',
     'PRIVATE_SPACE',
     'UNCONSTRAINED',
-    'AbsentSealedValue',
     'ApiClients',
     'ApplicationNamespace',
     'Architecture',
@@ -82,8 +81,6 @@ __all__ = (
     'SealingScope',
     'SecretTemplate',
     'TwoBackedVolumes',
-    'UnusableKubeconfig',
-    'VolumeOffBinder',
     'application_namespace',
     'at_home',
     'await_admission_path',
@@ -120,10 +117,6 @@ KUBECONFIG_KEY = 'kubeconfig'
 _FILLED_BY = f'`credentials derived sync --only {KUBECONFIG_KEY}`'
 
 
-class UnusableKubeconfig(ValueError):
-    """The stack's configuration holds no kubeconfig, or one no provider can open or whose certificate's expiry is unreadable."""
-
-
 @dataclass(frozen=True)
 class PortedSecret:
     """A legacy SealedSecret whose ciphertext is copied as it is: its name, the namespace it is sealed to, its data keys.
@@ -153,30 +146,6 @@ class PortedSecret:
         return f'{conventions.sealed.CONFIG_KEY}["{self.name}"]["{key}"]'
 
 
-class AbsentSealedValue(ValueError):
-    """The declaring stack holds no ciphertext for a sealed value its program reads.
-
-    The message names the census row or the ported Secret, and the remedy of
-    its kind: the command that seals a row, or the copy from the legacy
-    cluster that brings a ported Secret.
-    """
-
-    def __init__(self, value: SealedValue | PortedSecret) -> None:
-        if isinstance(value, PortedSecret):
-            message = (
-                f"ported Secret {value.name!r} ({value.namespace}) is absent from the stack's "
-                f'{conventions.sealed.CONFIG_KEY}; its ciphertext is copied as it is from the legacy cluster '
-                '(declarative/workloads.md §5)'
-            )
-        else:
-            message = (
-                f"sealed value {value.name!r} ({value.namespace}) is absent from {value.stack}'s "
-                f'{conventions.sealed.CONFIG_KEY}; `{value.sealed_by}` seals it, from main, ahead of the merge of '
-                'what reads it (credentials.md §1 rule 6)'
-            )
-        super().__init__(message)
-
-
 def kubeconfig_from(configured: pulumi.Output[str] | None) -> pulumi.Output[str]:
     """The kubeconfig a stack's configuration holds, refused unless it is one a provider can open.
 
@@ -200,7 +169,7 @@ def kubeconfig_from(configured: pulumi.Output[str] | None) -> pulumi.Output[str]
     stops naming what it found and never the value.
     """
     if configured is None:
-        raise UnusableKubeconfig(
+        raise ValueError(
             f"this stack's configuration holds no {KUBECONFIG_KEY!r}, so no Kubernetes provider is opened; "
             f"{_FILLED_BY} copies it in from the physical stack's state once physical has been applied"
         )
@@ -220,7 +189,7 @@ def _usable_kubeconfig(value: object) -> str:
     else:
         found = 'a blank string' if isinstance(value, str) else f'a {type(value).__name__}'
         remedy = f"{_FILLED_BY} replaces it with physical's"
-    raise UnusableKubeconfig(
+    raise ValueError(
         f"this stack's configured {KUBECONFIG_KEY!r} is {found}; no Kubernetes provider is opened with it. "
         f'{remedy[0].upper()}{remedy[1:]}'
     )
@@ -271,9 +240,9 @@ def client_certificate_expiry(kubeconfig: str) -> dt.datetime:
     return certificate.not_valid_after_utc
 
 
-def _no_expiry(found: str) -> UnusableKubeconfig:
+def _no_expiry(found: str) -> ValueError:
     """The refusal of a kubeconfig whose client certificate's expiry cannot be read, saying what it `found` and the remedy."""
-    return UnusableKubeconfig(
+    return ValueError(
         f"this stack's configured {KUBECONFIG_KEY!r} {found}, so the expiry of its client certificate cannot be "
         f"read. {_FILLED_BY} replaces it with physical's"
     )
@@ -1093,8 +1062,8 @@ def sealed_ciphertext(value: SealedValue | PortedSecret, configured: object) -> 
 
     **Absent, it stops the run**, as an unusable kubeconfig does: a stack
     that holds nothing under the value's name, or no sealed value at all, is
-    refused with `AbsentSealedValue`, naming the value, its namespace and
-    what brings it: the command that seals a row (`SealedValue.sealed_by`),
+    refused as a `ValueError` naming the value, its namespace and what
+    brings it: the command that seals a row (`SealedValue.sealed_by`),
     or the copy from the legacy cluster for a `PortedSecret`. A value lands ahead of
     what reads it (credentials.md §1 rule 6), so a reader merged ahead of its
     ciphertext stops at its own preview rather than declaring a consumer of a
@@ -1104,16 +1073,31 @@ def sealed_ciphertext(value: SealedValue | PortedSecret, configured: object) -> 
     ciphertext does not belong in a run log either.
     """
     if configured is None:
-        raise AbsentSealedValue(value)
+        raise _absent(value)
     if not isinstance(configured, Mapping):
         raise _not_a_mapping(conventions.sealed.CONFIG_KEY, configured, 'one entry per value')
     held = cast('Mapping[str, object]', configured).get(value.name)
     if held is None:
-        raise AbsentSealedValue(value)
+        raise _absent(value)
     if not isinstance(held, Mapping):
         raise _not_a_mapping(f'{conventions.sealed.CONFIG_KEY}["{value.name}"]', held, 'its data keys')
     data = cast('Mapping[str, object]', held)
     return {key: text(data.get(key), value.path(key)) for key in value.keys}
+
+
+def _absent(value: SealedValue | PortedSecret) -> ValueError:
+    """The refusal of a value the declaring stack holds no ciphertext for, naming it and the remedy of its kind."""
+    if isinstance(value, PortedSecret):
+        return ValueError(
+            f"ported Secret {value.name!r} ({value.namespace}) is absent from the stack's "
+            f'{conventions.sealed.CONFIG_KEY}; its ciphertext is copied as it is from the legacy cluster '
+            '(declarative/workloads.md §5)'
+        )
+    return ValueError(
+        f"sealed value {value.name!r} ({value.namespace}) is absent from {value.stack}'s "
+        f'{conventions.sealed.CONFIG_KEY}; `{value.sealed_by}` seals it, from main, ahead of the merge of '
+        'what reads it (credentials.md §1 rule 6)'
+    )
 
 
 def _not_a_mapping(what: str, found: object, expected: str) -> ShapeRefused:
@@ -1339,10 +1323,6 @@ class MovingVolumeBesideVolume(ValueError):
     """A moving volume beside a second volume on one pod: the move's destination binds the first apart from the second, and the pod run on neither."""
 
 
-class VolumeOffBinder(ValueError):
-    """A volume beside a constraint its binder was not given: the binder may bind it on a node the constraint refuses, and the pod run nowhere."""
-
-
 @dataclass(frozen=True)
 class NodeRequirement:
     """One requirement of a pod's required node affinity: the node's label `key` holds `value`."""
@@ -1439,9 +1419,8 @@ class Constraints:
     records the requirements the binder was given (`Kept.binder_held_to`),
     and such a volume beside any constraint whose requirement they leave
     out, of `binder_requirements` — a site, an architecture, or the nodes
-    that offer a device (`Keeper.DEVICE`) — is refused
-    (`VolumeOffBinder`): the binder could bind the volume on a node that
-    constraint refuses. So every constraint is composed into those the
+    that offer a device (`Keeper.DEVICE`) — is refused as a `ValueError`:
+    the binder could bind the volume on a node that constraint refuses. So every constraint is composed into those the
     binder is derived from, before the volume's hold, and not onto the
     pod's after it. A contradiction across kinds, such as
     the home site and an architecture no home node runs, is not refused,
@@ -1463,7 +1442,7 @@ class Constraints:
             off = [it for it in self.binder_requirements if it not in volume.binder_held_to]
             if off:
                 missing = ', '.join(f'{it.key}={it.value}' for it in off)
-                raise VolumeOffBinder(
+                raise ValueError(
                     f'{volume.declaration}; {"; ".join(self._implying(off))}: one pod mounts a {volume.keeper} beside '
                     f'constraints its binder was not given ({missing}), so the binder may bind it on a node they refuse'
                 )
@@ -1628,7 +1607,7 @@ def kept(
         (`Constraints.binder_requirements`).
     :param binder_held_to: For a volume with a binder (`Keeper.has_binder`),
         the node requirements its binder was given; a constraint whose
-        requirement they leave out is refused beside it (`VolumeOffBinder`).
+        requirement they leave out is refused beside it.
     """
     return Constraints(kept=(Kept(keeper, declaration, offered_on=offered_on, binder_held_to=binder_held_to),))
 

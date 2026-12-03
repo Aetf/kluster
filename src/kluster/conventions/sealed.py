@@ -119,7 +119,7 @@ class SealingCommand:
     that maps a census row to the row that delivers it, and a script is
     nothing a program may import (style/pulumi.md, "Layering"), so the
     command is spelled here, where the program reads it to name what seals an
-    absent value (`kluster.lib.k8s.AbsentSealedValue`). It is held to the
+    absent value (`kluster.lib.k8s.sealed_ciphertext`). It is held to the
     register and to the command tree by a seam test
     (`tests/test_conventions.py`).
     """

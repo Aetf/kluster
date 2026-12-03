@@ -235,12 +235,12 @@ generation is made on, under any retention. A move is three merges:
     to the target: a disk label, or one node by name. A `moving_to` that
     gives one of those labels another value, another site or a value
     of the device's label its nodes do not carry, admits no node, and
-    `claim` refuses it (`MoveOffBinder`) rather than render a destination
+    `claim` refuses it rather than render a destination
     that is never scheduled. The new claim's hold, whatever its class and
     retention, is a moving volume's (`kluster.lib.k8s.Keeper.MOVING_VOLUME`), which
     records what the destination was given, so a constraint composed onto
     the `Claim`'s constraints after `claim` that the destination was not
-    given is refused (`VolumeOffBinder`, below). The apply waits
+    given is refused, as below. The apply waits
     for the source's `lastManualSync` through `pulumi.com/waitFor`, with
     a timeout sized to the claim, and a red run means no second merge,
     because reclaim `Delete` has no undo on an `off` claim (§3.3).
@@ -376,9 +376,10 @@ requirement, since the scheduler reads its request.
 
 The hold of a backed claim, and of a claim being moved, records what its
 binder was given, and a constraint composed onto that claim's
-constraints that its binder was not given is refused (`VolumeOffBinder`):
-a site, an architecture or a device the claim was not handed. So no
-constraint can reach the pod and miss the binder. An unbacked claim
+constraints that its binder was not given is refused
+(`kluster.lib.k8s.Constraints`): a site, an architecture or a device the
+claim was not handed. So no constraint can reach the pod and miss the
+binder. An unbacked claim
 outside a move has no binder, so the hold refuses nothing composed after
 it; the render holds every `local-path` claim to the rule all the same,
 since any of them may be moved: whatever is held to the binder

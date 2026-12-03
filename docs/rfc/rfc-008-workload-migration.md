@@ -275,6 +275,11 @@
     ([style/pulumi.md](../style/pulumi.md), "Layering"); the exposure
     helpers are `kluster.components.apps.exposure` (rfc-007's header,
     2026-12-01).
+*   **Updated:** 2026-12-02. The read that stops the run at an absent
+    sealed value, which the body names by
+    `kluster.lib.k8s.AbsentSealedValue`, is
+    `kluster.lib.k8s.sealed_ciphertext`, and its refusal is a
+    `ValueError` with no type of its own (rfc-007's header, 2026-12-02).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

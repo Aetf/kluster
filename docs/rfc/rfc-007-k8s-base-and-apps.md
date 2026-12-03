@@ -240,6 +240,15 @@
     of the listeners a route attaches to are the Gateways', in
     `kluster.components.cilium.gateways`
     ([declarative/dns.md](../declarative/dns.md) §5).
+*   **Updated:** 2026-12-02 — the 2026-11-19 line on §3.2 and slice 13,
+    as [Aetf/kluster-ops#1091](https://github.com/Aetf/kluster-ops/issues/1091)
+    built it: the refusal of an absent sealed value has no type of its
+    own. `kluster.lib.k8s.sealed_ciphertext` raises it as a `ValueError`,
+    since no program catches it by name
+    ([style/testing.md](../style/testing.md), "Refusals are told apart
+    by type, and a type has a reader beyond its tests"), and it names
+    the value, its namespace and the command that seals it as that line
+    has it.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

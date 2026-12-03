@@ -62,7 +62,7 @@ from kluster.components.monitoring.operator_updates import RENDERED_FROM, marked
 from kluster.lib.k8s import at_home
 from kluster.lib.versions import CHART as CHART_PIN
 from kluster.lib.versions import NAMESPACE as PIN_NAMESPACE
-from kluster.lib.versions import ChartPin, ImagePin, ProjectFile, Versions
+from kluster.lib.versions import ChartPin, ImagePin, Versions, read_project
 from kluster.scripts.update_crds import record, sources
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,7 +113,7 @@ REQUIRED: dict[str, dict[str, Any]] = {
 
 def stack_chart() -> ChartPin:
     """The stack chart as `Pulumi.yaml` pins it, which installs the operator."""
-    return Versions(ProjectFile(sources.read_config(ROOT / 'Pulumi.yaml'))).chart[memory.STACK_CHART]
+    return Versions(read_project(ROOT / 'Pulumi.yaml')).chart[memory.STACK_CHART]
 
 
 def definitions() -> list[dict[str, Any]]:
