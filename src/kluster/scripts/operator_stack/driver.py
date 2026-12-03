@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from kluster import conventions
-from kluster.lib import pulumi_cli, stack_environment, state_only
+from kluster.lib import bundle, pulumi_cli, stack_environment, state_only, workstation
 from kluster.lib.state_backend import permission
 from kluster.scripts import manual_run
 from kluster.scripts.operator_stack import appliance, checkpoint, progress
@@ -179,6 +179,42 @@ class Cli:
         return pulumi_cli.run_pulumi(args, cwd=cwd, env=env, stdin=None)
 
 
+def operator_variables(stack: str, checkout: Path) -> dict[str, str]:
+    """Every variable a run of operator stack `stack` is given, for `checkout` (`stack_environment.variables`).
+
+    The passphrase is the operator passphrase, found through the chain
+    (`stack_environment.operator_passphrase`); a stack under any other is
+    refused, naming the census. The backend is the stack's home: the
+    committed one, or the estate's, reached with the `operator` client bundle
+    whose URL and three files are all read from its one slot, refused where
+    the slot holds none.
+    """
+
+    def not_operator() -> str:
+        raise stack_environment.EnvironmentRefused(
+            f'{stack} is not an operator stack; the census holds {sorted(conventions.OPERATOR_STACKS)}'
+        )
+
+    slot = workstation.slots(checkout) / stack_environment.BUNDLE_SLOT
+    url = None
+    if stack_environment.home(stack) is conventions.StateHome.BACKEND:
+        url = bundle.read(slot, bundle.Purpose.PULUMI)
+        if url is None:
+            raise stack_environment.EnvironmentRefused(
+                f'no client bundle in {slot}, so there is no backend to reach the {stack} stack in: '
+                '`state-backend bundle operator` writes it'
+            )
+    return stack_environment.variables(
+        stack,
+        operator=lambda: stack_environment.operator_passphrase(checkout),
+        physical=not_operator,
+        stack_passphrase=not_operator,
+        url=url,
+        bundle_dir=slot,
+        checkout=checkout,
+    )
+
+
 def ask(question: str) -> bool:
     """A yes from the terminal; anything else, an end of input included, is a no."""
     try:
@@ -193,7 +229,7 @@ class Run:
 
     stack: str
     checkout: Path
-    #: The variables the stack's runs are given (`stack_environment`).
+    #: The variables the stack's runs are given (`operator_variables`).
     variables: Mapping[str, str] = field(repr=False)
     #: The directory Helm's homes are under for every `pulumi` run of the stack
     #: (`manual_run.ci_helm`): the command line's, empty when the run opens
@@ -220,7 +256,7 @@ class Run:
         run = cls(
             stack=stack,
             checkout=checkout,
-            variables=stack_environment.operator_variables(stack, checkout),
+            variables=operator_variables(stack, checkout),
             helm_homes=helm_homes,
             **overrides,
         )

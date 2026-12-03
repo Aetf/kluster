@@ -11,27 +11,20 @@ can reach holds (framework/github.md §1). An **operator stack**
 passphrase, which no CI job holds, and keeps its state where the census says —
 the same backend, or a checkpoint committed to this repository
 (framework/pulumi.md §3.3). So the environment is a function of the stack, and
-this module is that function, for the two kinds of caller that start `pulumi`
-against a stack: the `operator-stack` driver, and the `credentials` commands
-that write a stack's configuration, which need a committed stack's backend as
-much as an `up` does.
+this module is that function (`variables`): it chooses the stack's passphrase
+and its backend, and a caller hands it where each passphrase is found and
+what its machine knows of the backend.
 
-**An operator stack's run takes these variables from here or not at all.**
-`operator_variables` finds the passphrase through the acquisition chain and
-reads the backend from the checkout's slots, and `process` builds the
-environment a run starts with: the caller's own, less every variable that can
-steer `pulumi` or its backend (`steers`), plus the stack's. The ambient
-`PULUMI_CONFIG_PASSPHRASE` that `mise.toml` exports is the stack passphrase, a
-`PULUMI_BACKEND_URL` a shell exported names some other backend, and a
-`PULUMI_DIY_BACKEND_GZIP` would move a committed checkpoint to a file the
-checks never read; none of them may reach an operator stack's run, and none
-can once it is removed rather than overridden.
-
-**The `credentials` commands start the same environment** for a run against
-an operator stack (`kluster.scripts.credentials.pulumi_config`), and the
-runner starts a run with the environment it is handed and nothing of its
-caller's besides (`pulumi_cli.run_pulumi`), so a switch `mise.toml` or a
-shell exports reaches such a run by neither path.
+**An operator stack's run starts from `process`**: the caller's own
+environment, less every variable that can steer `pulumi` or its backend
+(`steers`), plus the stack's. The ambient `PULUMI_CONFIG_PASSPHRASE` that
+`mise.toml` exports is the stack passphrase, a `PULUMI_BACKEND_URL` a shell
+exported names some other backend, and a `PULUMI_DIY_BACKEND_GZIP` would move
+a committed checkpoint to a file the checks never read; none of them may
+reach an operator stack's run, and none can once it is removed rather than
+overridden. The runner starts a run with the environment it is handed and
+nothing of its caller's besides (`pulumi_cli.run_pulumi`), so a switch
+`mise.toml` or a shell exports reaches such a run by no path.
 
 **Where a stack keeps its state decides how it is stored.** One in the
 estate's backend is stored the way the stacks CI deploys are: the switches
@@ -259,30 +252,45 @@ def operator_passphrase(checkout: Path, ask: Ask = ask_on_a_terminal) -> str:
     )
 
 
-def operator_variables(stack: str, checkout: Path) -> dict[str, str]:
-    """Every variable a run of operator stack `stack` is given, for `checkout`.
+def variables(
+    stack: str,
+    *,
+    operator: Callable[[], str],
+    physical: Callable[[], str],
+    stack_passphrase: Callable[[], str | None],
+    url: str | None,
+    bundle_dir: Path | None,
+    checkout: Path | None,
+) -> dict[str, str]:
+    """Every variable a `pulumi` run against `stack` is given.
 
-    The passphrase is the operator passphrase (`operator_passphrase`). The
-    backend is the stack's home: the estate's, reached with the `operator`
-    client bundle whose URL and three files are all read from its one slot, or
-    the committed one.
+    The passphrase is the stack's own, and is found by its finder alone: an
+    operator stack's is the operator passphrase (`operator`), `physical`'s is
+    its own (`physical`), and every other stack's is the stack passphrase
+    (`stack_passphrase`), which a finder answering None leaves out. A finder
+    is called only for a stack under its passphrase, so a run that never
+    points at such a stack never looks for that passphrase, let alone prompts
+    for it, and a refusal a finder raises is the run's.
+
+    The backend is the stack's home (`backend_variables`): `url` for a stack
+    kept in the estate's backend, `checkpoints/` in `checkout` for one whose
+    state is committed. An operator stack kept in the estate's backend is also
+    handed the three files of the client bundle in `bundle_dir`
+    (`bundle.ssl_env`), since its run keeps none of its caller's libpq
+    variables (`process`); `bundle_dir` None hands it none.
     """
     where = home(stack)
-    if where is None:
-        raise EnvironmentRefused(
-            f'{stack} is not an operator stack; the census holds {sorted(conventions.OPERATOR_STACKS)}'
-        )
-    variables = {PASSPHRASE_ENV: operator_passphrase(checkout)}
-    if where is conventions.StateHome.COMMITTED:
-        return variables | backend_variables(stack, checkout=checkout, estate_url=None)
-    slot = workstation.slots(checkout) / BUNDLE_SLOT
-    url = bundle.read(slot, bundle.Purpose.PULUMI)
-    if url is None:
-        raise EnvironmentRefused(
-            f'no client bundle in {slot}, so there is no backend to reach the {stack} stack in: '
-            '`state-backend bundle operator` writes it'
-        )
-    return variables | backend_variables(stack, checkout=checkout, estate_url=url) | bundle.ssl_env(slot)
+    if where is not None:
+        passphrase = operator()
+    elif stack == PHYSICAL_STACK:
+        passphrase = physical()
+    else:
+        passphrase = stack_passphrase()
+    found = {} if passphrase is None else {PASSPHRASE_ENV: passphrase}
+    found |= backend_variables(stack, checkout=checkout, estate_url=url)
+    if where is conventions.StateHome.BACKEND and url is not None and bundle_dir is not None:
+        found |= bundle.ssl_env(bundle_dir)
+    return found
 
 
 def process(base: Mapping[str, str], variables: Mapping[str, str]) -> dict[str, str]:

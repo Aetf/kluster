@@ -22,8 +22,8 @@ them from here:
     with no cache reaches every chart a preview renders; CI's runner has
     neither.
 -   **`Environments`**: the environment of a `pulumi` run against a stack CI
-    deploys, chosen per stack by `credentials`'s `BackendEnvironment`, the
-    one place that maps a stack to its passphrase, under `ci_helm`. A run
+    deploys, chosen per stack by `stack_environment.variables`, the one
+    place that maps a stack to its passphrase, under `ci_helm`. A run
     whose environment names no backend is refused (`NoBackend`).
 -   **`attached`**: a command on the operator's terminal, its standard
     input, output and error the terminal's, with a ^C left to it.
