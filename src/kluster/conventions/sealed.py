@@ -76,6 +76,7 @@ __all__ = (
     'SealedValue',
     'SealingCommand',
     'SealingScope',
+    'config_path',
     'writer_key',
 )
 
@@ -109,6 +110,24 @@ class SealingScope(StrEnum):
 #: project's own namespace, which is the one `pulumi.Config()` resolves
 #: against inside the program.
 CONFIG_KEY = 'sealedSecrets'
+
+
+def config_path(name: str, keys: tuple[str, ...], key: str) -> str:
+    """Where the ciphertext of `name`'s data key `key` is, as `pulumi config set --path` names it.
+
+    The one spelling of the place for both kinds of sealed ciphertext, a
+    census row (`SealedValue`) and one ported from the legacy cluster
+    (`kluster.lib.k8s.PortedSecret`), whose `path` each returns this. Each
+    segment quoted, because `--path` reads every dot as a level: a data key
+    such as `tls.key` would otherwise land one level below the value's name,
+    where the program, which reads the name and then the data key, finds
+    nothing. Refused for a key outside `keys`, the data keys the value
+    carries, which is the one way a writer and a reader of the same value
+    could otherwise name two places.
+    """
+    if key not in keys:
+        raise KeyError(f'{name} carries {", ".join(keys)}, not {key}')
+    return f'{CONFIG_KEY}["{name}"]["{key}"]'
 
 
 @dataclass(frozen=True)
@@ -154,18 +173,8 @@ class SealedValue:
     scope: SealingScope = SealingScope.STRICT
 
     def path(self, key: str) -> str:
-        """Where the ciphertext of `key` is, as `pulumi config set --path` names it.
-
-        Each segment quoted, because `--path` reads every dot as a level: a
-        data key such as `tls.key` would otherwise land one level below the
-        value's name, where the program, which reads the name and then the
-        data key, finds nothing. Refused for a key the value does not carry,
-        which is the one way a writer and a reader of the same row could
-        otherwise name two places.
-        """
-        if key not in self.keys:
-            raise KeyError(f'{self.name} carries {", ".join(self.keys)}, not {key}')
-        return f'{CONFIG_KEY}["{self.name}"]["{key}"]'
+        """Where the ciphertext of `key` is (`config_path`); refused for a key the value does not carry."""
+        return config_path(self.name, self.keys, key)
 
 
 #: The Cloudflare token cert-manager's cluster issuer answers DNS-01 challenges
