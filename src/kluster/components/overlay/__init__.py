@@ -1,88 +1,26 @@
 """The ZeroTier network the gateway routes for: membership, routes, flow rules, managed DNS.
 
-The overlay is how the home site is managed from anywhere that is not the home
-site — by a person on a laptop, and by a continuous-integration job that has
-to configure the gateway itself — and a person's way into the home audience
-from away, by a tunnel through the gateway that the device opens itself. It is a network several machines belong to rather
-than a fact about any one of them, so it is declared beside the gateway and not
-under it (rfc-002 §6). The gateway is one member, and the two components meet
-only in `conventions`, where the roster says which address the gateway answers
-at.
+The design is physical/gateway.md §2: the component's boundary in its
+opening, the roster and the assignment pools in §2.1, the routes in §2.2,
+the flow rules in §2.3, the adoption in §2.5, the CI identities in §2.6 and
+the managed DNS in §2.7.
 
-Four things are declared here, and each answers a different question
-(gateway.md §2):
+What `Overlay` guarantees:
 
--   **Membership** — who is authorized, at what address, carrying which role
-    tag. Membership is the authentication boundary for traffic the gateway's
-    own firewall never classifies, so it is not bookkeeping: it is the
-    admission decision. *Who* may be on the network is not decided here: the
-    roster arrives as a parameter, and it lives in `conventions.overlay.ROSTER`
-    because the `dns` stack publishes the `*.zt` host block from the same table.
-    This module is what turns that decision into authorized members, and into
-    the assignment pools: the addresses Central hands a member the roster does
-    not place, derived from the subnet the routes give the network less every
-    address the roster places and every route's next hop, so that none of them
-    is one a member or a route names (`conventions.overlay.assignment_pools`).
--   **The managed routes** — the whole route table the network carries, and
-    it arrives as a parameter, from `conventions.overlay.MANAGED_ROUTES`. A
-    route is `{target, via}` on the network and nothing more: `via` names a
-    member, and that member forwards only because forwarding is configured on
-    the device itself. That is why the gateway's own routing — its
-    forwarding, and `SiteRouting`'s BGP configuration on its controller — is
-    the gateway component's, and only the route table is here: two systems
-    being told two different things (gateway.md §2.2). The table is
-    written as declared, `via` where the census has one and absent where it
-    has none: the overlay's own subnet goes via nothing, because that route
-    is what the controller assigns every member's address under, and the
-    default route goes via the gateway's own member, the one machine that
-    routes for the home. The network is adopted with its routes declared in
-    full, so a route the census lacks is one the update deletes at Central.
-    A `via` is an address the roster places, and a route naming any other
-    is refused before anything is declared: a member that opens the tunnel
-    sends everything outside its own subnets to that next hop, so a next
-    hop nobody holds is a tunnel into nothing.
--   **The flow rules** — what a member may do once admitted. They arrive as a
-    parameter, because what confines a run is a fact about how continuous
-    integration reaches this site rather than about the network, and this
-    component declares no policy (`flow_rules.py`). What arrives is a program
-    less the node addresses of the members it confines, because the rules name
-    a confined member by its node address and the generated identities' are
-    minted here; the component renders the program over the addresses of the
-    members it declares, and adds nothing else to it.
--   **The managed DNS** — the tunnel's resolver: the home resolvers, and the
-    domain a desktop scopes them to. It arrives as a parameter, from
-    `conventions.overlay.MANAGED_DNS`, because the resolvers are the gateway's
-    census and the domain the `dns` stack's zone. It is a field of the network
-    like the routes: the controller hands it to every member, and each member
-    applies it only under its own setting, off by default, which nothing here
-    can set (gateway.md §2.7).
-
-**The roster is the whole of this program's admission.** A member is authorized
-because it has an entry, and the entry carries the node id that says which
-device it is — so there is nothing to cross-check, and this program admits
-nothing it does not declare to reach the rules' final `accept`. One admission
-is made outside it: the legacy cluster's CI authorizes a fresh identity per job
-at Central until that cluster retires, an accepted residual (threat-model.md
-§2.9), and those members draw their addresses from the assignment pools. The
-gateway's entry follows the bring-up, because a ZeroTier identity is minted by
-the daemon's first run and that daemon is a container the gateway delivers: the
-ceremony reads the minted id off the device and records the entry as a commit
-(physical/gateway.md §2.5).
-
-**Two continuous-integration identities, not one.** ZeroTier maps a node to one
-endpoint at a time, so an identity live in two jobs at once flaps; there is one
-identity per stack that joins — the one that configures the physical layer and
-the one that writes the resolvers' rewrites — and each is serialized by a
-job-level concurrency group named after it (gateway.md §2.6). Their key material
-is generated in state rather than pre-authorized by hand, which is what keeps
-the network-administration token out of every environment of this repository
-that joins.
-
-**The overlay is IPv4-only.** No member carries a v6 assignment and no v6 route
-is managed, which is what makes the confinement rules complete: a continuous-
-integration member with a v6 address would have its own neighbor discovery
-eaten by its own drop rule, and there is nothing on the overlay for it to reach
-over v6 that it cannot reach over v4.
+-   **The roster is the whole of this program's admission** (§2.1). Each
+    entry is one authorized member at the address the entry places, carrying
+    its `role` tag, and the component authorizes nothing else. A
+    `GeneratedMember`'s identity is minted here, in state (§2.6). The
+    assignment pools are every address of the subnet less those the roster
+    places and every route's next hop (`conventions.overlay.assignment_pools`).
+-   **The route table is declared in full**, `via` where the census has one
+    and absent where it has none, so a route the census lacks is one the
+    update deletes at Central (§2.2).
+-   **The flow rules are the caller's program** (§2.3), rendered over the
+    node address of each member it names, with nothing added.
+-   **The managed DNS block is the one given** (§2.7).
+-   **The network assigns no IPv6 address**, which is what keeps the CI
+    identities' confinement complete (§2.2).
 """
 
 from __future__ import annotations
@@ -98,14 +36,14 @@ from putils import Component, own_provider_opts, with_provider
 
 __all__ = ('API_TOKEN', 'MULTICAST_LIMIT', 'Overlay', 'RuleProgram')
 
-#: The largest number of recipients a multicast or broadcast reaches. It has to
-#: be at least the size of the roster or local discovery quietly stops finding
-#: the last members to answer, which is a roster invariant the suite holds.
+#: The largest number of recipients a multicast or broadcast reaches: at least
+#: the roster's size, or local discovery stops finding the last members to
+#: answer (physical/gateway.md §2.3). The suite holds the roster to it.
 MULTICAST_LIMIT = 32
 
-#: Where the network-administration token is read: at the line that builds the
-#: provider and nowhere else (rfc-002 §8.1). It reaches no component signature,
-#: this one's included.
+#: The configuration key of the network-administration token, read at the line
+#: that builds the provider and nowhere else (style/pulumi.md, "Layering"). It
+#: reaches no component's signature, this one's included.
 API_TOKEN = 'zerotierApiToken'
 
 
@@ -114,7 +52,6 @@ class RuleProgram(Protocol):
 
     The caller decides everything the program says; the component supplies the
     one fact it alone holds, the node address of each member it declares.
-    `flow_rules.FlowRules` is the program the stack hands in.
     """
 
     @property
@@ -132,20 +69,19 @@ class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
 
     `network_id` is a plain value rather than an input because it is what the
     network is adopted by, and an adoption cannot wait on a computation.
-    `flow_rules` is the rule program the network carries, composed by the
-    caller: what a member may do once admitted is not this component's
-    decision (rfc-002 §6). The component renders it over the node address of
-    each member it names, which for a generated identity is an output of the
-    identity minted here, and that substitution is all it does to it.
+    `flow_rules` is the rule program the network carries, rendered over the
+    node address of each member it names, which for a generated identity is
+    an output of the identity minted here; that substitution is all the
+    component does to it. `roster`, `managed_routes` and `dns` are the
+    censuses the component turns into resources (physical/gateway.md §2.1,
+    §2.2, §2.7).
 
-    `roster` and `managed_routes` are the censuses this component turns into
-    resources, and both arrive from the caller: a component receives the census
-    it acts on rather than reading one for itself. They live in `conventions`
-    rather than in the stack program because the `dns` stack publishes the
-    `*.zt` host block from the same roster. `dns` arrives the same way and for
-    the same reason: the domain it pushes is the zone the `dns` stack
-    publishes, and the servers are the site's resolvers, both decided in
-    `conventions` and read by more than this program.
+    Raises:
+        ValueError: `flow_rules` names a member `roster` does not carry, a
+            route goes via an address `roster` does not place, or
+            `managed_routes` give the network no one subnet to draw the
+            assignment pools from. Each is refused before anything is
+            declared.
     """
 
     def __init__(
@@ -159,37 +95,26 @@ class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
         dns: conventions.overlay.ManagedDns,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
-        # A member the program names and the roster does not carry would have
-        # no node address to render, so it is refused by name before anything
-        # is declared rather than rendered as a member with no rules.
+        # A member the program names and the roster does not carry has no node
+        # address to render.
         unknown = [member for member in flow_rules.members if member not in {entry.name for entry in roster}]
         if unknown:
             raise ValueError(f'the flow rules name {unknown}, which the overlay roster does not carry')
-        # A route is forwarded by the member that holds its `via`, and a
-        # member installs it whether anyone holds that address or not, so a
-        # `via` no entry places is a tunnel that captures everything a device
-        # that opens it sends and delivers none of it (physical/gateway.md
-        # §2.2). Refused by the routes that name it, before anything is
-        # declared.
+        # A member installs a route whether anyone holds its `via` or not, so
+        # a `via` no entry places is a tunnel into nothing (physical/gateway.md
+        # §2.2).
         placed = {entry.address for entry in roster}
         unplaced = [f'{route.target} via {route.via}' for route in managed_routes if route.via not in {None, *placed}]
         if unplaced:
             raise ValueError(f'the routes {unplaced} go via an address the overlay roster does not place')
-        # The pools are drawn from the subnet the routes give the network, so
-        # routes that give it no one subnet are refused here, before anything
-        # is declared, rather than at the network's declaration.
+        # Raises before anything is declared when the routes give the network
+        # no one subnet.
         pools = conventions.overlay.assignment_pools(roster, managed_routes)
 
-        # A provider of its own: this token administers the whole ZeroTier
-        # account, Central minting nothing smaller, so the resources it may
-        # reach are exactly the ones below — and it is read here, at the line
-        # that builds the provider, rather than threaded in from above. What
-        # keeps it out of state in the clear is `require_secret`, which returns
-        # a secret output; a second wrapping here would read as the mechanism
-        # without being it.
-        #
-        # Built before the component registers, because a provider reaches a
-        # subtree through the options the component is registered with.
+        # A provider of its own, so the token, which carries the whole ZeroTier
+        # account (credentials.md §3), reaches the resources below and nothing
+        # else. `require_secret` is what keeps it out of state in the clear.
+        # Built before the component registers (framework/pulumi.md §1.3).
         provider = zerotier.Provider(
             f'{name}-zerotier',
             zerotier_central_token=pulumi.Config().require_secret(API_TOKEN),
@@ -200,8 +125,8 @@ class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
 
         child = self.child_opts()
 
-        # Generated identities first: neither a member nor a rule naming one
-        # can be declared before the node it names has an identifier.
+        # Neither a member nor a rule naming a generated identity can be
+        # declared before that identity has a node address.
         self.identities = {
             entry.name: zerotier.Identity(f'{name}-identity-{entry.name}', opts=child)
             for entry in roster
@@ -214,18 +139,11 @@ class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
             flow_rules.render
         )
 
-        # The network predates this program and is addressed by id, so the
-        # first deployment adopts it rather than creating a second one that
-        # nobody is a member of. Adopted is declared in full: the engine reads
-        # the network into state at Central's values and plans an ordinary
-        # update from there to this declaration, so every field below is
-        # what Central holds after the first run, and nothing is ignored.
-        #
-        # Protected, because a replace is a delete: a replaced network is a
-        # new id every member has to re-join, and a `destroy` of this stack
-        # must never take the overlay with it. While `import_` is declared
-        # the engine refuses a replace on its own; `protect` is what still
-        # refuses it, and the delete, once that declaration is gone.
+        # Adopted by id and declared in full: every field below is what
+        # Central holds after the first run, and nothing is ignored. Protected,
+        # because a replaced network is a new id every member has to re-join;
+        # `protect` refuses the replace and the delete, and outlives the
+        # `import_` declaration (physical/gateway.md §2.5).
         self.network = zerotier.Network(
             f'{name}-network',
             name=conventions.CLUSTER_NAME,
@@ -233,39 +151,28 @@ class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
             private=True,
             enable_broadcast=True,
             multicast_limit=MULTICAST_LIMIT,
-            # A roster member holds the address its entry places, and the
-            # pools are for a member the roster does not place, so no pool
-            # holds an address it does. Never empty: the field is optional and
-            # computed, so an empty list can read as no declaration, keeping
-            # Central's own pools. Both derived IPv6 schemes are off, which is
-            # what keeps the overlay single-family and the confinement rules
-            # complete.
+            # The pools hold no address the roster places, and are not empty
+            # while an address is free (`conventions.overlay.assignment_pools`).
+            # Every IPv6 scheme is off (physical/gateway.md §2.2).
             assign_ipv4s=[zerotier.NetworkAssignIpv4Args(zerotier=True)],
             assignment_pools=[
                 zerotier.NetworkAssignmentPoolArgs(start=str(pool.start), end=str(pool.end)) for pool in pools
             ],
             assign_ipv6s=[zerotier.NetworkAssignIpv6Args(zerotier=False, rfc4193=False, sixplane=False)],
             # The whole table, as the census states it: `via` where it names
-            # a member, and no `via` at all for the overlay's own subnet. The
-            # controller hands the whole table to every member as it joins,
-            # so this is what the whole network learns, not what any one
-            # member asked for.
+            # a member, and no `via` at all for the overlay's own subnet.
             routes=[
                 zerotier.NetworkRouteArgs(target=str(route.target), via=None if route.via is None else str(route.via))
                 for route in managed_routes
             ],
             flow_rules=rules,
-            # One element, declared as one object: the provider folds every
-            # element of this list into the network's single DNS setting, so a
-            # second element would overwrite the first rather than add a
-            # domain. Like the routes, this reaches every member, and like the
-            # default route it is inert until the member's own setting is on.
+            # One element: the provider folds every element of this list into
+            # the network's single DNS setting, so a second would overwrite the
+            # first rather than add a domain.
             dns=[zerotier.NetworkDnArgs(domain=dns.domain, servers=[str(server) for server in dns.servers])],
             opts=pulumi.ResourceOptions.merge(child, pulumi.ResourceOptions(import_=network_id, protect=True)),
         )
 
-        # One member per entry, and no entry is skipped: a device with no
-        # identity to authorize has no entry either.
         self.members = {entry.name: self._declare(name, entry, child) for entry in roster}
 
         self.register_outputs({})
@@ -291,19 +198,15 @@ class Overlay(Component, pulumi_type='kluster:overlay:Overlay'):
             description=entry.note or f'{entry.name}, on the {conventions.CLUSTER_NAME} overlay',
             authorized=True,
             hidden=False,
-            # The address is the roster's, not the pool's. A member that drew
-            # from the pool would move, and the rules and the records that name
-            # it would not move with it.
+            # The address is the roster's, not the pool's (physical/gateway.md
+            # §2.1).
             no_auto_assign_ips=True,
             ip_assignments=[str(entry.address)],
             tags=[[conventions.overlay.TAG_ROLE_ID, entry.role]],
             # A new node id is a new member, and the old one's record goes
-            # first. The provider updates `member_id` in place, which would
-            # authorize the new node and leave the old one's record authorized
-            # and out of state; and the flow rules name only the node ids they
-            # are rendered over, so a rotated-out CI identity's record would be
-            # an authorized member no rule confines. Deleting before creating
-            # is what makes rotating a leaked identity remove it.
+            # first: the provider would update `member_id` in place, leaving
+            # the old node's record authorized and out of state, a member no
+            # rule confines (physical/gateway.md §2.3).
             opts=pulumi.ResourceOptions.merge(
                 opts, pulumi.ResourceOptions(replace_on_changes=['memberId'], delete_before_replace=True)
             ),

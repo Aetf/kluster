@@ -1,83 +1,60 @@
 """The cluster's DNS: a replica on each site, and the `kube-dns` Service preferring the one at its client's site.
 
-CoreDNS is Talos' bootstrap manifest (`k8stemplates/coredns.go` at v1.13.9,
-commit `3ebd10a7c1bd`): the `coredns` Deployment, L217–389, and the
-`kube-dns` Service, L23–87, both in `kube-system`. Nothing in that manifest
-is about sites: beside the OS label, its replicas are placed by a
-*preferred* anti-affinity over the hostname alone, L251–274, so both can be
-on control planes. With the home uplink down, a pod on the worker reaches
-no cloud node, so with both replicas in the cloud every lookup it sends
-fails (cluster/architecture.md §1.1). This component adds what the manifest
-lacks: a spread of the replicas over `conventions.SITE_LABEL`, so each site
-holds one, and `trafficDistribution: PreferSameZone` on the Service, so a
-client resolves at the replica on its own site while that replica serves,
-with the uplink up and with it down, and at any replica while none at its
-site does (Cilium's `pkg/loadbalancer/writer/writer.go` L582–616 at
-v1.20.4). The zone hints the EndpointSlice controller writes for that
-distribution are honored by Cilium's `loadBalancer.serviceTopology`
-(`components.cilium`). The zone is the site: the EndpointSlice controller
+Why the cluster's DNS answers on each site, and how these patches do it, is
+declarative/cluster-infra.md §2, "The cluster's DNS answers on each site".
+This module holds the contract and the sources each statement there rests
+on.
+
+**Two fields are added to Talos' objects.** The objects are those of Talos'
+bootstrap manifest (`k8stemplates/coredns.go` at v1.13.9, commit
+`3ebd10a7c1bd`): the `coredns` Deployment, L217–389, which pins two
+replicas, L232, and places them by a preferred anti-affinity over the
+hostname alone, L251–274; and the `kube-dns` Service, L23–87; both in
+`kube-system`. The Deployment gains a topology spread over
+`conventions.SITE_LABEL` that keeps one replica at each site. The Service
+gains `trafficDistribution: PreferSameZone`, so a client resolves at the
+replica on its own site while that replica serves, and at any replica while
+none at its site does (Cilium's `pkg/loadbalancer/writer/writer.go`
+L582–616 at v1.20.4, honored through `loadBalancer.serviceTopology` in
+`components.cilium`). The zone is the site: the EndpointSlice controller
 reads a node's zone from the label `SITE_LABEL` names.
 
 **It is a layer over Talos' objects, not the manifest taken over.** Each
 object is patched by server-side apply (`DeploymentPatch`, `ServicePatch`)
 under a field manager of its own, `FIELD_MANAGER`, and the patch names only
-fields the manifest does not set. Talos then keeps writing every field it
-owns, and nothing here restates one of them:
+fields the manifest does not set, so Talos keeps writing every field it
+owns and nothing here restates one. The patch does not force: where a later
+manifest sets one of these fields, the next apply fails on the conflict
+with `talos`, naming the field, rather than taking it back. The Talos and
+Kubernetes behavior this rests on:
 
-- **machined applies a bootstrap manifest only while its object is
-  missing.** An object already in its inventory is skipped, and one that
-  exists is added to the inventory and skipped
+- machined applies a bootstrap manifest only while its object is missing
   (`controllers/k8s/manifest_apply.go` L335–347).
-- **`talosctl upgrade-k8s` applies the manifest again by server-side apply**,
+- `talosctl upgrade-k8s` applies the manifest again by server-side apply
   as the field manager `talos` (`pkg/cluster/kubernetes/talos_managed.go`
-  L163–165 and L511–566; `constants.go` L1134–1135), the path it takes
-  when every node runs Talos 1.13 or later
-  (`compatibility/talos_version.go` L144–147). A server-side apply removes
-  only fields its own manager held and the applied object omits
-  (https://kubernetes.io/docs/reference/using-api/server-side-apply/), so
-  the fields this patch owns, which Talos' object never names, stay as
-  they are.
-- **If a later manifest sets one of these fields**, Talos' apply takes it:
-  it goes through Flux's server-side apply with forced ownership
-  (`fluxcd/pkg` `ssa/manager_apply.go` L370–376 at `ssa/v0.73.0`, the
-  version `go-kubernetes` v0.2.38 requires), so Talos' value replaces this
-  one and the field moves to `talos`. The patch does not force
-  (`pulumi.com/patchForce` is unset), so when it is next applied it fails
-  on the conflict with `talos`, naming the field, rather than taking the
-  field back. Which side should own it is then a decision to make, not
-  one either side makes in silence.
-- **An object Talos recreates comes back without the patch.** machined
-  recreates a deleted object, and `upgrade-k8s` with forced manifests
-  deletes and recreates one whose change touches an immutable field
-  (`fluxcd/pkg` `ssa/manager_apply.go` L132 and L210). The next `k8s-base`
-  apply, whose refresh finds the fields gone, applies the patch again.
+  L163–165 and L511–566; `constants.go` L1134–1135) when every node runs
+  Talos 1.13 or later (`compatibility/talos_version.go` L144–147), and a
+  server-side apply removes only fields its own manager held and the
+  applied object omits
+  (https://kubernetes.io/docs/reference/using-api/server-side-apply/).
+- That apply forces ownership (`fluxcd/pkg` `ssa/manager_apply.go`
+  L370–376 at `ssa/v0.73.0`, the version `go-kubernetes` v0.2.38
+  requires), so a field a later manifest sets moves to `talos`.
+- machined recreates a deleted object, and `upgrade-k8s` with forced
+  manifests deletes and recreates one whose change touches an immutable
+  field (`ssa/manager_apply.go` L132 and L210).
 
 The layer is this module and the line in `k8s-base` that declares it.
 Deleting the component releases the patched fields, which return to their
 defaults, and Talos' objects stand as its manifest writes them.
 
-**The replicas are the manifest's.** It pins two (L232), and nothing here
-sets a count. With the worker the one node at the home site and the
-control planes in the cloud, `maxSkew: 1` and `DoNotSchedule` keep exactly
-one replica at each site. When the worker is down, the home replica is not
-placed at the cloud site instead: it stays `Pending` until the worker
-returns, because a node that cannot take the pod still counts as its site
-(`nodeTaintsPolicy: Ignore`), and a second replica in the cloud would put
-the sites two apart. The cloud replica keeps running, since a spread
-constrains only where a new pod is placed. The patch waits for the
-Deployment's rollout, as a Deployment's apply does, so a patch applied
-while the worker is down fails on that wait rather than reporting a
-rollout that has not finished. `talosctl upgrade-k8s` waits for what it
-changes to reconcile, failing fast (`talos_managed.go` L574–580), so an upgrade that changes CoreDNS, run while
-the worker is down, fails that wait on the home replica.
-
-**A rollout ends one replica per site.** The spread counts only the pods
-of the replica set being rolled out (`matchLabelKeys: [pod-template-hash]`),
-so the new set's two pods go to different sites whichever old pod the
-rollout removes first. Counting the old pods too, a rollout can end with
-both new pods in the cloud: the old cloud pod goes first, the new one
-replacing it at the cloud site, and the next new pod then fits the cloud
-too, beside the old home pod, which goes last.
+**An apply that rolls CoreDNS out fails while the worker is down.** The
+home replica then stays `Pending` rather than moving to the cloud site. The
+patch waits for the Deployment's rollout, as a Deployment's apply does, so
+a patch applied then fails on that wait rather than reporting a rollout
+that has not finished. `talosctl upgrade-k8s` waits for what it changes to
+reconcile, failing fast (`talos_managed.go` L574–580), so an upgrade that
+changes CoreDNS, run then, fails the same wait.
 """
 
 from __future__ import annotations
@@ -161,6 +138,8 @@ class CoreDnsPerSite(Component, pulumi_type='kluster:coredns:CoreDnsPerSite'):
                                 max_skew=1,
                                 when_unsatisfiable='DoNotSchedule',
                                 label_selector=k8s.meta.v1.LabelSelectorPatchArgs(match_labels=POD_LABELS),
+                                # A rollout ends one new pod per site
+                                # (declarative/cluster-infra.md §2).
                                 match_label_keys=[_POD_TEMPLATE_HASH],
                                 # The default, stated: a site whose node cannot
                                 # take the pod still counts, so its replica

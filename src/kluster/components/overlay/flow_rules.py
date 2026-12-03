@@ -1,62 +1,27 @@
 """The overlay's rule program: what a member may do once it is admitted.
 
-Two of the overlay's members are continuous-integration identities, one per
-stack that joins, and the rules confine each of them to the destinations its
-own stack's work needs, so that a leaked join credential buys neither general
-access to the LAN nor what the other stack's identity may reach: `ci-physical`
-reaches the gateway's shell and controller API and the homelab host's shell,
-and `ci-dns` reaches the two resolvers' API. That confinement is not a fact
-about ZeroTier — it is a fact about how a run reaches this site — which is why
-the rules are composed by a function the caller hands the destinations to
-rather than inside `Overlay` (rfc-002 §6).
+The design is physical/gateway.md §2.3. Why the program is composed here,
+apart from `Overlay`, and holds the whole program text is the opening of
+§2. What the program guarantees:
 
-**The rules name a confined member by its node address, never by its tag.** A
-tag is a credential the sender pushes to its peer, and the peer admits a member
-on its certificate of membership alone, so a member that never pushes its tag
-is judged with that tag unknown. A rule matching the sender's tag then fails at
-the receiver, and a drop matching the receiver's tag is skipped at the sender,
-so a holder of a leaked identity who withholds the tag would pass every drop
-and reach the fallthrough. `ztsrc` and `ztdest` each match one end's node
-address: at a receiver, `ztsrc` is the peer the packet authenticated as and
-`ztdest` the receiver itself; at a sender, `ztsrc` is the sender and `ztdest`
-the frame's destination. Nothing a member sends or withholds changes either.
-The node addresses of the confined identities are minted in state by the
-component this program is handed to, so what this module composes is a program
-less those addresses — `FlowRules` — and `Overlay` renders it over the ones it
-minted.
+-   **Each continuous-integration identity reaches its own stack's
+    destinations and nothing else**: `ci-physical` the gateway's shell and
+    controller API and the homelab host's shell, `ci-dns` the two resolvers'
+    API. Nothing may open a connection towards either.
+-   **A confined member is named by its node address, never by its tag**,
+    which a member can withhold.
+-   **Every matcher is positive**, the stock base filter aside, because the
+    engine inverts a negation over absent information (ZeroTierOne #2200).
+-   **Wherever a run is at either end, a member speaks only for the
+    addresses assigned to it** (`chr ipauth`), on ARP and on every leg but a
+    routed reply, which carries an address assigned to no member.
+-   **Traffic with no run at either end is dropped by nothing past the
+    base filter**, spoofing included: the reach of a machine on the LAN.
 
-**The rules are written in positive matches only.** The engine evaluates every
-packet independently at both ends and keeps no connection state, so each
-allowed flow is declared twice — once outbound, once as its own return leg —
-and a negated matcher is avoided because negation over absent information
-inverts it rather than the intended condition (ZeroTierOne #2200). The stock
-base filter is the one exception; it predates the quirk and is left as the
-engine ships it.
-
-**Wherever a run is at either end, a member speaks only for the addresses
-assigned to it.** A run carries a credential the gateway accepts, so a member
-that could claim the gateway's overlay address to a run — answer its ARP, or
-reply from that address — would receive what the run sends there, the
-controller's API key among it (`components/gateway/unifi.py`'s
-`ALLOW_INSECURE`). The engine's `chr ipauth` is that check: it holds when the
-packet's sender address — an IPv4 source, or an ARP sender — is covered by the
-certificate of ownership the network controller issues each member for the
-addresses assigned to it, and at the receiving end it is judged against the
-sender's certificate rather than the sender's word. A missing certificate
-drops: a run drops the gateway's ARP until the gateway's certificate has
-arrived. The gateway pushes it ahead of its first frame to the run, so the gap
-is bounded and the run's next ARP retry recovers. Routed traffic is the reason
-the check is scoped rather than network-wide: a reply the gateway forwards from
-a LAN host carries an address assigned to no member, so the check goes wherever
-the sender speaks from an address of its own — ARP, a run's outbound legs, and
-the return legs from the gateway and the homelab host — and never on a routed
-reply. Traffic with no run at either end keeps the fallthrough's LAN parity,
-spoofing included, as a LAN has it.
-
-The whole program text lives here, the parts that belong to ZeroTier itself
-included: the tag declaration, the stock base filter, the final accept.
-Splitting one program in one language across two modules would cost more than
-it buys.
+What this module composes is the program less the node addresses of the
+members it confines, `FlowRules`; the component that mints those addresses
+renders it over them. The whole program text is here, ZeroTier's own parts
+included: the tag declaration, the stock base filter, the final `accept`.
 """
 
 from __future__ import annotations
@@ -75,8 +40,7 @@ from kluster.lib import templates
 __all__ = ('SSH_PORT', 'UNIFI_API_PORT', 'FlowRules', 'flow_rules', 'roles')
 
 #: The package `importlib.resources` resolves this module's `templates/`
-#: directory against, so the rules program travels with the code that renders
-#: it (rfc-002 §9.1).
+#: directory against (framework/pulumi.md §6).
 _TEMPLATE_PACKAGE = 'kluster.components.overlay'
 
 
@@ -116,10 +80,8 @@ class FlowRules:
     """The whole rule program, less the node addresses of the members it confines.
 
     Every decision is made here: which members are confined, and what each of
-    them reaches. What is left open is the one thing the caller cannot know —
-    the node address of an identity minted in state — and `render` fills it in
-    from the component that minted it. `members` is what it needs filled in,
-    by roster name.
+    them reaches. What is left open is the node address of each confined
+    member, by roster name in `members`, which `render` fills in.
     """
 
     #: Roster name → what that member reaches, in the order the rules list it.
@@ -160,27 +122,11 @@ def flow_rules(
     homelab_overlay_address: IPv4Address,
     resolver_site_addresses: Sequence[IPv4Address],
 ) -> FlowRules:
-    """The network's rules: a base filter, the confinement, and a fallthrough.
+    """The network's rules: a base filter, the confinement, and a fallthrough (physical/gateway.md §2.3).
 
-    The two kinds of address in the signature are the point of it. The gateway
-    and the homelab host are members, so a run reaches each at its overlay
-    address; the resolvers are not, so they are named by the site addresses
-    their packets carry (§6.1).
-
-    Each continuous-integration identity reaches what its own stack calls and
-    nothing the other one does: `physical` pushes the gateway's desired state
-    over its shell, configures the firewall through the controller API, and
-    reaches the libvirt session over the homelab host's shell; `dns` writes the
-    split-horizon rewrites to each resolver's API. Neither reaches a Talos
-    node: `physical` dials the worker's machine API at the balancer, and a
-    control plane proxies the call on (`stacks/physical.py`), so no leg names
-    an address on the cluster VLAN.
-
-    The final `accept` is what leaves personal devices with the reachability
-    they would have sitting on the LAN, local discovery included: every drop
-    above it names a confined member's node address, and the one accept that
-    names none passes only ARP whose sender holds its address; other ARP
-    reaches `accept ethertype arp`.
+    The gateway and the homelab host are members, so a run reaches each at its
+    overlay address. The resolvers are not, so they are named by the site
+    addresses their routed packets carry. No leg names a Talos node.
     """
     return FlowRules(
         grants={
