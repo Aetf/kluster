@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from renovate_text import allowed_versions, listed, next_line, package_rules
+from renovate_text import allowed_versions, next_line, renovate_config
 from talos_images import default_images
 
 ROOT = Path(__file__).parent.parent
@@ -52,8 +52,8 @@ def bound(key: str) -> re.Pattern[str]:
     """The `allowedVersions` of the one rule naming `key` alone, as a regular expression."""
     named = [
         line
-        for rule in package_rules((ROOT / 'renovate.json5').read_text())
-        if listed(rule, 'matchDepNames') == [key] and (line := allowed_versions(rule)) is not None
+        for rule in renovate_config()['packageRules']
+        if rule.get('matchDepNames') == [key] and (line := allowed_versions(rule)) is not None
     ]
     assert len(named) == 1, f'{len(named)} rules bound {key}; renovate needs one'
     return named[0]

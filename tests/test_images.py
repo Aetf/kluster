@@ -41,7 +41,7 @@ import pytest
 import yaml
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
-from renovate_text import as_python_spells_it, as_renovate_spells_it, listed, package_rules, scalar
+from renovate_text import Json5Object, allowed_versions, as_python_spells_it, custom_manager, renovate_config
 
 from kluster.lib.state_backend import settings
 
@@ -650,8 +650,8 @@ def test_only_main_publishes() -> None:
 # --------------------------------------------------------------------------
 # Renovate keeps the pins current.
 
-#: What `renovate.json5` reads a conf's pins with, spelled exactly as that file
-#: holds them: a version with its digest on the next line, and a whole
+#: What `renovate.json5` reads a conf's pins with, as renovate reads each
+#: pattern: a version with its digest on the next line, and a whole
 #: `<tag>@<digest>` in one value.
 CONF_VERSION_MATCH_STRING = (
     r'# renovate: datasource=(?<datasource>\S+) depName=(?<depName>\S+)'
@@ -675,9 +675,8 @@ def test_renovate_reads_every_digest_a_conf_pins(image: str) -> None:
     and a build pulls by digest, so it would build the old image under the new
     version's name.
     """
-    config = (ROOT / 'renovate.json5').read_text()
-    assert as_renovate_spells_it(CONF_VERSION_MATCH_STRING) in config
-    assert as_renovate_spells_it(CONF_REFERENCE_MATCH_STRING) in config
+    _ = custom_manager(renovate_config(), CONF_VERSION_MATCH_STRING)
+    _ = custom_manager(renovate_config(), CONF_REFERENCE_MATCH_STRING)
 
     text = (DOCKER / f'{image}.conf').read_text()
     pinned = set(re.findall(r'sha256:[0-9a-f]{64}', text))
@@ -759,12 +758,12 @@ def _python_images() -> list[str]:
     ]
 
 
-def _python_bounds() -> list[str]:
+def _python_bounds() -> list[Json5Object]:
     """The `allowedVersions` rules that bound a `python` base: each names its Containerfiles by file."""
     return [
         rule
-        for rule in package_rules((ROOT / 'renovate.json5').read_text())
-        if listed(rule, 'matchDepNames') == [PYTHON_IMAGE] and scalar(rule, 'allowedVersions') is not None
+        for rule in renovate_config()['packageRules']
+        if rule.get('matchDepNames') == [PYTHON_IMAGE] and 'allowedVersions' in rule
     ]
 
 
@@ -773,7 +772,7 @@ def _line_images() -> list[str]:
     bounded = {
         path.removeprefix('docker/').removesuffix('.Containerfile')
         for rule in _python_bounds()
-        for path in listed(rule, 'matchFileNames')
+        for path in rule.get('matchFileNames', [])
     }
     return [image for image in _images() if image in bounded or image in _python_images()]
 
@@ -889,14 +888,12 @@ def test_the_next_line_of_a_tag_is_its_next_minor(tag: str, following: str) -> N
 def _bound(path: str) -> re.Pattern[str]:
     """The `allowedVersions` of the one rule naming the `python` base of `path`, as a regular expression."""
     named = [
-        written
+        bound
         for rule in _python_bounds()
-        if path in listed(rule, 'matchFileNames') and (written := scalar(rule, 'allowedVersions')) is not None
+        if path in rule.get('matchFileNames', []) and (bound := allowed_versions(rule)) is not None
     ]
     assert len(named) == 1, f'{len(named)} rules bound the base of {path}; renovate needs one'
-    unescaped = named[0].replace('\\\\', '\\')
-    assert unescaped.startswith('/') and unescaped.endswith('/'), f'allowedVersions {named[0]} is not a pattern'
-    return re.compile(unescaped[1:-1])
+    return named[0]
 
 
 @pytest.mark.parametrize('image', _line_images())

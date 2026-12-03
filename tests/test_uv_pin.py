@@ -14,32 +14,31 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
-from renovate_text import constraints, group, listed, package_rules, scalar
+from renovate_text import group, renovate_config
 
 ROOT = Path(__file__).parent.parent
 
 
 def test_renovates_uv_is_the_pinned_one_and_moves_with_it() -> None:
-    """Held as text, because there is no JSON5 parser here (`renovate_text`)."""
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
     pinned = tomllib.loads((ROOT / 'mise.toml').read_text())['tools']['uv']
 
     # The constraint is the pin.
-    constrained = constraints(config).get('uv', 'unconstrained, so the newest')
+    constrained = config['constraints'].get('uv', 'unconstrained, so the newest')
     assert constrained == pinned, f"renovate's uv is {constrained}; mise.toml pins {pinned}"
 
     # The manager that reads the constraint reads it from the releases the
     # mise pin is read from, and puts it in the pin's pull request: the group
     # the rule for the mise manager names.
-    rules = package_rules(config)
+    rules = config['packageRules']
     (constraint,) = [
         rule
         for rule in rules
-        if listed(rule, 'matchManagers') == ['renovate-config'] and listed(rule, 'matchDepNames') == ['uv']
+        if rule.get('matchManagers') == ['renovate-config'] and rule.get('matchDepNames') == ['uv']
     ]
-    assert (scalar(constraint, 'overrideDatasource'), scalar(constraint, 'overridePackageName')) == (
+    assert (constraint.get('overrideDatasource'), constraint.get('overridePackageName')) == (
         'github-releases',
         'astral-sh/uv',
     )
-    toolchain = next(rule for rule in rules if listed(rule, 'matchManagers') == ['mise'])
+    toolchain = next(rule for rule in rules if rule.get('matchManagers') == ['mise'])
     assert group(constraint) == group(toolchain)

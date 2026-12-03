@@ -52,7 +52,7 @@ from k8s_base_installation import (
 from k8s_quantity import quantity
 from mock_monitor import Recorder, declaring, run_under_backstop
 from node_selection import NODES, schedulable
-from renovate_text import effective, package_rules, scalar
+from renovate_text import effective, renovate_config
 
 from kluster import conventions
 from kluster.components.apps.database import Drill, Resources, database, drill_job
@@ -1918,15 +1918,16 @@ def test_renovate_moves_every_pin_held_to_the_charts_release_with_the_chart_in_a
         **{image: update(image, 'Pulumi.yaml', pulumi_yaml, 'docker') for image in images},
         vmutils: update(vmutils, 'mise.toml', ('mise',), 'github-releases', vmutils.partition(':')[2]),
     }
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
     grouping = {name: effective(config, presented, 'groupSlug') for name, presented in updates.items()}
-    slugs = {name: None if rule is None else scalar(rule, 'groupSlug') for name, rule in grouping.items()}
-    assert len(set(grouping.values())) == 1, f'the chart and the pins at its release are grouped apart: {slugs}'
-    (chart,) = set(grouping.values())
-    assert chart is not None
-    slug = scalar(chart, 'groupSlug')
+    slugs = {name: None if rule is None else rule['groupSlug'] for name, rule in grouping.items()}
+    chart = grouping['the chart']
+    assert chart is not None, f'no rule groups the chart: {slugs}'
+    assert all(rule is chart for rule in grouping.values()), (
+        f'the chart and the pins at its release are grouped apart: {slugs}'
+    )
 
-    assert [rule for rule in package_rules(config) if scalar(rule, 'groupSlug') == slug] == [chart]
+    assert [rule for rule in config['packageRules'] if rule.get('groupSlug') == chart['groupSlug']] == [chart]
 
 
 # -- Backups and restores ------------------------------------------------------------

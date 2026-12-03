@@ -40,13 +40,13 @@ import ruamel.yaml.main as ruamel_yaml_main
 import scratch_projects
 from committed_stack_files import StackFiles
 from renovate_text import (
+    Json5Object,
     as_python_spells_it,
-    as_renovate_spells_it,
+    custom_manager,
     group,
-    listed,
-    package_rules,
+    matchers,
     reaches,
-    scalar,
+    renovate_config,
 )
 from tqdm import tqdm
 
@@ -686,27 +686,26 @@ def test_renovate_moves_kubeseal_with_the_sealed_secrets_chart() -> None:
     """
     import tomllib
 
-    rules = package_rules((ROOT / 'renovate.json5').read_text())
+    rules = renovate_config()['packageRules']
     (toolchain,) = [
         index
         for index, rule in enumerate(rules)
-        if listed(rule, 'matchManagers') == ['mise'] and not listed(rule, 'matchDepNames')
+        if rule.get('matchManagers') == ['mise'] and 'matchDepNames' not in rule
     ]
-    (kubeseal,) = [index for index, rule in enumerate(rules) if 'kubeseal' in listed(rule, 'matchDepNames')]
+    (kubeseal,) = [index for index, rule in enumerate(rules) if 'kubeseal' in rule.get('matchDepNames', [])]
     rule = rules[kubeseal]
 
     assert toolchain < kubeseal
-    keys = re.findall(r'^\s*(\w+):', rule, re.MULTILINE)
-    assert [key for key in keys if key.startswith(('match', 'exclude'))] == ['matchDepNames']
-    (tool,) = listed(rule, 'matchDepNames')
+    assert matchers(rule) == ['matchDepNames']
+    (tool,) = rule['matchDepNames']
     assert tool in tomllib.loads((ROOT / 'mise.toml').read_text())['tools']
     assert len(group(rule)) == 2
     assert group(rule) == group(rules[in_cluster_rule(rules)])
     # No later rule that sets a group takes it back out.
     for later in rules[kubeseal + 1 :]:
         if group(later):
-            assert tool not in listed(later, 'matchDepNames'), later
-            assert 'mise' not in listed(later, 'matchManagers') or listed(later, 'matchDepNames'), later
+            assert tool not in later.get('matchDepNames', []), later
+            assert 'mise' not in later.get('matchManagers', []) or later.get('matchDepNames', []), later
 
 
 def test_the_record_holds_what_the_script_reads_and_nothing_else() -> None:
@@ -1180,9 +1179,8 @@ def test_a_stack_file_with_no_config_block_overrides_nothing(tmp_path: Path) -> 
 
 # -- renovate's managers on the block ---------------------------------------------
 
-#: What `renovate.json5` reads the block with, one pattern per manager, spelled
-#: as Python spells the pattern; `as_renovate_spells_it` turns each into the
-#: line the file holds.
+#: What `renovate.json5` reads the block with, one pattern per manager, as
+#: renovate reads each.
 HTTP_CHART_MATCH_STRING = (
     r'versions:chart-(?<depName>[\w-]+):\s+value:\s+repository: (?<registryUrl>https://\S+)'
     r'\s+version: (?<currentValue>\S+)'
@@ -1201,20 +1199,12 @@ SOURCE_MATCH_STRING = (
 )
 
 
-def managers() -> list[str]:
-    """Each `customManagers` entry of `renovate.json5` that reads `Pulumi.yaml`, as text.
-
-    An entry is cut at the next `customType:`, since a template may carry the
-    braces a brace scan would cut at.
-    """
-    config = (ROOT / 'renovate.json5').read_text()
-    block = config[config.index('customManagers: [') : config.index('customDatasources: {')]
-    return [entry for entry in block.split('customType:')[1:] if "'/^Pulumi\\\\.yaml$/'" in entry]
-
-
-def manager(pattern: str) -> str:
-    """The one manager entry holding `pattern`."""
-    (entry,) = [entry for entry in managers() if as_renovate_spells_it(pattern) in entry]
+def manager(pattern: str) -> Json5Object:
+    """The one custom manager holding `pattern`, which reads `Pulumi.yaml`."""
+    entry = custom_manager(renovate_config(), pattern)
+    assert r'/^Pulumi\.yaml$/' in entry['managerFilePatterns'], (
+        f'the manager reading with {pattern} reads no Pulumi.yaml'
+    )
     return entry
 
 
@@ -1235,7 +1225,7 @@ def test_the_http_chart_manager_reads_every_http_chart_pin_and_nothing_else() ->
     }
     assert expected
     assert found == expected
-    assert scalar(entry, 'datasourceTemplate') == 'helm'
+    assert entry['datasourceTemplate'] == 'helm'
 
 
 def test_the_oci_chart_manager_reads_every_oci_chart_pin_and_nothing_else() -> None:
@@ -1259,8 +1249,8 @@ def test_the_oci_chart_manager_reads_every_oci_chart_pin_and_nothing_else() -> N
     }
     assert expected
     assert found == expected
-    assert scalar(entry, 'packageNameTemplate') == '{{{registry}}}/{{{depName}}}'
-    assert scalar(entry, 'datasourceTemplate') == 'docker'
+    assert entry['packageNameTemplate'] == '{{{registry}}}/{{{depName}}}'
+    assert entry['datasourceTemplate'] == 'docker'
 
 
 def test_the_manifest_manager_moves_the_release_and_its_digest_in_one_match() -> None:
@@ -1279,7 +1269,7 @@ def test_the_manifest_manager_moves_the_release_and_its_digest_in_one_match() ->
     ]
     assert expected
     assert found == expected
-    assert scalar(entry, 'datasourceTemplate') == 'github-release-attachments'
+    assert entry['datasourceTemplate'] == 'github-release-attachments'
 
 
 def test_the_source_manager_moves_the_tag_and_its_commit_in_one_match() -> None:
@@ -1301,7 +1291,7 @@ def test_the_source_manager_moves_the_tag_and_its_commit_in_one_match() -> None:
     ]
     assert expected
     assert found == expected
-    assert scalar(entry, 'datasourceTemplate') == 'github-tags'
+    assert entry['datasourceTemplate'] == 'github-tags'
 
 
 #: The data sources the block's in-cluster pins are read through: the two chart
@@ -1310,7 +1300,7 @@ def test_the_source_manager_moves_the_tag_and_its_commit_in_one_match() -> None:
 IN_CLUSTER_DATASOURCES = {'helm', 'docker', 'github-release-attachments', 'github-tags'}
 
 
-def in_cluster_rule(rules: list[str]) -> int:
+def in_cluster_rule(rules: list[Json5Object]) -> int:
     """The index of the rule that groups the block's in-cluster pins: by the file, not by a dependency.
 
     Its group is shared: the `kubeseal` rule names it too, so the slug alone
@@ -1319,21 +1309,21 @@ def in_cluster_rule(rules: list[str]) -> int:
     (found,) = [
         index
         for index, rule in enumerate(rules)
-        if scalar(rule, 'groupSlug') == 'in-cluster' and listed(rule, 'matchFileNames') == ['Pulumi.yaml']
+        if rule.get('groupSlug') == 'in-cluster' and rule.get('matchFileNames') == ['Pulumi.yaml']
     ]
     return found
 
 
-def own_slug(rules: list[str], index: int) -> str:
+def own_slug(rules: list[Json5Object], index: int) -> str:
     """The group slug the rule at `index` sets, which it has to set: the slug is the branch."""
-    slug = scalar(rules[index], 'groupSlug')
+    slug = rules[index].get('groupSlug')
     assert slug is not None, f'the rule sets no groupSlug:\n{rules[index]}'
     return slug
 
 
-def sibling_slugs(rules: list[str], index: int) -> set[str]:
+def sibling_slugs(rules: list[Json5Object], index: int) -> set[str]:
     """The group slug of every other rule that sets one: a group of its own is a slug none of these is."""
-    return {slug for position, rule in enumerate(rules) if position != index and (slug := scalar(rule, 'groupSlug'))}
+    return {slug for position, rule in enumerate(rules) if position != index and (slug := rule.get('groupSlug'))}
 
 
 def test_the_in_cluster_rule_groups_what_the_block_managers_read() -> None:
@@ -1346,16 +1336,15 @@ def test_the_in_cluster_rule_groups_what_the_block_managers_read() -> None:
     when this breaks -- renovate reads its configuration from the default
     branch -- so it is held here.
     """
-    config = (ROOT / 'renovate.json5').read_text()
-    rules = package_rules(config)
+    rules = renovate_config()['packageRules']
     in_cluster = in_cluster_rule(rules)
-    (gateway,) = [index for index, rule in enumerate(rules) if scalar(rule, 'groupSlug') == 'gateway-rootfs']
+    (gateway,) = [index for index, rule in enumerate(rules) if rule.get('groupSlug') == 'gateway-rootfs']
     rule = rules[in_cluster]
 
-    assert listed(rule, 'matchFileNames') == ['Pulumi.yaml']
-    assert set(listed(rule, 'matchDatasources')) == IN_CLUSTER_DATASOURCES
+    assert rule['matchFileNames'] == ['Pulumi.yaml']
+    assert set(rule['matchDatasources']) == IN_CLUSTER_DATASOURCES
     read_through = {
-        scalar(entry, 'datasourceTemplate')
+        entry['datasourceTemplate']
         for pattern in (HTTP_CHART_MATCH_STRING, OCI_CHART_MATCH_STRING, MANIFEST_MATCH_STRING, SOURCE_MATCH_STRING)
         for entry in [manager(pattern)]
     }
@@ -1609,16 +1598,15 @@ def test_the_cilium_chart_travels_alone() -> None:
     configuration from the default branch, so nothing goes red there when
     this breaks.
     """
-    config = (ROOT / 'renovate.json5').read_text()
-    rules = package_rules(config)
+    rules = renovate_config()['packageRules']
     versions = Versions(ProjectFile(project_config()))
     in_cluster = in_cluster_rule(rules)
-    (cilium,) = [index for index, rule in enumerate(rules) if 'cilium' in listed(rule, 'matchDepNames')]
+    (cilium,) = [index for index, rule in enumerate(rules) if 'cilium' in rule.get('matchDepNames', [])]
     rule = rules[cilium]
 
     assert versions.chart['cilium'].oci
-    assert listed(rule, 'matchDepNames') == ['cilium']
-    assert listed(rule, 'matchFileNames') == ['Pulumi.yaml']
+    assert rule['matchDepNames'] == ['cilium']
+    assert rule['matchFileNames'] == ['Pulumi.yaml']
     assert own_slug(rules, cilium) not in sibling_slugs(rules, cilium)
     assert in_cluster < cilium
     presents = {
@@ -1629,7 +1617,7 @@ def test_the_cilium_chart_travels_alone() -> None:
         'matchManagers': ('custom.regex', 'regex'),
     }
     for later in rules[cilium + 1 :]:
-        if scalar(later, 'groupName') is None and scalar(later, 'groupSlug') is None:
+        if 'groupName' not in later and 'groupSlug' not in later:
             continue
         assert not reaches(later, presents), f'a later rule regroups the Cilium chart:\n{later}'
 
@@ -1642,17 +1630,13 @@ def test_the_mise_action_rule_outranks_the_github_actions_group() -> None:
     rule matching its manager. Reordered, the dependency returns to the actions
     group and nothing goes red: renovate reads its configuration from the
     default branch, so no check on a pull request can see it.
-
-    Held as text, the way the manager pattern above is, because there is no
-    JSON5 parser here. Each substring is written exactly once, which the test
-    states rather than assumes.
     """
-    config = (ROOT / 'renovate.json5').read_text()
+    rules = renovate_config()['packageRules']
 
-    assert config.count("'github-actions'") == 1
-    assert config.count("'jdx/mise-action'") == 1
+    (actions,) = [index for index, rule in enumerate(rules) if 'github-actions' in rule.get('matchManagers', [])]
+    (action,) = [index for index, rule in enumerate(rules) if 'jdx/mise-action' in rule.get('matchDepNames', [])]
 
-    assert config.index("'jdx/mise-action'") > config.index("'github-actions'")
+    assert action > actions
 
 
 def test_the_kubernetes_provider_rule_outranks_the_python_group() -> None:
@@ -1666,10 +1650,10 @@ def test_the_kubernetes_provider_rule_outranks_the_python_group() -> None:
     elsewhere -- the manager on the `packages:` block names it too -- is no
     second candidate.
     """
-    rules = package_rules((ROOT / 'renovate.json5').read_text())
+    rules = renovate_config()['packageRules']
 
-    (python,) = [index for index, rule in enumerate(rules) if 'pep621' in listed(rule, 'matchManagers')]
-    (provider,) = [index for index, rule in enumerate(rules) if 'pulumi-kubernetes' in listed(rule, 'matchDepNames')]
+    (python,) = [index for index, rule in enumerate(rules) if 'pep621' in rule.get('matchManagers', [])]
+    (provider,) = [index for index, rule in enumerate(rules) if 'pulumi-kubernetes' in rule.get('matchDepNames', [])]
 
     assert provider > python
     assert own_slug(rules, provider) not in sibling_slugs(rules, provider)

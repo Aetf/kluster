@@ -18,7 +18,7 @@ from pathlib import Path
 import pinned_tools
 import process_sessions
 import pytest
-from renovate_text import effective, group, listed, package_rule
+from renovate_text import effective, group, matchers, renovate_config
 
 from kluster.scripts.credentials import age
 
@@ -343,15 +343,13 @@ def test_renovate_bumps_both_pins_in_one_pull_request() -> None:
     for `settings.py` names. The slug is the branch, so a slug of its own is a
     second pull request again, and nothing goes red on a pull request for it:
     renovate reads its configuration from the default branch.
-
-    Held as text, because there is no JSON5 parser here.
     """
     import tomllib
 
     from kluster.lib.state_backend import settings
 
     root = Path(__file__).parent.parent
-    config = (root / 'renovate.json5').read_text()
+    config = renovate_config()
     # The rule grouping the appliance's releases: the one a release of the
     # settings' age pin, read by its custom manager, takes its branch from.
     appliance_rule = effective(
@@ -368,22 +366,21 @@ def test_renovate_bumps_both_pins_in_one_pull_request() -> None:
     )
     assert appliance_rule is not None
 
-    # Two entries name the mise manager: the toolchain rule matches all of it,
+    # Two rules name the mise manager: the toolchain rule matches all of it,
     # and the rule for age narrows it to one dependency.
-    mise = [package_rule(config, found.start()) for found in re.finditer("'mise'", config)]
-    (toolchain_start,) = [start for start, rule in mise if not listed(rule, 'matchDepNames')]
-    ((age_start, age_rule),) = [(start, rule) for start, rule in mise if listed(rule, 'matchDepNames')]
-    assert toolchain_start < age_start
+    mise = [(at, rule) for at, rule in enumerate(config['packageRules']) if 'mise' in rule.get('matchManagers', [])]
+    (toolchain_at,) = [at for at, rule in mise if 'matchDepNames' not in rule]
+    ((age_at, age_rule),) = [(at, rule) for at, rule in mise if 'matchDepNames' in rule]
+    assert toolchain_at < age_at
 
     # Renovate tells the keys a rule matches on from the fields it applies by
     # their prefix, and a matcher beyond these two would narrow the rule.
-    keys = re.findall(r'^\s*(\w+):', age_rule, re.MULTILINE)
-    assert [key for key in keys if key.startswith(('match', 'exclude'))] == ['matchManagers', 'matchDepNames']
-    assert listed(age_rule, 'matchManagers') == ['mise']
+    assert matchers(age_rule) == ['matchManagers', 'matchDepNames']
+    assert age_rule['matchManagers'] == ['mise']
 
     # The mise manager names a tool by its key under `[tools]`, a backend
     # prefix included, so the rule matches only while it spells that key.
-    (tool,) = listed(age_rule, 'matchDepNames')
+    (tool,) = age_rule['matchDepNames']
     tools = tomllib.loads((root / 'mise.toml').read_text())['tools']
     assert f'v{tools[tool]}' == settings.AGE_VERSION
 

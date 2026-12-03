@@ -30,7 +30,7 @@ import pytest_asyncio
 import yaml
 from k8s_base_installation import AUTONAME_SUFFIX, Run, applied
 from mock_monitor import Recorder, declaring, run_with
-from renovate_text import as_python_spells_it, as_renovate_spells_it, listed, package_rules
+from renovate_text import as_python_spells_it, custom_manager, renovate_config
 
 from kluster import conventions
 from kluster.components import talos
@@ -314,7 +314,7 @@ def test_the_account_is_granted_the_releases_permissions(
     assert bound['subjects'] == [{'kind': 'ServiceAccount', 'name': account['name'], 'namespace': account['namespace']}]
 
 
-#: The image manager's pattern, as `renovate.json5` writes it: the dependency
+#: The image manager's pattern, as renovate reads it: the dependency
 #: is the reference before the tag, the version the tag.
 IMAGE_MATCH_STRING = (
     r'versions:image-[\w-]+:\s*(?<depName>\S+?):(?<currentValue>[^\s:@/]+)@(?<currentDigest>sha256:[0-9a-f]{64})'
@@ -332,19 +332,19 @@ def test_the_provisioners_patches_are_named_by_a_rule_of_its_own() -> None:
     rule with the global `patch` object, is
     `test_versions.py::test_renovate_offers_the_next_release_of_every_image_pin`.
     """
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
     pin = re.search(r'^\s*versions:image-local-path-provisioner:.*$', (ROOT / 'Pulumi.yaml').read_text(), re.MULTILINE)
     assert pin is not None
     read = as_python_spells_it(IMAGE_MATCH_STRING).search(pin[0])
     assert read is not None
-    rules = [rule for rule in package_rules(config) if read['depName'] in listed(rule, 'matchDepNames')]
+    rules = [rule for rule in config['packageRules'] if read['depName'] in rule.get('matchDepNames', [])]
 
-    assert as_renovate_spells_it(IMAGE_MATCH_STRING) in config
+    _ = custom_manager(config, IMAGE_MATCH_STRING)
     assert re.fullmatch(r'v0\.0\.\d+', read['currentValue'])
     assert len(rules) == 1
     (rule,) = rules
-    assert listed(rule, 'matchDepNames') == [read['depName']]
-    assert listed(rule, 'matchUpdateTypes') == ['patch']
+    assert rule['matchDepNames'] == [read['depName']]
+    assert rule.get('matchUpdateTypes') == ['patch']
 
 
 # -- reloader -----------------------------------------------------------------

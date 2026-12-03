@@ -46,7 +46,7 @@ import pinned_tools
 import process_sessions
 import pytest
 import yaml
-from renovate_text import listed, package_rules, reaches, scalar
+from renovate_text import matchers, reaches, renovate_config
 from ruamel.yaml import YAML
 
 from kluster import conventions
@@ -344,36 +344,31 @@ def test_renovate_moves_both_pins_in_one_pull_request() -> None:
     release the other does not. Nothing goes red on a pull
     request that breaks this in renovate itself -- renovate reads its
     configuration from the default branch -- so it is held here.
-
-    Held as text, because there is no JSON5 parser here.
     """
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
 
     (manager,) = [
         entry
-        for entry in re.findall(r'\{[^{}]*\}', config[config.index('customManagers: [') :])
-        if '/^Pulumi\\\\.yaml$/' in entry and 'versions:talos' in entry
+        for entry in config['customManagers']
+        if r'/^Pulumi\.yaml$/' in entry['managerFilePatterns']
+        and any('versions:talos' in pattern for pattern in entry['matchStrings'])
     ]
-    depname = scalar(manager, 'depNameTemplate')
-    datasource = scalar(manager, 'datasourceTemplate')
-    assert depname is not None
-    assert datasource is not None
+    depname = manager['depNameTemplate']
+    datasource = manager['datasourceTemplate']
 
-    rules = package_rules(config)
+    rules = config['packageRules']
     (toolchain,) = [
         index
         for index, rule in enumerate(rules)
-        if listed(rule, 'matchManagers') == ['mise'] and not listed(rule, 'matchDepNames')
+        if rule.get('matchManagers') == ['mise'] and 'matchDepNames' not in rule
     ]
-    (fleet,) = [index for index, rule in enumerate(rules) if depname in listed(rule, 'matchDepNames')]
+    (fleet,) = [index for index, rule in enumerate(rules) if depname in rule.get('matchDepNames', [])]
     rule = rules[fleet]
     assert toolchain < fleet
-    assert sorted(listed(rule, 'matchDepNames')) == sorted([depname, TOOL])
-    assert [key for key in re.findall(r'^\s*(\w+):', rule, re.MULTILINE) if key.startswith(('match', 'exclude'))] == [
-        'matchDepNames'
-    ]
-    assert scalar(rule, 'overrideDatasource') == datasource
-    assert scalar(rule, 'groupSlug') is not None
+    assert sorted(rule['matchDepNames']) == sorted([depname, TOOL])
+    assert matchers(rule) == ['matchDepNames']
+    assert rule.get('overrideDatasource') == datasource
+    assert rule.get('groupSlug') is not None
     # No later rule that sets a group can match either half, by any matcher.
     halves = {
         depname: {
@@ -393,7 +388,7 @@ def test_renovate_moves_both_pins_in_one_pull_request() -> None:
         },
     }
     for later in rules[fleet + 1 :]:
-        if scalar(later, 'groupName') is None and scalar(later, 'groupSlug') is None:
+        if 'groupName' not in later and 'groupSlug' not in later:
             continue
         for half, presents in halves.items():
             assert not reaches(later, presents), f'a later rule regroups {half}:\n{later}'
