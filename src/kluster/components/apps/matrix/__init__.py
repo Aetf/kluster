@@ -59,7 +59,14 @@ from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib import templates
-from kluster.lib.k8s import ApplicationNamespace, PortedSecret, application_namespace, sealed_value
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    PortedSecret,
+    application_namespace,
+    restricted_container,
+    restricted_pod,
+    sealed_value,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -220,20 +227,7 @@ def server_configuration(client: conventions.sso.Client, *, issuer: str) -> str:
 
 #: Who a pod of the homeserver's runs as: the server's user, which owns the
 #: claim's files, and the group the client secret's file is readable by.
-_POD_SECURITY = k8s.core.v1.PodSecurityContextArgs(
-    run_as_non_root=True,
-    run_as_user=MATRIX_USER,
-    run_as_group=MATRIX_USER,
-    fs_group=MATRIX_USER,
-    seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-)
-
-#: What every container of the homeserver's is held to.
-_CONTAINER_SECURITY = k8s.core.v1.SecurityContextArgs(
-    allow_privilege_escalation=False,
-    read_only_root_filesystem=True,
-    capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-)
+_POD_SECURITY = restricted_pod(MATRIX_USER, fs_group=MATRIX_USER)
 
 
 def _data_volume(claim_name: pulumi.Input[str]) -> k8s.core.v1.VolumeArgs:
@@ -275,7 +269,7 @@ def _server(
             requests={'cpu': '10m', 'memory': '160Mi'},
             limits={'cpu': '100m', 'memory': '512Mi'},
         ),
-        security_context=_CONTAINER_SECURITY,
+        security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='config', mount_path=CONFIGURATION, sub_path=_CONFIG_FILE, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='oidc', mount_path=_SECRET_DIRECTORY, read_only=True),
@@ -353,7 +347,7 @@ def _receiver(image: ImagePin, data: Claim) -> k8s.core.v1.PodSpecArgs:
             requests={'cpu': '10m', 'memory': '32Mi'},
             limits={'cpu': '100m', 'memory': '128Mi'},
         ),
-        security_context=_CONTAINER_SECURITY,
+        security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA)],
     )
     return k8s.core.v1.PodSpecArgs(

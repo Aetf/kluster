@@ -56,7 +56,7 @@ from kluster.components.apps.storage import (
     nas_claim,
 )
 from kluster.conventions.routes import Exposure, Proxied, Route
-from kluster.lib.k8s import ApplicationNamespace, application_namespace
+from kluster.lib.k8s import ApplicationNamespace, application_namespace, restricted_container, restricted_pod
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -255,12 +255,7 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
             # Kubernetes.
             automount_service_account_token=False,
             **self.configuration.constraints.pod_fields(),
-            security_context=k8s.core.v1.PodSecurityContextArgs(
-                run_as_non_root=True,
-                run_as_user=USER,
-                run_as_group=GROUP,
-                seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-            ),
+            security_context=restricted_pod(USER, group=GROUP),
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
@@ -279,11 +274,7 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
                         requests={'cpu': '200m', 'memory': '300Mi'},
                         limits={'cpu': '2', 'memory': '1Gi'},
                     ),
-                    security_context=k8s.core.v1.SecurityContextArgs(
-                        allow_privilege_escalation=False,
-                        read_only_root_filesystem=True,
-                        capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                    ),
+                    security_context=restricted_container(),
                     volume_mounts=[
                         k8s.core.v1.VolumeMountArgs(name='configuration', mount_path=CONFIGURATION),
                         k8s.core.v1.VolumeMountArgs(name='library', mount_path=LIBRARY_MOUNT, read_only=True),

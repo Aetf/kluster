@@ -163,6 +163,7 @@ from kluster.lib.k8s import (
     TwoBackedVolumes,
     at_home,
     kept,
+    restricted_pod,
     sealed_secret,
     writer_annotations,
 )
@@ -948,7 +949,11 @@ def _repository(
 
 
 def _security_context(cls: Any, seccomp: Any, uid: int) -> Any:
-    """A mover's pod security context, which `restricted` admits, as the workload's user."""
+    """A VolSync mover's pod security context, which `restricted` admits, as the workload's user.
+
+    `restricted_pod`'s fields, in the mover's own type: each of VolSync's
+    resources declares its own class for it, which `restricted_pod` does not build.
+    """
     return cls(
         run_as_user=uid,
         run_as_group=uid,
@@ -1094,6 +1099,9 @@ def _spot_restore(
         requests=dict(MOVER_RESOURCES['requests']),
         limits={'cpu': MOVER_RESOURCES['limits']['cpu'], 'memory': f'{_MOVER_MEMORY_LIMIT_MIB + raised}Mi'},
     )
+    # The container context VolSync gives its restic mover, `privileged=False`
+    # included, which `restricted_container` does not set: the restores run as
+    # that mover does, and the judge, in the same pod, as the restores do.
     hardened = k8s.core.v1.SecurityContextArgs(
         allow_privilege_escalation=False,
         privileged=False,
@@ -1163,7 +1171,7 @@ def _spot_restore(
         automount_service_account_token=False,
         affinity=_node_affinity(requirements),
         tolerations=tolerations,
-        security_context=_security_context(k8s.core.v1.PodSecurityContextArgs, k8s.core.v1.SeccompProfileArgs, uid),
+        security_context=restricted_pod(uid, fs_group=uid),
         init_containers=restores,
         containers=[judged],
         volumes=volumes,

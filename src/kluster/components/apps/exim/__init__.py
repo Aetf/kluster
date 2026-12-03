@@ -50,6 +50,8 @@ from kluster.lib.k8s import (
     PortedSecret,
     application_namespace,
     on_architecture,
+    restricted_container,
+    restricted_pod,
     sealed_value,
 )
 from kluster.lib.versions import ImagePin
@@ -174,11 +176,7 @@ def _container(image: ImagePin, smtp_secret: pulumi.Input[str]) -> k8s.core.v1.C
             requests={'cpu': '5m', 'memory': '32Mi'},
             limits={'cpu': '500m', 'memory': '64Mi'},
         ),
-        security_context=k8s.core.v1.SecurityContextArgs(
-            allow_privilege_escalation=False,
-            read_only_root_filesystem=True,
-            capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-        ),
+        security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='config', mount_path=CONFIGURATION, sub_path=_CONFIG_FILE, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='dkim', mount_path=_DKIM_DIRECTORY, read_only=True),
@@ -255,14 +253,8 @@ class Exim(Component, pulumi_type='kluster:apps:Exim'):
                         # It speaks SMTP alone, and never Kubernetes.
                         automount_service_account_token=False,
                         **self.constraints.pod_fields(),
-                        security_context=k8s.core.v1.PodSecurityContextArgs(
-                            run_as_non_root=True,
-                            run_as_user=EXIM_USER,
-                            run_as_group=EXIM_GROUP,
-                            # The DKIM key's file is the group's to read alone.
-                            fs_group=EXIM_GROUP,
-                            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-                        ),
+                        # The DKIM key's file is the group's to read alone.
+                        security_context=restricted_pod(EXIM_USER, group=EXIM_GROUP, fs_group=EXIM_GROUP),
                         containers=[_container(image, self.smtp.metadata.name)],
                         volumes=[
                             k8s.core.v1.VolumeArgs(

@@ -80,7 +80,14 @@ from kluster import conventions
 from kluster.components.apps import Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.storage import Claim, NasClaim, Seeding, claim, nas_claim, off
 from kluster.conventions.routes import Dedicated, Exposure, Port
-from kluster.lib.k8s import ApplicationNamespace, PortedSecret, application_namespace, sealed_value
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    PortedSecret,
+    application_namespace,
+    restricted_container,
+    restricted_pod,
+    sealed_value,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -314,17 +321,10 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
             automount_service_account_token=False,
             **self.cache.constraints.pod_fields(),
             termination_grace_period_seconds=_GRACE_SECONDS,
-            security_context=k8s.core.v1.PodSecurityContextArgs(
-                run_as_non_root=True,
-                run_as_user=USER,
-                run_as_group=USER,
-                # The login's file is the group's to read alone. The claim's
-                # root is the group's after the first start, so the walk over
-                # the cache's files is not repeated at every start.
-                fs_group=USER,
-                fs_group_change_policy='OnRootMismatch',
-                seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-            ),
+            # The login's file is the group's to read alone. The claim's root
+            # is the group's after the first start, so the walk over the
+            # cache's files is not repeated at every start.
+            security_context=restricted_pod(USER, fs_group=USER, fs_group_change_policy='OnRootMismatch'),
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
@@ -341,11 +341,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                         requests={'cpu': '20m', 'memory': '196Mi'},
                         limits={'cpu': '200m', 'memory': '512Mi'},
                     ),
-                    security_context=k8s.core.v1.SecurityContextArgs(
-                        allow_privilege_escalation=False,
-                        read_only_root_filesystem=True,
-                        capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                    ),
+                    security_context=restricted_container(),
                     volume_mounts=[
                         *(
                             k8s.core.v1.VolumeMountArgs(name='cache', mount_path=f'{ROOT}/{it}', sub_path=it)

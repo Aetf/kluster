@@ -69,7 +69,7 @@ from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, sche
 from kluster.conventions.alert import Playbook
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib import templates
-from kluster.lib.k8s import Constraints
+from kluster.lib.k8s import Constraints, restricted_container, restricted_pod
 from kluster.lib.versions import ImagePin
 
 __all__ = (
@@ -241,11 +241,7 @@ def job_slot_watchdog(
             k8s.core.v1.EnvVarArgs(name='POSTGRES_PACKAGE', value=POSTGRES_PACKAGE),
         ],
         resources=_RESOURCES,
-        security_context=k8s.core.v1.SecurityContextArgs(
-            allow_privilege_escalation=False,
-            read_only_root_filesystem=True,
-            capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-        ),
+        security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='script', mount_path=_DIRECTORY, read_only=True)],
     )
     pod = k8s.core.v1.PodSpecArgs(
@@ -254,12 +250,7 @@ def job_slot_watchdog(
         enable_service_links=False,
         restart_policy='Never',
         **constraints.pod_fields(),
-        security_context=k8s.core.v1.PodSecurityContextArgs(
-            run_as_non_root=True,
-            run_as_user=user,
-            run_as_group=user,
-            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-        ),
+        security_context=restricted_pod(user),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(name='script', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=NAME)),

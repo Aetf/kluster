@@ -96,7 +96,15 @@ from kluster.conventions.alert import Playbook
 from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sealed import SealingScope
 from kluster.lib import templates
-from kluster.lib.k8s import ApiClients, Constraints, SecretTemplate, sealed_secret, writer_annotations
+from kluster.lib.k8s import (
+    ApiClients,
+    Constraints,
+    SecretTemplate,
+    restricted_container,
+    restricted_pod,
+    sealed_secret,
+    writer_annotations,
+)
 from kluster.lib.versions import ImagePin
 
 __all__ = (
@@ -1163,12 +1171,7 @@ def _drill(
         service_account_name=job.cronjob,
         restart_policy='Never',
         **constraints.pod_fields(),
-        security_context=k8s.core.v1.PodSecurityContextArgs(
-            run_as_user=DRILL_USER,
-            run_as_group=DRILL_USER,
-            run_as_non_root=True,
-            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-        ),
+        security_context=restricted_pod(DRILL_USER),
         containers=[
             k8s.core.v1.ContainerArgs(
                 name='drill',
@@ -1178,11 +1181,7 @@ def _drill(
                 resources=k8s.core.v1.ResourceRequirementsArgs(
                     requests=dict(_DRILL_RESOURCES['requests']), limits=dict(_DRILL_RESOURCES['limits'])
                 ),
-                security_context=k8s.core.v1.SecurityContextArgs(
-                    allow_privilege_escalation=False,
-                    read_only_root_filesystem=True,
-                    capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                ),
+                security_context=restricted_container(),
                 volume_mounts=[
                     k8s.core.v1.VolumeMountArgs(name='drill', mount_path=_DRILL_DIR, read_only=True),
                     k8s.core.v1.VolumeMountArgs(name='scratch', mount_path=_SCRATCH_DIR),

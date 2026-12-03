@@ -45,7 +45,7 @@ from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, sche
 from kluster.conventions.alert import Playbook
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib import templates
-from kluster.lib.k8s import ApplicationNamespace, application_namespace
+from kluster.lib.k8s import ApplicationNamespace, application_namespace, restricted_container, restricted_pod
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -103,11 +103,7 @@ def _job(image: ImagePin, gpu: GpuRequest) -> k8s.batch.v1.JobTemplateSpecArgs:
             requests={'cpu': '5m', 'memory': '8Mi'},
             limits={'cpu': '50m', 'memory': '16Mi'},
         ),
-        security_context=k8s.core.v1.SecurityContextArgs(
-            allow_privilege_escalation=False,
-            read_only_root_filesystem=True,
-            capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-        ),
+        security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='run', mount_path=_DIRECTORY, read_only=True)],
     )
     return k8s.batch.v1.JobTemplateSpecArgs(
@@ -123,12 +119,7 @@ def _job(image: ImagePin, gpu: GpuRequest) -> k8s.batch.v1.JobTemplateSpecArgs:
                     enable_service_links=False,
                     **GPU_HOLD.pod_fields(),
                     **gpu.pod_fields(),
-                    security_context=k8s.core.v1.PodSecurityContextArgs(
-                        run_as_non_root=True,
-                        run_as_user=CANARY_USER,
-                        run_as_group=CANARY_USER,
-                        seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-                    ),
+                    security_context=restricted_pod(CANARY_USER),
                     containers=[container],
                     volumes=[
                         k8s.core.v1.VolumeArgs(

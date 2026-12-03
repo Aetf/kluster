@@ -97,7 +97,7 @@ from kluster.components.apps.storage import (
 )
 from kluster.conventions.routes import Exposure, Port
 from kluster.lib import templates
-from kluster.lib.k8s import ApplicationNamespace, application_namespace
+from kluster.lib.k8s import ApplicationNamespace, application_namespace, restricted_container, restricted_pod
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -378,12 +378,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
             # never to Kubernetes.
             automount_service_account_token=False,
             **self.state.constraints.pod_fields(),
-            security_context=k8s.core.v1.PodSecurityContextArgs(
-                run_as_non_root=True,
-                run_as_user=USER,
-                run_as_group=USER,
-                seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-            ),
+            security_context=restricted_pod(USER),
             init_containers=[
                 k8s.core.v1.ContainerArgs(
                     name='config',
@@ -394,7 +389,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                         requests={'cpu': '10m', 'memory': '16Mi'},
                         limits={'cpu': '100m', 'memory': '64Mi'},
                     ),
-                    security_context=_container_security(),
+                    security_context=restricted_container(read_only=False),
                     volume_mounts=[
                         home,
                         k8s.core.v1.VolumeMountArgs(name='rendered', mount_path=RENDERED_MOUNT, read_only=True),
@@ -432,7 +427,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                         requests={'cpu': '10m', 'memory': '96Mi'},
                         limits={'cpu': '300m', 'memory': '256Mi'},
                     ),
-                    security_context=_container_security(),
+                    security_context=restricted_container(read_only=False),
                     volume_mounts=[home, k8s.core.v1.VolumeMountArgs(name='sync', mount_path=FOLDER_ROOT)],
                 )
             ],
@@ -455,10 +450,3 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                 ),
             ],
         )
-
-
-def _container_security() -> k8s.core.v1.SecurityContextArgs:
-    return k8s.core.v1.SecurityContextArgs(
-        allow_privilege_escalation=False,
-        capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-    )

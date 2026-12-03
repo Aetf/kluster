@@ -48,7 +48,7 @@ from kluster import conventions
 from kluster.components.monitoring import memory
 from kluster.conventions.schedule import OCI_METRICS_PULL
 from kluster.lib import templates
-from kluster.lib.k8s import Constraints
+from kluster.lib.k8s import Constraints, restricted_container, restricted_pod
 from kluster.lib.versions import ImagePin
 
 __all__ = (
@@ -178,13 +178,7 @@ def _pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
         **constraints.pod_fields(),
-        security_context=k8s.core.v1.PodSecurityContextArgs(
-            run_as_non_root=True,
-            run_as_user=PULL_USER,
-            run_as_group=PULL_USER,
-            fs_group=PULL_USER,
-            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-        ),
+        security_context=restricted_pod(PULL_USER, fs_group=PULL_USER),
         containers=[
             k8s.core.v1.ContainerArgs(
                 name='pull',
@@ -202,11 +196,7 @@ def _pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
                 resources=k8s.core.v1.ResourceRequirementsArgs(
                     requests=resources['requests'], limits=resources.get('limits')
                 ),
-                security_context=k8s.core.v1.SecurityContextArgs(
-                    allow_privilege_escalation=False,
-                    read_only_root_filesystem=True,
-                    capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                ),
+                security_context=restricted_container(),
                 volume_mounts=[
                     k8s.core.v1.VolumeMountArgs(name='program', mount_path=PROGRAM_DIR, read_only=True),
                     k8s.core.v1.VolumeMountArgs(name='key', mount_path=CREDENTIALS_DIR, read_only=True),

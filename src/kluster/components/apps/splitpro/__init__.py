@@ -58,6 +58,8 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     PortedSecret,
     application_namespace,
+    restricted_container,
+    restricted_pod,
     sealed_value,
 )
 from kluster.lib.versions import ImagePin
@@ -298,11 +300,7 @@ def _server(
             requests={'cpu': '25m', 'memory': '256Mi'},
             limits={'cpu': '100m', 'memory': '640Mi'},
         ),
-        security_context=k8s.core.v1.SecurityContextArgs(
-            allow_privilege_escalation=False,
-            read_only_root_filesystem=True,
-            capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-        ),
+        security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='receipts', mount_path=_UPLOADS),
             *(k8s.core.v1.VolumeMountArgs(name=volume, mount_path=path) for volume, path, _ in _EMPTY_DIRECTORIES),
@@ -318,12 +316,7 @@ def _server(
         # states the constraints the claim and its movers were given.
         **receipts.constraints.pod_fields(),
         host_aliases=issuer_aliases(issuer),
-        security_context=k8s.core.v1.PodSecurityContextArgs(
-            run_as_non_root=True,
-            run_as_user=SPLITPRO_USER,
-            run_as_group=SPLITPRO_USER,
-            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-        ),
+        security_context=restricted_pod(SPLITPRO_USER),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(
