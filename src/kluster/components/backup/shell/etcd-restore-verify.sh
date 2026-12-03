@@ -2,25 +2,21 @@
 # The etcd restore-verify: the newest etcd snapshot in the backup bucket,
 # restored into a scratch etcd that has to serve it (`components.backup.etcd`).
 # It runs in the `etcd-age` image: curl's, with etcd's three binaries and `age`
-# beside its busybox.
+# beside its busybox. It holds no key to the bucket: the fetch before it
+# (`etcd-snapshot-fetch.sh`) has listed the bucket for the newest snapshot,
+# downloaded it to `WORK/snapshot.age` and written its name to `WORK/name`.
 #
 # A recovery hands the newest snapshot to Talos' etcd, which restores it and
 # starts a member on it, so a snapshot passes when the same steps succeed on
 # it. Each step catches what the ones before it do not:
 #
-# 1. `list`: the newest name under `PREFIX/` stamped no earlier than `MAX_AGE`
-#    seconds ago, read off the bucket rather than off the snapshot job's
-#    status. The stamp is fixed-width, so the listing starts at the name of
-#    that moment and holds only the snapshots after it; an empty one is
-#    `stale`, and a name of another form than talos-backup's is `name`.
-# 2. `download`, by the id the listing answered.
-# 3. `decrypt` with the identity at `IDENTITY`: the snapshot is encrypted to
+# 1. `decrypt` with the identity at `IDENTITY`: the snapshot is encrypted to
 #    its recipient, which proves the recipient the snapshot job reads.
-# 4. `restore` with `etcdutl`, which checks etcd's own hash at the snapshot's
+# 2. `restore` with `etcdutl`, which checks etcd's own hash at the snapshot's
 #    end and refuses one that does not match.
-# 5. `start` an etcd on the restored directory, on loopback alone, and wait
+# 3. `start` an etcd on the restored directory, on loopback alone, and wait
 #    until it answers healthy, for `START_BOUND` seconds at most.
-# 6. `key`: the restored keyspace holds `KEY`, so it is a Kubernetes cluster's
+# 4. `key`: the restored keyspace holds `KEY`, so it is a Kubernetes cluster's
 #    and not an empty one.
 #
 # Each step deletes what the one before it wrote once its own output exists,
@@ -28,7 +24,6 @@
 # failure ends the run with a line `FAILED <step>: …` naming the object, and a
 # pass with a line `ok: …` naming it, its age, and its revision and key count.
 set -eu
-. "${0%/*}/b2.sh"
 
 fail() {
 	echo "FAILED $1: $2" >&2
@@ -47,27 +42,10 @@ trap stop_etcd EXIT
 client=http://127.0.0.1:$CLIENT_PORT
 peer=http://127.0.0.1:$PEER_PORT
 now=$(date -u +%s)
-since=$(date -u -d "@$((now - MAX_AGE))" +%Y-%m-%dT%H:%M:%SZ)
-start="$PREFIX/$CLUSTER-$since"
-
-echo "authorizing the reader key with the backup bucket"
-b2_authorize || fail authorize "the backup bucket did not authorize the reader key"
-
-echo "listing $PREFIX/ from $start, the snapshots of the last $MAX_AGE seconds"
-newest=$(b2_newest "$PREFIX/" "$start") || fail list "the backup bucket did not list $PREFIX/"
-[ -n "$newest" ] || fail stale "no snapshot under $PREFIX/ is named for $since or later, which covers none at all"
-id=${newest%% *}
-name=${newest#* }
+name=$(cat "$WORK/name")
 stamp=${name#"$PREFIX/$CLUSTER-"}
 stamp=${stamp%.snap.age}
-case $name in
-"$PREFIX/$CLUSTER-"[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z.snap.age) ;;
-*) fail name "$name is not named $PREFIX/$CLUSTER-<RFC 3339 UTC>.snap.age" ;;
-esac
 taken=$(date -u -D '%Y-%m-%dT%H:%M:%SZ' -d "$stamp" +%s)
-
-echo "downloading $name"
-b2_fetch_id "$id" "$WORK/snapshot.age" || fail download "$name did not download"
 
 echo "decrypting $name"
 age -d -i "$IDENTITY" -o "$WORK/snapshot.db" "$WORK/snapshot.age" ||

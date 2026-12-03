@@ -405,11 +405,10 @@ async def main() -> None:
     # at the provider whose loss it insures is not a backup, and the
     # version-retention rule beside it is what makes a deletion by automation
     # recoverable. It builds its own provider and reads its own key pair
-    # (rfc-002 §8.1); its region is a property of that account rather than a
-    # setting, so it comes from `conventions` like the cloud account's.
+    # (rfc-002 §8.1); its endpoint is a property of that account rather than
+    # a setting, which the component reads from `conventions` itself.
     backup = BackupBucket(
         conventions.CLUSTER_NAME,
-        region=conventions.B2_ACCOUNT.region,
         bucket_name=conventions.BUCKET_BACKUP,
         retention_days=conventions.BACKUP_VERSION_RETENTION_DAYS,
         scopes=backup_scopes(conventions.BACKED_NAMESPACES),

@@ -192,7 +192,6 @@ import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
-from kluster.components.backup import s3_endpoint
 from kluster.components.monitoring import (
     custom_resources,
     dashboard,
@@ -820,7 +819,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             bucket=stores.Bucket(
                 # The SealedSecret's name is the row's, and so is the Secret's.
                 writer_secret=writer.name,
-                endpoint=s3_endpoint(conventions.B2_ACCOUNT.region),
+                endpoint=conventions.B2_ACCOUNT.s3_endpoint,
                 region=conventions.B2_ACCOUNT.region,
             ),
         )

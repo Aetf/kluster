@@ -136,7 +136,8 @@ class B2Account:
 
     The **region** is an account property rather than a setting: it does not
     change while the account exists, and no B2 API returns it in the form its
-    S3-compatible endpoint is spelled with.
+    S3-compatible endpoint is spelled with (`s3_endpoint`). It is read off the
+    bucket's own page in the console (`us-west-004` and the like).
 
     The **account id** is what every application key is created under, and it
     is a fact rather than a credential, on the same side of that split as the
@@ -158,6 +159,11 @@ class B2Account:
     #: `None` until the identifier is recorded, which is a state rather than a
     #: gap: see the class docstring.
     account_id: str | None = None
+
+    @property
+    def s3_endpoint(self) -> str:
+        """B2's S3-compatible endpoint for the account, the one every S3 client here reaches it by."""
+        return f'https://s3.{self.region}.backblazeb2.com'
 
 
 #: The appliance's compartment is the tenancy's original one: it was made by

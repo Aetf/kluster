@@ -113,6 +113,7 @@ DEPLOYED = (
     'authelia-redis',
     'database-restore-drill',
     'etcd-verify',
+    'etcd-verify-bucket',
     'exim',
     'hath',
     'immich-database',

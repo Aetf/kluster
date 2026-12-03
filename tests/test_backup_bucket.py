@@ -31,13 +31,11 @@ from kluster.components.backup import (
     barman_scope,
     etcd_reader_scope,
     etcd_scope,
-    s3_endpoint,
     volsync_scope,
 )
 from kluster.stacks import physical
 
 BUCKET_ID = 'b2-bucket-id'
-REGION = 'us-west-004'
 
 #: The bucket's name and its version-retention floor, both the caller's to
 #: state. Neither is the fleet's own, so a component that read either off
@@ -80,9 +78,7 @@ SCOPES: tuple[Scope, ...] = (etcd_scope(),)
 
 
 def build(scopes: Sequence[Scope] = SCOPES) -> BackupBucket:
-    return BackupBucket(
-        'kluster', region=REGION, bucket_name=BUCKET_NAME, retention_days=VERSION_RETENTION_DAYS, scopes=scopes
-    )
+    return BackupBucket('kluster', bucket_name=BUCKET_NAME, retention_days=VERSION_RETENTION_DAYS, scopes=scopes)
 
 
 @pytest.mark.asyncio
@@ -507,11 +503,6 @@ def test_two_scopes_may_not_share_a_name() -> None:
     with pytest.raises(DuplicateScope) as refused:
         build([Scope(name='etcd', prefix='etcd/'), Scope(name='etcd', prefix='other/')])
     assert refused.value.scope == 'etcd'
-
-
-def test_the_endpoint_names_the_account_region() -> None:
-    assert s3_endpoint(REGION) == f'https://s3.{REGION}.backblazeb2.com'
-    assert build().endpoint == f'https://s3.{REGION}.backblazeb2.com'
 
 
 @pytest.mark.asyncio
