@@ -12,6 +12,7 @@ import re
 
 from kluster import conventions
 from kluster.components.gateway import container
+from kluster.lib.versions import ImagePin
 
 ACME_TOKEN = 'a-zone-scoped-token'
 
@@ -19,8 +20,8 @@ DIGEST = f'sha256:{"f" * 64}'
 TAG = '7'
 
 
-def pin(service: str) -> container.Rootfs:
-    return container.Rootfs(repository=f'registry.invalid/installation/{service}', tag=TAG, digest=DIGEST)
+def pin(service: str) -> ImagePin:
+    return ImagePin(repository=f'registry.invalid/installation/{service}', tag=TAG, digest=DIGEST)
 
 
 def caddy(

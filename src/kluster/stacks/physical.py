@@ -59,7 +59,6 @@ from kluster.components.gateway import (
     OverlayDaemon,
     PublicKey,
     ResolverService,
-    Rootfs,
     RoutingSession,
 )
 from kluster.components.homelab import HomelabHost
@@ -72,7 +71,7 @@ from kluster.conventions.backup import BackupFamily
 from kluster.conventions.outputs import BOOT_VOLUME
 from kluster.lib import config as lib_config
 from kluster.lib.versions import NAMESPACE as VERSIONS
-from kluster.lib.versions import versions
+from kluster.lib.versions import ImagePin, versions
 
 #: What the cloud provider is built from. The account's own identifiers — its
 #: region and its tenancy OCID — are facts and live in `conventions`; these
@@ -662,8 +661,8 @@ def _gateway(config: pulumi.Config) -> Gateway:
     )
 
 
-def _rootfs(service: conventions.gateway.ContainerService) -> Rootfs:
-    """The root filesystem one service boots, from the pin that selects it.
+def _rootfs(service: conventions.gateway.ContainerService) -> ImagePin:
+    """The pin one service's root filesystem is pulled by, once its repository is checked.
 
     The pin is a whole image reference (`versions:image-gateway-…`), because
     that is what an image is named by (rfc-002 §11.1). What `conventions` owns
@@ -681,7 +680,7 @@ def _rootfs(service: conventions.gateway.ContainerService) -> Rootfs:
             f'{VERSIONS}:image-{key} pins {pin.repository}, but {service.name} runs the '
             f'{service.artifact} build, which is published as {published}'
         )
-    return Rootfs(repository=pin.repository, tag=pin.tag, digest=pin.digest)
+    return pin
 
 
 async def _placements(compartment_id: str, cloud: oci.Provider) -> list[tuple[str, str]]:

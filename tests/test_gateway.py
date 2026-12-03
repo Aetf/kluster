@@ -44,6 +44,7 @@ from kluster.components.gateway import (
     unifi,
 )
 from kluster.components.gateway.prefix import WAN_INTERFACE, SubnetNotHeld, network_subnets
+from kluster.lib.versions import ImagePin
 from kluster.providers import pd_lease
 
 NAME = 'kluster'
@@ -76,8 +77,8 @@ class Site(Controller):
         return super().computed(args)
 
 
-def pin(service: conventions.gateway.ContainerService) -> container.Rootfs:
-    return container.Rootfs(repository=f'registry.invalid/installation/{service.artifact}', tag='7', digest=DIGEST)
+def pin(service: conventions.gateway.ContainerService) -> ImagePin:
+    return ImagePin(repository=f'registry.invalid/installation/{service.artifact}', tag='7', digest=DIGEST)
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', autouse=True)
