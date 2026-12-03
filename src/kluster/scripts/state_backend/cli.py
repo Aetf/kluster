@@ -28,8 +28,7 @@ from kluster.conventions import CompartmentMissing
 from kluster.lib import config as lib_config
 from kluster.lib import stack_environment
 from kluster.lib.pulumi_cli import PulumiRefused
-from kluster.lib.state_backend import committed, render, settings, state
-from kluster.lib.state_backend.state import StateError
+from kluster.lib.state_backend import committed, render, settings, state, table
 from kluster.scripts.credentials import escrow, pki, workstation
 from kluster.scripts.credentials.age import AgeError
 from kluster.scripts.credentials.escrow import EscrowError
@@ -60,13 +59,13 @@ REFUSALS = (
     KdbxError,
     PulumiRefused,
     SlotRefused,
-    StateError,
     WorkstationError,
     committed.Refused,
     lib_config.ShapeRefused,
     provision.DigestMissing,
     provision.DocumentIncomplete,
     stack_environment.EnvironmentRefused,
+    table.StateError,
 )
 
 
@@ -254,12 +253,12 @@ def _restore(
     log.info('[1/5] asking the target backend what it already holds')
     occupied = state.served(target)
     if occupied and not force:
-        log.error('%s already serves %d stack(s): %s', state.endpoint(target.url), len(occupied), ', '.join(occupied))
+        log.error('%s already serves %d stack(s): %s', table.endpoint(target.url), len(occupied), ', '.join(occupied))
         log.error('restoring over live state is `--force`; a replacement restores into a box that has none')
         return 1
     if occupied:
         log.warning(
-            '--force: restoring over the %d stack(s) %s already serves', len(occupied), state.endpoint(target.url)
+            '--force: restoring over the %d stack(s) %s already serves', len(occupied), table.endpoint(target.url)
         )
 
     with tempfile.TemporaryDirectory(prefix=f'{settings.NAME}-') as tmp:
@@ -271,7 +270,7 @@ def _restore(
                 identities = state.identity_file(identity)
             else:
                 if store is None:  # pragma: no cover - main opens a kit whenever there is no identity file
-                    raise StateError('no kit and no --identity-file: nothing can open this dump')
+                    raise table.StateError('no kit and no --identity-file: nothing can open this dump')
                 log.info('[2/5] opening the escrow with the kit, for the identities the dump may be under')
                 identities = config.backup_identities(escrow.Vault.open(store, registry))
             state.decrypt(source, archive, identities)
@@ -285,7 +284,7 @@ def _restore(
     log.info('[5/5] verifying: a restore is done when pulumi can log in to what it restored')
     restored = state.stacks(target)
     if not restored:
-        log.error('%s serves no stacks after the restore, so the state did not arrive', state.endpoint(target.url))
+        log.error('%s serves no stacks after the restore, so the state did not arrive', table.endpoint(target.url))
         return 1
     log.info('the restored backend serves %d stack(s): %s', len(restored), ', '.join(restored))
     return 0

@@ -468,7 +468,7 @@ class Box:
             timeout=COMMAND_TIMEOUT,
         )
         if done.returncode != 0:
-            raise state.StateError(done.stderr.strip())
+            raise table.StateError(done.stderr.strip())
         return done.stdout.strip()
 
     def console(self, command: str) -> str:
@@ -857,16 +857,16 @@ def clients(tools: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
     return tools
 
 
-def _bundle(roots: config.Roots, box: Box, clients: Path, role: str) -> state.Connection:
+def _bundle(roots: config.Roots, box: Box, clients: Path, role: str) -> table.Connection:
     """A client bundle for `role`, written the way `state-backend bundle` writes one."""
     bundle = config.client_bundle(roots.ca, name=role, address=ADDRESS)
     directory = clients / role
     config.write_client_bundle(bundle, directory)
     url = bundle.url().replace(f'@{ADDRESS}:{settings.PORT}/', f'@{ADDRESS}:{box.port}/')
-    return state.Connection(url=url, env=ssl_env(directory))
+    return table.Connection(url=url, env=ssl_env(directory))
 
 
-def _psql(clients: Path, target: state.Connection, sql: str) -> str:
+def _psql(clients: Path, target: table.Connection, sql: str) -> str:
     done = process_sessions.run(
         [str(clients / 'psql'), '--no-psqlrc', '-v', 'ON_ERROR_STOP=1', '-At', f'--dbname={target.url}', '-c', sql],
         env={**os.environ, **target.env},
@@ -874,28 +874,28 @@ def _psql(clients: Path, target: state.Connection, sql: str) -> str:
         timeout=COMMAND_TIMEOUT,
     )
     if done.returncode != 0:
-        raise state.StateError(done.stderr.strip())
+        raise table.StateError(done.stderr.strip())
     return done.stdout.strip()
 
 
-def _stack_init(target: state.Connection, project: Path, stack: str, env: dict[str, str] | None = None) -> None:
+def _stack_init(target: table.Connection, project: Path, stack: str, env: dict[str, str] | None = None) -> None:
     """Write a stack into the backend: what `pulumi` does with it, not a row. `env` is overlaid on the run's."""
     project.mkdir(parents=True, exist_ok=True)
     _ = (project / 'Pulumi.yaml').write_text(f'name: {project.name}\nruntime: yaml\n')
     _pulumi(target, project, ['stack', 'init', stack], env)
 
 
-def _up(target: state.Connection, project: Path, stack: str, env: dict[str, str] | None = None) -> None:
+def _up(target: table.Connection, project: Path, stack: str, env: dict[str, str] | None = None) -> None:
     """An update of a stack `_stack_init` wrote, whose program declares nothing: a writing operation, whole."""
     _pulumi(target, project, ['up', '--yes', '--skip-preview', '--stack', stack], env)
 
 
-def _pulumi(target: state.Connection, project: Path, args: list[str], env: dict[str, str] | None) -> str:
+def _pulumi(target: table.Connection, project: Path, args: list[str], env: dict[str, str] | None) -> str:
     return pulumi_config.run_pulumi(
         args,
         cwd=project,
         env={
-            pulumi_config.BACKEND_URL_ENV: target.form(bundle.Purpose.PULUMI),
+            pulumi_config.BACKEND_URL_ENV: bundle.form(target.url, bundle.Purpose.PULUMI),
             pulumi_config.PASSPHRASE_ENV: fake(pulumi_config.PASSPHRASE_ENV),
             **target.env,
             **(env or {}),
@@ -1223,7 +1223,7 @@ def test_a_certificate_naming_the_superuser_is_refused(
     monkeypatch.setattr(pki, 'CLIENT_NAMES', (*pki.CLIENT_NAMES, box.superuser))
     target = _bundle(roots, box, clients, box.superuser)
 
-    with pytest.raises(state.StateError, match=re.escape('no authentication method is found')):
+    with pytest.raises(table.StateError, match=re.escape('no authentication method is found')):
         _ = _psql(clients, target, 'SELECT 1')
 
 
@@ -1232,7 +1232,7 @@ def test_a_client_role_cannot_run_a_program_on_the_box(box: Box, roots: config.R
     # that holds the server's key.
     target = _bundle(roots, box, clients, settings.CI_ROLE)
 
-    with pytest.raises(state.StateError, match='permission denied to COPY to or from an external program'):
+    with pytest.raises(table.StateError, match='permission denied to COPY to or from an external program'):
         _ = _psql(clients, target, "COPY (SELECT 1) TO PROGRAM 'true'")
 
 
@@ -1282,7 +1282,7 @@ def test_a_dump_from_a_box_whose_client_roles_are_superusers_restores(
         ],
         settings.CI_ROLE,
     )
-    written = state.Connection(
+    written = table.Connection(
         url=f'postgres://{settings.CI_ROLE}@{ADDRESS}:{before.port}/{settings.DATABASE}?sslmode=disable', env={}
     )
     _stack_init(written, tmp_path / 'before', STACK)
@@ -1394,7 +1394,7 @@ def test_both_copies_of_the_checkpoint_grammar_count_what_pulumi_writes(
     opened = _nightly(box, clients, env, 'opened')
     assert box.local(f'SELECT count(*) FROM {BACKEND_TABLE}') == '1'
     assert _box_count(box, opened, env) == 0
-    with pytest.raises(state.StateError, match='holds no stack checkpoint'):
+    with pytest.raises(table.StateError, match='holds no stack checkpoint'):
         _ = state.verify_dump(opened)
 
     _stack_init(operator, tmp_path / 'project', STACK, compression)
@@ -1428,7 +1428,7 @@ def _copies(keys: set[str], stack: str, *, layout: str) -> set[str]:
     return {key for key in keys if (key.startswith(history) and '.checkpoint.' in key) or key.startswith(backups)}
 
 
-def _history(target: state.Connection, project: Path, stack: str) -> object:
+def _history(target: table.Connection, project: Path, stack: str) -> object:
     """`pulumi stack history` of `stack`, as the pinned `pulumi` prints it."""
     return json.loads(_pulumi(target, project, ['stack', 'history', '--json', '--stack', stack], None))
 
@@ -1734,7 +1734,7 @@ def test_the_delete_applies_the_rule_as_of_its_own_snapshot(
     delete = table.prune_expired
 
     def written_again_first(
-        target: table.Target, keys: list[str], *, database: str, age: dt.timedelta, records: int
+        target: table.Connection, keys: list[str], *, database: str, age: dt.timedelta, records: int
     ) -> list[str]:
         _ = box.local(f"UPDATE {BACKEND_TABLE} SET updated_at = now() WHERE key = '{young}'")
         return delete(target, keys, database=database, age=age, records=records)
@@ -1957,7 +1957,7 @@ def test_the_ceiling_runs_after_a_row_the_delete_kept_and_the_run_fails(
     delete = table.prune_expired
 
     def written_again_first(
-        target: table.Target, keys: list[str], *, database: str, age: dt.timedelta, records: int
+        target: table.Connection, keys: list[str], *, database: str, age: dt.timedelta, records: int
     ) -> list[str]:
         _ = box.local(f"UPDATE {BACKEND_TABLE} SET updated_at = now() WHERE key = '{young}'")
         return delete(target, keys, database=database, age=age, records=records)
@@ -2093,13 +2093,13 @@ def test_upkeep_is_refused_every_write_but_a_delete_and_the_session_entry(
     keys = _keys(box)
 
     for what, (sql, answer) in UPKEEP_REFUSED.items():
-        with pytest.raises(state.StateError, match=re.escape(answer)):
+        with pytest.raises(table.StateError, match=re.escape(answer)):
             _ = _psql(clients, upkeep, sql)
         assert _keys(box) == keys, what
     assert box.local("SELECT to_regclass('upkeep_wrote') IS NULL") == 't'
     assert box.local('SELECT count(*) FROM pg_largeobject_metadata') == '0'
-    dumping = state.Connection(url=upkeep.form(bundle.Purpose.DUMP), env=upkeep.env)
-    with pytest.raises(state.StateError, match=re.escape('no authentication method is found')):
+    dumping = table.Connection(url=bundle.form(upkeep.url, bundle.Purpose.DUMP), env=upkeep.env)
+    with pytest.raises(table.StateError, match=re.escape('no authentication method is found')):
         _ = _psql(clients, dumping, 'SELECT 1')
 
     _upkeep_reads_and_deletes(box, roots, clients)
@@ -2138,7 +2138,7 @@ def test_a_restore_leaves_upkeep_its_privileges_on_the_table_it_creates(
     restore does not replay.
     """
     before = start(_superusers(), [], settings.CI_ROLE)
-    written = state.Connection(
+    written = table.Connection(
         url=f'postgres://{settings.CI_ROLE}@{ADDRESS}:{before.port}/{settings.DATABASE}?sslmode=disable', env={}
     )
     _stack_init(written, tmp_path / 'before', STACK)
@@ -2226,7 +2226,7 @@ def test_the_bundle_the_seal_issues_authenticates_as_upkeep(box: Box, roots: con
         path.chmod(0o600)
     url = bundle.read(directory, bundle.Purpose.QUERY)
     assert url is not None
-    target = state.Connection(
+    target = table.Connection(
         url=url.replace(f'@{ADDRESS}:{settings.PORT}/', f'@{ADDRESS}:{box.port}/'), env=ssl_env(directory)
     )
 
@@ -2387,7 +2387,7 @@ def test_an_operator_stack_in_the_box_is_stored_as_the_stacks_ci_deploys_are(
 
 #: Each read of the whole table, as the statement it runs and the function
 #: that runs it: the census's, and the ceiling's.
-READS: dict[str, Callable[[table.Target], list[table.Row]]] = {
+READS: dict[str, Callable[[table.Connection], list[table.Row]]] = {
     'CENSUS_QUERY': table.census,
     'VALUE_SIZES_QUERY': table.value_sizes,
 }
@@ -2410,7 +2410,7 @@ def test_the_census_reads_in_a_session_that_cannot_write(
     target = _bundle(roots, box, clients, role)
     monkeypatch.setattr(table, statement, 'CREATE TABLE census_wrote (x int)')
 
-    with pytest.raises(state.StateError, match='read-only transaction'):
+    with pytest.raises(table.StateError, match='read-only transaction'):
         _ = READS[statement](target)
     assert box.local("SELECT to_regclass('census_wrote') IS NULL") == 't'
     after = f'census_after_{role}_{statement.lower()}'
@@ -2455,7 +2455,7 @@ def _waiting(box: Box) -> int:
     return sum(int(pool['cl_waiting']) for pool in box.pools())
 
 
-def _session(stack: ExitStack, clients: Path, target: state.Connection) -> process_sessions.Command:
+def _session(stack: ExitStack, clients: Path, target: table.Connection) -> process_sessions.Command:
     """A `psql` session over the bundle, reading its statements from a pipe this case writes, ended with `stack`."""
     return stack.enter_context(
         process_sessions.started(
@@ -2530,13 +2530,13 @@ def _cap_view(box: Box, sessions: list[process_sessions.Command]) -> str:
             except sp.TimeoutExpired as error:
                 bounded = True
                 shown = f'unread: {error!r}'
-            except (AssertionError, state.StateError) as error:
+            except (AssertionError, table.StateError) as error:
                 shown = f'unread: {error!r}'
         lines += [f'--- {title}', shown]
     return '\n'.join(lines)
 
 
-def _hold(stack: ExitStack, box: Box, clients: Path, targets: list[state.Connection]) -> list[process_sessions.Command]:
+def _hold(stack: ExitStack, box: Box, clients: Path, targets: list[table.Connection]) -> list[process_sessions.Command]:
     """A session for each of `targets`, each in a transaction that holds its server process, ended with `stack`.
 
     Each session starts once the one before it holds its transaction. Every
@@ -2742,7 +2742,7 @@ class Wire:
     certificate, the startup, and each message as the protocol frames it.
     """
 
-    def __init__(self, port: int, target: state.Connection, user: str) -> None:
+    def __init__(self, port: int, target: table.Connection, user: str) -> None:
         raw = socket.create_connection((ADDRESS, port), timeout=COMMAND_TIMEOUT)
         raw.sendall(struct.pack('!ii', 8, 80877103))
         assert raw.recv(1) == b'S'
@@ -2878,11 +2878,16 @@ def test_a_pulumi_session_after_a_dump_and_a_restore_meets_the_default_search_pa
 def test_the_session_entry_admits_operator_alone(box: Box, roots: config.Roots, clients: Path) -> None:
     ci = _bundle(roots, box, clients, settings.CI_ROLE)
     operator = _bundle(roots, box, clients, settings.OPERATOR_ROLE)
-    dumping = state.Connection(url=ci.form(bundle.Purpose.DUMP), env=ci.env)
+    dumping = table.Connection(url=bundle.form(ci.url, bundle.Purpose.DUMP), env=ci.env)
 
-    with pytest.raises(state.StateError, match=re.escape('no authentication method is found')):
+    with pytest.raises(table.StateError, match=re.escape('no authentication method is found')):
         _ = _psql(clients, dumping, 'SELECT 1')
-    assert _psql(clients, state.Connection(url=operator.form(bundle.Purpose.DUMP), env=operator.env), 'SELECT 1') == '1'
+    assert (
+        _psql(
+            clients, table.Connection(url=bundle.form(operator.url, bundle.Purpose.DUMP), env=operator.env), 'SELECT 1'
+        )
+        == '1'
+    )
 
 
 def test_a_certificate_names_the_one_role_it_logs_in_as_on_both_entries(
@@ -2895,13 +2900,13 @@ def test_a_certificate_names_the_one_role_it_logs_in_as_on_both_entries(
     same certificate, as `ci`, is admitted.
     """
     ci = _bundle(roots, box, clients, settings.CI_ROLE)
-    posing = state.Connection(url=ci.url.replace(f'{settings.CI_ROLE}@', f'{settings.OPERATOR_ROLE}@', 1), env=ci.env)
+    posing = table.Connection(url=ci.url.replace(f'{settings.CI_ROLE}@', f'{settings.OPERATOR_ROLE}@', 1), env=ci.env)
     assert urllib_parse.urlsplit(posing.url).username == settings.OPERATOR_ROLE
 
     assert _psql(clients, ci, 'SELECT current_user') == 'state_owner'
     for purpose in (bundle.Purpose.QUERY, bundle.Purpose.DUMP):
-        with pytest.raises(state.StateError, match='certificate authentication failed'):
-            _ = _psql(clients, state.Connection(url=posing.form(purpose), env=posing.env), 'SELECT 1')
+        with pytest.raises(table.StateError, match='certificate authentication failed'):
+            _ = _psql(clients, table.Connection(url=bundle.form(posing.url, purpose), env=posing.env), 'SELECT 1')
 
 
 # -- workaround: pasta drops the data a reset follows ------------------------------
@@ -2956,7 +2961,7 @@ def _psql_in_namespace(box: Box, directory: Path, url: str, env: Mapping[str, st
         timeout=COMMAND_TIMEOUT,
     )
     if done.returncode != 0:
-        raise state.StateError(done.stderr.strip())
+        raise table.StateError(done.stderr.strip())
     return done.stdout.strip()
 
 
@@ -2976,7 +2981,7 @@ def test_a_certificate_another_authority_signed_is_refused_in_the_handshake(
     # The client trusts the box's CA, so the refusal is the box's and not the client's.
     _ = Path(env[CA_ENV]).write_bytes(roots.ca.certificate().cert_pem)
 
-    with pytest.raises(state.StateError, match=r'SSL error|alert'):
+    with pytest.raises(table.StateError, match=r'SSL error|alert'):
         _ = _psql_in_namespace(box, directory, issued.url(), env, 'SELECT 1')
 
 
@@ -3245,9 +3250,9 @@ def test_remove_the_in_namespace_client_once_pasta_forwards_the_data_a_reset_fol
 def test_a_client_that_presents_no_certificate_is_refused(box: Box, roots: config.Roots, clients: Path) -> None:
     """The pooler asks for a certificate without demanding one in the handshake; its `hba.conf` refuses the client that sent none."""
     target = _bundle(roots, box, clients, settings.CI_ROLE)
-    unsigned = state.Connection(url=target.url, env={**target.env, CERT_ENV: '/nonexistent', KEY_ENV: '/nonexistent'})
+    unsigned = table.Connection(url=target.url, env={**target.env, CERT_ENV: '/nonexistent', KEY_ENV: '/nonexistent'})
 
-    with pytest.raises(state.StateError, match='certificate authentication failed'):
+    with pytest.raises(table.StateError, match='certificate authentication failed'):
         _ = _psql(clients, unsigned, 'SELECT 1')
 
 

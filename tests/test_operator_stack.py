@@ -2943,8 +2943,8 @@ def test_the_gate_reads_a_silent_backend_apart_from_a_missing_bundle(
 
     _fill_slots(checkout)
 
-    def unanswered(_target: state.Connection) -> list[str]:
-        raise state.StateError('`pulumi stack ls` failed: connection refused')
+    def unanswered(_target: table.Connection) -> list[str]:
+        raise table.StateError('`pulumi stack ls` failed: connection refused')
 
     monkeypatch.setattr(state, 'stacks', unanswered)
     assert gate.backend() is appliance.Backend.SILENT
@@ -2954,8 +2954,8 @@ def test_the_gate_reads_a_silent_backend_apart_from_a_missing_bundle(
     assert gate.backend() is appliance.Backend.SERVING
 
 
-def _served(stacks: list[str]) -> Callable[[state.Connection], list[str]]:
-    def answer(target: state.Connection) -> list[str]:
+def _served(stacks: list[str]) -> Callable[[table.Connection], list[str]]:
+    def answer(target: table.Connection) -> list[str]:
         assert target.url == SLOT_URL
         return stacks
 

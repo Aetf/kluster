@@ -59,7 +59,7 @@ from kluster import conventions
 from kluster.components import state_backend as component
 from kluster.components.state_backend import hooks
 from kluster.lib import stack_environment
-from kluster.lib.state_backend import committed, permission, render, settings, state
+from kluster.lib.state_backend import committed, permission, render, settings, state, table
 from kluster.providers import oci_objects, postgres_tls
 from kluster.scripts.credentials import derived, escrow, pki
 from kluster.stacks import state_backend as program
@@ -864,32 +864,32 @@ class Tools:
 def tools(monkeypatch: pytest.MonkeyPatch) -> Tools:
     found = Tools()
 
-    def connection(bundle_dir: Path) -> state.Connection:
+    def connection(bundle_dir: Path) -> table.Connection:
         found.bundles.append(bundle_dir)
-        return state.Connection(url=f'postgres://box/{bundle_dir.name}', env={})
+        return table.Connection(url=f'postgres://box/{bundle_dir.name}', env={})
 
-    def pg_dump(_target: state.Connection, destination: Path) -> None:
+    def pg_dump(_target: table.Connection, destination: Path) -> None:
         found.calls.append('pg_dump')
         if found.dump_fails:
-            raise state.StateError('pg_dump against postgres://box failed: connection refused')
+            raise table.StateError('pg_dump against postgres://box failed: connection refused')
         _ = destination.write_bytes(b'PGDMP the archive')
 
     def verify_dump(archive: Path) -> list[str]:
         found.calls.append('verify_dump')
         if found.verify_fails:
-            raise state.StateError(f'{archive} holds no stack checkpoint')
+            raise table.StateError(f'{archive} holds no stack checkpoint')
         return [str(archive)]
 
     def encrypt(source: Path, destination: Path, recipients: tuple[str, ...]) -> None:
         found.calls.append(f'encrypt to {len(recipients)}')
         _ = destination.write_bytes(b'age-encryption.org/' + source.read_bytes())
 
-    def pg_restore(_target: state.Connection, archive: Path) -> None:
+    def pg_restore(_target: table.Connection, archive: Path) -> None:
         found.calls.append(f'pg_restore {archive.read_bytes().decode()}')
         if not found.restore_lists_nothing:
             found.served.append('organization/kluster-py/physical')
 
-    def stacks(_target: state.Connection) -> list[str]:
+    def stacks(_target: table.Connection) -> list[str]:
         found.calls.append('stacks')
         return list(found.served)
 
@@ -946,7 +946,7 @@ def test_a_failed_dump_raises_and_keeps_nothing(tools: Tools, tmp_path: Path) ->
     tools.dump_fails = True
     replacement = _replacement(tmp_path, granted=True)
 
-    with pytest.raises(state.StateError, match='connection refused'):
+    with pytest.raises(table.StateError, match='connection refused'):
         _ = replacement.dump_now()
 
     assert replacement.archive is None
@@ -957,7 +957,7 @@ def test_a_dump_that_does_not_verify_is_neither_encrypted_nor_kept(tools: Tools,
     tools.verify_fails = True
     replacement = _replacement(tmp_path, granted=True)
 
-    with pytest.raises(state.StateError):
+    with pytest.raises(table.StateError):
         _ = replacement.dump_now()
 
     assert not [call for call in tools.calls if call.startswith('encrypt')]
@@ -1115,7 +1115,7 @@ async def test_the_hook_that_dumps_runs_before_the_instance_goes_and_the_one_tha
                 called = hook.callback(args)
                 if inspect.isawaitable(called):
                     await called
-            except (hooks.HookRefused, state.StateError):
+            except (hooks.HookRefused, table.StateError):
                 # A restore before any dump, or a second dump in the same second.
                 pass
             did[name] += tools.calls[before:]

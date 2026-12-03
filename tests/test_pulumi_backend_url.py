@@ -184,7 +184,7 @@ def test_each_libpq_tool_is_handed_the_form_its_purpose_reads(
 
     state.pg_dump(target, tmp_path / 'taken.dump')
     state.pg_restore(target, tmp_path / 'taken.dump')
-    assert state.census(target) == []
+    assert table.census(target) == []
 
     assert tools.dbnames() == {
         Path(state.PG_DUMP).name: bundle.dump_url(written),
@@ -202,11 +202,11 @@ def test_the_pinned_libpq_refuses_the_url_pulumi_is_given_and_takes_the_bundles(
     # to an address where nothing listens, so that is where it stops.
     plain = 'postgres://nobody@127.0.0.1:1/nothing?sslmode=disable'
 
-    with pytest.raises(state.StateError, match='invalid URI query parameter') as refused:
-        _ = state.census(state.Connection(url=bundle.pulumi_url(plain), env={}))
+    with pytest.raises(table.StateError, match='invalid URI query parameter') as refused:
+        _ = table.census(table.Connection(url=bundle.pulumi_url(plain), env={}))
     assert 'binary_parameters' in str(refused.value)
-    with pytest.raises(state.StateError) as unreached:
-        _ = state.census(state.Connection(url=plain, env={}))
+    with pytest.raises(table.StateError) as unreached:
+        _ = table.census(table.Connection(url=plain, env={}))
     assert 'invalid URI query parameter' not in str(unreached.value)
     assert '127.0.0.1' in str(unreached.value)
 

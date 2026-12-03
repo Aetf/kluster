@@ -43,7 +43,6 @@ import json
 import logging
 import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -73,25 +72,6 @@ AGE_MAGIC = b'age-encryption.org/'
 ARMOR_MAGIC = age.ARMOR_BEGIN.encode()
 ARCHIVE_MAGIC = b'PGDMP'
 
-#: The state table's grammar and its reads, as `table` writes them: what a
-#: dump reads of the table, and what the release of a lock
-#: (`kluster.scripts.state_backend.locks`) reads and runs through this module.
-#: The bounds and the client a statement runs under are read from `table`
-#: where they are used, since the suite replaces them there.
-STATE_TABLE = table.STATE_TABLE
-STACKS = table.STACKS
-BOOKKEEPING = table.BOOKKEEPING
-CHECKPOINT = table.CHECKPOINT
-Kind = table.Kind
-StateError = table.StateError
-endpoint = table.endpoint
-query = table.query
-census = table.census
-
-
-class NoStack(StateError):
-    """The archive reads, and holds no stack checkpoint (`verify_dump`)."""
-
 
 def dump_name(now: dt.datetime | None = None) -> str:
     """What a dump is called when the operator does not name one.
@@ -105,30 +85,6 @@ def dump_name(now: dt.datetime | None = None) -> str:
     return f'{settings.NAME}-{stamp}.dump.age'
 
 
-@dataclass(frozen=True)
-class Connection:
-    """What it takes to reach the backend: a string, and where the bundle is.
-
-    Two halves because the connection string is machine-independent by
-    design (`bundle.ssl_env`) — the certificate, its key and the CA
-    are named by the `PGSSL*` variables, which libpq and the driver behind
-    Pulumi's Postgres backend both read. Carried together so that no caller
-    can pass one without the other: a URL on its own authenticates as nobody
-    and is refused by the box.
-
-    `url` is the string as the bundle stores it, and no tool is handed it
-    as such: each function here hands its tool the form that tool's purpose
-    reads (`form`), so the caller that holds a connection never chooses one.
-    """
-
-    url: str
-    env: dict[str, str]
-
-    def form(self, purpose: bundle.Purpose) -> str:
-        """The connection string in the form `purpose` reads (`bundle.form`)."""
-        return bundle.form(self.url, purpose)
-
-
 #: The connection-string parameters that name a file. A bundle written before
 #: the paths moved into the environment has them, and they win over the
 #: variables — which is what keeps such a bundle working, and why the fix for
@@ -137,31 +93,31 @@ class Connection:
 _FILE_PARAMETERS = ('sslrootcert=', 'sslcert=', 'sslkey=')
 
 
-def connection(bundle_dir: Path) -> Connection:
+def connection(bundle_dir: Path) -> table.Connection:
     """The connection string beside a client bundle, plus that bundle's files.
 
     The URL is the same file `mise.toml` turns into `PULUMI_BACKEND_URL`, so a
     dump talks to the backend the operator's `pulumi` runs talk to, over the
     same certificate; it is held as stored, and formed for each tool where
-    the tool is run (`Connection.form`). The variables are derived from the directory the URL
-    file sits in, which is the bundle directory the caller passed, so the URL
-    and the certificates always come from the one bundle.
+    the tool is run (`bundle.form`). The variables are derived from the
+    directory the URL file sits in, which is the bundle directory the caller
+    passed, so the URL and the certificates always come from the one bundle.
     """
     path = bundle.backend_url_file(bundle_dir)
     url = bundle.read(bundle_dir, bundle.Purpose.QUERY)
     if path is None or url is None:
-        raise StateError(
+        raise table.StateError(
             f'no {bundle_dir / bundle.URL_FILE}: `state-backend bundle operator --address <ip>` writes one'
         )
     if not url:
-        raise StateError(f'{path} is empty; re-run `state-backend bundle operator --address <ip>`')
+        raise table.StateError(f'{path} is empty; re-run `state-backend bundle operator --address <ip>`')
     if any(parameter in url for parameter in _FILE_PARAMETERS):
         log.warning(
             '%s names its certificate files inside the URL, so this checkout cannot be moved without '
             'rewriting it: `state-backend bundle operator --address <ip>` writes the portable form',
             path,
         )
-    return Connection(url=url, env=bundle.ssl_env(path.parent))
+    return table.Connection(url=url, env=bundle.ssl_env(path.parent))
 
 
 def table_settings() -> table.Settings:
@@ -214,7 +170,7 @@ def _run(
     )
 
 
-def pg_dump(target: Connection, destination: Path) -> None:
+def pg_dump(target: table.Connection, destination: Path) -> None:
     """`pg_dump -Fc` over the bundle's connection, into a local file.
 
     The custom format because that is what the appliance's own timer writes
@@ -226,7 +182,7 @@ def pg_dump(target: Connection, destination: Path) -> None:
     log.info(
         'running %s -Fc against %s — tens of MB over TLS, expect seconds to minutes',
         PG_DUMP,
-        endpoint(target.form(bundle.Purpose.DUMP)),
+        table.endpoint(bundle.form(target.url, bundle.Purpose.DUMP)),
     )
     _ = _run(
         [
@@ -236,9 +192,9 @@ def pg_dump(target: Connection, destination: Path) -> None:
             # password to type: the client certificate is the credential.
             '--no-password',
             f'--file={destination}',
-            f'--dbname={target.form(bundle.Purpose.DUMP)}',
+            f'--dbname={bundle.form(target.url, bundle.Purpose.DUMP)}',
         ],
-        what=f'{PG_DUMP} against {endpoint(target.form(bundle.Purpose.DUMP))}',
+        what=f'{PG_DUMP} against {table.endpoint(bundle.form(target.url, bundle.Purpose.DUMP))}',
         timeout=TRANSFER_TIMEOUT,
         env=target.env,
     )
@@ -252,16 +208,17 @@ def checkpoints(rows: str, database: str) -> list[str]:
     updated_at) FROM stdin;` block, a row per line with the key first and a
     tab after it, ended by a line holding `\\.`; an archive with no such
     table prints no block. Every key is `<database>/<path>`, and a stack's
-    checkpoint is `<database>/` + `STACKS` + `CHECKPOINT`. That is the reading
-    `pulumi stack ls` makes, and `stack ls` is what a restore ends on: the
-    meta, `.bak`, history and backup rows beside a checkpoint are not stacks.
+    checkpoint is `<database>/` + `table.STACKS` + `table.CHECKPOINT`. That
+    is the reading `pulumi stack ls` makes, and `stack ls` is what a restore
+    ends on: the meta, `.bak`, history and backup rows beside a checkpoint
+    are not stacks.
 
     Distinct from `stacks`, which asks `pulumi` about a live backend; this
     reads an archive. The appliance's dump script counts the same keys with
     the same grammar (`count_stacks`), and the suite holds the two to one
     table of inputs.
     """
-    prefix = f'{database}/{STACKS}'
+    prefix = f'{database}/{table.STACKS}'
     found: list[str] = []
     inside = False
     for line in rows.split('\n'):
@@ -270,12 +227,12 @@ def checkpoints(rows: str, database: str) -> list[str]:
                 inside = False
                 continue
             key = line.split('\t', 1)[0]
-            if key.startswith(prefix) and CHECKPOINT.fullmatch(key[len(prefix) :]):
+            if key.startswith(prefix) and table.CHECKPOINT.fullmatch(key[len(prefix) :]):
                 found.append(key)
             continue
         words = line.split()
         if len(words) >= 2 and words[0] == 'COPY' and words[-1] == 'stdin;':
-            inside = words[1].rsplit('.', 1)[-1] == STATE_TABLE
+            inside = words[1].rsplit('.', 1)[-1] == table.STATE_TABLE
     return sorted(found)
 
 
@@ -303,17 +260,17 @@ def verify_dump(archive: Path) -> list[str]:
         what=f'{PG_RESTORE} --list {archive}',
         timeout=table.LISTING_TIMEOUT,
     )
-    log.info('reading the stack checkpoints out of its %s rows', STATE_TABLE)
+    log.info('reading the stack checkpoints out of its %s rows', table.STATE_TABLE)
     rows = _run(
-        [PG_RESTORE, '--data-only', f'--table={STATE_TABLE}', '--file=-', str(archive)],
+        [PG_RESTORE, '--data-only', f'--table={table.STATE_TABLE}', '--file=-', str(archive)],
         what=f'{PG_RESTORE} --data-only {archive}',
         timeout=table.LISTING_TIMEOUT,
     )
     found = checkpoints(rows, settings.DATABASE)
     if not found:
-        raise NoStack(
-            f'{archive} holds no stack checkpoint (no key under {settings.DATABASE}/{STACKS} in its '
-            f'{STATE_TABLE} rows), so it is not a dump of any state: every dump holds one '
+        raise table.StateError(
+            f'{archive} holds no stack checkpoint (no key under {settings.DATABASE}/{table.STACKS} in its '
+            f'{table.STATE_TABLE} rows), so it is not a dump of any state: every dump holds one '
             '(physical/state-backend.md §5). A box replaced and not yet restored, or one no '
             '`pulumi stack init` has run against, dumps to this'
         )
@@ -321,7 +278,7 @@ def verify_dump(archive: Path) -> list[str]:
     return found
 
 
-def pg_restore(target: Connection, archive: Path) -> None:
+def pg_restore(target: table.Connection, archive: Path) -> None:
     """Restore the archive over the bundle's connection, all of it or none of it.
 
     `--single-transaction` is the whole failure model: an error anywhere
@@ -356,7 +313,7 @@ def pg_restore(target: Connection, archive: Path) -> None:
     """
     log.info(
         'restoring into %s — this writes the whole archive in one transaction',
-        endpoint(target.form(bundle.Purpose.DUMP)),
+        table.endpoint(bundle.form(target.url, bundle.Purpose.DUMP)),
     )
     _ = _run(
         [
@@ -367,17 +324,17 @@ def pg_restore(target: Connection, archive: Path) -> None:
             '--no-owner',
             '--no-privileges',
             '--no-password',
-            f'--dbname={target.form(bundle.Purpose.DUMP)}',
+            f'--dbname={bundle.form(target.url, bundle.Purpose.DUMP)}',
             str(archive),
         ],
-        what=f'{PG_RESTORE} into {endpoint(target.form(bundle.Purpose.DUMP))}',
+        what=f'{PG_RESTORE} into {table.endpoint(bundle.form(target.url, bundle.Purpose.DUMP))}',
         timeout=TRANSFER_TIMEOUT,
         env=target.env,
     )
     log.info('the archive went in')
 
 
-def stacks(target: Connection) -> list[str]:
+def stacks(target: table.Connection) -> list[str]:
     """Every stack the backend serves, asked through the CLI that will use it.
 
     The verification a restore ends on, and deliberately not a SQL query: what
@@ -394,11 +351,11 @@ def stacks(target: Connection) -> list[str]:
     long as TCP retries a connection, past the runner's own bound. A run that
     still outlasts that bound is a backend that did not answer, which the
     runner refuses as `StoppedAtBound`, a kind of `PulumiRefused`, and which
-    is a `StateError` here like any other.
+    is a `table.StateError` here like any other.
     """
     log.info(
         'asking pulumi which stacks %s serves; a connection not made within %ds is a backend that does not answer',
-        endpoint(target.url),
+        table.endpoint(target.url),
         table.CONNECT_TIMEOUT,
     )
     try:
@@ -406,14 +363,14 @@ def stacks(target: Connection) -> list[str]:
             ['stack', 'ls', '--all', '--json'],
             cwd=pulumi_cli.project_dir(),
             env={
-                'PULUMI_BACKEND_URL': target.form(bundle.Purpose.PULUMI),
+                'PULUMI_BACKEND_URL': bundle.form(target.url, bundle.Purpose.PULUMI),
                 table.CONNECT_TIMEOUT_ENV: str(table.CONNECT_TIMEOUT),
                 **target.env,
             },
             stdin=None,
         )
     except pulumi_cli.PulumiRefused as exc:
-        raise StateError(str(exc)) from exc
+        raise table.StateError(str(exc)) from exc
     return sorted(_stack_names(printed))
 
 
@@ -428,16 +385,16 @@ def _stack_names(printed: str) -> list[str]:
     try:
         listing: object = json.loads(printed or '[]')
     except ValueError as exc:
-        raise StateError(f'`pulumi stack ls --json` did not print JSON: {printed[:120]!r}') from exc
+        raise table.StateError(f'`pulumi stack ls --json` did not print JSON: {printed[:120]!r}') from exc
     if not isinstance(listing, list):
-        raise StateError(
+        raise table.StateError(
             f'`pulumi stack ls --json` printed a {type(listing).__name__}, not a list of stacks',
         )
     names: list[str] = []
     for index, entry in enumerate(cast('list[object]', listing)):
         name = cast('dict[str, object]', entry).get('name') if isinstance(entry, dict) else None
         if not isinstance(name, str) or not name:
-            raise StateError(
+            raise table.StateError(
                 f'`pulumi stack ls --json` entry {index} carries no name, and is {entry!r}',
             )
         names.append(name)
@@ -453,7 +410,7 @@ def encrypted(path: Path) -> bool:
     a decryption of plaintext or a restore of ciphertext.
     """
     if not path.is_file():
-        raise StateError(f'no dump at {path}')
+        raise table.StateError(f'no dump at {path}')
     # The first bytes, not the file: this runs before a restore, and the input
     # is a dump of the whole Pulumi state.
     with path.open('rb') as handle:
@@ -462,7 +419,7 @@ def encrypted(path: Path) -> bool:
         return True
     if head.startswith(ARCHIVE_MAGIC):
         return False
-    raise StateError(f'{path} is neither an age file nor a pg_dump custom-format archive')
+    raise table.StateError(f'{path} is neither an age file nor a pg_dump custom-format archive')
 
 
 def encrypt(source: Path, destination: Path, recipients: Sequence[str]) -> None:
@@ -472,7 +429,7 @@ def encrypt(source: Path, destination: Path, recipients: Sequence[str]) -> None:
     one before it, so any object still in retention opens with either.
     """
     if not recipients:
-        raise StateError('no recipient to encrypt the dump to; `credentials derived check` says what is missing')
+        raise table.StateError('no recipient to encrypt the dump to; `credentials derived check` says what is missing')
     argv = [age.BINARY, '--encrypt']
     for value in recipients:
         argv += ['--recipient', value]
@@ -493,7 +450,7 @@ def decrypt(source: Path, destination: Path, identities: Sequence[str]) -> None:
     on standard input, so none of them lands on a filesystem.
     """
     if not identities:
-        raise StateError(f'no identity to open {source} with')
+        raise table.StateError(f'no identity to open {source} with')
     log.info('decrypting %s, trying %d identity/identities', source, len(identities))
     _ = _run(
         [age.BINARY, '--decrypt', '--identity', '-', '--output', str(destination), str(source)],
@@ -514,11 +471,11 @@ def identity_file(path: Path) -> tuple[str, ...]:
     try:
         return lib_config.lines(path, 'the age identity file')
     except FileNotFoundError as exc:
-        raise StateError(f'no age identity file at {path}') from exc
+        raise table.StateError(f'no age identity file at {path}') from exc
     except OSError as exc:
-        raise StateError(f'{path} cannot be read: {exc}') from exc
+        raise table.StateError(f'{path} cannot be read: {exc}') from exc
     except ValueError as exc:
-        raise StateError(f'{path} holds no age identity') from exc
+        raise table.StateError(f'{path} holds no age identity') from exc
 
 
 def refuse_to_overwrite(destination: Path) -> None:
@@ -529,7 +486,7 @@ def refuse_to_overwrite(destination: Path) -> None:
     caller.
     """
     if destination.exists():
-        raise StateError(f'{destination} already exists; a dump never overwrites one')
+        raise table.StateError(f'{destination} already exists; a dump never overwrites one')
 
 
 def write_dump(destination: Path, *, bundle_dir: Path, recipients: Sequence[str]) -> None:
@@ -577,7 +534,7 @@ def take_dump(
     )
 
 
-def served(target: Connection) -> list[str]:
+def served(target: table.Connection) -> list[str]:
     """The stacks the backend serves, or nothing if it cannot answer at all.
 
     Used before a restore, into a box that ordinarily serves nothing. A box
@@ -589,6 +546,6 @@ def served(target: Connection) -> list[str]:
     """
     try:
         return stacks(target)
-    except StateError as exc:
+    except table.StateError as exc:
         log.info('the backend did not answer `pulumi stack ls` (%s); reading it as serving no stack', exc)
         return []

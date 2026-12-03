@@ -44,7 +44,7 @@ from kluster.lib.state_backend import settings, table
 
 
 def run(
-    target: table.Target,
+    target: table.Connection,
     *,
     prune: bool,
     yes: bool,

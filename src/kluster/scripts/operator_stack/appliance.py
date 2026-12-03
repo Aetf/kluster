@@ -46,7 +46,7 @@ import pulumi_oci as oci
 from kluster import conventions
 from kluster.lib import stack_environment
 from kluster.lib import workstation as lib_workstation
-from kluster.lib.state_backend import permission, settings, state
+from kluster.lib.state_backend import permission, settings, state, table
 from kluster.scripts.credentials import derived
 
 if TYPE_CHECKING:
@@ -332,11 +332,11 @@ def renewal(preview: Preview, now: dt.datetime) -> Renewal | None:
     )
 
 
-def _connection(bundle_dir: Path) -> state.Connection:
+def _connection(bundle_dir: Path) -> table.Connection:
     """The `operator` client bundle's connection, refused where the slot holds none."""
     try:
         return state.connection(bundle_dir)
-    except state.StateError as exc:
+    except table.StateError as exc:
         raise Refused(str(exc)) from exc
 
 
@@ -345,8 +345,8 @@ def _served(bundle_dir: Path) -> list[str]:
     target = _connection(bundle_dir)
     try:
         return state.stacks(target)
-    except state.StateError as exc:
-        raise Silent(f'{state.endpoint(target.url)} did not answer: {exc}') from exc
+    except table.StateError as exc:
+        raise Silent(f'{table.endpoint(target.url)} did not answer: {exc}') from exc
 
 
 @dataclass

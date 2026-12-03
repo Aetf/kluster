@@ -159,7 +159,7 @@ class Double:
         past the table of contents runs into it. The archive's tail is what
         says it is whole.
         """
-        assert f'--table={state.STATE_TABLE}' in argv and '--file=-' in argv, argv
+        assert f'--table={table.STATE_TABLE}' in argv and '--file=-' in argv, argv
         assert not any(value.startswith('--dbname=') for value in argv), 'reading rows connects to nothing'
         if not Path(argv[-1]).read_bytes().endswith(TERMINATOR):
             return _completed(argv, code=1, stderr='pg_restore: error: could not read from input file: end of file')
@@ -344,7 +344,7 @@ def test_a_dump_that_cannot_list_its_tables_is_not_written(
     _ = double(archive=b'this is not a custom-format archive')
     output = tmp_path / 'taken.dump.age'
 
-    with pytest.raises(state.StateError, match='did not find magic string'):
+    with pytest.raises(table.StateError, match='did not find magic string'):
         _ = _dump(kit, registry, bundle, output)
 
     assert not output.exists()
@@ -364,13 +364,13 @@ def test_a_truncated_archive_is_refused_by_its_rows_not_its_listing(
     tools = double(archive=ARCHIVE[: len(ARCHIVE) // 2])
     output = tmp_path / 'taken.dump.age'
 
-    with pytest.raises(state.StateError, match=r'--data-only.*end of file'):
+    with pytest.raises(table.StateError, match=r'--data-only.*end of file'):
         _ = _dump(kit, registry, bundle, output)
 
     assert not output.exists()
     cut = tmp_path / 'cut.dump'
     _ = cut.write_bytes(ARCHIVE[: len(ARCHIVE) // 2])
-    with pytest.raises(state.StateError, match=r'--data-only.*end of file'):
+    with pytest.raises(table.StateError, match=r'--data-only.*end of file'):
         _ = _restore(None, registry, bundle, cut, force=True)
     assert tools.restored is None
 
@@ -397,7 +397,7 @@ def test_a_dump_of_a_backend_serving_no_stack_is_not_written(
     _ = double(holds=holds)
     output = tmp_path / 'taken.dump.age'
 
-    with pytest.raises(state.NoStack):
+    with pytest.raises(table.StateError, match='holds no stack checkpoint'):
         _ = _dump(kit, registry, bundle, output)
 
     assert not output.exists()
@@ -421,7 +421,7 @@ def test_a_dump_never_overwrites_one(
     output = tmp_path / 'taken.dump.age'
     _ = output.write_bytes(b'an earlier dump')
 
-    with pytest.raises(state.StateError):
+    with pytest.raises(table.StateError):
         _ = _dump(kit, registry, bundle, output)
 
     assert output.read_bytes() == b'an earlier dump'
@@ -494,14 +494,14 @@ def test_a_restore_decrypts_verifies_and_lands_the_archive(
     assert '--no-owner' in landing
 
 
-def _printing(printed: str, monkeypatch: pytest.MonkeyPatch) -> state.Connection:
+def _printing(printed: str, monkeypatch: pytest.MonkeyPatch) -> table.Connection:
     """A backend whose `pulumi stack ls --json` prints exactly this."""
 
     def run_pulumi(*_args: object, **_kwargs: object) -> str:
         return printed
 
     monkeypatch.setattr(state.pulumi_cli, 'run_pulumi', run_pulumi)
-    return state.Connection(url=URL, env={})
+    return table.Connection(url=URL, env={})
 
 
 def test_a_stack_listing_that_is_not_json_is_a_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -509,7 +509,7 @@ def test_a_stack_listing_that_is_not_json_is_a_refusal(monkeypatch: pytest.Monke
     # ends on a refusal that quotes it, not on the parser's traceback.
     target = _printing('error: could not read stacks from the backend', monkeypatch)
 
-    with pytest.raises(state.StateError):
+    with pytest.raises(table.StateError):
         _ = state.stacks(target)
 
 
@@ -518,7 +518,7 @@ def test_a_stack_listing_that_is_not_a_list_is_a_refusal(monkeypatch: pytest.Mon
     # answer could not be read would pass for one serving no stack.
     target = _printing('{}', monkeypatch)
 
-    with pytest.raises(state.StateError):
+    with pytest.raises(table.StateError):
         _ = state.stacks(target)
 
 
@@ -528,7 +528,7 @@ def test_a_stack_entry_without_a_name_is_named_rather_than_counted(monkeypatch: 
     # would be a stack that exists in one direction and not the other.
     target = _printing('[{"name": "dns"}, {"current": true}]', monkeypatch)
 
-    with pytest.raises(state.StateError):
+    with pytest.raises(table.StateError):
         _ = state.stacks(target)
 
 
@@ -538,7 +538,7 @@ def test_an_age_identity_file_holding_only_comments_is_refused(tmp_path: Path) -
     path = tmp_path / 'drill.key'
     _ = path.write_text('# created: 2026-08-29\n\n')
 
-    with pytest.raises(state.StateError):
+    with pytest.raises(table.StateError):
         _ = state.identity_file(path)
 
 
@@ -588,7 +588,7 @@ def test_force_does_not_restore_an_archive_holding_no_stack(
     dump = tmp_path / 'state.dump'
     _ = dump.write_bytes(ARCHIVE)
 
-    with pytest.raises(state.NoStack):
+    with pytest.raises(table.StateError, match='holds no stack checkpoint'):
         _ = _restore(None, registry, bundle, dump, force=True)
 
     assert tools.restored is None
@@ -647,7 +647,7 @@ def test_a_dump_that_is_not_there_says_so(
     # should read as one rather than as a traceback.
     _ = double()
 
-    with pytest.raises(state.StateError):
+    with pytest.raises(table.StateError):
         _ = _restore(None, registry, bundle, tmp_path / 'never-written.dump.age')
 
 
@@ -665,7 +665,7 @@ def test_a_truncated_ciphertext_never_becomes_an_archive(
     assert _dump(kit, registry, bundle, dump) == 0
     _ = dump.write_bytes(dump.read_bytes()[:-64])
 
-    with pytest.raises(state.StateError, match=age.BINARY):
+    with pytest.raises(table.StateError, match=age.BINARY):
         _ = _restore(kit, registry, bundle, dump)
 
     assert tools.restored is None
@@ -747,7 +747,7 @@ def test_the_wrong_identity_is_a_refusal_rather_than_a_restore(
     key = tmp_path / 'stranger.key'
     _ = key.write_text(f'{age.generate().secret}\n')
 
-    with pytest.raises(state.StateError, match=age.BINARY):
+    with pytest.raises(table.StateError, match=age.BINARY):
         _ = _restore(None, registry, bundle, dump, identity=key)
 
     assert tools.restored is None
@@ -877,7 +877,7 @@ def _writes_the_operator_bundle(message: str) -> bool:
 
 
 def test_a_bundle_that_is_not_there_names_the_command_that_writes_one(tmp_path: Path) -> None:
-    with pytest.raises(state.StateError) as refusal:
+    with pytest.raises(table.StateError) as refusal:
         _ = state.connection(tmp_path / 'nothing-here')
 
     assert _writes_the_operator_bundle(str(refusal.value))

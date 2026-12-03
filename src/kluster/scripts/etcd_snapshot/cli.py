@@ -32,8 +32,7 @@ from pathlib import Path
 import requests
 
 from kluster.lib import stack_environment
-from kluster.lib.state_backend import state
-from kluster.lib.state_backend.state import StateError
+from kluster.lib.state_backend import state, table
 from kluster.scripts.credentials import b2, escrow, oci_recovery, workstation
 from kluster.scripts.credentials.age import AgeError
 from kluster.scripts.credentials.escrow import EscrowError
@@ -57,10 +56,10 @@ REFUSALS = (
     EscrowError,
     KdbxError,
     SlotRefused,
-    StateError,
     fetch.SnapshotRefused,
     requests.RequestException,
     stack_environment.EnvironmentRefused,
+    table.StateError,
 )
 
 
