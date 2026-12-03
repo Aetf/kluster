@@ -224,16 +224,6 @@ class _Server:
     documents: tuple[str, ...]
 
 
-@dataclass(frozen=True)
-class _Configuration:
-    """What `static_site.conf.j2` reads."""
-
-    port: int
-    health: str
-    documents_root: str
-    servers: tuple[_Server, ...]
-
-
 def _content_root(source: Source) -> str:
     """The directory the content's root is at, in the server's filesystem."""
     return f'{_SYNC_ROOT}/{_LINK}' if isinstance(source, GitSource) else CONTENT
@@ -252,18 +242,16 @@ def server_configuration(
     return templates.render(
         'kluster.components.apps.static_site',
         'templates/static_site.conf.j2',
-        _Configuration(
-            port=PORT,
-            health=HEALTH,
-            documents_root=DOCUMENTS,
-            servers=tuple(
-                _Server(
-                    names=tuple(names),
-                    root='/'.join(part for part in (content, directory) if part),
-                    documents=tuple(documents) if serves_documents else (),
-                )
-                for (directory, serves_documents), names in grouped.items()
-            ),
+        port=PORT,
+        health=HEALTH,
+        documents_root=DOCUMENTS,
+        servers=tuple(
+            _Server(
+                names=tuple(names),
+                root='/'.join(part for part in (content, directory) if part),
+                documents=tuple(documents) if serves_documents else (),
+            )
+            for (directory, serves_documents), names in grouped.items()
         ),
     )
 

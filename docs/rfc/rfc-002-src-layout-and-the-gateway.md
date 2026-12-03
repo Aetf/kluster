@@ -158,6 +158,15 @@
     consequence calls the persistent volume's node-affinity label: the
     class's topology rather than a volume's node affinity. The design is
     [cluster/storage.md](../cluster/storage.md) §6.
+*   **Updated:** 2026-12-02 — §9.1's parameters are no frozen `dataclass`
+    in what is built. `render` and `render_tree` take them as keyword
+    arguments after the package and the file or directory, which are
+    positional-only so that a template may read a name of its own called
+    `name`, and the template is the statement of what it reads. A class
+    per template restated the keywords of its one call site, and nothing
+    held it to the names the template reads; `StrictUndefined` refuses a
+    name the call left out either way. The design is
+    [framework/pulumi.md](../framework/pulumi.md) §6.
 *   **Created:** 2026-08-28
 *   **Authority:** the style rules (`docs/style/`) are what this document
     obeys; where they are silent, a rule proposed here is marked **new rule**.

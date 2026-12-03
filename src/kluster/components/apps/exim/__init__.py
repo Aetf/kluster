@@ -37,7 +37,6 @@ alone, and that one is.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 import pulumi
 import pulumi_crds as crds
@@ -128,20 +127,6 @@ _SPOOL = '/var/spool/exim'
 _CONFIG_FILE = 'exim.conf'
 
 
-@dataclass(frozen=True)
-class _Configuration:
-    """What `templates/exim.conf.j2` reads."""
-
-    domain: str
-    relay_from: tuple[str, ...]
-    port: int
-    smarthost: str
-    selector: str
-    dkim_key: str
-    account: str
-    password: str
-
-
 def relay_configuration() -> str:
     """exim's configuration, rendered.
 
@@ -153,16 +138,14 @@ def relay_configuration() -> str:
     return templates.render(
         'kluster.components.apps.exim',
         'templates/exim.conf.j2',
-        _Configuration(
-            domain=conventions.ZONE_PRIMARY,
-            relay_from=(str(conventions.POD_CIDR_V4), str(conventions.POD_CIDR_V6)),
-            port=PORT,
-            smarthost=SMARTHOST,
-            selector=DKIM_SELECTOR,
-            dkim_key=f'{_DKIM_DIRECTORY}/{_DKIM_FILE}',
-            account=_SMTP_VARIABLES['smtp_user'],
-            password=_SMTP_VARIABLES['smtp_pass'],
-        ),
+        domain=conventions.ZONE_PRIMARY,
+        relay_from=(str(conventions.POD_CIDR_V4), str(conventions.POD_CIDR_V6)),
+        port=PORT,
+        smarthost=SMARTHOST,
+        selector=DKIM_SELECTOR,
+        dkim_key=f'{_DKIM_DIRECTORY}/{_DKIM_FILE}',
+        account=_SMTP_VARIABLES['smtp_user'],
+        password=_SMTP_VARIABLES['smtp_pass'],
     )
 
 

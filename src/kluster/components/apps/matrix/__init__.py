@@ -47,7 +47,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import pulumi
@@ -172,24 +171,6 @@ _CLIENT_ID_VARIABLE = 'CONTINUWUITY_OAUTH__OIDC__CLIENT_ID'
 _CLIENT_ID_RAW = 'OIDC_CLIENT_ID'
 
 
-@dataclass(frozen=True)
-class _Configuration:
-    """What `templates/continuwuity.toml.j2` reads."""
-
-    server_name: str
-    port: int
-    database: str
-    admins: tuple[str, ...]
-    base_url: str
-    federation: str
-    issuer: str
-    secret_file: str
-    scopes: tuple[str, ...]
-    localpart_claim: str
-    email_claim: str
-    displayname_claim: str
-
-
 def _homeserver(client: conventions.sso.Client) -> str:
     """The name the homeserver answers at: its client's served address, without its scheme."""
     return urlsplit(client.served).netloc
@@ -223,20 +204,18 @@ def server_configuration(client: conventions.sso.Client, *, issuer: str) -> str:
     return templates.render(
         'kluster.components.apps.matrix',
         'templates/continuwuity.toml.j2',
-        _Configuration(
-            server_name=SERVER_NAME,
-            port=PORT,
-            database=DATA,
-            admins=tuple(f'@{localpart}:{SERVER_NAME}' for localpart in ADMINS),
-            base_url=client.served,
-            federation=f'{homeserver}:443',
-            issuer=issuer,
-            secret_file=f'{_SECRET_DIRECTORY}/{_OIDC_SECRET_KEY}',
-            scopes=tuple(scope.value for scope in client.scopes if scope is not conventions.sso.Scope.OPENID),
-            localpart_claim=_LOCALPART_CLAIM.value,
-            email_claim=_EMAIL_CLAIM.value,
-            displayname_claim=_DISPLAYNAME_CLAIM.value,
-        ),
+        server_name=SERVER_NAME,
+        port=PORT,
+        database=DATA,
+        admins=tuple(f'@{localpart}:{SERVER_NAME}' for localpart in ADMINS),
+        base_url=client.served,
+        federation=f'{homeserver}:443',
+        issuer=issuer,
+        secret_file=f'{_SECRET_DIRECTORY}/{_OIDC_SECRET_KEY}',
+        scopes=tuple(scope.value for scope in client.scopes if scope is not conventions.sso.Scope.OPENID),
+        localpart_claim=_LOCALPART_CLAIM.value,
+        email_claim=_EMAIL_CLAIM.value,
+        displayname_claim=_DISPLAYNAME_CLAIM.value,
     )
 
 

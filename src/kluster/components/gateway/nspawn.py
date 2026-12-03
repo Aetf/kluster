@@ -97,9 +97,8 @@ import fnmatch
 import shlex
 import string
 from collections.abc import Mapping
-from dataclasses import dataclass
 from types import MappingProxyType
-from typing import ClassVar, final
+from typing import ClassVar
 
 import pulumi
 
@@ -466,77 +465,6 @@ def machine_hook(machine: str, path: str, *, rollback: bool) -> str:
 # ---------------------------------------------------------------------------
 
 
-@final
-@dataclass(frozen=True)
-class _NspawnUnitsParams:
-    """What `30-nspawn-units.sh.j2` reads: the two directories it mirrors between."""
-
-    cluster: str
-    machines_root: str
-    live_nspawn_dir: str
-    suffix: str
-
-
-@final
-@dataclass(frozen=True)
-class _MachinesParams:
-    """What `40-machines.sh.j2` reads: the layout, and the names it reads it by.
-
-    Every one of these is a piece of `machines/<name>/`, because the layout is
-    the whole of what the converger is told — which machines exist and what
-    each one is made of are read off the device rather than rendered in. The
-    two suffixes belong to the push rather than to the layout and are here for
-    the same reason the rollback's are (`_RollbackParams`): the content stamp
-    has to skip what a write leaves behind while it is in flight, and a suffix
-    that disagreed with the one the provider writes would skip nothing.
-    """
-
-    cluster: str
-    machines_root: str
-    live_machines_dir: str
-    unit_template: str
-    rootfs: str
-    state: str
-    stamp: str
-    initial_state: str
-    nspawn_suffix: str
-    marker_suffix: str
-    staging_suffix: str
-
-
-@final
-@dataclass(frozen=True)
-class _RollbackParams:
-    """What `machine-rollback.j2` reads: the layout, and the push's own suffixes."""
-
-    cluster: str
-    machines_root: str
-    unit_template: str
-    rootfs: str
-    marker_suffix: str
-    superseded_suffix: str
-    rejected_suffix: str
-
-
-@final
-@dataclass(frozen=True)
-class _MachineDropinParams:
-    """What `machine-dropin.conf.j2` reads: one machine, and its bridge or none.
-
-    `bridge_device` is already the unit name rather than the interface, and it
-    is `None` for a machine in the host's network namespace — which is the one
-    machine with no bridge to be ordered after. The interface itself is not
-    among these: the unit name carries it, and a second spelling of the same
-    fact would be one the file could disagree with.
-    """
-
-    cluster: str
-    machine: str
-    restart: str
-    restart_delay: str
-    bridge_device: str | None
-
-
 def machine_dropin(machine: str, *, bridge: str | None) -> str:
     """What the template unit does not say about one machine in particular.
 
@@ -558,35 +486,15 @@ def machine_dropin(machine: str, *, bridge: str | None) -> str:
     return templates.render(
         persistence.TEMPLATE_PACKAGE,
         'templates/machine-dropin.conf.j2',
-        _MachineDropinParams(
-            cluster=conventions.CLUSTER_NAME,
-            machine=machine,
-            restart=RESTART_POLICY,
-            restart_delay=RESTART_DELAY,
-            bridge_device=None if bridge is None else interface_device_unit(bridge),
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        machine=machine,
+        restart=RESTART_POLICY,
+        restart_delay=RESTART_DELAY,
+        # The unit name rather than the interface, which the unit name carries:
+        # a second spelling of the same fact would be one the file could
+        # disagree with.
+        bridge_device=None if bridge is None else interface_device_unit(bridge),
     )
-
-
-@final
-@dataclass(frozen=True)
-class _MachinesNetworkParams:
-    """What `machines.network.j2` reads: the links it matches."""
-
-    cluster: str
-    kind: str
-    name: str
-
-
-@final
-@dataclass(frozen=True)
-class _NetworkdDropinParams:
-    """What `networkd-dropin.conf.j2` reads: the section, what it sets, and the file it guards behind."""
-
-    cluster: str
-    machines_network: str
-    section: str
-    settings: tuple[tuple[str, str], ...]
 
 
 def foreign_management_settings() -> tuple[tuple[str, str], ...]:
@@ -611,7 +519,9 @@ def machines_network() -> str:
     return templates.render(
         persistence.TEMPLATE_PACKAGE,
         'templates/machines.network.j2',
-        _MachinesNetworkParams(cluster=conventions.CLUSTER_NAME, kind=MACHINE_PORT_KIND, name=MACHINE_PORT_NAME),
+        cluster=conventions.CLUSTER_NAME,
+        kind=MACHINE_PORT_KIND,
+        name=MACHINE_PORT_NAME,
     )
 
 
@@ -620,12 +530,10 @@ def networkd_dropin() -> str:
     return templates.render(
         persistence.TEMPLATE_PACKAGE,
         'templates/networkd-dropin.conf.j2',
-        _NetworkdDropinParams(
-            cluster=conventions.CLUSTER_NAME,
-            machines_network=MACHINES_NETWORK,
-            section=NETWORKD_SECTION,
-            settings=foreign_management_settings(),
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        machines_network=MACHINES_NETWORK,
+        section=NETWORKD_SECTION,
+        settings=foreign_management_settings(),
     )
 
 
@@ -639,12 +547,10 @@ def nspawn_units_script() -> str:
     return templates.render(
         persistence.TEMPLATE_PACKAGE,
         f'templates/{NSPAWN_UNITS_SCRIPT}.j2',
-        _NspawnUnitsParams(
-            cluster=conventions.CLUSTER_NAME,
-            machines_root=MACHINES,
-            live_nspawn_dir=LIVE_NSPAWN_DIR,
-            suffix=NSPAWN_SUFFIX,
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        machines_root=MACHINES,
+        live_nspawn_dir=LIVE_NSPAWN_DIR,
+        suffix=NSPAWN_SUFFIX,
     )
 
 
@@ -671,19 +577,21 @@ def machines_script() -> str:
     return templates.render(
         persistence.TEMPLATE_PACKAGE,
         f'templates/{MACHINES_SCRIPT}.j2',
-        _MachinesParams(
-            cluster=conventions.CLUSTER_NAME,
-            machines_root=MACHINES,
-            live_machines_dir=LIVE_MACHINES_DIR,
-            unit_template=UNIT_TEMPLATE,
-            rootfs=ROOTFS,
-            state=STATE,
-            stamp=STAMP,
-            initial_state=INITIAL_STATE,
-            nspawn_suffix=NSPAWN_SUFFIX,
-            marker_suffix=MARKER_SUFFIX,
-            staging_suffix=STAGING_SUFFIX,
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        machines_root=MACHINES,
+        live_machines_dir=LIVE_MACHINES_DIR,
+        unit_template=UNIT_TEMPLATE,
+        rootfs=ROOTFS,
+        state=STATE,
+        stamp=STAMP,
+        initial_state=INITIAL_STATE,
+        nspawn_suffix=NSPAWN_SUFFIX,
+        # The push's suffixes rather than the layout's, here as the rollback's
+        # are: the content stamp skips what a write leaves behind while it is
+        # in flight, and a suffix that disagreed with the one the provider
+        # writes would skip nothing.
+        marker_suffix=MARKER_SUFFIX,
+        staging_suffix=STAGING_SUFFIX,
     )
 
 
@@ -698,15 +606,13 @@ def rollback_program() -> str:
     return templates.render(
         persistence.TEMPLATE_PACKAGE,
         f'templates/{ROLLBACK_PROGRAM}.j2',
-        _RollbackParams(
-            cluster=conventions.CLUSTER_NAME,
-            machines_root=MACHINES,
-            unit_template=UNIT_TEMPLATE,
-            rootfs=ROOTFS,
-            marker_suffix=MARKER_SUFFIX,
-            superseded_suffix=SUPERSEDED_SUFFIX,
-            rejected_suffix=REJECTED_SUFFIX,
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        machines_root=MACHINES,
+        unit_template=UNIT_TEMPLATE,
+        rootfs=ROOTFS,
+        marker_suffix=MARKER_SUFFIX,
+        superseded_suffix=SUPERSEDED_SUFFIX,
+        rejected_suffix=REJECTED_SUFFIX,
     )
 
 

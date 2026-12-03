@@ -456,22 +456,6 @@ class _FactoryArtifacts:
     installer: str
 
 
-@final
-@dataclass(frozen=True)
-class _SchematicParams:
-    """What `schematic.yaml.j2` reads."""
-
-    extensions: Sequence[str]
-
-
-@final
-@dataclass(frozen=True)
-class _ImageMetadataParams:
-    """What `image_metadata.json.j2` reads."""
-
-    operating_system_version: str
-
-
 def image_metadata_document(talos_version: str) -> str:
     """The `image_metadata.json` packaged with the cloud image, for the Talos release `talos_version` names.
 
@@ -481,7 +465,7 @@ def image_metadata_document(talos_version: str) -> str:
     return templates.render(
         _TEMPLATE_PACKAGE,
         IMAGE_METADATA_TEMPLATE,
-        _ImageMetadataParams(operating_system_version=talos_version.removeprefix('v')),
+        operating_system_version=talos_version.removeprefix('v'),
     )
 
 
@@ -492,4 +476,4 @@ def _schematic_document(extensions: Sequence[str]) -> str:
     id and the id names every image built from it: re-spelling the document
     would rebuild artifacts that have not changed.
     """
-    return templates.render(_TEMPLATE_PACKAGE, 'templates/schematic.yaml.j2', _SchematicParams(extensions=extensions))
+    return templates.render(_TEMPLATE_PACKAGE, 'templates/schematic.yaml.j2', extensions=extensions)

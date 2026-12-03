@@ -43,8 +43,7 @@ pods mount the host path they provision (cluster-infra.md §0).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 
 import pulumi
 import pulumi_kubernetes as k8s
@@ -89,16 +88,6 @@ NODE_VOLUME_PATH_PATTERN = '{{ .PVC.Namespace }}/{{ .PVC.Name }}/'
 HEALTH_PORT = 8080
 
 _LABELS = {'app': PROVISIONER_NAME}
-
-
-@dataclass(frozen=True, kw_only=True)
-class _Configuration:
-    """What the files beside this module are rendered with."""
-
-    pools: Mapping[str, str]
-    """Each class the provisioner serves, with the node directory a volume of it is created under."""
-    image: str
-    """The helper pod's image, as the whole reference it is pulled by."""
 
 
 def pools() -> dict[str, str]:
@@ -269,7 +258,8 @@ class LocalPathProvisioner(Component, pulumi_type='kluster:local_path:LocalPathP
                 templates.render_tree(
                     __name__,
                     'templates',
-                    _Configuration(pools=pools(), image=str(helper_image)),
+                    pools=pools(),
+                    image=str(helper_image),
                 )
             ),
             opts=behind,

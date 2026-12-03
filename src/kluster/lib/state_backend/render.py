@@ -118,26 +118,6 @@ class Machine:
     reboot_window_minutes: int
 
 
-@dataclass(frozen=True)
-class _Parameters(Machine):
-    """The names the Butane template's expressions use.
-
-    The machine's fields, plus the one value the template needs that is
-    *derived* from a field rather than stored beside it: the host key's public
-    half, which the box carries as `ssh_host_key_pub` so that its fingerprint
-    reaches the console banner. Derived rather than carried by `Machine`,
-    because a second field could hold the public half of a different key than
-    the private one beside it.
-    """
-
-    ssh_host_key_pub: str = field(kw_only=True)
-
-    @classmethod
-    def of(cls, values: Machine) -> _Parameters:
-        carried = {spec.name: getattr(values, spec.name) for spec in fields(values)}
-        return cls(**carried, ssh_host_key_pub=host_public_key(values))
-
-
 def machine(
     *,
     ca_cert: str,
@@ -199,9 +179,16 @@ def butane(values: Machine) -> str:
     """The Butane document for this machine: the template in `machine/`, rendered.
 
     Through `kluster.lib.templates`, whose settings make a forgotten parameter
-    an error at render time rather than an empty line in the machine.
+    an error at render time rather than an empty line in the machine. The
+    template reads the machine's fields and one name derived from a field
+    rather than stored beside it: the host key's public half, which the box
+    carries as `ssh_host_key_pub` so that its fingerprint reaches the console
+    banner. Derived rather than carried by `Machine`, because a second field
+    could hold the public half of a different key than the private one beside
+    it.
     """
-    return templates.render(PACKAGE, f'{MACHINE}/{TEMPLATE}', _Parameters.of(values))
+    carried = {spec.name: getattr(values, spec.name) for spec in fields(values)}
+    return templates.render(PACKAGE, f'{MACHINE}/{TEMPLATE}', **carried, ssh_host_key_pub=host_public_key(values))
 
 
 def render_ignition(values: Machine) -> str:

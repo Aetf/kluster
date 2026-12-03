@@ -116,7 +116,6 @@ transcript was recorded from.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 from urllib.parse import urlencode
@@ -313,15 +312,6 @@ def connection_uri(*, host: str, private_key: str, root: Path | None = None) -> 
     return f'{LIBVIRT_ENDPOINT}://{LIBVIRT_USER}@{host}{LIBVIRT_OBJECT}?{query}'
 
 
-@dataclass(frozen=True)
-class _DomainStylesheet:
-    """What the domain's stylesheet is rendered with: the volumes it tells apart."""
-
-    disk_volume: str
-    disk_format: str
-    seed_volume: str
-
-
 def domain_xslt(*, disk_volume: str, seed_volume: str) -> str:
     """The stylesheet that turns the provider's domain into the one the worker runs.
 
@@ -352,15 +342,10 @@ def domain_xslt(*, disk_volume: str, seed_volume: str) -> str:
     return templates.render(
         _TEMPLATE_PACKAGE,
         'templates/domain.xslt.j2',
-        _DomainStylesheet(disk_volume=disk_volume, disk_format=DISK_FORMAT, seed_volume=seed_volume),
+        disk_volume=disk_volume,
+        disk_format=DISK_FORMAT,
+        seed_volume=seed_volume,
     )
-
-
-@dataclass(frozen=True)
-class _DiskStylesheet:
-    """What the disk's stylesheet is rendered with: the capacity it states, in bytes."""
-
-    capacity: int
 
 
 def disk_xslt(*, capacity: int) -> str:
@@ -390,7 +375,7 @@ def disk_xslt(*, capacity: int) -> str:
     (`HomelabHost`), so neither an edit of it nor of the capacity it is
     rendered with plans anything on a running disk.
     """
-    return templates.render(_TEMPLATE_PACKAGE, 'templates/disk.xslt.j2', _DiskStylesheet(capacity=capacity))
+    return templates.render(_TEMPLATE_PACKAGE, 'templates/disk.xslt.j2', capacity=capacity)
 
 
 def volume_xslt() -> str:

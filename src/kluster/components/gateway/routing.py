@@ -23,7 +23,7 @@ controller's autobackups too.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network
+from ipaddress import IPv4Address, IPv6Address
 from typing import Annotated, final
 
 import pulumi
@@ -85,32 +85,6 @@ class RoutingSession:
             raise ValueError(f'{self.neighbor_link_local} is not a link-local address')
 
 
-@final
-@dataclass(frozen=True)
-class _FrrParams:
-    """What `frr.conf.j2` reads.
-
-    The pools arrive whole rather than as text, so the file states the prefix
-    length each family admits down to instead of being handed it.
-
-    The password is the resolved session secret, and does not print.
-    """
-
-    cluster: str
-    peer: str
-    peer_description: str
-    password: Annotated[str, Secret] = field(repr=False, compare=False)
-    local_asn: int
-    peer_asn: int
-    pool_v4: IPv4Network
-    pool_v6: IPv6Network
-    v4_list: str
-    v6_list: str
-    v6_next_hop_map: str
-    v6_next_hop: IPv6Address
-    max_prefixes: int
-
-
 def frr_config(
     *,
     neighbor: IPv4Address,
@@ -153,21 +127,21 @@ def frr_config(
     return templates.render(
         TEMPLATE_PACKAGE,
         'templates/frr.conf.j2',
-        _FrrParams(
-            cluster=conventions.CLUSTER_NAME,
-            peer=str(neighbor),
-            peer_description=f'{conventions.CLUSTER_NAME} {conventions.HOMELAB_NODE}',
-            password=password,
-            local_asn=conventions.UDM_ASN,
-            peer_asn=conventions.CLUSTER_ASN,
-            pool_v4=conventions.LAN_POOL.v4,
-            pool_v6=conventions.LAN_POOL.v6,
-            v4_list=f'{conventions.CLUSTER_NAME}-lan-pool-v4',
-            v6_list=f'{conventions.CLUSTER_NAME}-lan-pool-v6',
-            v6_next_hop_map=f'{conventions.CLUSTER_NAME}-lan-pool-v6-next-hop',
-            v6_next_hop=neighbor_link_local,
-            max_prefixes=MAX_PREFIXES,
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        peer=str(neighbor),
+        peer_description=f'{conventions.CLUSTER_NAME} {conventions.HOMELAB_NODE}',
+        password=password,
+        local_asn=conventions.UDM_ASN,
+        peer_asn=conventions.CLUSTER_ASN,
+        # The pools whole rather than as text, so the file states the prefix
+        # length each family admits down to instead of being handed it.
+        pool_v4=conventions.LAN_POOL.v4,
+        pool_v6=conventions.LAN_POOL.v6,
+        v4_list=f'{conventions.CLUSTER_NAME}-lan-pool-v4',
+        v6_list=f'{conventions.CLUSTER_NAME}-lan-pool-v6',
+        v6_next_hop_map=f'{conventions.CLUSTER_NAME}-lan-pool-v6-next-hop',
+        v6_next_hop=neighbor_link_local,
+        max_prefixes=MAX_PREFIXES,
     )
 
 

@@ -78,7 +78,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 
 import pulumi
 import pulumi_kubernetes as k8s
@@ -181,16 +180,6 @@ _CHECKED = 13
 _TEMPLATE = 'templates/config.xml.j2'
 _MERGE = 'config-merge.sh'
 _MERGE_SOURCE = f'shell/{_MERGE}'
-
-
-@dataclass(frozen=True)
-class _ConfigParams:
-    """What the rendered configuration is rendered with."""
-
-    gui_port: int
-    listen_addresses: tuple[str, ...]
-    announce_server: str
-    folder_root: str
 
 
 def _schemes(transports: Transports) -> tuple[str, ...]:
@@ -306,12 +295,10 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
         rendered = templates.render(
             __name__,
             _TEMPLATE,
-            _ConfigParams(
-                gui_port=GUI_PORT,
-                listen_addresses=_listen_addresses(peer),
-                announce_server=_announce_server(discovery),
-                folder_root=FOLDER_ROOT,
-            ),
+            gui_port=GUI_PORT,
+            listen_addresses=_listen_addresses(peer),
+            announce_server=_announce_server(discovery),
+            folder_root=FOLDER_ROOT,
         )
         super().__init__(name, opts=opts)
 

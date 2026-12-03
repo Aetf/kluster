@@ -256,54 +256,6 @@ class Playbooks:
 PLAYBOOKS = Playbooks()
 
 
-@final
-@dataclass(frozen=True)
-class _HealthParams:
-    """What `gateway-health.j2` reads, every value already quoted for the shell."""
-
-    cluster: str
-    machine_units: tuple[str, ...]
-    #: Each machine on a bridge as three words: its unit, its name, and its bridge.
-    bridged_machines: tuple[str, ...]
-    overlay_unit: str
-    overlay_machine: str
-    zerotier_cli: str
-    units: tuple[str, ...]
-    boot_chain_unit: str
-    vtysh: str
-    peer: str
-    peer_asn: int
-    packages_script: str
-    packages_check: str
-    certificates: tuple[str, ...]
-    root: str
-    debian_version: str
-    bin_sh: str
-    debian_release: str
-    dash_version: str
-    shell: str
-    systemd_release: int
-    terminate_signals_nspawn: bool
-    rule_families: tuple[str, ...]
-    main_table: str
-    networkd_unit: str
-    networkd_config: str
-    networkd_section: str
-    networkd_settings: tuple[str, ...]
-    #: Each network on the delegated prefix as three words: its bridge, the
-    #: gateway's address on the /64 the run read for it, and that /64.
-    delegations: tuple[str, ...]
-    pd_leases: str
-    pd_wan: str
-    #: The subnets the controller's UPnP service answers, zero-based, from the
-    #: census's port-mapping row: one word each, and all of them as one.
-    upnp_subnets: tuple[str, ...]
-    upnp_wanted: str
-    #: The command that answers which networks opt in to it.
-    upnp_read: str
-    playbooks: Mapping[str, str]
-
-
 def health_program(
     *,
     caddy: CaddyService,
@@ -363,60 +315,65 @@ def health_program(
     """
     machines = (caddy, *resolvers, overlay_daemon)
     names = (conventions.gateway.VHOST_CONTROLLER, *(vhost.host for vhost in caddy.legacy[:1]))
+    # Every value is quoted for the shell here, so the file splices it as it is.
     return templates.render(
         TEMPLATE_PACKAGE,
         f'templates/{HEALTH_PROGRAM}.j2',
-        _HealthParams(
-            cluster=conventions.CLUSTER_NAME,
-            machine_units=tuple(shlex.quote(machine.unit_name) for machine in machines),
-            bridged_machines=tuple(
-                ' '.join(shlex.quote(word) for word in (machine.unit_name, machine.service.name, machine.bridge))
-                for machine in machines
-                if machine.bridge is not None
-            ),
-            overlay_unit=shlex.quote(overlay_daemon.unit_name),
-            overlay_machine=shlex.quote(overlay_daemon.service.name),
-            zerotier_cli=shlex.quote(ZEROTIER_CLI),
-            units=tuple(shlex.quote(unit) for unit in DELIVERED_UNITS),
-            boot_chain_unit=shlex.quote(UDM_BOOT_UNIT),
-            vtysh=shlex.quote(VTYSH),
-            peer=shlex.quote(str(peer)),
-            peer_asn=conventions.CLUSTER_ASN,
-            packages_script=shlex.quote(packages_script),
-            packages_check=shlex.quote(f'{PACKAGES_SCRIPT} --check'),
-            certificates=tuple(shlex.quote(f'{caddy.service.address} {name}') for name in names),
-            root=shlex.quote(root),
-            debian_version=shlex.quote(f'{root}/etc/debian_version'),
-            bin_sh=shlex.quote(f'{root}/bin/sh'),
-            debian_release=shlex.quote(DEVICE_BASE.debian_release),
-            dash_version=shlex.quote(DEVICE_BASE.dash_version),
-            shell=shlex.quote(DEVICE_BASE.shell),
-            systemd_release=SYSTEMD_TERMINATE_RELEASE,
-            terminate_signals_nspawn=DEVICE_BASE.terminate_signals_nspawn,
-            rule_families=tuple(shlex.quote(family) for family in POLICY_RULE_FAMILIES),
-            main_table=shlex.quote(_MAIN_TABLE),
-            networkd_unit=shlex.quote(NETWORKD_UNIT),
-            networkd_config=shlex.quote(NETWORKD_CONFIG),
-            networkd_section=shlex.quote(nspawn.NETWORKD_SECTION),
-            networkd_settings=tuple(
-                shlex.quote(f'{option}={value}') for option, value in nspawn.foreign_management_settings()
-            ),
-            delegations=tuple(
-                ' '.join(
-                    shlex.quote(word) for word in (bridge, f'{gateway_address(subnet)}/{subnet.prefixlen}', str(subnet))
-                )
-                for bridge, subnet in delegated.items()
-            ),
-            pd_leases=shlex.quote(f'{root}{pd_lease.LEASES}'),
-            pd_wan=shlex.quote(WAN_INTERFACE),
-            upnp_subnets=tuple(shlex.quote(str(network.v4)) for network in port_mapping().networks),
-            upnp_wanted=shlex.quote(' '.join(str(network.v4) for network in port_mapping().networks)),
-            upnp_read=' '.join(
-                shlex.quote(word)
-                for word in (MONGO, '--quiet', '--port', str(CONTROLLER_DB_PORT), CONTROLLER_DB, '--eval', UPNP_QUERY)
-            ),
-            playbooks={field: shlex.quote(title) for field, title in asdict(PLAYBOOKS).items()},
+        cluster=conventions.CLUSTER_NAME,
+        machine_units=tuple(shlex.quote(machine.unit_name) for machine in machines),
+        # Each machine on a bridge as three words: its unit, its name, and its bridge.
+        bridged_machines=tuple(
+            ' '.join(shlex.quote(word) for word in (machine.unit_name, machine.service.name, machine.bridge))
+            for machine in machines
+            if machine.bridge is not None
         ),
+        overlay_unit=shlex.quote(overlay_daemon.unit_name),
+        overlay_machine=shlex.quote(overlay_daemon.service.name),
+        zerotier_cli=shlex.quote(ZEROTIER_CLI),
+        units=tuple(shlex.quote(unit) for unit in DELIVERED_UNITS),
+        boot_chain_unit=shlex.quote(UDM_BOOT_UNIT),
+        vtysh=shlex.quote(VTYSH),
+        peer=shlex.quote(str(peer)),
+        peer_asn=conventions.CLUSTER_ASN,
+        packages_script=shlex.quote(packages_script),
+        packages_check=shlex.quote(f'{PACKAGES_SCRIPT} --check'),
+        certificates=tuple(shlex.quote(f'{caddy.service.address} {name}') for name in names),
+        root=shlex.quote(root),
+        debian_version=shlex.quote(f'{root}/etc/debian_version'),
+        bin_sh=shlex.quote(f'{root}/bin/sh'),
+        debian_release=shlex.quote(DEVICE_BASE.debian_release),
+        dash_version=shlex.quote(DEVICE_BASE.dash_version),
+        shell=shlex.quote(DEVICE_BASE.shell),
+        systemd_release=SYSTEMD_TERMINATE_RELEASE,
+        terminate_signals_nspawn=DEVICE_BASE.terminate_signals_nspawn,
+        rule_families=tuple(shlex.quote(family) for family in POLICY_RULE_FAMILIES),
+        main_table=shlex.quote(_MAIN_TABLE),
+        networkd_unit=shlex.quote(NETWORKD_UNIT),
+        networkd_config=shlex.quote(NETWORKD_CONFIG),
+        networkd_section=shlex.quote(nspawn.NETWORKD_SECTION),
+        networkd_settings=tuple(
+            shlex.quote(f'{option}={value}') for option, value in nspawn.foreign_management_settings()
+        ),
+        # Each network on the delegated prefix as three words: its bridge, the
+        # gateway's address on the /64 the run read for it, and that /64.
+        delegations=tuple(
+            ' '.join(
+                shlex.quote(word) for word in (bridge, f'{gateway_address(subnet)}/{subnet.prefixlen}', str(subnet))
+            )
+            for bridge, subnet in delegated.items()
+        ),
+        pd_leases=shlex.quote(f'{root}{pd_lease.LEASES}'),
+        pd_wan=shlex.quote(WAN_INTERFACE),
+        # The subnets the controller's UPnP service answers, zero-based, from the
+        # census's port-mapping row: one word each, and all of them as one.
+        upnp_subnets=tuple(shlex.quote(str(network.v4)) for network in port_mapping().networks),
+        upnp_wanted=shlex.quote(' '.join(str(network.v4) for network in port_mapping().networks)),
+        # The command that answers which networks opt in to it.
+        upnp_read=' '.join(
+            shlex.quote(word)
+            for word in (MONGO, '--quiet', '--port', str(CONTROLLER_DB_PORT), CONTROLLER_DB, '--eval', UPNP_QUERY)
+        ),
+        playbooks={field: shlex.quote(title) for field, title in asdict(PLAYBOOKS).items()},
     )
 
 

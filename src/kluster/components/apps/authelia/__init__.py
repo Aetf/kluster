@@ -450,28 +450,6 @@ class _Client:
     redirect_uris: tuple[str, ...]
 
 
-@dataclass(frozen=True)
-class _Configuration:
-    """What `templates/configuration.yml.j2` reads."""
-
-    address: str
-    endpoints: tuple[_Endpoint, ...]
-    zone: str
-    users: str
-    redis_host: str
-    redis_port: int
-    portal: str
-    landing: str
-    database: str
-    smtp: str
-    identifier: str
-    sender: str
-    rules: tuple[_Rule, ...]
-    jwks_key: str
-    clients: tuple[_Client, ...]
-    claims: tuple[_Client, ...]
-
-
 #: Where the template puts a value under a key of an item of `clients` or of
 #: `jwks`: the indentation a value of several lines is given as a block.
 _ITEM_VALUE_INDENT = 10
@@ -534,25 +512,23 @@ def portal_configuration(exposure: Exposure) -> str:
     return templates.render(
         'kluster.components.apps.authelia',
         'templates/configuration.yml.j2',
-        _Configuration(
-            address=f'tcp://:{PORTAL.port}/',
-            endpoints=(*gate_endpoints(PORTAL), *_FORWARD_AUTH_ENDPOINTS),
-            zone=conventions.ZONE_PRIMARY,
-            users=_USERS,
-            redis_host=f'{_REDIS}.{NAMESPACE}.svc',
-            redis_port=_REDIS_PORT,
-            portal=portal,
-            # Where a browser that signed in with nowhere to go lands.
-            landing=f'{portal}/settings',
-            database=_DATABASE,
-            smtp=f'smtp://{SMTP_HOST}:{SMTP_PORT}',
-            identifier=_portal_host(exposure),
-            sender=f'auth@{conventions.ZONE_PRIMARY}',
-            rules=tuple(_rule(rule) for rule in (*ACCESS_RULES, canary)),
-            jwks_key=_secret(_JWKS_KEY),
-            clients=clients,
-            claims=tuple(client for client in clients if client.id_token),
-        ),
+        address=f'tcp://:{PORTAL.port}/',
+        endpoints=(*gate_endpoints(PORTAL), *_FORWARD_AUTH_ENDPOINTS),
+        zone=conventions.ZONE_PRIMARY,
+        users=_USERS,
+        redis_host=f'{_REDIS}.{NAMESPACE}.svc',
+        redis_port=_REDIS_PORT,
+        portal=portal,
+        # Where a browser that signed in with nowhere to go lands.
+        landing=f'{portal}/settings',
+        database=_DATABASE,
+        smtp=f'smtp://{SMTP_HOST}:{SMTP_PORT}',
+        identifier=_portal_host(exposure),
+        sender=f'auth@{conventions.ZONE_PRIMARY}',
+        rules=tuple(_rule(rule) for rule in (*ACCESS_RULES, canary)),
+        jwks_key=_secret(_JWKS_KEY),
+        clients=clients,
+        claims=tuple(client for client in clients if client.id_token),
     )
 
 

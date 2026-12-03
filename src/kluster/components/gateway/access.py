@@ -101,27 +101,6 @@ class PublicKey:
     key: str
 
 
-@final
-@dataclass(frozen=True)
-class _ConvergerParams:
-    """What `authorized-keys.sh.j2` reads: where the keys are, and where they go."""
-
-    cluster: str
-    key_dir: str
-    suffix: str
-    authorized_keys: str
-
-
-@final
-@dataclass(frozen=True)
-class _UnitParams:
-    """What `authorized-keys.service.j2` reads: what it runs, and what must exist."""
-
-    cluster: str
-    key_dir: str
-    executable: str
-
-
 def key_path(name: str) -> str:
     """Where one declared key sits, before the converger appends it."""
     return f'{skeleton_path(KEY_DIRECTORY)}/{name}{KEY_SUFFIX}'
@@ -143,12 +122,10 @@ def converger_script() -> str:
     return templates.render(
         TEMPLATE_PACKAGE,
         f'templates/{CONVERGER}.j2',
-        _ConvergerParams(
-            cluster=conventions.CLUSTER_NAME,
-            key_dir=skeleton_path(KEY_DIRECTORY),
-            suffix=KEY_SUFFIX,
-            authorized_keys=AUTHORIZED_KEYS,
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        key_dir=skeleton_path(KEY_DIRECTORY),
+        suffix=KEY_SUFFIX,
+        authorized_keys=AUTHORIZED_KEYS,
     )
 
 
@@ -162,11 +139,9 @@ def converger_unit() -> str:
     return templates.render(
         TEMPLATE_PACKAGE,
         f'templates/{CONVERGER_UNIT}.j2',
-        _UnitParams(
-            cluster=conventions.CLUSTER_NAME,
-            key_dir=skeleton_path(KEY_DIRECTORY),
-            executable=executable_path(CONVERGER),
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        key_dir=skeleton_path(KEY_DIRECTORY),
+        executable=executable_path(CONVERGER),
     )
 
 

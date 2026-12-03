@@ -124,7 +124,6 @@ the pod states one, as the namespace's `restricted` level requires.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 import pulumi
 import pulumi_kubernetes as k8s
@@ -276,14 +275,6 @@ _MERGE = 'network-merge.sh'
 _MERGE_SOURCE = f'shell/{_MERGE}'
 
 
-@dataclass(frozen=True)
-class _NetworkParams:
-    """What the network configuration is rendered with."""
-
-    http_port: int
-    known_proxies: tuple[str, ...]
-
-
 def _discovery(exposure: Exposure) -> Port:
     """The exposure's one raw port, the discovery the server listens for, refused unless it is on the server's fixed port."""
     if len(exposure.ports) != 1:
@@ -342,10 +333,8 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
         rendered = templates.render(
             __name__,
             _TEMPLATE,
-            _NetworkParams(
-                http_port=HTTP_PORT,
-                known_proxies=(str(conventions.POD_CIDR_V4), str(conventions.POD_CIDR_V6)),
-            ),
+            http_port=HTTP_PORT,
+            known_proxies=(str(conventions.POD_CIDR_V4), str(conventions.POD_CIDR_V6)),
         )
         super().__init__(name, opts=opts)
 
