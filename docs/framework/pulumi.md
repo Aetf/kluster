@@ -907,7 +907,7 @@ has no backend for the stack (`require_backend`), and a passphrase
 -   **The environment is a CI job's.** The passphrase is the stack's
     own: for `physical`, the one in its workstation slot
     (`.credentials/physical.passphrase`), and for every other stack, the
-    stack passphrase `mise.toml` gives. `pulumi_config.BackendEnvironment`
+    stack passphrase `mise.toml` gives. `stack_environment.variables`
     chooses it, the one place that maps a stack to its passphrase
     (`kluster.scripts.manual_run.Environments`, which the drill and
     `perf record` take too). A caller's `PULUMI_CONFIG_PASSPHRASE_FILE`

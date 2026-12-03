@@ -701,7 +701,9 @@ def test_a_stack_whose_state_is_committed_is_pointed_at_the_checkouts_checkpoint
     monkeypatch.setattr(
         conventions, 'OPERATOR_STACKS', {**conventions.OPERATOR_STACKS, 'probe': conventions.StateHome.COMMITTED}
     )
-    environment = pulumi_config.BackendEnvironment(url='postgres://operator@192.0.2.10/pulumi_state')
+    environment = pulumi_config.BackendEnvironment(
+        url='postgres://operator@192.0.2.10/pulumi_state', operator=lambda: 'the-operator-passphrase'
+    )
 
     committed = pulumi_config.Stack(name='probe', directory=tmp_path, environment=environment).env
     estate = pulumi_config.Stack(name=STACK, directory=tmp_path, environment=environment).env
@@ -1186,10 +1188,10 @@ PLAIN_KEY = 'example:aSetting'
 def test_the_stacks_under_the_stack_passphrase_are_the_ones_a_run_hands_it_to(tmp_path: Path) -> None:
     """The census by definition: every stack whose run is given the stack passphrase, and no other.
 
-    Asked of `BackendEnvironment.variables`, the one place a run's passphrase
-    is chosen, so an operator stack or `physical` cannot be moved onto the
-    stack passphrase, and a stack added to the census is moved without a
-    second list to edit.
+    Asked of `BackendEnvironment.variables`, whose passphrase is chosen in the
+    one place a run's is (`stack_environment.variables`), so an operator stack
+    or `physical` cannot be moved onto the stack passphrase, and a stack added
+    to the census is moved without a second list to edit.
     """
     environment = pulumi_config.BackendEnvironment(
         passphrase=lambda: 'the-stack-passphrase',

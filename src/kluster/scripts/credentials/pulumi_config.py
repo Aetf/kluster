@@ -18,6 +18,7 @@ credential in the process table of a shared machine.
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -32,7 +33,7 @@ from typing import Annotated, Any, cast
 from ruamel.yaml import YAML
 
 from kluster import conventions
-from kluster.lib import bundle, pulumi_cli, stack_environment
+from kluster.lib import pulumi_cli, stack_environment
 from kluster.lib.pulumi_cli import Runner
 from kluster.lib.secret import Secret
 
@@ -98,18 +99,15 @@ def project_dir() -> Path:
 BACKEND_URL_ENV = stack_environment.BACKEND_URL_ENV
 PASSPHRASE_ENV = stack_environment.PASSPHRASE_ENV
 
-#: Every stack that is **not** on the stack passphrase, and the register row
-#: (§3) the one it *is* on -- the operator passphrase -- comes from. A census
-#: rather than a consequence of whatever a run happened to find: a stack named
-#: here on a machine holding no operator passphrase is refused *here*, by
-#: name, instead of being run under the stack passphrase — which `pulumi` would answer with `error: incorrect
-#: passphrase`, a refusal that names neither the stack nor the fix and arrives
-#: at the far end of whatever command was in progress.
-#:
-#: The value is the row rather than a sentence about it, so the refusal below
-#: composes the command and a test can follow the row into the slot map. That
-#: is what holds this honest: a stack cannot be taken off the stack passphrase
-#: without a register row that generates and escrows one.
+#: Every operator stack (`conventions.identity.OPERATOR_STACKS`), and the
+#: register row (§3) its passphrase comes from: the operator passphrase. Which
+#: passphrase a run is given is chosen by `stack_environment.variables`, from
+#: the census itself; a machine that cannot give an operator stack its
+#: passphrase is refused by name (`BackendEnvironment._operator`) instead of
+#: being run under the stack passphrase, which `pulumi` would answer with
+#: `error: incorrect passphrase`, a refusal that names neither the stack nor
+#: the fix. This mapping is the census with each stack's register row, and
+#: `ON_STACK_PASSPHRASE` below reads it.
 #:
 #: Read off the operator-stack census (`conventions.identity.OPERATOR_STACKS`)
 #: rather than written beside it: what sets a stack apart is that no CI job
@@ -122,9 +120,10 @@ APART: Mapping[str, str] = dict.fromkeys(conventions.OPERATOR_STACKS, stack_envi
 #: credentials can root the gateway, and the stack passphrase is in every
 #: Environment a pull request can reach, so `physical` is encrypted under a
 #: passphrase that reaches only `physical-plan` and `physical`, which take
-#: protected branches only (rfc-005 §5.1). Asked for here, by name, for the
-#: reason `APART` is: a run under the stack passphrase would end in `error:
-#: incorrect passphrase`, which names neither the stack nor the fix.
+#: protected branches only (rfc-005 §5.1). Refused by name where this machine
+#: cannot give it (`BackendEnvironment._physical`), for the reason `APART`
+#: is: a run under the stack passphrase would end in `error: incorrect
+#: passphrase`, which names neither the stack nor the fix.
 PHYSICAL = stack_environment.PHYSICAL_STACK
 PHYSICAL_ROW = stack_environment.PHYSICAL_PASSPHRASE_ROW
 
@@ -221,41 +220,41 @@ class BackendEnvironment:
             raise ValueError('a backend environment holds a URL or the reason it has none, not both')
 
     def variables(self, stack: str, *, checkout: Path | None = None) -> dict[str, str]:
-        """The variables a `pulumi` run against `stack` is started with.
+        """The variables a `pulumi` run against `stack` is started with (`stack_environment.variables`).
 
-        The backend is the stack's own (`stack_environment.backend_variables`):
-        the URL held here, or, for a stack whose state is committed, the
-        `checkpoints/` directory of `checkout` — the checkout holding
-        `Pulumi.yaml` unless one is named.
+        The stack's passphrase is found by the finder held here for its kind:
+        an operator stack or `physical` that this machine cannot give its
+        passphrase is refused naming the `credentials` command that fills it
+        (`MachineRefused`), and a stack on the stack passphrase with no
+        `passphrase` finder is given none. The backend is the URL held
+        here, or, for a stack whose state is committed, the `checkpoints/`
+        directory of `checkout` — the checkout holding `Pulumi.yaml` unless
+        one is named.
         """
-        row = APART.get(stack)
-        if row is not None:
-            chosen = self._operator(stack, row)
-        elif stack == PHYSICAL:
-            chosen = self._physical(stack)
-        else:
-            chosen = self.stack_passphrase()
-        values: dict[str, str] = {}
-        if chosen is not None:
-            values[PASSPHRASE_ENV] = chosen
-        home = stack_environment.home(stack)
-        if checkout is None and home is conventions.StateHome.COMMITTED:
+        if checkout is None and stack_environment.home(stack) is conventions.StateHome.COMMITTED:
             checkout = project_dir()
-        if home is conventions.StateHome.BACKEND and self.url is not None and self.bundle_dir is not None:
-            values |= bundle.ssl_env(self.bundle_dir)
-        return values | stack_environment.backend_variables(stack, checkout=checkout, estate_url=self.url)
+        return stack_environment.variables(
+            stack,
+            operator=functools.partial(self._operator, stack),
+            physical=functools.partial(self._physical, stack),
+            stack_passphrase=self.stack_passphrase,
+            url=self.url,
+            bundle_dir=self.bundle_dir,
+            checkout=checkout,
+        )
 
     def stack_passphrase(self) -> str | None:
         """The stack passphrase, as `passphrase` finds it; None where nothing is given to find it."""
         return self.passphrase() if self.passphrase is not None else None
 
-    def _operator(self, stack: str, row: str) -> str:
+    def _operator(self, stack: str) -> str:
         """The operator passphrase for `stack`, from `operator`; `MachineRefused` where it finds none.
 
         The refusal carries the chain's own, which says where it looked and
         names the escrow as the recovery path, since that is what fills the
         chain on a machine that holds the kit.
         """
+        row = stack_environment.OPERATOR_PASSPHRASE_ROW
         reason = (
             f'nothing here looks for it; `credentials derived {row} recover` puts it where the acquisition '
             'chain finds it, on a machine that holds the kit'

@@ -26,8 +26,8 @@ keeps what that mode lets it keep:
 
 **The environment is chosen per stack** (`manual_run.Environments`):
 `physical`'s passphrase where the stack is `physical`, `mise.toml`'s for every
-other stack, through `credentials`'s `BackendEnvironment`, which is the one
-place that maps a stack to its passphrase, and a `pulumi` run whose
+other stack, chosen by `stack_environment.variables`, which is the one place
+that maps a stack to its passphrase, and a `pulumi` run whose
 environment names no backend is refused. CI's Helm environment is laid under
 every command (`manual_run.ci_helm`).
 """
