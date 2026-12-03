@@ -91,20 +91,18 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
-import inspect
 import pkgutil
-import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Annotated, Any, ForwardRef, NamedTuple, TypedDict, cast, final, get_args, get_origin, is_typeddict
+from typing import Annotated, Any, NamedTuple, TypedDict, cast, final, is_typeddict
 
 import pulumi
 import pytest
 
 import kluster
-from kluster.lib.secret import Secret
+from kluster.lib.secret import Secret, marked
 from kluster.scripts.credentials import (
     b2,
     escrow,
@@ -238,45 +236,10 @@ def _field_names(cls: type) -> tuple[str, ...]:
             return tuple(spec.name for spec in dataclasses.fields(cls))
 
 
-def _declared_types(cls: type) -> dict[str, object]:
-    """Each field's declared type, evaluated as far as its outermost layer.
-
-    Evaluated in the namespace of the class that declares the field, which for
-    an inherited field is a base's, and no further than the annotation's own
-    text: the marker sits in that text, while resolving the whole type would
-    also have to resolve `pulumi.Input`, whose definition names `Output` by a
-    string only Pulumi's own module can evaluate. A `NamedTuple` or a
-    `TypedDict` keeps each annotation as a forward reference instead of a
-    string, so that is evaluated the same way.
-    """
-    declared: dict[str, object] = {}
-    for base in reversed(cls.__mro__):
-        for name, annotation in inspect.get_annotations(base, eval_str=True).items():
-            if isinstance(annotation, ForwardRef):
-                module = annotation.__forward_module__ or base.__module__
-                annotation = eval(annotation.__forward_arg__, vars(sys.modules[module]))
-            declared[name] = annotation
-    return declared
-
-
-def _carries_marker(annotation: object) -> bool:
-    """Whether a declared type names `Secret` as `Annotated` metadata, at any depth.
-
-    Any depth, because a marked type wrapped again is still marked:
-    `Annotated[str, Secret] | None` is a secret field that may be absent, and a
-    mapping of marked values is a field of secrets.
-    """
-    if get_origin(annotation) is Annotated:
-        metadata = cast('tuple[object, ...]', getattr(annotation, '__metadata__', ()))
-        if Secret in metadata:
-            return True
-    return any(_carries_marker(argument) for argument in get_args(annotation))
-
-
 def _marked(cls: type) -> tuple[str, ...]:
-    """The fields of a record that carry the marker, in declaration order."""
-    declared = _declared_types(cls)
-    return tuple(name for name in _field_names(cls) if _carries_marker(declared[name]))
+    """The fields of a record that carry the marker (`kluster.lib.secret.marked`), in declaration order."""
+    secrets = marked(cls)
+    return tuple(name for name in _field_names(cls) if name in secrets)
 
 
 def _hidden(cls: type) -> set[str]:
@@ -428,14 +391,23 @@ class _MarkedDict(TypedDict):
     outermost: Annotated[str, Secret]
 
 
+@final
+@dataclass(frozen=True)
+class _MarkedDownstream(escrow.Vault):
+    """A record outside the package subclassing a marked one, as a test's double of it is."""
+
+    note: str
+
+
 @pytest.mark.parametrize(
     ('cls', 'marked'),
     [
         (_MarkedRecord, ('outermost', 'pulumi_facing', 'optional', 'nested')),
         (_MarkedTuple, ('outermost',)),
         (_MarkedDict, ('outermost',)),
+        (_MarkedDownstream, ('identity',)),
     ],
-    ids=['dataclass', 'NamedTuple', 'TypedDict'],
+    ids=['dataclass', 'NamedTuple', 'TypedDict', 'subclass outside the package'],
 )
 def test_the_marker_is_read_wherever_a_field_declares_it(cls: type, marked: tuple[str, ...]) -> None:
     """The reader every case below is driven by, on records declaring the marker in every form it takes.
