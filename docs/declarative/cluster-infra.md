@@ -1175,7 +1175,10 @@ All decided behavior from architecture.md §3, expressed as config:
     with `maxSkew: 1` and `DoNotSchedule`, counting the pods of one
     replica set at a time (`matchLabelKeys: [pod-template-hash]`), so
     the two replicas the manifest pins land one at each site, a rollout
-    included. While the worker is down its replica stays `Pending`
+    included. Counting the old pods too, a rollout can end with both new
+    pods in the cloud: the old cloud pod goes first, its replacement
+    lands there, and the next new pod fits there as well, beside the old
+    home pod, which goes last. While the worker is down its replica stays `Pending`
     rather than joining the cloud one, because the worker's site still
     counts (`nodeTaintsPolicy: Ignore`); the cloud replica keeps
     running, since a spread decides only where a new pod goes. The
@@ -1196,7 +1199,11 @@ All decided behavior from architecture.md §3, expressed as config:
     patched fields stay. A Talos release whose manifest sets one of them
     takes it by forced ownership, and the patch, which does not force,
     then fails on the conflict when next applied rather than taking the
-    field back. Removing the component releases both fields and leaves
+    field back. An object Talos recreates comes back without the patch:
+    machined recreates a deleted object, and `upgrade-k8s` with forced
+    manifests recreates one whose change touches an immutable field. The
+    next `k8s-base` apply, whose refresh finds the fields gone, applies
+    the patch again. Removing the component releases both fields and leaves
     Talos' objects as its manifest writes them. The Talos source lines
     each statement rests on are cited in the component.
 -   **Hubble**: enabled with relay + UI off (its flow metrics — drops,

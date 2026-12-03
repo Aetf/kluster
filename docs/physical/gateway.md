@@ -1540,6 +1540,26 @@ via the bridged `zerotier/zerotier` provider). This section is the network-level
 design: roster, addressing, routes, flow rules, managed DNS, and
 cutover.
 
+**The overlay is a component of its own, `Overlay`, beside the
+gateway's and not under it** (`components/overlay/`). It declares the
+configuration of a network several machines belong to, and the gateway
+is one member. The gateway's own half — its forwarding, its BGP
+configuration on the controller, and the container its daemon runs in
+— is the gateway component's: it is configured on the device rather
+than at Central, a different system told a different thing (§2.2,
+"There is no router object"). The two components meet only in
+`conventions`, where the roster says which address the gateway answers
+at.
+
+**`Overlay` declares no policy.** The flow-rule program arrives as a
+parameter, composed by `components/overlay/flow_rules.py` from the
+destinations its caller hands it, because what confines a run is a fact
+about how continuous integration reaches this site rather than about
+the network (§2.3). That module holds the whole program text,
+ZeroTier's own parts included: the tag declaration, the stock base
+filter, the final `accept`. One program in one language split across
+two modules would cost a reader more than the split buys.
+
 ### 2.1 Member roster & addressing
 
 The roster is **`conventions.overlay.ROSTER`**: one entry per member
