@@ -841,7 +841,7 @@ async def test_every_output_dns_reads_across_the_reference_is_one_this_program_e
 
     Both spell the names from `conventions.PHYSICAL_OUTPUTS`, so what is left
     to disagree is the programs themselves: an export this one dropped, or a
-    field `dns` reads that nothing here writes under. The anchors are declared
+    member `dns` reads that nothing here writes under. The anchors are declared
     against a reference carrying this program's exports, resolved, and nothing
     else. An output the reference does not carry is one the anchors refuse,
     naming it (`UnusableAddressOutput`), so a dropped export fails the run here;
@@ -860,7 +860,7 @@ async def test_every_output_dns_reads_across_the_reference_is_one_this_program_e
         await physical.main()
     resolved = {name: await pulumi.Output.from_input(value).future() for name, value in exported.items()}
 
-    pulumi.runtime.set_all_config({f'kluster:{dns.CLOUDFLARE_API_TOKEN}': 'a-zones-token'})
+    pulumi.runtime.set_all_config({f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token'})
     reader = await run_under_backstop(ExportedPhysical(resolved), stack='dns')
     async with declaring():
         await dns.main()
@@ -876,14 +876,14 @@ async def test_every_output_dns_reads_across_the_reference_is_one_this_program_e
     assert anchors == [LB_ADDRESS, LB_ADDRESS_V6, VIP1_ADDRESS]
 
 
-def test_the_program_exports_every_name_the_structure_carries_and_nothing_else(ran: Run) -> None:
-    """`PhysicalOutputs` is the contract and the export its implementation, both ways.
+def test_the_program_exports_every_name_the_enumeration_carries_and_nothing_else(ran: Run) -> None:
+    """`PHYSICAL_OUTPUTS` is the contract and the export its implementation, both ways.
 
-    A field nothing exports is what its reader receives as `None`; an export
-    under a name the structure does not carry is one no reader can ask for.
+    A member nothing exports is what its reader receives as `None`; an export
+    under a name the enumeration does not carry is one no reader can ask for.
     Either passes the type checker, so the run is what holds them together.
     """
-    assert set(ran.exported) == set(conventions.PHYSICAL_OUTPUTS.names())
+    assert set(ran.exported) == set(conventions.PHYSICAL_OUTPUTS)
 
 
 @on_the_runs_loop
@@ -1009,8 +1009,8 @@ async def test_the_ci_join_credentials_are_exported_under_the_names_the_slot_map
     (`slots.StateRead`) and this program's half is the export. Both spell it
     from `conventions.PHYSICAL_OUTPUTS`, so what this holds is the map rather
     than the spelling: that it declares a read of every identity export, and
-    that every read it declares of this stack names a field of the structure
-    -- the case above holds fields to exports, so a row can then only name
+    that every read it declares of this stack names a member of the
+    enumeration -- the case above holds members to exports, so a row can then only name
     something the program exports. The map's own tests supply the output by
     hand, so a read of an export this program dropped would otherwise surface
     first as a bring-up that cannot fill `ZEROTIER_IDENTITY`. Which member each export carries is part
@@ -1028,10 +1028,10 @@ async def test_the_ci_join_credentials_are_exported_under_the_names_the_slot_map
     }
     # The map reads every identity export there is -- one it did not would
     # join no job, having no secret pushed -- and everything the map reads out
-    # of this stack's state, identities or not, is a name the structure
+    # of this stack's state, identities or not, is a name the enumeration
     # carries.
     assert contracted >= set(conventions.PHYSICAL_OUTPUTS.ci_identity.values())
-    assert contracted <= set(conventions.PHYSICAL_OUTPUTS.names())
+    assert contracted <= set(conventions.PHYSICAL_OUTPUTS)
 
     for member, output in conventions.PHYSICAL_OUTPUTS.ci_identity.items():
         identity = cast('pulumi.Output[str]', ran.exported[output])

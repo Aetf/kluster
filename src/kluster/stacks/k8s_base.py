@@ -95,7 +95,7 @@ from kluster.components.reloader import Reloader
 from kluster.components.scheduling import HeldPriority
 from kluster.components.sealing import SealedSecretsController
 from kluster.components.state_upkeep import StateUpkeep
-from kluster.lib import etcd_backup, stack_addresses, stack_volumes
+from kluster.lib import etcd_backup, stack_addresses, stack_volumes, stacks
 from kluster.lib.k8s import KUBECONFIG_KEY, client_certificate_expiry, kubeconfig_from, sealed_ciphertext
 from kluster.lib.release_assets import fetch_manifest
 from kluster.lib.source_files import fetch_source_files
@@ -124,9 +124,7 @@ async def main() -> None:
     # half, and the date in the rule is the one trace of the copy a preview can
     # show, moving a year on when a sync's pull request carries a new one.
     kubeconfig_expiry = pulumi.Output.unsecret(kubeconfig.apply(client_certificate_expiry))
-    physical = pulumi.StackReference(
-        f'{pulumi.get_organization()}/{pulumi.get_project()}/{conventions.STACK_NAMES.physical}'
-    )
+    physical = stacks.reference(conventions.STACK_NAMES.physical)
 
     # The random provider reads no configuration; it is explicit because this
     # stack's file disables every package's default provider it uses.

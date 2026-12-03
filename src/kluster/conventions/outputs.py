@@ -9,46 +9,51 @@ it — a StackReference in another stack program, a state read in the
 spelled in each program separately drifts silently: a rename in the exporter
 leaves a StackReference reading an absent output as `None` and a state read
 finding nothing, and neither is caught at declaration. So the names are one
-structure here, the one package a stack program and a script can both import
-(style/pulumi.md), and each side reads its half from the same field.
+enumeration per exporting stack here, the one package a stack program and a
+script can both import (style/pulumi.md), and each side reads its half from
+the same member.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from enum import nonmember, unique
+from types import MappingProxyType
+
+from kluster.conventions.identity import Name
 
 #: The name a cloud node's boot volume is under in `volume_ids`, beside the rows
 #: of `cloud.NODE_VOLUMES`, so no row may take it.
 BOOT_VOLUME = 'boot'
 
 
-@dataclass(frozen=True)
-class PhysicalOutputs:
-    """The `physical` stack's exports, under the names every reader asks for them by.
+@unique
+class _PhysicalOutputs(Name):
+    """The `physical` stack's exports, under the names every reader asks for them by; bound as `PHYSICAL_OUTPUTS`.
 
-    One field per export. A reader that needs a fact the stack does not publish
-    adds a field here and an export there, in that order: the structure is the
-    contract and the export is its implementation.
+    One member per export, and no two share a name: `unique` refuses that at
+    import. A reader that needs a fact the stack does not publish adds a
+    member here and an export there, in that order: the enumeration is the
+    contract and the export is its implementation, which is held equal to
+    `set(PHYSICAL_OUTPUTS)`.
     """
 
-    cluster_endpoint: str
+    cluster_endpoint = 'cluster_endpoint'
     """The load balancer's public IPv4: the cluster endpoint, and the `dns` anchor's A."""
-    cluster_endpoint_v6: str
+    cluster_endpoint_v6 = 'cluster_endpoint_v6'
     """The load balancer's public IPv6, which only the `dns` anchor's AAAA names."""
-    vip1: str
+    vip1 = 'vip1'
     """The reserved public IPv4 behind the dedicated VIP (the `dns` `vip1` anchor)."""
-    vip1_private: str
+    vip1_private = 'vip1_private'
     """The secondary private address the reserved one is 1:1-NATed onto."""
-    node_private_ips: str
+    node_private_ips = 'node_private_ips'
     """Cloud node name → its VCN address."""
-    node_guas: str
+    node_guas = 'node_guas'
     """Cloud node name → the one GUA its primary VNIC holds.
 
     The `internet` pool's IPv6 members (rfc-007 §4.4), beside each node's
     private address; the balancer's IPv6 backends name the same addresses.
     """
-    worker_gua: str
+    worker_gua = 'worker_gua'
     """The homelab worker's GUA, derived from the site's delegated prefix as the run reads it.
 
     The worker's own pool's IPv6 member, beside its IPv4, which is a
@@ -56,7 +61,7 @@ class PhysicalOutputs:
     and `apps` hands it to a `SiteForward` port's Service, whose address the
     site's forward and pinhole end at (rfc-008 §4.1).
     """
-    volume_ids: str
+    volume_ids = 'volume_ids'
     """Cloud node name → volume name → that volume's OCID, for every volume the node holds.
 
     A node's boot volume is under `BOOT_VOLUME`, and each row of
@@ -65,17 +70,23 @@ class PhysicalOutputs:
     is what turns a series back into a node and a volume that `conventions`
     names; a replaced volume gets a new OCID and keeps its names.
     """
-    kubeconfig: str
+    kubeconfig = 'kubeconfig'
     """The cluster-admin kubeconfig, secret; `k8s-base` and `apps` are built on it."""
-    talosconfig: str
+    talosconfig = 'talosconfig'
     """The Talos client configuration, secret."""
-    backup_bucket: str
+    backup_bucket = 'backup_bucket'
     """The backup bucket's name, on the account that is not the cloud's."""
-    backup_endpoint: str
+    backup_endpoint = 'backup_endpoint'
     """The S3 endpoint a consumer of that bucket is configured with."""
-    backup_keys: str
+    backup_keys = 'backup_keys'
     """Scope → the application key that scope's mover authenticates with."""
-    ci_identity: Mapping[str, str]
+    ci_zerotier_identity_physical = 'ci_zerotier_identity_physical'
+    """The join credential of the `ci-physical` overlay member, secret; see `ci_identity`."""
+    ci_zerotier_identity_dns = 'ci_zerotier_identity_dns'
+    """The join credential of the `ci-dns` overlay member, secret; see `ci_identity`."""
+    ci_identity = nonmember(
+        MappingProxyType({'ci-physical': ci_zerotier_identity_physical, 'ci-dns': ci_zerotier_identity_dns})
+    )
     """Overlay roster member → the export carrying that member's join credential.
 
     Keyed by the roster name of the continuous-integration member
@@ -87,36 +98,20 @@ class PhysicalOutputs:
     quietly renaming the contract.
     """
 
-    def names(self) -> tuple[str, ...]:
-        """Every export name the structure carries, one entry per export.
 
-        The shape of the structure spelled once: the string fields, then the
-        identity mapping's values. What the exporting program exports is held
-        equal to this as a set, and a name carried twice shows here as a
-        repeat.
-        """
-        return (
-            *(value for value in vars(self).values() if isinstance(value, str)),
-            *self.ci_identity.values(),
-        )
+PHYSICAL_OUTPUTS = _PhysicalOutputs
 
 
-PHYSICAL_OUTPUTS = PhysicalOutputs(
-    cluster_endpoint='cluster_endpoint',
-    cluster_endpoint_v6='cluster_endpoint_v6',
-    vip1='vip1',
-    vip1_private='vip1_private',
-    node_private_ips='node_private_ips',
-    node_guas='node_guas',
-    worker_gua='worker_gua',
-    volume_ids='volume_ids',
-    kubeconfig='kubeconfig',
-    talosconfig='talosconfig',
-    backup_bucket='backup_bucket',
-    backup_endpoint='backup_endpoint',
-    backup_keys='backup_keys',
-    ci_identity={
-        'ci-physical': 'ci_zerotier_identity_physical',
-        'ci-dns': 'ci_zerotier_identity_dns',
-    },
-)
+@unique
+class _DnsOutputs(Name):
+    """The `dns` stack's exports, under the names every reader asks for them by; bound as `DNS_OUTPUTS`.
+
+    What `PHYSICAL_OUTPUTS` is for `physical`, for `dns`. One member per
+    export, and no two share a name: `unique` refuses that at import.
+    """
+
+    zone_ids = 'zone_ids'
+    """Zone name → the identifier Cloudflare assigned it, which a public record is declared in (dns.md §1)."""
+
+
+DNS_OUTPUTS = _DnsOutputs

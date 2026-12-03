@@ -1199,7 +1199,7 @@ def test_the_stacks_under_the_stack_passphrase_are_the_ones_a_run_hands_it_to(tm
     )
     handed = [
         name
-        for name in conventions.STACK_NAMES.names()
+        for name in conventions.STACK_NAMES
         if environment.variables(name, checkout=tmp_path).get(pulumi_config.PASSPHRASE_ENV) == 'the-stack-passphrase'
     ]
 

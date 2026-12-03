@@ -175,7 +175,7 @@ def _run(stand_in: StandIn, stack: str, *args: str, checkout: Path, main: bool =
 
 
 def test_the_stacks_it_runs_are_the_census_less_the_operator_stacks() -> None:
-    assert set(ci_stack.stacks()) | set(conventions.OPERATOR_STACKS) == set(conventions.STACK_NAMES.names())
+    assert set(ci_stack.stacks()) | set(conventions.OPERATOR_STACKS) == set(conventions.STACK_NAMES)
     assert set(ci_stack.stacks()) & set(conventions.OPERATOR_STACKS) == set()
 
 

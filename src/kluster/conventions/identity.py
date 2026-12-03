@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, StrEnum, unique
 from types import MappingProxyType
 
 CLUSTER_NAME = 'kluster'
@@ -25,11 +24,25 @@ STATE_BACKEND = 'state-backend'
 PHYSICAL = 'physical'
 
 
-@dataclass(frozen=True)
-class StackNames:
+class Name(StrEnum):
+    """A name several packages have to agree on, as an enumeration of them: each member is the string it names.
+
+    Its `repr` is the string's, so a message that quotes a member (`{name!r}`)
+    reads exactly as one quoting the plain string, wherever the value came
+    from.
+    """
+
+    def __repr__(self) -> str:
+        return repr(self.value)
+
+
+@unique
+class _StackNames(Name):
     """Every stack of this project, by the name `pulumi stack select` takes (declarative/README.md §1).
 
-    A census two programs read. The Pulumi program dispatches on it
+    A census two programs read, bound as `STACK_NAMES` and read by member
+    (`STACK_NAMES.dns`) or whole (`tuple(STACK_NAMES)`, `name in
+    STACK_NAMES`). The Pulumi program dispatches on it
     (`kluster.stacks.STACKS`) and names the stack a StackReference reaches
     into by it; the `credentials` command refuses a delivery aimed at a name
     outside it, and names by it the stacks whose configuration is encrypted
@@ -37,25 +50,38 @@ class StackNames:
     script may import no stack program, so the dispatch table cannot be the
     census itself.
 
-    One field per stack. A new stack is a field here and a program in the
-    dispatch table, and `test_conventions` holds the two to the same set.
+    One member per stack, and no two share a name: `unique` refuses that at
+    import. A new stack is a member here and a program in the dispatch table,
+    and `test_conventions` holds the two to the same set.
     """
 
-    physical: str
-    dns: str
-    k8s_base: str
-    apps: str
-    github: str
-    state_backend: str
-
-    def names(self) -> tuple[str, ...]:
-        """Every stack name, in declaration order."""
-        return tuple(value for value in vars(self).values() if isinstance(value, str))
+    physical = PHYSICAL
+    dns = 'dns'
+    k8s_base = 'k8s-base'
+    apps = 'apps'
+    github = 'github'
+    state_backend = STATE_BACKEND
 
 
-STACK_NAMES = StackNames(
-    physical=PHYSICAL, dns='dns', k8s_base='k8s-base', apps='apps', github='github', state_backend=STATE_BACKEND
-)
+STACK_NAMES = _StackNames
+
+#: Where every stack that opens a Cloudflare provider with the zones token
+#: reads it from its configuration, at the line that builds that provider and
+#: nowhere else (rfc-002 §8.1), and therefore the key the zones row's mint
+#: writes its one token under in each of those stacks (credentials.md §3).
+#:
+#: Bare, and therefore in this project's own namespace: `pulumi config set`
+#: prefixes an unqualified key with the project's name, which is the same name
+#: `pulumi.Config()` resolves against inside the program, so spelling the
+#: prefix out would be a second place for the project name to live. The
+#: provider package's own `cloudflare:` namespace holds nothing: an entry there
+#: in a committed stack file is indistinguishable from the ambient
+#: configuration this repository has removed everywhere else, and reads as one
+#: to anybody who does not also check that default providers are disabled for
+#: that package. The account the zones live in is not delivered beside it: it
+#: names the account rather than opening it, so it is `CLOUDFLARE_ACCOUNT`, and
+#: the mint proves the token it issues was minted there.
+CLOUDFLARE_API_TOKEN = 'cloudflareApiToken'
 
 
 class StateHome(Enum):

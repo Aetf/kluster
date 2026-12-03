@@ -981,7 +981,7 @@ def test_with_no_bundle_every_stack_in_the_backend_is_refused_and_no_committed_o
     _ = (bundle / 'backend-url').write_text('postgres://operator@192.0.2.10:5432/pulumi_state\n')
     absent = lifecycle.environment(kit, tmp_path / 'absent', registry)
     present = lifecycle.environment(kit, bundle, registry)
-    names = set(conventions.STACK_NAMES.names())
+    names = set(conventions.STACK_NAMES)
 
     refused: set[str] = set()
     for name in names:

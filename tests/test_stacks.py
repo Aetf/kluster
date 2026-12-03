@@ -19,7 +19,7 @@ async def selected_stack_is_unknown() -> Recorder:
     return await run_with(Recorder(), stack=UNKNOWN_STACK, preview=True)
 
 
-@pytest.mark.parametrize('name', conventions.STACK_NAMES.names())
+@pytest.mark.parametrize('name', list(conventions.STACK_NAMES))
 def test_each_stack_runs_the_program_named_after_it(name: str) -> None:
     """`pulumi up -s apps` declares the applications, and nothing that belongs to another stack.
 

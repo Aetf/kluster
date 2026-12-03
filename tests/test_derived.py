@@ -169,9 +169,9 @@ def test_the_token_lands_in_the_stack_config_and_nothing_else_does(
     # is discovered on the way, but it is a fact `conventions` already holds,
     # so it is proven rather than delivered.
     (token_id,) = _live(api)
-    assert list(runner.config) == [derived.API_TOKEN_KEY]
-    assert runner.config[derived.API_TOKEN_KEY] in api.values
-    assert api.values[runner.config[derived.API_TOKEN_KEY]] == token_id
+    assert list(runner.config) == [conventions.CLOUDFLARE_API_TOKEN]
+    assert runner.config[conventions.CLOUDFLARE_API_TOKEN] in api.values
+    assert api.values[runner.config[conventions.CLOUDFLARE_API_TOKEN]] == token_id
 
 
 def test_a_seed_from_another_account_is_refused_before_anything_is_minted(
@@ -186,7 +186,7 @@ def test_a_seed_from_another_account_is_refused_before_anything_is_minted(
     # A kit re-seeded from another Cloudflare account, or an identifier written
     # down wrong: either way the token would be for zones the stack does not
     # declare into, and the stack would keep naming the account it does.
-    assert derived.API_TOKEN_KEY not in runner.config
+    assert conventions.CLOUDFLARE_API_TOKEN not in runner.config
     # Nothing reaches the slot, and nothing is left at the provider either: a
     # token minted into a foreign account by a run that then refused is a live
     # permission this register does not record and nobody knows to revoke.
@@ -219,7 +219,7 @@ def test_a_stack_no_program_declares_is_refused_naming_the_census(api: FakeApi, 
     # A misspelled stack would otherwise be created in the backend and
     # filled, with the real stack's token retired by name on the way. Refused
     # before the seed is opened: no `pulumi` runs, nothing is minted.
-    assert all(name in str(refusal.value) for name in conventions.STACK_NAMES.names())
+    assert all(name in str(refusal.value) for name in conventions.STACK_NAMES)
     assert runner.invocations == []
     assert _live(api) == []
 
@@ -257,8 +257,8 @@ def test_one_mint_leaves_one_live_token_in_every_stack_and_retires_its_predecess
 
     derived.cloudflare_zones(kit, stacks=[dns_slot, apps_slot])
 
-    held = dns_runner.config[derived.API_TOKEN_KEY]
-    assert apps_runner.config[derived.API_TOKEN_KEY] == held
+    held = dns_runner.config[conventions.CLOUDFLARE_API_TOKEN]
+    assert apps_runner.config[conventions.CLOUDFLARE_API_TOKEN] == held
     assert _live(api) == [api.values[held]]
     assert [path for method, path in api.calls[before:] if method == 'DELETE'] == [f'/user/tokens/{predecessor}']
 
@@ -323,7 +323,7 @@ def test_the_minted_token_never_touches_the_kit(
     # Rule 2: the offline store is not a staging area. The kit holds the seed
     # it held before, and the minted value exists only in the slot.
     assert kit.entries() == [derived.CLOUDFLARE_SEED_ENTRY]
-    assert runner.config[derived.API_TOKEN_KEY] != kit.get(derived.CLOUDFLARE_SEED_ENTRY)
+    assert runner.config[conventions.CLOUDFLARE_API_TOKEN] != kit.get(derived.CLOUDFLARE_SEED_ENTRY)
 
 
 def test_a_re_run_rotates_the_row_and_leaves_one_live_token(
@@ -331,14 +331,14 @@ def test_a_re_run_rotates_the_row_and_leaves_one_live_token(
 ) -> None:
     slot, runner = stack
     derived.cloudflare_zones(kit, stacks=[slot])
-    first = runner.config[derived.API_TOKEN_KEY]
+    first = runner.config[conventions.CLOUDFLARE_API_TOKEN]
 
     derived.cloudflare_zones(kit, stacks=[slot])
 
     # Rotation is a re-run, not a second procedure: the predecessor is retired
     # once its successor is verified and the slot has taken it, and the slot
     # names the survivor.
-    second = runner.config[derived.API_TOKEN_KEY]
+    second = runner.config[conventions.CLOUDFLARE_API_TOKEN]
     assert second != first
     assert _live(api) == [api.values[second]]
 
@@ -401,7 +401,7 @@ def test_the_token_lands_where_the_program_reads_it(
     # the push hands the CLI a bare key and lets it apply the namespace -- and
     # the namespace it applies is this project's, not the provider package's.
     committed = (slot.directory / f'Pulumi.{STACK}.yaml').read_text()
-    assert f'{project}:{derived.API_TOKEN_KEY}:' in committed
+    assert f'{project}:{conventions.CLOUDFLARE_API_TOKEN}:' in committed
     assert 'cloudflare:' not in committed
 
 
@@ -430,7 +430,7 @@ def test_a_push_that_fails_leaves_the_token_the_stack_already_holds_live(
     # gets as far as its push deletes everything the failed ones left.
     runner.corrupts = False
     derived.cloudflare_zones(kit, stacks=[slot])
-    assert _live(api) == [api.values[runner.config[derived.API_TOKEN_KEY]]]
+    assert _live(api) == [api.values[runner.config[conventions.CLOUDFLARE_API_TOKEN]]]
 
 
 def test_a_push_that_fails_is_healed_by_running_it_again(
@@ -447,7 +447,7 @@ def test_a_push_that_fails_is_healed_by_running_it_again(
     # re-run rather than repaired by hand.
     runner.corrupts = False
     derived.cloudflare_zones(kit, stacks=[slot])
-    assert _live(api) == [api.values[runner.config[derived.API_TOKEN_KEY]]]
+    assert _live(api) == [api.values[runner.config[conventions.CLOUDFLARE_API_TOKEN]]]
 
 
 # -- the gateway's own ACME token: the second token from the same seed --
@@ -538,7 +538,7 @@ def test_the_two_cloudflare_rows_are_separate_credentials(
     # Two issuers that have to survive each other's outage do not share a
     # credential, so minting one must not disturb the other: retirement matches
     # on the token name, and the two rows carry different ones.
-    assert zones_runner.config[derived.API_TOKEN_KEY] != gateway_runner.config[derived.GATEWAY_ACME_KEY]
+    assert zones_runner.config[conventions.CLOUDFLARE_API_TOKEN] != gateway_runner.config[derived.GATEWAY_ACME_KEY]
     assert len(_live(api)) == 1
     assert len(_gateway_live(api)) == 1
 

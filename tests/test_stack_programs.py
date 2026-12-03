@@ -43,7 +43,6 @@ from referenced_stack import reading_back
 from kluster import conventions, stacks
 from kluster.lib.k8s import KUBECONFIG_KEY
 from kluster.lib.stack_addresses import UnusableAddressOutput
-from kluster.stacks import apps
 
 #: A stand-in for the zones token, which says what it is if it ever reaches a
 #: diff.
@@ -107,7 +106,7 @@ EXTENSIONS = _extensions()
 #: block-volume series is configured with.
 READS: dict[str, frozenset[str]] = {
     conventions.STACK_NAMES.k8s_base: POOL_OUTPUTS | {conventions.PHYSICAL_OUTPUTS.volume_ids},
-    conventions.STACK_NAMES.apps: POOL_OUTPUTS | {apps.DNS_ZONE_IDS},
+    conventions.STACK_NAMES.apps: POOL_OUTPUTS | {conventions.DNS_OUTPUTS.zone_ids},
 }
 
 #: Stack name → the program it runs, read off the dispatch table, so a case
@@ -180,7 +179,7 @@ async def declare(
     which is why the kubeconfig is also held by value: `physical` publishes it
     here as `PUBLISHED_KUBECONFIG`.
     """
-    secrets = {f'kluster:{apps.CLOUDFLARE_API_TOKEN}': ZONES_TOKEN}
+    secrets = {f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': ZONES_TOKEN}
     if kubeconfig is not None:
         secrets[f'kluster:{KUBECONFIG_KEY}'] = kubeconfig
     plain = {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed_values(name) if sealed is None else sealed)}
@@ -347,25 +346,6 @@ def test_apps_builds_its_cloudflare_provider_from_its_own_configuration(applied:
 
     assert len(built) == 1
     assert built[0].inputs['apiToken']['value'] == ZONES_TOKEN
-    assert ':' not in apps.CLOUDFLARE_API_TOKEN
-
-
-def test_the_zones_token_is_delivered_under_the_key_apps_reads() -> None:
-    """The slot map's `apps` target and the program's key are one key.
-
-    The value is delivered by the zones row's mint, so a key renamed in the
-    program alone leaves the delivery filling a slot nothing reads while the
-    stack refuses for a value present under its old name.
-    """
-    from kluster.scripts.credentials import derived, slots
-
-    delivered = {
-        target.key
-        for target in slots.ROWS[derived.ZONES_ROW].targets
-        if isinstance(target, slots.PulumiConfig) and target.stack == conventions.STACK_NAMES.apps
-    }
-
-    assert delivered == {apps.CLOUDFLARE_API_TOKEN}
 
 
 @pytest.mark.parametrize('name', PROGRAMS)
@@ -438,7 +418,7 @@ def test_apps_runs_the_echo_server_from_its_pin(applied: dict[str, Run]) -> None
 @pytest.mark.asyncio
 async def test_apps_with_no_zone_identifiers_published_stops_its_run_naming_the_output() -> None:
     """A `dns` stack that publishes none has not run, and a record declared without its zone goes nowhere."""
-    with pytest.raises(KeyError, match=apps.DNS_ZONE_IDS):
+    with pytest.raises(KeyError, match=conventions.DNS_OUTPUTS.zone_ids):
         _ = await declare(conventions.STACK_NAMES.apps, dns_outputs={})
 
 
@@ -448,13 +428,13 @@ async def test_the_dns_stack_publishes_each_zones_identifier_under_the_name_apps
     from kluster.stacks import dns
 
     exported: dict[str, Any] = {}
-    pulumi.runtime.set_all_config({f'kluster:{dns.CLOUDFLARE_API_TOKEN}': ZONES_TOKEN})
+    pulumi.runtime.set_all_config({f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': ZONES_TOKEN})
     _ = await run_under_backstop(Physical(), stack=conventions.STACK_NAMES.dns)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pulumi, 'export', exported.__setitem__)
         async with declaring():
             await dns.main()
 
-    zone_ids = await pulumi.Output.from_input(exported[apps.DNS_ZONE_IDS]).future()
+    zone_ids = await pulumi.Output.from_input(exported[conventions.DNS_OUTPUTS.zone_ids]).future()
     assert zone_ids is not None
     assert {name.zone for name in conventions.routes.public_names()} <= set(zone_ids)

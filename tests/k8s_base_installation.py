@@ -35,7 +35,6 @@ from kluster import conventions
 from kluster.lib.k8s import KUBECONFIG_KEY
 from kluster.lib.stack_addresses import UnusableAddressOutput
 from kluster.lib.versions import ManifestPin, SourcePin
-from kluster.stacks.apps import DNS_ZONE_IDS
 
 OUTPUTS = conventions.PHYSICAL_OUTPUTS
 
@@ -69,7 +68,7 @@ PUBLISHED: dict[str, object] = {
 #: it publishes: the identifiers, under the output name the `apps` program
 #: reads.
 ZONE_IDS = {zone: f'the-id-of-{zone}' for zone in conventions.ALL_ZONES}
-DNS_PUBLISHED: dict[str, object] = {DNS_ZONE_IDS: ZONE_IDS}
+DNS_PUBLISHED: dict[str, object] = {conventions.DNS_OUTPUTS.zone_ids: ZONE_IDS}
 
 DIGEST = f'sha256:{"d" * 64}'
 

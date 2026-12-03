@@ -117,9 +117,8 @@ async def declare(published: dict[str, Any], *, preview: bool) -> Run:
     whole run rather than whatever had landed by then.
     """
     from kluster.stacks import dns
-    from kluster.stacks.dns import CLOUDFLARE_API_TOKEN
 
-    pulumi.runtime.set_all_config({f'kluster:{CLOUDFLARE_API_TOKEN}': 'a-zones-token'})
+    pulumi.runtime.set_all_config({f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token'})
     monitor = await run_under_backstop(Physical(published), stack='dns', preview=preview)
     refused = None
     try:

@@ -169,7 +169,7 @@ CERTIFICATES = 'State-backend certificates (server, `ci`, `operator`, `upkeep`)'
 
 #: Where the `k8s-base` and `apps` programs read the cluster-admin kubeconfig,
 #: and therefore the key `sync` copies it under. Bare, in this project's
-#: namespace, for the reason the zones token's key is (`derived.API_TOKEN_KEY`).
+#: namespace, for the reason the zones token's key is (`conventions.CLOUDFLARE_API_TOKEN`).
 #: Stated here rather than imported from `kluster.lib.k8s`, which would drag the
 #: Kubernetes SDK into `credentials --help`; a test holds the two equal, so a
 #: key renamed in the programs alone fails there rather than leaving the copy in
@@ -1056,7 +1056,10 @@ ROWS: dict[str, Row] = {
         # Both stacks that declare records open their own Cloudflare provider
         # with it: `dns` for the records that belong to no application, `apps`
         # for the public records declared beside each application.
-        targets=(PulumiConfig(DNS_STACK, derived.API_TOKEN_KEY), PulumiConfig(APPS_STACK, derived.API_TOKEN_KEY)),
+        targets=(
+            PulumiConfig(DNS_STACK, conventions.CLOUDFLARE_API_TOKEN),
+            PulumiConfig(APPS_STACK, conventions.CLOUDFLARE_API_TOKEN),
+        ),
     ),
     derived.DNS01_ROW: Row(
         register='Cloudflare token (DNS-01)',

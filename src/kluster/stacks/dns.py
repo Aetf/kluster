@@ -46,18 +46,8 @@ from kluster.components.dns.rewrites import (
     rewrites,
 )
 from kluster.components.dns.zone import ManagedZone
-from kluster.lib import stack_addresses
+from kluster.lib import stack_addresses, stacks
 from kluster.providers.adguard import Configuration
-
-#: Where the zones token is read: at the line that builds the provider it
-#: configures, and nowhere else (rfc-002 §8.1). The key is this project's, not
-#: the provider package's, because a `cloudflare:` entry in a committed stack
-#: file is indistinguishable from the ambient configuration this repository has
-#: removed everywhere else, and reads as one to anybody who does not also check
-#: that default providers are disabled for that package. Every other provider
-#: credential here is a `kluster-py:` key read at the line that builds its
-#: provider, and this one is no different.
-CLOUDFLARE_API_TOKEN = 'cloudflareApiToken'
 
 
 async def main() -> None:
@@ -68,13 +58,11 @@ async def main() -> None:
     # reached into by the rest (rfc-002 §8.1).
     zone_provider = cloudflare.Provider(
         f'{conventions.CLUSTER_NAME}-cloudflare',
-        api_token=config.require_secret(CLOUDFLARE_API_TOKEN),
+        api_token=config.require_secret(conventions.CLOUDFLARE_API_TOKEN),
     )
     on_cloudflare = pulumi.ResourceOptions(providers=[zone_provider])
 
-    physical = pulumi.StackReference(
-        f'{pulumi.get_organization()}/{pulumi.get_project()}/{conventions.STACK_NAMES.physical}'
-    )
+    physical = stacks.reference(conventions.STACK_NAMES.physical)
 
     # The whole declaration, as blocks: what belongs to no application, and
     # what the legacy VPS still serves until each application migrates. Which
@@ -112,7 +100,7 @@ async def main() -> None:
         previous = (component.configuration,)
 
     # Machine facts: `apps` needs the zone ids to declare its own records.
-    pulumi.export('zone_ids', {zone: managed.zone.id for zone, managed in zones.items()})
+    pulumi.export(conventions.DNS_OUTPUTS.zone_ids, {zone: managed.zone.id for zone, managed in zones.items()})
 
 
 def resolver_configuration() -> Configuration:
@@ -154,7 +142,7 @@ def _anchor_addresses(physical: pulumi.StackReference) -> base.AnchorAddresses:
 
     Reading them is a job the census cannot do for itself, and this is the one
     place in the stack that reaches across a StackReference. The names asked
-    for are `conventions.PHYSICAL_OUTPUTS`, the same structure `physical`
+    for are `conventions.PHYSICAL_OUTPUTS`, the same enumeration `physical`
     exports under, so an output renamed there is renamed here in the same
     edit. A record's content is whatever this hands on, so the read is where a
     value that is not an address has to stop: each goes through

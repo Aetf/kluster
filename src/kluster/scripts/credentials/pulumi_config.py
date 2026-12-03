@@ -130,12 +130,12 @@ PHYSICAL_ROW = stack_environment.PHYSICAL_PASSPHRASE_ROW
 
 #: Every stack under the stack passphrase, in the census's order: each stack
 #: of the project that is neither apart (`APART`) nor `physical`. Derived
-#: rather than listed, so a stack added to `conventions.identity.STACK_NAMES`
+#: rather than listed, so a stack added to `conventions.STACK_NAMES`
 #: is one `credentials derived pulumi-passphrase re-encrypt` moves without a
 #: second edit, and the test holding it asks `BackendEnvironment.variables`
 #: which stacks a run hands the stack passphrase to.
 ON_STACK_PASSPHRASE: tuple[str, ...] = tuple(
-    name for name in conventions.STACK_NAMES.names() if name not in APART and name != PHYSICAL
+    name for name in conventions.STACK_NAMES if name not in APART and name != PHYSICAL
 )
 
 
