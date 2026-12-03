@@ -42,7 +42,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, TextIO, cast
+from typing import TextIO, cast
 
 log = logging.getLogger(__name__)
 
@@ -173,24 +173,24 @@ class Row:
     size: int
 
 
-class Target(Protocol):
-    """What a statement is run over: a client bundle's connection string, and the variables naming its files.
+@dataclass(frozen=True)
+class Connection:
+    """What it takes to reach the backend: a client bundle's connection string, and the variables naming its files.
+
+    Two halves because the connection string is machine-independent by
+    design (`kluster.lib.bundle.ssl_env`): the certificate, its key and the
+    CA are named by the `PGSSL*` variables in `env`, which libpq and the
+    driver behind Pulumi's Postgres backend both read. Carried together so
+    that no caller can pass one without the other: a URL on its own
+    authenticates as nobody and is refused by the box.
 
     `url` is the string as the bundle stores it, which is the form a query
-    reads (`kluster.lib.bundle.Purpose.QUERY`). `env` is the libpq variables
-    naming the bundle's certificate, key and CA.
+    reads (`kluster.lib.bundle.Purpose.QUERY`). Every other tool is handed
+    the form its own purpose reads (`kluster.lib.bundle.form`), where the
+    tool is run, so the caller that holds a connection never chooses one.
+    Read from a bundle by `kluster.lib.state_backend.state.connection` on a
+    workstation, and by `Settings.client` in a program.
     """
-
-    @property
-    def url(self) -> str: ...
-
-    @property
-    def env(self) -> Mapping[str, str]: ...
-
-
-@dataclass(frozen=True)
-class Client:
-    """A `Target` read from a client bundle's directory (`Settings.client`)."""
 
     url: str
     env: Mapping[str, str]
@@ -254,7 +254,7 @@ def execute(
 
 
 def query(
-    target: Target,
+    target: Connection,
     sql: str,
     *,
     what: str,
@@ -392,7 +392,7 @@ CENSUS_QUERY = (
 )
 
 
-def census(target: Target) -> list[Row]:
+def census(target: Connection) -> list[Row]:
     """Every key of the state table and the size its value is stored at, in key order.
 
     Read in a session the server holds read-only, and with `pg_column_size`,
@@ -449,7 +449,7 @@ SELECT coalesce(json_agg(key ORDER BY key), '[]') FROM gone;
 """
 
 
-def prune(target: Target, keys: Sequence[str], *, database: str) -> list[str]:
+def prune(target: Connection, keys: Sequence[str], *, database: str) -> list[str]:
     """Delete the superseded copies named, under `database`'s prefix, returning the keys deleted.
 
     A key is deleted only where it is a copy of a checkpoint superseded as
@@ -602,7 +602,7 @@ def _retention(database: str, age: dt.timedelta, records: int) -> dict[str, str]
     }
 
 
-def expired(target: Target, *, database: str, age: dt.timedelta, records: int) -> list[Expired]:
+def expired(target: Connection, *, database: str, age: dt.timedelta, records: int) -> list[Expired]:
     """Every row the retention rule expires (`EXPIRED`) under `database`'s prefix, in key order.
 
     Read in a session that cannot write. `age` and `records` are the rule's
@@ -635,7 +635,9 @@ def expired(target: Target, *, database: str, age: dt.timedelta, records: int) -
     return found
 
 
-def prune_expired(target: Target, keys: Sequence[str], *, database: str, age: dt.timedelta, records: int) -> list[str]:
+def prune_expired(
+    target: Connection, keys: Sequence[str], *, database: str, age: dt.timedelta, records: int
+) -> list[str]:
     """Delete the expired rows named, returning the keys deleted.
 
     A key is deleted only where the rule expires it as of the statement's
@@ -664,7 +666,7 @@ VALUE_SIZES_QUERY = (
 )
 
 
-def value_sizes(target: Target) -> list[Row]:
+def value_sizes(target: Connection) -> list[Row]:
     """Every key of the state table and its value's size (`VALUE_SIZES_QUERY`), in key order.
 
     Read in a session that cannot write.
@@ -705,7 +707,7 @@ def summary(rows: Sequence[Row], database: str) -> list[str]:
 
 
 def run(
-    target: Target,
+    target: Connection,
     *,
     database: str,
     out: TextIO,
@@ -748,7 +750,7 @@ def run(
     return status
 
 
-def _supersede(target: Target, rows: Sequence[Row], *, database: str, yes: bool, out: TextIO) -> int:
+def _supersede(target: Connection, rows: Sequence[Row], *, database: str, yes: bool, out: TextIO) -> int:
     """`--prune-superseded`: the listing of the superseded copies among `rows`, and their delete under `yes`."""
     stale = superseded(rows, database)
     total = sum(row.size for row in stale)
@@ -767,7 +769,7 @@ def _supersede(target: Target, rows: Sequence[Row], *, database: str, yes: bool,
     return _settled(asked, deleted, out=out, total=total, what='superseded')
 
 
-def _expire(target: Target, *, database: str, yes: bool, out: TextIO, age: dt.timedelta, records: int) -> int:
+def _expire(target: Connection, *, database: str, yes: bool, out: TextIO, age: dt.timedelta, records: int) -> int:
     """`--prune-expired`: the listing of the rows the retention rule expires, and their delete under `yes`."""
     stale = expired(target, database=database, age=age, records=records)
     total = sum(row.size for row in stale)
@@ -808,7 +810,7 @@ def _settled(asked: Sequence[str], deleted: set[str], *, out: TextIO, total: int
     return 0
 
 
-def _ceiling(target: Target, *, bound: int, out: TextIO) -> int:
+def _ceiling(target: Connection, *, bound: int, out: TextIO) -> int:
     """`--ceiling`: the largest value's size, each row whose value exceeds `bound`, and the status: 1 where any does."""
     sizes = value_sizes(target)
     over = [row for row in sizes if row.size > bound]
@@ -906,8 +908,8 @@ class Settings:
             ssl_files=cast('dict[str, str]', files),
         )
 
-    def client(self, bundle_dir: Path) -> Client:
-        """The `Target` the client bundle in `bundle_dir` is: its connection string, and the variables naming its files."""
+    def client(self, bundle_dir: Path) -> Connection:
+        """The `Connection` the client bundle in `bundle_dir` is: its connection string, and the variables naming its files."""
         url_path = bundle_dir / self.url_file
         try:
             url = url_path.read_text().strip()
@@ -916,7 +918,7 @@ class Settings:
         if not url:
             raise StateError(f'{url_path} is empty')
         directory = bundle_dir.resolve()
-        return Client(url=url, env={variable: str(directory / name) for variable, name in self.ssl_files.items()})
+        return Connection(url=url, env={variable: str(directory / name) for variable, name in self.ssl_files.items()})
 
 
 def main(argv: Sequence[str] | None = None) -> int:

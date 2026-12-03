@@ -67,7 +67,7 @@ from state_dump_box import (
     standing,
 )
 
-from kluster.lib.state_backend import render, settings, state
+from kluster.lib.state_backend import render, settings, state, table
 
 #: The URL B2 documents `b2_authorize_account` under, up to the API version:
 #: the one host the script knows before B2 names the account's own.
@@ -490,8 +490,8 @@ def test_a_run_that_calls_a_tool_the_box_does_not_hold_fails_the_case(tmp_path: 
 def test_the_script_and_the_operator_name_the_same_table_and_layout() -> None:
     # Two constants in two languages; a rename on one side would leave the
     # other counting keys in a table that is not there.
-    assert _constant('STATE_TABLE') == state.STATE_TABLE
-    assert _constant('STACKS') == state.STACKS
+    assert _constant('STATE_TABLE') == table.STATE_TABLE
+    assert _constant('STACKS') == table.STACKS
 
 
 # -- the dump ------------------------------------------------------------------
@@ -543,7 +543,7 @@ def test_the_listing_is_fed_the_archive_the_dump_just_wrote(tmp_path: Path) -> N
         _container(),
         'pg_restore',
         '--data-only',
-        f'--table={state.STATE_TABLE}',
+        f'--table={table.STATE_TABLE}',
         '--file=-',
     ]
     assert read.stdin_path == pg.stdout_path

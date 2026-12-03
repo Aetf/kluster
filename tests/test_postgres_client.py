@@ -17,7 +17,7 @@ from typing import cast
 
 import pytest
 
-from kluster.lib.state_backend import settings, state
+from kluster.lib.state_backend import settings, state, table
 
 ROOT = Path(__file__).parent.parent
 
@@ -48,8 +48,8 @@ def test_a_missing_client_names_its_pin(monkeypatch: pytest.MonkeyPatch, tmp_pat
     # one `mise.toml` carries. Nothing is reached: the tool is not found
     # before any connection is opened.
     monkeypatch.setattr(state, 'PG_DUMP', 'pg_dump-that-is-not-installed')
-    target = state.Connection(url='postgresql://nobody@127.0.0.1:1/nothing', env={})
+    target = table.Connection(url='postgresql://nobody@127.0.0.1:1/nothing', env={})
 
-    with pytest.raises(state.StateError, match=re.escape(f'`{PIN}` pin in mise.toml')):
+    with pytest.raises(table.StateError, match=re.escape(f'`{PIN}` pin in mise.toml')):
         state.pg_dump(target, tmp_path / 'archive')
     assert PIN in _tools()

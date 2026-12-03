@@ -51,7 +51,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from kluster.lib.state_backend import settings, state
+from kluster.lib.state_backend import settings, table
 
 log = logging.getLogger(__name__)
 
@@ -75,14 +75,14 @@ def duration(seconds: float) -> str:
 
 
 #: The directory, under the database's own prefix, that holds every lock.
-LOCKS = f'{state.BOOKKEEPING}{state.Kind.LOCKS.value}'
+LOCKS = f'{table.BOOKKEEPING}{table.Kind.LOCKS.value}'
 
 #: Every lock key and the value it holds, as one JSON document. A lock's value
 #: is a few hundred bytes, so `->>` here costs the backend nothing, unlike the
 #: same expression over a checkpoint.
 LISTING_QUERY = (
     "SELECT coalesce(json_agg(json_build_array(key, data->>'data') ORDER BY key), '[]') "
-    f"FROM {state.STATE_TABLE} WHERE starts_with(key, :'prefix')"
+    f"FROM {table.STATE_TABLE} WHERE starts_with(key, :'prefix')"
 )
 
 #: The delete of each key in the `keys` variable, a JSON array, answering with
@@ -91,7 +91,7 @@ LISTING_QUERY = (
 #: writes a key between its read and its delete.
 DELETE_STATEMENT = f"""
 WITH gone AS (
-    DELETE FROM {state.STATE_TABLE}
+    DELETE FROM {table.STATE_TABLE}
     WHERE key IN (SELECT json_array_elements_text(:'keys'::json))
     RETURNING key
 )
@@ -194,35 +194,35 @@ def read_start(path: Path) -> Start | None:
     return Start(pid=pid, at=dt.datetime.fromtimestamp(seconds, tz=dt.UTC))
 
 
-def listing(target: state.Connection) -> list[tuple[str, str]]:
+def listing(target: table.Connection) -> list[tuple[str, str]]:
     """Every lock key of the state table and its stored value."""
-    what = f'the listing of the locks in {state.STATE_TABLE}'
-    found = state.query(target, LISTING_QUERY, what=what, variables={'prefix': f'{settings.DATABASE}/{LOCKS}'})
+    what = f'the listing of the locks in {table.STATE_TABLE}'
+    found = table.query(target, LISTING_QUERY, what=what, variables={'prefix': f'{settings.DATABASE}/{LOCKS}'})
     if not isinstance(found, list):
-        raise state.StateError(f'{what} printed a {type(found).__name__}, not a list of locks')
+        raise table.StateError(f'{what} printed a {type(found).__name__}, not a list of locks')
     rows: list[tuple[str, str]] = []
     for entry in cast('list[object]', found):
         pair = cast('list[object]', entry) if isinstance(entry, list) else []
         if len(pair) != 2 or not isinstance(pair[0], str) or not isinstance(pair[1], str):
-            raise state.StateError(f'{what} printed an entry that is no key and value: {entry!r}')
+            raise table.StateError(f'{what} printed an entry that is no key and value: {entry!r}')
         rows.append((pair[0], pair[1]))
     return rows
 
 
-def delete(target: state.Connection, keys: Sequence[str]) -> list[str]:
+def delete(target: table.Connection, keys: Sequence[str]) -> list[str]:
     """Delete the lock rows `keys` name, returning the keys deleted."""
     if not keys:
         return []
-    what = f'the delete of {len(keys)} lock(s) from {state.STATE_TABLE}'
-    deleted = state.query(target, DELETE_STATEMENT, what=what, variables={'keys': json.dumps(list(keys))})
+    what = f'the delete of {len(keys)} lock(s) from {table.STATE_TABLE}'
+    deleted = table.query(target, DELETE_STATEMENT, what=what, variables={'keys': json.dumps(list(keys))})
     if not isinstance(deleted, list) or not all(isinstance(key, str) for key in cast('list[object]', deleted)):
-        raise state.StateError(f'{what} answered something other than the keys it deleted: {deleted!r}')
+        raise table.StateError(f'{what} answered something other than the keys it deleted: {deleted!r}')
     return cast('list[str]', deleted)
 
 
-def _attempt(target: state.Connection, *, stack: str, start: Start | None, hostname: str) -> None:
+def _attempt(target: table.Connection, *, stack: str, start: Start | None, hostname: str) -> None:
     """One read of the stack's locks, and the delete of the one this run took."""
-    log.info('reading the locks held on %s from %s', stack, state.endpoint(target.url))
+    log.info('reading the locks held on %s from %s', stack, table.endpoint(target.url))
     held = stack_locks(listing(target), stack, settings.DATABASE)
     own = [lock for lock in held if ours(lock, start=start, hostname=hostname)]
     for lock in held:
@@ -238,7 +238,7 @@ def _attempt(target: state.Connection, *, stack: str, start: Start | None, hostn
 
 
 def release(
-    target: state.Connection,
+    target: table.Connection,
     *,
     stack: str,
     start: Start | None,
@@ -260,7 +260,7 @@ def release(
     while True:
         try:
             _attempt(target, stack=stack, start=start, hostname=hostname)
-        except state.StateError as refusal:
+        except table.StateError as refusal:
             left = deadline - clock()
             if left <= 0:
                 log.error('%s', refusal)

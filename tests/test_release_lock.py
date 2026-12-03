@@ -90,11 +90,11 @@ class Box:
             timeout=COMMAND_TIMEOUT,
         )
         if done.returncode != 0:
-            raise state.StateError(done.stderr.strip())
+            raise table.StateError(done.stderr.strip())
         return done.stdout.strip()
 
     def state_keys(self) -> set[str]:
-        return set(self.sql(f'SELECT key FROM {state.STATE_TABLE}').splitlines())
+        return set(self.sql(f'SELECT key FROM {table.STATE_TABLE}').splitlines())
 
 
 def _podman(*args: str) -> str:
@@ -107,7 +107,7 @@ def _podman(*args: str) -> str:
 def _answers(box: Box) -> bool:
     try:
         _ = box.sql('SELECT 1')
-    except state.StateError:
+    except table.StateError:
         return False
     return True
 
@@ -213,7 +213,7 @@ def _leave_lock(box: Box, root: Path) -> Left:
     _ = process_sessions.run(
         [pulumi, 'stack', 'init', stack], cwd=project, env=env, timeout=COMMAND_TIMEOUT, check=True
     )
-    _ = box.sql(f'REVOKE DELETE ON {state.STATE_TABLE} FROM {WRITER}')
+    _ = box.sql(f'REVOKE DELETE ON {table.STATE_TABLE} FROM {WRITER}')
     started = int(time.time())
     with process_sessions.started(
         [pulumi, 'up', '--yes', '--skip-preview', '--stack', stack],
@@ -235,7 +235,7 @@ def _leave_lock(box: Box, root: Path) -> Left:
     assert len(held) == 1, held
     taken = box.sql(
         f"SELECT convert_from(decode(data->>'data', 'base64'), 'UTF8')::json->>'timestamp' "
-        f"FROM {state.STATE_TABLE} WHERE key = '{held[0]}'"
+        f"FROM {table.STATE_TABLE} WHERE key = '{held[0]}'"
     )
     return Left(stack=stack, pid=pid, started=started, key=held[0], taken=dt.datetime.fromisoformat(taken))
 
@@ -293,7 +293,7 @@ def test_the_lock_the_runs_own_pulumi_left_is_deleted_and_nothing_else(box: Box,
     mine, theirs = _leave_lock(box, tmp_path), _leave_lock(box, tmp_path)
     racing = f'{mine.key.rsplit("/", 1)[0]}/{uuid.uuid4()}.json'
     _ = box.sql(
-        f"INSERT INTO {state.STATE_TABLE} (key, data) SELECT '{racing}', data FROM {state.STATE_TABLE} "
+        f"INSERT INTO {table.STATE_TABLE} (key, data) SELECT '{racing}', data FROM {table.STATE_TABLE} "
         f"WHERE key = '{theirs.key}'"
     )
     before = box.state_keys()
@@ -371,9 +371,9 @@ def test_a_backend_that_answers_after_refusing_has_the_lock_deleted(
 ) -> None:
     left = _leave_lock(box, tmp_path)
     answered = locks.listing
-    refusals = [state.StateError('the database system is not yet accepting connections')]
+    refusals = [table.StateError('the database system is not yet accepting connections')]
 
-    def refusing_once(target: state.Connection) -> list[tuple[str, str]]:
+    def refusing_once(target: table.Connection) -> list[tuple[str, str]]:
         if refusals:
             raise refusals.pop()
         return answered(target)
@@ -399,7 +399,7 @@ def test_a_backend_that_never_answers_fails_once_the_wait_is_spent(tmp_path: Pat
         # Bound and never listening: every connection to it is refused.
         bound.bind((ADDRESS, 0))
         port = bound.getsockname()[1]
-        target = state.Connection(url=f'postgres://postgres@{ADDRESS}:{port}/{settings.DATABASE}', env={})
+        target = table.Connection(url=f'postgres://postgres@{ADDRESS}:{port}/{settings.DATABASE}', env={})
         clock = Clock()
 
         status = locks.release(

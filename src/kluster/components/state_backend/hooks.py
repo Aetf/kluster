@@ -42,7 +42,7 @@ from pathlib import Path
 
 import pulumi
 
-from kluster.lib.state_backend import permission, settings, state
+from kluster.lib.state_backend import permission, settings, state, table
 
 log = logging.getLogger(__name__)
 
@@ -153,7 +153,7 @@ class Replacement:
             # restored over.
             if serving := state.served(target):
                 raise AlreadyServing(
-                    f'{state.endpoint(target.url)} already serves {len(serving)} stack(s), so the dump this run '
+                    f'{table.endpoint(target.url)} already serves {len(serving)} stack(s), so the dump this run '
                     f'took is not restored over them; it is in {self._dumped}',
                     dumped=self._dumped,
                 )
@@ -165,12 +165,12 @@ class Replacement:
             return held
         if archive is not None:
             raise NothingServed(
-                f'the dump this run took went into {state.endpoint(target.url)}, and `pulumi stack ls` lists no '
+                f'the dump this run took went into {table.endpoint(target.url)}, and `pulumi stack ls` lists no '
                 'stack there: the encrypted dump beside it is the one to restore with `state-backend restore <file>`',
                 dumped=self._dumped,
             )
         raise NothingServed(
-            f'{state.endpoint(target.url)} serves no stack, and this run took no dump to restore into it: '
+            f'{table.endpoint(target.url)} serves no stack, and this run took no dump to restore into it: '
             '`state-backend restore <file>` restores the dump the box was replaced from, or the newest nightly '
             'one; a site with no state yet needs only its first `pulumi stack init` against it',
             dumped=None,
