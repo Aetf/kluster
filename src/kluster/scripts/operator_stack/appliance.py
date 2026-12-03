@@ -47,6 +47,7 @@ from kluster import conventions
 from kluster.lib import stack_environment
 from kluster.lib import workstation as lib_workstation
 from kluster.lib.state_backend import permission, settings, state, table
+from kluster.scripts import manual_run
 from kluster.scripts.credentials import derived
 
 if TYPE_CHECKING:
@@ -276,44 +277,12 @@ def refuse_imported_replacements(urns: Sequence[str]) -> str:
     )
 
 
-#: The attribute of the log record that says a renewal is due: the `Renewal`.
-DUE = 'due'
+def renewal(preview: Preview, now: dt.datetime) -> str | None:
+    """The reissue the server certificate is due for, or None while it has more life than the margin.
 
-
-class Expiry(enum.Enum):
-    """Where the server certificate stands against its renewal margin, once inside it."""
-
-    #: Still valid, and inside the margin.
-    EXPIRING = 'expiring'
-    #: Past its expiry.
-    EXPIRED = 'expired'
-
-
-@dataclass(frozen=True)
-class Renewal:
-    """A reissue the server certificate is due for: where it stands, when it expires, and the commands that renew it.
-
-    `remedy` is the issue of a new certificate, then the run that replaces the
-    box with one carrying it.
+    Said with when it expires, and the commands that renew it: the issue of a
+    new certificate, then the run that replaces the box with one carrying it.
     """
-
-    state: Expiry
-    expires: dt.datetime
-    remaining: dt.timedelta
-    remedy: tuple[tuple[str, ...], ...]
-
-    def __str__(self) -> str:
-        reissue = f'{", then ".join(f"`{shlex.join(command)}`" for command in self.remedy)}, which replaces the box with one carrying it'
-        if self.state is Expiry.EXPIRED:
-            return f'the server certificate expired on {self.expires.date().isoformat()}: {reissue}'
-        return (
-            f'the server certificate expires on {self.expires.date().isoformat()}, {self.remaining.days} day(s) from now '
-            f'and inside the {settings.RENEWAL_MARGIN.days}-day renewal margin: {reissue}'
-        )
-
-
-def renewal(preview: Preview, now: dt.datetime) -> Renewal | None:
-    """The reissue the server certificate is due for, or None while it has more life than the margin."""
     exported = preview.stack_outputs.get(settings.CERTIFICATE_EXPIRY_OUTPUT)
     if not isinstance(exported, str):
         return None
@@ -321,14 +290,15 @@ def renewal(preview: Preview, now: dt.datetime) -> Renewal | None:
     remaining = expiry - now
     if remaining > settings.RENEWAL_MARGIN:
         return None
-    return Renewal(
-        state=Expiry.EXPIRED if remaining.total_seconds() < 0 else Expiry.EXPIRING,
-        expires=expiry,
-        remaining=remaining,
-        remedy=(
-            ('credentials', 'derived', derived.STATE_BACKEND_SERVER_ROW, 'issue'),
-            tuple(shlex.split(permission.REMEDY)),
-        ),
+    reissue = manual_run.spelled(
+        ('credentials', 'derived', derived.STATE_BACKEND_SERVER_ROW, 'issue'), shlex.split(permission.REMEDY)
+    )
+    reissue += ', which replaces the box with one carrying it'
+    if remaining.total_seconds() < 0:
+        return f'the server certificate expired on {expiry.date().isoformat()}: {reissue}'
+    return (
+        f'the server certificate expires on {expiry.date().isoformat()}, {remaining.days} day(s) from now '
+        f'and inside the {settings.RENEWAL_MARGIN.days}-day renewal margin: {reissue}'
     )
 
 
@@ -379,7 +349,7 @@ class Gate:
         if refused := imported_replacements(preview):
             log.warning('%s', refuse_imported_replacements(refused))
         if (due := renewal(preview, self.now())) is not None:
-            log.warning('%s', due, extra={DUE: due})
+            log.warning('%s', due)
 
     def backend(self) -> Backend:
         """What the estate's backend answers, said in the terms the operator acts on."""

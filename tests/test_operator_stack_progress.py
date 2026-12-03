@@ -1,10 +1,11 @@
 """What the driver says of a `pulumi` run `pulumi` does not show (`operator_stack.progress`).
 
-The narrator is held by the fields of the line it makes due (`progress.Line`),
-over events built in the shape the pinned CLI writes to `--event-log`, with
-chosen `timestamp`s and `now` passed in: no case reads the wall clock. One
-case holds a line's text to its fields, and no case holds its wording. The event log's reader is held over
-a file written in pieces; `live` over the descriptors a run inherits.
+The narrator is held by what the line it makes due carries: the steps it
+names, each with its duration, and the counts and durations among its words.
+It is fed events built in the shape the pinned CLI writes to `--event-log`,
+with chosen `timestamp`s and `now` passed in: no case reads the wall clock,
+and no case holds a line's wording. The event log's reader is held over a
+file written in pieces; `live` over the descriptors a run inherits.
 `Cli`'s observation of a run is held against a stand-in `pulumi`, run with
 the driver in a POSIX session of its own; the real engine's is held in
 `tests/test_operator_stack.py`.
@@ -77,10 +78,20 @@ def test_a_duration_is_said_in_gos_form(seconds: float, said: str) -> None:
     assert progress.duration(seconds) == said
 
 
-def _due(narrator: progress.Narrator, now: float) -> progress.Line:
+def _due(narrator: progress.Narrator, now: float) -> str:
     line = narrator.due(now)
     assert line is not None, f'no line due at {now}'
     return line
+
+
+def _words(line: str) -> list[str]:
+    """A line's words, in order, the commas between named steps taken out."""
+    return line.replace(',', ' ').split()
+
+
+def _counts(line: str) -> list[int]:
+    """The counts a line says: each number standing as a word of its own, which no duration is."""
+    return [int(count) for count in re.findall(r'\b\d+\b', line)]
 
 
 def test_a_step_in_flight_is_named_with_how_long_it_has_run() -> None:
@@ -90,9 +101,9 @@ def test_a_step_in_flight_is_named_with_how_long_it_has_run() -> None:
 
     line = _due(narrator, 300)
 
-    assert line.branch is progress.Branch.IN_FLIGHT
-    assert line.named == (progress.Step('create', BOX, 300 - 30),)
-    assert (line.more, line.done) == (0, None)
+    assert {'create', BOX, progress.duration(300 - 30)} <= set(_words(line)), line
+    # The display prints what ended, so the line counts nothing.
+    assert _counts(line) == [], line
 
 
 def test_several_in_flight_are_named_longest_first_and_the_rest_counted() -> None:
@@ -108,8 +119,11 @@ def test_several_in_flight_are_named_longest_first_and_the_rest_counted() -> Non
     line = _due(narrator, 100)
 
     longest = sorted(begun, key=begun.__getitem__)[: progress.NAMED]
-    assert line.named == tuple(progress.Step('update', urn, 100 - begun[urn]) for urn in longest)
-    assert line.more == len(begun) - progress.NAMED
+    words = _words(line)
+    assert [word for word in words if word in begun] == longest, line
+    durations = [word for word in words if re.fullmatch(r'(\d+h)?(\d+m)?\d+s', word)]
+    assert durations == [progress.duration(100 - begun[urn]) for urn in longest], line
+    assert _counts(line) == [len(begun) - progress.NAMED], line
 
 
 def test_a_finished_or_failed_step_leaves_the_list_and_a_components_step_is_never_named() -> None:
@@ -125,10 +139,12 @@ def test_a_finished_or_failed_step_leaves_the_list_and_a_components_step_is_neve
 
     line = _due(narrator, 15)
 
-    assert line.named == (progress.Step('refresh', REPO, 15 - 3),)
+    words = _words(line)
+    assert {'refresh', REPO, progress.duration(15 - 3)} <= set(words), line
+    assert BOX not in words and STACK not in words, line
     # The display does not print this run, so the line counts what ended:
     # the refresh that finished and the update that failed.
-    assert (line.done, line.more) == (2, 0)
+    assert _counts(line) == [2], line
 
 
 def test_with_no_step_in_flight_the_engines_silence_is_measured_from_its_last_event() -> None:
@@ -141,15 +157,16 @@ def test_with_no_step_in_flight_the_engines_silence_is_measured_from_its_last_ev
 
     line = _due(narrator, 80)
 
-    assert line.branch is progress.Branch.QUIET
-    assert (line.age, line.named, line.done) == (80 - 20, (), None)
+    words = _words(line)
+    assert progress.duration(80 - 20) in words, line
+    assert BOX not in words, line
+    assert _counts(line) == [], line
 
 
 def test_before_any_event_the_time_since_pulumi_started_is_measured() -> None:
     line = _due(progress.Narrator(PREVIEWING, shown=False, started=1000), 1030)
 
-    assert line.branch is progress.Branch.NO_EVENT_YET
-    assert line.age == 1030 - 1000
+    assert progress.duration(1030 - 1000) in _words(line), line
 
 
 def test_after_the_summary_the_time_since_the_summary_is_measured() -> None:
@@ -164,45 +181,17 @@ def test_after_the_summary_the_time_since_the_summary_is_measured() -> None:
 
     line = _due(narrator, 55)
 
-    assert line.branch is progress.Branch.SUMMARIZED
-    assert line.age == 55 - 10
+    words = _words(line)
+    assert progress.duration(55 - 10) in words, line
+    assert progress.duration(55 - 12) not in words, line
 
 
 def test_lines_that_were_not_events_are_counted_in_the_next_line_and_only_there() -> None:
     narrator = progress.Narrator(PREVIEWING, shown=False, started=0)
     narrator.skip(2)
 
-    assert _due(narrator, 5).skipped == 2
-    assert _due(narrator, 6).skipped == 0
-
-
-@pytest.mark.parametrize(
-    'line',
-    [
-        progress.Line(
-            APPLYING,
-            progress.Branch.IN_FLIGHT,
-            named=(progress.Step('create', BOX, 270), progress.Step('update', REPO, 12)),
-            more=4,
-            done=7,
-            skipped=3,
-        ),
-        progress.Line(PREVIEWING, progress.Branch.QUIET, done=5, age=61, skipped=1),
-        progress.Line(APPLYING, progress.Branch.NO_EVENT_YET, age=30),
-        progress.Line(APPLYING, progress.Branch.SUMMARIZED, age=45),
-    ],
-    ids=lambda line: line.branch.name,
-)
-def test_a_lines_text_carries_each_of_its_fields(line: progress.Line) -> None:
-    said = str(line)
-
-    assert line.doing in said
-    for step in line.named:
-        assert {step.op, step.urn, progress.duration(step.seconds)} <= set(said.replace(',', ' ').split()), said
-    counts = [count for count in (line.more, line.done, line.skipped) if count]
-    assert all(re.search(rf'\b{count}\b', said) for count in counts), said
-    if line.age is not None:
-        assert progress.duration(line.age) in said.split(), said
+    assert _counts(_due(narrator, 5)) == [2]
+    assert _counts(_due(narrator, 6)) == []
 
 
 @pytest.mark.parametrize(
@@ -246,7 +235,7 @@ def test_what_the_display_does_not_print_does_not_hold_a_line(unprinted: dict[st
 
 def test_where_the_display_does_not_print_the_run_a_line_is_due_at_every_tick() -> None:
     narrator = progress.Narrator(PREVIEWING, shown=False, started=0)
-    lines: list[progress.Line | None] = []
+    lines: list[str | None] = []
     for at in (10, 20, 30):
         narrator.feed(_step('resourcePreEvent', 'refresh', f'{REPO}{at}', at))
         lines.append(narrator.due(at + 5))

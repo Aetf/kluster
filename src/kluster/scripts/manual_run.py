@@ -48,7 +48,6 @@ takes the environment and the main check for its read of `physical`.
 from __future__ import annotations
 
 import contextlib
-import enum
 import shlex
 import shutil
 import signal
@@ -80,51 +79,17 @@ HELM_STEERING = ('HELM_', 'PULUMI_K8S_HELM_')
 HELM_HOMES = {'HELM_CONFIG_HOME': 'config', 'HELM_CACHE_HOME': 'cache', 'HELM_DATA_HOME': 'data'}
 
 
-class Unready(enum.Enum):
-    """Why a run by hand may not start: from this working copy, or with these words."""
-
-    #: The forge's `main` answered with no commit.
-    NO_MAIN = 'no main'
-    #: The forge's `main` is not in this repository.
-    MAIN_NOT_FETCHED = 'main not fetched'
-    #: The forge's `main` is fetched and the working copy is not on it.
-    BEHIND_MAIN = 'behind main'
-    #: A file the run reads holds conflict markers: a committed checkpoint,
-    #: which `operator_stack.checkpoint` checks after the ancestry.
-    CONFLICTED = 'conflicted'
-    #: A `git` or `jj` query failed, a stale working copy among them.
-    UNREADABLE = 'unreadable'
-    #: The checkout is under a `.claude/` directory, where workspaces live.
-    UNDER_WORKSPACES = 'under workspaces'
-    #: The temporary directory is inside the checkout.
-    TEMPORARY_IN_CHECKOUT = 'temporary directory in the checkout'
-    #: A word passed through to `pulumi` names a stack, or may.
-    NAMES_A_STACK = 'names a stack'
-    #: A word passed through points `pulumi` at another program or configuration.
-    POINTS_ELSEWHERE = 'points elsewhere'
-
-
-#: A remedy: the commands that clear a refusal, in the order they run.
-Remedy = tuple[tuple[str, ...], ...]
-
-
-def spelled(remedy: Remedy) -> str:
-    """`remedy` as a refusal's sentence names it: each command in backticks, in order."""
-    return ', then '.join(f'`{shlex.join(command)}`' for command in remedy)
+def spelled(*commands: Sequence[str]) -> str:
+    """The commands that clear a refusal, as its sentence names them: each in backticks, in the order they run."""
+    return ', then '.join(f'`{shlex.join(command)}`' for command in commands)
 
 
 class CheckRefused(RuntimeError):
     """A run by hand may not start: from this working copy, or with these words.
 
-    `why` says which, and `remedy` is what clears it, as commands rather than
-    words, so a reader can run them and a case can hold them to the tool's own
-    grammar. The message names the same commands, spelled from `remedy`.
+    Where commands clear it, the message names them, as a reader runs them
+    (`spelled`).
     """
-
-    def __init__(self, message: str, *, why: Unready, remedy: Remedy = ()) -> None:
-        super().__init__(message)
-        self.why: Unready = why
-        self.remedy: Remedy = remedy
 
 
 # --------------------------------------------------------------------------
@@ -152,27 +117,22 @@ def preflight(checkout: Path, *, passthrough: tuple[str, Sequence[str]] | None =
     if '.claude' in checkout.absolute().parts:
         raise CheckRefused(
             f'{checkout} is under a .claude/ directory, which is where jj workspaces live: the slots do not answer '
-            'there. Run from the checkout that holds .credentials/.',
-            why=Unready.UNDER_WORKSPACES,
+            'there. Run from the checkout that holds .credentials/.'
         )
     if passthrough is not None:
         stack, args = passthrough
         if (word := stack_word(args)) is not None:
-            raise CheckRefused(
-                f'`{word}` names a stack, or may: this run is against {stack} alone', why=Unready.NAMES_A_STACK
-            )
+            raise CheckRefused(f'`{word}` names a stack, or may: this run is against {stack} alone')
         if (word := elsewhere_word(args)) is not None:
             raise CheckRefused(
                 f'`{word}` points pulumi at another program or configuration: this run is of the program in '
-                f"{checkout}, under the {stack} stack's own configuration",
-                why=Unready.POINTS_ELSEWHERE,
+                f"{checkout}, under the {stack} stack's own configuration"
             )
     temporary = Path(tempfile.gettempdir())
     if temporary.resolve().is_relative_to(checkout.resolve()):
         raise CheckRefused(
             f'the temporary directory {temporary} is inside {checkout}, where `jj` would snapshot what a run '
-            'writes there: set TMPDIR outside the checkout',
-            why=Unready.TEMPORARY_IN_CHECKOUT,
+            'writes there: set TMPDIR outside the checkout'
         )
 
 
@@ -187,16 +147,13 @@ def require_main(checkout: Path) -> None:
     `git merge-base --is-ancestor` answers 0 when it is, 1 when it is not, and
     128 when the commit is not in this repository at all — the forge's `main`
     never fetched. Every answer but 0 is a refusal, and the remedy is the
-    step that is missing. A forge that cannot be read is a refusal too
-    (`Unready.UNREADABLE`): a run that cannot say which `main` is current
-    does not start.
+    step that is missing. A forge that cannot be read is a refusal too: a
+    run that cannot say which `main` is current does not start.
     """
     listed = _run(['git', 'ls-remote', REMOTE, MAIN], checkout, what="reading the forge's main")
     fields = listed.split()
     if not fields:
-        raise CheckRefused(
-            f'`git ls-remote {REMOTE} {MAIN}` names no commit, so there is no main to start from', why=Unready.NO_MAIN
-        )
+        raise CheckRefused(f'`git ls-remote {REMOTE} {MAIN}` names no commit, so there is no main to start from')
     forge_main = fields[0]
     head = working_copy(checkout)
     answer = sp.run(
@@ -212,19 +169,14 @@ def require_main(checkout: Path) -> None:
     # copy where it is.
     rebase = ('jj', 'rebase', '-b', '@', '-d', f'main@{REMOTE}')
     if answer.returncode == 1:
-        remedy: Remedy = (rebase,)
         raise CheckRefused(
             f"the forge's main ({forge_main[:12]}) is fetched but the working copy is not on it: "
-            f'{spelled(remedy)}, then run again',
-            why=Unready.BEHIND_MAIN,
-            remedy=remedy,
+            f'{spelled(rebase)}, then run again'
         )
     if answer.returncode != 0:
-        remedy = (('jj', 'git', 'fetch'), rebase)
         raise CheckRefused(
-            f"the forge's main ({forge_main[:12]}) is not in this repository: {spelled(remedy)}, then run again",
-            why=Unready.MAIN_NOT_FETCHED,
-            remedy=remedy,
+            f"the forge's main ({forge_main[:12]}) is not in this repository: "
+            f'{spelled(("jj", "git", "fetch"), rebase)}, then run again'
         )
 
 
@@ -247,10 +199,7 @@ def working_copy(checkout: Path) -> str:
 def _run(command: Sequence[str], cwd: Path, *, what: str) -> str:
     completed = sp.run(list(command), cwd=cwd, capture_output=True, text=True, timeout=TIMEOUT, check=False)
     if completed.returncode != 0:
-        raise CheckRefused(
-            f'{what} failed: `{" ".join(command)}`: {completed.stderr.strip() or completed.returncode}',
-            why=Unready.UNREADABLE,
-        )
+        raise CheckRefused(f'{what} failed: `{" ".join(command)}`: {completed.stderr.strip() or completed.returncode}')
     return completed.stdout
 
 

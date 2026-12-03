@@ -14,8 +14,8 @@ For each such run the driver hands `pulumi` an event log of its own
 (`observed`): `--event-log` into a fresh directory outside the checkout, with
 `PULUMI_DEBUG_COMMANDS=true`, the variable the flag is registered under. At
 every `INTERVAL` it reads what the engine appended (`EventLog`) and logs the
-line due (`Narrator`, `Line`): the custom resources' steps in flight and for
-how long, or that the engine has said nothing. It goes to the driver's log, on
+line due (`Narrator`): the custom resources' steps in flight and for how long,
+or that the engine has said nothing. It goes to the driver's log, on
 standard error, never to standard output. **Nothing the driver acts on reads
 that log**: the plan is read from the preview's standard output, the checks
 from the state, the answers from each process's exit code. The layer is a
@@ -47,7 +47,6 @@ for.
 
 from __future__ import annotations
 
-import enum
 import json
 import logging
 import os
@@ -55,7 +54,7 @@ import shutil
 import tempfile
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -103,71 +102,6 @@ def _custom(metadata: Mapping[str, Any]) -> bool:
         if isinstance(state, dict):
             return bool(cast('Mapping[str, Any]', state).get('custom'))
     return False
-
-
-class Branch(enum.Enum):
-    """Which state of the run a line says."""
-
-    #: Custom resources' steps are in flight.
-    IN_FLIGHT = 'in flight'
-    #: No step is in flight, and the engine has been quiet since its last event.
-    QUIET = 'quiet'
-    #: The engine has written no event since `pulumi` started.
-    NO_EVENT_YET = 'no event yet'
-    #: The engine has summarized the run, and `pulumi` has not exited.
-    SUMMARIZED = 'summarized'
-
-
-@dataclass(frozen=True)
-class Step:
-    """A custom resource's step in flight, and how long it has run, in seconds."""
-
-    op: str
-    urn: str
-    seconds: float
-
-
-@dataclass(frozen=True)
-class Line:
-    """A line due, as what it says; `str()` is the line the driver logs."""
-
-    doing: str
-    branch: Branch
-    #: The steps in flight a line names, longest-running first, at most `NAMED`.
-    named: tuple[Step, ...] = ()
-    #: How many more steps are in flight than are named.
-    more: int = 0
-    #: How many steps have ended, said where the display does not print them
-    #: and the line is about steps (in flight, or quiet); otherwise `None`.
-    done: int | None = None
-    #: How long ago the branch's own moment was, in seconds: the last event
-    #: (quiet), `pulumi`'s start (no event yet), or the summary (summarized).
-    #: `None` in flight, where each step has its own.
-    age: float | None = None
-    #: Lines of the event log that were not events, since the line before.
-    skipped: int = 0
-
-    def __str__(self) -> str:
-        line = f'still {self.doing}: {self._state()}'
-        if self.skipped:
-            line += (
-                ' (1 line of the event log was not an event)'
-                if self.skipped == 1
-                else f' ({self.skipped} lines of the event log were not events)'
-            )
-        return line
-
-    def _state(self) -> str:
-        age = duration(self.age or 0)
-        if self.branch is Branch.SUMMARIZED:
-            return f'the engine summarized the run {age} ago, and pulumi has not exited'
-        if self.branch is Branch.NO_EVENT_YET:
-            return f'no event from the engine yet, {age} after pulumi started'
-        finished = '' if self.done is None else f'{self.done} step{"" if self.done == 1 else "s"} done; '
-        if self.branch is Branch.QUIET:
-            return f'{finished}no step in flight, and no event from the engine for {age}'
-        named = ', '.join(f'{step.op} {step.urn} for {duration(step.seconds)}' for step in self.named)
-        return finished + named + (f', and {self.more} more in flight' if self.more else '')
 
 
 @dataclass
@@ -221,7 +155,7 @@ class Narrator:
         """Count lines of the log that were not events, to say in the next line due."""
         self.skipped += count
 
-    def due(self, now: float) -> Line | None:
+    def due(self, now: float) -> str | None:
         """The line due at `now`, or `None`; either way the tick is taken."""
         printed, self._printed = self._printed, False
         if self.shown and printed:
@@ -230,21 +164,33 @@ class Narrator:
         self.skipped = 0
         return line
 
-    def _line(self, now: float) -> Line:
-        said = Line(doing=self.doing, branch=Branch.IN_FLIGHT, skipped=self.skipped)
+    def _line(self, now: float) -> str:
+        line = f'still {self.doing}: {self._state(now)}'
+        if self.skipped:
+            line += (
+                ' (1 line of the event log was not an event)'
+                if self.skipped == 1
+                else f' ({self.skipped} lines of the event log were not events)'
+            )
+        return line
+
+    def _state(self, now: float) -> str:
+        """Where the run stands at `now`: summarized, before any event, quiet, or with steps in flight.
+
+        Where the display does not print the run, a line about steps leads
+        with how many have ended.
+        """
         if self.summarized is not None:
-            return replace(said, branch=Branch.SUMMARIZED, age=now - self.summarized)
+            return f'the engine summarized the run {duration(now - self.summarized)} ago, and pulumi has not exited'
         if self.last_event is None:
-            return replace(said, branch=Branch.NO_EVENT_YET, age=now - self.started)
-        said = replace(said, done=None if self.shown else self.done)
+            return f'no event from the engine yet, {duration(now - self.started)} after pulumi started'
+        finished = '' if self.shown else f'{self.done} step{"" if self.done == 1 else "s"} done; '
         if not self.in_flight:
-            return replace(said, branch=Branch.QUIET, age=now - self.last_event)
+            return f'{finished}no step in flight, and no event from the engine for {duration(now - self.last_event)}'
         longest = sorted(self.in_flight.items(), key=lambda item: item[1])
-        return replace(
-            said,
-            named=tuple(Step(op, urn, now - since) for (urn, op), since in longest[:NAMED]),
-            more=max(0, len(longest) - NAMED),
-        )
+        named = ', '.join(f'{op} {urn} for {duration(now - since)}' for (urn, op), since in longest[:NAMED])
+        more = len(longest) - NAMED
+        return finished + named + (f', and {more} more in flight' if more > 0 else '')
 
 
 @dataclass

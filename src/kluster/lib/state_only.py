@@ -64,9 +64,10 @@ or exists only so that they can be read, in either caller. Today that is:
     of console scripts, and every step that runs `stack-plan`;
 -   in `src/kluster/scripts/operator_stack/driver.py`, how `Run._unrefreshed`
     reads the preview: the document and the event log, the temporary
-    directory that holds the log, the section it prints, and the refusals
-    only that reading makes (`Why.UNREFRESHED_UNREADABLE`); and the
-    sentences that say so in
+    directory that holds the log, the section it prints, and the refusal
+    only that reading makes, of a document or an event log that does not
+    say what an `up` writes (`Unreadable`, refused as `driver.Refused`);
+    and the sentences that say so in
     the docstrings of the module, `Pulumi` (why the preview is given no
     `doing`), `Run.plan`, `Run.up` and `Run._unrefreshed`;
 -   `src/kluster/scripts/operator_stack/progress.py`'s paragraph on why
@@ -91,7 +92,7 @@ or exists only so that they can be read, in either caller. Today that is:
 **The driver's second preview itself is the driver's own and outlives the
 layer**: the preview without a refresh, made where the refreshed one plans
 no step (`Run.plan`, `Run.up`), `Preview.stepped`, the verdict that combines
-the two, `Why.UNREFRESHED_FAILED`, and the rule framework/pulumi.md §3.3
+the two, the driver's refusal of a failed exit, and the rule framework/pulumi.md §3.3
 states, that a value only the refresh moved is not planned on its own.
 
 **It is removed when the pinned CLI offers a preview whose exit status
@@ -135,14 +136,14 @@ stands in this docstring alone, where a pin bump's reviewer reads it.
     modules, the driver's fake-`pulumi` cases of the second preview's fields
     and of the refusals only its reading makes, with `Unrefreshed` and
     `SUMMARY`, the case that holds the preview is given no `doing`, the
-    `DEBUG_COMMANDS_ENV` entry of `SET_BY_THE_DRIVER`, the two `Why` members
-    of the reading, `progress.py`'s paragraph on the preview's narration, and
+    `DEBUG_COMMANDS_ENV` entry of `SET_BY_THE_DRIVER`, `progress.py`'s
+    paragraph on the preview's narration, and
     the testing.md §8 paragraph and census entry;
 -   **rewrites** the command in every step that runs `stack-plan`;
     `Run._unrefreshed`, to run `pulumi preview --expect-no-changes` with no
     refresh and read 0, 7 or anything else, keeping `REFUSED`, now its own,
-    and `Why.UNREFRESHED_FAILED`; the refusal case of a failed exit, which
-    keeps that member; the sentences of the driver's docstrings named
+    and its refusal of a failed exit; the refusal case of a failed exit; the
+    sentences of the driver's docstrings named
     above; `FakePulumi.events`, `_without_refresh` and
     `previewed_without_refresh`, to answer that preview by its exit alone;
     `AsTheBox.events`; the real-engine cases' section assertions, to the

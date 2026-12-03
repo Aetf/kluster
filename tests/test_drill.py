@@ -677,7 +677,7 @@ def test_the_termination_is_refused_from_a_working_copy_that_left_main_during_th
     def moved(checkout: Path) -> None:
         checks.append(checkout)
         if len(checks) > 1:
-            raise manual_run.CheckRefused("the forge's main moved", why=manual_run.Unready.BEHIND_MAIN)
+            raise manual_run.CheckRefused("the forge's main moved")
 
     assert drill.run('3', require_main=moved) == cli.STOPPED
 
@@ -1128,7 +1128,7 @@ def test_the_sitting_is_refused_from_a_working_copy_that_left_main_during_the_wa
     def moved(checkout: Path) -> None:
         checks.append(checkout)
         if len(checks) > 1:
-            raise manual_run.CheckRefused("the forge's main moved", why=manual_run.Unready.BEHIND_MAIN)
+            raise manual_run.CheckRefused("the forge's main moved")
 
     assert drill.run('9', require_main=moved) == cli.STOPPED
 
