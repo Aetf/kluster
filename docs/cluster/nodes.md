@@ -866,7 +866,8 @@ migration.md Wave C the window).
     Changing the size is an edit to `HOMELAB_MEMORY_GIB` or
     `HOMELAB_VCPUS` in `kluster.conventions.homelab` and an apply of
     `physical`, which replaces the domain: the node restarts, and its
-    disk, a resource of its own, survives.
+    disk, a resource of its own, survives. The pods on the node stop
+    with it, so a resize is made in a window drained for it.
 -   **Addressing**: the worker sits on the **dedicated cluster VLAN**
     (id 7, `192.168.70.0/24`) rather than the host's untagged server
     LAN, at the static address **`192.168.70.10`** — the network shape
