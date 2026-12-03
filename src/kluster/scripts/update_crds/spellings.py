@@ -43,11 +43,7 @@ import keyword
 from collections import defaultdict
 from typing import Any, cast
 
-__all__ = ('Ambiguous', 'drop_extra_spellings', 'python_name')
-
-
-class Ambiguous(RuntimeError):
-    """Two or more properties of one schema take one Python name, and none, or several, of them is camelCase."""
+__all__ = ('drop_extra_spellings', 'python_name')
 
 
 def python_name(name: str) -> str:
@@ -151,7 +147,7 @@ def _drop(schema: dict[str, Any], properties: dict[str, Any], *, definition: str
             continue
         camel = [name for name in names if '_' not in name]
         if len(camel) != 1:
-            raise Ambiguous(
+            raise RuntimeError(
                 f'{definition}: the properties {", ".join(names)} of {path} all take the Python name {python}, '
                 f'and {len(camel)} of them, not one, is camelCase, so there is no spelling to keep'
             )

@@ -52,11 +52,9 @@ from tqdm import tqdm
 
 from kluster.lib import source_files
 from kluster.lib.versions import CHART, MANIFEST, SOURCE, ChartPin, Floor, ProjectFile, Versions, read_project
-from kluster.scripts.update_crds import cli, pins, record, sources, spellings, values
+from kluster.scripts.update_crds import cli, pins, record, sources, values
 from kluster.scripts.update_crds.values import (
     CustomResourceSpec,
-    MissingDefinition,
-    MissingParent,
     ValuePaths,
     read_chart,
 )
@@ -222,7 +220,7 @@ def test_select_crds_refuses_a_shared_python_name_with_no_one_camel_case_spellin
 """
     )
 
-    with pytest.raises(spellings.Ambiguous, match=r'widgets\.example\.com.*podIP, podIp.*pod_ip'):
+    with pytest.raises(RuntimeError, match=r'widgets\.example\.com.*podIP, podIp.*pod_ip'):
         _ = sources.select_crds([document])
 
 
@@ -612,7 +610,7 @@ def test_a_declared_pass_through_whose_definition_the_chart_does_not_ship_stops_
     (directory / 'crds').mkdir()
     _ = (directory / 'crds' / 'crd.yaml').write_text(PASSED_THROUGH_DEFINITION)
 
-    with pytest.raises(MissingDefinition):
+    with pytest.raises(LookupError):
         read_chart(directory)
 
 
@@ -655,7 +653,7 @@ def test_a_declared_template_read_below_a_key_the_chart_lacks_stops_the_read(
     """An entry a bump left behind is refused rather than opening a key the chart dropped."""
     monkeypatch.setattr(values, 'TEMPLATE_READ', {'stack': {('resource', 'limits'): True}})
 
-    with pytest.raises(MissingParent):
+    with pytest.raises(LookupError):
         read_chart(_commented_chart(tmp_path / 'stack'))
 
 

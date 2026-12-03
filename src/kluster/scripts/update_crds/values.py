@@ -102,14 +102,6 @@ TEMPLATE_READ: Mapping[str, Mapping[tuple[str, ...], bool]] = {
 }
 
 
-class MissingDefinition(LookupError):
-    """A map a chart is declared to pass through names a definition the chart does not ship."""
-
-
-class MissingParent(LookupError):
-    """A path a chart's templates are declared to read sits below a key the chart does not have."""
-
-
 @dataclass(frozen=True)
 class ValuePaths:
     """The paths one chart has, and the free-form maps among them."""
@@ -252,9 +244,7 @@ def _spec_schema(directory: Path, spec: CustomResourceSpec) -> Mapping[str, obje
                 found = schema.get('properties', {}).get('spec') if isinstance(schema, Mapping) else None
                 if isinstance(found, Mapping):
                     return found
-    raise MissingDefinition(
-        f'{directory.name} ships no definition of {spec.kind}.{spec.group} {spec.version} with a spec'
-    )
+    raise LookupError(f'{directory.name} ships no definition of {spec.kind}.{spec.group} {spec.version} with a spec')
 
 
 def _read(directory: Path) -> dict[tuple[str, ...], bool]:
@@ -311,7 +301,7 @@ def _template_read(directory: Path, found: dict[tuple[str, ...], bool]) -> None:
     for path, free_form in TEMPLATE_READ.get(str(name), {}).items():
         parent = path[:-1]
         if parent and parent not in found:
-            raise MissingParent(f'{directory.name} has no {SEPARATOR.join(parent)} to read {path[-1]} below')
+            raise LookupError(f'{directory.name} has no {SEPARATOR.join(parent)} to read {path[-1]} below')
         found[path] = found.get(path, False) or free_form
 
 

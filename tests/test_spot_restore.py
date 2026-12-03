@@ -60,8 +60,7 @@ from kluster.components.apps.storage import Database, Engine, SpotRestoreImages,
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.backup import STANDARD
 from kluster.lib.k8s import UNCONSTRAINED
-from kluster.lib.versions import ProjectFile, Versions
-from kluster.scripts.update_crds import sources
+from kluster.lib.versions import Versions, read_project
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -145,7 +144,7 @@ def _named(monitor: Recorder, typ: str, namespace: str) -> dict[str, Any]:
 
 def test_the_mover_pin_is_the_release_of_the_volsync_chart_pin() -> None:
     """The controller expects its own release's mover, and renovate moves the image and the chart in separate managers."""
-    versions = Versions(ProjectFile(sources.read_config(ROOT / 'Pulumi.yaml')))
+    versions = Versions(read_project(ROOT / 'Pulumi.yaml'))
     assert pinned(MOVER).tag == versions.chart['volsync'].version
 
 

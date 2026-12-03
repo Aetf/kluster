@@ -238,7 +238,7 @@ facts about them.
     order backwards: the reader goes before the ciphertext and the row,
     or with them. A reader merged ahead of its ciphertext stops at its
     read, in its own preview, naming the value, its namespace and the
-    command that seals it (`kluster.lib.k8s.AbsentSealedValue`).
+    command that seals it (`kluster.lib.k8s.sealed_ciphertext`).
 
     **The operator stacks are encrypted apart, under the operator
     passphrase.** An operator stack is one no CI job runs

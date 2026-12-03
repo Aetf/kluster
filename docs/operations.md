@@ -315,8 +315,10 @@ preview with `denydefaultprovider not registered`.
     A stale copy keeps opening the cluster only while the certificate it
     carries is valid and its authority still trusted. Past that, both
     stacks fail to authenticate to the API server until the copy is
-    made. That is a provider error, not `UnusableKubeconfig`, which
-    refuses a copy by its form and never by its certificate's date: one
+    made. That is a provider error, not the programs' own refusal of the
+    copy (`kluster.lib.k8s.kubeconfig_from`,
+    `client_certificate_expiry`), which refuses it by its form and never
+    by its certificate's date: one
     that is absent, blank or the unknown sentinel, and, in `k8s-base`,
     one that is no YAML or carries no embedded client certificate.
     The copy in `apps`'s configuration is not watched apart from

@@ -55,7 +55,6 @@ from kluster.lib.k8s import (
     HOME_NODE_SELECTOR_JSON,
     KUBECONFIG_KEY,
     UNCONSTRAINED,
-    AbsentSealedValue,
     BackedVolumeBesideNodeVolume,
     Constraints,
     Keeper,
@@ -63,8 +62,6 @@ from kluster.lib.k8s import (
     NodeRequirement,
     PortedSecret,
     TwoBackedVolumes,
-    UnusableKubeconfig,
-    VolumeOffBinder,
     at_home,
     client_certificate_expiry,
     kept,
@@ -1116,7 +1113,7 @@ def test_a_value_the_stack_does_not_hold_stops_the_run_naming_the_command_that_s
     command that seals it, so the operator runs that command rather than
     searching the register for the row.
     """
-    from kluster.lib.k8s import AbsentSealedValue, sealed_ciphertext
+    from kluster.lib.k8s import sealed_ciphertext
 
     others = {
         other.name: dict.fromkeys(other.keys, 'AgB-other')
@@ -1125,7 +1122,7 @@ def test_a_value_the_stack_does_not_hold_stops_the_run_naming_the_command_that_s
     }
     configured = others if held == 'every other value' else None
 
-    with pytest.raises(AbsentSealedValue) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = sealed_ciphertext(value, configured)
 
     message = str(refused.value)
@@ -1185,7 +1182,7 @@ def test_a_ported_secret_is_read_back_from_where_its_path_says_it_is_held() -> N
 )
 def test_an_absent_ported_secret_stops_the_run_naming_the_copy_that_brings_it(configured: object) -> None:
     """The refusal names the Secret, and sends the operator to the legacy cluster rather than to a sealing command."""
-    with pytest.raises(AbsentSealedValue) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = sealed_ciphertext(PORTED, configured)
 
     message = str(refused.value)
@@ -1440,7 +1437,7 @@ def test_a_kubeconfig_whose_user_authenticates_with_no_embedded_certificate_is_r
     The refusal names the user and the command that replaces the copy, and
     nothing it reports carries a credential the kubeconfig holds.
     """
-    with pytest.raises(UnusableKubeconfig, match=re.escape(repr(USER))) as refused:
+    with pytest.raises(ValueError, match=re.escape(repr(USER))) as refused:
         _ = client_certificate_expiry(kubeconfig(cast('dict[str, str]', user)))
     assert FILLED_BY in str(refused.value)
     assert CREDENTIAL not in reported(refused.value)
@@ -1462,7 +1459,7 @@ def test_a_kubeconfig_with_no_current_users_certificate_to_read_is_refused(field
     else:
         edited[field] = value
 
-    with pytest.raises(UnusableKubeconfig) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = client_certificate_expiry(json.dumps(edited))
     assert FILLED_BY in str(refused.value)
 
@@ -1473,7 +1470,7 @@ def test_a_kubeconfig_that_is_no_yaml_is_refused_without_repeating_it() -> None:
     Read as the run reports the refusal, chain and all, since an exception
     the refusal were raised from or during would be printed beside it.
     """
-    with pytest.raises(UnusableKubeconfig) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = client_certificate_expiry(f'users: [{CREDENTIAL}')
     assert FILLED_BY in str(refused.value)
     assert CREDENTIAL not in reported(refused.value)
@@ -1683,7 +1680,7 @@ def test_a_volume_beside_a_constraint_its_binder_was_not_given_is_refused_naming
     """The binder may bind the volume first on a node the constraint refuses, and the pod, which needs both, would run nowhere."""
     volume = kept(keeper, 'the data', binder_held_to=binder_held_to)
 
-    with pytest.raises(VolumeOffBinder) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = volume & constraint if order == 'volume first' else constraint & volume
 
     assert 'the data' in str(refused.value)

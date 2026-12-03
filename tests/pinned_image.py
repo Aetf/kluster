@@ -58,8 +58,7 @@ from pathlib import Path
 import process_sessions
 import pytest
 
-from kluster.lib.versions import ImagePin, ProjectFile, Versions
-from kluster.scripts.update_crds import sources
+from kluster.lib.versions import ImagePin, Versions, read_project
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -154,7 +153,7 @@ TOO_MANY_REQUESTS = re.compile(r'too\s*many\s*requests', re.IGNORECASE)
 
 def pinned(name: str) -> ImagePin:
     """The image `versions:image-<name>` pins in `Pulumi.yaml`, the reference the deployment pulls."""
-    return Versions(ProjectFile(sources.read_config(ROOT / 'Pulumi.yaml'))).image[name]
+    return Versions(read_project(ROOT / 'Pulumi.yaml')).image[name]
 
 
 def require_podman(why: str) -> None:

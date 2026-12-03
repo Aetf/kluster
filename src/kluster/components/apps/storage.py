@@ -61,7 +61,7 @@ given, so the composition is refused (`kluster.lib.k8s.TwoBackedVolumes`,
 `BackedVolumeBesideNodeVolume`), and so is a constraint composed onto a
 backed claim's constraints that its mover was not given: a site, an
 architecture or a device the claim was not handed
-(`kluster.lib.k8s.VolumeOffBinder`; cluster/storage.md §3.1).
+(`kluster.lib.k8s.Constraints`; cluster/storage.md §3.1).
 
 **The `Claim` says what the workload's pod carries for it.** Its
 `constraints` are the workload's with the claim's own hold composed in
@@ -92,11 +92,11 @@ The destination's mover is the
 new claim's first consumer, so it binds the claim in the workload's stead,
 and it carries `moving_to` beside the claim's binder requirements; a
 `moving_to` that gives one of their labels another value is refused, since
-no node admits both (`MoveOffBinder`). Whatever its class and retention,
+no node admits both. Whatever its class and retention,
 the new claim's hold is a moving volume's
 (`kluster.lib.k8s.Keeper.MOVING_VOLUME`), which records what the destination
 was given, so a constraint composed onto the `Claim`'s constraints that the
-destination was not given is refused (`kluster.lib.k8s.VolumeOffBinder`). **A claim is moved only while it is
+destination was not given is refused (`kluster.lib.k8s.Constraints`). **A claim is moved only while it is
 the one claim on a node its pod mounts**, and two claims of one pod are not
 moved together: the pod's second claim stays bound where it is, and a second
 move's destination is placed apart from the first's, so after the finish
@@ -184,7 +184,6 @@ __all__ = (
     'Database',
     'Engine',
     'Move',
-    'MoveOffBinder',
     'NasClaim',
     'Off',
     'Seed',
@@ -397,10 +396,6 @@ def claim_name(name: str, generation: int) -> str:
     return f'{name}-g{generation}'
 
 
-class MoveOffBinder(ValueError):
-    """A move to a label value the workload's binder requirements refuse: the destination, which binds the new claim, would admit no node."""
-
-
 @dataclass(frozen=True)
 class Move:
     """What a copy adds: the claim being copied, and the source and destination that copy it."""
@@ -564,7 +559,7 @@ def claim(
     :param moving_to: The node labels the new generation's claim is made on,
         which the destination's mover selects beside the binder requirements
         of `constraints`; set for the copy alone. A label those requirements
-        fix to another value is refused (`MoveOffBinder`).
+        fix to another value is refused.
     :param stopped: The match labels of the workload's pod selector, the
         value its `spec.selector.match_labels` is built from; required with
         `moving_to`, and refused empty, which would select every pod of the
@@ -763,7 +758,7 @@ def claim_hold(
     claim no running pod uses wherever its own affinity admits. The hold of
     a claim with a binder records `binder_held_to`, the requirements the
     binder carries, so a constraint whose requirement they leave out is
-    refused beside it (`kluster.lib.k8s.VolumeOffBinder`).
+    refused beside it (`kluster.lib.k8s.Constraints`).
     """
     if moving:
         return kept(
@@ -819,7 +814,7 @@ def _copy(
         if it.key in moving_to and moving_to[it.key] != it.value
     ]
     if contrary:
-        raise MoveOffBinder(
+        raise ValueError(
             f'{resource_name}: {name!r} is moved to {"; ".join(contrary)}, so no node admits the destination '
             'that binds its new claim'
         )

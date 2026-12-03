@@ -61,7 +61,6 @@ from kluster.lib.k8s import (
     MovingVolumeBesideVolume,
     NodeRequirement,
     TwoBackedVolumes,
-    VolumeOffBinder,
     at_home,
     kept,
     on_architecture,
@@ -606,7 +605,7 @@ async def test_a_device_composed_onto_a_backed_claims_constraints_after_it_was_m
     """Its mover was not held to the nodes that offer the device, so it may bind the claim on a node without it."""
     made, _ = await _backed(HOME)
 
-    with pytest.raises(VolumeOffBinder) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = made.constraints & DEVICE
 
     assert 'requests a device of the test' in str(refused.value)
@@ -702,7 +701,7 @@ def test_a_move_to_a_label_value_its_workloads_binder_requirements_refuse_is_ref
     constraints: Constraints, moving_to: dict[str, str]
 ) -> None:
     """The destination is held to both, and no node carries two values of one label: it would never be scheduled."""
-    with pytest.raises(storage.MoveOffBinder):
+    with pytest.raises(ValueError):
         _ = claim(
             'astray',
             'data',
@@ -780,7 +779,7 @@ async def test_a_device_composed_onto_a_moved_claims_constraints_after_it_was_ma
     """
     made = await _moved(HOME, retention)
 
-    with pytest.raises(VolumeOffBinder) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = made.constraints & DEVICE if order == 'claim first' else DEVICE & made.constraints
 
     assert 'requests a device of the test' in str(refused.value)

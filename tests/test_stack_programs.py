@@ -41,7 +41,7 @@ from pulumi.runtime.rpc import UNKNOWN as UNKNOWN_SENTINEL
 from referenced_stack import reading_back
 
 from kluster import conventions, stacks
-from kluster.lib.k8s import KUBECONFIG_KEY, AbsentSealedValue, UnusableKubeconfig
+from kluster.lib.k8s import KUBECONFIG_KEY
 from kluster.lib.stack_addresses import Held, UnusableAddressOutput
 from kluster.stacks import apps
 
@@ -269,7 +269,7 @@ async def test_a_stack_with_no_kubeconfig_configured_stops_the_run_naming_the_co
     Not `require_secret`'s refusal, which tells the operator to `pulumi config
     set` a value by hand: the copy is a command, and the refusal names it.
     """
-    with pytest.raises(UnusableKubeconfig) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = await declare(name, kubeconfig=None)
 
     assert FILLED_BY in filled_by(str(refused.value))
@@ -290,7 +290,7 @@ async def test_a_configured_kubeconfig_that_is_not_one_stops_the_run(name: str, 
     """
     value, named = UNUSABLE[found]
 
-    with pytest.raises(UnusableKubeconfig, match=named) as refused:
+    with pytest.raises(ValueError, match=named) as refused:
         _ = await declare(name, kubeconfig=value)
 
     assert FILLED_BY in filled_by(str(refused.value))
@@ -315,7 +315,7 @@ async def test_a_sealed_value_the_stack_does_not_hold_stops_k8s_base_at_its_read
     or read only where something else is present, would let the run go on
     and declare a consumer of a Secret that is not there.
     """
-    with pytest.raises(AbsentSealedValue) as refused:
+    with pytest.raises(ValueError) as refused:
         _ = await declare(conventions.STACK_NAMES.k8s_base, sealed=sealed_without(value))
 
     assert f'{value.name!r} ({value.namespace})' in str(refused.value)

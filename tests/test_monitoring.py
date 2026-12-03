@@ -1852,10 +1852,9 @@ def test_the_stores_images_are_the_release_the_chart_runs_the_recent_store_at(pi
     moves the chart and the three pins in one pull request, which is red here
     until a chart release records the images' release.
     """
-    from kluster.lib.versions import ProjectFile, Versions
-    from kluster.scripts.update_crds import sources
+    from kluster.lib.versions import Versions, read_project
 
-    pinned = Versions(ProjectFile(sources.read_config(ROOT / 'Pulumi.yaml'))).image[pin]
+    pinned = Versions(read_project(ROOT / 'Pulumi.yaml')).image[pin]
     recorded = json.loads(APP_VERSIONS.read_text())['versions:chart-victoria-metrics-k8s-stack']['appVersion']
 
     assert pinned.tag == recorded
@@ -1876,10 +1875,9 @@ def test_renovate_moves_every_pin_held_to_the_charts_release_with_the_chart_in_a
     """
     import tomllib
 
-    from kluster.lib.versions import OCI_SCHEME, ProjectFile, Versions
-    from kluster.scripts.update_crds import sources
+    from kluster.lib.versions import OCI_SCHEME, Versions, read_project
 
-    pinned = Versions(ProjectFile(sources.read_config(ROOT / 'Pulumi.yaml')))
+    pinned = Versions(read_project(ROOT / 'Pulumi.yaml'))
     images = sorted(pinned.image[name].repository for name in AT_THE_CHARTS_RELEASE)
     tools: dict[str, Any] = tomllib.loads((ROOT / 'mise.toml').read_text())['tools']
     # The pin that puts `vmalert-tool` on the path: the subject of the test
