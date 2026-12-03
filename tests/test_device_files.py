@@ -17,7 +17,6 @@ tests exercise is the real ordering rather than an attribute set by hand.
 from __future__ import annotations
 
 import asyncio
-import inspect
 import itertools
 import os
 import re
@@ -26,7 +25,7 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any, final, get_origin
+from typing import Any, final
 
 import asyncssh
 import process_sessions
@@ -41,7 +40,7 @@ from mock_monitor import Recorder, declaring, run_with
 from pulumi.runtime import rpc
 from serialized_provider import serialized
 
-from kluster.lib.secret import Secret
+from kluster.lib.secret import marked
 from kluster.providers.configured import FINGERPRINT_LENGTH, PROVIDER_VERSION, SESSION
 from kluster.providers.device_files import paths, provider, ssh
 
@@ -2559,20 +2558,6 @@ def test_a_path_a_shell_would_mangle_is_quoted_in_the_pull_and_the_unpack() -> N
 ##
 
 
-def _marked(resource: type) -> set[str]:
-    """The output properties a resource class declares `Annotated[..., Secret]`, read off its annotations.
-
-    Read here rather than through `provider.secret_outputs`, so that the case
-    below holds the provider's reading against a second one.
-    """
-    declared = inspect.get_annotations(resource, eval_str=True)
-    return {
-        name
-        for name, annotation in declared.items()
-        if get_origin(annotation) is Annotated and Secret in getattr(annotation, '__metadata__', ())
-    }
-
-
 #: Each resource the module fixture declares, by the class it is: the file
 #: declared secret, since a file's marked properties are kept out on request.
 DECLARED = {
@@ -2594,12 +2579,12 @@ def test_every_marked_output_is_kept_out_of_plain_state(stack: Recorder, name: s
     """
     kept_out = set(stack.options_of(name).additionalSecretOutputs)
 
-    assert _marked(resource) <= kept_out, f'{name} leaves {sorted(_marked(resource) - kept_out)} in plain state'
+    assert marked(resource) <= kept_out, f'{name} leaves {sorted(marked(resource) - kept_out)} in plain state'
 
 
 def test_some_output_is_marked() -> None:
     """The reading found the marker: with nothing marked, the case above would pass by holding nothing."""
-    assert any(_marked(resource) for resource in DECLARED.values())
+    assert any(marked(resource) for resource in DECLARED.values())
 
 
 def test_a_file_not_declared_secret_keeps_its_content_readable(stack: Recorder) -> None:

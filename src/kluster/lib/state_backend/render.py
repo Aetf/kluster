@@ -15,21 +15,20 @@ this package, so a render needs the package and nothing around it.
 
 from __future__ import annotations
 
-import enum
 import hashlib
 import json
 import logging
 import subprocess as sp
 from dataclasses import dataclass, field, fields
 from importlib import resources
-from typing import Annotated, Any
+from typing import Annotated
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from kluster.lib import config as lib_config
 from kluster.lib import templates
-from kluster.lib.secret import Secret
+from kluster.lib.secret import Secret, marked
 
 from . import settings, state
 
@@ -62,46 +61,6 @@ def operator_keys() -> tuple[str, ...]:
         return lib_config.lines(path, 'the appliance operator keys')
 
 
-class Digested(enum.Enum):
-    """How one field of the machine enters the bill of materials the box carries.
-
-    The stack's instance carries a digest per component in its
-    `extendedMetadata`, in the clear (`bill_of_materials`), and a secret must
-    not be digested as its value. `NEVER` is therefore the enum's name for
-    "this field is a secret", which is why it decides the repr and the
-    record's equality as well as the digest.
-    """
-
-    #: The value itself, JSON-encoded. The default, and the safe one.
-    VALUE = 'value'
-    #: Not digested as its value, because the value is a secret: its digest
-    #: would travel in cloud metadata and its repr would travel in a
-    #: transcript. A secret with a public half is read by that half instead.
-    NEVER = 'never'
-
-
-def _digested(how: Digested = Digested.VALUE) -> Any:
-    """Declare a `Machine` field's digest treatment beside the field itself.
-
-    The rule travels with the name it applies to, so renaming a field cannot
-    leave a rule pointing at nothing — which for a `NEVER` field would mean
-    putting a secret's digest into cloud metadata.
-
-    A `NEVER` field is kept out of the repr and out of comparison by the same
-    declaration, so a secret added to this record later is covered by saying
-    the one thing its author has to say anyway rather than by remembering two
-    more annotations. Comparison is the half a failed assertion reads: pytest
-    prints every compared field that differs, repr or no repr.
-
-    The field's type carries the `Secret` marker as well, which is what the
-    repr checks find it by (`kluster.lib.secret`). The two say one thing
-    twice, and the checks hold the direction that matters: a marked field
-    declared anything but `NEVER` keeps its repr and fails there.
-    """
-    secret = how is Digested.NEVER
-    return field(metadata={'digest': how}, repr=not secret, compare=not secret)
-
-
 @dataclass(frozen=True)
 class Machine:
     """Everything the Butane template needs: the machine, as values.
@@ -113,50 +72,50 @@ class Machine:
     two lists together.
     """
 
-    operator_keys: tuple[str, ...] = _digested()
-    postgres_uid: int = _digested()
-    postgres_image: str = _digested()
-    shared_buffers_mib: int = _digested()
-    pgbouncer_image: str = _digested()
-    pgbouncer_uid: int = _digested()
-    pgbouncer_gid: int = _digested()
+    operator_keys: tuple[str, ...]
+    postgres_uid: int
+    postgres_image: str
+    shared_buffers_mib: int
+    pgbouncer_image: str
+    pgbouncer_uid: int
+    pgbouncer_gid: int
     #: The pooler's cap on the statements Postgres runs at once, the clients
     #: it holds, and how long a client waits for a statement beyond the cap
     #: before it is refused, in seconds.
-    pool_cap: int = _digested()
-    max_clients: int = _digested()
-    pool_wait_seconds: int = _digested()
-    port: int = _digested()
-    database: str = _digested()
-    session_database: str = _digested()
-    ci_role: str = _digested()
-    operator_role: str = _digested()
-    upkeep_role: str = _digested()
+    pool_cap: int
+    max_clients: int
+    pool_wait_seconds: int
+    port: int
+    database: str
+    session_database: str
+    ci_role: str
+    operator_role: str
+    upkeep_role: str
     #: The CA's certificate; its private half stays in the escrow.
-    ca_cert: str = _digested()
+    ca_cert: str
     #: The server's certificate, for the reserved address. Rotating it, and the
     #: key below with it, is a reissue into the stack's configuration and then
     #: the replacement `--force` asks for.
-    server_cert: str = _digested()
-    server_key: Annotated[str, Secret] = _digested(Digested.NEVER)
+    server_cert: str
+    server_key: Annotated[str, Secret] = field(repr=False, compare=False)
     #: The box's SSH identity, in OpenSSH's own private-key format. Its public
     #: half is what `state-backend ssh` pins the connection against, committed
     #: beside the template.
-    ssh_host_key: Annotated[str, Secret] = _digested(Digested.NEVER)
-    age_recipients: tuple[str, ...] = _digested()
-    age_url: str = _digested()
-    age_sha256: str = _digested()
-    b2_dump_key_id: str = _digested()
+    ssh_host_key: Annotated[str, Secret] = field(repr=False, compare=False)
+    age_recipients: tuple[str, ...]
+    age_url: str
+    age_sha256: str
+    b2_dump_key_id: str
     #: A credential. Its identity is `b2_dump_key_id`, which moves with it;
     #: hashing the secret into cloud metadata buys nothing.
-    b2_dump_key: Annotated[str, Secret] = _digested(Digested.NEVER)
-    b2_bucket_id: str = _digested()
-    b2_prefix: str = _digested()
-    dump_script: str = _digested()
-    dump_schedule: str = _digested()
-    reboot_day: str = _digested()
-    reboot_time: str = _digested()
-    reboot_window_minutes: int = _digested()
+    b2_dump_key: Annotated[str, Secret] = field(repr=False, compare=False)
+    b2_bucket_id: str
+    b2_prefix: str
+    dump_script: str
+    dump_schedule: str
+    reboot_day: str
+    reboot_time: str
+    reboot_window_minutes: int
 
 
 @dataclass(frozen=True)
@@ -299,6 +258,11 @@ def _server_public_key(values: Machine) -> str:
     )
 
 
+#: The fields of `Machine` that carry credential material: those its
+#: declaration marks (`kluster.lib.secret`). The bill of materials travels in
+#: cloud metadata in the clear, so none of these is digested as its value.
+_SECRETS = marked(Machine)
+
 #: How the stack's bill of materials reads each secret field: by its public
 #: half, which names the key without being it. The dump key's secret has none,
 #: and is read through its id (`b2_dump_key_id`), which moves with it.
@@ -323,9 +287,8 @@ def bill_of_materials(values: Machine) -> dict[str, str]:
     """
     parts = {'butane': machine_file(TEMPLATE)}
     for spec in fields(values):
-        value = getattr(values, spec.name)
-        if spec.metadata.get('digest', Digested.VALUE) is not Digested.NEVER:
-            parts[spec.name] = json.dumps(value, sort_keys=True, default=str)
+        if spec.name not in _SECRETS:
+            parts[spec.name] = json.dumps(getattr(values, spec.name), sort_keys=True, default=str)
         elif (public := _PUBLIC_HALVES.get(spec.name)) is not None:
             parts[spec.name] = public(values)
     return {key: hashlib.sha256(value.encode()).hexdigest()[:16] for key, value in sorted(parts.items())}
