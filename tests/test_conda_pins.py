@@ -21,7 +21,7 @@ from typing import Any
 
 import pinned_tools
 import process_sessions
-from renovate_text import allowed_versions, listed, next_line, package_rules, scalar
+from renovate_text import Json5Object, allowed_versions, next_line, renovate_config
 
 ROOT = Path(__file__).parent.parent
 
@@ -48,35 +48,32 @@ def package(key: str) -> str:
     return conda[0].removeprefix(CONDA)
 
 
-def _rule_for(config: str, key: str) -> str:
+def _rule_for(key: str) -> Json5Object:
     named = [
         rule
-        for rule in package_rules(config)
-        if listed(rule, 'matchDatasources') == ['conda']
-        and listed(rule, 'matchDepNames') == [key]
-        and scalar(rule, 'overridePackageName') is not None
+        for rule in renovate_config()['packageRules']
+        if rule.get('matchDatasources') == ['conda']
+        and rule.get('matchDepNames') == [key]
+        and 'overridePackageName' in rule
     ]
     assert len(named) == 1, f'{len(named)} rules name the conda package of {key}; renovate needs one'
     return named[0]
 
 
 def test_every_conda_pin_is_read_from_its_channel() -> None:
-    config = (ROOT / 'renovate.json5').read_text()
     pins = channel_pins()
 
     # Not vacuous: mise.toml pins conda packages today.
     assert pins
     for key, pin in pins.items():
-        rule = _rule_for(config, key)
-        assert scalar(rule, 'overridePackageName') == f'{pin["channel"]}/{package(key)}', key
+        assert _rule_for(key)['overridePackageName'] == f'{pin["channel"]}/{package(key)}', key
 
 
 def test_a_conda_pins_bound_admits_its_release_and_not_the_next_line() -> None:
-    config = (ROOT / 'renovate.json5').read_text()
     bounded = {
         key: (pin['version'], bound)
         for key, pin in channel_pins().items()
-        if (bound := allowed_versions(_rule_for(config, key))) is not None
+        if (bound := allowed_versions(_rule_for(key))) is not None
     }
 
     # Not vacuous: one pin holds a line today, gawk's.

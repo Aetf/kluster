@@ -79,7 +79,7 @@ from urllib.parse import parse_qs, urlsplit
 import process_sessions
 import pytest
 import yaml
-from renovate_text import as_python_spells_it
+from renovate_text import Json5Object, as_python_spells_it, renovate_config
 from scratch_projects import scratch_project
 from workflow_files import (
     GITHUB,
@@ -112,13 +112,18 @@ MATRIX_RUNNER = re.compile(r'^\$\{\{\s*matrix\.([\w-]+(?:\.[\w-]+)*)\s*\}\}$')
 #: to it, so writing one would state a bound that does not hold.
 HOSTED_JOB_LIMIT_MINUTES = 360
 
-#: The custom manager in `renovate.json5` that reads a matrix-fed runner label,
-#: found by the data source it feeds: its one match string, as a JSON5
-#: single-quoted string. The github-actions manager reads only a label written
-#: in `runs-on:` itself.
-RUNNER_MANAGER = re.compile(r"matchStrings: \[\s*'((?:[^'\\]|\\.)*)',\s*\],\s*datasourceTemplate: 'github-runners'")
-#: The package rule that groups every runner label, found by its matcher.
-RUNNER_RULE = re.compile(r"matchDatasources: \[\s*'github-runners',\s*\]")
+#: The data source a matrix-fed runner label is read through, by a custom
+#: manager in `renovate.json5`: the github-actions manager reads only a label
+#: written in `runs-on:` itself.
+RUNNERS = 'github-runners'
+
+
+def _manager_feeding(datasource: str) -> Json5Object:
+    """The one custom manager in `renovate.json5` that feeds `datasource`."""
+    (manager,) = [
+        manager for manager in renovate_config()['customManagers'] if manager.get('datasourceTemplate') == datasource
+    ]
+    return manager
 
 
 def _step_running_jobs() -> dict[str, dict[str, object]]:
@@ -227,11 +232,8 @@ def test_renovate_reads_every_runner_label_a_matrix_names() -> None:
     Renovate reads its configuration from the default branch, so nothing on a
     pull request would go red for a label it missed.
     """
-    config = (ROOT / 'renovate.json5').read_text()
-    manager = RUNNER_MANAGER.search(config)
-    assert manager, 'renovate.json5 has no custom manager feeding the github-runners data source'
-    # JSON5 escapes a backslash as two; Python spells a named group `(?P<`.
-    pattern = re.compile(manager.group(1).replace('\\\\', '\\').replace('(?<', '(?P<'))
+    (match_string,) = _manager_feeding(RUNNERS)['matchStrings']
+    pattern = as_python_spells_it(match_string)
 
     fed: dict[str, list[str]] = {}
     for where, job in _step_running_jobs().items():
@@ -260,11 +262,11 @@ def test_the_runner_images_rule_outranks_the_github_actions_group() -> None:
     on a pull request goes red for it: renovate reads its configuration from
     the default branch.
     """
-    config = (ROOT / 'renovate.json5').read_text()
+    rules = renovate_config()['packageRules']
 
-    assert config.count("'github-actions'") == 1
-    (rule,) = RUNNER_RULE.finditer(config)
-    assert rule.start() > config.index("'github-actions'"), 'the runner-images rule must follow the github-actions rule'
+    (actions,) = [index for index, rule in enumerate(rules) if 'github-actions' in rule.get('matchManagers', [])]
+    (runners,) = [index for index, rule in enumerate(rules) if rule.get('matchDatasources') == [RUNNERS]]
+    assert runners > actions, 'the runner-images rule must follow the github-actions rule'
 
 
 #: How an action from outside this repository is referenced (framework/ci.md
@@ -327,12 +329,9 @@ def test_every_action_from_outside_this_repository_is_pinned_by_commit() -> None
 
 
 ZEROTIER = GITHUB / 'actions' / 'zerotier' / 'action.yml'
-#: The custom manager in `renovate.json5` that reads the ZeroTier release,
-#: found by the data source it feeds, the one `deb` source there is: its one
-#: match string, as a JSON5 double-quoted string.
-ZEROTIER_MANAGER = re.compile(
-    r'matchStrings: \[\s*"((?:[^"\\]|\\.)*)",\s*\],\s*depNameTemplate: \'[^\']*\',\s*datasourceTemplate: \'deb\''
-)
+#: The data source the ZeroTier release is read through, by a custom manager
+#: in `renovate.json5`: the one `deb` source there is.
+ZEROTIER_DATASOURCE = 'deb'
 
 
 def _zerotier_install() -> tuple[dict[str, str], str]:
@@ -399,23 +398,17 @@ def test_renovate_reads_the_zerotier_release_for_the_suite_the_action_installs_f
     go red for a pattern that stopped matching.
     """
     env, run = _zerotier_install()
-    config = (ROOT / 'renovate.json5').read_text()
+    manager = _manager_feeding(ZEROTIER_DATASOURCE)
 
-    (manager,) = ZEROTIER_MANAGER.finditer(config)
-    # JSON5 escapes a backslash as two.
-    match_string = manager.group(1).replace('\\\\', '\\')
-    entry = config[config.rindex('{', 0, manager.start()) : config.index('}', manager.end())]
-
-    files = re.findall(r"managerFilePatterns: \[\s*'/((?:[^'\\]|\\.)*)/',\s*\]", entry)
-    assert len(files) == 1
-    assert re.fullmatch(files[0].replace('\\\\', '\\'), str(ZEROTIER.relative_to(ROOT)))
+    (match_string,) = manager['matchStrings']
+    (files,) = manager['managerFilePatterns']
+    assert re.fullmatch(files.removeprefix('/').removesuffix('/'), str(ZEROTIER.relative_to(ROOT)))
     found = as_python_spells_it(match_string).search(ZEROTIER.read_text())
     assert found is not None
     assert found['currentValue'] == env['ZEROTIER_VERSION']
 
-    registry = re.search(r"registryUrlTemplate: '([^']*)'", entry)
-    assert registry is not None
-    url = urlsplit(registry[1])
+    registry: str = manager['registryUrlTemplate']
+    url = urlsplit(registry)
     suite = env['ZEROTIER_SUITE']
     assert parse_qs(url.query)['suite'] == [suite]
     # The apt source the script writes: the repository, then its suite.

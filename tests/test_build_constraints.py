@@ -21,7 +21,7 @@ from pathlib import Path
 
 from packaging.requirements import Requirement
 from packaging.utils import NormalizedName, canonicalize_name
-from renovate_text import as_python_spells_it, as_renovate_spells_it
+from renovate_text import as_python_spells_it, custom_manager, renovate_config
 
 ROOT = Path(__file__).parent.parent
 
@@ -105,9 +105,7 @@ def test_every_constraint_is_one_exact_version() -> None:
 
 def test_the_renovate_manager_reads_every_constraint() -> None:
     """Each entry is one the manager's second pattern finds inside its first, and nothing else is."""
-    config = (ROOT / 'renovate.json5').read_text()
-    assert config.count(as_renovate_spells_it(LIST)) == 1
-    assert config.count(as_renovate_spells_it(ENTRY)) == 1
+    assert custom_manager(renovate_config(), LIST)['matchStrings'] == [LIST, ENTRY]
 
     (block,) = as_python_spells_it(LIST).findall((ROOT / 'pyproject.toml').read_text())
     read = {

@@ -3,8 +3,7 @@
 `kluster.lib.state_backend.settings` pins the release the `state-backend`
 stack imports its image from and the digest its upload checks the download
 against. Renovate moves the two as one pair, read from the stream's own
-metadata through a custom data source. Held as text, because there is no
-JSON5 parser here (`renovate_text`).
+metadata through a custom data source.
 """
 
 from __future__ import annotations
@@ -12,7 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from renovate_text import as_python_spells_it, effective, group
+from renovate_text import as_python_spells_it, custom_manager, effective, group, renovate_config
 
 from kluster.lib.state_backend import settings
 
@@ -26,23 +25,13 @@ MATCH_STRING = r"FCOS_RELEASE = '(?<currentValue>[\d.]+)'\nFCOS_ARTIFACT_SHA256 
 DATASOURCE = 'fedora-coreos-stable'
 
 
-def _spelled(pattern: str) -> str:
-    """`pattern` as `renovate.json5` holds it: double-quoted, since it holds single quotes, each backslash doubled."""
-    return '"' + pattern.replace('\\', '\\\\') + '"'
-
-
 def _settings_path() -> str:
     """The settings module's path, relative to the checkout as renovate matches it."""
     return Path(settings.__file__).resolve().relative_to(ROOT.resolve()).as_posix()
 
 
-def _config() -> str:
-    return (ROOT / 'renovate.json5').read_text()
-
-
 def test_one_manager_captures_the_release_and_its_digest_as_the_settings_hold_them() -> None:
-    config = _config()
-    assert config.count(_spelled(MATCH_STRING)) == 1
+    _ = custom_manager(renovate_config(), MATCH_STRING)
 
     (found,) = as_python_spells_it(MATCH_STRING).finditer(SETTINGS.read_text())
 
@@ -51,25 +40,21 @@ def test_one_manager_captures_the_release_and_its_digest_as_the_settings_hold_th
 
 
 def test_the_manager_reads_the_stream_through_its_own_data_source() -> None:
-    config = _config()
-    # Its own entry's bounds, since a custom manager is no `packageRules` entry,
-    # which is what `package_rule` finds.
-    at = config.index(_spelled(MATCH_STRING))
-    manager = config[config.rindex('    {\n', 0, at) : config.index('\n    },', at)]
+    config = renovate_config()
+    manager = custom_manager(config, MATCH_STRING)
 
-    assert f"datasourceTemplate: 'custom.{DATASOURCE}'," in manager
+    assert manager['datasourceTemplate'] == f'custom.{DATASOURCE}'
     # The file the manager reads is the module the pin lives in, wherever it moves.
-    (pattern,) = re.findall(r"managerFilePatterns: \[\s*'/([^']*)/',", manager)
-    assert re.fullmatch(pattern.replace('\\\\', '\\'), _settings_path())
+    (pattern,) = manager['managerFilePatterns']
+    assert re.fullmatch(pattern.removeprefix('/').removesuffix('/'), _settings_path())
 
-    datasources = config[config.index('customDatasources: {') :]
-    entry = datasources[datasources.index(f"'{DATASOURCE}': {{") :]
-    assert f"defaultRegistryUrlTemplate: '{settings.FCOS_STREAM_URL}'," in entry
+    entry = config['customDatasources'][DATASOURCE]
+    assert entry['defaultRegistryUrlTemplate'] == settings.FCOS_STREAM_URL
     # The transform reads the release and the digest of the very artifact the
     # settings pin and the upload fetches: the compressed `oraclecloud` disk of
     # the x86_64 build, and when the stream last moved, which the release is
     # aged by.
-    (template,) = re.findall(r"transformTemplates: \[\s*'([^']*)',", entry)
+    (template,) = entry['transformTemplates']
     artifact = 'architectures.x86_64.artifacts.oraclecloud'
     assert f'"version": {artifact}.release' in template
     assert f'"digest": {artifact}.formats.`qcow2.xz`.disk.sha256' in template
@@ -87,7 +72,7 @@ def test_the_manager_falls_in_the_appliances_group() -> None:
     # A bump imports a new image, so it travels with the appliance's other pins
     # rather than alone: a release of the stream takes the group a release of
     # the appliance's Postgres image does, read off the same file.
-    config = _config()
+    config = renovate_config()
 
     def release(dependency: str, datasource: str) -> dict[str, tuple[str, ...]]:
         return {

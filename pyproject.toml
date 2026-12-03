@@ -123,6 +123,9 @@ dev = [
     # The S3 server the bucket scripts' cases run rclone against, in the
     # test process (`tests/s3_server.py`).
     "moto[server]>=5.2.6,<6",
+    # What `tests/renovate_text.py` parses `renovate.json5` with: JSON5 as
+    # renovate's `JSON5.parse` reads it.
+    "json5>=0.17.3,<0.18",
 ]
 ##
 ## Project management section

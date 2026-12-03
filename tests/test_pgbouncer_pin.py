@@ -17,12 +17,13 @@ from urllib import request as urllib_request
 
 import pytest
 from renovate_text import (
+    Json5Object,
     as_python_spells_it,
+    custom_manager,
     effective,
     enabled,
-    listed,
     reaches,
-    scalar,
+    renovate_config,
 )
 
 from kluster.lib.state_backend import settings
@@ -41,7 +42,7 @@ IMAGE_MATCH_STRING = (
 )
 
 
-def _appliance_rule(config: str) -> str:
+def _appliance_rule(config: Json5Object) -> Json5Object:
     """The rule grouping the appliance's releases: the one a minor release of the pooler takes its branch from."""
     release = {
         'matchDepNames': (settings.PGBOUNCER_REPOSITORY,),
@@ -58,8 +59,7 @@ def _appliance_rule(config: str) -> str:
 
 def test_renovate_reads_the_image_the_box_runs() -> None:
     """The image manager captures the repository, tag and digest the pooler's reference is made of."""
-    config = (ROOT / 'renovate.json5').read_text()
-    assert config.count('"' + IMAGE_MATCH_STRING.replace('\\', '\\\\') + '"') == 1
+    _ = custom_manager(renovate_config(), IMAGE_MATCH_STRING)
 
     (found,) = as_python_spells_it(IMAGE_MATCH_STRING).finditer((ROOT / APPLIANCE).read_text())
 
@@ -82,10 +82,9 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
     What renovate gives the update is the last matching rule that sets each
     key, so a later, broader rule setting `schedule` or a group overrides the
     narrow one; the update is resolved against every rule, the way renovate
-    merges them. Held as text, because there is no JSON5 parser here
-    (`renovate_text`).
+    merges them.
     """
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
     (found,) = as_python_spells_it(IMAGE_MATCH_STRING).finditer((ROOT / APPLIANCE).read_text())
     # The custom manager reads the image from the appliance's settings, off Docker's data source.
     digest = {
@@ -99,7 +98,7 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
 
     scheduling = effective(config, digest, 'schedule')
     assert scheduling is not None, 'no rule gives the digest a window, so each rebuild opens a pull request'
-    windows = [entry.split() for entry in listed(scheduling, 'schedule')]
+    windows = [entry.split() for entry in scheduling['schedule']]
     assert windows, f'the window renovate takes is not a list of cron entries:\n{scheduling}'
     for window in windows:
         # Minute, hour, day of the month, month, day of the week: any hours of
@@ -115,7 +114,7 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
 
     grouping = effective(config, digest, 'groupSlug')
     assert grouping is not None, "no rule names the digest's branch"
-    assert scalar(grouping, 'groupSlug') != scalar(_appliance_rule(config), 'groupSlug'), (
+    assert grouping['groupSlug'] != _appliance_rule(config)['groupSlug'], (
         "the digest moves on the releases' branch, on whichever update's window sorts first"
     )
 
@@ -129,10 +128,9 @@ def test_a_patch_release_of_the_pooler_is_offered() -> None:
     The pooler is the box's one listener on the network, and a patch left
     for the next minor leaves a fix of its pre-authentication code off the
     box. The rule is the box's: a pin of the same image in another file is
-    left to the global block. Held as text, because there is no JSON5 parser
-    here (`renovate_text`).
+    left to the global block.
     """
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
     (found,) = as_python_spells_it(IMAGE_MATCH_STRING).finditer((ROOT / APPLIANCE).read_text())
     patch = {
         'matchDepNames': (found['depName'],),

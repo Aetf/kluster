@@ -45,7 +45,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fences import prose
 from gateway_services import caddy, served
-from renovate_text import as_python_spells_it, as_renovate_spells_it, listed, package_rules
+from renovate_text import Json5Object, as_python_spells_it, custom_manager, renovate_config
 from section_numbers import sections
 from workflow_files import (
     GITHUB,
@@ -1898,11 +1898,9 @@ def test_every_login_a_workflow_compares_against_is_one_the_census_names() -> No
     assert read <= named, f'compared against by a workflow and named nowhere: {sorted(read - named)}'
 
 
-#: How a workflow step sets the author its commits carry, and how
-#: `renovate.json5` names the authors whose commits leave a branch renovate's
-#: own. Each is one literal in a file no import reaches.
+#: How a workflow step sets the author its commits carry: one literal in a
+#: file no import reaches.
 COMMIT_EMAIL_IN_A_STEP = re.compile(r"git config user\.email '([^']+)'")
-IGNORED_AUTHORS_IN_RENOVATE = re.compile(r"gitIgnoredAuthors:\s*\[\s*((?:'[^']+',?\s*)+)\]")
 
 
 def test_every_author_a_workflow_commits_as_is_one_renovate_ignores() -> None:
@@ -1916,10 +1914,7 @@ def test_every_author_a_workflow_commits_as_is_one_renovate_ignores() -> None:
     workflow that changed its author would silently strand every bump it
     finished.
     """
-    config = (ROOT / 'renovate.json5').read_text()
-    found = IGNORED_AUTHORS_IN_RENOVATE.search(config)
-    assert found is not None, 'renovate.json5 names no gitIgnoredAuthors'
-    ignored = set(re.findall(r"'([^']+)'", found.group(1)))
+    ignored = set(renovate_config().get('gitIgnoredAuthors', []))
     committing = {
         (github_name(path), email)
         for path in workflows_and_actions()
@@ -1934,12 +1929,21 @@ def test_every_author_a_workflow_commits_as_is_one_renovate_ignores() -> None:
     assert stranded == [], f'commits as an author renovate does not ignore: {stranded}'
 
 
-#: The release age as `renovate.json5` sets it at the top level, where it
-#: reaches every route, and any key that sets an age or how an unaged release
-#: is treated, wherever it sits.
-RELEASE_AGE_IN_RENOVATE = re.compile(r"^  minimumReleaseAge: '([^']*)',$", re.MULTILINE)
-ANY_RELEASE_AGE_KEY_IN_RENOVATE = re.compile(r'^\s*minimumReleaseAge\w*:', re.MULTILINE)
-RULE_KEY = re.compile(r'^\s*(\w+):', re.MULTILINE)
+def _every_setting(value: Any) -> Iterator[tuple[str, Any]]:
+    """Each key a parsed JSON5 value sets at any depth, with what it sets it to."""
+    if isinstance(value, dict):
+        for key, inner in cast('Json5Object', value).items():
+            yield key, inner
+            yield from _every_setting(inner)
+    elif isinstance(value, list):
+        for inner in cast('list[Any]', value):
+            yield from _every_setting(inner)
+
+
+def _sets_a_release_age(key: str) -> bool:
+    """Whether `key` sets an age or how an unaged release is treated."""
+    return key.startswith('minimumReleaseAge')
+
 
 #: The data sources of the routes whose artifact the cluster only pulls:
 #: container images, by tag and by digest, and Helm charts. Every other route
@@ -1952,7 +1956,7 @@ PULLED_BY_THE_CLUSTER = frozenset({'docker', 'helm'})
 #: build-arg pin in `docker/*.conf`. The built-in managers name none; the two
 #: whose data source is fixed are added by name, `pep621`'s `pypi` and the
 #: actions' `github-tags`.
-DATASOURCE_IN_RENOVATE = re.compile(r"^\s*(?:datasourceTemplate|overrideDatasource): '([\w-]+)',$", re.MULTILINE)
+DATASOURCE_KEYS_IN_RENOVATE = frozenset({'datasourceTemplate', 'overrideDatasource'})
 DATASOURCE_IN_A_CONF = re.compile(r'^# renovate: datasource=(\S+)', re.MULTILINE)
 DATASOURCES_OF_BUILT_IN_MANAGERS = frozenset({'pypi', 'github-tags'})
 
@@ -1971,30 +1975,27 @@ def test_every_route_ci_executes_waits_out_one_release_age_and_no_image_does() -
     file maintenance is not renovate's to age, since uv resolves it, so uv's
     own `exclude-newer` is held to the same duration.
     """
-    config = (ROOT / 'renovate.json5').read_text()
-    code = '\n'.join(line for line in config.splitlines() if not line.lstrip().startswith('//'))
+    config = renovate_config()
     uv = cast('dict[str, dict[str, object]]', tomllib.loads((ROOT / 'pyproject.toml').read_text())['tool'])['uv']
 
-    ages = RELEASE_AGE_IN_RENOVATE.findall(code)
-    assert len(ages) == 1, (
-        f'renovate.json5 sets {len(ages)} top-level release ages; every route CI executes waits out one'
-    )
-    exempting = [rule for rule in package_rules(config) if ANY_RELEASE_AGE_KEY_IN_RENOVATE.search(rule)]
+    age = config.get('minimumReleaseAge')
+    assert age is not None, 'renovate.json5 sets no top-level release age; every route CI executes waits out one'
+    exempting = [rule for rule in config['packageRules'] if any(map(_sets_a_release_age, rule))]
     assert len(exempting) == 1, f'{len(exempting)} rules set a release age; one takes it off the images, and no other'
     (rule,) = exempting
-    assert len(ANY_RELEASE_AGE_KEY_IN_RENOVATE.findall(code)) == 2, (
+    assert len([key for key, _ in _every_setting(config) if _sets_a_release_age(key)]) == 2, (
         'a release-age key sits outside the top level and the one rule'
     )
-    assert re.search(r'^\s*minimumReleaseAge: null,$', rule, re.MULTILINE), (
+    assert 'minimumReleaseAge' in rule and rule['minimumReleaseAge'] is None, (
         'the rule sets an age rather than taking it off'
     )
-    assert set(RULE_KEY.findall(rule)) == {'matchDatasources', 'minimumReleaseAge'}, (
+    assert set(rule) == {'matchDatasources', 'minimumReleaseAge'}, (
         'the exemption narrows or widens by something other than data source'
     )
-    exempt = set(listed(rule, 'matchDatasources'))
+    exempt = set(rule['matchDatasources'])
 
     routes = (
-        set(DATASOURCE_IN_RENOVATE.findall(code))
+        {value for key, value in _every_setting(config) if key in DATASOURCE_KEYS_IN_RENOVATE}
         | {
             found
             for path in sorted((ROOT / 'docker').glob('*.conf'))
@@ -2013,7 +2014,7 @@ def test_every_route_ci_executes_waits_out_one_release_age_and_no_image_does() -
         f'the exemption names a data source no image or chart is read from: {sorted(exempt - PULLED_BY_THE_CLUSTER)}'
     )
 
-    assert uv.get('exclude-newer') == ages[0], (
+    assert uv.get('exclude-newer') == age, (
         "pyproject.toml's [tool.uv] exclude-newer is not renovate's minimumReleaseAge"
     )
 
@@ -2954,8 +2955,8 @@ def test_the_crd_sdk_was_generated_from_the_committed_bundle() -> None:
     assert sorted(generated - bundle) == [], f'in the SDK and not the bundle{stale}'
 
 
-#: What `renovate.json5` reads the block with, spelled exactly as that file
-#: holds it: one pattern for the bridge release, which every entry pins and
+#: What `renovate.json5` reads the block with, as renovate reads each pattern:
+#: one pattern for the bridge release, which every entry pins and
 #: one bump moves everywhere, and one for the provider each entry is
 #: parameterized with.
 BRIDGE_MATCH_STRING = r'source: terraform-provider\s+version: (?<currentValue>\d[\d.]*)'
@@ -2974,12 +2975,11 @@ def test_renovate_reads_every_entry_of_the_packages_block() -> None:
     the pattern here, against the block as written, is what makes that a red
     check on the change that did it.
     """
-    config = (ROOT / 'renovate.json5').read_text()
     text = PULUMI_YAML.read_text()
     declared = _declared_packages()
 
-    assert as_renovate_spells_it(BRIDGE_MATCH_STRING) in config
-    assert as_renovate_spells_it(PROVIDER_MATCH_STRING) in config
+    _ = custom_manager(renovate_config(), BRIDGE_MATCH_STRING)
+    _ = custom_manager(renovate_config(), PROVIDER_MATCH_STRING)
 
     bridges = [found.group('currentValue') for found in as_python_spells_it(BRIDGE_MATCH_STRING).finditer(text)]
     providers = {
@@ -3005,23 +3005,16 @@ def test_renovate_reads_the_crd_entrys_provider_as_the_pinned_dependency() -> No
     matching the entry would leave the pin to move alone, which the held-equal
     case above then turns red on every provider bump.
     """
-    config = (ROOT / 'renovate.json5').read_text()
-    (entry,) = [
-        entry
-        for entry in config[config.index('customManagers: [') : config.index('customDatasources: {')].split(
-            'customType:'
-        )[1:]
-        if as_renovate_spells_it(PROVIDER_RELEASE_MATCH_STRING) in entry
-    ]
+    manager = custom_manager(renovate_config(), PROVIDER_RELEASE_MATCH_STRING)
     found = [
         match.group('currentValue')
         for match in as_python_spells_it(PROVIDER_RELEASE_MATCH_STRING).finditer(PULUMI_YAML.read_text())
     ]
 
     assert found == [str(_block()[CRDS]['version'])]
-    assert "depNameTemplate: 'pulumi-kubernetes'" in entry
-    assert "datasourceTemplate: 'pypi'" in entry
-    assert "'/^Pulumi\\\\.yaml$/'" in entry
+    assert manager['depNameTemplate'] == 'pulumi-kubernetes'
+    assert manager['datasourceTemplate'] == 'pypi'
+    assert r'/^Pulumi\.yaml$/' in manager['managerFilePatterns']
 
 
 #: The workflow that merges a bump of the block without a human, and the one

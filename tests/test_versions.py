@@ -19,7 +19,7 @@ from typing import cast
 
 import pulumi
 import pytest
-from renovate_text import as_python_spells_it, as_renovate_spells_it, enabled, listed, package_rules, scalar
+from renovate_text import Json5Object, as_python_spells_it, custom_manager, enabled, renovate_config
 
 from kluster.lib.versions import (
     CHART,
@@ -405,7 +405,7 @@ def test_a_talos_pin_that_is_not_a_release_tag_is_refused_by_name(value: str) ->
 # --------------------------------------------------------------------------
 # Renovate moves every image pin.
 
-#: The image manager's pattern, as `renovate.json5` writes it: the dependency
+#: The image manager's pattern, as renovate reads it: the dependency
 #: is the reference before the tag, the version the tag.
 IMAGE_MATCH_STRING = r'versions:image-(?<key>[\w-]+):\s*(?<depName>\S+?):(?<currentValue>[^\s:@/]+)@(?<currentDigest>sha256:[0-9a-f]{64})'
 
@@ -428,9 +428,8 @@ def test_renovate_reads_every_image_pin_whole() -> None:
     without a word: a pin with no digest is not read at all, and one whose
     repository the pattern cut short would be looked up as another image.
     """
-    config = (ROOT / 'renovate.json5').read_text()
     # The pattern without the key's group is the one the file holds.
-    assert as_renovate_spells_it(IMAGE_MATCH_STRING.replace('(?<key>[\\w-]+)', '[\\w-]+')) in config
+    _ = custom_manager(renovate_config(), IMAGE_MATCH_STRING.replace('(?<key>[\\w-]+)', '[\\w-]+'))
 
     project = ProjectFile(project_block())
     pins = Versions(project).image
@@ -500,21 +499,20 @@ def _update_type(before: Parsed, after: Parsed) -> str:
     return 'patch'
 
 
-def _rules_naming(config: str, dependency: str) -> list[str]:
-    return [rule for rule in package_rules(config) if dependency in listed(rule, 'matchDepNames')]
+def _rules_naming(config: Json5Object, dependency: str) -> list[Json5Object]:
+    return [rule for rule in config['packageRules'] if dependency in rule.get('matchDepNames', [])]
 
 
-def _versioning(config: str, dependency: str) -> Callable[[str], Parsed | None]:
-    chosen = [value for rule in _rules_naming(config, dependency) if (value := scalar(rule, 'versioning'))]
+def _versioning(config: Json5Object, dependency: str) -> Callable[[str], Parsed | None]:
+    chosen = [value for rule in _rules_naming(config, dependency) if (value := rule.get('versioning'))]
     assert len(chosen) <= 1, f'{dependency} is given {len(chosen)} versionings'
     if not chosen:
         return _docker
     assert chosen[0].startswith('regex:'), chosen[0]
-    # The file holds it as a JSON5 string, each backslash doubled.
-    return _regex(chosen[0].removeprefix('regex:').replace('\\\\', '\\'))
+    return _regex(chosen[0].removeprefix('regex:'))
 
 
-def _offered(config: str, dependency: str, update: str) -> bool:
+def _offered(config: Json5Object, dependency: str, update: str) -> bool:
     """Whether renovate proposes an update of this type of a `Pulumi.yaml` image pin: one it keeps enabled.
 
     A major is proposed on the dashboard, and the global `patch` block
@@ -691,7 +689,7 @@ def test_renovate_offers_the_next_release_of_every_image_pin(dependency: str) ->
     until its scheme here is corrected.
     """
     assert dependency in SCHEMES, f'{dependency} is pinned with no tagging scheme recorded in SCHEMES'
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
     scheme = SCHEMES[dependency]
     parse = _versioning(config, dependency)
     before, after = (parse(tag) for tag in scheme.step)
@@ -739,9 +737,7 @@ def test_a_release_of_an_extension_of_immichs_database_waits_on_the_dashboard(de
     merge would move the operand `main` builds off the release immich's pin
     holds.
     """
-    config = (ROOT / 'renovate.json5').read_text()
     assert any(
-        re.search(r'^\s*dependencyDashboardApproval: true,$', rule, re.MULTILINE)
-        and update in (listed(rule, 'matchUpdateTypes') or [update])
-        for rule in _rules_naming(config, dependency)
+        rule.get('dependencyDashboardApproval') is True and update in rule.get('matchUpdateTypes', [update])
+        for rule in _rules_naming(renovate_config(), dependency)
     ), f'a {update} release of {dependency} is proposed without approval'

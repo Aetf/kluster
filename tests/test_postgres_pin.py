@@ -23,23 +23,21 @@ api.anaconda.org does not answer, so the rule names the package as
 
 from __future__ import annotations
 
-import re
 import tomllib
 from pathlib import Path
 from typing import cast
 
 from renovate_text import (
+    Json5Object,
+    Presents,
     as_python_spells_it,
+    custom_manager,
     effective,
     group,
-    listed,
     matchers,
     matches,
-    package_rule,
-    package_rules,
     reaches,
-    scalar,
-    string_value,
+    renovate_config,
 )
 
 from kluster.lib.state_backend import settings
@@ -65,15 +63,15 @@ IMAGE_MATCH_STRING = (
 )
 
 
-def _for_the_client(rule: str) -> bool:
-    return listed(rule, 'matchDatasources') == ['conda'] and listed(rule, 'matchDepNames') == [PIN]
+def _for_the_client(rule: Json5Object) -> bool:
+    return rule.get('matchDatasources') == ['conda'] and rule.get('matchDepNames') == [PIN]
 
 
-def _client_rules(config: str) -> list[str]:
-    return [rule for rule in package_rules(config) if _for_the_client(rule)]
+def _client_rules(config: Json5Object) -> list[Json5Object]:
+    return [rule for rule in config['packageRules'] if _for_the_client(rule)]
 
 
-def _appliance_rule(config: str) -> str:
+def _appliance_rule(config: Json5Object) -> Json5Object:
     """The rule grouping the appliance's releases: the one a release of the Postgres image takes its branch from."""
     rule = effective(config, APPLIANCE_UPDATES['Postgres image major'], 'groupSlug')
     assert rule is not None, 'no rule names the branch a release of the appliance travels on'
@@ -81,48 +79,41 @@ def _appliance_rule(config: str) -> str:
 
 
 def test_renovate_reads_the_client_from_the_channel_mise_installs_it_from() -> None:
-    """Held as text, because there is no JSON5 parser here (`renovate_text`)."""
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
     pin = cast('dict[str, str]', tomllib.loads((ROOT / 'mise.toml').read_text())['tools'][PIN])
 
-    named = [rule for rule in _client_rules(config) if scalar(rule, 'overridePackageName') is not None]
+    named = [rule for rule in _client_rules(config) if 'overridePackageName' in rule]
     assert len(named) == 1, 'no rule names the conda package, so renovate looks up a name nothing answers'
     (rule,) = named
     assert matchers(rule) == ['matchDatasources', 'matchDepNames']
-    assert scalar(rule, 'overridePackageName') == f'{pin["channel"]}/{PACKAGE}'
+    assert rule['overridePackageName'] == f'{pin["channel"]}/{PACKAGE}'
 
 
 def test_renovate_moves_the_clients_major_with_the_appliance() -> None:
-    """Held as text, because there is no JSON5 parser here (`renovate_text`)."""
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
     appliance_rule = _appliance_rule(config)
 
-    grouping = [
-        (start, rule)
-        for start, rule in {package_rule(config, hit.start()) for hit in re.finditer("'conda'", config)}
-        if _for_the_client(rule) and group(rule)
-    ]
+    grouping = [(at, rule) for at, rule in enumerate(config['packageRules']) if _for_the_client(rule) and group(rule)]
     assert len(grouping) == 1, "no rule puts the client's major in the appliance's group"
     ((at, rule),) = grouping
     assert matchers(rule) == ['matchDatasources', 'matchDepNames', 'matchUpdateTypes']
-    assert listed(rule, 'matchUpdateTypes') == ['major']
+    assert rule['matchUpdateTypes'] == ['major']
     assert len(group(appliance_rule)) == 2
     assert group(rule) == group(appliance_rule)
 
     # The last match wins a field, so the rule sits after the one grouping the
     # whole mise manager as the toolchain.
     (toolchain_at,) = [
-        start
-        for start, found in (package_rule(config, hit.start()) for hit in re.finditer("'mise'", config))
-        if not listed(found, 'matchDepNames')
+        at
+        for at, found in enumerate(config['packageRules'])
+        if 'mise' in found.get('matchManagers', []) and 'matchDepNames' not in found
     ]
     assert toolchain_at < at
 
 
 def test_renovate_reads_the_image_the_box_runs() -> None:
     """The image manager captures the repository, tag and digest the box's reference is made of."""
-    config = (ROOT / 'renovate.json5').read_text()
-    assert config.count('"' + IMAGE_MATCH_STRING.replace('\\', '\\\\') + '"') == 1
+    _ = custom_manager(renovate_config(), IMAGE_MATCH_STRING)
 
     (found,) = as_python_spells_it(IMAGE_MATCH_STRING).finditer((ROOT / APPLIANCE).read_text())
 
@@ -144,10 +135,9 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
     What renovate gives the update is the last matching rule that sets each
     key, so a later, broader rule setting `schedule` or a group overrides the
     narrow one; the update is resolved against every rule, the way renovate
-    merges them. Held as text, because there is no JSON5 parser here
-    (`renovate_text`).
+    merges them.
     """
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
     (found,) = as_python_spells_it(IMAGE_MATCH_STRING).finditer((ROOT / APPLIANCE).read_text())
     # The custom manager reads the image from the appliance's settings, off Docker's data source.
     digest = {
@@ -161,7 +151,7 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
 
     scheduling = effective(config, digest, 'schedule')
     assert scheduling is not None, 'no rule gives the digest a window, so each rebuild opens a pull request'
-    windows = [entry.split() for entry in listed(scheduling, 'schedule')]
+    windows = [entry.split() for entry in scheduling['schedule']]
     assert windows, f'the window renovate takes is not a list of cron entries:\n{scheduling}'
     for window in windows:
         # Minute, hour, day of the month, month, day of the week: any hours of
@@ -177,7 +167,7 @@ def test_the_images_digest_moves_monthly_apart_from_the_appliances_releases() ->
 
     grouping = effective(config, digest, 'groupSlug')
     assert grouping is not None, "no rule names the digest's branch"
-    assert scalar(grouping, 'groupSlug') != scalar(_appliance_rule(config), 'groupSlug'), (
+    assert grouping['groupSlug'] != _appliance_rule(config)['groupSlug'], (
         "the digest moves on the releases' branch, on whichever update's window sorts first"
     )
 
@@ -248,16 +238,16 @@ APPLIANCE_UPDATES: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 
-def _branch(config: str, update: dict[str, tuple[str, ...]]) -> str | None:
+def _branch(config: Json5Object, update: Presents) -> str | None:
     """The group slug that names the update's branch: the last matching rule's that sets one."""
     rule = effective(config, update, 'groupSlug')
-    return None if rule is None else scalar(rule, 'groupSlug')
+    return None if rule is None else rule['groupSlug']
 
 
-def _window(config: str, update: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
+def _window(config: Json5Object, update: Presents) -> tuple[str, ...]:
     """The cron entries the update carries, from the last matching rule that sets them; none for no window."""
     rule = effective(config, update, 'schedule')
-    return () if rule is None else tuple(listed(rule, 'schedule'))
+    return () if rule is None else tuple(rule['schedule'])
 
 
 def test_every_update_on_an_appliance_branch_carries_that_branchs_window() -> None:
@@ -280,11 +270,10 @@ def test_every_update_on_an_appliance_branch_carries_that_branchs_window() -> No
     does not hold until it is listed; a pin the appliance rule brings in by
     its file is held to the list by the census below, and a pin of the same
     dependencies in any other file is held off both branches by the case
-    after this one. Held as text, because there is no JSON5 parser here
-    (`renovate_text`).
+    after this one.
     """
-    config = (ROOT / 'renovate.json5').read_text()
-    releases = scalar(_appliance_rule(config), 'groupSlug')
+    config = renovate_config()
+    releases = _appliance_rule(config)['groupSlug']
     rebuilds = _branch(config, APPLIANCE_UPDATES['Postgres image digest'])
     assert releases is not None
     assert rebuilds is not None
@@ -298,7 +287,7 @@ def test_every_update_on_an_appliance_branch_carries_that_branchs_window() -> No
         assert len(carried) == 1, f'{branch} opens on the window of whichever update sorts first: {carried}'
     assert windows[releases] == {()}, f'a release of the appliance is held to a window: {windows[releases]}'
 
-    naming = [rule for rule in package_rules(config) if scalar(rule, 'groupSlug') in windows]
+    naming = [rule for rule in config['packageRules'] if rule.get('groupSlug') in windows]
     for rule in naming:
         assert any(effective(config, update, 'groupSlug') == rule for update in APPLIANCE_UPDATES.values()), (
             f'a rule brings onto an appliance branch an update this check does not hold:\n{rule}'
@@ -322,17 +311,16 @@ def test_a_pin_of_the_appliances_dependencies_in_another_file_joins_neither_bran
     update of a pin the custom managers read off the settings, presented
     from a file the appliance rule does not match and by any manager. That
     is a miss `renovate_text.reaches` proves, whichever rule renovate would
-    take the update's group from. Held as text, because there is no JSON5
-    parser here (`renovate_text`).
+    take the update's group from.
     """
-    config = (ROOT / 'renovate.json5').read_text()
-    patterns = listed(_appliance_rule(config), 'matchFileNames')
+    config = renovate_config()
+    patterns = _appliance_rule(config)['matchFileNames']
     branches = {
-        scalar(_appliance_rule(config), 'groupSlug'),
+        _appliance_rule(config)['groupSlug'],
         _branch(config, APPLIANCE_UPDATES['Postgres image digest']),
     }
     assert None not in branches
-    naming = [rule for rule in package_rules(config) if scalar(rule, 'groupSlug') in branches]
+    naming = [rule for rule in config['packageRules'] if rule.get('groupSlug') in branches]
 
     for path in ELSEWHERE:
         assert not any(matches(pattern, path) for pattern in patterns), f'the appliance rule matches {path}'
@@ -342,25 +330,17 @@ def test_a_pin_of_the_appliances_dependencies_in_another_file_joins_neither_bran
             stray = {key: value for key, value in update.items() if key != 'matchManagers'}
             stray['matchFileNames'] = (path,)
             joining = [rule for rule in naming if reaches(rule, stray)]
-            assert not joining, f'a {name} pinned in {path} can join an appliance branch:\n' + '\n'.join(joining)
+            assert not joining, f'a {name} pinned in {path} can join an appliance branch:\n' + '\n'.join(
+                map(str, joining)
+            )
 
 
-def _appliance_files(config: str) -> list[str]:
+def _appliance_files(config: Json5Object) -> list[str]:
     """Every file under the appliance's package that the appliance rule's file patterns match."""
-    patterns = listed(_appliance_rule(config), 'matchFileNames')
+    patterns = _appliance_rule(config)['matchFileNames']
     package = ROOT / 'src/kluster/lib/state_backend'
     paths = [path.relative_to(ROOT).as_posix() for path in sorted(package.rglob('*')) if path.is_file()]
     return [path for path in paths if any(matches(pattern, path) for pattern in patterns)]
-
-
-def _custom_managers(config: str) -> list[str]:
-    """Each `customManagers` entry of `renovate.json5`, as text.
-
-    An entry is cut at the next `customType:`, since a match string may carry
-    the braces a brace scan would cut at.
-    """
-    block = config[config.index('customManagers: [') : config.index('customDatasources: {')]
-    return block.split('customType:')[1:]
 
 
 def test_every_pin_of_the_appliance_is_an_update_listed() -> None:
@@ -372,26 +352,26 @@ def test_every_pin_of_the_appliance_is_an_update_listed() -> None:
     template gives, or the `depName` its match strings capture in the files it
     reads; a manager whose dependency this census cannot read fails it.
     """
-    config = (ROOT / 'renovate.json5').read_text()
+    config = renovate_config()
     files = _appliance_files(config)
     assert APPLIANCE in files
     listed_names = {name for update in APPLIANCE_UPDATES.values() for name in update['matchDepNames']}
 
-    for entry in _custom_managers(config):
+    for entry in config['customManagers']:
         read = [
-            path for path in files if any(matches(pattern, path) for pattern in listed(entry, 'managerFilePatterns'))
+            path for path in files if any(matches(pattern, path) for pattern in entry.get('managerFilePatterns', []))
         ]
         if not read:
             continue
-        template = scalar(entry, 'depNameTemplate')
+        template = entry.get('depNameTemplate')
         if template is not None:
-            names = {string_value(template)}
+            names = {template}
         else:
             names = {
                 found['depName']
-                for written in listed(entry, 'matchStrings')
+                for written in entry.get('matchStrings', [])
                 for path in read
-                for found in as_python_spells_it(string_value(written)).finditer((ROOT / path).read_text())
+                for found in as_python_spells_it(written).finditer((ROOT / path).read_text())
             }
         assert names, f'a manager on the appliance reads a dependency this census cannot name:\n{entry}'
         assert names <= listed_names, f'{sorted(names - listed_names)} move on an appliance branch unlisted'
