@@ -292,7 +292,11 @@ class SealedSecret:
 #:     device writes it from there; a reader of the register asking where the
 #:     value sits is owed the file on the device as much as the ciphertext in
 #:     git.
-RecordedTerm = Literal['Pulumi state', 'escrow', 'on-box', 'desktop secret store', 'device secret']
+#: -   `SealedSecret` -- a SealedSecret a component writes itself, carrying a
+#:     value it generates in the template of the Secret it seals beside a
+#:     sealed value, rather than one a seal writes from the stack's
+#:     configuration (`SealedSecret`, which a seal command fills).
+RecordedTerm = Literal['Pulumi state', 'escrow', 'on-box', 'desktop secret store', 'device secret', 'SealedSecret']
 
 #: The terms whose place follows straight after them, a stack or a directory,
 #: as the listing prints them; the others set it off with a colon.
@@ -1017,11 +1021,6 @@ def _escrowed(register: str, label: str, *sinks: Channel, pending: Mapping[str, 
 #: stand.
 _OPS_UNBUILT = 'the ops-repository workflow that would read it is not built, so no secret there names it'
 
-#: Why the restic passwords have no address: `claim` generates each one, and
-#: no application that calls it is wired into the `apps` program yet
-#: (declarative/workloads.md §3).
-_NO_CLAIM_WIRED = 'no application the `apps` program wires calls `claim` under a retention class yet'
-
 #: The map, in §3's own order. Keys are the `credentials derived` row names:
 #: the same string the command tree gives the row, so a row has one spelling.
 ROWS: dict[str, Row] = {
@@ -1316,9 +1315,15 @@ ROWS: dict[str, Row] = {
         # `claim` is the producer of both channels -- it generates the password
         # into the `apps` stack's state and carries it in the template of the
         # claim's repository SealedSecret, beside the namespace's sealed writer
-        # key -- so no `credentials` command will address either. Neither has
-        # an address until an application that calls it is wired.
-        pending={'Pulumi state': _NO_CLAIM_WIRED, 'SealedSecret': _NO_CLAIM_WIRED},
+        # key -- so no `credentials` command addresses either
+        # (declarative/workloads.md §3).
+        targets=(
+            Recorded('Pulumi state', f"{APPS_STACK}: each backed claim's `RandomPassword`, drawn by `claim`"),
+            Recorded(
+                'SealedSecret',
+                "each backed claim's repository Secret, named for the claim in its namespace, written by `claim`",
+            ),
+        ),
     ),
     'talos': Row(
         register='Talos machine secrets + talosconfig',

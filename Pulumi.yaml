@@ -118,10 +118,6 @@ config:
   # tag, which compares equal under the image's versioning, so the pin is moved
   # to it by hand.
 
-  # The echo server, the front door's exit criterion (rfc-007 §9.2), which
-  # goes with its component at Wave A1's land.
-  versions:image-echo: docker.io/traefik/whoami:v1.12.0@sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44
-
   # Wave A1. exim's pods are held to amd64 (`on_architecture`), so its image
   # may publish amd64 alone.
   versions:image-exim: docker.io/devture/exim-relay:4.94.2-r0-2@sha256:4bafb3a859befd9e4c6c0dfd810588129112e8c97f350030857edd91be3ce38d
@@ -129,7 +125,8 @@ config:
   # authelia's sessions, in a Redis of its own.
   versions:image-authelia-redis: docker.io/library/redis:7.4.1@sha256:bb142a9c18ac18a16713c1491d779697b4e107c22a97266616099d288237ef47
   # The authentication canary's unauthenticated request, and the protected
-  # path it requests, a static responder in authelia's namespace.
+  # path it requests, a static responder in the canary's own namespace,
+  # `auth-canary`.
   versions:image-auth-canary: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
   versions:image-auth-canary-target: docker.io/nginxinc/nginx-unprivileged:1.28.0@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc
   # The GPU canary's run, a shell script, in the smallest image here with a shell.

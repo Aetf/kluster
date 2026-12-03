@@ -3,6 +3,7 @@ config:
   pulumi:disable-default-providers:
     - kubernetes
     - cloudflare
+    - random
   kluster-py:cloudflareApiToken:
     secure: v1:y+lyflqEq0sV4qy9:jCRskloUnGRAZ67/sdYBnGR04gHJTFwCk+gxiJs/blJMNqu7ze9DAD8RAmr5eR9S6vYttgnDqRrDeKgGyDPaesoy8dUV
   kluster-py:sealedSecrets:

@@ -64,7 +64,6 @@ from kluster import conventions
 from kluster.components import apps
 from kluster.components.apps import UPLINK_DOWN, storage
 from kluster.components.apps.authelia import Authelia
-from kluster.components.apps.echo import Echo
 from kluster.components.gpu import GPU_NODE, GPU_RESOURCE
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.sso import Client
@@ -122,7 +121,7 @@ class Application:
 
 
 def mentioned(annotation: object) -> set[object]:
-    """Every type an annotation is built from, through unions and generics: `Echo | None` and `tuple[Echo, ...]` each mention `Echo`."""
+    """Every type an annotation is built from, through unions and generics: `Authelia | None` and `tuple[Authelia, ...]` each mention `Authelia`."""
     if isinstance(annotation, list):  # a `Callable`'s parameters
         return {it for argument in cast('list[object]', annotation) for it in mentioned(argument)}
     return {annotation, *(it for argument in get_args(annotation) for it in mentioned(argument))}
@@ -289,11 +288,11 @@ class _NoClient:
 @pytest.mark.parametrize(
     ('annotation', 'mentions'),
     [
-        pytest.param(Echo, True, id='the class'),
-        pytest.param(Echo | None, True, id='optional'),
-        pytest.param(tuple[Echo, ...], True, id='a tuple of them'),
-        pytest.param(Sequence[Echo] | None, True, id='nested'),
-        pytest.param(Callable[[int], Echo], True, id='a callable returning one'),
+        pytest.param(Authelia, True, id='the class'),
+        pytest.param(Authelia | None, True, id='optional'),
+        pytest.param(tuple[Authelia, ...], True, id='a tuple of them'),
+        pytest.param(Sequence[Authelia] | None, True, id='nested'),
+        pytest.param(Callable[[int], Authelia], True, id='a callable returning one'),
         pytest.param(tuple[str, ...], False, id='another type'),
     ],
 )
@@ -301,7 +300,7 @@ def test_a_function_returning_an_application_component_in_any_shape_mentions_it(
     annotation: object, mentions: bool
 ) -> None:
     """A factory joins the run whatever shape its return annotation wraps the component in."""
-    assert (Echo in mentioned(annotation)) is mentions
+    assert (Authelia in mentioned(annotation)) is mentions
 
 
 @pytest.mark.parametrize(

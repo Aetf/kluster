@@ -1,7 +1,8 @@
 """The `apps` program declared against mocks, and the playbook gate every alert rule a program declares is held to.
 
 `declared` runs the program as its stack file holds it: every sealed value the
-stack declares sealed in, the pins `k8s_base_installation` hands every
+stack declares sealed in, and every Secret ported to it
+(`k8s_base_installation.sealed_values`), the pins `k8s_base_installation` hands every
 program, and a `physical` that has published. A case that changes what the
 program wires patches the program's module before the run, and a pin the
 program reads only then is handed in `config`.
@@ -24,7 +25,7 @@ from typing import Any
 
 import pulumi
 from fences import prose
-from k8s_base_installation import VERSIONS_CONFIG, Physical
+from k8s_base_installation import VERSIONS_CONFIG, Physical, sealed_values
 from mock_monitor import Recorder, declaring, run_under_backstop
 from section_numbers import sections
 
@@ -126,7 +127,7 @@ def assert_playbooks_resolve(rules: Iterable[Mapping[str, Any]]) -> None:
 
 
 async def declared(*beside: Callable[[], object], config: Mapping[str, str] | None = None) -> Recorder:
-    """The `apps` program, every sealed value its stack declares sealed in, against a `physical` that has published.
+    """The `apps` program, every sealed value and ported Secret its stack holds sealed in, against a `physical` that has published.
 
     `beside` is declared in the same run after the program, as a land wires a
     component into it. `config` is added to the run's configuration.
@@ -137,12 +138,7 @@ async def declared(*beside: Callable[[], object], config: Mapping[str, str] | No
         f'kluster:{KUBECONFIG_KEY}': 'a-fake-kubeconfig-that-reaches-no-cluster',
         f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token-that-reaches-no-account',
     }
-    sealed = {
-        value.name: {key: f'AgB-sealed-{value.name}-{key}' for key in value.keys}
-        for value in conventions.sealed.VALUES.values()
-        if value.stack == conventions.STACK_NAMES.apps
-    }
-    plain = {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed)}
+    plain = {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed_values(conventions.STACK_NAMES.apps))}
     pulumi.runtime.set_all_config(secrets | plain | VERSIONS_CONFIG | dict(config or {}), secret_keys=list(secrets))
     monitor = await run_under_backstop(Physical(), stack=conventions.STACK_NAMES.apps)
     async with declaring():

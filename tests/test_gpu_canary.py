@@ -28,7 +28,7 @@ CANARY_IMAGE = {'versions:image-gpu-canary': f'registry.example.invalid/busybox:
 
 
 class _GpuConsumer(Component, pulumi_type='kluster:test:GpuConsumer'):
-    """A component whose pods use the GPU, wired where the program wires its application: it holds its namespace's request."""
+    """A component whose pods use the GPU, wired where the program wires the relay: it holds its namespace's request."""
 
     gpu: GpuRequest
 
@@ -44,11 +44,11 @@ def _canaries(monitor: Recorder) -> list[object]:
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def consuming() -> Recorder:
-    """The program with its application a component whose pods use the GPU."""
+    """The program with the relay replaced by a component whose pods use the GPU."""
     from kluster.stacks import apps as program
 
     with pytest.MonkeyPatch.context() as patching:
-        patching.setattr(program, 'Echo', _GpuConsumer)
+        patching.setattr(program, 'Exim', _GpuConsumer)
         return await apps_program.declared(config=CANARY_IMAGE)
 
 

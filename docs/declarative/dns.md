@@ -722,11 +722,10 @@ plane names:
 > **The declaration, its helper and the records are built.**
 > `conventions.routes` holds the types and the census, `EXPOSURES`, and
 > the `dns`, `physical` and `k8s-base` stacks read it. `expose`, on the
-> `apps` stack's application base, emits everything below. The one
-> component the `apps` program wires is the echo server, the front
-> door's exit criterion
-> ([rfc-007](../rfc/rfc-007-k8s-base-and-apps.md) §9.2), whose row is
-> published direct.
+> `apps` stack's application base, emits everything below. The
+> `apps` program wires the mail relay, which has no row, and the
+> portal, whose row is held while the legacy VPS serves its name
+> (§6).
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers

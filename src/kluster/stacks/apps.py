@@ -9,11 +9,13 @@ are declared beside each of them (dns.md §1); the split-horizon rewrites its
 routes imply are applied by `dns`, from the same plain-data declaration (dns.md
 §3).
 
-What the program builds is the two providers every application is declared
-through, each opened with a credential in this stack's own configuration; the
+What the program builds is the providers every application is declared
+through: the Kubernetes and the Cloudflare ones, each opened with a credential
+in this stack's own configuration, and the random one, which reads none; the
 two reads across a StackReference its applications are handed; and each
 application's component, wired here as it lands (sources-of-truth.md §3) and
-handed its `Exposure`, the providers and both reads. The reads:
+handed the providers, its sealed values, and, where it is exposed, its
+`Exposure` and both reads. The reads:
 
 -   the addresses of a raw port's `internet` fronts, which are `physical`'s
     outputs -- the `internet` pool's members and the worker's GUA -- each
@@ -25,9 +27,14 @@ handed its `Exposure`, the providers and both reads. The reads:
     in and the mapping lacks stops it naming the zone
     (`kluster.components.apps.exposure.public_records`).
 
-The one application wired is the echo server, the front door's exit criterion
-(rfc-007 §9.2), which goes at Wave A1's land. No two exposures the program
-wires publish one name (`kluster.components.apps.exposure.published_once`). **The GPU
+The applications wired are the mail relay and the portal, the portal's
+claim receiving the legacy server's until the server starts on it (rfc-008
+§5.2). A sealed value is a plain value of this stack's configuration, under
+the one key `conventions.sealed.CONFIG_KEY`, read out per value by its census
+row or its ported Secret (`kluster.lib.k8s.sealed_ciphertext`) and handed to
+the component that declares it (rfc-007 §6.2); one the stack does not hold
+stops the run, naming it. No two exposures the program wires publish one name
+(`kluster.components.apps.exposure.published_once`). **The GPU
 canary goes with the GPU's consumers**: the program declares it once, when a
 component it wires uses the GPU, and not while none does
 (`kluster.components.gpu.canary`). The
@@ -46,21 +53,25 @@ from __future__ import annotations
 import pulumi
 import pulumi_cloudflare as cloudflare
 import pulumi_kubernetes as k8s
+import pulumi_random as random
 
 from kluster import conventions
-from kluster.components.apps import Fronts
-from kluster.components.apps.echo import Echo
+from kluster.components.apps import Fronts, authelia, exim
+from kluster.components.apps.authelia import Authelia
+from kluster.components.apps.exim import Exim
 from kluster.components.apps.exposure import published_once
+from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import internet_pool_members
 from kluster.components.gpu import uses_gpu
 from kluster.components.gpu.canary import GpuCanary
 from kluster.lib import stack_addresses, stacks
-from kluster.lib.k8s import KUBECONFIG_KEY, kubeconfig_from
+from kluster.lib.k8s import KUBECONFIG_KEY, kubeconfig_from, sealed_ciphertext
 from kluster.lib.versions import versions
 
-#: The applications wired here, each the key of its row of
+#: The applications wired here. An exposed one's name is the key of its row of
 #: `conventions.routes.EXPOSURES`.
-ECHO = 'echo'
+EXIM = 'exim'
+AUTHELIA = 'authelia'
 
 #: The GPU canary's name, and the key of the image pin its run is a script in.
 GPU_CANARY = 'gpu-canary'
@@ -83,22 +94,54 @@ async def main() -> None:
         f'{conventions.CLUSTER_NAME}-cloudflare',
         api_token=config.require_secret(conventions.CLOUDFLARE_API_TOKEN),
     )
-    opts = pulumi.ResourceOptions(providers=[kubernetes, zones])
+    # The random provider reads no configuration; it is explicit because this
+    # stack's file disables every package's default provider it uses. A backed
+    # claim draws its repository's password through it.
+    generator = random.Provider(f'{conventions.CLUSTER_NAME}-random')
+    opts = pulumi.ResourceOptions(providers=[kubernetes, zones, generator])
 
     fronts = _fronts(stacks.reference(conventions.STACK_NAMES.physical))
     # A plain output, which every stack sharing the stack passphrase decrypts;
     # the records read the zone each is in out of it.
     zone_ids = stacks.reference(conventions.STACK_NAMES.dns).require_output(conventions.DNS_OUTPUTS.zone_ids)
 
+    # Each sealed value is read so that an absent one stops the run, naming it.
+    sealed = config.get_object(conventions.sealed.CONFIG_KEY)
+    # The images every backed claim's weekly spot-restore runs.
+    spot_restore = SpotRestoreImages(mover=versions.image['volsync-mover'], judge=versions.image['volume-judge'])
+
     exposures = conventions.routes.EXPOSURES
-    published_once(exposures[application] for application in (ECHO,))
+    published_once(exposures[application] for application in (AUTHELIA,))
     wired = [
-        Echo(
-            ECHO,
-            exposure=exposures[ECHO],
-            image=versions.image['echo'],
+        Exim(
+            EXIM,
+            image=versions.image['exim'],
+            smtp=sealed_ciphertext(exim.SMTP, sealed),
+            dkim=sealed_ciphertext(conventions.sealed.DKIM_EXIM, sealed),
+            opts=opts,
+        ),
+        Authelia(
+            AUTHELIA,
+            exposure=exposures[AUTHELIA],
+            image=versions.image['authelia'],
+            redis_image=versions.image['authelia-redis'],
+            canary_image=versions.image['auth-canary'],
+            target_image=versions.image['auth-canary-target'],
+            secrets=sealed_ciphertext(authelia.SECRETS, sealed),
+            config_secrets=sealed_ciphertext(authelia.CONFIG_SECRETS, sealed),
+            storage_key=sealed_ciphertext(conventions.sealed.AUTHELIA_STORAGE_KEY, sealed),
+            writer_key=sealed_ciphertext(
+                conventions.sealed.writer_key(authelia.NAMESPACE, conventions.BackupFamily.VOLSYNC), sealed
+            ),
+            spot_restore=spot_restore,
+            # No route the program wires is gated, so the grant names the
+            # canary's namespace alone.
+            gated=(),
             fronts=fronts,
             zone_ids=zone_ids,
+            # The receiver runs in the server's place while the legacy claim
+            # is streamed in (rfc-008 §5.2).
+            receiving=True,
             opts=opts,
         ),
     ]
