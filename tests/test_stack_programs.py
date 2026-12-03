@@ -398,7 +398,7 @@ async def test_a_front_apps_reads_that_is_not_an_address_stops_its_run_by_name(o
 
 
 def test_apps_runs_the_relay_and_the_portal_from_their_pins(applied: dict[str, Run]) -> None:
-    """The relay's Deployment and the portal's two, its server's or its receiver's and its sessions', each run the image its pin names.
+    """The relay's Deployment and the portal's two, its server's and its sessions', each run the image its pin names.
 
     Each pin reaches a workload only through the program's wiring of the
     application, with the ciphertexts the stack holds for it.
