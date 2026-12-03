@@ -57,7 +57,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.conventions.schedule import STATE_UPKEEP
 from kluster.lib import templates
-from kluster.lib.k8s import UNCONSTRAINED, namespace, sealed_value
+from kluster.lib.k8s import UNCONSTRAINED, namespace, restricted_container, restricted_pod, sealed_value
 from kluster.lib.state_backend import state
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -163,13 +163,7 @@ def _pod(image: ImagePin) -> k8s.core.v1.PodSpecArgs:
         # It speaks Postgres alone, and never Kubernetes.
         automount_service_account_token=False,
         **UNCONSTRAINED.pod_fields(),
-        security_context=k8s.core.v1.PodSecurityContextArgs(
-            run_as_non_root=True,
-            run_as_user=UPKEEP_USER,
-            run_as_group=UPKEEP_USER,
-            fs_group=UPKEEP_USER,
-            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-        ),
+        security_context=restricted_pod(UPKEEP_USER, fs_group=UPKEEP_USER),
         containers=[
             k8s.core.v1.ContainerArgs(
                 name='upkeep',
@@ -188,11 +182,7 @@ def _pod(image: ImagePin) -> k8s.core.v1.PodSpecArgs:
                     requests={'cpu': CPU_REQUEST, 'memory': MEMORY_REQUEST},
                     limits={'cpu': CPU, 'memory': MEMORY},
                 ),
-                security_context=k8s.core.v1.SecurityContextArgs(
-                    allow_privilege_escalation=False,
-                    read_only_root_filesystem=True,
-                    capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                ),
+                security_context=restricted_container(),
                 volume_mounts=[
                     k8s.core.v1.VolumeMountArgs(name='program', mount_path=PROGRAM_DIR, read_only=True),
                     k8s.core.v1.VolumeMountArgs(name='bundle', mount_path=BUNDLE_DIR, read_only=True),

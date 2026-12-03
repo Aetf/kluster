@@ -55,7 +55,13 @@ from kluster.components.apps.storage import NasClaim, nas_claim
 from kluster.components.cilium.gateways import apex_listener
 from kluster.conventions.routes import Apex, Exposure, Held, Passthrough, PortRedirect, Route
 from kluster.lib import templates
-from kluster.lib.k8s import ApplicationNamespace, Constraints, application_namespace
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    Constraints,
+    application_namespace,
+    restricted_container,
+    restricted_pod,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -325,16 +331,6 @@ def documents_route(
 _NODE_TOPOLOGY = 'kubernetes.io/hostname'
 
 
-def _container_security(user: int) -> k8s.core.v1.SecurityContextArgs:
-    return k8s.core.v1.SecurityContextArgs(
-        run_as_user=user,
-        run_as_group=user,
-        allow_privilege_escalation=False,
-        read_only_root_filesystem=True,
-        capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-    )
-
-
 def _sync_args(source: GitSource) -> list[str]:
     """git-sync's flags: the branch, under `CONTENT` behind its link, retried for as long as the remote fails."""
     return [
@@ -359,7 +355,7 @@ def _sync(source: GitSource, *, name: str, once: bool) -> k8s.core.v1.ContainerA
             requests={'cpu': '5m', 'memory': '32Mi'},
             limits={'cpu': '50m', 'memory': '128Mi'},
         ),
-        security_context=_container_security(SYNC_USER),
+        security_context=restricted_container(user=SYNC_USER),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='content', mount_path=CONTENT),
             k8s.core.v1.VolumeMountArgs(name='sync-home', mount_path=_SYNC_HOME),
@@ -412,7 +408,7 @@ def _pod(
             requests={'cpu': '5m', 'memory': '16Mi'},
             limits={'cpu': '50m', 'memory': '64Mi'},
         ),
-        security_context=_container_security(SERVER_USER),
+        security_context=restricted_container(user=SERVER_USER),
         volume_mounts=mounts,
     )
     match source:
@@ -433,7 +429,8 @@ def _pod(
                         match_label_keys=['pod-template-hash'],
                     )
                 ],
-                security_context=_POD_SECURITY,
+                # Each container names its user.
+                security_context=restricted_pod(),
                 init_containers=[_sync(source, name='first-sync', once=True)],
                 containers=[server, _sync(source, name='sync', once=False)],
                 volumes=volumes,
@@ -443,17 +440,11 @@ def _pod(
                 automount_service_account_token=False,
                 enable_service_links=False,
                 **constraints.pod_fields(),
-                security_context=_POD_SECURITY,
+                # Each container names its user.
+                security_context=restricted_pod(),
                 containers=[server],
                 volumes=volumes,
             )
-
-
-#: What every pod of a static site is held to; each container names its user.
-_POD_SECURITY = k8s.core.v1.PodSecurityContextArgs(
-    run_as_non_root=True,
-    seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-)
 
 
 def _labels(name: str) -> dict[str, str]:

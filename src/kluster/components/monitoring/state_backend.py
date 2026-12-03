@@ -41,7 +41,7 @@ from kluster import conventions
 from kluster.components.monitoring import memory
 from kluster.conventions.schedule import STATE_BACKEND_CERTIFICATE, STATE_BACKEND_DUMPS, ScheduledJob
 from kluster.lib import templates
-from kluster.lib.k8s import Constraints
+from kluster.lib.k8s import Constraints, restricted_container, restricted_pod
 from kluster.lib.state_backend import settings as backend
 from kluster.lib.versions import ImagePin
 
@@ -179,13 +179,7 @@ def _pod(
         # It speaks to the box and to B2, and never to Kubernetes.
         automount_service_account_token=False,
         **constraints.pod_fields(),
-        security_context=k8s.core.v1.PodSecurityContextArgs(
-            run_as_non_root=True,
-            run_as_user=CHECK_USER,
-            run_as_group=CHECK_USER,
-            fs_group=CHECK_USER,
-            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-        ),
+        security_context=restricted_pod(CHECK_USER, fs_group=CHECK_USER),
         containers=[
             k8s.core.v1.ContainerArgs(
                 name=name,
@@ -196,11 +190,7 @@ def _pod(
                 resources=k8s.core.v1.ResourceRequirementsArgs(
                     requests=resources['requests'], limits=resources.get('limits')
                 ),
-                security_context=k8s.core.v1.SecurityContextArgs(
-                    allow_privilege_escalation=False,
-                    read_only_root_filesystem=True,
-                    capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                ),
+                security_context=restricted_container(),
                 volume_mounts=[
                     k8s.core.v1.VolumeMountArgs(name='program', mount_path=PROGRAM_DIR, read_only=True),
                     *mounts,

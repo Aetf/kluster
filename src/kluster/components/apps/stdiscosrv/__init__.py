@@ -60,7 +60,7 @@ from kluster.components.apps import Exposed, Fronts, declared_constraints, expos
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.certificates import ISSUER
 from kluster.conventions.routes import Exposure, Port, PortRedirect, unwrapped
-from kluster.lib.k8s import ApplicationNamespace, application_namespace
+from kluster.lib.k8s import ApplicationNamespace, application_namespace, restricted_container, restricted_pod
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -131,11 +131,7 @@ def _container(image: ImagePin, row: Port) -> k8s.core.v1.ContainerArgs:
             requests={'cpu': '10m', 'memory': '32Mi'},
             limits={'cpu': '20m', 'memory': '64Mi'},
         ),
-        security_context=k8s.core.v1.SecurityContextArgs(
-            allow_privilege_escalation=False,
-            read_only_root_filesystem=True,
-            capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-        ),
+        security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='tls', mount_path=TLS_MOUNT, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='database', mount_path=DATABASE),
@@ -207,12 +203,7 @@ class Stdiscosrv(Component, pulumi_type='kluster:apps:Stdiscosrv'):
                         # It speaks HTTPS to devices alone, and never Kubernetes.
                         automount_service_account_token=False,
                         **self.constraints.pod_fields(),
-                        security_context=k8s.core.v1.PodSecurityContextArgs(
-                            run_as_non_root=True,
-                            run_as_user=USER,
-                            run_as_group=USER,
-                            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-                        ),
+                        security_context=restricted_pod(USER),
                         containers=[_container(image, row)],
                         volumes=[
                             k8s.core.v1.VolumeArgs(

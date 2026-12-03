@@ -108,7 +108,15 @@ from kluster.conventions.routes import Exposure, Gate
 from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sso import Factor
 from kluster.lib import templates
-from kluster.lib.k8s import ApplicationNamespace, Constraints, PortedSecret, application_namespace, sealed_value
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    Constraints,
+    PortedSecret,
+    application_namespace,
+    restricted_container,
+    restricted_pod,
+    sealed_value,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -314,6 +322,7 @@ _CANARY_LABELS: Mapping[str, str] = {'app.kubernetes.io/name': AUTH_CANARY.cronj
 _CANARY_SCRIPT = 'auth-canary.sh'
 _CANARY_DIRECTORY = '/canary'
 CANARY_USER = 100
+#: The group the canary's image gives `CANARY_USER`, which is not its own number.
 _CANARY_GROUP = 101
 
 #: The canary's target: a stock static server, which answers whatever passes
@@ -321,25 +330,6 @@ _CANARY_GROUP = 101
 _TARGET = f'{AUTH_CANARY.cronjob}-target'
 _TARGET_LABELS: Mapping[str, str] = {'app.kubernetes.io/name': _TARGET}
 _TARGET_PORT = 8080
-
-#: What every container here is held to.
-_CONTAINER_SECURITY = k8s.core.v1.SecurityContextArgs(
-    allow_privilege_escalation=False,
-    read_only_root_filesystem=True,
-    capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-)
-
-
-def _pod_security(user: int, group: int | None = None) -> k8s.core.v1.PodSecurityContextArgs:
-    """Who a pod runs as: `user`, and `group`, its own number unless the image gave it another."""
-    return k8s.core.v1.PodSecurityContextArgs(
-        run_as_non_root=True,
-        run_as_user=user,
-        run_as_group=user if group is None else group,
-        fs_group=user if group is None else group,
-        seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-    )
-
 
 # -- the configuration -----------------------------------------------------------
 
@@ -579,7 +569,7 @@ def _server(
             requests={'cpu': '50m', 'memory': '96Mi'},
             limits={'cpu': '200m', 'memory': '512Mi'},
         ),
-        security_context=_CONTAINER_SECURITY,
+        security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='config', mount_path=CONFIGURATION, sub_path=_CONFIG_FILE, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='secrets', mount_path=_SECRETS_DIRECTORY, read_only=True),
@@ -594,7 +584,7 @@ def _server(
         # Authelia reads every `AUTHELIA_` variable as configuration.
         enable_service_links=False,
         **storage.constraints.pod_fields(),
-        security_context=_pod_security(AUTHELIA_USER),
+        security_context=restricted_pod(AUTHELIA_USER, fs_group=AUTHELIA_USER),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=NAME)),
@@ -660,14 +650,14 @@ def _receiver(image: ImagePin, storage: Claim) -> k8s.core.v1.PodSpecArgs:
             requests={'cpu': '10m', 'memory': '16Mi'},
             limits={'cpu': '100m', 'memory': '64Mi'},
         ),
-        security_context=_CONTAINER_SECURITY,
+        security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='storage', mount_path=DATA)],
     )
     return k8s.core.v1.PodSpecArgs(
         automount_service_account_token=False,
         enable_service_links=False,
         **storage.constraints.pod_fields(),
-        security_context=_pod_security(AUTHELIA_USER),
+        security_context=restricted_pod(AUTHELIA_USER, fs_group=AUTHELIA_USER),
         containers=[container],
         volumes=[_data_volume(storage)],
     )
@@ -702,14 +692,14 @@ def _redis(image: ImagePin, secrets: pulumi.Input[str], constraints: Constraints
             requests={'cpu': '10m', 'memory': '16Mi'},
             limits={'cpu': '100m', 'memory': '64Mi'},
         ),
-        security_context=_CONTAINER_SECURITY,
+        security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path='/data')],
     )
     return k8s.core.v1.PodSpecArgs(
         automount_service_account_token=False,
         enable_service_links=False,
         **constraints.pod_fields(),
-        security_context=_pod_security(REDIS_USER),
+        security_context=restricted_pod(REDIS_USER, fs_group=REDIS_USER),
         containers=[container],
         # Its working directory, which it writes nothing to it keeps.
         volumes=[k8s.core.v1.VolumeArgs(name='data', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs())],
@@ -731,7 +721,7 @@ def _target(image: ImagePin) -> k8s.core.v1.ContainerArgs:
             requests={'cpu': '5m', 'memory': '8Mi'},
             limits={'cpu': '50m', 'memory': '32Mi'},
         ),
-        security_context=_CONTAINER_SECURITY,
+        security_context=restricted_container(),
         # The server writes its pid file and its caches under `/tmp`.
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='tmp', mount_path='/tmp')],
     )
@@ -754,7 +744,7 @@ def _canary_job(
             requests={'cpu': '5m', 'memory': '8Mi'},
             limits={'cpu': '100m', 'memory': '32Mi'},
         ),
-        security_context=_CONTAINER_SECURITY,
+        security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='run', mount_path=_CANARY_DIRECTORY, read_only=True)],
     )
     return k8s.batch.v1.JobTemplateSpecArgs(
@@ -769,7 +759,7 @@ def _canary_job(
                     automount_service_account_token=False,
                     enable_service_links=False,
                     **constraints.pod_fields(),
-                    security_context=_pod_security(CANARY_USER, _CANARY_GROUP),
+                    security_context=restricted_pod(CANARY_USER, group=_CANARY_GROUP, fs_group=_CANARY_GROUP),
                     containers=[container],
                     volumes=[
                         k8s.core.v1.VolumeArgs(
@@ -979,10 +969,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                         automount_service_account_token=False,
                         enable_service_links=False,
                         **self.constraints.pod_fields(),
-                        security_context=k8s.core.v1.PodSecurityContextArgs(
-                            run_as_non_root=True,
-                            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-                        ),
+                        security_context=restricted_pod(),
                         containers=[_target(target_image)],
                         volumes=[k8s.core.v1.VolumeArgs(name='tmp', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs())],
                     ),

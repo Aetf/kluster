@@ -37,7 +37,7 @@ from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.conventions.routes import Bare, Exposure, Proxied, Route
-from kluster.lib.k8s import ApplicationNamespace, application_namespace
+from kluster.lib.k8s import ApplicationNamespace, application_namespace, restricted_container, restricted_pod
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -169,12 +169,7 @@ class Golinks(Component, pulumi_type='kluster:apps:Golinks'):
                         # It speaks HTTP to its clients alone, and never Kubernetes.
                         automount_service_account_token=False,
                         **self.data.constraints.pod_fields(),
-                        security_context=k8s.core.v1.PodSecurityContextArgs(
-                            run_as_non_root=True,
-                            run_as_user=USER,
-                            run_as_group=USER,
-                            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-                        ),
+                        security_context=restricted_pod(USER),
                         containers=[
                             k8s.core.v1.ContainerArgs(
                                 name=NAME,
@@ -187,11 +182,7 @@ class Golinks(Component, pulumi_type='kluster:apps:Golinks'):
                                     requests={'cpu': '5m', 'memory': '32Mi'},
                                     limits={'cpu': '200m', 'memory': '128Mi'},
                                 ),
-                                security_context=k8s.core.v1.SecurityContextArgs(
-                                    allow_privilege_escalation=False,
-                                    read_only_root_filesystem=True,
-                                    capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                                ),
+                                security_context=restricted_container(),
                                 volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA)],
                             )
                         ],

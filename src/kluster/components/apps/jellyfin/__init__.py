@@ -144,7 +144,7 @@ from kluster.components.gpu import GpuRequest, gpu_request
 from kluster.conventions.routes import Exposure, Port
 from kluster.conventions.sso import Client, Issuer
 from kluster.lib import templates
-from kluster.lib.k8s import ApplicationNamespace, application_namespace
+from kluster.lib.k8s import ApplicationNamespace, application_namespace, restricted_container, restricted_pod
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -424,12 +424,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
             **self.data.constraints.pod_fields(),
             **self.gpu.pod_fields(),
             host_aliases=issuer_aliases(issuer),
-            security_context=k8s.core.v1.PodSecurityContextArgs(
-                run_as_non_root=True,
-                run_as_user=USER,
-                run_as_group=USER,
-                seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-            ),
+            security_context=restricted_pod(USER),
             init_containers=[
                 # The runtime would create the parent of a mount inside the
                 # claim as root, and the server writes its marker there.
@@ -438,7 +433,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                     image=str(image),
                     command=['install', '-d', '-m', '0750', DATA_PATH],
                     resources=_INIT_RESOURCES,
-                    security_context=_container_security(),
+                    security_context=restricted_container(read_only=False),
                     volume_mounts=[data],
                 ),
                 k8s.core.v1.ContainerArgs(
@@ -446,7 +441,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                     image=str(image),
                     command=['/bin/sh', f'{RENDERED_MOUNT}/{_MERGE}', NETWORK_CONFIG, f'{RENDERED_MOUNT}/{_RENDERED}'],
                     resources=_INIT_RESOURCES,
-                    security_context=_container_security(),
+                    security_context=restricted_container(read_only=False),
                     volume_mounts=[
                         data,
                         k8s.core.v1.VolumeMountArgs(name='rendered', mount_path=RENDERED_MOUNT, read_only=True),
@@ -475,7 +470,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                     resources=self.gpu.resources(
                         requests={'cpu': '200m', 'memory': '512Mi'}, limits={'cpu': '4', 'memory': '4Gi'}
                     ),
-                    security_context=_container_security(),
+                    security_context=restricted_container(read_only=False),
                     volume_mounts=[
                         data,
                         k8s.core.v1.VolumeMountArgs(
@@ -516,10 +511,3 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                 ),
             ],
         )
-
-
-def _container_security() -> k8s.core.v1.SecurityContextArgs:
-    return k8s.core.v1.SecurityContextArgs(
-        allow_privilege_escalation=False,
-        capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-    )

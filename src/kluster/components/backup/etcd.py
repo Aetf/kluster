@@ -95,7 +95,7 @@ from kluster import conventions
 from kluster.components.backup import bucket_environment
 from kluster.conventions.schedule import ETCD_RESTORE_VERIFY, ETCD_SNAPSHOT
 from kluster.lib import bucket, templates
-from kluster.lib.k8s import UNCONSTRAINED, namespace, sealed_value
+from kluster.lib.k8s import UNCONSTRAINED, namespace, restricted_container, restricted_pod, sealed_value
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -378,12 +378,7 @@ def _pod(image: ImagePin, recipients: Sequence[str]) -> k8s.core.v1.PodSpecArgs:
         # It speaks Talos' API and B2's, and never Kubernetes'.
         automount_service_account_token=False,
         **UNCONSTRAINED.pod_fields(),
-        security_context=k8s.core.v1.PodSecurityContextArgs(
-            run_as_non_root=True,
-            run_as_user=_USER,
-            run_as_group=_USER,
-            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-        ),
+        security_context=restricted_pod(_USER),
         containers=[
             k8s.core.v1.ContainerArgs(
                 name='talos-backup',
@@ -395,11 +390,7 @@ def _pod(image: ImagePin, recipients: Sequence[str]) -> k8s.core.v1.PodSpecArgs:
                     requests={'cpu': CPU_REQUEST, 'memory': MEMORY_REQUEST},
                     limits={'cpu': CPU, 'memory': MEMORY},
                 ),
-                security_context=k8s.core.v1.SecurityContextArgs(
-                    allow_privilege_escalation=False,
-                    read_only_root_filesystem=True,
-                    capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                ),
+                security_context=restricted_container(),
                 volume_mounts=[
                     k8s.core.v1.VolumeMountArgs(name='work', mount_path=_WORK_DIR),
                     k8s.core.v1.VolumeMountArgs(name='talos-home', mount_path=_TALOS_HOME),
@@ -566,11 +557,7 @@ def _verify_container(
             requests={'cpu': VERIFY_CPU_REQUEST, 'memory': request},
             limits={'cpu': VERIFY_CPU, 'memory': limit},
         ),
-        security_context=k8s.core.v1.SecurityContextArgs(
-            allow_privilege_escalation=False,
-            read_only_root_filesystem=True,
-            capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-        ),
+        security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='shell', mount_path=VERIFY_SHELL_DIR, read_only=True),
             k8s.core.v1.VolumeMountArgs(name='work', mount_path=VERIFY_WORK_DIR),
@@ -585,12 +572,7 @@ def _verify_pod(image: ImagePin, bucket_image: ImagePin) -> k8s.core.v1.PodSpecA
         # It speaks B2's API and its own loopback, and never Kubernetes'.
         automount_service_account_token=False,
         **UNCONSTRAINED.pod_fields(),
-        security_context=k8s.core.v1.PodSecurityContextArgs(
-            run_as_non_root=True,
-            run_as_user=_VERIFY_USER,
-            run_as_group=_VERIFY_USER,
-            seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-        ),
+        security_context=restricted_pod(_VERIFY_USER),
         # An init container, so the run starts only on a snapshot downloaded.
         init_containers=[
             _verify_container(

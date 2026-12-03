@@ -94,6 +94,8 @@ __all__ = (
     'on_architecture',
     'pick_resource',
     'rendered_template',
+    'restricted_container',
+    'restricted_pod',
     'sealed_ciphertext',
     'sealed_secret',
     'sealed_value',
@@ -475,6 +477,50 @@ class PodSecurity(StrEnum):
     no privilege escalation; a non-root user; a `RuntimeDefault` or
     `Localhost` seccomp profile; and every capability dropped,
     `NET_BIND_SERVICE` alone allowed back."""
+
+
+def restricted_pod(
+    user: int | None = None,
+    *,
+    group: int | None = None,
+    fs_group: int | None = None,
+    fs_group_change_policy: Literal['Always', 'OnRootMismatch'] | None = None,
+) -> k8s.core.v1.PodSecurityContextArgs:
+    """A pod's security context at `PodSecurity.RESTRICTED`: a non-root user, under the `RuntimeDefault` seccomp profile.
+
+    `user` is the user the pod's containers run as, and their group unless
+    `group` names another. Without it the image's user runs, and the kubelet
+    refuses to start a container whose image runs as root; a container may
+    name its own (`restricted_container`). `fs_group` gives the pod's volumes
+    to that group, and `fs_group_change_policy` says when the kubelet walks a
+    volume to do it. The level's container half is `restricted_container`.
+    """
+    return k8s.core.v1.PodSecurityContextArgs(
+        run_as_non_root=True,
+        run_as_user=user,
+        run_as_group=user if group is None else group,
+        fs_group=fs_group,
+        fs_group_change_policy=fs_group_change_policy,
+        seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
+    )
+
+
+def restricted_container(*, user: int | None = None, read_only: bool = True) -> k8s.core.v1.SecurityContextArgs:
+    """A container's security context at `PodSecurity.RESTRICTED`, no privilege escalation and every capability dropped, under a read-only root filesystem, which the level does not require.
+
+    `read_only=False` leaves that field unset, so the root filesystem is
+    writable, for an image that writes into its own tree. `user` runs the
+    container as that user and group, for a pod whose containers run as
+    different users (`restricted_pod` names none then). The level's pod half is
+    `restricted_pod`.
+    """
+    return k8s.core.v1.SecurityContextArgs(
+        run_as_user=user,
+        run_as_group=user,
+        allow_privilege_escalation=False,
+        read_only_root_filesystem=True if read_only else None,
+        capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
+    )
 
 
 #: The label the Pod Security admission controller enforces a namespace's

@@ -55,7 +55,7 @@ from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.storage import Claim, NasClaim, SpotRestoreImages, backed, claim, nas_claim
 from kluster.conventions.routes import Exposure, Proxied, Route
-from kluster.lib.k8s import ApplicationNamespace
+from kluster.lib.k8s import ApplicationNamespace, restricted_container, restricted_pod
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -318,12 +318,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
             automount_service_account_token=False,
             enable_service_links=False,
             **self.data.constraints.pod_fields(),
-            security_context=k8s.core.v1.PodSecurityContextArgs(
-                run_as_non_root=True,
-                run_as_user=USER,
-                run_as_group=USER,
-                seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-            ),
+            security_context=restricted_pod(USER),
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
@@ -346,11 +341,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
                         requests={'cpu': '10m', 'memory': '64Mi'},
                         limits={'cpu': '500m', 'memory': '256Mi'},
                     ),
-                    security_context=k8s.core.v1.SecurityContextArgs(
-                        allow_privilege_escalation=False,
-                        read_only_root_filesystem=True,
-                        capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                    ),
+                    security_context=restricted_container(),
                     volume_mounts=[
                         k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA_DIR),
                         k8s.core.v1.VolumeMountArgs(

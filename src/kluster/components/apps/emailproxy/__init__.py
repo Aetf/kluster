@@ -61,7 +61,14 @@ from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
 from kluster.conventions.routes import Exposure, Port
 from kluster.lib import templates
-from kluster.lib.k8s import ApplicationNamespace, PortedSecret, application_namespace, sealed_value
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    PortedSecret,
+    application_namespace,
+    restricted_container,
+    restricted_pod,
+    sealed_value,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -294,14 +301,8 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
             # It speaks IMAP to its clients and to Gmail alone, and never Kubernetes.
             automount_service_account_token=False,
             **self.cache.constraints.pod_fields(),
-            security_context=k8s.core.v1.PodSecurityContextArgs(
-                run_as_non_root=True,
-                run_as_user=USER,
-                run_as_group=USER,
-                # The Secrets' files are the group's to read alone.
-                fs_group=USER,
-                seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-            ),
+            # The Secrets' files are the group's to read alone.
+            security_context=restricted_pod(USER, fs_group=USER),
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
@@ -316,11 +317,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
                         requests={'cpu': '5m', 'memory': '48Mi'},
                         limits={'cpu': '200m', 'memory': '128Mi'},
                     ),
-                    security_context=k8s.core.v1.SecurityContextArgs(
-                        allow_privilege_escalation=False,
-                        read_only_root_filesystem=True,
-                        capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                    ),
+                    security_context=restricted_container(),
                     volume_mounts=[
                         k8s.core.v1.VolumeMountArgs(name='config', mount_path=str(config_file.parent), read_only=True),
                         k8s.core.v1.VolumeMountArgs(name='cache', mount_path=str(cache_file.parent)),

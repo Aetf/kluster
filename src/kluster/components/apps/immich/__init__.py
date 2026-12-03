@@ -141,6 +141,8 @@ from kluster.lib.k8s import (
     PortedSecret,
     SecretTemplate,
     application_namespace,
+    restricted_container,
+    restricted_pod,
     sealed_secret,
     sealed_value,
 )
@@ -463,24 +465,6 @@ def _refuse_ported(ported: PortedSecret, ciphertext: Mapping[str, pulumi.Input[s
 # -- the pods --------------------------------------------------------------------------
 
 
-def _pod_security(user: int) -> k8s.core.v1.PodSecurityContextArgs:
-    return k8s.core.v1.PodSecurityContextArgs(
-        run_as_non_root=True,
-        run_as_user=user,
-        run_as_group=user,
-        fs_group=user,
-        seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-    )
-
-
-def _container_security(*, read_only: bool = False) -> k8s.core.v1.SecurityContextArgs:
-    return k8s.core.v1.SecurityContextArgs(
-        allow_privilege_escalation=False,
-        read_only_root_filesystem=read_only or None,
-        capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-    )
-
-
 def _claim_volume(name: str, claim_name: pulumi.Input[str]) -> k8s.core.v1.VolumeArgs:
     return k8s.core.v1.VolumeArgs(
         name=name,
@@ -535,7 +519,7 @@ def _server(
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=10, timeout_seconds=5, failure_threshold=3),
         liveness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=30, timeout_seconds=10, failure_threshold=6),
         resources=gpu.resources(requests=_SERVER_REQUESTS, limits=_SERVER_LIMITS),
-        security_context=_container_security(),
+        security_context=restricted_container(read_only=False),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='library', mount_path=MEDIA),
             k8s.core.v1.VolumeMountArgs(name='config', mount_path=_CONFIG_DIRECTORY, read_only=True),
@@ -547,7 +531,7 @@ def _server(
         **(constraints & library.constraints & GPU_HOLD).pod_fields(),
         **gpu.pod_fields(),
         host_aliases=issuer_aliases(issuer),
-        security_context=_pod_security(USER),
+        security_context=restricted_pod(USER, fs_group=USER),
         containers=[container],
         volumes=[
             _claim_volume('library', library.claim.metadata.name),
@@ -585,7 +569,7 @@ def _machine_learning(image: ImagePin, cache: Claim, gpu: GpuRequest) -> k8s.cor
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=10),
         liveness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=30, timeout_seconds=10),
         resources=gpu.resources(requests=_ML_REQUESTS, limits=_ML_LIMITS),
-        security_context=_container_security(),
+        security_context=restricted_container(read_only=False),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='cache', mount_path=CACHE)],
     )
     return k8s.core.v1.PodSpecArgs(
@@ -593,7 +577,7 @@ def _machine_learning(image: ImagePin, cache: Claim, gpu: GpuRequest) -> k8s.cor
         enable_service_links=False,
         **cache.constraints.pod_fields(),
         **gpu.pod_fields(),
-        security_context=_pod_security(USER),
+        security_context=restricted_pod(USER, fs_group=USER),
         containers=[container],
         volumes=[_claim_volume('cache', cache.claim.metadata.name)],
     )
@@ -614,7 +598,7 @@ def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) 
             tcp_socket=k8s.core.v1.TCPSocketActionArgs(port='redis'), period_seconds=10
         ),
         resources=_REDIS_RESOURCES,
-        security_context=_container_security(read_only=True),
+        security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path='/data')],
     )
     exporter = k8s.core.v1.ContainerArgs(
@@ -629,13 +613,13 @@ def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) 
             http_get=k8s.core.v1.HTTPGetActionArgs(path='/health', port='metrics'), period_seconds=30
         ),
         resources=_EXPORTER_RESOURCES,
-        security_context=_container_security(read_only=True),
+        security_context=restricted_container(),
     )
     return k8s.core.v1.PodSpecArgs(
         automount_service_account_token=False,
         enable_service_links=False,
         **constraints.pod_fields(),
-        security_context=_pod_security(REDIS_USER),
+        security_context=restricted_pod(REDIS_USER, fs_group=REDIS_USER),
         containers=[container, exporter],
         # Its working directory, which it keeps nothing in.
         volumes=[k8s.core.v1.VolumeArgs(name='data', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs())],

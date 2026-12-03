@@ -101,7 +101,13 @@ from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedS
 from kluster.components.apps.storage import Claim, NasClaim, SpotRestoreImages, backed, claim, nas_claim
 from kluster.conventions.routes import Exposure, Held, Port, Proxied, Route, SiteForward
 from kluster.lib import templates
-from kluster.lib.k8s import ApplicationNamespace, application_namespace, sealed_value
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    application_namespace,
+    restricted_container,
+    restricted_pod,
+    sealed_value,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -393,11 +399,6 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
     def _pod(self, *, image: ImagePin, peer: Port) -> k8s.core.v1.PodSpecArgs:
         profile = k8s.core.v1.VolumeMountArgs(name='profile', mount_path=PROFILE)
         interface = k8s.core.v1.HTTPGetActionArgs(path='/', port='http')
-        container_security = k8s.core.v1.SecurityContextArgs(
-            allow_privilege_escalation=False,
-            read_only_root_filesystem=True,
-            capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-        )
         return k8s.core.v1.PodSpecArgs(
             # It speaks to its peers, its trackers and its clients, and never
             # to Kubernetes.
@@ -405,12 +406,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             # It finds no Service by the variables Kubernetes would hand it.
             enable_service_links=False,
             **self.profile.constraints.pod_fields(),
-            security_context=k8s.core.v1.PodSecurityContextArgs(
-                run_as_non_root=True,
-                run_as_user=USER,
-                run_as_group=USER,
-                seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
-            ),
+            security_context=restricted_pod(USER),
             init_containers=[
                 k8s.core.v1.ContainerArgs(
                     name='settings',
@@ -423,7 +419,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
                         )
                     ],
                     resources=_INIT_RESOURCES,
-                    security_context=container_security,
+                    security_context=restricted_container(),
                     volume_mounts=[
                         profile,
                         k8s.core.v1.VolumeMountArgs(name='rendered', mount_path=_RENDERED, read_only=True),
@@ -467,7 +463,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
                         requests={'cpu': '100m', 'memory': '192Mi'},
                         limits={'cpu': '2', 'memory': '1Gi'},
                     ),
-                    security_context=container_security,
+                    security_context=restricted_container(),
                     volume_mounts=[
                         profile,
                         k8s.core.v1.VolumeMountArgs(name='export', mount_path=EXPORT),
