@@ -250,7 +250,8 @@ machine_secrets
     on and which is stated because the baseline network policy is shaped
     around the address it forwards to (rfc-007 §4.5); dual-stack
     pod/service CIDRs **IPv4 first** (architecture.md §1.3); on the
-    control planes, no CNI and **no kube-proxy** — Cilium, which
+    control planes, whose bootstrap manifests are what would install
+    them, no CNI and **no kube-proxy** — Cilium, which
     `k8s-base` installs, is both, and kube-proxy is off from the first
     boot because turning it off later is a procedure rather than a
     configuration change: Talos applies a bootstrap manifest only while
@@ -358,6 +359,36 @@ machine_secrets
     once `physical` has applied the field. v1.14 moves the field into a
     document of its own, `KubeTalosAPIAccessConfig`, with the rest of
     the configuration contract (Aetf/kluster-ops#475).
+-   **The controller manager keeps terminated pods past job history.**
+    It deletes terminated pods beyond `--terminated-pod-gc-threshold`,
+    evicted pods first and then the oldest (`gcTerminated`,
+    `pkg/controller/podgc`, Kubernetes v1.36), and the control planes
+    set the threshold to `TERMINATED_POD_GC_THRESHOLD`. Job history is
+    what each CronJob keeps: its last successful and failed Jobs,
+    as many as its `successfulJobsHistoryLimit` and
+    `failedJobsHistoryLimit` say, three and one by default, and each Job
+    its pods, one per attempt up to its `backoffLimit` and one more. A
+    failed Job's pods are what a failed backup, drill or pull leaves for
+    the playbook its alert names, and a threshold under job history
+    would delete them. The room above job history is how many other
+    terminated pods that evidence outlives: a failed Job stays until
+    later failures push it out of its CronJob's history, so its pods are
+    often the oldest terminated pods in the cluster, the first collected
+    once the threshold is passed, and other terminated pods come from a
+    node's graceful shutdown, where each pod a Deployment ran stays
+    `Failed` beside its replacement and a DaemonSet or a StatefulSet
+    deletes its own. So the threshold is held at no less than twice job
+    history, and a CronJob whose history would bring job history past
+    half the threshold raises it. Kubernetes' default, 12,500, lies far
+    above any job history here, so under it terminated pods are never
+    collected for their number. Talos sets no value for the flag and
+    lets `extraArgs` set it, since it is none of the flags Talos' merge
+    policy denies (`ControlPlaneStaticPodController`, Talos v1.13.9). A
+    changed threshold reboots no node: `cluster` is among the fields
+    Talos applies immediately, the controller manager's static pod is
+    replaced on each control plane, and where the replaced manager held
+    the leader lease the workload controllers pause until another
+    manager takes it.
 -   **Every node carries containerd's `blockio` class
     `etcd-disk-writer`** (`conventions.ETCD_DISK_WRITER`;
     cluster/nodes.md §1.2, which sizes it), as two `machine.files`
@@ -376,17 +407,26 @@ machine_secrets
     resource rather than as a user file under `/var`, and reads a part
     at that one path alone, so the part holds every setting the cluster
     gives containerd. A file Talos creates anywhere else must be under
-    `/var`. containerd loads the class when it starts, and a pod is in
-    it by its `blockio.resources.beta.kubernetes.io/pod` annotation. A
-    pod naming a class its node lacks is refused at creation, which is
-    why every node carries it. Talos writes `machine.files` at boot
-    alone, and the field is not among those it applies immediately, so
+    `/var`. containerd v2.2.7 loads the class file once, when it starts
+    (`plugins/services/tasks/local.go`), and puts a container in the class
+    by its pod's `blockio.resources.beta.kubernetes.io/pod` annotation,
+    read when it creates the container; `runc` then writes the class's
+    caps to the container's own `io.max` and fails the start if that
+    write fails. A pod naming a class its node lacks is refused at
+    creation, which is why every node carries it. Talos writes
+    `machine.files` only at boot, and at every boot, which is how
+    a changed file reaches a node whose `/var` holds the old one; the
+    field is not among those Talos applies immediately, so
     an apply that changes either file is staged ("Reboot-requiring
     config changes" below), and each node takes the change when it
     reboots. A change to a rate reboots every control plane, one at a
     time, since the worker's class is empty whatever the rates; a change
     to the class's name or to that part of containerd's configuration
-    reboots every node. The class fails open on a device that matches
+    reboots every node. The class fails closed where the file is
+    missing, or refused by `goresctrl`'s strict decoding, which leaves
+    `blockio` off and refuses every pod naming the class, and where it
+    names a partition, which refuses the pod's start. It fails open on a
+    device that matches
     nothing and on a rate that does not parse, which a live read of a
     pod's `io.max` shows, and otherwise only a warning in containerd's
     log.
@@ -505,26 +545,63 @@ machine_secrets
     documents the component emits:
     -   `KubeSpanConfig`, on every node: KubeSpan on at the link MTU
         `conventions.KUBESPAN_MTU`, every other setting Talos' default.
-        It carries no `filters`, so a node advertises every address it
-        holds, in both families alike (the KubeSpan item above);
-        `kubespan_document` says what excluding the GUAs would cost.
+        The MTU equals Talos' default and is stated so that a moved
+        default cannot part it from Cilium's, which is sized from the
+        same constant. By default, pod networks are not advertised over
+        the mesh (Cilium's tunnel carries pod traffic), traffic to a
+        peer that is down does not bypass the mesh, and no extra
+        endpoints are harvested. The document carries no `filters`, so a
+        node advertises every address it holds, in both families alike
+        (the KubeSpan item above). That costs a node's connection to the
+        balancer's IPv6 front, whose answer a backend sends over the mesh
+        rather than back through the balancer, and nothing a node runs
+        dials that front (architecture.md §3.2). Excluding the GUAs
+        (`excludeAdvertisedNetworks`) would make IPv6 a case of its own
+        and move node-to-node IPv6 off the mesh: onto the internet
+        between the worker and the cloud nodes, and into the ingress
+        firewall, whose cluster ranges name no GUA block and cannot name
+        the worker's, which is the home provider's. A configuration that
+        also configures KubeSpan in `v1alpha1` is refused by the
+        document's own validation.
     -   `HostnameConfig`, on every node: the node's declared name as a
         static hostname, with `auto: off` (the item on node names
         above).
     -   `LinkAliasConfig`, naming the node's one physical link
         `uplink`, and a `LinkConfig` on that alias — on the two nodes
-        whose machine configuration states an address. The
-        dedicated-VIP node's carries the secondary private IP as a /32,
-        beside a `DHCPv4Config` that keeps the node's lease, since
-        configuring a link switches off Talos' default DHCP. The homelab
-        worker's carries its static address with the VLAN's prefix and
-        a default route via the gateway, and no lease.
+        whose machine configuration states an address. The alias's
+        selector is shown physical links alone, so `true` matches each,
+        and an alias with a fixed name takes only where exactly one
+        matches: a machine with two physical links gets no `uplink`, and
+        with its default DHCP off it boots with no address on any link,
+        reachable only on its console. So every node has exactly one
+        physical link, one VNIC per cloud instance and one interface on
+        the worker's domain, and the tests hold both kinds of node to it.
+        The dedicated-VIP node's `LinkConfig` carries the secondary
+        private IP, which OCI assigns to the VNIC without configuring the
+        guest, as a /32, a host route, since the subnet route already
+        arrives with the lease and a second route for the same prefix
+        would conflict. Beside the address, a `DHCPv4Config` keeps the node's
+        lease, since configuring a link switches off Talos' default DHCP,
+        and sends no client identifier (`clientIdentifier: none`), the
+        request a `machine.network.interfaces` entry with `dhcp: true`
+        makes, where the document's own default would be the MAC. The homelab worker's carries its static address with the
+        VLAN's prefix, which brings the subnet route a lease would have,
+        and a default route via the gateway, and no lease. It therefore
+        takes Talos' default resolvers, where a cloud node takes the
+        cloud's resolver at `169.254.169.254` from Talos' `oracle`
+        platform, and its IPv6 is the kernel's SLAAC
+        (physical/homelab-host.md §2).
     -   `NetworkDefaultActionConfig` and `NetworkRuleConfig`, the
         ingress firewall above.
     -   `UserVolumeConfig`, on each node a block volume attaches to,
         named for the volume's row: a `partition` volume selecting the
         disk that is not the boot disk (`!system_disk`), `maxSize: 100%`
-        with `grow` on, XFS stated, no encryption. Talos mounts it at
+        with `grow` on, XFS stated, no encryption. The type is stated
+        because a `disk` volume is located by its selector alone, with
+        `system_disk` unbound, so it could not select by exclusion; the
+        filesystem is stated because a volume found carrying another is
+        refused rather than mounted, so a changed Talos default would
+        strand every existing volume. Talos mounts it at
         `/var/mnt/<name>` and finds it on every later boot by the
         partition label `u-<name>` it wrote; what it will and will not
         format, and how the volume's `local-path` class hands out a
@@ -661,7 +738,7 @@ machine_secrets
     node network, Talos advertises every address of the node inside
     it, the secondary `/32` included, as a peer URL, and the health
     gate requires each peer-URL host to be one of the control-plane
-    names day 1 gives it. The same function that adds the secondary
+    names day 1 gives it (`EtcdControlPlaneNodesAssertion`). The same function that adds the secondary
     address therefore negates it there too, on a control plane, after
     the node network: Talos appends the lists of later patches and
     folds the result in order, so a negation listed ahead of the
@@ -705,8 +782,8 @@ machine_secrets
     which its certificate carries whatever its configuration says; one
     node with the SAN is enough to reach every node.
 -   **Footgun on record**: destroy-time `reset = true` wipes *all* disk
-    partitions (provider issue #205) — never enabled on nodes carrying
-    data; node replacement is explicit, and destroys no instance through
+    partitions (provider issue #205) — never enabled, on any node,
+    whatever it carries; node replacement is explicit, and destroys no instance through
     the program: a lost node is refreshed out of state and created again,
     and a deliberate replacement terminates the node outside the program
     and takes the same path (operations.md §3.1).
