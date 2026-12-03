@@ -29,6 +29,7 @@ series written as the cluster's scrape writes them.
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import dataclasses
 import datetime as dt
 import http.client
@@ -39,7 +40,7 @@ import re
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -375,15 +376,15 @@ def _listening(pid: int) -> int:
     raise AssertionError(f'the store did not listen within {STORE_TIMEOUT:g}s')
 
 
-@pytest.fixture
-def store(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path) -> Iterator[Store]:
-    """A history store of its own, empty, on a port it picked."""
-    cache = image_busybox.cache_directory(request.config, tmp_path_factory)
+@contextlib.contextmanager
+def history_store(config: pytest.Config, tmp_path_factory: pytest.TempPathFactory, data: Path) -> Generator[Store]:
+    """A history store, empty, keeping its data under `data`, on a port it picked; stopped when the block ends."""
+    cache = image_busybox.cache_directory(config, tmp_path_factory)
     binary = image_busybox.copied(image_busybox.pinned('metrics-history'), BINARY, cache)
     argv = [
         str(binary),
         '-httpListenAddr=127.0.0.1:0',
-        f'-storageDataPath={tmp_path / "store"}',
+        f'-storageDataPath={data}',
         f'-retentionPeriod={stores.HISTORY_RETENTION}',
         '-search.disableCache',
         '-loggerLevel=ERROR',
@@ -399,6 +400,13 @@ def store(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFacto
                 if time.monotonic() > deadline:
                     raise
             time.sleep(0.05)
+        yield served
+
+
+@pytest.fixture
+def store(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path) -> Iterator[Store]:
+    """A history store of the case's own."""
+    with history_store(request.config, tmp_path_factory, tmp_path / 'store') as served:
         yield served
 
 
@@ -495,11 +503,12 @@ class ApiServer:
         return into
 
 
-@pytest.fixture
-def server(store: Store) -> Iterator[ApiServer]:
+@contextlib.contextmanager
+def serving(store: Store) -> Generator[ApiServer]:
+    """A stand-in API server in front of `store`, serving until the block ends."""
     stand_in = ApiServer(store)
-    serving = threading.Thread(target=stand_in.server.serve_forever, daemon=True)
-    serving.start()
+    thread = threading.Thread(target=stand_in.server.serve_forever, daemon=True)
+    thread.start()
     try:
         yield stand_in
     finally:
@@ -508,9 +517,19 @@ def server(store: Store) -> Iterator[ApiServer]:
 
 
 @pytest.fixture
+def server(store: Store) -> Iterator[ApiServer]:
+    with serving(store) as stand_in:
+        yield stand_in
+
+
+def kubectl(server: ApiServer, directory: Path) -> cluster.Kubectl:
+    """The real `kubectl`, reaching the store and vmagent through `server`, its kubeconfig written in `directory`."""
+    return cluster.Kubectl(server.kubeconfig(directory / 'kubeconfig'), run=_sessioned, timeout=KUBECTL_TIMEOUT)
+
+
+@pytest.fixture
 def api(server: ApiServer, tmp_path: Path) -> cluster.Kubectl:
-    """The real `kubectl`, reaching the store and vmagent through the stand-in API server."""
-    return cluster.Kubectl(server.kubeconfig(tmp_path / 'kubeconfig'), run=_sessioned, timeout=KUBECTL_TIMEOUT)
+    return kubectl(server, tmp_path)
 
 
 def _sessioned(argv: Sequence[str], *, stdin: bytes | None, timeout: float) -> bytes:
@@ -873,39 +892,50 @@ def test_a_reading_of_a_recorded_period_is_the_rate_the_counters_grew_at(
     assert values == pytest.approx(dict.fromkeys((node.name for node in NODES), CPU_WAITING))
 
 
-@pytest.fixture
-def seamed(store: Store, api: cluster.Kubectl, tmp_path: Path) -> tuple[history.Imported, Path]:
-    """A recording of `SPAN` imported over the cluster's own scrape of cp1."""
-    _scraped(store, NODES[0])
-    path = tmp_path / 'recording'
-    _ = recording(path, SPAN, StandIns(Clock()))
-    imported = history.import_file(path, api)
-    store.flushed()
-    return imported, path
+@dataclass(frozen=True)
+class Seamed:
+    """A recording of `SPAN` imported over the cluster's own scrape of cp1, into `store`, then imported again."""
+
+    store: Store
+    imported: history.Imported
+    again: history.Imported
+
+
+@pytest.fixture(scope='module')
+def seamed(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Seamed]:
+    """One store for every case that reads it, each of which only reads.
+
+    Both imports run here, before any case reads, so no case writes to what
+    the others read, whichever worker and order the cases run in.
+    """
+    directory = tmp_path_factory.mktemp('seamed')
+    with history_store(request.config, tmp_path_factory, directory / 'store') as store, serving(store) as server:
+        api = kubectl(server, directory)
+        _scraped(store, NODES[0])
+        path = directory / 'recording'
+        _ = recording(path, SPAN, StandIns(Clock()))
+        imported = history.import_file(path, api)
+        store.flushed()
+        again = history.import_file(path, api)
+        yield Seamed(store, imported, again)
 
 
 @pytest.mark.parametrize('minutes', [21, 26, 27, 31, 33])
-def test_a_count_by_increase_reads_true_across_the_seams_and_a_missed_scrape(
-    store: Store, seamed: tuple[history.Imported, Path], minutes: int
-) -> None:
+def test_a_count_by_increase_reads_true_across_the_seams_and_a_missed_scrape(seamed: Seamed, minutes: int) -> None:
     """Five slow fsyncs in every five minutes: where the stretch starts, across its missed scrapes, where it ends."""
     over = _reading('etcd_wal_fsyncs_over_1s')
-    assert store.value(over.expr, 'cp1', T0 + minutes * 60) == pytest.approx(5)
+    assert seamed.store.value(over.expr, 'cp1', T0 + minutes * 60) == pytest.approx(5)
 
 
 @pytest.mark.parametrize('minutes', [22, 28, 34])
-def test_a_count_by_changes_reads_the_leader_change_just_before_the_stretch(
-    store: Store, seamed: tuple[history.Imported, Path], minutes: int
-) -> None:
+def test_a_count_by_changes_reads_the_leader_change_just_before_the_stretch(seamed: Seamed, minutes: int) -> None:
     changes = _reading('etcd_leader_changes')
-    assert store.value(changes.expr, 'cp1', T0 + minutes * 60) == pytest.approx(1)
+    assert seamed.store.value(changes.expr, 'cp1', T0 + minutes * 60) == pytest.approx(1)
 
 
-def test_the_import_leaves_out_the_stretch_and_writes_each_region_as_a_series_of_its_own(
-    store: Store, api: cluster.Kubectl, seamed: tuple[history.Imported, Path]
-) -> None:
+def test_the_import_leaves_out_the_stretch_and_writes_each_region_as_a_series_of_its_own(seamed: Seamed) -> None:
     """cp1's recording stops within a round of the stretch and resumes after it under a new label; a second import writes nothing."""
-    imported, path = seamed
+    store, imported = seamed.store, seamed.imported
     labels = exposition.SOURCE_LABEL, exposition.SOURCE
     regions = {
         json.loads(row)['metric'][exposition.REGION_LABEL]
@@ -931,8 +961,7 @@ def test_the_import_leaves_out_the_stretch_and_writes_each_region_as_a_series_of
         assert len(written) == len(before) + len(after)
     assert imported.scraped.get(('cp1', ETCD_JOB))
     assert not imported.scraped.get(('cp2', ETCD_JOB))
-    again = history.import_file(path, api)
-    assert again.written == {}
+    assert seamed.again.written == {}
 
 
 def test_an_import_cut_off_partway_writes_the_rest_when_run_again_but_for_at_most_a_round(
