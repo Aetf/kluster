@@ -3516,15 +3516,18 @@ def _check_pod(run: Run, row: schedule.ScheduledJob) -> dict[str, Any]:
     return job['spec']['jobTemplate']['spec']['template']['spec']
 
 
-#: Each check, by its row.
-CHECKS = (schedule.STATE_BACKEND_DUMPS, schedule.STATE_BACKEND_CERTIFICATE)
+#: Each check, by its row, and the pin of the image it runs.
+CHECKS = {
+    schedule.STATE_BACKEND_DUMPS: 'versions:image-state-backend-dumps',
+    schedule.STATE_BACKEND_CERTIFICATE: 'versions:image-oci-sdk',
+}
 
 
 @pytest.mark.parametrize('row', CHECKS, ids=lambda row: row.cronjob)
-def test_each_check_runs_its_pin_on_the_program_and_settings_its_config_map_carries(
+def test_each_check_runs_its_pin_on_the_code_its_config_map_carries(
     applied: Run, tmp_path: Path, row: schedule.ScheduledJob
 ) -> None:
-    """The image is the runtime alone; the program and the settings arrive as files of the mounted ConfigMap."""
+    """The image is the runtime alone; the code and the settings arrive as files of the mounted ConfigMap."""
     from kluster.components.monitoring import state_backend, state_backend_check
 
     pod = _check_pod(applied, row)
@@ -3534,28 +3537,33 @@ def test_each_check_runs_its_pin_on_the_program_and_settings_its_config_map_carr
         it for it in pod['volumes'] if it.get('configMap', {}).get('name') == state_backend.CHECKS_CONFIGMAP
     ]
     (mount,) = [it for it in container['volumeMounts'] if it['name'] == program_volume['name']]
-    files = [arg for arg in container['command'] if arg.startswith(f'{mount["mountPath"]}/')]
-    path = tmp_path / state_backend.SETTINGS_FILE
-    path.write_text(configmap['data'][state_backend.SETTINGS_FILE])
+    files = [Path(arg).name for arg in container['command'] if arg.startswith(f'{mount["mountPath"]}/')]
+    source = Path(state_backend.__file__).parent
 
-    assert container['image'] == VERSIONS_CONFIG['versions:image-oci-sdk']
-    assert [Path(it).name for it in files] == [state_backend.PROGRAM_FILE, state_backend.SETTINGS_FILE]
-    assert configmap['data'][state_backend.PROGRAM_FILE] == Path(state_backend_check.__file__).read_text()
-    assert state_backend_check.Settings.read(path).address == backend_settings.ADDRESS
+    assert container['image'] == VERSIONS_CONFIG[CHECKS[row]]
+    assert files
+    for name in files:
+        if name == state_backend.SETTINGS_FILE:
+            path = tmp_path / name
+            path.write_text(configmap['data'][name])
+            assert state_backend_check.Settings.read(path).address == backend_settings.ADDRESS
+        else:
+            assert configmap['data'][name] == (source / name).read_text(), name
 
 
-def test_the_dump_check_reads_the_key_its_row_seals_at_the_directory_its_command_passes(applied: Run) -> None:
-    """The SealedSecret opens into the Secret the pod mounts, in the row's namespace, at the directory the program is told."""
+def test_the_dump_check_reads_the_key_its_row_seals_by_secret_key_ref(applied: Run) -> None:
+    """The SealedSecret opens into the Secret whose keys the container's environment takes, in the row's namespace."""
     (secret,) = _named(applied, SEALED_SECRET, FRESHNESS_KEY.name)
     pod = _check_pod(applied, schedule.STATE_BACKEND_DUMPS)
     (container,) = pod['containers']
-    (key_volume,) = [it for it in pod['volumes'] if it.get('secret', {}).get('secretName') == FRESHNESS_KEY.name]
-    (mount,) = [it for it in container['volumeMounts'] if it['name'] == key_volume['name']]
+    references = [
+        it['valueFrom']['secretKeyRef'] for it in container['env'] if 'secretKeyRef' in it.get('valueFrom', {})
+    ]
 
     assert secret['metadata']['namespace'] == schedule.STATE_BACKEND_DUMPS.namespace
     assert secret['spec']['encryptedData'] == SEALED[FRESHNESS_KEY.name]
-    assert container['command'][-1] == mount['mountPath']
-    assert not [arg for arg in container['command'] if 'AgB-sealed' in arg]
+    assert {it['name'] for it in references} == {secret['spec']['template']['metadata']['name']}
+    assert sorted(it['key'] for it in references) == sorted(secret['spec']['encryptedData'])
 
 
 def test_the_certificate_check_mounts_no_secret(applied: Run) -> None:

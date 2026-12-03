@@ -11,12 +11,13 @@ the image imports a new image and replaces nothing (physical/state-backend.md
 The state table's daily upkeep in the cluster reads from here too: the
 database, the retention rule's lengths (`EXPIRY_AGE`, `HISTORY_RECORDS`) and
 the ceiling (`LARGEST_ROW_BYTES`), in a settings file `k8s-base` renders from
-them (`components.state_upkeep`). So do the cluster's two checks of the box:
-the address and port, the alert margin (`EXPIRY_ALERT_MARGIN`), the dump
-prefix and the dump age (`DUMP_MAX_AGE`), in a settings file of their own
-(`components.monitoring.state_backend`). A change to one of them reaches those
-jobs through `up-k8s-base`, the deploy's apply of that stack on the merge, and
-not through a replacement of the box.
+them (`components.state_upkeep`). So do the cluster's two checks of the box
+(`components.monitoring.state_backend`): the address, the port and the alert
+margin (`EXPIRY_ALERT_MARGIN`) in the certificate check's settings file, and
+the dump prefix and the dump age (`DUMP_MAX_AGE`) in the dump-age check's
+environment. A change to one of them reaches those jobs through
+`up-k8s-base`, the deploy's apply of that stack on the merge, and not through
+a replacement of the box.
 """
 
 from __future__ import annotations

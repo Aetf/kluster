@@ -144,10 +144,13 @@ _JOB_CPU = Cpu(request=50, limit=250)
 #: for four volumes is a few MiB of the SDK's objects on a workstation.
 OCI_PULL = Resources(Memory(request=96, limit=256), _JOB_CPU)
 
-#: The state backend's dump-age check, a job's one container: the interpreter
-#: with `urllib` and `ssl` imported and a call to B2 made peaks at about 27 MiB
-#: resident, read in the image, and a listing is the few dozen names the
-#: retention window holds.
+#: The state backend's dump-age check, a job's one container: rclone's
+#: recursive listing of the dump prefix peaks at about 24 MiB of anonymous
+#: memory, read in its image against a local S3 server, whether the prefix
+#: holds the few dozen names the retention window holds or a thousand. Its
+#: resident peak, about 77 MiB with the pages of its binary, sits under the
+#: limit. The shell around it, and the listing it writes to a directory in
+#: memory, add a few KiB.
 STATE_BACKEND_DUMPS = Resources(Memory(request=32, limit=128), _JOB_CPU)
 
 #: The state backend's certificate check, a job's one container: the

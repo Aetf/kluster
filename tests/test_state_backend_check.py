@@ -1,63 +1,77 @@
-"""The state backend's two checks from the cluster: the program each CronJob runs, against its seams and in its image.
+"""The state backend's two checks from the cluster: the certificate program against its seam and in its image, and the dumps script against an S3 server.
 
-The program runs in-process through its two seams -- `openssl`, answered here
-with a handshake's transcript and the leaf's fields as `openssl x509` prints
-them, and the calls to B2, answered by the shared fake account
-(`tests/b2_api.py`) with a key the freshness mint delivers -- under a clock
-the case pins, so a verdict is a function of the leaf's dates, the newest
-dump's stamp and `now`, never of how long the case took (framework/testing.md
-§7 item 5). The settings are the ones the component renders
-(`components.monitoring.state_backend.settings`), read as the program reads
-them, so each boundary is the threshold the cluster runs with.
-
+The certificate program runs in-process through its seam, `openssl`,
+answered here with a handshake's transcript and the leaf's fields as
+`openssl x509` prints them, under a clock the case pins, so a verdict is a
+function of the leaf's dates and `now`, never of how long the case took
+(framework/testing.md §7 item 5). The settings are the ones the component
+renders (`components.monitoring.state_backend.settings`), read as the
+program reads them, so each boundary is the threshold the cluster runs with.
 One case runs the program in the pinned `oci-sdk` image, its interpreter and
 its `openssl`, against a listener in the same container that speaks
 Postgres's SSL request and then TLS, so the real tool's output is held to the
 program's reading of it. That case runs where podman is on `PATH`; anywhere
 else it is skipped, naming why, except on CI's runner, where it fails.
+
+The dumps script runs as the declared CronJob's container says, read off the
+whole `k8s-base` program: its command, its environment and its working
+directory, each path mapped to a directory of the case's. Its `/bin/sh`,
+every applet it calls and `rclone` are those of the image its pin names,
+read out of it (`image_busybox`). The bucket is a local S3 server
+(`s3_server`), which the script reaches with the declared remote, the
+account's endpoint and the key replaced by the server's own. The script
+reads the clock itself, so a dump is stamped an hour or more inside or
+outside the greatest age, and the age a verdict prints is held to the
+bracket of the run.
 """
 
 from __future__ import annotations
 
 import ast
-import base64
 import datetime as dt
 import json
 import logging
 import os
 import re
 import shutil
+import socket
 import subprocess as sp
 import sys
-import urllib.error
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+import image_busybox
 import pinned_image
 import process_sessions
 import pytest
-from b2_api import FakeApi
+import pytest_asyncio
+import s3_server
 from credentials_command_tree import commands, named_leaves
 from cryptography import x509
 from fences import prose
-from memory_kit import MemoryKit
+from k8s_base_installation import Run, applied
+from moto.core.models import DEFAULT_ACCOUNT_ID
+from moto.iam.models import iam_backends
 from section_numbers import sections
 from state_dump_box import Box
 
 from kluster import conventions
 from kluster.components.monitoring import state_backend
 from kluster.components.monitoring import state_backend_check as check
+from kluster.conventions import schedule
+from kluster.lib import bucket
 from kluster.lib.state_backend import settings, state
-from kluster.scripts.credentials import b2, derived, entries, masters, pki
-from kluster.scripts.credentials.kdbx import KdbxStore
+from kluster.scripts.credentials import b2, derived, pki
 
 ROOT = Path(__file__).resolve().parents[1]
 UTC = dt.UTC
 NOW = dt.datetime(2026, 11, 19, 6, 23, tzinfo=UTC)
-SEED_ENTRY = entries.SEEDS['b2'].entry
+CRONJOB = 'kubernetes:batch/v1:CronJob'
+CONFIGMAP = 'kubernetes:core/v1:ConfigMap'
 #: The leaf that mints the freshness key again, as a refusal naming it is read.
 MINT = ('derived', derived.B2_FRESHNESS_DUMPS_ROW, 'mint')
 
@@ -74,26 +88,14 @@ def rendered(tmp_path: Path) -> check.Settings:
     return _rendered(tmp_path)
 
 
-def _hours(age: dt.timedelta) -> str:
-    """An age as a verdict prints it."""
-    return f'{age / dt.timedelta(hours=1):.1f} h'
-
-
 # -- The settings and the relations -----------------------------------------------
 
 
 def test_the_settings_the_component_renders_are_the_backends_as_the_program_reads_them(
     rendered: check.Settings,
 ) -> None:
-    key = conventions.sealed.B2_FRESHNESS_DUMPS
-
     assert rendered == check.Settings(
-        address=settings.ADDRESS,
-        port=settings.PORT,
-        alert_margin=settings.EXPIRY_ALERT_MARGIN,
-        dump_prefix=b2.DUMP_PREFIX,
-        dump_max_age=settings.DUMP_MAX_AGE,
-        key_secret=f'{key.namespace}/{key.name}',
+        address=settings.ADDRESS, port=settings.PORT, alert_margin=settings.EXPIRY_ALERT_MARGIN
     )
 
 
@@ -103,9 +105,8 @@ def test_the_settings_the_component_renders_are_the_backends_as_the_program_read
         ({'address': 'not-an-address'}, 'not-an-address'),
         ({'port': 0}, "'port'"),
         ({'alert_margin_seconds': '30d'}, "'alert_margin_seconds'"),
-        ({'dump_prefix': ''}, "'dump_prefix'"),
     ],
-    ids=['an address that is none', 'no port', 'a margin that is no number', 'no prefix'],
+    ids=['an address that is none', 'no port', 'a margin that is no number'],
 )
 def test_settings_a_run_cannot_read_are_refused_by_the_field(
     tmp_path: Path, edit: dict[str, object], named: str
@@ -173,7 +174,6 @@ def test_every_playbook_a_verdict_names_is_a_section_that_exists() -> None:
 
 def test_the_mint_a_refusal_names_is_a_command_of_the_tree() -> None:
     assert list(MINT) in commands()
-    assert named_leaves(f'`{check.MINT}`') == [MINT]
 
 
 # -- The certificate --------------------------------------------------------------
@@ -379,70 +379,155 @@ def test_the_certificate_check_says_what_it_checks_before_the_handshake(
     assert any(f'{settings.ADDRESS}:{settings.PORT}' in line for line in said)
 
 
-# -- The dumps --------------------------------------------------------------------
+# -- The dumps, run ----------------------------------------------------------------------
+
+#: The pin the dumps container runs, and where its image keeps `rclone`
+#: beside its busybox.
+DUMPS_PIN = 'state-backend-dumps'
+BINARY_DIR = '/usr/local/bin'
+#: The shell the container's command names, the image's busybox.
+SHELL = '/bin/sh'
+#: The bound on one run of the script, which lists a few names or retries a
+#: server that does not answer: a stop-loss under the case bound, which
+#: nothing asserts on.
+RUN_TIMEOUT = 45
+
+#: Where each kind of finding sends the reader.
+REBUILD_PLAYBOOK = 'docs/physical/state-backend.md §7.3'
+MONITORING_PLAYBOOK = 'docs/physical/state-backend.md §6'
+KEY_PLAYBOOK = 'docs/credentials.md §4'
 
 
-@pytest.fixture
-def api(monkeypatch: pytest.MonkeyPatch) -> FakeApi:
-    fake = FakeApi()
-    monkeypatch.setattr(b2.requests, 'get', fake.get)
-    monkeypatch.setattr(b2.requests, 'post', fake.post)
-    monkeypatch.setattr(
-        conventions, 'B2_ACCOUNT', conventions.B2Account(region='us-west-002', account_id=fake.master.key_id)
-    )
-    return fake
+@pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
+async def applied_fixture() -> Run:
+    """The stack as its file holds it: every sealed value it declares, sealed in."""
+    return await applied()
 
 
-@pytest.fixture
-def minted(api: FakeApi) -> tuple[b2.AppKey, str]:
-    """The freshness key as its mint delivers it, and the bucket it is confined to."""
-    kit: KdbxStore = MemoryKit()
-    root = masters.Credential(
-        root=masters.ROOTS['b2'], values={'account-id': api.master.key_id, 'key': api.master.secret}
-    )
-    _ = b2.create_seed(root=root, seeds=kit, seed_entry=SEED_ENTRY)
-    session = b2.Session.from_entry(kit, SEED_ENTRY)
-    # The dump bucket as the `state-backend` stack declares it: in the account
-    # already, made by no call here.
-    bucket_id = 'bucket-dumps'
-    api.buckets[bucket_id] = {
-        'bucketId': bucket_id,
-        'bucketName': settings.B2_BUCKET,
-        'bucketType': 'allPrivate',
-        'lifecycleRules': [],
+def _dumps_pod(run: Run) -> dict[str, Any]:
+    (job,) = [
+        it.inputs
+        for it in run.monitor.of_type(CRONJOB)
+        if it.inputs.get('metadata', {}).get('name') == schedule.STATE_BACKEND_DUMPS.cronjob
+    ]
+    return job['spec']['jobTemplate']['spec']['template']['spec']
+
+
+def _script(run: Run) -> str:
+    (configmap,) = [
+        it.inputs
+        for it in run.monitor.of_type(CONFIGMAP)
+        if it.inputs.get('metadata', {}).get('name') == state_backend.CHECKS_CONFIGMAP
+    ]
+    return configmap['data'][state_backend.DUMPS_SCRIPT]
+
+
+def _references(container: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """Each variable `container` takes from a Secret, and the Secret's name and key it takes it from."""
+    return {
+        it['name']: it['valueFrom']['secretKeyRef']
+        for it in container['env']
+        if 'secretKeyRef' in it.get('valueFrom', {})
     }
-    key, _ = b2.mint_freshness_dumps_key(session, bucket_id=bucket_id).deliver(lambda key: key)
-    return key, bucket_id
 
 
-def _key_directory(tmp_path: Path, key_id: str, key: str) -> Path:
-    """The directory the Secret opens into, a file per data key, as the mint seals the key's two halves."""
-    directory = tmp_path / 'key'
-    directory.mkdir()
-    sealed = derived._freshness_data(b2.AppKey(key_id=key_id, key=key))  # pyright: ignore[reportPrivateUsage] -- the writer the directory is held to
-    assert set(sealed) == set(conventions.sealed.B2_FRESHNESS_DUMPS.keys)
-    for name, value in sealed.items():
-        _ = (directory / name).write_text(value)
-    return directory
+def test_the_check_lists_the_prefix_its_key_is_minted_for_with_the_halves_the_mint_seals(applied: Run) -> None:
+    """The writer of the key and its reader: the mint confines the key to `b2.DUMP_PREFIX` and seals its halves under the Secret's keys."""
+    (container,) = _dumps_pod(applied)['containers']
+    environment = {it['name']: it['value'] for it in container['env'] if 'value' in it}
+    sealed = derived._freshness_data(b2.AppKey(key_id='an-id', key='a-key'))  # pyright: ignore[reportPrivateUsage] -- the writer the references are held to
+    references = _references(container)
+
+    assert environment['PREFIX'] == b2.DUMP_PREFIX
+    assert {it['name'] for it in references.values()} == {conventions.sealed.B2_FRESHNESS_DUMPS.name}
+    assert sealed[references[bucket.ACCESS_KEY_ID]['key']] == 'an-id'
+    assert sealed[references[bucket.SECRET_ACCESS_KEY]['key']] == 'a-key'
 
 
-def _transport(api: FakeApi) -> check.Transport:
-    """The program's calls to B2, answered by the fake account."""
+@dataclass(frozen=True)
+class Image:
+    """The dumps image's busybox applets, and a directory holding its `rclone`."""
 
-    def send(request: check.Request) -> check.Answer:
-        if request.method == 'GET':
-            scheme, _, encoded = request.headers['Authorization'].partition(' ')
-            assert scheme == 'Basic'
-            key_id, _, key = base64.b64decode(encoded).decode().partition(':')
-            response = api.get(request.url, auth=(key_id, key), timeout=check.B2_TIMEOUT)
-        else:
-            assert request.body is not None
-            response = api.post(
-                request.url, json=json.loads(request.body), headers=dict(request.headers), timeout=check.B2_TIMEOUT
-            )
-        return check.Answer(response.status_code, response.content)
+    applets: Path
+    binaries: Path
 
-    return send
+    @property
+    def path(self) -> str:
+        """The `PATH` the script runs under: `rclone`, then the busybox."""
+        return f'{self.binaries}:{self.applets}'
+
+
+@pytest.fixture(scope='module', name='image')
+def image_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Image:
+    cache = image_busybox.cache_directory(request.config, tmp_path_factory)
+    pinned = image_busybox.pinned(DUMPS_PIN)
+    applets = image_busybox.applets(image_busybox.extracted(pinned, cache), tmp_path_factory.mktemp('busybox'))
+    binaries = tmp_path_factory.mktemp('binaries')
+    (binaries / 'rclone').symlink_to(image_busybox.copied(pinned, f'{BINARY_DIR}/rclone', cache))
+    return Image(applets, binaries)
+
+
+class Dumps:
+    """The declared container, run against the local S3 server, its paths the case's own.
+
+    The key's halves are what the mint seals under each key of the Secret, for
+    the key the server holds, and the account's endpoint is the server's.
+    """
+
+    def __init__(self, run: Run, image: Image, tmp_path: Path, server: s3_server.S3Server) -> None:
+        pod = _dumps_pod(run)
+        (self.container,) = pod['containers']
+        self.image, self.server = image, server
+        self.endpoint = server.endpoint
+        self.key = b2.AppKey(key_id=server.key.id, key=server.key.secret)
+        program, self.work = tmp_path / 'program', tmp_path / 'work'
+        program.mkdir()
+        self.work.mkdir()
+        _ = (program / state_backend.DUMPS_SCRIPT).write_text(_script(run))
+        self.local = {state_backend.PROGRAM_DIR: str(program), state_backend.WORK_DIR: str(self.work)}
+        values = {it['name']: it['value'] for it in self.container['env'] if 'value' in it}
+        self.bucket = values['BUCKET'].removeprefix(f'{bucket.REMOTE}:')
+        self.prefix = values['PREFIX']
+        server.bucket(self.bucket)
+
+    def here(self, value: str) -> str:
+        """`value` with each path of the pod written as the case's directory for it."""
+        for remote, path in self.local.items():
+            value = value.replace(remote, path)
+        return value
+
+    def put(self, name: str) -> str:
+        """An object named `name` in the bucket, empty: the check reads names alone."""
+        self.server.put(self.bucket, name, b'')
+        return name
+
+    def run(self) -> sp.CompletedProcess[str]:
+        sealed = derived._freshness_data(self.key)  # pyright: ignore[reportPrivateUsage] -- the writer the Secret's keys are held to
+        environment = {'PATH': self.image.path}
+        for it in self.container['env']:
+            if 'value' not in it:
+                environment[it['name']] = sealed[it['valueFrom']['secretKeyRef']['key']]
+            elif it['value'] == conventions.B2_ACCOUNT.s3_endpoint:
+                environment[it['name']] = self.endpoint
+            else:
+                environment[it['name']] = self.here(it['value'])
+        argv = [str(self.image.applets / 'sh') if arg == SHELL else self.here(arg) for arg in self.container['command']]
+        return process_sessions.run(argv, env=environment, text=True, timeout=RUN_TIMEOUT)
+
+
+@pytest.fixture(name='server')
+def server_fixture() -> Iterator[s3_server.S3Server]:
+    with s3_server.serving() as server:
+        yield server
+
+
+@pytest.fixture(name='dumps')
+def dumps_fixture(applied: Run, image: Image, tmp_path: Path, server: s3_server.S3Server) -> Dumps:
+    return Dumps(applied, image, tmp_path, server)
+
+
+def _now() -> dt.datetime:
+    return dt.datetime.now(UTC).replace(microsecond=0)
 
 
 def _dump(taken: dt.datetime) -> str:
@@ -454,278 +539,200 @@ def _dump(taken: dt.datetime) -> str:
 FRESH = settings.DUMP_MAX_AGE - dt.timedelta(hours=1)
 STALE = settings.DUMP_MAX_AGE + dt.timedelta(hours=1)
 
-
-def _dumps(
-    api: FakeApi, rendered: check.Settings, tmp_path: Path, key: b2.AppKey, *, transport: check.Transport | None = None
-) -> list[check.Verdict]:
-    directory = _key_directory(tmp_path, key.key_id, key.key)
-    return check.dumps(rendered, directory, now=NOW, transport=transport or _transport(api))
+#: A verdict line of the script: the check, then what was measured, and the playbook of a failure.
+VERDICT = re.compile(r'^dumps: (?:ok — (?P<passed>.+)|FAILED — (?P<failed>.+); playbook: (?P<playbook>.+))$')
 
 
-def test_a_dump_younger_than_the_age_passes_naming_it_and_its_age(
-    api: FakeApi, minted: tuple[b2.AppKey, str], rendered: check.Settings, tmp_path: Path
-) -> None:
-    key, bucket_id = minted
-    api.objects[bucket_id] = [_dump(NOW - dt.timedelta(days=3)), _dump(NOW - FRESH)]
+@dataclass(frozen=True)
+class Found:
+    """A verdict the script printed: what it measured, and the playbook of a failure, `None` for a pass."""
 
-    (verdict,) = _dumps(api, rendered, tmp_path, key)
-
-    assert verdict.passed
-    assert _dump(NOW - FRESH) in verdict.observed
-    assert _hours(FRESH) in verdict.observed
+    observed: str
+    playbook: str | None
 
 
-def test_the_minted_key_lists_the_prefix_and_nothing_else(
-    api: FakeApi, minted: tuple[b2.AppKey, str], rendered: check.Settings, tmp_path: Path
-) -> None:
-    key, bucket_id = minted
-    api.objects[bucket_id] = [_dump(NOW)]
-    api.listings.clear()
-
-    _ = _dumps(api, rendered, tmp_path, key)
-
-    assert api.listings == [(key.key_id, bucket_id, b2.DUMP_PREFIX)]
-
-
-def test_a_dump_older_than_the_age_fails_into_the_rebuild_playbook(
-    api: FakeApi, minted: tuple[b2.AppKey, str], rendered: check.Settings, tmp_path: Path
-) -> None:
-    key, bucket_id = minted
-    api.objects[bucket_id] = [_dump(NOW - STALE)]
-
-    (verdict,) = _dumps(api, rendered, tmp_path, key)
-
-    assert verdict.playbook == check.REBUILD_PLAYBOOK
-    assert _hours(STALE) in verdict.observed
+def _verdicts(run: sp.CompletedProcess[str]) -> list[Found]:
+    """Every verdict line of a run, which exits 0 exactly when every verdict passed."""
+    found: list[Found] = []
+    for line in run.stdout.splitlines():
+        match = VERDICT.match(line)
+        if match is not None:
+            found.append(Found(match['passed'] or match['failed'], match['playbook']))
+    assert found, (run.stdout, run.stderr)
+    assert (run.returncode == 0) == all(it.playbook is None for it in found), (run.returncode, run.stdout)
+    return found
 
 
-def test_an_empty_prefix_is_its_own_finding(
-    api: FakeApi, minted: tuple[b2.AppKey, str], rendered: check.Settings, tmp_path: Path
-) -> None:
-    key, bucket_id = minted
-    api.objects[bucket_id] = ['etcd/snapshot']
+def _age(observed: str) -> float:
+    """The age in hours a verdict says the newest dump was taken at."""
+    match = re.search(r'was taken (-?\d+\.\d) h ago', observed)
+    assert match is not None, observed
+    return float(match[1])
 
-    (verdict,) = _dumps(api, rendered, tmp_path, key)
+
+def test_a_dump_younger_than_the_age_passes_naming_it_and_its_age(dumps: Dumps) -> None:
+    taken = _now() - FRESH
+    _ = dumps.put(_dump(taken - dt.timedelta(days=2)))
+    newest = dumps.put(_dump(taken))
+
+    before = dt.datetime.now(UTC)
+    run = dumps.run()
+    after = dt.datetime.now(UTC)
+
+    (verdict,) = _verdicts(run)
+    assert verdict.playbook is None
+    assert newest in verdict.observed
+    # Read as the moment the stamp names: the bracket is the run itself, so
+    # a stall widens it and decides nothing.
+    hours = dt.timedelta(hours=1)
+    assert (before - taken) / hours - 0.05 <= _age(verdict.observed) <= (after - taken) / hours + 0.05
+
+
+def test_a_dump_older_than_the_age_fails_into_the_rebuild_playbook(dumps: Dumps) -> None:
+    stale = dumps.put(_dump(_now() - STALE))
+
+    (verdict,) = _verdicts(dumps.run())
+
+    assert verdict.playbook == REBUILD_PLAYBOOK
+    assert stale in verdict.observed
+    assert _age(verdict.observed) >= STALE / dt.timedelta(hours=1)
+
+
+def test_an_empty_prefix_is_its_own_finding(dumps: Dumps) -> None:
+    _ = dumps.put('etcd/snapshot')
+
+    (verdict,) = _verdicts(dumps.run())
 
     # No dump holding state has landed: the box refuses to upload one that
     # holds no stack, or its timer never fired. Neither is a dump that
     # stopped, so the message is its own, and it says which prefix.
-    assert verdict.playbook == check.REBUILD_PLAYBOOK
+    assert verdict.playbook == REBUILD_PLAYBOOK
     assert f'no dump under {b2.DUMP_PREFIX}' in verdict.observed
 
 
-def test_a_stranger_is_reported_by_name_beside_a_stale_newest_dump(
-    api: FakeApi, minted: tuple[b2.AppKey, str], rendered: check.Settings, tmp_path: Path
+#: Objects under the prefix that are no dump: one beside the dumps, and one
+#: below them, which a listing of the prefix's own level would not see.
+STRANGERS = ('notes.txt', '2026/20261101T000000Z.dump.age')
+
+
+@pytest.mark.parametrize('stranger', STRANGERS)
+def test_a_stranger_is_reported_by_name_beside_a_stale_newest_dump(dumps: Dumps, stranger: str) -> None:
+    named = dumps.put(f'{b2.DUMP_PREFIX}{stranger}')
+    _ = dumps.put(_dump(_now() - STALE))
+
+    verdicts = _verdicts(dumps.run())
+
+    assert [it.playbook for it in verdicts] == [REBUILD_PLAYBOOK] * 2
+    assert any(named in it.observed for it in verdicts)
+    assert any('is the most a backup on this timer may be behind' in it.observed for it in verdicts)
+
+
+@pytest.mark.parametrize('stranger', STRANGERS)
+def test_a_stranger_beside_a_young_dump_is_the_one_finding(dumps: Dumps, stranger: str) -> None:
+    named = dumps.put(f'{b2.DUMP_PREFIX}{stranger}')
+    _ = dumps.put(_dump(_now() - FRESH))
+
+    (verdict,) = _verdicts(dumps.run())
+
+    assert verdict.playbook == REBUILD_PLAYBOOK
+    assert named in verdict.observed
+
+
+def _listing_only(server: s3_server.S3Server) -> b2.AppKey:
+    """A key the server holds that may read objects and not list them: a key re-scoped away from the listing."""
+    iam = iam_backends[DEFAULT_ACCOUNT_ID]['global']
+    user = 'kluster-test-reader'
+    _ = iam.create_user(s3_server.REGION, user)
+    policy = {'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': 's3:GetObject', 'Resource': '*'}]}
+    iam.put_user_policy(user, 'read', json.dumps(policy))
+    minted = iam.create_access_key(user)
+    return b2.AppKey(key_id=minted.access_key_id, key=minted.secret_access_key)
+
+
+@pytest.mark.parametrize('refused', ['a key the server does not hold', 'a wrong secret', 'a key refused the listing'])
+def test_a_key_b2_refuses_goes_to_the_mint_naming_neither_half(
+    dumps: Dumps, server: s3_server.S3Server, refused: str
 ) -> None:
-    key, bucket_id = minted
-    stranger = f'{b2.DUMP_PREFIX}notes.txt'
-    api.objects[bucket_id] = [_dump(NOW - STALE), stranger]
+    """S3's own refusals of a key: `InvalidAccessKeyId`, `SignatureDoesNotMatch` and `AccessDenied`."""
+    _ = dumps.put(_dump(_now()))
+    if refused == 'a key the server does not hold':
+        dumps.key = b2.AppKey(key_id='AKIAKLUSTERTESTRETIRED', key=dumps.key.key)
+    elif refused == 'a wrong secret':
+        dumps.key = b2.AppKey(key_id=dumps.key.key_id, key='a-key-b2-no-longer-holds')
+    else:
+        dumps.key = _listing_only(server)
 
-    verdicts = _dumps(api, rendered, tmp_path, key)
+    run = dumps.run()
 
-    assert [it.playbook for it in verdicts] == [check.REBUILD_PLAYBOOK] * 2
-    assert any(stranger in it.observed for it in verdicts)
-    assert any(_hours(STALE) in it.observed for it in verdicts)
-
-
-def test_a_stranger_beside_a_young_dump_is_the_one_finding(
-    api: FakeApi, minted: tuple[b2.AppKey, str], rendered: check.Settings, tmp_path: Path
-) -> None:
-    key, bucket_id = minted
-    stranger = f'{b2.DUMP_PREFIX}notes.txt'
-    api.objects[bucket_id] = [_dump(NOW - FRESH), stranger]
-
-    (verdict,) = _dumps(api, rendered, tmp_path, key)
-
-    assert verdict.playbook == check.REBUILD_PLAYBOOK
-    assert stranger in verdict.observed
-
-
-def test_the_newest_dump_is_found_past_the_first_page(
-    api: FakeApi, minted: tuple[b2.AppKey, str], rendered: check.Settings, tmp_path: Path
-) -> None:
-    key, bucket_id = minted
-    api.objects[bucket_id] = [_dump(NOW - dt.timedelta(days=days)) for days in range(6, 0, -1)]
-    api.file_page_limit = 2
-
-    (verdict,) = _dumps(api, rendered, tmp_path, key)
-
-    # B2 pages the listing at a size it chooses and names sort oldest first,
-    # so a check that read one page would call a six-day-old dump the newest.
-    assert verdict.passed
-    assert _dump(NOW - dt.timedelta(days=1)) in verdict.observed
-
-
-def _refusal_says_nothing_of_the_key(
-    verdict: check.Verdict, caplog: pytest.LogCaptureFixture, key_id: str, key: str
-) -> None:
-    assert verdict.playbook == check.KEY_PLAYBOOK
+    (verdict,) = _verdicts(run)
+    assert verdict.playbook == KEY_PLAYBOOK
     assert MINT in named_leaves(verdict.observed)
     assert conventions.sealed.B2_FRESHNESS_DUMPS.name in verdict.observed
-    for said in (str(verdict), caplog.text):
-        assert key_id not in said
-        assert key not in said
+    assert dumps.key.key not in run.stdout + run.stderr
+    assert dumps.key.key_id not in verdict.observed
 
 
-def test_a_key_b2_refuses_at_the_authorization_goes_to_the_mint_naming_neither_half(
-    api: FakeApi,
-    minted: tuple[b2.AppKey, str],
-    rendered: check.Settings,
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    key, _ = minted
-    retired = b2.AppKey(key_id=key.key_id, key='a-key-b2-no-longer-holds')
+def test_b2_not_answering_goes_to_the_monitoring_section(dumps: Dumps) -> None:
+    _ = dumps.put(_dump(_now()))
+    with socket.socket() as bound:
+        bound.bind((s3_server.HOST, 0))
+        port = bound.getsockname()[1]
+    dumps.endpoint = f'http://{s3_server.HOST}:{port}'
 
-    with caplog.at_level(logging.INFO):
-        (verdict,) = _dumps(api, rendered, tmp_path, retired)
+    (verdict,) = _verdicts(dumps.run())
 
-    _refusal_says_nothing_of_the_key(verdict, caplog, retired.key_id, retired.key)
+    assert verdict.playbook == MONITORING_PLAYBOOK
+    assert 'did not answer' in verdict.observed
 
 
-def test_a_key_b2_refuses_at_the_listing_goes_to_the_mint_naming_neither_half(
-    api: FakeApi,
-    minted: tuple[b2.AppKey, str],
-    rendered: check.Settings,
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # A key that authorizes and is then refused the prefix -- re-scoped, or
-    # retired between the two calls -- is the same repair as one refused at
-    # the authorization.
-    key, bucket_id = minted
-    api.objects[bucket_id] = [_dump(NOW)]
-    api.keys[key.key_id].name_prefix = 'elsewhere/'
-    api.listings.clear()
+def test_every_playbook_the_script_names_is_a_section_that_exists() -> None:
+    """A finding whose playbook does not resolve sends its reader to nothing."""
+    script = state_backend.checks_files()[state_backend.DUMPS_SCRIPT]
+    references = list(PLAYBOOK.finditer(script))
 
-    with caplog.at_level(logging.INFO):
-        (verdict,) = _dumps(api, rendered, tmp_path, key)
-
-    assert api.listings == []
-    _refusal_says_nothing_of_the_key(verdict, caplog, key.key_id, key.key)
-
-
-def test_a_key_confined_to_no_bucket_goes_to_the_mint_naming_neither_half(
-    api: FakeApi, rendered: check.Settings, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    loose = api.add_key('anything', ('listFiles',))
-
-    with caplog.at_level(logging.INFO):
-        (verdict,) = _dumps(api, rendered, tmp_path, b2.AppKey(key_id=loose.key_id, key=loose.secret))
-
-    assert 'b2_list_file_names' not in api.calls
-    _refusal_says_nothing_of_the_key(verdict, caplog, loose.key_id, loose.secret)
-
-
-def test_a_key_directory_missing_a_half_goes_to_the_mint(rendered: check.Settings, tmp_path: Path) -> None:
-    directory = tmp_path / 'key'
-    directory.mkdir()
-    _ = (directory / check.KEY_ID_FILE).write_text('an-id')
-
-    def unreached(request: check.Request) -> check.Answer:
-        raise AssertionError(f'reached B2 with half a key: {request.url}')
-
-    (verdict,) = check.dumps(rendered, directory, now=NOW, transport=unreached)
-
-    assert verdict.playbook == check.KEY_PLAYBOOK
-    assert check.KEY_FILE in verdict.observed
-
-
-@pytest.mark.parametrize(
-    ('failure', 'kind'),
-    [
-        (urllib.error.URLError('connection refused'), 'URLError'),
-        (TimeoutError('timed out'), 'TimeoutError'),
-        (check.Answer(503, b'{"code": "service_unavailable"}'), 'HTTP 503'),
-    ],
-    ids=['no connection', 'no answer within the bound', 'an error of its own'],
-)
-def test_b2_not_answering_goes_to_the_monitoring_section(
-    api: FakeApi,
-    minted: tuple[b2.AppKey, str],
-    rendered: check.Settings,
-    tmp_path: Path,
-    failure: Exception | check.Answer,
-    kind: str,
-) -> None:
-    key, _ = minted
-
-    def failing(_request: check.Request) -> check.Answer:
-        if isinstance(failure, check.Answer):
-            return failure
-        raise failure
-
-    (verdict,) = _dumps(api, rendered, tmp_path, key, transport=failing)
-
-    assert verdict.playbook == check.MONITORING_PLAYBOOK
-    assert kind in verdict.observed
-
-
-def test_the_dump_check_says_what_it_checks_before_it_reaches_b2(
-    api: FakeApi,
-    minted: tuple[b2.AppKey, str],
-    rendered: check.Settings,
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    key, bucket_id = minted
-    api.objects[bucket_id] = [_dump(NOW)]
-    said: list[str] = []
-    answer = _transport(api)
-
-    def recording(request: check.Request) -> check.Answer:
-        if not said:
-            said.extend(record.getMessage() for record in caplog.records)
-        return answer(request)
-
-    with caplog.at_level(logging.INFO, logger=check.log.name):
-        _ = _dumps(api, rendered, tmp_path, key, transport=recording)
-
-    assert any(b2.DUMP_PREFIX in line for line in said)
+    assert {match[0] for match in references} >= {REBUILD_PLAYBOOK, MONITORING_PLAYBOOK, KEY_PLAYBOOK}
+    for match in references:
+        document = ROOT / match['document']
+        assert document.is_file(), match[0]
+        assert match['section'] in sections(prose(document.read_text())), match[0]
 
 
 # -- The name a dump is uploaded under ---------------------------------------------------
 
 
-def test_the_check_reads_the_name_the_box_uploads_under(rendered: check.Settings, tmp_path: Path) -> None:
+def test_the_check_reads_the_name_the_box_uploads_under(dumps: Dumps, tmp_path: Path) -> None:
     """The seam is the box's writer: the objects under the prefix are named by the appliance's own script.
 
     The script is run as the box runs it, over fakes of what it calls
     (`state_dump_box`), so the name it hands the upload is the one it would
     hand B2, from its own format literal and its own clock.
     """
-    box = Box(tmp_path)
-    before = dt.datetime.now(UTC).replace(microsecond=0)
+    (tmp_path / 'box').mkdir()
+    box = Box(tmp_path / 'box')
 
     ran = box.run(env={'B2_PREFIX': conventions.STATE_DUMP_PREFIX})
 
-    after = dt.datetime.now(UTC)
     assert ran.returncode == 0, ran.stderr
     (put,) = box.of('curl')[2:]
     sent = put.header('X-Bz-File-Name')
     assert sent is not None
-    taken = check.dumped_at(unquote(sent), rendered.dump_prefix)
-    # Read, and read as the moment the box stamped -- the bracket is the
-    # call itself, so a stall widens it and decides nothing.
-    assert taken is not None, sent
-    assert before <= taken <= after
+    name = dumps.put(unquote(sent))
+    (verdict,) = _verdicts(dumps.run())
+    assert verdict.playbook is None
+    assert name in verdict.observed
 
 
-def test_the_operators_dump_carries_the_same_stamp(rendered: check.Settings) -> None:
+def test_the_operators_dump_carries_the_same_stamp(dumps: Dumps) -> None:
     # `state-backend dump` names a hand-taken dump by the same stamp
     # (`state.dump_name`), which is what makes it interchangeable with a
     # nightly one on disk; this holds the two writers to each other.
-    stamp = state.dump_name(NOW).removeprefix(f'{settings.NAME}-').removesuffix('.dump.age')
+    stamp = state.dump_name(_now()).removeprefix(f'{settings.NAME}-').removesuffix('.dump.age')
+    name = dumps.put(f'{b2.DUMP_PREFIX}{stamp}.dump.age')
 
-    assert check.dumped_at(f'{rendered.dump_prefix}{stamp}.dump.age', rendered.dump_prefix) == NOW
+    (verdict,) = _verdicts(dumps.run())
 
-
-def test_a_name_that_is_not_a_dumps_reads_as_none(rendered: check.Settings) -> None:
-    prefix = rendered.dump_prefix
-
-    assert check.dumped_at(f'{prefix}readme.txt', prefix) is None
-    assert check.dumped_at(f'{prefix}20260916T062300Z.dump', prefix) is None
-    assert check.dumped_at('etcd/20260916T062300Z.dump.age', prefix) is None
+    assert verdict.playbook is None
+    assert name in verdict.observed
 
 
 # -- The run ----------------------------------------------------------------------
@@ -739,7 +746,7 @@ def test_a_run_prints_every_verdict_and_exits_one_on_a_finding(
     run = _serving(authority, issued=_left(-1), address='192.0.2.10')
 
     with caplog.at_level(logging.INFO, logger=check.log.name):
-        status = check.main([check.CERTIFICATE, str(path)], now=NOW, run=run)
+        status = check.main([str(path)], now=NOW, run=run)
 
     failed = [record for record in caplog.records if ': FAILED — ' in record.getMessage()]
     assert status == 1
@@ -755,7 +762,7 @@ def test_a_run_whose_every_verdict_passed_exits_zero(
     path.write_text(state_backend.settings())
 
     with caplog.at_level(logging.INFO, logger=check.log.name):
-        status = check.main([check.CERTIFICATE, str(path)], now=NOW, run=_serving(authority, issued=_left(400)))
+        status = check.main([str(path)], now=NOW, run=_serving(authority, issued=_left(400)))
 
     assert status == 0
     assert any(record.getMessage().startswith(f'{check.CERTIFICATE}: ok — ') for record in caplog.records)
@@ -810,7 +817,7 @@ def serve():
 
 threading.Thread(target=serve, daemon=True).start()
 done = subprocess.run(
-    [sys.executable, '-I', '-B', os.path.join(work, given['program']), 'certificate', os.path.join(work, 'settings.json')]
+    [sys.executable, '-I', '-B', os.path.join(work, given['program']), os.path.join(work, 'settings.json')]
 )
 sys.exit(done.returncode)
 """
@@ -839,7 +846,7 @@ def _in_image(leaf: pki.Credential, *, margin: dt.timedelta) -> sp.CompletedProc
         'port': LISTENER_PORT,
         'program': state_backend.PROGRAM_FILE,
         'files': {
-            state_backend.PROGRAM_FILE: state_backend.PROGRAM,
+            state_backend.PROGRAM_FILE: state_backend.checks_files()[state_backend.PROGRAM_FILE],
             'settings.json': json.dumps(rendered),
             'leaf.crt': leaf.cert_pem.decode(),
             'leaf.key': leaf.key_pem.decode(),

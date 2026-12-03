@@ -213,6 +213,7 @@ async def main() -> None:
             volume_ids=stack_volumes.volume_ids(physical, conventions.PHYSICAL_OUTPUTS.volume_ids),
         ),
         oci_sdk_image=versions.image['oci-sdk'],
+        dumps_image=versions.image['state-backend-dumps'],
         freshness_key=sealed_ciphertext(conventions.sealed.B2_FRESHNESS_DUMPS, sealed),
         opts=opts,
     )
