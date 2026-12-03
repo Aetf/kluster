@@ -1,29 +1,12 @@
-"""The refusal that keeps the worker's disk when its replacement has no file to be created from (operations.md §3.2).
+"""The guard that keeps the worker's disk when its replacement has no file to be created from.
 
-The disk is created from a file on the machine running the program, and the
-pinned libvirt provider first opens that file at the disk's create
-(terraform-provider-libvirt v0.8.1, `libvirt/volume_image.go`, `IsQCOW2`),
-while the disk is deleted before it is replaced. A replacement with no file at
-the path would therefore delete the disk and then fail, and leave every later
-`up` pending a replacement it cannot make. Once the image's resource exists,
-what puts a lost file back is its replacement, named in the same run.
-
-`SourceGuard` refuses that delete from the program's side. It declares the
-disk's `source`, recording the path the program declares in this run, and its
-`before_delete` hook on the disk raises `ImageMissing` when no file is at that
-path. The path checked is the declared one, not the one in state: a delete
-hook is handed the inputs the disk was created with, and after a Talos bump
-those name an image the rebuild does not put back.
-
-The hook runs only on a step of the disk, and the disk's steps begin once it
-registers, which waits on `source`; so whenever the hook runs, the guard holds
-this run's path, and in the rebuild the image's replacement, which `source`
-waits on, has already written the file.
-
-What the refusal keeps is the disk. The seed and the domain depend on it and
-are deleted before it, so the worker is down either way, and a plain `up` then
-creates the two again on the kept disk. It covers a missing file; a create
-that fails for any other reason still fails after the delete.
+`SourceGuard` declares the disk's `source` and binds a `before_delete` hook on
+the disk that raises `ImageMissing` while no file is at the path this run
+declares (declarative/physical.md §3, "Rebuilding the worker"; operations.md
+§3.2). What a refusal keeps is the disk: the seed and the domain are deleted
+before it, and a plain `up` creates them again on it. It covers a missing
+file only; a create that fails for another reason still fails after the
+delete.
 """
 
 from __future__ import annotations
@@ -55,7 +38,10 @@ class SourceGuard:
     """The disk's `source`, and the hook that refuses to delete the disk when nothing is there.
 
     One instance per disk and per program run: the path it holds is the one
-    this run declared.
+    this run declared. The hook runs only on a step of the disk, which begins
+    once the disk registers, and that waits on `source`; so whenever the hook
+    runs, the guard holds this run's path, and in the rebuild the image's
+    replacement, which `source` waits on, has already written the file.
     """
 
     _declared: str | None = field(default=None, init=False, repr=False)
@@ -73,13 +59,10 @@ class SourceGuard:
     def hooks(self, name: str) -> pulumi.ResourceHookBinding:
         """The disk's binding: `present` before every delete, registered under `name`.
 
-        **The binding is recorded in state** with the disk, and a delete runs
-        the hooks state recorded rather than the ones the deleting run binds.
-        So the guard holds on a disk once an `up` has run with it, any plain
-        `up` included, and not before. The hook is called by its recorded
-        name, and a delete fails with `hook "…" was not registered` where the
-        program registers none of that name: it is a name state remembers,
-        like a resource's.
+        **State records the binding with the disk**, and a delete runs the
+        hooks state recorded, by their recorded names: the guard holds on a
+        disk once an `up` has run with it, and `name` is remembered like a
+        resource's (declarative/physical.md §3, "Rebuilding the worker").
         """
         return pulumi.ResourceHookBinding(before_delete=[pulumi.ResourceHook(name, self.present)])
 

@@ -839,12 +839,14 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     disk is created at the capacity `conventions.HOMELAB_DISK_GIB`
     declares, which `HomelabHost` takes as `disk_gib`. The provider
     refuses `size` beside `source` and sets the capacity from the source
-    file's length, so the capacity is stated in the disk's stylesheet
-    instead (below), with an allocation of zero: libvirt creates a sparse
-    file of the declared length, and the provider uploads the image's
-    bytes into its head. The run that creates the worker passes day 1's
-    health gate on the disk as created, and the growth of a running disk
-    is the host-side `truncate` + `virsh blockresize` of
+    file's length (`terraform-provider-libvirt` v0.8.1,
+    `libvirt/resource_libvirt_volume.go`), so the capacity is stated in
+    the disk's stylesheet instead (below), with an allocation of zero:
+    libvirt creates a sparse file of the declared length, and the
+    provider uploads into its head only the source's own length, so the
+    file keeps the declared one. The run that creates the worker passes
+    day 1's health gate on the disk as created, and the growth of a
+    running disk is the host-side `truncate` + `virsh blockresize` of
     homelab-host.md §1. `size`, `source` and `xml` are then ignored on
     that resource, because a libvirt volume has no update path at all
     and any field that diverged — a file the host has grown, an image a
@@ -853,15 +855,18 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     A replacement is still created from the run's own values of all
     three, the declared capacity among them. Where the `size` read back
     is not the declared capacity, `HomelabHost` warns, naming both and
-    the one a replacement would create. The volume's name is stated, so it is
-    deleted before it is replaced: creating a volume, the provider
-    adopts an existing volume of the same name and uploads into it, so a
-    replacement made before the delete would write the new image into
-    the live disk and then delete it as the original. The **pool**
-    pointing at the nodatacow subvolume is declared here too, and names
-    no permissions, so the directory keeps the mode the host preparation
-    gives it; the subvolume itself is host preparation (homelab-host.md
-    §4).
+    the one a replacement would create. The names of the pool and the
+    volumes are stated rather than generated, since the name is what
+    `virsh` lists and what the files on the host are called. So the
+    volume is deleted before it is replaced: creating a volume, the
+    provider adopts an existing volume of the same name and uploads into
+    it, so a replacement made before the delete would write the new
+    image into the live disk and then delete it as the original. The
+    **pool** pointing at the nodatacow subvolume is declared here too,
+    and names no permissions, so the directory keeps the mode the host
+    preparation gives it; the subvolume itself is host preparation
+    (homelab-host.md §4). The pool is protected: a `dir` pool's deletion
+    deletes its directory, which holds the worker's disk.
 -   **Seed**: an ISO 9660 image labelled `cidata` holding `user-data`,
     the worker's machine configuration, and `meta-data`, derived from
     the node and static, with no `network-config`. Its
@@ -870,17 +875,28 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     worker is named `worker` and that field decides nothing. Talos' `nocloud`
     platform finds a `cidata` filesystem on any disk whatever its bus,
     and reads `meta-data` at every boot and `user-data` only while the
-    disk's STATE partition holds no complete configuration. The program
-    builds the image (`components/homelab/seed.py`) and writes it into
-    the stack's own directory of the libvirt slot, `0600`, under a name
-    that is the digest of what it carries; it is uploaded into the pool
-    as an ordinary volume declared `iso`, the format libvirt probes an
+    disk's STATE partition holds no complete configuration. It reads
+    `network-config` at every boot too, and the seed carries none: the
+    worker's addressing is in its machine configuration, an absent
+    `network-config` is read as absent, so the node's cached
+    configuration stands, and an empty one would fail to decode. The
+    program builds the image (`components/homelab/seed.py`) and writes
+    it, a working file rather than a slot (homelab-host.md §6), into the
+    stack's own directory under `.credentials/libvirt/`, `0600`, under a
+    name that is the digest of what it carries; it is uploaded into the
+    pool as an ordinary volume declared `iso`, the format libvirt probes an
     uploaded ISO as and reads back, and attached as the domain's second
-    virtio disk, read-only, so Talos leaves it out of provisioning.
+    virtio disk, read-only, so Talos leaves it out of provisioning: a
+    writable seed would be a candidate for a node volume whose selector
+    finds its disk by exclusion (`!system_disk`, §2).
     Neither the provider's `CloudInitDisk` nor the domain's `cloudinit`
     attribute is used: the attribute attaches an IDE CD-ROM, which q35
     has no bus for, and the resource builds its image with a `mkisofs`
-    that nothing can pin.
+    on the machine running the stack, which nothing can pin. No registry
+    `mise.toml` installs from carries a `mkisofs`, a `genisoimage` or an
+    `xorriso`, and a program a provider runs is pinned like every other
+    command-line tool (framework/pulumi.md §3.2), so the program builds
+    the image with `pycdlib`, a locked Python dependency.
     The seed is first-boot input, so it ignores later changes to its
     `source`, and `ConfigurationApply` keeps the running worker current,
     as it keeps the control planes current (§1), so a new rendering
@@ -888,6 +904,30 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     (`replace_with`), so a new disk boots the rendering current at the
     run that created it, and it is deleted before it is replaced for
     the disk's reason.
+-   **Domain**: the machine type is q35. It is fixed when the domain is
+    defined, and the GPU the Wave C cutover adds is a PCIe hostdev
+    (homelab-host.md §3), which the provider's default i440fx has no
+    PCIe bus for. The CPU is the host's as it is (`host-passthrough`):
+    with one host there is no migration target, and a portable model
+    would hide instruction sets from the guest for nothing. The domain
+    starts with the host (`autostart`), since a node a host reboot
+    leaves stopped is one somebody has to remember to start. It is
+    declared running, so an apply that finds the domain stopped starts
+    it again, which the day-1 chain needs because it waits on the node
+    answering. Running is the provider's default; the argument is stated
+    so that the declaration shows it. Its two disks are virtio-blk, the
+    provider's default bus, with no `virtio-scsi` controller, which
+    neither disk needs: the data disk first, so it is `vda`, and the
+    seed second, which Talos finds by its label. Its one interface is on
+    the second host bridge, with the declared MAC (homelab-host.md §2,
+    which also gives when the provider sets it), so a running domain
+    declared with another MAC keeps its own and shows a diff that never
+    converges. A serial console is how a machine that fails before apid
+    comes up says why, since the host is headless. Its size is
+    cluster/nodes.md §4.2's, and a change to it replaces the domain. Its
+    name is stated for the reason given under "Volume", and a
+    domain's name is fixed when it is defined, so a replacement deletes
+    the old domain's definition before it defines the new one.
 -   **Rebuilding the worker** is two commands, with `physical` the
     function of §6, which runs `pulumi` under `physical`'s own
     passphrase: `physical state unprotect '<disk URN>'`, then
@@ -896,17 +936,22 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     worker's `FactoryImage`, `…:FactoryImage::kluster-worker-nocloud`,
     in `physical stack --show-urns`. The disk is created
     from the image's file on the machine running the apply, which the
-    provider opens only at the create, after the old disk is deleted;
-    the image's replacement is created first and puts the file there
-    when it is missing (operations.md §3.2). The run deletes the disk,
-    the seed and the domain, the disk last, before it creates any of
-    them again, the seed from the current rendering, and the program's
-    `protect` protects the new disk in the same run. The disk's `source`
-    is declared through a guard (`components/homelab/rebuild.py`) whose
+    provider opens only at the create (`terraform-provider-libvirt`
+    v0.8.1, `libvirt/volume_image.go`, `IsQCOW2`), after the old disk is
+    deleted; the image's replacement is created first and puts the file
+    there when it is missing (operations.md §3.2). The run deletes the
+    disk, the seed and the domain, the disk last, before it creates any
+    of them again, the seed from the current rendering, and the
+    program's `protect` protects the new disk in the same run. The
+    disk's `source` is declared through a guard
+    (`components/homelab/rebuild.py`) whose
     `before_delete` hook on the disk refuses the delete while no file
-    is at the path this run declares, naming the two-flag command: a
-    run that names the disk alone with the file missing deletes the
-    seed and the domain and keeps the disk, and a plain `up` creates
+    is at the path this run declares, naming the two-flag command. The
+    path is this run's rather than the one in state: a delete hook is
+    handed the inputs the disk was created with, and after a Talos bump
+    those name an image the rebuild does not put back. A run that names
+    the disk alone with the file missing deletes the seed and the domain
+    and keeps the disk, and a plain `up` creates
     those two again on it. The hook is recorded in state with the disk,
     so a delete that is no replacement meets it too: a plain `destroy`
     refuses the disk before deleting anything, since the engine runs no
@@ -926,18 +971,25 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     a SPICE display, and the host's QEMU has none — a volume's mode,
     `0600` where the provider writes `0644`, and the disk's capacity
     beside its source, with an allocation of zero, since libvirt
-    allocates a volume that states no allocation in full on the host.
+    allocates a volume that states no allocation in full on the host
+    (libvirt v11.8.0, `src/conf/storage_conf.c`, and `createRawFile` in
+    `src/storage/storage_util.c`).
     The disk has a stylesheet of its own for the last: the seed's is
     unchanged by it, and a seed whose stylesheet moved would be
     replaced, and the domain with it. The directory above the
     volumes keeps the host's mode, with the search bit for others that
     QEMU needs: the system instance runs QEMU as `libvirt-qemu`, not as
     root, and libvirt's QEMU driver hands a domain's disk images to that
-    account when it starts the domain (`dynamic_ownership`, on by
-    default), so a `0600` image is readable by root and by QEMU, and by
-    no other account. The provider applies each by running
-    `xsltproc` on the machine running the program, which `mise.toml`
-    pins (framework/pulumi.md §3.2). The layer is the templates under
+    account when it starts the domain (`dynamic_ownership` in
+    `qemu.conf`, on by default; libvirt's `drvqemu.html`, "POSIX
+    users/groups"). The driver gives the disk back to root when the
+    domain stops (`remember_owner`), and the read-only seed stays QEMU's
+    from the worker's first start on: "The user/group of read-only
+    images is not restored as with read-write images" (`qemu.conf`). So
+    a `0600` image is readable by root and by QEMU, and by no other
+    account. The provider applies each by running `xsltproc` on the
+    machine running the program, which `mise.toml` pins
+    (framework/pulumi.md §3.2). The layer is the templates under
     `components/homelab/templates/`, the pin, and the definitions the
     provider generates, as its debug output recorded them — the domain's
     transcript `tests/data/homelab-domain.xml` and the volume's
