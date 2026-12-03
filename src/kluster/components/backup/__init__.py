@@ -70,8 +70,10 @@ from dataclasses import dataclass
 
 import pulumi
 import pulumi_b2 as b2
+import pulumi_kubernetes as k8s
 
 from kluster import conventions
+from kluster.lib import bucket
 from putils import Component, own_provider_opts, with_provider
 
 #: The base set of a writer key whose consumer keeps a store in the bucket.
@@ -289,7 +291,6 @@ class BackupBucket(Component, pulumi_type='kluster:backup:BackupBucket'):
         self,
         name: str,
         *,
-        region: str,
         bucket_name: str,
         retention_days: int,
         scopes: Sequence[Scope],
@@ -305,7 +306,6 @@ class BackupBucket(Component, pulumi_type='kluster:backup:BackupBucket'):
         )
         super().__init__(name, opts=with_provider(opts, provider))
         self.provider = provider
-        self.region = region
         self.bucket_name = bucket_name
         self.scopes = tuple(scopes)
 
@@ -378,8 +378,8 @@ class BackupBucket(Component, pulumi_type='kluster:backup:BackupBucket'):
 
     @property
     def endpoint(self) -> str:
-        """The S3-compatible endpoint restic, barman and the mover speak."""
-        return s3_endpoint(self.region)
+        """The S3-compatible endpoint every client of the bucket speaks: the account's."""
+        return conventions.B2_ACCOUNT.s3_endpoint
 
     def key_id(self, scope: str) -> pulumi.Output[str]:
         """The public half of one consumer's credential."""
@@ -390,15 +390,30 @@ class BackupBucket(Component, pulumi_type='kluster:backup:BackupBucket'):
         return self.keys[scope].application_key
 
 
-def s3_endpoint(region: str) -> str:
-    """B2's S3-compatible endpoint for an account's region.
+def bucket_environment(secret: str) -> list[k8s.core.v1.EnvVarArgs]:
+    """A bucket step's environment: rclone's remote on the backup account, its key from the Secret `secret`.
 
-    The region is a property of the account rather than of the bucket, and no
-    API call returns it in this form — it is read off the bucket's own page in
-    the console (`us-west-004` and the like) and recorded as
-    `conventions.B2_ACCOUNT.region`, which the stack passes down.
+    The remote's settings go in as values (`kluster.lib.bucket.remote`), and
+    the key's two halves by `secretKeyRef`, from the keys a backup key's
+    Secret carries them under (`conventions.WRITER_KEY_FIELDS`). Only the
+    container handed this environment holds the key.
     """
-    return f'https://s3.{region}.backblazeb2.com'
+    halves = {bucket.ACCESS_KEY_ID: 'AWS_ACCESS_KEY_ID', bucket.SECRET_ACCESS_KEY: 'AWS_SECRET_ACCESS_KEY'}
+    return [
+        *(
+            k8s.core.v1.EnvVarArgs(name=name, value=value)
+            for name, value in bucket.remote(conventions.B2_ACCOUNT).items()
+        ),
+        *(
+            k8s.core.v1.EnvVarArgs(
+                name=name,
+                value_from=k8s.core.v1.EnvVarSourceArgs(
+                    secret_key_ref=k8s.core.v1.SecretKeySelectorArgs(name=secret, key=field)
+                ),
+            )
+            for name, field in halves.items()
+        ),
+    ]
 
 
 def _check(scopes: Sequence[Scope]) -> None:

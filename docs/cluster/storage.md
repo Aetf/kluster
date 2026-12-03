@@ -788,20 +788,22 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         (operations.md §4), and its playbook is operations.md §7.1.
     -   **The restore-verify**: the CronJob `etcd-restore-verify`, in
         the same namespace, reads the newest snapshot back daily, the way
-        a recovery would. It lists `etcd/` with `reader-etcd` from the
-        snapshot job's `max_age` ago, an hour and a half, so an empty
-        listing is a stale bucket read independently of the snapshot
-        job's own status; downloads the newest snapshot by its id;
-        decrypts it with an age identity of its own, `etcd-drill`, which
-        no escrow holds and which opens nothing the escrowed generations
-        do not; restores it with `etcdutl`, which checks etcd's hash; and
-        starts a scratch etcd on the restored member, listening on
-        `127.0.0.1` inside the pod, which has to answer healthy and hold
-        `/registry/namespaces/kube-system`. It is a free pod, which the
-        scheduler places on any node, in the `etcd-age` image this
-        repository builds (`docker/etcd-age.conf`), with its working
-        directory in memory, so the decrypted snapshot never reaches a
-        disk. Its playbook is operations.md §7.2.
+        a recovery would. Its first container, `fetch`, lists `etcd/`
+        with `reader-etcd`, through `rclone` in `rclone`'s own image, and
+        takes the newest snapshot named for the snapshot job's `max_age`
+        ago or later, an hour and a half, so an empty window is a stale
+        bucket read independently of the snapshot job's own status; and
+        downloads it. The second, in the `etcd-age` image this
+        repository builds (`docker/etcd-age.conf`), holds no key to the
+        bucket. It decrypts the snapshot with an age identity of its own,
+        `etcd-drill`, which no escrow holds and which opens nothing the
+        escrowed generations do not; restores it with `etcdutl`, which
+        checks etcd's hash; and starts a scratch etcd on the restored
+        member, listening on `127.0.0.1` inside the pod, which has to
+        answer healthy and hold `/registry/namespaces/kube-system`. It is
+        a free pod, which the scheduler places on any node, with its
+        working directory in memory, so the decrypted snapshot never
+        reaches a disk. Its playbook is operations.md §7.2.
     -   **Sealed values**: the snapshot job's key and the
         restore-verify's two values are sealed into `k8s-base`, which
         declares each CronJob with them and stops at the read of a value

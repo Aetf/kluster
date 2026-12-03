@@ -234,6 +234,7 @@ async def main() -> None:
         'etcd-restore-verify',
         namespace=etcd_snapshots.namespace,
         image=versions.image['etcd-verify'],
+        bucket_image=versions.image['etcd-verify-bucket'],
         reader_key=sealed_ciphertext(conventions.sealed.ETCD_READER_KEY, sealed),
         identity=sealed_ciphertext(conventions.sealed.ETCD_DRILL_IDENTITY, sealed),
         after=[cilium, sealing],

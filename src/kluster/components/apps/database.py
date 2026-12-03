@@ -90,7 +90,6 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps.storage import claim_hold
-from kluster.components.backup import s3_endpoint
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Playbook
@@ -730,7 +729,7 @@ def _store(
         spec=b.ObjectStoreSpecArgs(
             configuration=b.ObjectStoreSpecConfigurationArgs(
                 destination_path=f's3://{conventions.BUCKET_BACKUP}/{namespace_path}',
-                endpoint_url=s3_endpoint(conventions.B2_ACCOUNT.region),
+                endpoint_url=conventions.B2_ACCOUNT.s3_endpoint,
                 s3_credentials=b.ObjectStoreSpecConfigurationS3CredentialsArgs(
                     access_key_id=_secret_ref(
                         b.ObjectStoreSpecConfigurationS3CredentialsAccessKeyIdArgs, secret, 'AWS_ACCESS_KEY_ID'

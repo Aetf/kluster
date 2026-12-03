@@ -529,7 +529,8 @@ classes its objects fall into (§1.2):
     encrypted to the escrowed backup generations and to the
     restore-verify's recipient. Beside it, the **daily restore-verify**
     is the CronJob `etcd-restore-verify` in the same namespace, a free
-    pod too, in the `etcd-age` image this repository builds: it
+    pod too, which lists and downloads the newest snapshot in `rclone`'s
+    image and runs it in the `etcd-age` image this repository builds: it
     restores the newest snapshot into a scratch etcd that has to serve
     it (cluster/storage.md §5). It lists and downloads with the
     snapshots' read-only key, sealed strict as `reader-etcd`, and

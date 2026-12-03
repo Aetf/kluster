@@ -2968,10 +2968,11 @@ success, has not succeeded within the 20 minutes a run is cut off at.
 the one rule for stale over its daily period
 (`conventions.backup.max_age`), or has never succeeded since it was
 created that long ago. A run reads the newest snapshot under `etcd/`
-back the way a recovery would: it lists the prefix with the read-only
-key `reader-etcd`, downloads the newest snapshot, decrypts it with its
-own age identity `etcd-drill`, restores it with `etcdutl` and starts a
-scratch etcd on it, which has to answer healthy and hold
+back the way a recovery would: its first container, `fetch`, lists the
+prefix with the read-only key `reader-etcd` and downloads the newest
+snapshot, and the second decrypts it with its own age identity
+`etcd-drill`, restores it with `etcdutl` and starts a scratch etcd on
+it, which has to answer healthy and hold
 `/registry/namespaces/kube-system` (storage.md §5). What it finds wrong
 is almost always wrong for every snapshot after it, so the failed alert
 is the time from which the snapshots in the bucket are not known to
@@ -2992,21 +2993,27 @@ restore.
    `mise x -- kubectl -n etcd-backup get jobs --sort-by=.metadata.creationTimestamp`
    lists the runs from the oldest, the verify's named
    `etcd-restore-verify-<n>`, and
-   `mise x -- kubectl -n etcd-backup logs job/<run>` ends in the one
-   line a failed run writes, `FAILED <step>: …`, which names the object.
-   The steps below go by that step. A run that passed ends in
-   `ok: <object>, taken <n> minutes ago, at revision <r> with <k> keys, …`.
-   A `Warning: Problem … Retrying in <n> seconds` line is a call to the
-   bucket tried again (`components/backup/shell/b2.sh`), for two minutes
-   before its step fails.
-   A run the kernel stopped writes no `FAILED` line, and
-   `mise x -- kubectl -n etcd-backup get pods -l job-name=<run> -o jsonpath='{.items[*].status.containerStatuses[*].state.terminated.reason}'`
-   reads `OOMKilled`: the processes, the scratch etcd's above all,
-   outgrew their term above the working directory
-   (`components.backup.etcd.VERIFY_PROCESS_MEMORY_MIB`), which
-   `VERIFY_MEMORY` adds to the directory's bound. Raise the term, and the
-   limit follows it. A directory that filled reads `no space left on
-   device` instead (step 12).
+   `mise x -- kubectl -n etcd-backup logs job/<run> --all-containers`
+   prints the fetch's log and then the run's, and ends in the one line a
+   failed run writes, `FAILED <step>: …`, which names the object. The
+   steps `list`, `stale`, `name` and `download` are the fetch's, the rest
+   the run's, and the steps below go by that step. A run that passed ends
+   in `ok: <object>, taken <n> minutes ago, at revision <r> with <k> keys, …`.
+   A call to the bucket that failed writes `rclone`'s `ERROR` and `NOTICE`
+   lines above the `FAILED` line, naming S3's error code, such as
+   `AccessDenied`, `InvalidAccessKeyId` or `SignatureDoesNotMatch`, or the
+   network error. `rclone` tries a call that failed on the network or on
+   B2's side again by itself, within the bound `kluster.lib.bucket`
+   states, before its step fails.
+   A container the kernel stopped writes no `FAILED` line, and
+   `mise x -- kubectl -n etcd-backup get pods -l job-name=<run> -o jsonpath='{.items[*].status.initContainerStatuses[*].state.terminated.reason} {.items[*].status.containerStatuses[*].state.terminated.reason}'`
+   reads `OOMKilled` for the fetch, then for the run: its processes
+   outgrew their term above the working directory, `rclone`'s for the
+   fetch (`components.backup.etcd.FETCH_PROCESS_MEMORY_MIB`) and the
+   scratch etcd's above all for the run (`VERIFY_PROCESS_MEMORY_MIB`),
+   which `FETCH_MEMORY` and `VERIFY_MEMORY` add to the directory's
+   bound. Raise the term, and the limit follows it. A directory that
+   filled reads `no space left on device` instead (step 12).
 3. **A pod that never started.** It waits on what it mounts or reads:
    the reader key's Secret, `reader-etcd`, or the identity's,
    `etcd-drill`, each of which a SealedSecret the controller cannot open
@@ -3018,20 +3025,17 @@ restore.
    `credentials derived b2-reader seal`, the identity with
    `credentials derived etcd-drill-age-identity generate`, which draws a
    new identity and writes its recipient, the two committed together.
-4. **`FAILED authorize`.** B2 refused the reader key or did not answer
-   within the two minutes the call is tried. The `curl:` line each try
-   writes above it tells the two apart: `returned error: 401` is a
-   refusal, and a lookup or connection error is B2 out of reach, which a
-   run the next day reads again.
-   A refused key is a key the cluster holds that differs from what
-   `physical` holds, `backup_keys['etcd-reader']`, which a `physical`
-   apply that replaced the key leaves behind: seal it again with
+4. **A refused key.** `FAILED list` above an `rclone` line naming
+   `InvalidAccessKeyId` or `SignatureDoesNotMatch` is B2 refusing the
+   reader key: a key the cluster holds that differs from what `physical`
+   holds, `backup_keys['etcd-reader']`, which a `physical` apply that
+   replaced the key leaves behind. Seal it again with
    `credentials derived b2-reader seal`, commit `Pulumi.k8s-base.yaml`,
-   and apply `k8s-base` through the merge chain. A line above it that
-   names no bucket, or more than one, is a key restricted otherwise than
-   `physical` declares it.
-5. **`FAILED list`** is B2 not answering the listing within the two
-   minutes the call is tried; a run the next day reads it again. **`FAILED stale`**: no snapshot under `etcd/` is
+   and apply `k8s-base` through the merge chain. `AccessDenied` on a key
+   B2 accepts is a key restricted otherwise than `physical` declares it.
+5. **`FAILED list`** above an `rclone` line naming a lookup, connection or
+   timeout error, or a 5xx, is B2 out of reach after `rclone`'s tries; a
+   run the next day reads it again. **`FAILED stale`**: no snapshot under `etcd/` is
    named for a time inside the snapshot job's own `max_age`, an hour and
    a half. That is §7.1's finding read off the bucket, and its alerts
    fire too; go there. A listing that is empty altogether reads the
@@ -3085,9 +3089,9 @@ restore.
    left on device`, above any of these: the snapshot outgrew the
    in-memory directory, `components.backup.etcd.VERIFY_WORK_SIZE`, which
    holds the decrypted snapshot and the restored member at once. The
-   database's size is what grew, and the bound moves with the pod's
-   memory, `VERIFY_MEMORY`, above it. A run cut off at its deadline,
-   `DeadlineExceeded` in
+   database's size is what grew, and each container's memory,
+   `FETCH_MEMORY` and `VERIFY_MEMORY`, moves with the bound. A run cut
+   off at its deadline, `DeadlineExceeded` in
    `mise x -- kubectl -n etcd-backup describe job <run>`, is a step
    that hung, and the log's last line names the step it was in.
 13. **Confirm**: a manual run,

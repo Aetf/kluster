@@ -145,7 +145,6 @@ import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
-from kluster.components.backup import s3_endpoint
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Playbook
@@ -917,7 +916,7 @@ def _claim(
 
 def _repository_url(namespace: str, name: str) -> str:
     """The repository of a claim's base name: the bucket's S3 endpoint, the bucket, and the path of the one layout."""
-    endpoint = s3_endpoint(conventions.B2_ACCOUNT.region)
+    endpoint = conventions.B2_ACCOUNT.s3_endpoint
     return f's3:{endpoint}/{conventions.BUCKET_BACKUP}/{conventions.volsync_repo_path(namespace, name)}'
 
 
@@ -1407,7 +1406,7 @@ def _movers(
         ),
     ]
     if bucket:
-        host = urlsplit(s3_endpoint(conventions.B2_ACCOUNT.region)).hostname
+        host = urlsplit(conventions.B2_ACCOUNT.s3_endpoint).hostname
         egress.append(
             c.CiliumNetworkPolicySpecEgressArgs(
                 to_fqdns=[c.CiliumNetworkPolicySpecEgressToFQDNsArgs(match_name=host)],

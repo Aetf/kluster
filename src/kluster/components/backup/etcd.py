@@ -51,32 +51,36 @@ a core, which on a control plane leaves the rest of its cores to etcd.
 **The restore-verify reads the newest snapshot back daily**
 (`EtcdRestoreVerify`, its row `conventions.schedule.ETCD_RESTORE_VERIFY`). A
 recovery hands the newest snapshot to Talos' etcd, which restores it and
-starts a member on it, so a snapshot passes when the same steps succeed on it:
-`shell/etcd-restore-verify.sh` lists the prefix for the newest snapshot inside
-the snapshot job's `max_age`, downloads it, decrypts it, restores it with
-`etcdutl` and starts a scratch `etcd` on it, on the pod's loopback, which has
-to answer healthy and hold `VERIFY_KEY`. It lists and downloads with the
-snapshots' read-only key (`conventions.sealed.ETCD_READER_KEY`), which writes
-nothing, so nothing the job runs can plant the name a recovery takes for the
-newest; it decrypts with an age identity of its own
-(`conventions.sealed.ETCD_DRILL_IDENTITY`), whose recipient every snapshot is
-encrypted to beside the escrowed backup generations
-(`kluster.lib.etcd_backup.drill_recipient`), so the identity in the cluster
-opens nothing an escrowed generation does not. It reaches B2 through the
-backup bucket's shell client, `shell/b2.sh`, which the metrics stores' scripts
-source too, since its image carries no interpreter but busybox; the image is
-`etcd-age`, built by this repository (`docker/etcd-age.conf`). The client tries
-a call that fails again for up to two minutes, so a lookup or a connection
-that fails once costs the run nothing (`shell/b2.sh`).
+starts a member on it, so a snapshot passes when the same steps succeed on it.
+Its pod runs two containers in turn over one working directory:
+
+-   `fetch` lists the prefix for the newest snapshot inside the snapshot
+    job's `max_age` and downloads it (`shell/etcd-snapshot-fetch.sh`), in
+    rclone's image, through the remote `kluster.lib.bucket` configures. A
+    call that fails on the network or on B2's side is tried again inside the
+    run, under that module's bound. It is the one container that holds the
+    snapshots' read-only key (`conventions.sealed.ETCD_READER_KEY`), which
+    writes nothing, so nothing the job runs can plant the name a recovery
+    takes for the newest.
+-   The run then decrypts it, restores it with `etcdutl` and starts a
+    scratch `etcd` on it, on the pod's loopback, which has to answer healthy
+    and hold `VERIFY_KEY` (`shell/etcd-restore-verify.sh`), in the
+    `etcd-age` image this repository builds (`docker/etcd-age.conf`). It
+    decrypts with an age identity of its own
+    (`conventions.sealed.ETCD_DRILL_IDENTITY`), whose recipient every
+    snapshot is encrypted to beside the escrowed backup generations
+    (`kluster.lib.etcd_backup.drill_recipient`), so the identity in the
+    cluster opens nothing an escrowed generation does not.
 
 **The scheduler places it too** (`kluster.lib.k8s.UNCONSTRAINED`): nothing
 about a node holds it, and on a control plane its scratch etcd draws on the
 allocatable the control plane's reservation leaves, as any pod's memory does
 (nodes.md §1.1). Its working directory
 is in memory, so the plaintext keyspace never reaches a disk, and is bounded
-(`VERIFY_WORK_SIZE`); the pod's memory is bounded above that by the processes'
-own share (`VERIFY_MEMORY`), and its CPU at half a core, which holds the
-scratch etcd's start well inside its bound (`VERIFY_CPU`).
+(`VERIFY_WORK_SIZE`). Each container's memory is bounded above that by its
+processes' own share (`FETCH_MEMORY`, `VERIFY_MEMORY`), since the directory is
+charged to the container that writes it, and its CPU at half a core, which
+holds the scratch etcd's start well inside its bound (`VERIFY_CPU`).
 """
 
 from __future__ import annotations
@@ -88,9 +92,9 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.backup import s3_endpoint
+from kluster.components.backup import bucket_environment
 from kluster.conventions.schedule import ETCD_RESTORE_VERIFY, ETCD_SNAPSHOT
-from kluster.lib import templates
+from kluster.lib import bucket, templates
 from kluster.lib.k8s import UNCONSTRAINED, namespace, sealed_value
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -98,6 +102,10 @@ from putils import Component
 __all__ = (
     'CPU',
     'CPU_REQUEST',
+    'FETCH_CONTAINER',
+    'FETCH_MEMORY',
+    'FETCH_MEMORY_REQUEST',
+    'FETCH_PROCESS_MEMORY_MIB',
     'MEMORY',
     'MEMORY_REQUEST',
     'PROCESS_MEMORY_MIB',
@@ -209,16 +217,20 @@ CPU_REQUEST = '50m'
 CPU = '250m'
 
 
-#: The restore-verify's scripts, by file name, as its ConfigMap carries them:
-#: the run and the bucket client it sources.
+#: The restore-verify's scripts, every file under `shell/` by its name, as its
+#: ConfigMap carries them: among them the fetch's and the run's.
 VERIFY_SHELL: Mapping[str, str] = templates.render_tree('kluster.components.backup', 'shell')
 #: The ConfigMap holding them, where its pod mounts it, and the mode the
 #: scripts are mounted with: readable and executable.
 VERIFY_SHELL_CONFIGMAP = f'{ETCD_RESTORE_VERIFY.cronjob}-shell'
 VERIFY_SHELL_DIR = '/opt/kluster/etcd-restore-verify'
 VERIFY_SHELL_MODE = 0o555
-#: The script the container runs, one of `VERIFY_SHELL`.
+#: The scripts the two containers run, each one of `VERIFY_SHELL`.
+_FETCH_SCRIPT = 'etcd-snapshot-fetch.sh'
 _VERIFY_SCRIPT = 'etcd-restore-verify.sh'
+
+#: The container that downloads the snapshot ahead of the run.
+FETCH_CONTAINER = 'fetch'
 
 #: Where the identity's Secret is mounted, read-only; the run reads the
 #: identity from the file of the row's one key under it.
@@ -271,18 +283,33 @@ VERIFY_PROCESS_MEMORY_MIB = 256
 VERIFY_MEMORY_REQUEST = '256Mi'
 VERIFY_MEMORY = f'{_VERIFY_WORK_SIZE_MIB + VERIFY_PROCESS_MEMORY_MIB}Mi'
 
-#: The pod's CPU. The steps after the download, the decrypt, the restore and
-#: the scratch etcd's start and read, took 0.3 to 0.6 s of CPU time on a 41 MB
-#: snapshot in the pinned image on x86-64, measured under podman with its CPU
-#: limited to between 0.1 and 1 core, and 7 s of wall time at 0.1 core. At the
-#: limit, half a core, five times that CPU time, for about the largest
-#: database the working directory fits, takes 6 s against the two minutes of
-#: `VERIFY_START_BOUND`.
+#: The fetch's processes' memory beside the working directory, in MiB:
+#: rclone's own. Downloading an object of 40 and of 200 MiB from a local S3
+#: server, the pinned binary peaked at 85 MiB resident on x86-64, whatever
+#: the object's size; the term holds that with room above it.
+FETCH_PROCESS_MEMORY_MIB = 128
+
+#: The fetch's memory. The ciphertext it downloads into the working directory
+#: is charged to it, so the request is rclone's peak and today's ciphertext
+#: of about 30 MB, and the limit is the directory's bound and the processes'
+#: term, so that a snapshot that outgrows the directory fails on the
+#: directory, as the run's does.
+FETCH_MEMORY_REQUEST = '128Mi'
+FETCH_MEMORY = f'{_VERIFY_WORK_SIZE_MIB + FETCH_PROCESS_MEMORY_MIB}Mi'
+
+#: The CPU of each container, which run in turn. The steps after the
+#: download, the decrypt, the restore and the scratch etcd's start and read,
+#: took 0.3 to 0.6 s of CPU time on a 41 MB snapshot in the pinned image on
+#: x86-64, measured under podman with its CPU limited to between 0.1 and 1
+#: core, and 7 s of wall time at 0.1 core. At the limit, half a core, five
+#: times that CPU time, for about the largest database the working directory
+#: fits, takes 6 s against the two minutes of `VERIFY_START_BOUND`. The fetch
+#: takes the same bound for one copy of the ciphertext, through TLS.
 VERIFY_CPU_REQUEST = '50m'
 VERIFY_CPU = '500m'
 
-#: The user and group it runs as: the base image's unprivileged one. Nothing in
-#: the image is written; the run writes only its working directory.
+#: The user and group it runs as: the base images' unprivileged one. Nothing in
+#: either image is written; each container writes only the working directory.
 _VERIFY_USER = 65534
 
 #: When it runs: daily at 04:40. The snapshot of 04:05 has ended by then, so
@@ -319,10 +346,9 @@ def cronjob_spec(*, image: ImagePin, recipients: Sequence[str]) -> k8s.batch.v1.
 
 def _environment(recipients: Sequence[str]) -> list[k8s.core.v1.EnvVarArgs]:
     """`talos-backup`'s settings, which it reads from its environment, and the writer key's two halves from its Secret."""
-    region = conventions.B2_ACCOUNT.region
     settings = {
-        'CUSTOM_S3_ENDPOINT': s3_endpoint(region),
-        'AWS_REGION': region,
+        'CUSTOM_S3_ENDPOINT': conventions.B2_ACCOUNT.s3_endpoint,
+        'AWS_REGION': conventions.B2_ACCOUNT.region,
         'BUCKET': conventions.BUCKET_BACKUP,
         # No trailing separator: the object's key is `<prefix>/<file>`.
         'S3_PREFIX': conventions.ETCD_SNAPSHOT_PREFIX,
@@ -455,14 +481,15 @@ class EtcdSnapshots(Component, pulumi_type='kluster:backup:EtcdSnapshots'):
         self.register_outputs({})
 
 
-def verify_cronjob_spec(*, image: ImagePin) -> k8s.batch.v1.CronJobSpecArgs:
+def verify_cronjob_spec(*, image: ImagePin, bucket_image: ImagePin) -> k8s.batch.v1.CronJobSpecArgs:
     """The restore-verify daily, its row's period, one run at a time, cut off at its row's deadline.
 
-    A call to the bucket that fails is tried again inside the run
-    (`shell/b2.sh`), so a run fails on what it found or on a bucket that
-    stayed out of reach for minutes. A failed run is left to the next day's:
-    what it found holds for every snapshot after it until it is repaired,
-    and the failed alert has reported it.
+    `image` is the run's, and `bucket_image` the fetch's. A call to the bucket
+    that fails is tried again inside the run (`kluster.lib.bucket`), so a run
+    fails on what it found or on a bucket that stayed out of reach for
+    minutes. A failed run is left to the next day's: what it found holds for
+    every snapshot after it until it is repaired, and the failed alert has
+    reported it.
     """
     return k8s.batch.v1.CronJobSpecArgs(
         schedule=f'{_VERIFY_MINUTE} {_VERIFY_HOUR} * * *',
@@ -476,45 +503,83 @@ def verify_cronjob_spec(*, image: ImagePin) -> k8s.batch.v1.CronJobSpecArgs:
             spec=k8s.batch.v1.JobSpecArgs(
                 backoff_limit=0,
                 active_deadline_seconds=int(ETCD_RESTORE_VERIFY.deadline.total_seconds()),
-                template=k8s.core.v1.PodTemplateSpecArgs(spec=_verify_pod(image)),
+                template=k8s.core.v1.PodTemplateSpecArgs(spec=_verify_pod(image, bucket_image)),
             ),
         ),
     )
 
 
-def _verify_environment() -> list[k8s.core.v1.EnvVarArgs]:
-    """What the script reads, every value from a convention or a constant here, and the reader key's two halves from its Secret."""
-    (identity_key,) = conventions.sealed.ETCD_DRILL_IDENTITY.keys
-    settings = {
-        'PREFIX': conventions.ETCD_SNAPSHOT_PREFIX,
-        'CLUSTER': conventions.CLUSTER_NAME,
-        # The snapshot job's own `max_age`, which its stale alert holds the
-        # last success to: a newest snapshot older than that is stale.
-        'MAX_AGE': str(int(conventions.max_age(ETCD_SNAPSHOT.period).total_seconds())),
-        'KEY': VERIFY_KEY,
-        'CLIENT_PORT': str(VERIFY_CLIENT_PORT),
-        'PEER_PORT': str(VERIFY_PEER_PORT),
-        'START_BOUND': str(int(VERIFY_START_BOUND.total_seconds())),
-        'IDENTITY': f'{VERIFY_IDENTITY_DIR}/{identity_key}',
-        'WORK': VERIFY_WORK_DIR,
-    }
+def _settings(values: Mapping[str, str]) -> list[k8s.core.v1.EnvVarArgs]:
+    """Each of `values` as a variable, beside what both scripts read: where the snapshots are named, and the working directory."""
+    shared = {'PREFIX': conventions.ETCD_SNAPSHOT_PREFIX, 'CLUSTER': conventions.CLUSTER_NAME, 'WORK': VERIFY_WORK_DIR}
+    return [k8s.core.v1.EnvVarArgs(name=name, value=value) for name, value in {**shared, **values}.items()]
+
+
+def _fetch_environment() -> list[k8s.core.v1.EnvVarArgs]:
+    """What the fetch reads: the bucket and the window, and the remote with the reader key."""
     return [
-        *(k8s.core.v1.EnvVarArgs(name=name, value=value) for name, value in settings.items()),
-        *(
-            k8s.core.v1.EnvVarArgs(
-                name=field,
-                value_from=k8s.core.v1.EnvVarSourceArgs(
-                    secret_key_ref=k8s.core.v1.SecretKeySelectorArgs(
-                        name=conventions.sealed.ETCD_READER_KEY.name, key=field
-                    )
-                ),
-            )
-            for field in conventions.sealed.ETCD_READER_KEY.keys
+        *_settings(
+            {
+                # The bucket as rclone addresses it, under the remote below.
+                'BUCKET': f'{bucket.REMOTE}:{conventions.BUCKET_BACKUP}',
+                # The snapshot job's own `max_age`, which its stale alert
+                # holds the last success to: a newest snapshot older than
+                # that is stale.
+                'MAX_AGE': str(int(conventions.max_age(ETCD_SNAPSHOT.period).total_seconds())),
+            }
         ),
+        *bucket_environment(conventions.sealed.ETCD_READER_KEY.name),
     ]
 
 
-def _verify_pod(image: ImagePin) -> k8s.core.v1.PodSpecArgs:
+def _verify_environment() -> list[k8s.core.v1.EnvVarArgs]:
+    """What the run reads, every value from a convention or a constant here, and no key."""
+    (identity_key,) = conventions.sealed.ETCD_DRILL_IDENTITY.keys
+    return _settings(
+        {
+            'KEY': VERIFY_KEY,
+            'CLIENT_PORT': str(VERIFY_CLIENT_PORT),
+            'PEER_PORT': str(VERIFY_PEER_PORT),
+            'START_BOUND': str(int(VERIFY_START_BOUND.total_seconds())),
+            'IDENTITY': f'{VERIFY_IDENTITY_DIR}/{identity_key}',
+        }
+    )
+
+
+def _verify_container(
+    name: str,
+    *,
+    image: ImagePin,
+    script: str,
+    env: list[k8s.core.v1.EnvVarArgs],
+    request: str,
+    limit: str,
+    mounts: Sequence[k8s.core.v1.VolumeMountArgs] = (),
+) -> k8s.core.v1.ContainerArgs:
+    """One of the pod's containers: `script` from the ConfigMap, run over the working directory, with `mounts` beside them."""
+    return k8s.core.v1.ContainerArgs(
+        name=name,
+        image=str(image),
+        command=['/bin/sh', f'{VERIFY_SHELL_DIR}/{script}'],
+        env=env,
+        resources=k8s.core.v1.ResourceRequirementsArgs(
+            requests={'cpu': VERIFY_CPU_REQUEST, 'memory': request},
+            limits={'cpu': VERIFY_CPU, 'memory': limit},
+        ),
+        security_context=k8s.core.v1.SecurityContextArgs(
+            allow_privilege_escalation=False,
+            read_only_root_filesystem=True,
+            capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
+        ),
+        volume_mounts=[
+            k8s.core.v1.VolumeMountArgs(name='shell', mount_path=VERIFY_SHELL_DIR, read_only=True),
+            k8s.core.v1.VolumeMountArgs(name='work', mount_path=VERIFY_WORK_DIR),
+            *mounts,
+        ],
+    )
+
+
+def _verify_pod(image: ImagePin, bucket_image: ImagePin) -> k8s.core.v1.PodSpecArgs:
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
         # It speaks B2's API and its own loopback, and never Kubernetes'.
@@ -526,26 +591,26 @@ def _verify_pod(image: ImagePin) -> k8s.core.v1.PodSpecArgs:
             run_as_group=_VERIFY_USER,
             seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
         ),
+        # An init container, so the run starts only on a snapshot downloaded.
+        init_containers=[
+            _verify_container(
+                FETCH_CONTAINER,
+                image=bucket_image,
+                script=_FETCH_SCRIPT,
+                env=_fetch_environment(),
+                request=FETCH_MEMORY_REQUEST,
+                limit=FETCH_MEMORY,
+            )
+        ],
         containers=[
-            k8s.core.v1.ContainerArgs(
-                name=ETCD_RESTORE_VERIFY.cronjob,
-                image=str(image),
-                command=['/bin/sh', f'{VERIFY_SHELL_DIR}/{_VERIFY_SCRIPT}'],
+            _verify_container(
+                ETCD_RESTORE_VERIFY.cronjob,
+                image=image,
+                script=_VERIFY_SCRIPT,
                 env=_verify_environment(),
-                resources=k8s.core.v1.ResourceRequirementsArgs(
-                    requests={'cpu': VERIFY_CPU_REQUEST, 'memory': VERIFY_MEMORY_REQUEST},
-                    limits={'cpu': VERIFY_CPU, 'memory': VERIFY_MEMORY},
-                ),
-                security_context=k8s.core.v1.SecurityContextArgs(
-                    allow_privilege_escalation=False,
-                    read_only_root_filesystem=True,
-                    capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-                ),
-                volume_mounts=[
-                    k8s.core.v1.VolumeMountArgs(name='shell', mount_path=VERIFY_SHELL_DIR, read_only=True),
-                    k8s.core.v1.VolumeMountArgs(name='identity', mount_path=VERIFY_IDENTITY_DIR, read_only=True),
-                    k8s.core.v1.VolumeMountArgs(name='work', mount_path=VERIFY_WORK_DIR),
-                ],
+                request=VERIFY_MEMORY_REQUEST,
+                limit=VERIFY_MEMORY,
+                mounts=[k8s.core.v1.VolumeMountArgs(name='identity', mount_path=VERIFY_IDENTITY_DIR, read_only=True)],
             )
         ],
         volumes=[
@@ -574,7 +639,8 @@ class EtcdRestoreVerify(Component, pulumi_type='kluster:backup:EtcdRestoreVerify
     holds for `conventions.sealed.ETCD_READER_KEY` and
     `conventions.sealed.ETCD_DRILL_IDENTITY`
     (`kluster.lib.k8s.sealed_ciphertext`). `namespace` is the snapshots'
-    (`EtcdSnapshots.namespace`), and `image` the pin the CronJob runs.
+    (`EtcdSnapshots.namespace`), `image` the pin the run runs in, and
+    `bucket_image` the pin of the S3 client the fetch runs.
 
     `after` is what it is installed behind: Cilium, since nothing schedules
     before the CNI, and the sealing controller, whose chart defines the
@@ -588,6 +654,7 @@ class EtcdRestoreVerify(Component, pulumi_type='kluster:backup:EtcdRestoreVerify
         *,
         namespace: k8s.core.v1.Namespace,
         image: ImagePin,
+        bucket_image: ImagePin,
         reader_key: Mapping[str, str],
         identity: Mapping[str, str],
         after: Sequence[pulumi.Resource],
@@ -619,7 +686,7 @@ class EtcdRestoreVerify(Component, pulumi_type='kluster:backup:EtcdRestoreVerify
         self.cronjob = k8s.batch.v1.CronJob(
             f'{name}-{ETCD_RESTORE_VERIFY.cronjob}',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=ETCD_RESTORE_VERIFY.cronjob, namespace=namespace.metadata.name),
-            spec=verify_cronjob_spec(image=image),
+            spec=verify_cronjob_spec(image=image, bucket_image=bucket_image),
             opts=self.child_opts(depends_on=[*after, self.shell, self.reader_key, self.identity]),
         )
 
