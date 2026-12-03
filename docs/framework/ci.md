@@ -530,8 +530,27 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     suite's podman and pasta workarounds name as the conditions for
     removing them.
 
+-   **Every job that runs a stack's program sets up through one action,
+    `stack-tools`.** A stack job — every job of `deploy.yml` but
+    `notify-failure`, `preview`, `drift`, and the `prove` job of
+    noop-automerge — reads its checkout, the
+    `.github/actions/stack-tools` composite action, the state-backend
+    action, its join where it joins, and then its own steps: the
+    `pulumi` command it runs (`up-physical-state` runs two, the guarding
+    plan and the apply), and, in a job that joined, the join's reading
+    again on failure. The composite holds what every such job needs on the runner before the
+    program runs, in one place: mise at its pin (the installer bullet
+    below), `uv sync --locked`, and the plugin install of the next
+    bullet. `checks` and `sdk-regenerate` run no stack and set up on
+    their own. The install runs before the state backend is written into
+    the checkout, so the CLI finds no backend then. It needs none: it
+    reads the backend only for Pulumi Cloud credentials to hand the
+    plugins it installs, and for the registry to resolve a package
+    through, and with no backend it finds no credentials and the
+    unauthenticated registry, as it does with this repository's Postgres
+    one (the CLI's `plugin install` and `PluginCloudCredentialEnv`).
 -   **Every job that runs the program installs its plugins first, with
-    the job's token.** An `Install plugins` step runs
+    the job's token.** The `Install plugins` step of `stack-tools` runs
     `pulumi plugin install` with no arguments ahead of the step that
     previews or applies, which asks the language host for the plugins
     the installed packages name, the set the program's own run resolves.
@@ -549,10 +568,13 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     provider takes `GITHUB_TOKEN` as its credential when its
     configuration names none, so a step that runs the program with it
     set would hand the job's token to any github provider declared
-    without a token of its own. A failed install fails its step by
-    name, ahead of the program. A test in `checks` holds every job whose
-    steps run the program to an authenticated install before the first
-    of them, and the token to no other step.
+    without a token of its own. A failed install fails the job's
+    `stack-tools` step, ahead of the program. A test in `checks` reads
+    each job's steps with a local composite action's steps in the place
+    of the step that uses it, and
+    holds every job whose steps run the program to an authenticated
+    install before the first of them, and the token to no step that
+    runs the program.
 -   **Merge side runs `up` only — except `physical`, which gets a plan
     job** (2026-08-24, superseding the pure-up shape): for
     dns/k8s-base/apps, `pulumi up --yes` performs its own preview as
@@ -759,9 +781,12 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     the state backend's URL and the config passphrase reach `pulumi`
     through it, and a version that moves on its own moves that
     resolution with no pull request to read or to bisect. The pin lives
-    in the workflows rather than in `mise.toml` because `[tools]`
-    declares what mise installs, not what mise is — the action fetches
-    the binary before any configuration is read. Renovate knows this
+    where the action is called — in `stack-tools` for every stack job,
+    and in `checks.yml` and `sdk-regenerate.yml` for theirs — rather
+    than in `mise.toml`, because `[tools]` declares what mise installs,
+    not what mise is: the action fetches the binary before any
+    configuration is read. Renovate's `github-actions` manager reads
+    the steps of a composite action as it reads a workflow's, knows this
     action's `version` input by name and bumps it where it sits, at a
     cadence this repository's `patch: enabled: false` sets to roughly
     monthly: mise numbers releases by date, so `2026.9.1` to `2026.9.2`
@@ -858,9 +883,14 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     bound instead of the order-of-magnitude rule: it sits above the
     longest healthy run those allow, so a hang they can catch is
     reported by them and by name. A composite action's inner steps run
-    under the bound of the step that uses it. One that exceeds it fails
-    that step and the job, and its annotation reads `The action has
-    timed out.`, naming neither the step nor the minutes. The jobs an
+    under the bound of the step that uses it, and carry none of their
+    own. One that exceeds it fails that step and the job, and its
+    annotation reads `The action has timed out.`, naming neither the
+    inner step nor the minutes. So the step that uses a composite is
+    bounded for the whole action, by the sum of what the rule above
+    gives each inner step: the twenty minutes of a `stack-tools` step
+    are five for mise, five for `uv sync` and ten for the plugin
+    install. The jobs an
     alert reads are a definition, not a list: in a workflow that runs
     on `main` (the alert-producer bullet below), every job that runs
     steps other than the one that alerts — the job that `needs` every

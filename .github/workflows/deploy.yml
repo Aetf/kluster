@@ -43,7 +43,7 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop for what no step bound reaches
     # (framework/ci.md §3).
-    timeout-minutes: 91
+    timeout-minutes: 106
     # Ungated on purpose: reading the diff is the approval moment, so the
     # reading itself must not need approval.
     environment: physical-plan
@@ -60,16 +60,15 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
-      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
+      - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:
-          # Pinned like every tool `mise.toml` manages, and for the same
-          # reason (framework/ci.md §3). This is the action's own input, and
-          # the one renovate bumps.
-          version: 2026.10.5
-          experimental: true
-      - run: mise x uv -- uv sync --locked
-        timeout-minutes: 5
+          url: ${{ secrets.PULUMI_BACKEND_URL }}
+          ca: ${{ secrets.PULUMI_BACKEND_CA }}
+          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
+          key: ${{ secrets.PULUMI_BACKEND_KEY }}
       - uses: ./.github/actions/zerotier
         timeout-minutes: 5
         with:
@@ -82,30 +81,6 @@ jobs:
           # §2.4 reads items 4 and 7. Either one unreachable fails the job at
           # this step, naming it.
           wait_for: '10.144.1.1:22 10.144.180.10:22'
-      - uses: ./.github/actions/state-backend
-        timeout-minutes: 5
-        with:
-          url: ${{ secrets.PULUMI_BACKEND_URL }}
-          ca: ${{ secrets.PULUMI_BACKEND_CA }}
-          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
-          key: ${{ secrets.PULUMI_BACKEND_KEY }}
-      - name: Install plugins
-        # Every plugin the program needs, installed before it runs rather
-        # than fetched in the middle of the preview: with no arguments,
-        # `pulumi plugin install` asks the language host for the set the
-        # installed packages name, which is the set the preview resolves.
-        # The talos provider's package names a `github://` server, which the
-        # CLI reaches through GitHub's API; that API limits an
-        # unauthenticated address, and a runner's address is shared, so the
-        # step sends the job's own token, the one the CLI reads from
-        # `GITHUB_TOKEN`. This step alone holds it: the github provider
-        # takes `GITHUB_TOKEN` as its credential, so a step that runs the
-        # program with it set would hand the token to any github provider
-        # declared without one (framework/ci.md §3).
-        timeout-minutes: 10
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise x -- pulumi plugin install
       - name: Plan
         timeout-minutes: 30
         id: plan
@@ -161,7 +136,7 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
     # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 181
+    timeout-minutes: 196
     # Reviewer-gated: this is the layer that can root the gateway, and every
     # resource change of it is read before it is made.
     environment: physical
@@ -172,23 +147,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
-      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
-        timeout-minutes: 5
-        with:
-          # Pinned like every tool `mise.toml` manages, and for the same
-          # reason (framework/ci.md §3). This is the action's own input, and
-          # the one renovate bumps.
-          version: 2026.10.5
-          experimental: true
-      - run: mise x uv -- uv sync --locked
-        timeout-minutes: 5
-      - uses: ./.github/actions/zerotier
-        timeout-minutes: 5
-        with:
-          network_id: ${{ secrets.ZEROTIER_NETWORK_ID }}
-          identity: ${{ secrets.ZEROTIER_IDENTITY }}
-          # The gateway's shell and the homelab host's, as in `plan-physical`.
-          wait_for: '10.144.1.1:22 10.144.180.10:22'
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
       - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:
@@ -196,13 +156,13 @@ jobs:
           ca: ${{ secrets.PULUMI_BACKEND_CA }}
           certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
-      - name: Install plugins
-        # Before the program runs, with the job's token, as in
-        # `plan-physical`; that step says why the token is this step's alone.
-        timeout-minutes: 10
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise x -- pulumi plugin install
+      - uses: ./.github/actions/zerotier
+        timeout-minutes: 5
+        with:
+          network_id: ${{ secrets.ZEROTIER_NETWORK_ID }}
+          identity: ${{ secrets.ZEROTIER_IDENTITY }}
+          # The gateway's shell and the homelab host's, as in `plan-physical`.
+          wait_for: '10.144.1.1:22 10.144.180.10:22'
       - name: Up
         # Killing an apply leaves its operations pending in the state, so the
         # bound sits far above a slow healthy apply. An apply that exceeds it
@@ -234,7 +194,7 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
     # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 196
+    timeout-minutes: 211
     # Ungated on purpose: a rewrite of the state alone changes no resource, so
     # the reviewer gate, which guards every resource change of physical, has
     # nothing here to guard. What holds this job to that is its guard, the
@@ -248,23 +208,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
-      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
-        timeout-minutes: 5
-        with:
-          # Pinned like every tool `mise.toml` manages, and for the same
-          # reason (framework/ci.md §3). This is the action's own input, and
-          # the one renovate bumps.
-          version: 2026.10.5
-          experimental: true
-      - run: mise x uv -- uv sync --locked
-        timeout-minutes: 5
-      - uses: ./.github/actions/zerotier
-        timeout-minutes: 5
-        with:
-          network_id: ${{ secrets.ZEROTIER_NETWORK_ID }}
-          identity: ${{ secrets.ZEROTIER_IDENTITY }}
-          # The gateway's shell and the homelab host's, as in `plan-physical`.
-          wait_for: '10.144.1.1:22 10.144.180.10:22'
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
       - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:
@@ -272,13 +217,13 @@ jobs:
           ca: ${{ secrets.PULUMI_BACKEND_CA }}
           certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
-      - name: Install plugins
-        # Before the program runs, with the job's token, as in
-        # `plan-physical`; that step says why the token is this step's alone.
-        timeout-minutes: 10
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise x -- pulumi plugin install
+      - uses: ./.github/actions/zerotier
+        timeout-minutes: 5
+        with:
+          network_id: ${{ secrets.ZEROTIER_NETWORK_ID }}
+          identity: ${{ secrets.ZEROTIER_IDENTITY }}
+          # The gateway's shell and the homelab host's, as in `plan-physical`.
+          wait_for: '10.144.1.1:22 10.144.180.10:22'
       - name: Plan
         # The first half of the guard. The preview refuses any resource step,
         # the code `--expect-no-changes` exits with, so a step that appeared
@@ -339,7 +284,7 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
     # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 181
+    timeout-minutes: 196
     environment: dns
     # Shared with every other job that joins on the dns environment's identity:
     # a drift check, and a pull request's join proof. The group queues, so
@@ -351,16 +296,15 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
-      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
+      - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:
-          # Pinned like every tool `mise.toml` manages, and for the same
-          # reason (framework/ci.md §3). This is the action's own input, and
-          # the one renovate bumps.
-          version: 2026.10.5
-          experimental: true
-      - run: mise x uv -- uv sync --locked
-        timeout-minutes: 5
+          url: ${{ secrets.PULUMI_BACKEND_URL }}
+          ca: ${{ secrets.PULUMI_BACKEND_CA }}
+          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
+          key: ${{ secrets.PULUMI_BACKEND_KEY }}
       # The AdGuard rewrites are DNS and live on the UDM, so this stack
       # reaches the LAN (dns.md §3).
       - uses: ./.github/actions/zerotier
@@ -375,20 +319,6 @@ jobs:
             10.0.5.3/32 via 10.144.1.1
             10.0.5.4/32 via 10.144.1.1
           wait_for_any: '10.0.5.3:80 10.0.5.4:80'
-      - uses: ./.github/actions/state-backend
-        timeout-minutes: 5
-        with:
-          url: ${{ secrets.PULUMI_BACKEND_URL }}
-          ca: ${{ secrets.PULUMI_BACKEND_CA }}
-          certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
-          key: ${{ secrets.PULUMI_BACKEND_KEY }}
-      - name: Install plugins
-        # Before the program runs, with the job's token, as in
-        # `plan-physical`; that step says why the token is this step's alone.
-        timeout-minutes: 10
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise x -- pulumi plugin install
       - name: Up
         # As `up-physical`'s `Up` step, which says why the bound is what it is
         # and how the lock is released.
@@ -419,21 +349,13 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
     # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 170
+    timeout-minutes: 185
     environment: k8s-base
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
-      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
-        timeout-minutes: 5
-        with:
-          # Pinned like every tool `mise.toml` manages, and for the same
-          # reason (framework/ci.md §3). This is the action's own input, and
-          # the one renovate bumps.
-          version: 2026.10.5
-          experimental: true
-      - run: mise x uv -- uv sync --locked
-        timeout-minutes: 5
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
       - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:
@@ -441,13 +363,6 @@ jobs:
           ca: ${{ secrets.PULUMI_BACKEND_CA }}
           certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
-      - name: Install plugins
-        # Before the program runs, with the job's token, as in
-        # `plan-physical`; that step says why the token is this step's alone.
-        timeout-minutes: 10
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise x -- pulumi plugin install
       - name: Up
         # As `up-physical`'s `Up` step, which says why the bound is what it is
         # and how the lock is released.
@@ -463,21 +378,13 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
     # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 170
+    timeout-minutes: 185
     environment: apps
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
-      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3.6.3
-        timeout-minutes: 5
-        with:
-          # Pinned like every tool `mise.toml` manages, and for the same
-          # reason (framework/ci.md §3). This is the action's own input, and
-          # the one renovate bumps.
-          version: 2026.10.5
-          experimental: true
-      - run: mise x uv -- uv sync --locked
-        timeout-minutes: 5
+      - uses: ./.github/actions/stack-tools
+        timeout-minutes: 20
       - uses: ./.github/actions/state-backend
         timeout-minutes: 5
         with:
@@ -485,13 +392,6 @@ jobs:
           ca: ${{ secrets.PULUMI_BACKEND_CA }}
           certificate: ${{ secrets.PULUMI_BACKEND_CERT }}
           key: ${{ secrets.PULUMI_BACKEND_KEY }}
-      - name: Install plugins
-        # Before the program runs, with the job's token, as in
-        # `plan-physical`; that step says why the token is this step's alone.
-        timeout-minutes: 10
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise x -- pulumi plugin install
       - name: Up
         # As `up-physical`'s `Up` step, which says why the bound is what it is
         # and how the lock is released.

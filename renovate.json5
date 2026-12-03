@@ -82,26 +82,25 @@
   // toolchain group, so one release moves both pins in one pull request. A
   // test holds the two equal.
   //
-  // The mise that writes `mise.lock` on a renovate branch: the one every
-  // workflow hands `jdx/mise-action`, whose install reads that lock and
-  // refuses a pin it holds no entry for. Renovate reads this line from the
-  // default branch, so on a branch it names the mise `main`'s workflows
+  // The mise that writes `mise.lock` on a renovate branch: the one CI hands
+  // `jdx/mise-action` wherever it calls it, whose install reads that lock
+  // and refuses a pin it holds no entry for. Renovate reads this line from
+  // the default branch, so on a branch it names the mise `main`'s workflows
   // install. The one pull request whose workflows install another is the
-  // one moving mise, and that travels in a group of its own, `mise
-  // release` (the `jdx/mise-action` rule below), which moves no `mise.toml`
-  // pin and so writes no lock. So every `mise.lock` change renovate writes
-  // is written by the mise that installs it. The `mise release` pull
-  // request is where a new mise first reads entries earlier ones wrote,
-  // `main`'s lock under its `checks`, and a refusal there is answered by
-  // `mise lock` with the new mise onto that branch. Unconstrained,
-  // renovate installs the newest mise release on the day it runs, ahead of
-  // the week CI's pin waits and of any reader, and a
-  // release that changes what `mise lock` writes, or whether it may add an
-  // entry under `mise.toml`'s `[tool_config] locked`, reaches every
-  // toolchain branch at once. Renovate reads this line as the dependency
-  // `mise`, from mise's GitHub releases, and a rule below puts it in the
-  // `mise release` group with the workflows' pin; a test holds the two
-  // equal.
+  // one moving mise, and that travels in a group of its own, `mise release`
+  // (the `jdx/mise-action` rule below), which moves no `mise.toml` pin and
+  // so writes no lock. So every `mise.lock` change renovate writes is
+  // written by the mise that installs it. The `mise release` pull request
+  // is where a new mise first reads entries earlier ones wrote, `main`'s
+  // lock under its `checks`, and a refusal there is answered by `mise lock`
+  // with the new mise onto that branch. Unconstrained, renovate installs
+  // the newest mise release on the day it runs, ahead of the week CI's pin
+  // waits and of any reader, and a release that changes what `mise lock`
+  // writes, or whether it may add an entry under `mise.toml`'s
+  // `[tool_config] locked`, reaches every toolchain branch at once.
+  // Renovate reads this line as the dependency `mise`, from mise's GitHub
+  // releases, and a rule below puts it in the `mise release` group with the
+  // workflows' pin; a test holds the two equal.
   constraints: {
     uv: '0.13.7',
     mise: '2026.10.5',
@@ -307,11 +306,12 @@
     },
     {
       // mise itself, by dependency rather than by manager, in a group of its
-      // own. It is pinned where the workflows call its action, so the pin
-      // belongs to the `github-actions` manager and would otherwise ride in
-      // the `github actions` group above. It is the program that installs
-      // every other pinned tool, so its bump changes how every other check
-      // runs, which a batch of unrelated action bumps would bury.
+      // own. It is pinned where CI calls its action, in the workflows and the
+      // `stack-tools` action, so the pin belongs to the `github-actions`
+      // manager and would otherwise ride in the `github actions` group above.
+      // It is the program that installs every other pinned tool, so its bump
+      // changes how every other check runs, which a batch of unrelated action
+      // bumps would bury.
       //
       // It travels apart from the toolchain too. Renovate writes every
       // `mise.lock` change with the mise `constraints.mise` names, read from

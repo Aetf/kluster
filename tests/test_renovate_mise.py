@@ -5,8 +5,8 @@
 written by the mise manager's artifact step, `mise lock <tool>`. Unconstrained,
 that step runs the newest mise release on the day renovate runs, whatever it
 writes and whether it may add an entry under `[tool_config] locked` at all.
-`renovate.json5` constrains it to the mise every workflow hands
-`jdx/mise-action`. Renovate reads the constraint from the default branch, so
+`renovate.json5` constrains it to the mise CI hands `jdx/mise-action`
+at every call. Renovate reads the constraint from the default branch, so
 the two part only on the pull request that moves mise: the one the group of
 the workflows' pin opens, which moves no `mise.toml` pin and so writes no
 lock. The constraint rides in that group, so one release moves both. That
