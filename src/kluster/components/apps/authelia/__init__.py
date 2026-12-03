@@ -671,11 +671,22 @@ def _redis(image: ImagePin, secrets: pulumi.Input[str], constraints: Constraints
     container = k8s.core.v1.ContainerArgs(
         name='redis',
         image=str(image),
-        command=['redis-server'],
-        # The kubelet expands a variable defined in the container's `env`. No
-        # snapshot and no append-only file: the sessions are not kept across a
-        # restart.
-        args=['--requirepass', '$(REDIS_PASSWORD)', '--save', '', '--appendonly', 'no'],
+        # Redis is handed the password the server reads: the Secret's value
+        # with every newline at its end trimmed, which is what Authelia trims
+        # from a file it reads a secret from, and what the shell's command
+        # substitution drops from its output. The kubelet passes the script on
+        # as it is, since it leaves a `$(...)` that names none of the
+        # container's variables alone. `redis-server` is the script's `$0`, and
+        # the args are its `$@`.
+        command=[
+            'sh',
+            '-c',
+            'exec redis-server --requirepass "$(printf %s "$REDIS_PASSWORD")" "$@"',
+            'redis-server',
+        ],
+        # No snapshot and no append-only file: the sessions are not kept across
+        # a restart.
+        args=['--save', '', '--appendonly', 'no'],
         ports=[k8s.core.v1.ContainerPortArgs(name='redis', container_port=_REDIS_PORT, protocol='TCP')],
         env=[
             k8s.core.v1.EnvVarArgs(

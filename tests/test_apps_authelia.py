@@ -23,8 +23,9 @@ Literals written here are the upstream projects' contracts: Authelia's
 configuration keys, template functions, CLI, endpoints, users file and
 messages; the headers Envoy's ext_authz and Traefik's `forwardAuth` send;
 curl's options and `--write-out` variables; the Kubernetes, Gateway API and
-Cilium fields, the kubelet's layout of a Secret's files, the sealed-secrets
-controller's scope annotations, and the label Pod Security Admission reads;
+Cilium fields, the kubelet's layout of a Secret's files and its expansion of
+`$(NAME)` in a container's command and args, the sealed-secrets controller's
+scope annotations, and the label Pod Security Admission reads;
 and the addresses kluster-code's forward-auth checks ask at.
 """
 
@@ -32,10 +33,11 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import json
 import re
 import tarfile
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -470,7 +472,6 @@ def test_redis_takes_the_password_the_server_reads_for_it(portal: Recorder) -> N
     redis_service = service(portal, 'authelia-redis')
 
     assert (password['name'], password['key']) == server_reads
-    assert redis['args'][:2] == ['--requirepass', '$(REDIS_PASSWORD)']
     assert session['host'] == f'{redis_service["metadata"]["name"]}.{NAMESPACE}.svc'
     assert session['port'] == redis_service['spec']['ports'][0]['port']
     assert redis_service['spec']['selector'].items() <= pod_of(portal, 'authelia-redis')['metadata']['labels'].items()
@@ -731,7 +732,7 @@ def _create(
     name: str,
     image: str,
     who: AsPod,
-    script: str,
+    argv: Sequence[str],
     files: Mapping[str, Placed],
     *,
     env: Mapping[str, str] | None = None,
@@ -739,13 +740,14 @@ def _create(
     network: str = 'none',
     kept: bool = False,
 ) -> None:
-    """A container of the pinned `image`, created as `who` with every capability dropped on a read-only root, its files laid in.
+    """A container of the pinned `image` running `argv`, created as `who` with every capability dropped on a read-only root, its files laid in.
 
-    The files are laid in before the start, owned by root, through a stream
-    `podman cp` reads, because the podman a case reaches may run where the
-    case's files are not. A container is removed when it exits, unless it is
-    `kept` for its logs to be read after it exits; the case's `removing`
-    removes it either way.
+    `argv` takes the place of the image's entrypoint and command, as a pod's
+    container's command and args do. The files are laid in before the start,
+    owned by root, through a stream `podman cp` reads, because the podman a
+    case reaches may run where the case's files are not. A container is
+    removed when it exits, unless it is `kept` for its logs to be read after it
+    exits; the case's `removing` removes it either way.
     """
     archive = io.BytesIO()
     with tarfile.open(fileobj=archive, mode='w') as tar:
@@ -769,10 +771,9 @@ def _create(
             f'--user={who.user}:{who.group}',
             *(f'--tmpfs={path}:mode=1777' for path in tmpfs),
             *(f'--env={key}={value}' for key, value in (env or {}).items()),
-            '--entrypoint=sh',
+            f'--entrypoint={json.dumps(argv[:1])}',
             pulled(pinned(image)),
-            '-c',
-            script,
+            *argv[1:],
         ],
         timeout=COMMAND_TIMEOUT,
         check=True,
@@ -802,15 +803,16 @@ def run_pinned(
     require_podman('the configuration and the canary are run by the pinned images')
     name = _name(image)
     with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        _create(name, image, who, script, files, env=env, tmpfs=tmpfs)
+        _create(name, image, who, ('sh', '-c', script), files, env=env, tmpfs=tmpfs)
         done = process_sessions.run(['podman', 'start', '--attach', name], timeout=COMMAND_TIMEOUT * 4)
     return done.returncode, (done.stdout + done.stderr).decode()
 
 
-#: The one value every secret file the server reads holds here, long enough for
-#: every key Authelia holds to a length, and the password Redis is started
-#: with, which the server reads from its own file.
-TEST_SECRET = 'a-test-value-long-enough-for-every-key-0123456789abcdef'
+#: The one value every key of the server's Secrets holds here: long enough for
+#: every key Authelia holds to a length, and ending in a newline, as the sealed
+#: session password does, which Authelia trims from the file it reads it from
+#: and Redis's variable carries as the Secret holds it.
+TEST_SECRET = 'a-test-value-long-enough-for-every-key-0123456789abcdef\n'
 
 #: Writes a test value into every file the configuration and the server's
 #: variables read, as the pod's Secrets would: a key pair for the provider, a
@@ -1073,6 +1075,13 @@ REDIS_WAIT = """timeout 15 sh -c 'until printf "PING\\r\\n" | nc -w 1 127.0.0.1 
 """
 
 
+def _kubelet_expanded(text: str, variables: Mapping[str, str]) -> str:
+    """A container's command or args element as the kubelet runs it: `$(NAME)` of a defined variable is its value, `$$` is `$`, the rest stands."""
+    return re.sub(
+        r'\$(\$|\(([^)]*)\))', lambda found: '$' if found[1] == '$' else variables.get(found[2], found[0]), text
+    )
+
+
 def _state(name: str) -> str:
     """A kept container's state and its own output, for a failure to name."""
     state = process_sessions.run(
@@ -1087,22 +1096,30 @@ def served(portal: Recorder) -> Iterator[dict[str, Answer]]:
     """The served portal's answer to each request of `_asks`, by its case.
 
     Redis starts first and holds the network namespace the server and the
-    client join, so the namespace stands whatever the server does. The server
+    client join, so the namespace stands whatever the server does. It runs its
+    declared container's command and args as the kubelet hands them over, its
+    password variable holding `TEST_SECRET`, which the server reads from its
+    own file: a Redis that holds a password other than the one the server
+    sends refuses the server's start, and every case fails. The server
     and Redis are kept after they exit, so a run that gets no answer fails
     naming their state and their own output.
     """
     require_podman('the configuration is served by the pinned Authelia')
     redis, server, client = _name('redis'), _name('server'), _name('client')
     users = configuration(portal)['authentication_backend']['file']['path']
+    declared = container_of(portal, 'authelia-redis')
+    # Each of Redis's variables is a key of the server's Secret, which holds the
+    # test value under every key.
+    variables = dict.fromkeys(env(declared), TEST_SECRET)
     # The containers that join Redis's network are removed ahead of it.
     with process_sessions.removing(client, server, redis, timeout=COMMAND_TIMEOUT):
         _create(
             redis,
             'authelia-redis',
             AsPod.of(pod_of(portal, 'authelia-redis')),
-            'exec redis-server --requirepass "$TEST_SECRET" --save "" --appendonly no',
+            [_kubelet_expanded(it, variables) for it in (*declared['command'], *declared['args'])],
             {},
-            env={'TEST_SECRET': TEST_SECRET},
+            env=variables,
             tmpfs=('/data',),
             kept=True,
         )
@@ -1111,9 +1128,13 @@ def served(portal: Recorder) -> Iterator[dict[str, Answer]]:
             server,
             'authelia',
             AsPod.of(pod_of(portal)),
-            _server_script(
-                portal,
-                USERS.format(users=users) + REDIS_WAIT.format() + 'exec authelia --config /tmp/configuration.yml\n',
+            (
+                'sh',
+                '-c',
+                _server_script(
+                    portal,
+                    USERS.format(users=users) + REDIS_WAIT.format() + 'exec authelia --config /tmp/configuration.yml\n',
+                ),
             ),
             {CONFIGURATION: Placed(raw_configuration(portal).encode())},
             env={**_server_env(portal), 'USER_PASSWORD': USER_PASSWORD},
@@ -1126,7 +1147,7 @@ def served(portal: Recorder) -> Iterator[dict[str, Answer]]:
             client,
             'auth-canary',
             AsPod.of(canary_pod(portal)),
-            _client_script(),
+            ('sh', '-c', _client_script()),
             {},
             env={'USER_PASSWORD': USER_PASSWORD},
             network=f'container:{redis}',
