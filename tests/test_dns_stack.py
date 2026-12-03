@@ -82,9 +82,8 @@ class AppliedPhysical(Recorder):
 async def declare_program(exposures: dict[str, conventions.routes.Exposure]) -> AppliedPhysical:
     """The whole program, declared once against `exposures` and under the backstop."""
     from kluster.stacks import dns
-    from kluster.stacks.dns import CLOUDFLARE_API_TOKEN
 
-    pulumi.runtime.set_all_config({f'kluster:{CLOUDFLARE_API_TOKEN}': API_TOKEN})
+    pulumi.runtime.set_all_config({f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': API_TOKEN})
     monitor = await run_under_backstop(AppliedPhysical(), stack='dns')
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(conventions.routes, 'EXPOSURES', exposures)
@@ -568,29 +567,9 @@ def test_the_zones_token_is_read_where_that_provider_is_built(stack: AppliedPhys
     ambient configuration this repository has removed everywhere else, and an
     unqualified key cannot be mistaken for one.
     """
-    from kluster.stacks import dns
-
     built = stack.of_type('pulumi:providers:cloudflare')[0].inputs
     assert built['apiToken']['value'] == API_TOKEN
-    assert ':' not in dns.CLOUDFLARE_API_TOKEN
-
-
-def test_the_mint_writes_the_key_the_stack_reads(committed_stack_files: StackFiles) -> None:
-    """One key, named in three places, held equal here.
-
-    The value is delivered by `credentials derived cloudflare-zones mint`, so a
-    key renamed in the stack alone leaves the command filling a slot nothing
-    reads while the stack refuses by name for a value that is present under its
-    old one. Neither half has to be run to see that they agree: the mint's key,
-    the key the program asks its configuration for, and the key the committed
-    stack file carries are compared directly.
-    """
-    from kluster.scripts.credentials import derived
-    from kluster.stacks import dns
-
-    assert dns.CLOUDFLARE_API_TOKEN == derived.API_TOKEN_KEY
-    committed = committed_stack_files.text(derived.ZONES_STACK)
-    assert f'\n  {committed_stack_files.project}:{derived.API_TOKEN_KEY}:\n' in committed
+    assert ':' not in conventions.CLOUDFLARE_API_TOKEN
 
 
 def test_the_account_the_zones_are_declared_against_is_not_configuration(committed_stack_files: StackFiles) -> None:

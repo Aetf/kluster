@@ -212,7 +212,7 @@ def internet_pool_members(physical: pulumi.StackReference) -> InternetPoolMember
     Two programs read them: `k8s-base`, which builds the pool and
     `internet-gw`'s addresses from them, and `apps`, which hands a raw port's
     Service the addresses of its front (rfc-008 §4.1). The names asked for are
-    `conventions.PHYSICAL_OUTPUTS`, the structure `physical` exports under, so
+    `conventions.PHYSICAL_OUTPUTS`, the enumeration `physical` exports under, so
     a rename there is a rename here in the same edit. Each read checks what it
     got, unknowns included: a targeted apply of `physical` can leave any of
     these as Pulumi's unknown sentinel, which reads back absent or unknown,

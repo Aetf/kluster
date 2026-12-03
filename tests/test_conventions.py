@@ -424,7 +424,7 @@ def test_no_volume_takes_the_boot_volumes_name() -> None:
     """`physical` exports each node's boot volume and its rows under their names in one map.
 
     A row under the boot volume's name would put one OCID over the other there
-    (`outputs.PhysicalOutputs.volume_ids`), and the series named from the map
+    (`conventions.PHYSICAL_OUTPUTS.volume_ids`), and the series named from the map
     would call a block volume the boot volume, or the reverse.
     """
     assert conventions.NODE_VOLUMES
@@ -3150,14 +3150,14 @@ def test_nothing_under_packages_is_a_generated_sdk() -> None:
 def test_every_stack_in_the_census_has_a_program_and_nothing_else_does() -> None:
     """The dispatch table is keyed by the census, both ways.
 
-    A field added to `StackNames` with no program behind it is a stack the
+    A member added to `STACK_NAMES` with no program behind it is a stack the
     `credentials` command delivers into and `pulumi up` refuses to declare; a
     program keyed by anything but the census is one the `credentials` command
     refuses to deliver to.
     """
     from kluster import stacks
 
-    assert set(stacks.STACKS) == set(conventions.STACK_NAMES.names())
+    assert set(stacks.STACKS) == set(conventions.STACK_NAMES)
 
 
 def test_the_state_backend_stack_keeps_its_state_committed() -> None:
@@ -3167,18 +3167,11 @@ def test_the_state_backend_stack_keeps_its_state_committed() -> None:
     assert conventions.OPERATOR_STACKS[conventions.STACK_NAMES.state_backend] is conventions.StateHome.COMMITTED
 
 
-def test_no_two_stacks_share_a_name() -> None:
-    # Two fields spelled alike collapse into one key of the dispatch table, and
-    # the program the first one named becomes unreachable without an error.
-    names = conventions.STACK_NAMES.names()
-    assert len(names) == len(set(names)), names
-
-
 def test_every_operator_stack_is_a_stack_of_the_census() -> None:
     # A name outside the census is a stack the driver runs, and a passphrase
     # the `credentials` command generates and escrows, for a stack nothing
     # declares.
-    assert set(conventions.OPERATOR_STACKS) <= set(conventions.STACK_NAMES.names())
+    assert set(conventions.OPERATOR_STACKS) <= set(conventions.STACK_NAMES)
 
 
 def test_the_stacks_encrypted_apart_are_the_operator_stacks() -> None:
@@ -3193,10 +3186,10 @@ def test_the_stacks_encrypted_apart_are_the_operator_stacks() -> None:
 # --------------------------------------------------------------------------
 # `conventions.PHYSICAL_OUTPUTS` is the one spelling of the `physical` stack's
 # export names; the exporter and every reader take theirs from it. That the
-# program exports the structure's names and nothing else, and that what one
+# program exports the enumeration's names and nothing else, and that what one
 # program reads the other exports, are held where the programs run
-# (`test_physical_stack`). What is left for the table itself is the relations
-# between its entries.
+# (`test_physical_stack`). What is left here is the identity table's relation
+# to the roster.
 
 
 def test_every_continuous_integration_member_has_an_identity_export_and_nothing_else_does() -> None:
@@ -3207,13 +3200,6 @@ def test_every_continuous_integration_member_has_an_identity_export_and_nothing_
     identity the overlay never generated, and fail the run there.
     """
     assert set(conventions.PHYSICAL_OUTPUTS.ci_identity) == set(conventions.overlay.CI_MEMBERS)
-
-
-def test_no_two_outputs_share_a_name() -> None:
-    """Two fields spelled alike would be one export, the second write winning silently."""
-    names = conventions.PHYSICAL_OUTPUTS.names()
-
-    assert len(names) == len(set(names)), names
 
 
 # --------------------------------------------------------------------------
@@ -3540,7 +3526,7 @@ def test_the_route_label_is_one_label_this_program_owns() -> None:
 
 
 def test_every_sealed_value_is_declared_by_a_stack_of_the_census() -> None:
-    assert {value.stack for value in conventions.sealed.VALUES.values()} <= set(conventions.STACK_NAMES.names())
+    assert {value.stack for value in conventions.sealed.VALUES.values()} <= set(conventions.STACK_NAMES)
 
 
 def test_every_value_credentials_seals_but_a_backed_namespaces_writer_key_is_sealed_strict() -> None:

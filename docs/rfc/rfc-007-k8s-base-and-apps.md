@@ -249,6 +249,12 @@
     by type, and a type has a reader beyond its tests"), and it names
     the value, its namespace and the command that seals it as that line
     has it.
+*   **Updated:** 2026-12-02 — §14 slice 2, as
+    [Aetf/kluster-ops#1058](https://github.com/Aetf/kluster-ops/issues/1058)
+    built it: `PHYSICAL_OUTPUTS` is a `@unique` string enumeration with
+    one member per export, not a structure with a `names()` method. The
+    export set equals `set(PHYSICAL_OUTPUTS)`, and a name carried twice
+    is refused when `conventions` is imported.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

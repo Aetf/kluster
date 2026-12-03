@@ -380,6 +380,7 @@ from kluster.conventions.homelab import (
     NAS_EXPORT,
 )
 from kluster.conventions.identity import (
+    CLOUDFLARE_API_TOKEN,
     CLUSTER_NAME,
     DRILL,
     LABEL_DOMAIN,
@@ -387,10 +388,9 @@ from kluster.conventions.identity import (
     PHYSICAL,
     STACK_NAMES,
     STATE_BACKEND,
-    StackNames,
     StateHome,
 )
-from kluster.conventions.outputs import BOOT_VOLUME, PHYSICAL_OUTPUTS, PhysicalOutputs
+from kluster.conventions.outputs import BOOT_VOLUME, DNS_OUTPUTS, PHYSICAL_OUTPUTS
 from kluster.conventions.providers import (
     B2_ACCOUNT,
     CLOUDFLARE_ACCOUNT,
@@ -444,6 +444,7 @@ __all__ = (
     'CERT_MANAGER_NAMESPACE',
     'CILIUM_NAMESPACE',
     'CLOUDFLARE_ACCOUNT',
+    'CLOUDFLARE_API_TOKEN',
     'CLOUD_NODES',
     'CLUSTER_ASN',
     'CLUSTER_NAME',
@@ -453,6 +454,7 @@ __all__ = (
     'CONTROL_PLANE_LABEL',
     'DEDICATED_VIP_NODE',
     'DKIM_K8S',
+    'DNS_OUTPUTS',
     'DRILL',
     'DURATION_UNITS',
     'ETCD_BACKUP_NAMESPACE',
@@ -568,12 +570,10 @@ __all__ = (
     'ManagementPorts',
     'NodeVolumeEntry',
     'OciTenancy',
-    'PhysicalOutputs',
     'RetentionClass',
     'Site',
     'SiteHost',
     'SiteNetwork',
-    'StackNames',
     'StateHome',
     'TalosGrant',
     'Transports',

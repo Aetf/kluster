@@ -150,32 +150,13 @@ GITHUB_STACK = conventions.STACK_NAMES.github
 #: instead, so a vhost moved to another zone fails there.
 GATEWAY_ACME_ZONES = (conventions.ZONE_PRIMARY, conventions.ZONE_SHORT)
 
-#: Where the `dns` stack reads the Cloudflare provider's credential. Bare, and
-#: therefore in this project's own namespace: `pulumi config set` prefixes an
-#: unqualified key with the project's name, which is the same name
-#: `pulumi.Config()` resolves against inside the program. Spelling that prefix
-#: out here would be a second place for the project name to live, and the place
-#: it could be wrong.
-#:
-#: The provider package's own `cloudflare:` namespace holds nothing. The stack
-#: builds its provider from this value rather than being handed one by ambient
-#: configuration (rfc-002 §8.1), so the key belongs to the program that reads
-#: it and to no provider — and a key that did sit in the provider's namespace
-#: would be indistinguishable from the ambient configuration this repository
-#: has removed everywhere else.
-#:
-#: The account those zones live in is not delivered beside it: it names the
-#: account rather than opening it, so it is `conventions.CLOUDFLARE_ACCOUNT`
-#: and the mint proves the token it issues was minted there.
-API_TOKEN_KEY = 'cloudflareApiToken'
-
 #: Where the `physical` stack reads the gateway's ACME token before writing it
 #: onto the device beside the nspawn unit it belongs to
 #: (`components/gateway/container.py`).
 #: Bare, and therefore in this project's namespace, for the reason the zones
-#: token above is: nothing but this repository's own programs read it, and the
-#: prefix `pulumi config set` applies is the one `pulumi.Config()` resolves
-#: against.
+#: token's key is (`conventions.CLOUDFLARE_API_TOKEN`): nothing but this
+#: repository's own programs read it, and the prefix `pulumi config set`
+#: applies is the one `pulumi.Config()` resolves against.
 GATEWAY_ACME_KEY = 'gatewayAcmeToken'
 
 #: The stack that runs on the cloud account and the backup account and that
@@ -191,10 +172,11 @@ GATEWAY_ACME_KEY = 'gatewayAcmeToken'
 PHYSICAL_STACK = conventions.STACK_NAMES.physical
 
 #: Where the `physical` stack reads the OCI signing configuration. Bare, and
-#: therefore in this project's namespace, for the reason the zones token above
-#: is: the provider is built by the stack program from these values rather than
-#: configured by an ambient namespace (rfc-002 §8.1), so the keys belong to the
-#: program that reads them and to no provider.
+#: therefore in this project's namespace, for the reason the zones token's key
+#: is (`conventions.CLOUDFLARE_API_TOKEN`): the provider is built by the stack
+#: program from these values rather than configured by an ambient namespace
+#: (rfc-002 §8.1), so the keys belong to the program that reads them and to no
+#: provider.
 #:
 #: Neither the region, nor the tenancy, nor the compartment is among them. All
 #: three are facts about the account rather than parts of the signing
@@ -217,7 +199,8 @@ STATE_BACKEND_STACK = conventions.STACK_NAMES.state_backend
 
 #: Where the `state-backend` stack reads the server's TLS key, its certificate
 #: and the CA's certificate, and the box's SSH host key. Bare, in this
-#: project's namespace, for the reason the zones token's key is. The key and
+#: project's namespace, for the reason the zones token's key is
+#: (`conventions.CLOUDFLARE_API_TOKEN`). The key and
 #: the host key are secrets; the two certificates are public, and sit in the
 #: clear so that a reviewer reads what a reissue changed (rfc-006 §5).
 SERVER_KEY_KEY = 'serverKey'
@@ -365,10 +348,10 @@ def _deliverable(stack: pulumi_config.Stack, *, own: str) -> None:
     the seed is read and before anything is minted, so a refusal here leaves
     no token live at the provider and no stack in the backend.
     """
-    if stack.name not in conventions.STACK_NAMES.names():
+    if stack.name not in conventions.STACK_NAMES:
         raise pulumi_config.SlotRefused(
             f'{stack.name!r} is no stack of this project, so nothing would read a token delivered there; '
-            f'the stacks are {", ".join(sorted(conventions.STACK_NAMES.names()))}'
+            f'the stacks are {", ".join(sorted(conventions.STACK_NAMES))}'
         )
     _stack_in_reach(stack)
     if stack.name != own and not stack.exists():
@@ -414,7 +397,7 @@ def cloudflare_zones(
     def fill_every_stack(token: cloudflare.ZoneToken) -> None:
         for stack in stacks:
             stack.fill(
-                secret={API_TOKEN_KEY: token.value},
+                secret={conventions.CLOUDFLARE_API_TOKEN: token.value},
                 plain={},
                 holds=f'a token scoped to {", ".join(zones)}',
             )

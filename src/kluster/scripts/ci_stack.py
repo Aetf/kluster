@@ -6,7 +6,7 @@
     mise x uv -- uv run ci-stack physical stack output node_private_ips --json
 
 The stack is the first argument, one of the stacks CI deploys: the census
-(`conventions.identity.STACK_NAMES`) less the operator stacks, which
+(`conventions.STACK_NAMES`) less the operator stacks, which
 `operator-stack` runs. Everything after it goes to `pulumi` whole, with
 `--stack <stack>` added ahead of any `--`, and nothing else added. Before
 `pulumi` starts, in this order:
@@ -66,7 +66,7 @@ INVOCATION = 'mise x uv -- uv run ci-stack'
 
 def stacks() -> tuple[str, ...]:
     """Every stack CI deploys: the census less the operator stacks, in declaration order."""
-    return tuple(name for name in conventions.STACK_NAMES.names() if name not in conventions.OPERATOR_STACKS)
+    return tuple(name for name in conventions.STACK_NAMES if name not in conventions.OPERATOR_STACKS)
 
 
 class Start(Protocol):

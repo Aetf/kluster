@@ -126,9 +126,8 @@ async def test_every_dynamic_provider_the_dns_program_declares_previews_without_
     change runs. Each call has to return, and no call may have tried to dial.
     """
     from kluster.stacks import dns
-    from kluster.stacks.dns import CLOUDFLARE_API_TOKEN
 
-    pulumi.runtime.set_all_config({f'kluster:{CLOUDFLARE_API_TOKEN}': 'a-zones-token'})
+    pulumi.runtime.set_all_config({f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token'})
     monitor = await run_under_backstop(AppliedPhysical(), stack='dns', preview=True)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(conventions.routes, 'EXPOSURES', {'photos': EXPOSURE})

@@ -1891,7 +1891,7 @@ def _run_up_step(tmp_path: Path, step: dict[str, object], env: Mapping[str, str]
 APPLY_PARALLEL = 'CLUSTER_APPLY_PARALLEL'
 #: The stacks whose objects start pods on the control planes, so whose first
 #: `up` writes beside etcd on their boot volumes (cluster/nodes.md §1.2).
-CLUSTER_OBJECT_STACKS = frozenset({conventions.STACK_NAMES.k8s_base, conventions.STACK_NAMES.apps})
+CLUSTER_OBJECT_STACKS: frozenset[str] = frozenset({conventions.STACK_NAMES.k8s_base, conventions.STACK_NAMES.apps})
 
 
 def _written_env(block: object, where: str) -> dict[str, str]:

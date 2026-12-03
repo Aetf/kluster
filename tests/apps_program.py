@@ -135,7 +135,7 @@ async def declared(*beside: Callable[[], object], config: Mapping[str, str] | No
 
     secrets = {
         f'kluster:{KUBECONFIG_KEY}': 'a-fake-kubeconfig-that-reaches-no-cluster',
-        f'kluster:{program.CLOUDFLARE_API_TOKEN}': 'a-zones-token-that-reaches-no-account',
+        f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token-that-reaches-no-account',
     }
     sealed = {
         value.name: {key: f'AgB-sealed-{value.name}-{key}' for key in value.keys}

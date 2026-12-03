@@ -54,20 +54,9 @@ from kluster.components.apps.exposure import published_once
 from kluster.components.cilium import internet_pool_members
 from kluster.components.gpu import uses_gpu
 from kluster.components.gpu.canary import GpuCanary
-from kluster.lib import stack_addresses
+from kluster.lib import stack_addresses, stacks
 from kluster.lib.k8s import KUBECONFIG_KEY, kubeconfig_from
 from kluster.lib.versions import versions
-
-#: Where the zones token is read: at the line that builds the provider it
-#: configures, and nowhere else (rfc-002 §8.1). The same key as the `dns`
-#: stack's, in this project's namespace rather than the provider package's for
-#: the reason given there. The zones row's mint writes its one token under
-#: this key into both stacks' configuration (credentials.md §3).
-CLOUDFLARE_API_TOKEN = 'cloudflareApiToken'
-
-#: The `dns` stack's output that maps each zone to its Cloudflare identifier,
-#: under the name that program exports it.
-DNS_ZONE_IDS = 'zone_ids'
 
 #: The applications wired here, each the key of its row of
 #: `conventions.routes.EXPOSURES`.
@@ -92,17 +81,14 @@ async def main() -> None:
     # to any one application's component (rfc-002 §8.1).
     zones = cloudflare.Provider(
         f'{conventions.CLUSTER_NAME}-cloudflare',
-        api_token=config.require_secret(CLOUDFLARE_API_TOKEN),
+        api_token=config.require_secret(conventions.CLOUDFLARE_API_TOKEN),
     )
     opts = pulumi.ResourceOptions(providers=[kubernetes, zones])
 
-    def reference(stack: str) -> pulumi.StackReference:
-        return pulumi.StackReference(f'{pulumi.get_organization()}/{pulumi.get_project()}/{stack}')
-
-    fronts = _fronts(reference(conventions.STACK_NAMES.physical))
+    fronts = _fronts(stacks.reference(conventions.STACK_NAMES.physical))
     # A plain output, which every stack sharing the stack passphrase decrypts;
     # the records read the zone each is in out of it.
-    zone_ids = reference(conventions.STACK_NAMES.dns).require_output(DNS_ZONE_IDS)
+    zone_ids = stacks.reference(conventions.STACK_NAMES.dns).require_output(conventions.DNS_OUTPUTS.zone_ids)
 
     exposures = conventions.routes.EXPOSURES
     published_once(exposures[application] for application in (ECHO,))
