@@ -154,6 +154,23 @@ OWNED = '.kluster-test-owned'
 #: the settings a census session is opened with.
 TOOL_ENV = (CA_ENV, CERT_ENV, KEY_ENV, table.CONNECT_TIMEOUT_ENV, table.SESSION_OPTIONS_ENV)
 
+#: What a client-tool call runs in the tools container ahead of the tool:
+#: each file of the call's staging directory, `$1`, moved to the same place
+#: under the directory the tools see, `$2`, the staging directory removed,
+#: and the rest of the arguments run. The two directories are siblings, so
+#: each move is a rename within one filesystem, which replaces the file
+#: whole: a reader opens the old file or the new one, never none.
+PLACE = """set -e
+cd "$1"
+find . | while IFS= read -r path; do
+    if [ -d "$path" ]; then mkdir -p "$2/$path"; else mv -f "$path" "$2/$path"; fi
+done
+cd /
+rm -rf "$1"
+shift 2
+exec "$@"
+"""
+
 #: The units whose `podman run` this repeats: Postgres, and the pooler in
 #: front of it.
 UNIT = 'pgstate.service'
@@ -802,10 +819,10 @@ def tools(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     network. Before each call the tool is handed a fresh copy of this
     directory at the same path, so every path a caller names means the same
     inside as out; and the file `pg_dump` writes, the one its `--file=`
-    names, is copied back out once it has written it. The copy replaces each
-    file, which is missing for a moment inside, so a call that starts while
-    another is still reading its bundle can make that one fail: calls that
-    overlap start once the one before has connected (`_hold`).
+    names, is copied back out once it has written it. Each call copies into
+    a staging directory of its own, which `mktemp` names, and its files are
+    then renamed into place (`PLACE`), so calls may overlap: one still
+    reading its bundle while another's copy lands opens each file whole.
     """
     directory = tmp_path_factory.mktemp('clients')
     name = f'kluster-test-pgclient-{uuid.uuid4().hex[:12]}'
@@ -815,11 +832,13 @@ def tools(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
         for tool in (table.PSQL, state.PG_RESTORE, state.PG_DUMP):
             script = directory / tool
             run = (
-                f'podman exec --interactive {" ".join(f"--env {variable}" for variable in TOOL_ENV)} {name} {tool} "$@"'
+                f'podman exec --interactive {" ".join(f"--env {variable}" for variable in TOOL_ENV)} {name} '
+                f'sh -c {shlex.quote(PLACE)} sh "$staging" {shlex.quote(str(directory))} {tool} "$@"'
             )
             _ = script.write_text(
                 '#!/bin/sh\n'
-                f'podman cp {shlex.quote(f"{directory}/.")} {shlex.quote(f"{name}:{directory}")} || exit 1\n'
+                f'staging=$(podman exec {name} mktemp -d {shlex.quote(f"{directory}.XXXXXXXX")}) || exit 1\n'
+                f'podman cp {shlex.quote(f"{directory}/.")} "{name}:$staging" || exit 1\n'
                 + (
                     f'{run} || exit $?\n'
                     'for arg; do case $arg in --file=*) '
@@ -2539,22 +2558,20 @@ def _cap_view(box: Box, sessions: list[process_sessions.Command]) -> str:
 def _hold(stack: ExitStack, box: Box, clients: Path, targets: list[table.Connection]) -> list[process_sessions.Command]:
     """A session for each of `targets`, each in a transaction that holds its server process, ended with `stack`.
 
-    Each session starts once the one before it holds its transaction. Every
-    call of a client tool first copies the bundles in again (`tools`), and
-    the copy replaces each file, so a session started while another is still
-    connecting can take that one's certificate or key from under it, and it
-    exits.
+    The sessions start together. Every call of a client tool first copies
+    the bundles in again, and a session still connecting reads its bundle
+    while the others' copies land, which `tools` makes safe: each file is
+    replaced whole.
     """
-    holders: list[process_sessions.Command] = []
-    for target in targets:
-        holders.append(_session(stack, clients, target))
-        _say(holders[-1], 'BEGIN; SELECT 1;')
-        _ = _until(
-            lambda: _client_backends(box, 'idle in transaction'),
-            lambda held: held == len(holders),
-            f'{len(holders)} of {len(targets)} transactions held',
-            partial(_cap_view, box, holders),
-        )
+    holders = [_session(stack, clients, target) for target in targets]
+    for holder in holders:
+        _say(holder, 'BEGIN; SELECT 1;')
+    _ = _until(
+        lambda: _client_backends(box, 'idle in transaction'),
+        lambda held: held == len(holders),
+        f'{len(holders)} transactions held',
+        partial(_cap_view, box, holders),
+    )
     return holders
 
 
