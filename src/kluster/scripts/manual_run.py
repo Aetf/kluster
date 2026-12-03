@@ -29,20 +29,13 @@ them from here:
     input, output and error the terminal's, with a ^C left to it.
 -   **`started_leaving_sigint`**: a child started with a ^C left to it:
     the tool ignores SIGINT while it waits, and the child starts with it
-    at its default. `attached` starts its command this way, as
-    `operator-stack` does its previews and writes and the drill each
-    command of a rebuild, whether the command is attached to the terminal
-    or its output is read.
+    at its default, whether the child is attached to the terminal or its
+    output is read. `attached` starts its command this way.
 -   **`stack_word`**: a word of a passed-through `pulumi` command that names
     a stack, which a tool that runs one stack refuses; and `elsewhere_word`,
     one that points `pulumi` at another program or configuration.
 
-`ci-stack`, `operator-stack`, the drill and `perf record` each call the
-preflight at their entry. `operator-stack` applies the main check and the
-Helm half around every run, and `update_crds` the Helm half around every
-`helm` it starts. `ci-stack` applies all of them around every run of a stack
-CI deploys, the drill around each command of a rebuild, and `perf record`
-takes the environment and the main check for its read of `physical`.
+Each is a step of its own, and none implies another.
 """
 
 from __future__ import annotations
