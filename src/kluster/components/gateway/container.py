@@ -625,30 +625,6 @@ def mounted_path(service: str, mounted: MountedFile) -> str:
 
 
 @final
-@dataclass(frozen=True)
-class _MachineParams:
-    """What `machine.nspawn.j2` reads.
-
-    Every conditional part is already decided here, as the thing itself or as
-    `None`: `bridge` is the container VLAN's bridge unless the service runs in
-    the host's namespace, and `state_bind` and `binds` are whole bind arguments
-    rather than pairs the file has to assemble.
-    """
-
-    cluster: str
-    name: str
-    capability: str
-    kill_signal: str
-    kill_gracetime: int
-    environment: Mapping[str, str]
-    bridge: str | None
-    host_network: bool
-    state_bind: str | None
-    devices: tuple[str, ...]
-    binds: tuple[str, ...]
-
-
-@final
 class InterceptedSignals(Exception):
     """A machine's environment would take s6's signal handlers away from it.
 
@@ -684,22 +660,22 @@ def nspawn_file(declaration: ServiceDeclaration) -> str:
     if S6_CMD_RECEIVE_SIGNALS in declaration.environment:
         raise InterceptedSignals(service)
     bridge = declaration.bridge
+    # Every conditional part is decided here, as the thing itself or as `None`,
+    # and a bind is the whole argument rather than a pair the file assembles.
     return templates.render(
         TEMPLATE_PACKAGE,
         'templates/machine.nspawn.j2',
-        _MachineParams(
-            cluster=conventions.CLUSTER_NAME,
-            name=service,
-            capability=CAPABILITY,
-            kill_signal=KILL_SIGNAL,
-            kill_gracetime=S6_KILL_GRACETIME,
-            environment=declaration.environment,
-            bridge=bridge,
-            host_network=bridge is None,
-            state_bind=declaration.state_bind,
-            devices=declaration.devices,
-            binds=tuple(f'{mounted_path(service, mounted)}:{mounted.target}' for mounted in declaration.mounted_files),
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        name=service,
+        capability=CAPABILITY,
+        kill_signal=KILL_SIGNAL,
+        kill_gracetime=S6_KILL_GRACETIME,
+        environment=declaration.environment,
+        bridge=bridge,
+        host_network=bridge is None,
+        state_bind=declaration.state_bind,
+        devices=declaration.devices,
+        binds=tuple(f'{mounted_path(service, mounted)}:{mounted.target}' for mounted in declaration.mounted_files),
     )
 
 
@@ -723,27 +699,6 @@ def net_setup_environment(address: IPv4Address) -> dict[str, str]:
         ENV_IPV4_GATEWAY: str(conventions.CONTAINER_VLAN.require_gateway()),
         ENV_IPV6_TOKEN: f'::{address}',
     }
-
-
-@final
-@dataclass(frozen=True)
-class _CaddyParams:
-    """What `Caddyfile.j2` reads.
-
-    Both rolls arrive as the declaration was handed them, so the file names
-    each service's own vhost and each legacy row's own upstream without a
-    second list to keep in step.
-    """
-
-    acme_contact: str
-    zone: str
-    controller: str
-    controller_upstream: conventions.gateway.SelfSignedUpstream
-    token_path: str
-    api_port: int
-    vhosts: tuple[conventions.gateway.BridgedService, ...]
-    legacy_zone: str
-    legacy: tuple[conventions.gateway.LegacyVhost, ...]
 
 
 def caddyfile(declaration: CaddyService) -> str:
@@ -815,27 +770,19 @@ def caddyfile(declaration: CaddyService) -> str:
     return templates.render(
         TEMPLATE_PACKAGE,
         'templates/Caddyfile.j2',
-        _CaddyParams(
-            acme_contact=conventions.gateway.ACME_CONTACT,
-            zone=conventions.ZONE_PRIMARY,
-            controller=conventions.gateway.VHOST_CONTROLLER,
-            controller_upstream=conventions.gateway.CONTROLLER_UPSTREAM,
-            token_path=CADDY_TOKEN_PATH,
-            api_port=conventions.gateway.ADGUARD_API_PORT,
-            vhosts=declaration.vhosts,
-            legacy_zone=conventions.gateway.ZONE_LEGACY,
-            legacy=declaration.legacy,
-        ),
+        acme_contact=conventions.gateway.ACME_CONTACT,
+        zone=conventions.ZONE_PRIMARY,
+        controller=conventions.gateway.VHOST_CONTROLLER,
+        controller_upstream=conventions.gateway.CONTROLLER_UPSTREAM,
+        token_path=CADDY_TOKEN_PATH,
+        api_port=conventions.gateway.ADGUARD_API_PORT,
+        # Both rolls as the declaration was handed them, so the file names each
+        # service's own vhost and each legacy row's own upstream without a
+        # second list to keep in step.
+        vhosts=declaration.vhosts,
+        legacy_zone=conventions.gateway.ZONE_LEGACY,
+        legacy=declaration.legacy,
     )
-
-
-@final
-@dataclass(frozen=True)
-class _ResolvParams:
-    """What `resolv.conf.j2` reads: the one resolver the file may name."""
-
-    cluster: str
-    resolver: str
 
 
 def resolv_conf() -> str:
@@ -848,10 +795,8 @@ def resolv_conf() -> str:
     return templates.render(
         TEMPLATE_PACKAGE,
         'templates/resolv.conf.j2',
-        _ResolvParams(
-            cluster=conventions.CLUSTER_NAME,
-            resolver=str(conventions.CONTAINER_VLAN.require_gateway()),
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        resolver=str(conventions.CONTAINER_VLAN.require_gateway()),
     )
 
 

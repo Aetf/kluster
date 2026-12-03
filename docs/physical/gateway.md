@@ -4315,8 +4315,8 @@ leg itself, and the controller stores the shape with the flag off (read
         whose opt-in is held in the console, which `PortMapping`
         accepts in its networks beside the cluster VLAN;
     -   `gateway-health`'s reading: `MONGO`, `CONTROLLER_DB_PORT`,
-        `CONTROLLER_DB`, `UPNP_QUERY`, the `upnp_*` fields of
-        `_HealthParams` and `Playbooks.upnp` in
+        `CONTROLLER_DB`, `UPNP_QUERY`, the `upnp_*` keywords
+        `health_program` renders its template with and `Playbooks.upnp` in
         `components/gateway/__init__.py`, the template's block that reads
         the opted-in networks, and §1.6's reading 10;
     -   §3's "UPnP answers other networks than rule 8 names";

@@ -1380,8 +1380,8 @@ an application's configuration is a tree that becomes a config map or
 the plaintext half of a sealed secret.
 
 ```python
-def render_tree(package: str, directory: str, params: object | None = None) -> Mapping[str, str]: ...
-def render(package: str, name: str, params: object | None = None) -> str: ...
+def render_tree(package: str, directory: str, /, **params: object) -> Mapping[str, str]: ...
+def render(package: str, name: str, /, **params: object) -> str: ...
 def load(package: str, name: str) -> str: ...
 ```
 
@@ -1398,12 +1398,16 @@ takes one call and no globs, and a file that must keep literal
 later — is safe by construction rather than by the caller remembering
 not to pass parameters.
 
-Parameters are a frozen `dataclass`, which is what puts a template's
-inputs in a signature instead of in a bag of names. Files are located
-through `importlib.resources`, so a template resolves the same way from
-a checkout and from an installed wheel, and templates live in a
-`templates/` directory inside the component's own package so that a
-component and its rendered files move together.
+**Parameters are keyword arguments**, and the template is the
+statement of what it reads: the call site names each value once, beside
+the file it fills. A value is handed over as the call site holds it, so
+a template may reach through a record's attributes and a `Mapping` is
+still a `Mapping`. The package and the file or directory are
+positional-only, so that a template may read a name of its own called
+`name`. Files are located through `importlib.resources`, so a template
+resolves the same way from a checkout and from an installed wheel, and
+templates live in a `templates/` directory inside the component's own
+package so that a component and its rendered files move together.
 
 Jinja2 rather than `str.format` or `string.Template`, for three
 reasons: it is already a dependency here; the files that need this have
@@ -1414,4 +1418,8 @@ push those back into Python, which is the thing being avoided; and
 render time rather than a blank line in a configuration file. The
 environment is fixed for the repository at `StrictUndefined`,
 `keep_trailing_newline=True` and escaping off, since nothing rendered
-here is HTML.
+here is HTML, and it carries none of Jinja's default globals, so every
+name a template reads is a name the caller passes: a variable that shares
+a global's name, such as `namespace` or `range`, would otherwise
+resolve to the global when the call leaves it out, out of
+`StrictUndefined`'s sight.

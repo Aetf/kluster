@@ -2760,19 +2760,6 @@ def test_a_drop_in_the_device_would_read_by_nothing_is_refused(mechanism: Device
 
 @final
 @dataclass(frozen=True)
-class _UnitsRendering:
-    """The unit converger's parameters, pointed at a temporary tree."""
-
-    cluster: str
-    unit_source_dir: str
-    live_unit_dir: str
-    unit_suffix: str
-    dropin_dir_suffix: str
-    dropin_suffix: str
-
-
-@final
-@dataclass(frozen=True)
 class _Device:
     """One temporary stand-in for the device the converger runs on."""
 
@@ -2812,14 +2799,12 @@ def _device(tmp_path: Path) -> _Device:
         templates.render(
             persistence.TEMPLATE_PACKAGE,
             f'templates/{persistence.UNITS_SCRIPT}.j2',
-            _UnitsRendering(
-                cluster=conventions.CLUSTER_NAME,
-                unit_source_dir=str(device.source),
-                live_unit_dir=str(device.live),
-                unit_suffix=persistence.UNIT_SUFFIX,
-                dropin_dir_suffix=persistence.DROPIN_DIR_SUFFIX,
-                dropin_suffix=persistence.DROPIN_SUFFIX,
-            ),
+            cluster=conventions.CLUSTER_NAME,
+            unit_source_dir=str(device.source),
+            live_unit_dir=str(device.live),
+            unit_suffix=persistence.UNIT_SUFFIX,
+            dropin_dir_suffix=persistence.DROPIN_DIR_SUFFIX,
+            dropin_suffix=persistence.DROPIN_SUFFIX,
         )
     )
     return device

@@ -16,18 +16,21 @@ must keep literal `{{ … }}` — a Grafana dashboard, a Go template some contro
 renders later — is safe by construction rather than by the caller remembering
 not to pass parameters.
 
-Parameters are a frozen dataclass, which is what puts a template's inputs in a
-signature instead of in a bag of names, and a template that reads a name the
-caller did not supply is an error at render time rather than an empty line in a
-configuration file. Files are found through `importlib.resources`, relative to
-the package that owns them, so a template resolves the same from a checkout and
-from an installed wheel.
+**Parameters are keyword arguments**, and the template is the statement of what
+it reads: the call site names each value once, beside the file it fills. A
+template that reads a name the caller did not supply is an error at render time
+rather than an empty line in a configuration file. A value is handed over as
+the call site has it, so a template may reach through a record's attributes and
+a `Mapping` is still a `Mapping`. `package` and the file's name are
+positional-only, so that a template may read a name of its own called `name`.
+Files are found through `importlib.resources`, relative to the package that
+owns them, so a template resolves the same from a checkout and from an
+installed wheel.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from dataclasses import fields, is_dataclass
 from importlib import resources
 from importlib.resources.abc import Traversable
 
@@ -43,12 +46,17 @@ SUFFIX = '.j2'
 #: read from. `StrictUndefined` turns a forgotten parameter into a failure;
 #: `keep_trailing_newline` keeps a file ending the way the editor left it, which
 #: for a unit file or a shell script is part of its content; escaping is off
-#: because nothing rendered here is HTML.
+#: because nothing rendered here is HTML. Jinja's default globals (`namespace`,
+#: `range`, `dict` and the rest) are cleared, so every name a template reads is
+#: one the caller passes: a template variable that shares a global's name would
+#: otherwise resolve to the global when the call leaves it out, and
+#: `StrictUndefined` would never see it.
 _ENVIRONMENT = Environment(
     undefined=StrictUndefined,
     keep_trailing_newline=True,
     autoescape=False,
 )
+_ENVIRONMENT.globals.clear()
 
 
 def load(package: str, name: str) -> str:
@@ -61,25 +69,24 @@ def load(package: str, name: str) -> str:
     return _read(resources.files(package).joinpath(name))
 
 
-def render(package: str, name: str, params: object | None = None) -> str:
+def render(package: str, name: str, /, **params: object) -> str:
     """One file inside `package`, rendered with `params`.
 
     The single-file case, for a caller that wants one string. The `.j2` suffix
     is not consulted here — the caller named the file, so rendering it is the
     request — and `name` carries whatever suffix the file has.
     """
-    return _ENVIRONMENT.from_string(load(package, name)).render(_parameters(params))
+    return _ENVIRONMENT.from_string(load(package, name)).render(params)
 
 
-def render_tree(package: str, directory: str, params: object | None = None) -> Mapping[str, str]:
+def render_tree(package: str, directory: str, /, **params: object) -> Mapping[str, str]:
     """One directory inside `package`, as `{relative path: contents}`.
 
     Every file below `directory` is included, keyed by its path relative to it;
     a `.j2` file is rendered with `params` and keyed without the suffix, and
     every other file is copied through unchanged.
     """
-    parameters = _parameters(params)
-    return dict(_walk(resources.files(package).joinpath(directory), '', parameters))
+    return dict(_walk(resources.files(package).joinpath(directory), '', params))
 
 
 def _walk(node: Traversable, prefix: str, parameters: Mapping[str, object]) -> Iterator[tuple[str, str]]:
@@ -96,23 +103,3 @@ def _walk(node: Traversable, prefix: str, parameters: Mapping[str, object]) -> I
 
 def _read(node: Traversable) -> str:
     return node.read_text(encoding='utf-8')
-
-
-def _parameters(params: object | None) -> Mapping[str, object]:
-    """A parameter object as the names a template's expressions use.
-
-    Shallow rather than `dataclasses.asdict`: a field is handed to the template
-    as whatever the call site declared it to be, so a template may reach through
-    a nested object's attributes, and a `Mapping` field is still a `Mapping`.
-    """
-    if params is None:
-        return {}
-    if not is_dataclass(params) or isinstance(params, type):
-        raise TypeError(f'template parameters are an instance of a frozen dataclass, not {type(params).__name__}')
-    # `frozen` is an option the decorator records on the class, under a name
-    # the standard library types nowhere.
-    if not type(params).__dataclass_params__.frozen:  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
-        raise TypeError(
-            f'template parameters are an instance of a frozen dataclass, and {type(params).__name__} is not frozen'
-        )
-    return {field.name: getattr(params, field.name) for field in fields(params)}

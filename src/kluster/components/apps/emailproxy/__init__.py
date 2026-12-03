@@ -49,7 +49,6 @@ which the claim's movers run as.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 import pulumi
@@ -124,16 +123,6 @@ _ISSUER = 'self-signed'
 _CACHE_SIZE = 1
 
 _TEMPLATE = 'templates/emailproxy.config.j2'
-
-
-@dataclass(frozen=True)
-class _ConfigParams:
-    """What the configuration's program-held part is rendered with."""
-
-    port: int
-    certificate: str
-    key: str
-    authorization_port: int
 
 
 def _port(exposure: Exposure) -> Port:
@@ -213,12 +202,10 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
         rendered = templates.render(
             __name__,
             _TEMPLATE,
-            _ConfigParams(
-                port=row.port,
-                certificate=f'{TLS}/tls.crt',
-                key=f'{TLS}/tls.key',
-                authorization_port=AUTHORIZATION_PORT,
-            ),
+            port=row.port,
+            certificate=f'{TLS}/tls.crt',
+            key=f'{TLS}/tls.key',
+            authorization_port=AUTHORIZATION_PORT,
         )
         super().__init__(name, opts=opts)
 

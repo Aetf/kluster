@@ -112,18 +112,6 @@ class _Confined:
 
 @final
 @dataclass(frozen=True)
-class _FlowRulesParams:
-    """What `flow-rules.zt.j2` reads."""
-
-    cluster: str
-    tag_role_id: int
-    role_personal: int
-    roles: Mapping[str, int]
-    confined: tuple[_Confined, ...]
-
-
-@final
-@dataclass(frozen=True)
 class FlowRules:
     """The whole rule program, less the node addresses of the members it confines.
 
@@ -158,13 +146,11 @@ class FlowRules:
         return templates.render(
             _TEMPLATE_PACKAGE,
             'templates/flow-rules.zt.j2',
-            _FlowRulesParams(
-                cluster=conventions.CLUSTER_NAME,
-                tag_role_id=conventions.overlay.TAG_ROLE_ID,
-                role_personal=conventions.overlay.Role.PERSONAL,
-                roles=roles(),
-                confined=tuple(_Confined(name, node_ids[name], targets) for name, targets in self.grants.items()),
-            ),
+            cluster=conventions.CLUSTER_NAME,
+            tag_role_id=conventions.overlay.TAG_ROLE_ID,
+            role_personal=conventions.overlay.Role.PERSONAL,
+            roles=roles(),
+            confined=tuple(_Confined(name, node_ids[name], targets) for name, targets in self.grants.items()),
         )
 
 

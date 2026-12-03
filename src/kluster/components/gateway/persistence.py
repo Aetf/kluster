@@ -440,57 +440,12 @@ def networkd_hook(directory: NetworkdDirectory, name: str) -> str:
 
 @final
 @dataclass(frozen=True)
-class _PackagesParams:
-    """What `10-packages.sh.j2` reads: the set, the cache, both databases, the release, the locks, the record, the restore."""
-
-    cluster: str
-    packages: tuple[str, ...]
-    cache: str
-    base: str
-    status: str
-    release: str
-    locks: str
-    history: str
-    restore_unit: str
-    fwupdate: str
-
-
-@final
-@dataclass(frozen=True)
-class _UnitsParams:
-    """What `20-units.sh.j2` reads: the two directories it converges between.
-
-    The three suffixes come with them, because the globs the script walks and
-    the kinds `unit` and `dropin` accept are one decision: a source this
-    layer hands over is a source that script picks up.
-    """
-
-    cluster: str
-    unit_source_dir: str
-    live_unit_dir: str
-    unit_suffix: str
-    dropin_dir_suffix: str
-    dropin_suffix: str
-
-
-@final
-@dataclass(frozen=True)
 class _NetworkdDelivery:
     """One directory `05-networkd.sh.j2` delivers into, every value already quoted for the shell."""
 
     source: str
     live: str
     suffixes: tuple[str, ...]
-
-
-@final
-@dataclass(frozen=True)
-class _NetworkdParams:
-    """What `05-networkd.sh.j2` reads: the directories it delivers between, and the daemon it restarts."""
-
-    cluster: str
-    directories: tuple[_NetworkdDelivery, ...]
-    unit: str
 
 
 def networkd_script() -> str:
@@ -513,18 +468,16 @@ def networkd_script() -> str:
     return templates.render(
         TEMPLATE_PACKAGE,
         f'templates/{NETWORKD_SCRIPT}.j2',
-        _NetworkdParams(
-            cluster=conventions.CLUSTER_NAME,
-            directories=tuple(
-                _NetworkdDelivery(
-                    source=shlex.quote(skeleton_path(directory.source)),
-                    live=shlex.quote(directory.live),
-                    suffixes=tuple(shlex.quote(suffix) for suffix in directory.suffixes),
-                )
-                for directory in NETWORKD_DIRECTORIES
-            ),
-            unit=shlex.quote(NETWORKD_UNIT),
+        cluster=conventions.CLUSTER_NAME,
+        directories=tuple(
+            _NetworkdDelivery(
+                source=shlex.quote(skeleton_path(directory.source)),
+                live=shlex.quote(directory.live),
+                suffixes=tuple(shlex.quote(suffix) for suffix in directory.suffixes),
+            )
+            for directory in NETWORKD_DIRECTORIES
         ),
+        unit=shlex.quote(NETWORKD_UNIT),
     )
 
 
@@ -573,18 +526,16 @@ def packages_script(
     return templates.render(
         TEMPLATE_PACKAGE,
         f'templates/{PACKAGES_SCRIPT}.j2',
-        _PackagesParams(
-            cluster=conventions.CLUSTER_NAME,
-            packages=tuple(shlex.quote(package) for package in sorted(set(packages))),
-            cache=cache,
-            base=base,
-            status=status,
-            release=release,
-            locks=locks,
-            history=history,
-            restore_unit=FIRMWARE_PACKAGE_RESTORE,
-            fwupdate=fwupdate,
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        packages=tuple(shlex.quote(package) for package in sorted(set(packages))),
+        cache=cache,
+        base=base,
+        status=status,
+        release=release,
+        locks=locks,
+        history=history,
+        restore_unit=FIRMWARE_PACKAGE_RESTORE,
+        fwupdate=fwupdate,
     )
 
 
@@ -604,14 +555,15 @@ def units_script() -> str:
     return templates.render(
         TEMPLATE_PACKAGE,
         f'templates/{UNITS_SCRIPT}.j2',
-        _UnitsParams(
-            cluster=conventions.CLUSTER_NAME,
-            unit_source_dir=UNIT_SOURCE_DIR,
-            live_unit_dir=LIVE_UNIT_DIR,
-            unit_suffix=UNIT_SUFFIX,
-            dropin_dir_suffix=DROPIN_DIR_SUFFIX,
-            dropin_suffix=DROPIN_SUFFIX,
-        ),
+        cluster=conventions.CLUSTER_NAME,
+        unit_source_dir=UNIT_SOURCE_DIR,
+        live_unit_dir=LIVE_UNIT_DIR,
+        # The suffixes come with the directories, because the globs the script
+        # walks and the kinds `unit` and `dropin` accept are one decision: a
+        # source this layer hands over is a source that script picks up.
+        unit_suffix=UNIT_SUFFIX,
+        dropin_dir_suffix=DROPIN_DIR_SUFFIX,
+        dropin_suffix=DROPIN_SUFFIX,
     )
 
 

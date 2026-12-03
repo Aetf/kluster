@@ -155,36 +155,13 @@ TENANCY_POLICIES: Mapping[str, str] = {conventions.PHYSICAL: GUARDRAILS_POLICY}
 _PACKAGE = 'kluster.scripts.credentials'
 
 
-@dataclass(frozen=True)
-class _SeedPolicyParams:
-    group: str
-
-
-@dataclass(frozen=True)
-class _ConsumerPolicyParams:
-    group: str
-    compartment_id: str
-
-
-@dataclass(frozen=True)
-class _TenancyPolicyParams:
-    group: str
-
-
-@dataclass(frozen=True)
-class _MetricsReaderPolicyParams:
-    group: str
-    compartment_id: str
-    namespace: str
-
-
-def _statements(policy: str, params: object) -> tuple[str, ...]:
+def _statements(policy: str, /, **params: object) -> tuple[str, ...]:
     """One rendered policy file as the statement tuple the API takes.
 
     A statement per non-blank line, so the file reads the way the console
     shows it and the tuple is a shape of this program rather than of the file.
     """
-    rendered = templates.render(_PACKAGE, policy, params)
+    rendered = templates.render(_PACKAGE, policy, **params)
     return tuple(line.strip() for line in rendered.splitlines() if line.strip())
 
 
@@ -196,7 +173,7 @@ def _statements(policy: str, params: object) -> tuple[str, ...]:
 #: console errand. Nothing here touches compute, storage or networking -- the
 #: seed mints the credentials that do, and `manage policies in tenancy` is the
 #: ceiling anyway: a principal that can write policy can grant itself the rest.
-STATEMENTS: tuple[str, ...] = _statements(SEED_POLICY, _SeedPolicyParams(group=SEED_NAME))
+STATEMENTS: tuple[str, ...] = _statements(SEED_POLICY, group=SEED_NAME)
 
 #: OCI requires RSA for API keys. Each mint draws a fresh key; none is computed
 #: from anything stored.
@@ -271,9 +248,9 @@ class Identity:
         stranger to everything else.
         """
         name = cls.name_for(consumer)
-        statements = _statements(CONSUMER_POLICY, _ConsumerPolicyParams(group=name, compartment_id=compartment_id))
+        statements = _statements(CONSUMER_POLICY, group=name, compartment_id=compartment_id)
         if (tenancy_policy := TENANCY_POLICIES.get(consumer)) is not None:
-            statements += _statements(tenancy_policy, _TenancyPolicyParams(group=name))
+            statements += _statements(tenancy_policy, group=name)
         return cls(
             name=name,
             email=f'{name}@{conventions.OCI_TENANCY.user_email_domain}',
@@ -296,7 +273,9 @@ class Identity:
         name = cls.name_for(METRICS_READER)
         statements = _statements(
             METRICS_READER_POLICY,
-            _MetricsReaderPolicyParams(group=name, compartment_id=compartment_id, namespace=namespace),
+            group=name,
+            compartment_id=compartment_id,
+            namespace=namespace,
         )
         return cls(
             name=name,
