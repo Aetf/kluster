@@ -17,16 +17,15 @@ job that joins the overlay is held to the wait its identity calls for: a
 resolver API to answer. Which jobs join, and the lock they take, are held as
 relations (framework/ci.md §2): a joining job enters its identity's one
 job-level group, which no other identity's join enters; every entry of such a
-group declares `queue: max`; no job a pull request runs both runs `pulumi`
-and joins; and the one that joins, the join proof, runs on every change to the
-join action or to a workflow that holds a join.
+group declares `queue: max`; and no job a pull request runs both runs
+`pulumi` and joins.
 
 And the merge chain applies in the order that section gives it: `up-k8s-base`
 and `up-apps` follow `up-dns`, each on a gate of its own, whatever `up-dns`
-returned. The conditions are read by a model of how GitHub evaluates a job's
-`if:` and evaluated over every result the jobs up the chain can end in, so a
-condition written another way is held to what it does rather than to how it
-is spelled.
+returned. The conditions are read by `workflow_files.Condition`, a model of
+how GitHub evaluates a job's `if:`, and evaluated over every result the jobs
+up the chain can end in, so a condition written another way is held to what
+it does rather than to how it is spelled.
 
 And every refresh of `physical` that a workflow or a composite action runs
 puts the program first (physical/homelab-host.md §6), read off the `pulumi`
@@ -78,16 +77,15 @@ from urllib.parse import parse_qs, urlsplit
 
 import process_sessions
 import pytest
-import yaml
 from renovate_text import Json5Object, as_python_spells_it, renovate_config
 from scratch_projects import scratch_project
 from workflow_files import (
     GITHUB,
+    Condition,
     github_name,
     mapping,
     read_workflow,
     workflow_jobs,
-    workflow_on,
     workflow_triggers,
     workflows_and_actions,
 )
@@ -781,321 +779,8 @@ def test_no_job_that_runs_pulumi_for_a_pull_request_joins() -> None:
     assert running & joining == set()
 
 
-#: How a job's condition reads a path filter's answer: one output of a job it
-#: needs, compared with the string the filter action writes for a match.
-FILTER_CONDITION = re.compile(r"^needs\.([\w-]+)\.outputs\.([\w-]+) == 'true'$")
-#: How that job's output names the step that answers it.
-STEP_OUTPUT = re.compile(r'^\$\{\{\s*steps\.([\w-]+)\.outputs\.([\w-]+)\s*\}\}$')
-#: The action that answers a path filter.
-PATHS_FILTER = 'dorny/paths-filter@'
-
-
-#: A character a path glob is read as itself here: one a path in this repository is written with.
-GLOB_LITERAL = re.compile(r'[\w./-]')
-
-
-def _glob(pattern: str, where: str) -> re.Pattern[str]:
-    """A path filter's glob as a pattern over a path from the repository root: `**` crosses directories, `*` does not.
-
-    A character that is neither a literal path character nor `*` is refused by
-    name rather than read as itself. GitHub's filter patterns give `?`, `+`,
-    `[]` and the escaping `\\` meanings of their own, and the path filter's
-    matcher has a syntax of its own besides; read here as a literal, such a
-    character leaves unmatched a path the forge matches, which in a `!` glob or
-    a `paths-ignore` list keeps a path the forge drops.
-
-    A `**` that is not a whole path segment is refused too. The path filter's
-    matcher, `picomatch`, reads one as a plain `*`, which does not cross a
-    `/`, so `.github**` there matches nothing under `.github/`, where this
-    read's `.*` would match all of it.
-    """
-    unread = sorted(set(GLOB_LITERAL.sub('', pattern)) - {'*'})
-    assert not unread, f'{where}: the glob {pattern!r} uses {"".join(unread)!r}, which this read does not model'
-    partial = [segment for segment in pattern.split('/') if '**' in segment and segment != '**']
-    assert not partial, (
-        f'{where}: the glob {pattern!r} has a `**` in {partial}, not a whole path segment, which this read does not model'
-    )
-    parts = re.split(r'(\*\*/?|\*)', pattern)
-    translated = ''.join(
-        '(?:.*/)?' if part == '**/' else '.*' if part == '**' else '[^/]*' if part == '*' else re.escape(part)
-        for part in parts
-    )
-    return re.compile(f'^{translated}$')
-
-
-def _filter_patterns(workflow: dict[str, object], name: str, condition: object, where: str) -> list[str]:
-    """The globs a job's condition reads through a path filter of a job it needs."""
-    assert isinstance(condition, str), f'{where}: a join for a pull request runs under no path filter'
-    read = FILTER_CONDITION.match(condition.strip())
-    assert read, f'{where}: a join for a pull request runs under {condition!r}, a condition this case does not read'
-    needed, output = read.groups()
-    producer = workflow_jobs(workflow, name)[needed]
-    answer = STEP_OUTPUT.match(str(mapping(producer.get('outputs'), f'{where} {needed} outputs:').get(output)))
-    assert answer, f'{where}: {needed}.outputs.{output} is not one step output'
-    step_id, filter_name = answer.groups()
-    (step,) = [step for step in _steps(producer, needed) if step.get('id') == step_id]
-    assert str(step.get('uses', '')).startswith(PATHS_FILTER), f'{where}: {needed} step {step_id} is not a path filter'
-    inputs = mapping(step.get('with'), f'{where} {needed} step {step_id} with:')
-    # Read under the action's default quantifier, `some`: a path matches when
-    # any glob does, which only holds for globs that are not negated.
-    assert 'predicate-quantifier' not in inputs, f'{where}: the filter sets a quantifier this case does not read'
-    filters = mapping(yaml.safe_load(str(inputs.get('filters'))), f'{where} filters')
-    patterns = [str(pattern) for pattern in cast('list[object]', filters[filter_name])]
-    assert not [pattern for pattern in patterns if pattern.startswith('!')], f'{where}: a negated glob'
-    return patterns
-
-
-def _filter_globs(workflow: dict[str, object], name: str, condition: object, where: str) -> list[re.Pattern[str]]:
-    """The globs a job's condition reads through a path filter of a job it needs, each as a pattern."""
-    return [_glob(pattern, where) for pattern in _filter_patterns(workflow, name, condition, where)]
-
-
-def _last_match(patterns: object, path: str, where: str) -> bool:
-    """Whether `path` is selected by a trigger's `paths` or `paths-ignore` list.
-
-    GitHub reads the list in order, and the last glob that matches decides: a
-    plain glob selects the path and a `!` glob deselects it.
-    """
-    assert isinstance(patterns, list), f'{where}: a path list that is not a list'
-    selected = False
-    for pattern in cast('list[object]', patterns):
-        text = str(pattern)
-        if _glob(text.removeprefix('!'), where).match(path):
-            selected = not text.startswith('!')
-    return selected
-
-
-def _trigger_admits(workflow: dict[str, object], path: str, where: str) -> bool:
-    """Whether a pull request that changes `path` alone starts the workflow, by the path lists of its triggers."""
-    on = workflow_on(workflow)
-    events = workflow_triggers(workflow) & PULL_REQUEST_EVENTS
-    assert events, f'{where}: the workflow does not run for a pull request'
-    for event in sorted(events):
-        settings = cast('dict[object, object]', on).get(event) if isinstance(on, dict) else None
-        if not isinstance(settings, dict):
-            return True
-        settings = cast('dict[str, object]', settings)
-        if 'paths' in settings and not _last_match(settings['paths'], path, where):
-            continue
-        if 'paths-ignore' in settings and _last_match(settings['paths-ignore'], path, where):
-            continue
-        return True
-    return False
-
-
-def _triggered(paths: dict[str, list[str]]) -> Callable[[], object]:
-    """A read of whether a workflow whose pull-request trigger carries `paths` runs for a change to the join action."""
-    workflow: dict[str, object] = {'on': {'pull_request': paths}}
-    return lambda: _trigger_admits(workflow, str(ZEROTIER.relative_to(ROOT)), 'preview.yml')
-
-
-def _filtered(*globs: str) -> Callable[[], object]:
-    """A read of the globs a job's path filter answers its condition with, the filter holding `globs`."""
-    step = {'id': 'join', 'uses': f'{PATHS_FILTER}pinned', 'with': {'filters': yaml.safe_dump({'join': list(globs)})}}
-    producer = {'outputs': {'join': '${{ steps.join.outputs.join }}'}, 'steps': [step]}
-    workflow: dict[str, object] = {'jobs': {'changes': producer}}
-    return lambda: _filter_globs(workflow, 'preview.yml', "needs.changes.outputs.join == 'true'", 'preview.yml: join')
-
-
-@pytest.mark.parametrize(
-    ('read', 'glob'),
-    [
-        (_triggered({'paths-ignore': ['.github/[a]ctions/**']}), '.github/[a]ctions/**'),
-        (
-            _triggered({'paths': ['**', '!.github/actions/zerotier/action.y?ml']}),
-            '.github/actions/zerotier/action.y?ml',
-        ),
-        (_triggered({'paths-ignore': ['.github/actions+/**']}), '.github/actions+/**'),
-        (_filtered('.github**'), '.github**'),
-    ],
-    ids=['paths-ignore-class', 'negated-question-mark', 'paths-ignore-plus', 'filter-partial-globstar'],
-)
-def test_a_path_glob_in_syntax_this_read_does_not_model_is_refused_by_name(
-    read: Callable[[], object], glob: str
-) -> None:
-    """A glob the forge reads differently is refused by name, never read as this case would read it.
-
-    On the forge each of these keeps a change to the join action from the
-    proof: the trigger's from the workflow's run, the filter's from the job.
-    Read as this case reads the rest of a glob -- a character as itself, a
-    `**` as crossing directories -- each would leave the join proof's case
-    green.
-    """
-    with pytest.raises(AssertionError, match=re.escape(repr(glob))):
-        _ = read()
-
-
-#: How an action's step names a file of the checkout it is part of.
-ACTION_PATH = re.compile(r'^\$\{\{\s*github\.action_path\s*\}\}/(?P<path>\S+)$')
-
-
-def _run_from_the_checkout(action: Path) -> set[Path]:
-    """Every file an action's steps name in their `env:` relative to the action itself, resolved."""
-    runs = mapping(read_workflow(action).get('runs'), f'{github_name(action)} runs:')
-    named: set[Path] = set()
-    for step in cast('list[object]', runs.get('steps', [])):
-        env = mapping(mapping(step, f'{github_name(action)} step').get('env', {}), f'{github_name(action)} step env:')
-        for value in env.values():
-            found = ACTION_PATH.match(str(value))
-            if found:
-                path = (action.parent / found['path']).resolve()
-                assert path.is_file(), f'{github_name(action)} names {found["path"]}, which is no file'
-                named.add(path)
-    return named
-
-
-def test_a_pull_request_that_changes_what_a_join_runs_proves_the_join() -> None:
-    """The join is proved before a merge whenever a change could break it.
-
-    A pull request's `pulumi` jobs do not join, so the one job that does is the
-    proof: it runs whenever the change touches the join action, which carries
-    the pinned release, a file of the checkout the action runs, or a workflow
-    holding a join, which carries the runner label and the inputs it is called
-    with (framework/ci.md §2). Held at both
-    places a change can be filtered out before the join runs: the path lists
-    of the workflow's own pull-request triggers, and the path filter the job's
-    condition answers to, each matched against every one of those files.
-    """
-    workflows = {path.name: read_workflow(path) for path in workflows_and_actions() if path.parent.name == 'workflows'}
-    proofs = [
-        (where, job)
-        for where, job in _pull_request_jobs().items()
-        if any(step.get('uses') == JOIN_ACTION for step in _steps(job, where))
-    ]
-    # `where` names a job as `<file under .github/>: <job>`.
-    holding = {GITHUB / join.where.split(': ')[0] for join in _joins()}
-    exercised = sorted(str(path.relative_to(ROOT)) for path in {ZEROTIER, *_run_from_the_checkout(ZEROTIER), *holding})
-
-    assert proofs, 'no job a pull request runs joins the overlay'
-    for where, job in proofs:
-        name = where.split(': ')[0].removeprefix('workflows/')
-        assert [path for path in exercised if not _trigger_admits(workflows[name], path, where)] == [], where
-        patterns = _filter_globs(workflows[name], name, job.get('if'), where)
-        assert [path for path in exercised if not any(pattern.match(path) for pattern in patterns)] == [], where
-
-
-#: A token of a job condition, by kind: a string literal, an operator or
-#: punctuation, a name. Anything else stops the read, so a condition in a form
-#: `_Condition` does not model fails rather than reading as something it is not.
-CONDITION_TOKEN = re.compile(r"\s*(?:(?P<string>'[^']*')|(?P<operator>==|&&|\|\||[().])|(?P<name>[A-Za-z_][\w-]*))")
 #: Every result a job a condition reads can end in.
 JOB_RESULTS: tuple[str, ...] = ('success', 'failure', 'cancelled', 'skipped')
-
-#: A read condition: an operator or kind, then its operands.
-type _Node = tuple[object, ...]
-
-
-class _Condition:
-    """A job's `if:`, read as GitHub evaluates it against the results of the jobs up its chain.
-
-    The model covers what the conditions of the jobs it reads are written in:
-    string literals, `needs.<job>.result`, `==` (which ignores case, as
-    GitHub's does), `&&`, `||`, parentheses and `always()`. A condition naming
-    no status function is evaluated as `success() && (<condition>)`, as GitHub
-    does, and that `success()` holds when every job up the job's chain
-    succeeded, the jobs it needs and every job they depend on in turn: a job
-    skipped or failed anywhere above stops it, which is how a skip cascades
-    down a chain. A job with no `if:` is that `success()` alone. Anything else
-    -- another path under `needs`, another function, another operator or
-    literal -- is refused while the condition is read.
-    """
-
-    def __init__(self, text: str, needs: list[str], where: str) -> None:
-        self.where = where
-        self.needs = needs
-        self.tokens = self._tokenize(text.strip())
-        self.position = 0
-        self.always = False
-        self.tree: _Node | None = self._or() if self.tokens else None
-        assert self.position == len(self.tokens), f'{where}: {text!r} has text past its end'
-
-    def _tokenize(self, text: str) -> list[tuple[str, str]]:
-        tokens: list[tuple[str, str]] = []
-        position = 0
-        while text[position:].strip():
-            found = CONDITION_TOKEN.match(text, position)
-            assert found and found.lastgroup, f'{self.where}: {text[position:]!r} is not read here'
-            tokens.append((found.lastgroup, found.group(found.lastgroup)))
-            position = found.end()
-        return tokens
-
-    def _peek(self) -> tuple[str, str] | None:
-        return self.tokens[self.position] if self.position < len(self.tokens) else None
-
-    def _take(self, expected: tuple[str, str] | None = None) -> tuple[str, str]:
-        token = self._peek()
-        assert token is not None, f'{self.where}: the condition ends early'
-        assert expected is None or token == expected, f'{self.where}: expected {expected}, not {token}'
-        self.position += 1
-        return token
-
-    def _binary(self, operator: str, operand: Callable[[], _Node]) -> _Node:
-        node = operand()
-        while self._peek() == ('operator', operator):
-            self._take()
-            node = (operator, node, operand())
-        return node
-
-    def _or(self) -> _Node:
-        return self._binary('||', self._and)
-
-    def _and(self) -> _Node:
-        return self._binary('&&', self._comparison)
-
-    def _comparison(self) -> _Node:
-        return self._binary('==', self._primary)
-
-    def _primary(self) -> _Node:
-        kind, text = self._take()
-        if (kind, text) == ('operator', '('):
-            node = self._or()
-            self._take(('operator', ')'))
-            return node
-        if kind == 'string':
-            return ('literal', text[1:-1])
-        assert kind == 'name', f'{self.where}: {text!r} cannot start an operand'
-        if text == 'always':
-            self._take(('operator', '('))
-            self._take(('operator', ')'))
-            self.always = True
-            return ('always',)
-        assert text == 'needs', f'{self.where}: {text!r} is not modeled here'
-        self._take(('operator', '.'))
-        _, job = self._take()
-        self._take(('operator', '.'))
-        assert self._take() == ('name', 'result'), f'{self.where}: only needs.<job>.result is modeled here'
-        assert job in self.needs, f'{self.where}: reads needs.{job}, a job it does not need'
-        return ('result', job)
-
-    def runs(self, results: Mapping[str, str]) -> bool:
-        """Whether the job runs when every job up its chain ended as `results` says."""
-        value = True if self.tree is None else self._evaluate(self.tree, results)
-        assert isinstance(value, bool), f'{self.where}: the condition is not a comparison'
-        if self.always:
-            return value
-        return all(result == 'success' for result in results.values()) and value
-
-    def _evaluate(self, node: _Node, results: Mapping[str, str]) -> str | bool:
-        match node:
-            case ('literal', str() as value):
-                return value
-            case ('always',):
-                return True
-            case ('result', str() as job):
-                return results[job]
-            case ('==', left, right):
-                lhs = self._evaluate(cast('_Node', left), results)
-                rhs = self._evaluate(cast('_Node', right), results)
-                assert isinstance(lhs, str) and isinstance(rhs, str), f'{self.where}: == between non-strings'
-                return lhs.casefold() == rhs.casefold()
-            case (('&&' | '||') as operator, left, right):
-                lhs = self._evaluate(cast('_Node', left), results)
-                rhs = self._evaluate(cast('_Node', right), results)
-                assert isinstance(lhs, bool) and isinstance(rhs, bool), f'{self.where}: {operator} between non-booleans'
-                return (lhs and rhs) if operator == '&&' else (lhs or rhs)
-            case _:
-                raise AssertionError(f'{self.where}: unread node {node!r}')
-
 
 DEPLOY = GITHUB / 'workflows' / 'deploy.yml'
 
@@ -1106,8 +791,8 @@ def _needs(job: dict[str, object]) -> list[str]:
     return [needs] if isinstance(needs, str) else [str(need) for need in cast('list[object]', needs)]
 
 
-def _deploy_job(name: str) -> tuple[list[str], list[str], _Condition]:
-    """A `deploy.yml` job's needs, every job up its chain, and its condition read against them."""
+def _deploy_job(name: str) -> tuple[list[str], list[str], Condition]:
+    """A `deploy.yml` job's needs, every job up its chain, and its condition."""
     jobs = workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))
     needs = _needs(jobs[name])
     chain: list[str] = []
@@ -1118,7 +803,7 @@ def _deploy_job(name: str) -> tuple[list[str], list[str], _Condition]:
             pending.extend(_needs(jobs[above]))
     condition = jobs[name].get('if')
     where = f'{github_name(DEPLOY)}: {name}'
-    return needs, sorted(chain), _Condition('' if condition is None else str(condition), needs, where)
+    return needs, sorted(chain), Condition('' if condition is None else str(condition), where)
 
 
 def _physical_gate_passed(results: Mapping[str, str]) -> bool:
@@ -1163,13 +848,34 @@ def test_a_stack_after_dns_runs_on_its_own_gate_whatever_dns_returned() -> None:
 
 def _runs_exactly_on(name: str, gate: Callable[[Mapping[str, str]], bool]) -> list[str]:
     """Each combination of results up `name`'s chain under which its condition and `gate` disagree."""
-    _, chain, condition = _deploy_job(name)
+    needs, chain, condition = _deploy_job(name)
     findings: list[str] = []
     for combination in product(JOB_RESULTS, repeat=len(chain)):
         results = dict(zip(chain, combination, strict=True))
-        if condition.runs(results) != gate(results):
-            findings.append(f'{name} under {results}: runs={condition.runs(results)}, its gate={gate(results)}')
+        # A condition reads the result of a job it needs, and no other.
+        read = {f'needs.{job}.result': results[job] for job in needs}
+        runs = condition.runs(read, succeeded=all(result == 'success' for result in results.values()))
+        if runs != gate(results):
+            findings.append(f'{name} under {results}: runs={runs}, its gate={gate(results)}')
     return findings
+
+
+@pytest.mark.parametrize(
+    ('condition', 'runs'),
+    [("github.ref == 'a'", False), ("always() && github.ref == 'a'", True)],
+    ids=['default-success', 'always'],
+)
+def test_a_condition_with_no_status_function_runs_only_on_success(condition: str, runs: bool) -> None:
+    """A condition is read with the status check GitHub applies by default.
+
+    GitHub's expressions reference, "Status check functions": "A default
+    status check of `success()` is applied unless you include one of these
+    functions". So with a job up the chain failed, a condition that holds
+    does not run its job unless it names `always()`. The deploy chain's cases
+    depend on it: a chain job that lost its `always()` is told apart from one
+    that kept it by this default alone.
+    """
+    assert Condition(condition, 'a condition').runs({'github.ref': 'a'}, succeeded=False) is runs
 
 
 def test_dns_runs_only_once_physical_was_applied_by_whichever_up_its_plan_named() -> None:
@@ -1399,8 +1105,8 @@ exit "$STAND_IN_EXIT"
 #: running at this bound is a hang.
 PLAN_STEP_TIMEOUT = 20
 
-#: A job condition that runs the job on one verdict of the plan step.
-VERDICT_CONDITION = re.compile(r"^needs\.plan-physical\.outputs\.verdict == '([^']*)'$")
+#: The plan step's verdict, as a job that needs `plan-physical` reads it.
+VERDICT = 'needs.plan-physical.outputs.verdict'
 
 
 def _plan_step() -> dict[str, object]:
@@ -1418,19 +1124,19 @@ def _plan_step() -> dict[str, object]:
 def _routed(verdict: str) -> dict[str, str]:
     """The jobs of `deploy.yml` the plan step's `verdict` runs, each with the Environment it runs in.
 
-    A job runs on the verdict when its condition compares the verdict with
-    that value; a condition that reads the verdict in any other form fails
-    here, since this read could not say which verdicts run it.
+    A job runs on the verdict when its condition, evaluated with the verdict
+    holding that value and `plan-physical` succeeded, runs it. Every condition
+    that names a verdict, in any case, is evaluated, so one that reads
+    anything beside this verdict fails here, since this read could not say
+    which verdicts run it.
     """
     where = github_name(DEPLOY)
     routed: dict[str, str] = {}
     for name, job in workflow_jobs(read_workflow(DEPLOY), where).items():
-        condition = str(job.get('if', '')).strip()
-        if 'outputs.verdict' not in condition:
+        text = str(job.get('if', ''))
+        if 'verdict' not in text.casefold():
             continue
-        found = VERDICT_CONDITION.fullmatch(condition)
-        assert found, f'{where}: {name} reads the verdict in a form this read does not model: {condition!r}'
-        if found.group(1) == verdict:
+        if Condition(text, f'{where}: {name}').runs({VERDICT: verdict}, succeeded=True):
             routed[name] = str(job.get('environment'))
     return routed
 

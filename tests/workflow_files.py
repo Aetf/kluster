@@ -10,10 +10,16 @@ what a job is. The suites that hold another pin of mise to CI's read CI's
 through `mise_action_versions`, so they agree on which steps install it.
 Both read a workflow's events through `workflow_triggers`, so they agree on
 which workflows run for a pull request and which on `main`.
+
+A job's or a step's `if:` is read through `Condition`, the one model here of
+how GitHub evaluates one, so every case that reads a condition reads it the
+same way.
 """
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
@@ -108,3 +114,145 @@ def mise_action_versions() -> dict[str, object]:
                     inputs = mapping(step_map.get('with', {}), f'{github_name(path)} {name} step {index} with:')
                     versions[f'{github_name(path)} {name} step {index}'] = inputs.get('version')
     return versions
+
+
+#: A token of a condition, by kind: a string literal, an operator or
+#: punctuation, a name. Anything else stops the read, so a condition in a form
+#: `Condition` does not model fails rather than reading as something it is not.
+CONDITION_TOKEN = re.compile(r"\s*(?:(?P<string>'[^']*')|(?P<operator>==|!=|&&|\|\||[().])|(?P<name>[A-Za-z_][\w-]*))")
+#: The nodes a condition reads that evaluate to a boolean.
+BOOLEAN_NODES = frozenset({'==', '!=', '&&', '||', 'always'})
+
+#: A read condition: an operator or kind, then its operands.
+type _Node = tuple[object, ...]
+
+
+class Condition:
+    """A job's or a step's `if:`, read as GitHub evaluates it.
+
+    The model covers what the conditions read here are written in: `==` and
+    `!=` between a property path (`github.ref`, `needs.<job>.result`,
+    `steps.<id>.outputs.<name>`) and a string literal, which ignore case as
+    GitHub's do; `&&` and `||` between such comparisons, one of the two at
+    each level of parentheses; parentheses; and `always()`. A condition naming no status function is evaluated as
+    `success() && (<condition>)`, as GitHub does, and an empty one as
+    `success()` alone. Anything else -- another function, operator or
+    literal, a bare name, a comparison of two paths or two literals, a path
+    read for its truth, `&&` beside `||` with no parentheses to say which
+    binds first -- is refused while the condition is read.
+
+    A path's value is a string the caller gives, and a path the condition
+    reads that is given no value is refused rather than read as GitHub's
+    empty value, so a caller that gives exactly the paths a condition may
+    read has one that reads anything else fail by name.
+    """
+
+    def __init__(self, text: str, where: str) -> None:
+        self.where = where
+        self.tokens = self._tokenize(text.strip())
+        self.position = 0
+        self.always = False
+        #: Every comparison the condition makes, as the path and the literal it compares.
+        self.comparisons: set[tuple[str, str]] = set()
+        self.tree: _Node | None = self._boolean(self._logical()) if self.tokens else None
+        assert self.position == len(self.tokens), f'{where}: {text!r} has text past its end'
+
+    @property
+    def paths(self) -> set[str]:
+        """Every property path the condition reads."""
+        return {path for path, _ in self.comparisons}
+
+    def runs(self, values: Mapping[str, str], succeeded: bool) -> bool:
+        """Whether the job or step runs, each path holding its value in `values` and `success()` answering `succeeded`.
+
+        `success()` is GitHub's: at a job, every job up its chain succeeded --
+        the jobs it needs and every job they depend on in turn, so a job
+        skipped or failed anywhere above stops it, which is how a skip
+        cascades down a chain; at a step, every step before it in its job.
+        """
+        missing = sorted(self.paths - values.keys())
+        assert not missing, f'{self.where}: reads {missing}, which have no value here'
+        value = True if self.tree is None else self._evaluate(self.tree, values)
+        return value if self.always else succeeded and value
+
+    def _tokenize(self, text: str) -> list[tuple[str, str]]:
+        tokens: list[tuple[str, str]] = []
+        position = 0
+        while text[position:].strip():
+            found = CONDITION_TOKEN.match(text, position)
+            assert found and found.lastgroup, f'{self.where}: {text[position:]!r} is not read here'
+            tokens.append((found.lastgroup, found.group(found.lastgroup)))
+            position = found.end()
+        return tokens
+
+    def _peek(self) -> tuple[str, str] | None:
+        return self.tokens[self.position] if self.position < len(self.tokens) else None
+
+    def _take(self, expected: tuple[str, str] | None = None) -> tuple[str, str]:
+        token = self._peek()
+        assert token is not None, f'{self.where}: the condition ends early'
+        assert expected is None or token == expected, f'{self.where}: expected {expected}, not {token}'
+        self.position += 1
+        return token
+
+    def _boolean(self, node: _Node) -> _Node:
+        assert node[0] in BOOLEAN_NODES, f'{self.where}: {node!r} is read for its truth, which is not modeled here'
+        return node
+
+    def _logical(self) -> _Node:
+        node = self._comparison()
+        operator: str | None = None
+        while (token := self._peek()) in {('operator', '&&'), ('operator', '||')}:
+            assert operator in {None, token[1]}, f'{self.where}: && beside || with no parentheses around either'
+            operator = token[1]
+            self._take()
+            node = (operator, self._boolean(node), self._boolean(self._comparison()))
+        return node
+
+    def _comparison(self) -> _Node:
+        node = self._primary()
+        while (token := self._peek()) in {('operator', '=='), ('operator', '!=')}:
+            self._take()
+            other = self._primary()
+            sides = {node[0]: node, other[0]: other}
+            assert sides.keys() == {'path', 'literal'}, f'{self.where}: {token[1]} between {node!r} and {other!r}'
+            path, literal = str(sides['path'][1]), str(sides['literal'][1])
+            self.comparisons.add((path, literal))
+            node = (token[1], path, literal)
+        return node
+
+    def _primary(self) -> _Node:
+        kind, text = self._take()
+        if (kind, text) == ('operator', '('):
+            node = self._logical()
+            self._take(('operator', ')'))
+            return node
+        if kind == 'string':
+            return ('literal', text[1:-1])
+        assert kind == 'name', f'{self.where}: {text!r} cannot start an operand'
+        if text == 'always':
+            self._take(('operator', '('))
+            self._take(('operator', ')'))
+            self.always = True
+            return ('always',)
+        path = [text]
+        while self._peek() == ('operator', '.'):
+            self._take()
+            kind, segment = self._take()
+            assert kind == 'name', f'{self.where}: {segment!r} is no property name'
+            path.append(segment)
+        assert len(path) > 1, f'{self.where}: {text!r} is not modeled here'
+        return ('path', '.'.join(path))
+
+    def _evaluate(self, node: _Node, values: Mapping[str, str]) -> bool:
+        match node:
+            case ('always',):
+                return True
+            case (('==' | '!=') as operator, str() as path, str() as literal):
+                return (values[path].casefold() == literal.casefold()) == (operator == '==')
+            case (('&&' | '||') as operator, left, right):
+                lhs = self._evaluate(cast('_Node', left), values)
+                rhs = self._evaluate(cast('_Node', right), values)
+                return (lhs and rhs) if operator == '&&' else (lhs or rhs)
+            case _:
+                raise AssertionError(f'{self.where}: unread node {node!r}')

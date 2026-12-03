@@ -33,6 +33,7 @@ import shutil
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import product
 from pathlib import Path
 from typing import Any, cast
 
@@ -42,6 +43,7 @@ import yaml
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from renovate_text import Json5Object, allowed_versions, as_python_spells_it, custom_manager, renovate_config
+from workflow_files import Condition
 
 from kluster.lib.state_backend import settings
 
@@ -578,8 +580,12 @@ def test_a_registry_that_does_not_answer_stops_the_job(tmp_path: Path) -> None:
 
 #: What pushes a tag, in a step of the workflow.
 PUSH = re.compile(r'\bbuildah\s+(?:manifest\s+)?push\b')
-PUBLISHED = "steps.conf.outputs.published != 'true'"
-ON_MAIN = "github.ref == 'refs/heads/main'"
+#: The conf step's answer to whether the registry serves the tag already.
+PUBLISHED = 'steps.conf.outputs.published'
+REF = 'github.ref'
+MAIN = 'refs/heads/main'
+#: A value no condition compares a path with, standing for every such value.
+UNNAMED = 'a value no condition names'
 
 
 @dataclass(frozen=True)
@@ -587,18 +593,32 @@ class Push:
     job: str
     step: str
     after_conf: bool
-    #: The conditions its job and its step both have to meet, or None where
-    #: either is anything but a plain conjunction, which is not read further.
-    conjuncts: list[str] | None
+    #: Its job's condition and its own, both of which GitHub requires to run it.
+    conditions: tuple[Condition, Condition]
 
+    def values(self, path: str) -> list[str]:
+        """Every value `path` can hold, as far as the conditions can tell two apart.
 
-def _conjuncts(condition: str) -> list[str] | None:
-    condition = condition.strip()
-    if condition.startswith('${{') and condition.endswith('}}'):
-        condition = condition[3:-2]
-    if '||' in condition or '(' in condition.replace('always()', ''):
-        return None
-    return [part.strip() for part in condition.split('&&') if part.strip()]
+        A condition only compares a path with a literal, so the values of a
+        path fall into the literals it is compared with and the rest, which no
+        comparison tells apart: each literal and `UNNAMED` cover them all.
+        """
+        compared = {literal for condition in self.conditions for read, literal in condition.comparisons if read == path}
+        assert UNNAMED not in compared, f'{self.job}: a condition compares {path} with {UNNAMED!r}'
+        return sorted(compared | {UNNAMED})
+
+    def runs_with(self, path: str, value: str) -> bool:
+        """Whether the step runs with `path` holding `value`, for some value of every other path its conditions read.
+
+        `success()` is taken to hold: a condition reads it only as the implicit
+        `success() && (...)`, so its failing can stop the step and never run it.
+        """
+        others = sorted({read for condition in self.conditions for read in condition.paths} - {path})
+        for combination in product(*(self.values(other) for other in others)):
+            given = {path: value, **dict(zip(others, combination, strict=True))}
+            if all(condition.runs(given, succeeded=True) for condition in self.conditions):
+                return True
+        return False
 
 
 def _pushes() -> list[Push]:
@@ -606,14 +626,16 @@ def _pushes() -> list[Push]:
     found: list[Push] = []
     for name, job in cast(dict[str, dict[str, Any]], _load(WORKFLOW)['jobs']).items():
         after_conf = False
-        job_conjuncts = _conjuncts(cast(str, job.get('if', '')))
         for step in cast(list[dict[str, Any]], job.get('steps', [])):
             if step.get('uses') == './.github/actions/image-conf' and step.get('id') == 'conf':
                 after_conf = True
             if PUSH.search(cast(str, step.get('run', ''))):
-                step_conjuncts = _conjuncts(cast(str, step.get('if', '')))
-                conjuncts = None if job_conjuncts is None or step_conjuncts is None else job_conjuncts + step_conjuncts
-                found.append(Push(name, cast(str, step.get('name', '')), after_conf, conjuncts))
+                where = f'images.yml: {name}'
+                conditions = (
+                    Condition(str(job.get('if', '')), where),
+                    Condition(str(step.get('if', '')), f'{where}: {step.get("name", "")}'),
+                )
+                found.append(Push(name, cast(str, step.get('name', '')), after_conf, conditions))
     return found
 
 
@@ -621,19 +643,17 @@ def test_every_push_is_held_by_the_published_check() -> None:
     """Every step that pushes runs only when its job's conf step found the tag unpublished.
 
     Read off the workflow rather than trusted to the two steps written today,
-    and read as a condition rather than a string: the check has to be one of
-    the terms every one of which must hold. A push added to the build step,
-    whose condition names the check beside an `||` that lets every pull
-    request through, would push over a published tag.
+    and read as GitHub evaluates the job's condition and the step's: no value
+    of anything else they read lets a push run on a tag the registry already
+    serves. A push added to the build step, whose condition names the check
+    beside an `||` that lets every pull request through, would push over a
+    published tag.
     """
     pushes = _pushes()
     assert len(pushes) >= 2, 'the census found neither the per-architecture push nor the manifest push'
     for push in pushes:
         assert push.after_conf, f'{push.job}: a push before the conf step: {push.step}'
-        assert push.conjuncts is not None, (
-            f'{push.job}: a push under a condition that is not a conjunction: {push.step}'
-        )
-        assert PUBLISHED in push.conjuncts, f'{push.job}: a push not held by the published check: {push.step}'
+        assert not push.runs_with(PUBLISHED, 'true'), f'{push.job}: a push not held by the published check: {push.step}'
 
 
 def test_only_main_publishes() -> None:
@@ -644,7 +664,8 @@ def test_only_main_publishes() -> None:
     group and stitch the same tag twice.
     """
     for push in _pushes():
-        assert push.conjuncts is not None and ON_MAIN in push.conjuncts, f'{push.job}: publishes off main: {push.step}'
+        off_main = [ref for ref in push.values(REF) if ref.casefold() != MAIN and push.runs_with(REF, ref)]
+        assert off_main == [], f'{push.job}: publishes off main, from {off_main}: {push.step}'
 
 
 # --------------------------------------------------------------------------
