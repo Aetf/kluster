@@ -28,11 +28,10 @@ a table of timings after the summary.
 The heap, the check and the command that carries them are one workaround
 layer, for a basedpyright defect whose symptom microsoft/pyright#5202
 describes. The layer is this module, `tests/test_typecheck.py`, the
-`typecheck` entry in `[project.scripts]` and in AGENTS.md's list of scripts,
-the sentences that say why the gate runs it (AGENTS.md's gate bullet, the
-Types step of `checks.yml`, the comment beside
-`reportUnnecessaryTypeIgnoreComment` in `pyproject.toml`, the exception in
-`tests/test_script_imports.py`), and every command line that runs it, which
+`typecheck` entry in `[project.scripts]`, the sentences that say why the gate
+runs it (AGENTS.md's gate bullet, the Types step of `checks.yml`, the comment
+beside `reportUnnecessaryTypeIgnoreComment` in `pyproject.toml`, the exception
+in `tests/test_script_imports.py`), and every command line that runs it, which
 `git grep -n 'run typecheck'` lists. Outside the repository, anything that
 admits a `typecheck` run by free memory is sized for `HEAP_MB`, and goes with
 the layer. The layer goes once basedpyright reports an unnecessary ignore in a

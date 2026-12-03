@@ -34,15 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
-from kluster.lib import dependency_sets, stack_environment
+from kluster.lib import dependency_sets, pulumi_engine, stack_environment
 from kluster.scripts import manual_run
-
-#: The two keys of Pulumi's secret envelope: the signature key, and the value
-#: it holds in every envelope. A file carries the value encrypted beside them
-#: as `ciphertext`; `pulumi stack export --show-secrets` carries it decrypted,
-#: JSON-encoded, as `plaintext`.
-SECRET_SIG = '4dabf18193072939515e22adb298388d'
-SECRET_MARK = '1b47061264138c4ac30d75fd1eb44270'
 
 #: The shortest string searched for as a secret. A value this short carries too
 #: little to be told apart from ordinary text in the file, so searching for it
@@ -185,11 +178,6 @@ def _state_by_members(state: object) -> object:
 # --------------------------------------------------------------------------
 # After a run: what the file would publish.
 # --------------------------------------------------------------------------
-
-
-def envelope(value: object) -> bool:
-    """Whether `value` is a secret envelope, encrypted or exported."""
-    return isinstance(value, dict) and cast('dict[str, object]', value).get(SECRET_SIG) == SECRET_MARK
 
 
 def _member(document: Mapping[str, Any], *keys: str) -> Any:
@@ -371,12 +359,12 @@ def _object(value: object) -> bool:
     A signed map is a secret, an asset, an archive or a resource reference,
     each a value of its own kind rather than an object to recurse into.
     """
-    return isinstance(value, dict) and SECRET_SIG not in cast('dict[str, object]', value)
+    return isinstance(value, dict) and pulumi_engine.SIGNATURE_KEY not in cast('dict[str, object]', value)
 
 
 def _clear(value: object) -> bool:
     """Whether `value`, where the engine marks it secret, is anything but an envelope or a null."""
-    return value is not None and not envelope(value)
+    return value is not None and not pulumi_engine.is_secret(value)
 
 
 def record(checkout: Path, stack: str) -> Path:
@@ -425,7 +413,7 @@ def _texts(document: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
 
 def _walk(value: object, owner: str, path: str) -> Iterator[tuple[str, str]]:
     """The strings under `value`, each named by its owner and its path in it."""
-    if envelope(value):
+    if pulumi_engine.is_secret(value):
         return
     if isinstance(value, str):
         yield f'{owner} {path}'.rstrip(), value
@@ -441,7 +429,7 @@ def _walk(value: object, owner: str, path: str) -> Iterator[tuple[str, str]]:
 
 def _envelopes(value: object, owner: str, path: str) -> Iterator[tuple[str, object]]:
     """The envelopes under `value`, each named by its owner and its path in it."""
-    if envelope(value):
+    if pulumi_engine.is_secret(value):
         yield f'{owner} {path}'.rstrip(), value
     elif isinstance(value, dict):
         for key, item in cast('dict[str, object]', value).items():

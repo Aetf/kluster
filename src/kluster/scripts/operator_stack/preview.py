@@ -13,13 +13,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from kluster.lib import pulumi_engine
+
 #: The step operations that change nothing: the engine's own `HasChanges` in
 #: `pkg/engine/update.go` counts every operation in a summary but these. A
 #: refresh's own steps are not in the summary at all.
 NO_CHANGE = frozenset({'same', 'read', 'discard', 'read-replacement'})
-
-#: The type of the resource every stack has, whose outputs are the stack's.
-STACK_TYPE = 'pulumi:pulumi:Stack'
 
 #: The operations whose outputs are what the provider answers now: a refresh's
 #: read of a resource the state holds, and an import's of one it does not. Each
@@ -114,7 +113,7 @@ def read_preview(printed: str) -> Preview:
                 )
         if (done := event.get('resOutputsEvent')) is not None:
             metadata = cast('dict[str, Any]', done.get('metadata') or {})
-            if metadata.get('type') == STACK_TYPE and metadata.get('op') != 'refresh':
+            if metadata.get('type') == pulumi_engine.STACK_TYPE and metadata.get('op') != 'refresh':
                 new = cast('dict[str, Any]', metadata.get('new') or {})
                 stack_outputs = dict(cast('dict[str, object]', new.get('outputs') or {}))
             elif metadata.get('op') in READS:

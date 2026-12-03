@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from kluster import conventions
+from kluster.lib import pulumi_engine
 
 CLOUD_NODES = 'kluster:cloud:CloudNodes'
 NODE_VOLUME = 'kluster:cloud:NodeVolume'
@@ -31,7 +32,6 @@ TALOS_DAY1 = 'kluster:talos:TalosDay1'
 HOMELAB_HOST = 'kluster:homelab:HomelabHost'
 #: The worker's Talos image, a dynamic resource, by the name its type ends in.
 FACTORY_IMAGE = 'FactoryImage'
-STACK = 'pulumi:pulumi:Stack'
 
 #: The worker's image and disk, by their logical names.
 WORKER_IMAGE = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}-nocloud'
@@ -50,7 +50,7 @@ SCOPE = re.compile(
             rf'::{_type(TALOS_DAY1)}(\$|::)',
             rf'::{_type(HOMELAB_HOST)}(::|\$libvirt:index/(domain|volume):)',
             rf'{FACTORY_IMAGE}::{re.escape(WORKER_IMAGE)}$',
-            rf'{_type(STACK)}::',
+            rf'{_type(pulumi_engine.STACK_TYPE)}::',
         )
     )
 )
