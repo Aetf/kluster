@@ -6,8 +6,11 @@ portal the gate asks (`kluster.components.apps.exposure.PORTAL`): the ExternalAu
 gated route asks one of its `ExtAuthz` endpoints before the request goes on.
 This component serves what `PORTAL` names -- its namespace, the Service and
 port, and each form's endpoint, whose name is the last element of the form's
-path (`gate_endpoints`) -- and the `ReferenceGrant` that lets a gated route in
-another namespace name that Service (declarative/cluster-infra.md §2).
+path (`gate_endpoints`) -- the `ReferenceGrant` that lets a gated route in
+another namespace name that Service (declarative/cluster-infra.md §2), and
+the allow that admits the gate's checks to the server's port from every node
+(`kluster.components.apps.exposure.check_allow`). That port serves nothing the
+portal's own route does not publish to the internet already.
 
 **The namespace is the legacy server's**, `serving-system`, because the
 ported ciphertexts open there alone (rfc-008 §4.6): `SECRETS`, the server's
@@ -68,7 +71,10 @@ fails, and a canary that stops running goes stale.
 outage of the home uplink, so every pod here runs at the home site, the
 canary's included, at the held priority and through its node's
 unreachability. The canary reads the gate on whatever node it runs on, since
-every node's Envoy carries the same `internet-gw` configuration. Its route
+every node's Envoy carries the same `internet-gw` configuration. The path of
+the check is not the same on every node: held at the home site with the
+server, the canary's check comes from another node, the path `check_allow`
+opens, only where the home site has more than one node. Its route
 has a home side on `lan`, which the component refuses an exposure without
 (`conventions.sso.portal_row`): the `dns` stack rewrites the portal's name to
 the `lan` VIP for a browser at home, and an OpenID Connect client's pod dials
@@ -98,7 +104,7 @@ from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
-from kluster.components.apps.exposure import PORTAL, Portal, gate_filter
+from kluster.components.apps.exposure import PORTAL, Portal, check_allow, gate_filter
 from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
@@ -748,6 +754,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     redis: k8s.apps.v1.Deployment
     redis_service: k8s.core.v1.Service
     grant: crds.gateway.v1.ReferenceGrant
+    checks: crds.cilium.v2.CiliumNetworkPolicy
     target: k8s.apps.v1.Deployment
     target_service: k8s.core.v1.Service
     canary_route: crds.gateway.v1.HTTPRoute
@@ -868,6 +875,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             ),
             opts=self.child_opts(),
         )
+        self.checks = check_allow(f'{name}-checks', PORTAL, selector=LABELS, opts=behind)
 
         self.redis = k8s.apps.v1.Deployment(
             f'{name}-redis',

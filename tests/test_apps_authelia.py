@@ -84,7 +84,7 @@ from kluster.components.apps.storage import claim_name
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Proxied, Route
 from kluster.conventions.sso import Factor
-from kluster.lib.k8s import sealed_ciphertext
+from kluster.lib.k8s import REMOTE_NODE_ENTITY, sealed_ciphertext
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -98,6 +98,7 @@ SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 GRANT = 'crds:gateway.networking.k8s.io/v1:ReferenceGrant'
+POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 VMRULE = type_token('VMRule')
 PASSWORD = 'random:index/randomPassword:RandomPassword'
 
@@ -255,6 +256,34 @@ def test_the_grant_lets_every_gated_routes_namespace_name_the_service_the_compon
             'namespace': found['metadata']['namespace'],
         } in grant['spec']['from']
     assert {'group': '', 'kind': 'Service', 'name': declared['metadata']['name']} in grant['spec']['to']
+
+
+def test_the_gates_checks_from_another_node_reach_the_port_the_gate_asks(portal: Recorder) -> None:
+    """Envoy asks the portal as its node, which another node's default-deny refuses, so one rule admits that node to the port alone.
+
+    The port is the one the server listens on behind the Service port every
+    gate names, and the pods are the ones that Service sends the check to.
+    """
+    declared = service(portal, PORTAL.service)
+    (port,) = declared['spec']['ports']
+    named = {it['name']: it['containerPort'] for it in container_of(portal)['ports']}
+    asked = {ext['backendRef']['port'] for _, ext in gated_routes(portal)}
+    rules = [
+        (policy, rule)
+        for policy in portal.of_type(POLICY)
+        if policy.inputs['metadata']['namespace'] == NAMESPACE
+        for spec in (policy.inputs.get('spec', {}), *policy.inputs.get('specs', []))
+        for rule in spec.get('ingress', [])
+    ]
+    (checks,) = [(policy, rule) for policy, rule in rules if REMOTE_NODE_ENTITY in rule.get('fromEntities', [])]
+    policy, rule = checks
+
+    assert asked == {port['port']}
+    assert policy.inputs['spec']['endpointSelector'] == {'matchLabels': declared['spec']['selector']}
+    assert rule == {
+        'fromEntities': [REMOTE_NODE_ENTITY],
+        'toPorts': [{'ports': [{'port': str(int(named[port['targetPort']])), 'protocol': port['protocol']}]}],
+    }
 
 
 def test_the_server_listens_on_the_portals_port_which_its_service_and_probes_reach(portal: Recorder) -> None:
