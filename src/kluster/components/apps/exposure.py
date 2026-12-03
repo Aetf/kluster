@@ -54,7 +54,10 @@ zone identifiers of its own (rfc-008 §5.5).
 The namespace the component installs into is `kluster.lib.k8s.application_namespace`,
 whose default-deny admits the Gateways' identity and the namespace's own
 pods. That is right for what a Gateway's Envoy forwards and drops every
-client of a raw port, which is why a `Port` brings its own allow.
+client of a raw port, which is why a `Port` brings its own allow. It also
+drops the gate's check from every node but the portal's, which Envoy asks as
+its node rather than under the Gateways' identity, which is why the portal's
+pods carry an allow of their own (`check_allow`).
 """
 
 from __future__ import annotations
@@ -97,7 +100,7 @@ from kluster.conventions.routes import (
     public_names,
     unwrapped,
 )
-from kluster.lib.k8s import lb_pool_labels
+from kluster.lib.k8s import REMOTE_NODE_ENTITY, lb_pool_labels
 from putils import async_output
 
 __all__ = (
@@ -110,6 +113,7 @@ __all__ = (
     'Fronts',
     'PortResources',
     'Portal',
+    'check_allow',
     'dialed_names',
     'expose',
     'gate_filter',
@@ -156,8 +160,9 @@ class Portal:
     Wave A1): its Service under this namespace, name and port, an `ExtAuthz`
     endpoint at each path -- the session form on the `CookieSession`
     strategy, the Basic form on `HeaderAuthorization` with the Basic scheme
-    alone -- and the `ReferenceGrant` that lets a route in an application's
-    namespace name the Service across namespaces.
+    alone -- the `ReferenceGrant` that lets a route in an application's
+    namespace name the Service across namespaces, and the allow that admits
+    the checks to the Service's pods (`check_allow`).
 
     **Below Cilium 1.20.2 a target that is not declared drops the gate
     rather than closing it.** There a filter whose Service is missing, or
@@ -270,6 +275,80 @@ def identity_stripped() -> crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs:
         request_header_modifier=crds.gateway.v1.HTTPRouteSpecRulesFiltersRequestHeaderModifierArgs(
             remove=list(PORTAL.identity_headers)
         ),
+    )
+
+
+def check_allow(
+    resource_name: str,
+    portal: Portal,
+    *,
+    selector: Mapping[str, str],
+    opts: pulumi.ResourceOptions | None = None,
+) -> crds.cilium.v2.CiliumNetworkPolicy:
+    """The allow admitting the gate's checks to the pods that serve `portal`: from another node, on the portal's port alone.
+
+    A Gateway's Envoy asks the portal (`gate_filter`) through its asynchronous
+    HTTP client
+    ([`ext_authz_http_impl.cc` L386](https://github.com/envoyproxy/envoy/blob/v1.39.5/source/extensions/filters/common/ext_authz/ext_authz_http_impl.cc#L386)),
+    and a connection that client opens carries none of the socket options
+    Cilium's listener filter puts on what Envoy forwards: the `ingress`
+    source address and the mark that carries its identity are options of the
+    downstream socket
+    ([`bpf_metadata.cc` L606-635](https://github.com/cilium/proxy/blob/8c73b2816bc8239e27f1fd53b271884688137459/cilium/bpf_metadata.cc#L606-L635)),
+    which an upstream connection inherits from the request's downstream
+    connection
+    ([`cluster_manager_impl.cc` L2049-2054](https://github.com/envoyproxy/envoy/blob/v1.39.5/source/common/upstream/cluster_manager_impl.cc#L2049-L2054)),
+    and the client's request has neither a downstream connection nor
+    upstream socket options of its own
+    ([`async_client_impl.h` L182](https://github.com/envoyproxy/envoy/blob/v1.39.5/source/common/http/async_client_impl.h#L182),
+    [L270](https://github.com/envoyproxy/envoy/blob/v1.39.5/source/common/http/async_client_impl.h#L270)).
+    So the check leaves Envoy, a process in its node's host network
+    namespace, as that node. On the node the pods run on that is
+    `host`, which the agent admits whatever the policies say
+    (`kluster.lib.k8s.application_namespace`); from every other node it is
+    `REMOTE_NODE_ENTITY`, which the namespace's default-deny refuses, and
+    Envoy then answers the gated request `403`. That is the entity this
+    admits, to the portal's port and its one transport.
+
+    The pods listen on `portal.port`, which the portal's Service forwards to
+    unchanged. Cilium tells the check by its node alone, so from another node
+    every process in that node's host network namespace reaches the port, and
+    a portal serves nothing on it that a client outside may not ask.
+
+    :param resource_name: The logical name, which carries the declaring
+        component's name.
+    :param selector: The labels of the pods that serve the portal, at least
+        one: an empty one selects every pod in the namespace, and is refused.
+    """
+    if not selector:
+        raise ValueError(
+            f"{resource_name}: the gate's checks need the pods that serve the portal, named by a label at least: "
+            'an empty selector would open every pod in the namespace to every node'
+        )
+    return crds.cilium.v2.CiliumNetworkPolicy(
+        resource_name,
+        metadata=k8s.meta.v1.ObjectMetaArgs(name='gate-checks', namespace=portal.namespace),
+        spec=crds.cilium.v2.CiliumNetworkPolicySpecArgs(
+            description=(
+                f"Admit the Gateways' external-auth checks, which Envoy asks as its node, to port {portal.port} alone."
+            ),
+            endpoint_selector=crds.cilium.v2.CiliumNetworkPolicySpecEndpointSelectorArgs(match_labels=dict(selector)),
+            ingress=[
+                crds.cilium.v2.CiliumNetworkPolicySpecIngressArgs(
+                    from_entities=[REMOTE_NODE_ENTITY],
+                    to_ports=[
+                        crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsArgs(
+                            ports=[
+                                crds.cilium.v2.CiliumNetworkPolicySpecIngressToPortsPortsArgs(
+                                    port=str(portal.port), protocol='TCP'
+                                )
+                            ]
+                        )
+                    ],
+                )
+            ],
+        ),
+        opts=opts,
     )
 
 

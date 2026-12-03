@@ -60,6 +60,7 @@ __all__ = (
     'NON_NODE_CLUSTER_RANGES',
     'POD_SECURITY_ENFORCE_LABEL',
     'PRIVATE_SPACE',
+    'REMOTE_NODE_ENTITY',
     'UNCONSTRAINED',
     'ApiClients',
     'ApplicationNamespace',
@@ -626,11 +627,14 @@ NON_NODE_CLUSTER_RANGES: tuple[IPv4Network | IPv6Network, ...] = (
     conventions.LAN_POOL.v6,
 )
 
-#: The identities Cilium gives a node, as a policy names them: `host` is the
-#: node a pod runs on, `remote-node` every other, the kube-apiserver's
-#: identity included
+#: The identity Cilium gives every node but the one a pod runs on, as a
+#: policy names it, the kube-apiserver's identity included
 #: ([`numericidentity.go` L430-433](https://github.com/cilium/cilium/blob/v1.20.4/pkg/identity/numericidentity.go#L430-L433)).
-NODE_ENTITIES = ('host', 'remote-node')
+REMOTE_NODE_ENTITY = 'remote-node'
+
+#: The identities Cilium gives a node, as a policy names them: `host` is the
+#: node a pod runs on, `REMOTE_NODE_ENTITY` every other.
+NODE_ENTITIES = ('host', REMOTE_NODE_ENTITY)
 
 #: The protocols a port rule names ports of; a rule that names ports matches
 #: no other protocol, ICMP among them
@@ -769,10 +773,12 @@ def application_namespace(
         policy's own
         ([`kubernetes.rst` L216-219](https://github.com/cilium/cilium/blob/v1.20.1/Documentation/security/policy/kubernetes.rst#L216-L219)),
         which is how the first peer reads. Any other peer -- a pod in
-        another namespace, a client at a raw port -- is refused until the
-        component declares an allow for it, as a policy of its own beside
-        this one, since Cilium admits what any policy selecting a pod
-        allows. The one peer no policy decides is the pod's own node, which
+        another namespace, a client at a raw port, the check a Gateway's
+        Envoy asks an external-auth server from another node, which carries
+        that node's identity rather than `INGRESS_ENTITY` -- is refused
+        until the component declares an allow for it, as a policy of its
+        own beside this one, since Cilium admits what any policy selecting
+        a pod allows. The one peer no policy decides is the pod's own node, which
         the agent admits whatever the policies say: `allow-localhost` is
         `auto`, which is `always` under Kubernetes
         ([`config.go` L69-70](https://github.com/cilium/cilium/blob/v1.20.1/pkg/option/config.go#L69-L70)),
