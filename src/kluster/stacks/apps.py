@@ -27,10 +27,10 @@ handed the providers, its sealed values, and, where it is exposed, its
     in and the mapping lacks stops it naming the zone
     (`kluster.components.apps.exposure.public_records`).
 
-The applications wired are the mail relay and the portal, the portal's
-claim receiving the legacy server's until the server starts on it (rfc-008
-§5.2). A sealed value is a plain value of this stack's configuration, under
-the one key `conventions.sealed.CONFIG_KEY`, read out per value by its census
+The applications wired are the mail relay and the portal, whose server
+runs on a copy of the legacy server's claim (rfc-008 §5.2). A sealed value
+is a plain value of this stack's configuration, under the one key
+`conventions.sealed.CONFIG_KEY`, read out per value by its census
 row or its ported Secret (`kluster.lib.k8s.sealed_ciphertext`) and handed to
 the component that declares it (rfc-007 §6.2); one the stack does not hold
 stops the run, naming it. No two exposures the program wires publish one name
@@ -139,9 +139,6 @@ async def main() -> None:
             gated=(),
             fronts=fronts,
             zone_ids=zone_ids,
-            # The receiver runs in the server's place while the legacy claim
-            # is streamed in (rfc-008 §5.2).
-            receiving=True,
             opts=opts,
         ),
     ]
