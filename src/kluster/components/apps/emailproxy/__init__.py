@@ -55,11 +55,10 @@ import pulumi
 import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
+from kluster import conventions
 from kluster.components.apps import Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
-from kluster.conventions.backup import STANDARD
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Port
 from kluster.lib import templates
 from kluster.lib.k8s import ApplicationNamespace, PortedSecret, application_namespace, sealed_value
@@ -133,7 +132,7 @@ def _port(exposure: Exposure) -> Port:
             f'and {len(exposure.routes)} route rows'
         )
     (row,) = exposure.ports
-    if row.transports is not Transports.TCP:
+    if row.transports is not conventions.Transports.TCP:
         raise ValueError(
             f'emailproxy serves IMAP over TCP alone, and its port {row.name!r} is on {row.transports.value}'
         )
@@ -245,7 +244,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
             f'{name}-cache',
             'cache',
             _CACHE_SIZE,
-            backed(STANDARD, writer_key, databases=(), images=spot_restore),
+            backed(conventions.STANDARD, writer_key, databases=(), images=spot_restore),
             namespace=NAMESPACE,
             uid=USER,
             constraints=self.constraints,

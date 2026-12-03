@@ -13,7 +13,6 @@ from kluster.components.apps import jellyfin as jellyfin_app
 from kluster.components.apps.jellyfin import Jellyfin
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
     PROXIED,
     REWRITE,
@@ -39,7 +38,7 @@ FRONTS = Fronts(
 ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id'}
 
 ROUTE = Route('jf-tube', internet=PROXIED, media=REWRITE)
-DISCOVERY = Port('jf-find', 7359, Transports.UDP, media=Heard())
+DISCOVERY = Port('jf-find', 7359, conventions.Transports.UDP, media=Heard())
 
 IMAGE = ImagePin('registry.example.invalid/jellyfin', 'v9.9.9', f'sha256:{"1" * 64}')
 

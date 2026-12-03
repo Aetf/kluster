@@ -56,8 +56,6 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.monitoring import memory
-from kluster.conventions.backup import metrics_repo_path
-from kluster.conventions.providers import OCI_BLOCKSTORE_METRICS
 from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import templates
 from kluster.lib.monitoring.jobs import ETCD_JOB
@@ -202,7 +200,7 @@ class Store:
     @property
     def repository(self) -> str:
         """Where its backup is in the bucket."""
-        return metrics_repo_path(conventions.MONITORING_NAMESPACE, self.name)
+        return conventions.metrics_repo_path(conventions.MONITORING_NAMESPACE, self.name)
 
     @property
     def record(self) -> str | None:
@@ -266,7 +264,7 @@ HISTORY_CLASS: tuple[Kept, ...] = (
         '|kube_pod_info'
     ),
     Kept('apiserver_request_total|apiserver_current_inflight_requests'),
-    Kept(f'kluster:.*|{OCI_BLOCKSTORE_METRICS}_.*'),
+    Kept(f'kluster:.*|{conventions.OCI_BLOCKSTORE_METRICS}_.*'),
 )
 
 #: Families of the class's patterns it keeps none of: etcd's debugging series,

@@ -82,6 +82,7 @@ from collections.abc import Mapping, Sequence
 import pulumi
 import pulumi_kubernetes as k8s
 
+from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.storage import (
@@ -94,8 +95,6 @@ from kluster.components.apps.storage import (
     claim,
     nas_claim,
 )
-from kluster.conventions.backup import STANDARD
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Port
 from kluster.lib import templates
 from kluster.lib.k8s import ApplicationNamespace, application_namespace
@@ -182,7 +181,7 @@ _MERGE = 'config-merge.sh'
 _MERGE_SOURCE = f'shell/{_MERGE}'
 
 
-def _schemes(transports: Transports) -> tuple[str, ...]:
+def _schemes(transports: conventions.Transports) -> tuple[str, ...]:
     """syncthing's listener schemes for a row's transports: TCP's own, and QUIC over UDP."""
     return tuple(scheme for scheme, protocol in (('tcp', 'tcp'), ('quic', 'udp')) if protocol in transports.protocols)
 
@@ -314,7 +313,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
             f'{name}-state',
             'state',
             _STATE_SIZE,
-            backed(STANDARD, writer_key, databases=(Database(Engine.SQLITE, _INDEX),), images=spot_restore),
+            backed(conventions.STANDARD, writer_key, databases=(Database(Engine.SQLITE, _INDEX),), images=spot_restore),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.sync.constraints,

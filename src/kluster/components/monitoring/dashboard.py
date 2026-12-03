@@ -36,7 +36,6 @@ from collections.abc import Sequence
 from typing import Any
 
 from kluster import conventions
-from kluster.conventions.backup import duration
 from kluster.lib.monitoring.readings import READINGS, Bound, Budget, Reading, Resource, Summary
 
 __all__ = (
@@ -202,7 +201,7 @@ def _rows(datasource: dict[str, str]) -> list[dict[str, Any]]:
 def model(datasource: str) -> dict[str, Any]:
     """The dashboard, every panel reading the datasource whose identifier is `datasource`."""
     source = {'type': 'prometheus', 'uid': datasource}
-    offset = duration(DEFAULT_OFFSET)
+    offset = conventions.duration(DEFAULT_OFFSET)
     return {
         'uid': UID,
         'title': TITLE,

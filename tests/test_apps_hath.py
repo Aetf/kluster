@@ -38,9 +38,6 @@ from kluster import conventions
 from kluster.components.apps import hath as hath_app
 from kluster.components.apps.exposure import LB_IPAM_IPS, WORLD_ENTITY
 from kluster.components.apps.hath import Hath, Stage
-from kluster.conventions.backup import BACKED_NAMESPACES
-from kluster.conventions.cloud import NodeVolumeEntry
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import REWRITE, Balancer, Exposure, Host, Port, Route, SiteForward, Vip
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
@@ -204,7 +201,7 @@ def test_nothing_backs_the_cache_up_and_the_namespace_is_no_backed_one(declared:
     """The cache's redundancy is the network's, so the claim takes `off`: no restic source, no repository, and no writer key to mint."""
     assert [it for it in in_namespace(declared, SOURCE) if 'restic' in it['spec']] == []
     assert [it['metadata']['name'] for it in in_namespace(declared, SEALED)] == [hath_app.PORTED.name]
-    assert hath_app.NAMESPACE not in BACKED_NAMESPACES
+    assert hath_app.NAMESPACE not in conventions.BACKED_NAMESPACES
 
 
 def test_the_cache_is_seeded_from_the_legacy_clients_directory_read_only(declared: Recorder) -> None:
@@ -252,7 +249,9 @@ def test_every_directory_the_client_is_handed_is_a_directory_of_the_cache_claim(
 
 def test_a_cache_volume_off_the_dedicated_node_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """The client is reached at the dedicated node's address, and would run where its volume is."""
-    monkeypatch.setattr(conventions, 'NODE_VOLUMES', {hath_app.CACHE_VOLUME: NodeVolumeEntry(node='cp2', size_gb=55)})
+    monkeypatch.setattr(
+        conventions, 'NODE_VOLUMES', {hath_app.CACHE_VOLUME: conventions.NodeVolumeEntry(node='cp2', size_gb=55)}
+    )
 
     with pytest.raises(ValueError, match=r'must follow the dedicated VIP \(`FOLLOWS_DEDICATED_VIP`\)'):
         declare()
@@ -323,7 +322,8 @@ def test_the_client_listens_on_the_port_its_service_at_the_dedicated_address_for
     [
         pytest.param(Exposure(routes=(Route('hh-web', lan=REWRITE),), ports=(SERVE,)), id='a-route'),
         pytest.param(
-            Exposure(ports=(SERVE, Port('hh-other', 60124, Transports.TCP, lan=Vip('hh-other')))), id='two-ports'
+            Exposure(ports=(SERVE, Port('hh-other', 60124, conventions.Transports.TCP, lan=Vip('hh-other')))),
+            id='two-ports',
         ),
     ],
 )
@@ -342,11 +342,11 @@ def test_an_exposure_other_than_one_raw_port_is_refused(exposure: Exposure) -> N
 def test_a_port_at_any_front_but_the_dedicated_one_is_refused(internet: Balancer | SiteForward) -> None:
     """The network tests the port at the address the client's calls leave from, which only the dedicated front is."""
     with pytest.raises(ValueError, match="the dedicated node's own"):
-        declare(exposure=Exposure(ports=(Port('hh-serve', 60123, Transports.TCP, internet=internet),)))
+        declare(exposure=Exposure(ports=(Port('hh-serve', 60123, conventions.Transports.TCP, internet=internet),)))
 
 
-@pytest.mark.parametrize('transports', [Transports.UDP, Transports.TCP_AND_UDP])
-def test_a_port_on_another_transport_is_refused(transports: Transports) -> None:
+@pytest.mark.parametrize('transports', [conventions.Transports.UDP, conventions.Transports.TCP_AND_UDP])
+def test_a_port_on_another_transport_is_refused(transports: conventions.Transports) -> None:
     with pytest.raises(ValueError, match='over TCP alone'):
         declare(exposure=Exposure(ports=(Port('hh-serve', 60123, transports, internet=SERVE.internet),)))
 

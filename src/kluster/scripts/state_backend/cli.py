@@ -21,7 +21,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from kluster.conventions import CompartmentMissing
+from kluster import conventions
 from kluster.lib import config as lib_config
 from kluster.lib import stack_environment
 from kluster.lib.pulumi_cli import PulumiRefused
@@ -51,7 +51,7 @@ log = logging.getLogger(__name__)
 #: gets the line rather than the traceback.
 REFUSALS = (
     AgeError,
-    CompartmentMissing,
+    conventions.CompartmentMissing,
     EscrowError,
     KdbxError,
     PulumiRefused,

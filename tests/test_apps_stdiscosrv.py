@@ -25,7 +25,6 @@ from kluster.components.apps import stdiscosrv as stdiscosrv_app
 from kluster.components.apps.exposure import WORLD_ENTITY
 from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.certificates import ISSUER
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
     REWRITE,
     Balancer,
@@ -257,13 +256,13 @@ def test_a_route_row_but_a_redirect_is_refused(row: Passthrough | Route) -> None
 
 
 def test_an_exposure_without_exactly_one_port_is_refused() -> None:
-    other = Port('st-other', 8445, Transports.TCP, internet=Balancer((Host('st-other'),)))
+    other = Port('st-other', 8445, conventions.Transports.TCP, internet=Balancer((Host('st-other'),)))
     with pytest.raises(ValueError, match='listens on one port'):
         declare(Exposure(ports=(FIND, other)))
 
 
-@pytest.mark.parametrize('transports', [Transports.UDP, Transports.TCP_AND_UDP])
-def test_a_port_on_any_transport_but_tcp_is_refused(transports: Transports) -> None:
+@pytest.mark.parametrize('transports', [conventions.Transports.UDP, conventions.Transports.TCP_AND_UDP])
+def test_a_port_on_any_transport_but_tcp_is_refused(transports: conventions.Transports) -> None:
     with pytest.raises(ValueError, match='over TCP alone'):
         declare(Exposure(ports=(Port('st-find', 8444, transports, internet=Balancer((Host('st-find'),))),)))
 
@@ -274,4 +273,4 @@ def test_a_port_on_any_transport_but_tcp_is_refused(transports: Transports) -> N
 def test_a_port_dialed_at_no_name_is_refused(internet: Balancer | Dedicated) -> None:
     """Its certificate is for the names a device dials, and a port with none leaves it nothing to be issued for."""
     with pytest.raises(ValueError, match='names no host'):
-        declare(Exposure(ports=(Port('st-find', 8444, Transports.TCP, internet=internet),)))
+        declare(Exposure(ports=(Port('st-find', 8444, conventions.Transports.TCP, internet=internet),)))

@@ -30,8 +30,6 @@ from mock_monitor import Recorder, declaring, run_with
 from kluster import conventions
 from kluster.components.apps import emailproxy as emailproxy_app
 from kluster.components.apps.emailproxy import EmailProxy
-from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import REWRITE, Dedicated, Exposure, Port, Route, Vip
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
@@ -277,7 +275,7 @@ def test_the_account_is_the_sealed_one_signed_in_with_the_sealed_client(declared
 
 
 def test_the_namespace_is_one_whose_writer_key_is_sealed() -> None:
-    assert BackupFamily.VOLSYNC in BACKED_NAMESPACES[emailproxy_app.NAMESPACE]
+    assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[emailproxy_app.NAMESPACE]
 
 
 def test_the_cache_is_backed_up_and_read_by_a_mover_as_the_pod(declared: Recorder) -> None:
@@ -310,7 +308,8 @@ def test_a_ciphertext_of_other_keys_is_refused(config: dict[str, str]) -> None:
     [
         pytest.param(Exposure(routes=(Route('ep-web', lan=REWRITE),), ports=(MAIL,)), id='a-route'),
         pytest.param(
-            Exposure(ports=(MAIL, Port('ep-other', 1995, Transports.TCP, lan=Vip('ep-other')))), id='two-ports'
+            Exposure(ports=(MAIL, Port('ep-other', 1995, conventions.Transports.TCP, lan=Vip('ep-other')))),
+            id='two-ports',
         ),
     ],
 )
@@ -322,11 +321,11 @@ def test_an_exposure_other_than_one_raw_port_is_refused(exposure: Exposure) -> N
 def test_a_port_dialed_at_no_name_is_refused() -> None:
     """The certificate the proxy serves names the port's names, and a dedicated front gives it none."""
     with pytest.raises(ValueError, match='dialed at no name'):
-        declare(exposure=Exposure(ports=(Port('ep-mail', 1994, Transports.TCP, internet=Dedicated()),)))
+        declare(exposure=Exposure(ports=(Port('ep-mail', 1994, conventions.Transports.TCP, internet=Dedicated()),)))
 
 
-@pytest.mark.parametrize('transports', [Transports.UDP, Transports.TCP_AND_UDP])
-def test_a_port_on_another_transport_is_refused(transports: Transports) -> None:
+@pytest.mark.parametrize('transports', [conventions.Transports.UDP, conventions.Transports.TCP_AND_UDP])
+def test_a_port_on_another_transport_is_refused(transports: conventions.Transports) -> None:
     """IMAP is carried on TCP, and a Service and an allow on UDP would stand in front of no listener."""
     with pytest.raises(ValueError, match='over TCP alone'):
         declare(exposure=Exposure(ports=(Port('ep-mail', 1994, transports, lan=Vip('ep-mail')),)))

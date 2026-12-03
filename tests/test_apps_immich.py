@@ -65,7 +65,6 @@ from kluster.components.apps.immich import APPLICATION_SQL, CONFIG, Immich
 from kluster.components.apps.immich import watchdog as watchdog_layer
 from kluster.components.gpu import GPU_RESOURCE
 from kluster.components.monitoring.operator_objects import type_token
-from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -370,10 +369,10 @@ def test_the_server_reaches_the_machine_learning_service_by_its_service(declared
 
 def test_the_namespace_backs_up_by_the_families_its_census_row_names(declared: Recorder) -> None:
     """A family the row names has its writer key sealed into the namespace, and one it does not name has none to write with."""
-    families = BACKED_NAMESPACES[immich_app.NAMESPACE]
+    families = conventions.BACKED_NAMESPACES[immich_app.NAMESPACE]
 
-    assert (in_namespace(declared, SOURCE) != []) == (BackupFamily.VOLSYNC in families)
-    assert (in_namespace(declared, CLUSTER) != []) == (BackupFamily.BARMAN in families)
+    assert (in_namespace(declared, SOURCE) != []) == (conventions.BackupFamily.VOLSYNC in families)
+    assert (in_namespace(declared, CLUSTER) != []) == (conventions.BackupFamily.BARMAN in families)
 
 
 def test_the_library_is_the_exports_media_root_writable_where_the_server_is_told_it_is(declared: Recorder) -> None:

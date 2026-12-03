@@ -77,12 +77,8 @@ from kluster.components.monitoring.rules import (
     kubeconfig_copy,
     target_down,
 )
-from kluster.conventions import backup, schedule
+from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
-from kluster.conventions.backup import BackupFamily
-from kluster.conventions.cluster import KUBECONFIG_ALERT_MARGIN, KUBECONFIG_RENEWAL
-from kluster.conventions.outputs import BOOT_VOLUME
-from kluster.conventions.providers import OCI_BLOCKSTORE_METRICS
 from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
@@ -113,7 +109,7 @@ STACK = 'monitoring'
 METRICS_SERVER = 'monitoring-metrics-server'
 
 WEBHOOK = conventions.sealed.ALERT_WEBHOOK
-WRITER_KEY = conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, BackupFamily.VM)
+WRITER_KEY = conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, conventions.BackupFamily.VM)
 
 #: The label Talos puts on every control plane node and on no other
 #: (`node_label_spec.go` L83-85 at Talos v1.13.9).
@@ -1403,7 +1399,7 @@ def test_a_recorded_series_is_read_from_the_jobs_its_recording_rule_reads() -> N
 
 def test_an_imported_series_is_read_from_no_scrape_job() -> None:
     """OCI's series are written by the pull, which its own scheduled-job rows watch, and no target stands for them."""
-    metric = f'{OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs'
+    metric = f'{conventions.OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs'
 
     assert inputs(f'{metric} > 0', _scrape_jobs()) == frozenset()
 
@@ -1629,7 +1625,7 @@ def test_the_kubeconfig_copys_rule_fires_from_the_margin_before_its_certificate_
     assert str(tree.op) == '>'
     assert isinstance(tree.lhs, promql_parser.Call) and str(tree.lhs) == 'vector(time())', rule['expr']
     assert isinstance(tree.rhs, promql_parser.NumberLiteral), rule['expr']
-    assert dt.datetime.fromtimestamp(tree.rhs.val, dt.UTC) == NOT_AFTER - KUBECONFIG_ALERT_MARGIN
+    assert dt.datetime.fromtimestamp(tree.rhs.val, dt.UTC) == NOT_AFTER - conventions.KUBECONFIG_ALERT_MARGIN
     assert rule['labels'][TIER_LABEL] == Tier.ACTIONABLE.value
     assert 'for' not in rule
 
@@ -1646,7 +1642,7 @@ def test_the_alert_margin_lies_inside_the_renewal_window() -> None:
     Fired earlier, the apply its playbook asks for would issue nothing, and
     the sync after it would find nothing new to copy.
     """
-    assert dt.timedelta(0) < KUBECONFIG_ALERT_MARGIN < KUBECONFIG_RENEWAL
+    assert dt.timedelta(0) < conventions.KUBECONFIG_ALERT_MARGIN < conventions.KUBECONFIG_RENEWAL
 
 
 # -- The workaround layer: what it gives up ---------------------------------------------
@@ -2946,7 +2942,7 @@ class _WiredDatabase(Component, pulumi_type='kluster:test:WiredDatabase'):
             f'{name}-database',
             'a-database',
             1,
-            backup.STANDARD,
+            conventions.STANDARD,
             namespace=WIRED_NAMESPACE,
             image=image,
             dbname='app',
@@ -3064,7 +3060,7 @@ def test_each_row_raises_a_stale_and_a_failed_alert_on_its_cronjob_naming_its_pl
         assert set(reading) == {f'{job.alert}Stale', f'{job.alert}Failed'}, job.cronjob
         stale, failed = reading[f'{job.alert}Stale'], reading[f'{job.alert}Failed']
 
-        assert stale['expr'].endswith(f'> {backup.duration(backup.max_age(job.period))}'), stale['expr']
+        assert stale['expr'].endswith(f'> {conventions.duration(conventions.max_age(job.period))}'), stale['expr']
         assert 'for' not in stale
         assert _duration(failed['for']) == job.deadline
 
@@ -3277,7 +3273,7 @@ def test_a_database_the_program_declares_yields_the_series_its_class_reads_its_l
     for name, (labels, _) in published.items():
         assert (labels['namespace'], labels['name']) == (WIRED_NAMESPACE, store['metadata']['name']), name
         reading = [rule['labels'][rules.CLASS_LABEL] for rule in freshness if _selects(rule, name, labels)]
-        assert reading == [backup.STANDARD.name], name
+        assert reading == [conventions.STANDARD.name], name
 
 
 def _row(
@@ -3410,7 +3406,7 @@ def test_the_key_is_declared_where_the_pull_reads_it_as_the_files_the_program_op
 def _census() -> set[tuple[str, str]]:
     """Every volume the census declares: each cloud node's boot volume, and each node volume on its node."""
     return {
-        *((node, BOOT_VOLUME) for node in conventions.CLOUD_NODES),
+        *((node, conventions.BOOT_VOLUME) for node in conventions.CLOUD_NODES),
         *((entry.attached_node, name) for name, entry in conventions.NODE_VOLUMES.items()),
     }
 
@@ -3451,7 +3447,11 @@ def test_every_series_the_pull_writes_is_kept_by_the_history_store(applied: Run)
     relabeling = _history_write(applied)['inlineUrlRelabelConfig']
 
     for metric in oci_pull.METRICS:
-        series = {'__name__': f'{OCI_BLOCKSTORE_METRICS}_{metric}', 'node': 'cp1', 'volume': BOOT_VOLUME}
+        series = {
+            '__name__': f'{conventions.OCI_BLOCKSTORE_METRICS}_{metric}',
+            'node': 'cp1',
+            'volume': conventions.BOOT_VOLUME,
+        }
         assert _relabel(series, relabeling) is not None, metric
 
 
@@ -3460,11 +3460,16 @@ def test_a_declared_volume_physical_published_no_ocid_for_is_refused_by_name() -
     from kluster.components.monitoring import oci_metrics
 
     (name, entry), *_ = conventions.NODE_VOLUMES.items()
-    published = {node: {BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}'} for node in conventions.CLOUD_NODES}
+    published = {
+        node: {conventions.BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}'} for node in conventions.CLOUD_NODES
+    }
 
     with pytest.raises(oci_metrics.VolumeUnpublished) as refused:
         _ = oci_metrics.targets(
-            published, nodes=conventions.CLOUD_NODES, boot_volume=BOOT_VOLUME, node_volumes=conventions.NODE_VOLUMES
+            published,
+            nodes=conventions.CLOUD_NODES,
+            boot_volume=conventions.BOOT_VOLUME,
+            node_volumes=conventions.NODE_VOLUMES,
         )
 
     assert refused.value.target == oci_metrics.Target(entry.attached_node, name)
@@ -3478,7 +3483,7 @@ def test_a_volume_physical_published_that_the_census_does_not_declare_is_not_pul
 
     published = {
         node: {
-            BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}',
+            conventions.BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}',
             'undeclared': f'ocid1.volume.oc1.phx.undeclared-{node}',
             **{
                 name: f'ocid1.volume.oc1.phx.{name}'
@@ -3490,7 +3495,10 @@ def test_a_volume_physical_published_that_the_census_does_not_declare_is_not_pul
     }
 
     targets = oci_metrics.targets(
-        published, nodes=conventions.CLOUD_NODES, boot_volume=BOOT_VOLUME, node_volumes=conventions.NODE_VOLUMES
+        published,
+        nodes=conventions.CLOUD_NODES,
+        boot_volume=conventions.BOOT_VOLUME,
+        node_volumes=conventions.NODE_VOLUMES,
     )
 
     assert {(it.node, it.volume) for it in targets.values()} == _census()

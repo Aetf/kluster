@@ -67,9 +67,11 @@ from kluster.components.dns.base import overlay_records
 from kluster.components.dns.record import Block, zone_records
 from kluster.components.dns.rewrites import gateway_rewrites, legacy_vhost_rewrites
 from kluster.components.gateway import container
-from kluster.conventions import backup, identity, routes, sso
-from kluster.conventions.cluster import Transports
-from kluster.conventions.outputs import BOOT_VOLUME
+from kluster.conventions import (
+    backup,  # noqa: TID251 -- the census reads the module's namespace, not a name it declares
+    routes,
+    sso,
+)
 from kluster.lib import k8s as lib_k8s
 from kluster.scripts.credentials import cli, pulumi_config, slots
 
@@ -426,7 +428,7 @@ def test_no_volume_takes_the_boot_volumes_name() -> None:
     would call a block volume the boot volume, or the reverse.
     """
     assert conventions.NODE_VOLUMES
-    assert BOOT_VOLUME not in conventions.NODE_VOLUMES
+    assert conventions.BOOT_VOLUME not in conventions.NODE_VOLUMES
 
 
 def test_a_volume_is_mounted_under_its_own_name() -> None:
@@ -713,7 +715,9 @@ def test_a_name_a_row_publishes_is_one_dns_label_that_fits() -> None:
 
     assert misshapen(_census()) == set()
     assert misshapen(_census(_of(routes.Route('photos.ucw.phd', internet=routes.PROXIED)))) == {'photos.ucw.phd'}
-    assert misshapen(_census(_of(routes.Port('p', 1, Transports.TCP, lan=routes.Vip(too_long))))) == {too_long}
+    assert misshapen(_census(_of(routes.Port('p', 1, conventions.Transports.TCP, lan=routes.Vip(too_long))))) == {
+        too_long
+    }
 
 
 def test_a_row_is_published_in_the_primary_zone_alone_unless_it_says_otherwise() -> None:
@@ -731,13 +735,13 @@ def test_a_row_is_published_in_the_primary_zone_alone_unless_it_says_otherwise()
 _REDIRECT = routes.PortRedirect('find', 8443, internet=REASON, lan=routes.REWRITE)
 _BALANCER = routes.Balancer()
 _HOME = routes.Vip('find')
-_TARGET = routes.Port('find', 8443, Transports.TCP, internet=_BALANCER, lan=_HOME)
+_TARGET = routes.Port('find', 8443, conventions.Transports.TCP, internet=_BALANCER, lan=_HOME)
 
 
 def _redirected(
     *,
     port: int = _TARGET.port,
-    transports: Transports = _TARGET.transports,
+    transports: conventions.Transports = _TARGET.transports,
     internet: routes.Balancer | routes.Dedicated | None = _BALANCER,
     lan: routes.Vip | None = _HOME,
     media: routes.Vip | None = None,
@@ -774,8 +778,8 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         lambda: routes.PortRedirect('syncapi', 8443, internet=REASON),
     ),
     'a raw port on no Gateway': (
-        lambda: routes.Port('imap', 1993, Transports.TCP),
-        lambda: routes.Port('imap', 1993, Transports.TCP, lan=routes.Vip('imap')),
+        lambda: routes.Port('imap', 1993, conventions.Transports.TCP),
+        lambda: routes.Port('imap', 1993, conventions.Transports.TCP, lan=routes.Vip('imap')),
     ),
     'an exposure with nothing in it': (
         lambda: routes.Exposure(),
@@ -790,8 +794,8 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         lambda: routes.Passthrough('syncapi', media=routes.REWRITE),
     ),
     'a raw port on lan and media': (
-        lambda: routes.Port('cast', 8009, Transports.TCP, lan=routes.Vip('cast'), media=routes.Vip('cast')),
-        lambda: routes.Port('cast', 8009, Transports.TCP, media=routes.Vip('cast')),
+        lambda: routes.Port('cast', 8009, conventions.Transports.TCP, lan=routes.Vip('cast'), media=routes.Vip('cast')),
+        lambda: routes.Port('cast', 8009, conventions.Transports.TCP, media=routes.Vip('cast')),
     ),
     'an empty reason': (lambda: routes.Direct(''), lambda: routes.Direct('a reason')),
     'a route in no zone': (
@@ -834,7 +838,7 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
     'a device beside a raw port': (
         lambda: routes.Exposure(
             routes=(routes.Route('haos', internet=routes.PROXIED),),
-            ports=(routes.Port('p', 1, Transports.TCP, lan=routes.Vip('p')),),
+            ports=(routes.Port('p', 1, conventions.Transports.TCP, lan=routes.Vip('p')),),
             device=routes.Device(conventions.HOME_ASSISTANT.v4, 8123),
         ),
         lambda: routes.Exposure(
@@ -863,16 +867,16 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         ),
     ),
     'a raw port with no name': (
-        lambda: routes.Port('', 1993, Transports.TCP, lan=routes.Vip('imap')),
-        lambda: routes.Port('imap', 1993, Transports.TCP, lan=routes.Vip('imap')),
+        lambda: routes.Port('', 1993, conventions.Transports.TCP, lan=routes.Vip('imap')),
+        lambda: routes.Port('imap', 1993, conventions.Transports.TCP, lan=routes.Vip('imap')),
     ),
     'a raw port on port 0': (
-        lambda: routes.Port('imap', 0, Transports.TCP, lan=routes.Vip('imap')),
-        lambda: routes.Port('imap', 65535, Transports.TCP, lan=routes.Vip('imap')),
+        lambda: routes.Port('imap', 0, conventions.Transports.TCP, lan=routes.Vip('imap')),
+        lambda: routes.Port('imap', 65535, conventions.Transports.TCP, lan=routes.Vip('imap')),
     ),
     'a raw port past the sixteen bits': (
-        lambda: routes.Port('imap', 65536, Transports.TCP, lan=routes.Vip('imap')),
-        lambda: routes.Port('imap', 1, Transports.TCP, lan=routes.Vip('imap')),
+        lambda: routes.Port('imap', 65536, conventions.Transports.TCP, lan=routes.Vip('imap')),
+        lambda: routes.Port('imap', 1, conventions.Transports.TCP, lan=routes.Vip('imap')),
     ),
     'a device on port 0': (
         lambda: routes.Device(conventions.HOME_ASSISTANT.v4, 0),
@@ -887,8 +891,8 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         lambda: routes.Heard(ipaddress.IPv4Address('239.255.255.250')),
     ),
     'a heard side on a port served on TCP': (
-        lambda: routes.Port('discovery', 7359, Transports.TCP_AND_UDP, media=routes.Heard()),
-        lambda: routes.Port('discovery', 7359, Transports.UDP, media=routes.Heard()),
+        lambda: routes.Port('discovery', 7359, conventions.Transports.TCP_AND_UDP, media=routes.Heard()),
+        lambda: routes.Port('discovery', 7359, conventions.Transports.UDP, media=routes.Heard()),
     ),
     'a redirect to a port its exposure lacks': (
         lambda: _redirected(port=8444),
@@ -906,7 +910,7 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         lambda: _redirected(internet=None),
         lambda: routes.Exposure(
             routes=(routes.PortRedirect('find', 8443, lan=routes.REWRITE),),
-            ports=(routes.Port('find', 8443, Transports.TCP, lan=routes.Vip('find')),),
+            ports=(routes.Port('find', 8443, conventions.Transports.TCP, lan=routes.Vip('find')),),
         ),
     ),
     'a redirect home to a port at the other VIP': (
@@ -918,8 +922,8 @@ REFUSED: dict[str, tuple[Callable[[], object], Callable[[], object]]] = {
         lambda: _redirected(lan=routes.Vip('find')),
     ),
     'a redirect to a port on UDP alone': (
-        lambda: _redirected(transports=Transports.UDP),
-        lambda: _redirected(transports=Transports.TCP_AND_UDP),
+        lambda: _redirected(transports=conventions.Transports.UDP),
+        lambda: _redirected(transports=conventions.Transports.TCP_AND_UDP),
     ),
 }
 
@@ -962,12 +966,12 @@ def test_each_shape_publishes_the_records_its_internet_side_states() -> None:
         routes.Port(
             'syncthing',
             22000,
-            Transports.TCP_AND_UDP,
+            conventions.Transports.TCP_AND_UDP,
             internet=routes.Balancer((routes.Host('syncapi'), routes.Held(routes.Host('btsync')))),
             lan=routes.Vip('syncapi'),
         ),
-        routes.Port('hath', 60011, Transports.TCP, internet=routes.Dedicated()),
-        routes.Port('discovery', 7359, Transports.UDP, media=routes.Heard()),
+        routes.Port('hath', 60011, conventions.Transports.TCP, internet=routes.Dedicated()),
+        routes.Port('discovery', 7359, conventions.Transports.UDP, media=routes.Heard()),
     )
 
     assert routes.public_names(_census(census)) == (
@@ -1000,7 +1004,9 @@ def test_the_served_zones_are_the_primary_and_every_zone_a_row_takes_a_certifica
         routes.Held(routes.Route('game', internet=routes.PROXIED, zones=(cohost,))),
         routes.Apex(('jiahui.love',)),
         routes.Passthrough('syncapi', internet=REASON),
-        routes.Port('syncthing', 22000, Transports.TCP, internet=routes.Balancer((routes.Host('syncapi'),))),
+        routes.Port(
+            'syncthing', 22000, conventions.Transports.TCP, internet=routes.Balancer((routes.Host('syncapi'),))
+        ),
     )
 
     assert routes.served_zones(()) == ('unlimited-code.works',)
@@ -1052,20 +1058,20 @@ def test_a_port_is_claimed_once_on_each_front() -> None:
     assert _claimed_twice(
         _census(
             _of(
-                routes.Port('a', 4000, Transports.TCP, internet=routes.Balancer()),
-                routes.Port('b', 4000, Transports.TCP_AND_UDP, internet=routes.Balancer()),
+                routes.Port('a', 4000, conventions.Transports.TCP, internet=routes.Balancer()),
+                routes.Port('b', 4000, conventions.Transports.TCP_AND_UDP, internet=routes.Balancer()),
             )
         )
     ) == [('balancer', 4000, 'tcp')]
-    assert _claimed_twice(_census(_of(routes.Port('raw', 443, Transports.TCP, lan=routes.Vip('raw'))))) == [
+    assert _claimed_twice(_census(_of(routes.Port('raw', 443, conventions.Transports.TCP, lan=routes.Vip('raw'))))) == [
         ('lan', 443, 'tcp')
     ]
     assert (
         _claimed_twice(
             _census(
                 _of(
-                    routes.Port('a', 4000, Transports.TCP, internet=routes.Dedicated()),
-                    routes.Port('b', 4000, Transports.TCP, internet=routes.Balancer()),
+                    routes.Port('a', 4000, conventions.Transports.TCP, internet=routes.Dedicated()),
+                    routes.Port('b', 4000, conventions.Transports.TCP, internet=routes.Balancer()),
                 )
             )
         )
@@ -1089,15 +1095,15 @@ def test_no_two_raw_ports_share_a_name_whatever_their_fronts() -> None:
     assert _repeated_port_names(
         _census(
             _of(
-                routes.Port('peer', 4000, Transports.TCP, internet=routes.Dedicated()),
-                routes.Port('peer', 4001, Transports.TCP, lan=routes.Vip('peer')),
+                routes.Port('peer', 4000, conventions.Transports.TCP, internet=routes.Dedicated()),
+                routes.Port('peer', 4001, conventions.Transports.TCP, lan=routes.Vip('peer')),
             )
         )
     ) == ['peer']
     one_exposure = routes.Exposure(
         ports=(
-            routes.Port('peer', 4000, Transports.TCP, internet=routes.SiteForward()),
-            routes.Port('peer', 4001, Transports.UDP, media=routes.Heard()),
+            routes.Port('peer', 4000, conventions.Transports.TCP, internet=routes.SiteForward()),
+            routes.Port('peer', 4001, conventions.Transports.UDP, media=routes.Heard()),
         )
     )
     assert _repeated_port_names((one_exposure,)) == ['peer']
@@ -1186,12 +1192,16 @@ def test_rows_that_share_a_host_give_it_one_record_and_one_rewrite() -> None:
     """
     discovery = routes.Exposure(
         routes=(routes.PortRedirect('syncapi', 8443, internet=REASON, lan=routes.REWRITE),),
-        ports=(routes.Port('stdiscosrv', 8443, Transports.TCP, internet=routes.Balancer(), lan=routes.Vip('syncapi')),),
+        ports=(
+            routes.Port(
+                'stdiscosrv', 8443, conventions.Transports.TCP, internet=routes.Balancer(), lan=routes.Vip('syncapi')
+            ),
+        ),
     )
     peer = routes.Port(
         'syncthing',
         22000,
-        Transports.TCP_AND_UDP,
+        conventions.Transports.TCP_AND_UDP,
         internet=routes.Balancer((routes.Host('syncapi'),)),
         lan=routes.Vip('syncapi'),
     )
@@ -1206,7 +1216,7 @@ def test_rows_that_share_a_host_give_it_one_record_and_one_rewrite() -> None:
         _census(
             _of(
                 routes.Route('tube', internet=routes.PROXIED, media=routes.REWRITE),
-                routes.Port('tube', 8096, Transports.TCP, lan=routes.Vip('tube')),
+                routes.Port('tube', 8096, conventions.Transports.TCP, lan=routes.Vip('tube')),
             )
         )
     ) == [('tube', primary)]
@@ -1214,7 +1224,9 @@ def test_rows_that_share_a_host_give_it_one_record_and_one_rewrite() -> None:
         _census(
             _of(
                 routes.Route('sync', internet=routes.PROXIED),
-                routes.Port('sync', 22000, Transports.TCP, internet=routes.Balancer((routes.Host('sync'),))),
+                routes.Port(
+                    'sync', 22000, conventions.Transports.TCP, internet=routes.Balancer((routes.Host('sync'),))
+                ),
             )
         )
     ) == [('sync', primary)]
@@ -1251,7 +1263,11 @@ def test_the_census_with_every_held_row_cut_publishes_each_name_once_with_one_an
     exposure's records (`published_once`), and one answer per name.
     """
     peer = routes.Port(
-        'peer', 22000, Transports.TCP, internet=routes.Balancer((routes.Held(routes.Host('find')),)), lan=_HOME
+        'peer',
+        22000,
+        conventions.Transports.TCP,
+        internet=routes.Balancer((routes.Held(routes.Host('find')),)),
+        lan=_HOME,
     )
     both = {'discovery': routes.Exposure(routes=(routes.Held(_REDIRECT),), ports=(_TARGET,)), **_of(peer)}
 
@@ -1321,7 +1337,9 @@ def test_a_row_is_held_exactly_while_the_dns_stack_points_its_name_at_the_legacy
     # A cut that deletes the record and keeps the wrapper.
     assert _held_out_of_step(_census(_of(routes.Held(routes.Route('spool', internet=routes.PROXIED)))), []) == ['spool']
     # A raw port's host, both ways.
-    held_host = routes.Port('p', 1, Transports.TCP, internet=routes.Balancer((routes.Held(routes.Host('spool')),)))
+    held_host = routes.Port(
+        'p', 1, conventions.Transports.TCP, internet=routes.Balancer((routes.Held(routes.Host('spool')),))
+    )
     assert _held_out_of_step(_census(_of(held_host)), [vps]) == []
     assert _held_out_of_step(_census(_of(held_host)), []) == ['spool']
     # A home-only row, whether or not the name still has a legacy record.
@@ -2096,7 +2114,7 @@ def test_the_census_of_stacks_named_catches_every_spelling_and_nothing_else() ->
     near miss it must let pass. The expression is among the near misses on
     purpose: the census does not catch it, and the case below says what does.
     """
-    operator = set(identity.OPERATOR_STACKS)
+    operator = set(conventions.OPERATOR_STACKS)
     assert operator, 'no operator stack in the census, so the spellings test nothing'
 
     for stack in sorted(operator):
@@ -2134,7 +2152,7 @@ def test_no_workflow_points_a_command_at_an_operator_stack() -> None:
     passphrase` with nothing of that stack's config in reach. This case is the
     cheap, early half of a guard whose expensive half cannot be evaded.
     """
-    operator = set(identity.OPERATOR_STACKS)
+    operator = set(conventions.OPERATOR_STACKS)
     named = [
         f'{github_name(path)}: {spelling}'
         for path in workflows_and_actions()
@@ -3146,7 +3164,7 @@ def test_the_state_backend_stack_keeps_its_state_committed() -> None:
     # rfc-006 §4 declares the appliance in it, the backend every other stack
     # keeps its state in, which must exist before Pulumi can act
     # (framework/ci.md §1), so that backend cannot hold its own.
-    assert identity.OPERATOR_STACKS[conventions.STACK_NAMES.state_backend] is identity.StateHome.COMMITTED
+    assert conventions.OPERATOR_STACKS[conventions.STACK_NAMES.state_backend] is conventions.StateHome.COMMITTED
 
 
 def test_no_two_stacks_share_a_name() -> None:
@@ -3160,14 +3178,14 @@ def test_every_operator_stack_is_a_stack_of_the_census() -> None:
     # A name outside the census is a stack the driver runs, and a passphrase
     # the `credentials` command generates and escrows, for a stack nothing
     # declares.
-    assert set(identity.OPERATOR_STACKS) <= set(conventions.STACK_NAMES.names())
+    assert set(conventions.OPERATOR_STACKS) <= set(conventions.STACK_NAMES.names())
 
 
 def test_the_stacks_encrypted_apart_are_the_operator_stacks() -> None:
     # What sets a stack apart is that no CI job runs it, so the passphrase
     # no Environment holds covers exactly the stacks the census says CI does
     # not run.
-    assert set(pulumi_config.APART) == set(identity.OPERATOR_STACKS)
+    assert set(pulumi_config.APART) == set(conventions.OPERATOR_STACKS)
 
 
 # --------------------------------------------------------------------------
@@ -3228,7 +3246,7 @@ def _duration(text: str) -> dt.timedelta:
 
 
 #: Every retention class the module declares, found rather than listed.
-RETENTION = [value for value in vars(backup).values() if isinstance(value, backup.RetentionClass)]
+RETENTION = [value for value in vars(backup).values() if isinstance(value, conventions.RetentionClass)]
 
 #: What a cron line looks like for each cadence a class may state: one time
 #: of day on every day, or one time of day on one day of the week. A class
@@ -3243,9 +3261,9 @@ CRON_SHAPES = {
 def test_stale_is_one_and_a_half_periods() -> None:
     # A run that is merely late is inside it; a run that was missed is half a
     # period overdue by the time it runs out.
-    assert backup.max_age(dt.timedelta(days=1)) == dt.timedelta(hours=36)
-    assert backup.max_age(dt.timedelta(hours=1)) == dt.timedelta(minutes=90)
-    assert backup.max_age(dt.timedelta(weeks=1)) == dt.timedelta(hours=252)
+    assert conventions.max_age(dt.timedelta(days=1)) == dt.timedelta(hours=36)
+    assert conventions.max_age(dt.timedelta(hours=1)) == dt.timedelta(minutes=90)
+    assert conventions.max_age(dt.timedelta(weeks=1)) == dt.timedelta(hours=252)
 
 
 @pytest.mark.parametrize(
@@ -3259,29 +3277,29 @@ def test_stale_is_one_and_a_half_periods() -> None:
 )
 def test_a_duration_is_spelled_in_the_largest_unit_that_divides_it(delta: dt.timedelta, text: str) -> None:
     # The syntax has no fractions, so ten and a half days is hours, not days.
-    assert backup.duration(delta) == text
+    assert conventions.duration(delta) == text
     assert _duration(text) == delta
 
 
 def test_a_duration_below_a_second_has_no_spelling() -> None:
     with pytest.raises(ValueError, match='whole number of seconds'):
-        _ = backup.duration(dt.timedelta(milliseconds=500))
+        _ = conventions.duration(dt.timedelta(milliseconds=500))
 
 
 def test_the_census_found_the_classes() -> None:
     assert RETENTION, 'no RetentionClass at module scope: the census walked nothing'
-    assert set(RETENTION) == set(backup.RETENTION_CLASSES)
+    assert set(RETENTION) == set(conventions.RETENTION_CLASSES)
 
 
 @pytest.mark.parametrize('retention', RETENTION, ids=lambda r: r.name)
-def test_every_class_s_threshold_is_the_rule_s_answer_for_its_period(retention: backup.RetentionClass) -> None:
+def test_every_class_s_threshold_is_the_rule_s_answer_for_its_period(retention: conventions.RetentionClass) -> None:
     # Every class, not the daily ones: the alert rules and the appliance's
     # dump-age check agree on stale only if no row carries a margin of its own.
-    assert _duration(retention.max_age) == backup.max_age(retention.period), retention.name
+    assert _duration(retention.max_age) == conventions.max_age(retention.period), retention.name
 
 
 @pytest.mark.parametrize('retention', RETENTION, ids=lambda r: r.name)
-def test_every_class_s_period_is_what_its_cron_line_says(retention: backup.RetentionClass) -> None:
+def test_every_class_s_period_is_what_its_cron_line_says(retention: conventions.RetentionClass) -> None:
     # Two spellings of one cadence: the cron line the scheduler reads and the
     # period the threshold is derived from. Held the way the appliance's
     # timer is held to its period (`test_dump_schedule.py`), so a period
@@ -3544,7 +3562,7 @@ def test_every_backed_namespace_has_a_writer_key_row_for_each_family() -> None:
     Each row carries the fields a repository Secret takes the key's halves
     under, which `claim` refuses anything else of.
     """
-    census = backup.BACKED_NAMESPACES
+    census = conventions.BACKED_NAMESPACES
     assert census, 'nothing to check: the census names no namespace'
 
     for namespace, families in census.items():

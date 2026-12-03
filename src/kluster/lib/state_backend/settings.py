@@ -24,7 +24,6 @@ from __future__ import annotations
 import datetime as dt
 
 from kluster import conventions
-from kluster.conventions import backup
 
 # --- OCI ------------------------------------------------------------------
 
@@ -250,7 +249,7 @@ DUMP_PERIOD = dt.timedelta(days=1)
 #: How old the newest dump may be before a dump check calls the backup stale:
 #: `conventions.backup.max_age` over the period above, which is the one rule
 #: every scheduled backup's threshold follows (state-backend.md §5).
-DUMP_MAX_AGE = backup.max_age(DUMP_PERIOD)
+DUMP_MAX_AGE = conventions.max_age(DUMP_PERIOD)
 
 #: The retention rule of the state table (state-backend.md §2), which
 #: `state-backend census --prune-expired` enforces (`table.expired`). No row

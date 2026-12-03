@@ -75,7 +75,6 @@ from pulumiverse_talos.cluster import (
 from pulumiverse_talos.machine.outputs import CertificateResult, ClientConfiguration, MachineSecretsResult
 
 from kluster import conventions
-from kluster.conventions.cluster import KUBECONFIG_RENEWAL
 from putils import Component, async_output, resolve
 
 #: What a node is to Kubernetes. The cloud fleet is control planes that also
@@ -1447,7 +1446,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
             node=self._addresses[first].address,
             endpoint=endpoint,
             client_configuration=_client_configuration_input(generated, KubeconfigClientConfigurationArgs),
-            certificate_renewal_duration=_go_duration(KUBECONFIG_RENEWAL),
+            certificate_renewal_duration=_go_duration(conventions.KUBECONFIG_RENEWAL),
             opts=self.child_opts(depends_on=[*forward, self.bootstrap]),
         )
 

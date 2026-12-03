@@ -26,7 +26,7 @@ from urllib.parse import parse_qsl, urlsplit
 import pytest
 from root_credentials import fake
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.lib import bundle, pulumi_cli, stack_environment
 from kluster.lib.state_backend import settings, state, table
 from kluster.scripts.credentials import pulumi_config
@@ -45,7 +45,7 @@ SHAPES = {
 
 #: A stack CI deploys, whose backend a `credentials` run is pointed at by the
 #: URL it read from the slot.
-CI_STACK = identity.STACK_NAMES.dns
+CI_STACK = conventions.STACK_NAMES.dns
 
 
 def _carries_the_parameter(url: str) -> bool:
@@ -106,12 +106,12 @@ def test_the_reader_tells_no_bundle_from_an_empty_one(tmp_path: Path) -> None:
     assert bundle.read(tmp_path, bundle.Purpose.PULUMI) == ''
 
 
-@pytest.mark.parametrize('stack', [CI_STACK, identity.STACK_NAMES.github])
+@pytest.mark.parametrize('stack', [CI_STACK, conventions.STACK_NAMES.github])
 def test_a_credentials_run_against_a_stack_in_the_backend_is_given_the_pulumi_url(tmp_path: Path, stack: str) -> None:
     # The URL a `credentials` command read from the slot, as written, goes in;
     # what `pulumi` is started with carries the parameter, for a stack CI
     # deploys and for the operator stack whose state is in the backend alike.
-    assert stack_environment.home(stack) in (None, identity.StateHome.BACKEND)
+    assert stack_environment.home(stack) in (None, conventions.StateHome.BACKEND)
     environment = pulumi_config.BackendEnvironment(
         passphrase=lambda: fake(pulumi_config.PASSPHRASE_ENV),
         operator=lambda: fake(stack_environment.OPERATOR_PASSPHRASE_ENV),
@@ -128,8 +128,8 @@ def test_a_credentials_run_against_a_stack_in_the_backend_is_given_the_pulumi_ur
 def test_a_committed_stack_is_given_its_checkpoints_untouched(tmp_path: Path) -> None:
     # The parameter is the Postgres driver's; a `file://` backend is not
     # formed from a slot and gets none.
-    stack = identity.STACK_NAMES.state_backend
-    assert stack_environment.home(stack) is identity.StateHome.COMMITTED
+    stack = conventions.STACK_NAMES.state_backend
+    assert stack_environment.home(stack) is conventions.StateHome.COMMITTED
 
     given = stack_environment.backend_variables(stack, checkout=tmp_path, estate_url=URL)
 

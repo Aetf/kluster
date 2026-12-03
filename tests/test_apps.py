@@ -50,7 +50,6 @@ from kluster.components.cilium.gateways import (
     gateway_addresses,
 )
 from kluster.components.dns import base as dns_base
-from kluster.conventions.cluster import POOL_WORKER, Transports
 from kluster.conventions.routes import (
     BARE,
     PROXIED,
@@ -120,20 +119,24 @@ EXPOSURES: dict[str, Exposure] = {
     'dav': Exposure(routes=(Route('dav', internet=Proxied(Gate.BASIC)),)),
     'tv': Exposure(
         routes=(Route('tv', internet=PROXIED, media=REWRITE),),
-        ports=(Port('tv-discovery', 7359, Transports.UDP, media=Heard()),),
+        ports=(Port('tv-discovery', 7359, conventions.Transports.UDP, media=Heard()),),
     ),
     'links': Exposure(routes=(Route('links', lan=BARE),)),
     'peer': Exposure(
-        ports=(Port('peer', 22000, Transports.TCP_AND_UDP, internet=Balancer((Host('peer'),)), lan=Vip('peer')),),
+        ports=(
+            Port(
+                'peer', 22000, conventions.Transports.TCP_AND_UDP, internet=Balancer((Host('peer'),)), lan=Vip('peer')
+            ),
+        ),
     ),
-    'cache': Exposure(ports=(Port('cache', 60011, Transports.TCP, internet=Dedicated()),)),
-    'torrent': Exposure(ports=(Port('torrent', 53363, Transports.TCP_AND_UDP, internet=SiteForward()),)),
+    'cache': Exposure(ports=(Port('cache', 60011, conventions.Transports.TCP, internet=Dedicated()),)),
+    'torrent': Exposure(ports=(Port('torrent', 53363, conventions.Transports.TCP_AND_UDP, internet=SiteForward()),)),
     'site': Exposure(routes=(Apex(('a.example', 'b.example')), Route('www', internet=PROXIED, zones=('a.example',)))),
     'held': Exposure(routes=(Held(Route('held', internet=PROXIED)),)),
     'upload': Exposure(routes=(Route('upload', internet=Direct('bodies larger than the proxy accepts')),)),
     'find': Exposure(
         routes=(PortRedirect('find', 8443, internet=Direct('a raw port'), lan=REWRITE),),
-        ports=(Port('find', 8443, Transports.TCP, internet=Balancer(), lan=Vip('find')),),
+        ports=(Port('find', 8443, conventions.Transports.TCP, internet=Balancer(), lan=Vip('find')),),
     ),
 }
 
@@ -445,7 +448,7 @@ def test_an_exposure_with_ports_and_no_pods_named_is_refused(pods: dict[str, str
             ['IPv4', 'IPv6'],
         ),
         ('cache', conventions.POOL_INTERNET, [DEDICATED_VIP], ['IPv4']),
-        ('torrent', POOL_WORKER, [str(conventions.HOMELAB_NODE_IPV4), WORKER_GUA], ['IPv4', 'IPv6']),
+        ('torrent', conventions.POOL_WORKER, [str(conventions.HOMELAB_NODE_IPV4), WORKER_GUA], ['IPv4', 'IPv6']),
     ],
     ids=['balancer', 'dedicated', 'site-forward'],
 )
@@ -549,7 +552,13 @@ def test_a_port_on_no_gateway_of_a_kind_emits_no_service_for_it(exposed: Recorde
 
 def test_a_raw_port_is_dialed_at_its_balancers_hosts_held_or_not_and_then_its_home_sides() -> None:
     """The first name is the one a client is told to dial, so the balancer's come first."""
-    row = Port('x', 8444, Transports.TCP, internet=Balancer((Held(Host('x-held')), Host('x-out'))), lan=Vip('x-home'))
+    row = Port(
+        'x',
+        8444,
+        conventions.Transports.TCP,
+        internet=Balancer((Held(Host('x-held')), Host('x-out'))),
+        lan=Vip('x-home'),
+    )
     primary = conventions.ZONE_PRIMARY
 
     assert dialed_names(row) == (f'x-held.{primary}', f'x-out.{primary}', f'x-home.{primary}')
@@ -557,26 +566,26 @@ def test_a_raw_port_is_dialed_at_its_balancers_hosts_held_or_not_and_then_its_ho
 
 def test_a_name_both_sides_dial_is_named_once() -> None:
     """A row dialed at one name at the balancer and at home, as syncthing's peer row is, names it once."""
-    row = Port('x', 8444, Transports.TCP, internet=Balancer((Host('x'),)), lan=Vip('x'))
+    row = Port('x', 8444, conventions.Transports.TCP, internet=Balancer((Host('x'),)), lan=Vip('x'))
 
     assert dialed_names(row) == (f'x.{conventions.ZONE_PRIMARY}',)
 
 
 def test_a_media_side_is_dialed_at_its_name() -> None:
-    row = Port('x', 8444, Transports.TCP, media=Vip('x-tv'))
+    row = Port('x', 8444, conventions.Transports.TCP, media=Vip('x-tv'))
 
     assert dialed_names(row) == (f'x-tv.{conventions.ZONE_PRIMARY}',)
 
 
 def test_a_balancer_front_with_no_host_is_dialed_at_its_home_sides_name() -> None:
     """It publishes none, so a client reaches it at the name its home side shares with the row that publishes it."""
-    row = Port('x', 8444, Transports.TCP, internet=Balancer(), lan=Vip('x-home'))
+    row = Port('x', 8444, conventions.Transports.TCP, internet=Balancer(), lan=Vip('x-home'))
 
     assert dialed_names(row) == (f'x-home.{conventions.ZONE_PRIMARY}',)
 
 
 def test_a_port_at_no_name_is_dialed_at_none() -> None:
-    assert dialed_names(Port('x', 60011, Transports.TCP, internet=Dedicated())) == ()
+    assert dialed_names(Port('x', 60011, conventions.Transports.TCP, internet=Dedicated())) == ()
 
 
 # -- what a component declares -------------------------------------------------
@@ -596,11 +605,11 @@ RELAYED = Exposure(routes=(Route('ha-home', lan=REWRITE),), device=Device(HOME_A
 
 
 #: The same, its raw port forwarded by the site to the worker's own address.
-FORWARDED = Exposure(ports=(Port('bt-peer', 51413, Transports.TCP_AND_UDP, internet=SiteForward()),))
+FORWARDED = Exposure(ports=(Port('bt-peer', 51413, conventions.Transports.TCP_AND_UDP, internet=SiteForward()),))
 
 
 def reach(address: IPv4Address | IPv6Address) -> Reach:
-    return Reach(address=address, port=443, transports=Transports.TCP, reason='a service there')
+    return Reach(address=address, port=443, transports=conventions.Transports.TCP, reason='a service there')
 
 
 async def declared(
@@ -775,10 +784,12 @@ def test_two_exposures_that_publish_one_name_are_refused_naming_it() -> None:
     direct in another application's exposure, which a program wiring both
     would declare twice.
     """
-    peer = Exposure(ports=(Port('peer', 22000, Transports.TCP, internet=Balancer((Host('sync'),))),))
+    peer = Exposure(ports=(Port('peer', 22000, conventions.Transports.TCP, internet=Balancer((Host('sync'),))),))
     discovery = Exposure(routes=(Route('sync', internet=Direct('clients present a certificate')),))
 
-    held_peer = Exposure(ports=(Port('peer', 22000, Transports.TCP, internet=Balancer((Held(Host('sync')),))),))
+    held_peer = Exposure(
+        ports=(Port('peer', 22000, conventions.Transports.TCP, internet=Balancer((Held(Host('sync')),))),)
+    )
 
     published_once(EXPOSURES.values())
     published_once([held_peer, discovery])

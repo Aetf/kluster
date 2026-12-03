@@ -34,7 +34,6 @@ from talos_secrets import declared_input_type, field_hint, generated_secrets, na
 
 from kluster import conventions
 from kluster.components.talos import NodeAddresses, TalosCluster, TalosDay1, TalosNode
-from kluster.conventions.cluster import KUBECONFIG_RENEWAL
 
 #: The balancer in front of the control planes, in the two spellings the two
 #: ports are named with: a URL for the Kubernetes endpoint, a bare address for
@@ -424,14 +423,14 @@ async def test_the_kubeconfig_takes_the_renewal_window_the_alert_on_its_copies_i
         _ = build()
     (declaration,) = fake.of_type('talos:cluster/kubeconfig:Kubeconfig')
 
-    assert go_duration(declaration.inputs['certificateRenewalDuration']) == KUBECONFIG_RENEWAL
+    assert go_duration(declaration.inputs['certificateRenewalDuration']) == conventions.KUBECONFIG_RENEWAL
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('fake')
 async def test_a_renewal_window_of_no_whole_hours_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     """The window is written in hours, the unit of the provider's default, so a remainder is refused, not dropped."""
-    monkeypatch.setattr('kluster.components.talos.KUBECONFIG_RENEWAL', dt.timedelta(hours=720, minutes=30))
+    monkeypatch.setattr(conventions, 'KUBECONFIG_RENEWAL', dt.timedelta(hours=720, minutes=30))
 
     with pytest.raises(ValueError, match='whole number of hours'):
         _ = build()

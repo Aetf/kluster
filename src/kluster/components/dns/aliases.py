@@ -10,16 +10,16 @@ construction, and one no rule answers, which `test_dns_stack` holds.
 
 from __future__ import annotations
 
+from kluster import conventions
 from kluster.components.dns.rewrites import Rewrite
-from kluster.conventions.homelab import HOMELAB_HOST_NAME
 
 __all__ = ('ALIASES',)
 
 ALIASES: tuple[Rewrite, ...] = (
     # The NAS is the homelab host; typed bare, and with the device plane's
     # search domain appended.
-    Rewrite(domain='nas', answer=HOMELAB_HOST_NAME),
-    Rewrite(domain='nas.home.arpa', answer=HOMELAB_HOST_NAME),
+    Rewrite(domain='nas', answer=conventions.HOMELAB_HOST_NAME),
+    Rewrite(domain='nas.home.arpa', answer=conventions.HOMELAB_HOST_NAME),
     # The television, under the name its remote's app was set up with.
     Rewrite(domain='s95d.iot.home.arpa', answer='samsung.iot.home.arpa'),
 )

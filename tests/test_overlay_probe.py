@@ -53,8 +53,6 @@ from mock_monitor import Declaration, Recorder, declaring, run_with
 
 from kluster import conventions
 from kluster.components.overlay.flow_rules import flow_rules
-from kluster.conventions.cluster import POD_CIDR_V4, SERVICE_CIDR_V4
-from kluster.conventions.site import CONTAINER_VLAN, LAN_POOL, SITE_NETWORKS
 
 DOCUMENT = Path(__file__).parent.parent / 'docs' / 'physical' / 'gateway.md'
 
@@ -196,10 +194,10 @@ def production_networks() -> tuple[IPv4Network, ...]:
     """Every IPv4 network the installation declares, which no scratch range may touch."""
     return (
         conventions.overlay.SUBNET,
-        *(network.v4 for network in SITE_NETWORKS),
-        LAN_POOL.v4,
-        POD_CIDR_V4,
-        SERVICE_CIDR_V4,
+        *(network.v4 for network in conventions.SITE_NETWORKS),
+        conventions.LAN_POOL.v4,
+        conventions.POD_CIDR_V4,
+        conventions.SERVICE_CIDR_V4,
     )
 
 
@@ -290,7 +288,7 @@ def test_the_rules_are_flow_rules_program_over_the_scratch_addresses(runs: dict[
     composed = runs['composed']
     moves: dict[IPv4Network, IPv4Network] = {
         composed.namespace['SUBNET']: conventions.overlay.SUBNET,
-        composed.namespace['LAN']: CONTAINER_VLAN.v4,
+        composed.namespace['LAN']: conventions.CONTAINER_VLAN.v4,
     }
 
     def moved(match: re.Match[str]) -> str:

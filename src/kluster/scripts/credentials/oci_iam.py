@@ -88,8 +88,6 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from kluster.lib.secret import Secret
 
 from ... import conventions
-from ...conventions import CLUSTER_NAME, OCI_SEED_USER_EMAIL, Compartment
-from ...conventions.providers import OCI_BLOCKSTORE_METRICS
 from ...lib import templates
 from . import entries, masters
 from .delivery import Delivery
@@ -232,7 +230,7 @@ class Identity:
         principal it is talking about -- a log line, a delivery -- does not
         have to know a compartment first.
         """
-        return f'{CLUSTER_NAME}-{holder}'
+        return f'{conventions.CLUSTER_NAME}-{holder}'
 
     @classmethod
     def for_consumer(cls, consumer: str, *, compartment_id: str) -> Identity:
@@ -299,7 +297,7 @@ class Identity:
 
 #: The seed's own identity (§2). Its statements are what make it
 #: self-reproducing: managing users covers their API keys, its own included.
-SEED = Identity(name=SEED_NAME, email=OCI_SEED_USER_EMAIL, section='§2', statements=STATEMENTS)
+SEED = Identity(name=SEED_NAME, email=conventions.OCI_SEED_USER_EMAIL, section='§2', statements=STATEMENTS)
 
 
 class Connect(Protocol):
@@ -933,7 +931,7 @@ class Iam:
             return str(existing.id)
         return None
 
-    def create_compartment(self, intended: Compartment) -> str:
+    def create_compartment(self, intended: conventions.Compartment) -> str:
         """Make the consumer's compartment as a child of the tenancy.
 
         Called only where `find_compartment` found nothing: a compartment name
@@ -945,7 +943,7 @@ class Iam:
                 oci.identity.models.CreateCompartmentDetails(
                     compartment_id=self.tenancy,
                     name=intended.name,
-                    description=f'What the {CLUSTER_NAME}-{intended.consumer} key may act on (credentials.md §3)',
+                    description=f'What the {conventions.CLUSTER_NAME}-{intended.consumer} key may act on (credentials.md §3)',
                 )
             )
         )
@@ -1760,7 +1758,7 @@ def mint_metrics_reader(kit: KdbxStore, *, seed_entry: str, connect: Connect = i
     seed = _seed_session(kit, seed_entry, connect=connect)
     verify_tenancy(seed.row.tenancy)
     found = ensure_compartment(seed.iam, conventions.PHYSICAL)
-    return _mint_for(seed, Identity.metrics_reader(compartment_id=found, namespace=OCI_BLOCKSTORE_METRICS))
+    return _mint_for(seed, Identity.metrics_reader(compartment_id=found, namespace=conventions.OCI_BLOCKSTORE_METRICS))
 
 
 def _mint_for(seed: _SeedSession, identity: Identity) -> Delivery[ApiKey]:

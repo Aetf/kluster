@@ -45,7 +45,6 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from kluster import conventions
-from kluster.conventions.cluster import HELD_PRIORITY_CLASS, POOL_WORKER, SITE_LABEL, Site, Transports
 from kluster.conventions.sealed import SealedValue, SealingScope
 from kluster.lib import install_order
 from kluster.lib.config import ShapeRefused, text
@@ -642,7 +641,7 @@ class Reach:
 
     address: IPv4Address | IPv6Address
     port: int
-    transports: Transports
+    transports: conventions.Transports
     #: What the namespace's pods call there, and for what.
     reason: str
 
@@ -1203,7 +1202,7 @@ def lb_pool_labels(pool: str) -> dict[str, str]:
     successor, because Cilium allocates an address from a pool rather than
     lending out whichever node happens to be announcing.
     """
-    if pool not in (conventions.POOL_INTERNET, conventions.LAN_POOL.name, POOL_WORKER):
+    if pool not in (conventions.POOL_INTERNET, conventions.LAN_POOL.name, conventions.POOL_WORKER):
         raise ValueError(f'no such load-balancer pool: {pool}')
     return {conventions.LB_POOL_LABEL: pool}
 
@@ -1221,13 +1220,17 @@ def _home_selector() -> tuple[k8s.core.v1.NodeSelectorArgs, Mapping[str, Any]]:
         node_selector_terms=[
             k8s.core.v1.NodeSelectorTermArgs(
                 match_expressions=[
-                    k8s.core.v1.NodeSelectorRequirementArgs(key=SITE_LABEL, operator='In', values=[Site.HOME])
+                    k8s.core.v1.NodeSelectorRequirementArgs(
+                        key=conventions.SITE_LABEL, operator='In', values=[conventions.Site.HOME]
+                    )
                 ]
             )
         ]
     )
     as_json = {
-        'nodeSelectorTerms': [{'matchExpressions': [{'key': SITE_LABEL, 'operator': 'In', 'values': [Site.HOME]}]}]
+        'nodeSelectorTerms': [
+            {'matchExpressions': [{'key': conventions.SITE_LABEL, 'operator': 'In', 'values': [conventions.Site.HOME]}]}
+        ]
     }
     return typed, as_json
 
@@ -1355,7 +1358,7 @@ class Kept:
 #: The one site a pod is held to: home. A pod that a fact about nodes or its
 #: component's requirement holds to a site is held at home (declarative/
 #: workloads.md §1); nothing holds a pod to the cloud.
-type HomeSite = Literal[Site.HOME]
+type HomeSite = Literal[conventions.Site.HOME]
 
 
 class PodFields(TypedDict):
@@ -1477,14 +1480,14 @@ class Constraints:
         """The node label each constraint requires, with the one value it admits; none for a pod they leave free or only keep."""
         return tuple(
             NodeRequirement(key, str(constraint.value))
-            for key, constraint in ((SITE_LABEL, self.site), (_ARCHITECTURE_LABEL, self.architecture))
+            for key, constraint in ((conventions.SITE_LABEL, self.site), (_ARCHITECTURE_LABEL, self.architecture))
             if constraint is not None
         )
 
     def _implying(self, requirements: list[NodeRequirement]) -> list[str]:
         """The declarations behind `requirements`, each once: the site's or the architecture's, or the device's hold."""
         found: list[str] = []
-        for key, constraint in ((SITE_LABEL, self.site), (_ARCHITECTURE_LABEL, self.architecture)):
+        for key, constraint in ((conventions.SITE_LABEL, self.site), (_ARCHITECTURE_LABEL, self.architecture)):
             if constraint is not None and any(it.key == key for it in requirements):
                 found.extend(constraint.declarations)
         found.extend(it.declaration for it in self.kept if it.offered_on is not None and it.offered_on in requirements)
@@ -1559,7 +1562,7 @@ class Constraints:
     @property
     def priority_class_name(self) -> str | None:
         """The held `PriorityClass` for a pod these constraints hold; none for a free pod, which names no class."""
-        return HELD_PRIORITY_CLASS if self.holds else None
+        return conventions.HELD_PRIORITY_CLASS if self.holds else None
 
     def pod_fields(self) -> PodFields:
         """What the pod carries, as the keyword arguments of `k8s.core.v1.PodSpecArgs`: each one `None` where it carries none."""
@@ -1587,7 +1590,7 @@ def _both[T](one: Constraint[T] | None, other: Constraint[T] | None) -> Constrai
 
 def at_home(declaration: str) -> Constraints:
     """The pod held at the home site, for `declaration`: the fact about nodes, or the requirement the component declares, that implies it."""
-    home: HomeSite = Site.HOME
+    home: HomeSite = conventions.Site.HOME
     return Constraints(site=Constraint(home, (declaration,)))
 
 

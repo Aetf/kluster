@@ -8,7 +8,6 @@ from kluster import conventions
 from kluster.components.apps import Fronts
 from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.cilium import InternetPoolMembers
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
     REWRITE,
     Balancer,
@@ -40,7 +39,7 @@ ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id'}
 FIND = Port(
     'st-find',
     8444,
-    Transports.TCP,
+    conventions.Transports.TCP,
     internet=Balancer((Held(Host('st-find')), Host('st-also'))),
     lan=Vip('st-home'),
 )

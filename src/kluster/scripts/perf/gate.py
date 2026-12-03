@@ -78,7 +78,6 @@ from typing import Any
 import promql_parser
 
 from kluster import conventions
-from kluster.conventions.backup import duration
 from kluster.lib.monitoring.jobs import SCRAPE_INTERVAL
 from kluster.lib.monitoring.readings import (
     CONTROL_PLANE,
@@ -529,7 +528,7 @@ def _every(
         start = span.start + window
         if start > span.end:
             continue
-        log.info('reading %s every %s over %s of the %s', reading.record, duration(step), span, which)
+        log.info('reading %s every %s over %s of the %s', reading.record, conventions.duration(step), span, which)
         stamps: dict[str, dict[int, list[float]]] = {}
         for labels, series in _points(api, reading.history_query, start, span.end, step).items():
             if not scope(labels):

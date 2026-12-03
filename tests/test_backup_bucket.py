@@ -34,7 +34,6 @@ from kluster.components.backup import (
     s3_endpoint,
     volsync_scope,
 )
-from kluster.conventions.backup import BACKED_NAMESPACES, ETCD_SNAPSHOT_RETENTION_DAYS, BackupFamily, metrics_repo_path
 from kluster.stacks import physical
 
 BUCKET_ID = 'b2-bucket-id'
@@ -129,7 +128,7 @@ async def test_a_store_keeping_writer_key_can_still_read_its_own_index() -> None
 
 #: A snapshot already in the bucket, and a file of another consumer beside it.
 STORED_SNAPSHOT = f'{conventions.ETCD_SNAPSHOT_PREFIX}/kluster-2026-11-17T06:05:00Z.snap.age'
-STORED_ELSEWHERE = metrics_repo_path('monitoring', 'recent') + '/backup_complete.ignore'
+STORED_ELSEWHERE = conventions.metrics_repo_path('monitoring', 'recent') + '/backup_complete.ignore'
 
 #: One call as a key: the API's name and the body, answered with the status.
 Call = Callable[[str, dict[str, Any]], int]
@@ -292,12 +291,14 @@ def applied(rules: Sequence[BucketLifecycleRule], name: str) -> Applied:
     )
 
 
-def written(namespace: str) -> dict[BackupFamily, str]:
+def written(namespace: str) -> dict[conventions.BackupFamily, str]:
     """A file each family writes for `namespace`, at the path its own consumer writes it."""
     return {
-        BackupFamily.VOLSYNC: conventions.volsync_repo_path(namespace, 'a-claim') + '/data/00/a-pack',
-        BackupFamily.BARMAN: conventions.barman_repo_path(namespace, 'a-database') + '/base/a-backup/data.tar',
-        BackupFamily.VM: metrics_repo_path(namespace, 'a-store') + '/data/small/a-part/values.bin',
+        conventions.BackupFamily.VOLSYNC: conventions.volsync_repo_path(namespace, 'a-claim') + '/data/00/a-pack',
+        conventions.BackupFamily.BARMAN: conventions.barman_repo_path(namespace, 'a-database')
+        + '/base/a-backup/data.tar',
+        conventions.BackupFamily.VM: conventions.metrics_repo_path(namespace, 'a-store')
+        + '/data/small/a-part/values.bin',
     }
 
 
@@ -307,7 +308,7 @@ ETCD_SNAPSHOT = f'{conventions.ETCD_SNAPSHOT_PREFIX}/a-snapshot'
 
 async def fleet_rules() -> Sequence[BucketLifecycleRule]:
     """The lifecycle rules of a bucket carrying the `physical` stack's own roll of consumers."""
-    bucket = build(physical.backup_scopes(BACKED_NAMESPACES))
+    bucket = build(physical.backup_scopes(conventions.BACKED_NAMESPACES))
     rules = await bucket.bucket.lifecycle_rules.future()
     assert rules is not None
     return rules
@@ -326,7 +327,11 @@ async def test_a_pruning_consumers_files_are_never_hidden_on_a_timer_and_age_out
     """
     assert VERSION_RETENTION_DAYS != conventions.BACKUP_VERSION_RETENTION_DAYS
     rules = await fleet_rules()
-    files = [written(namespace)[family] for namespace, families in BACKED_NAMESPACES.items() for family in families]
+    files = [
+        written(namespace)[family]
+        for namespace, families in conventions.BACKED_NAMESPACES.items()
+        for family in families
+    ]
     assert files
 
     for name in files:
@@ -354,7 +359,7 @@ async def test_an_etcd_snapshot_is_hidden_at_its_retention_and_then_purged_on_th
     """
     rules = await fleet_rules()
     snapshot = applied(rules, ETCD_SNAPSHOT)
-    assert snapshot.hide == ETCD_SNAPSHOT_RETENTION_DAYS
+    assert snapshot.hide == conventions.ETCD_SNAPSHOT_RETENTION_DAYS
     assert snapshot.purge == VERSION_RETENTION_DAYS
 
 
@@ -367,7 +372,7 @@ async def test_a_scope_that_leaves_retention_to_the_bucket_is_hidden_on_its_own_
 
     retired = applied(rules, 'whole/a-file')
     assert (retired.hide, retired.purge) == (3, VERSION_RETENTION_DAYS)
-    assert applied(rules, written('immich')[BackupFamily.VOLSYNC]).hide is None
+    assert applied(rules, written('immich')[conventions.BackupFamily.VOLSYNC]).hide is None
 
 
 @pytest.mark.parametrize('days', [0, -1])
@@ -454,7 +459,7 @@ async def test_abandoned_multipart_uploads_are_canceled() -> None:
     # scheduled at all, for every file, a positive number of days after the
     # upload started. Whole days, compared by value: the mock monitor hands
     # numbers back as floats.
-    for name in (ETCD_SNAPSHOT, written('immich')[BackupFamily.BARMAN], 'a-prefix-nobody-declared/a-file'):
+    for name in (ETCD_SNAPSHOT, written('immich')[conventions.BackupFamily.BARMAN], 'a-prefix-nobody-declared/a-file'):
         days = applied(rules, name).cancel
         assert days is not None
         assert days > 0
@@ -546,8 +551,10 @@ async def test_every_resource_is_signed_by_that_provider(monitor: B2) -> None:
     assert [child.name for child in children if not child.provider.startswith(f'{provider}::')] == []
 
 
-@pytest.mark.parametrize('family', list(BackupFamily), ids=str)
-def test_a_familys_scope_reaches_where_that_family_writes_and_nothing_beside_it(family: BackupFamily) -> None:
+@pytest.mark.parametrize('family', list(conventions.BackupFamily), ids=str)
+def test_a_familys_scope_reaches_where_that_family_writes_and_nothing_beside_it(
+    family: conventions.BackupFamily,
+) -> None:
     """A family's key reaches the repositories or archives its namespace writes, and no other family's or namespace's.
 
     The prefix is held to where that family's repositories and archives are

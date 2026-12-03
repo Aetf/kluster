@@ -99,8 +99,6 @@ from kluster.components.apps.qbittorrent import seedwatch as seedwatch_app
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Seedwatch
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting
 from kluster.components.apps.storage import Claim, NasClaim, SpotRestoreImages, backed, claim, nas_claim
-from kluster.conventions.backup import STANDARD
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import Exposure, Held, Port, Proxied, Route, SiteForward
 from kluster.lib import templates
 from kluster.lib.k8s import ApplicationNamespace, application_namespace, sealed_value
@@ -243,7 +241,7 @@ def _peer(exposure: Exposure) -> Port:
     if len(exposure.ports) != 1:
         raise ValueError(f'qbittorrent takes peers on one raw port, and its exposure holds {len(exposure.ports)}')
     (row,) = exposure.ports
-    if row.transports is not Transports.TCP_AND_UDP:
+    if row.transports is not conventions.Transports.TCP_AND_UDP:
         raise ValueError(
             f'the port {row.name!r} is on {row.transports.protocols}, and a peer connects over TCP and over UDP'
         )
@@ -318,7 +316,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             f'{name}-profile',
             'profile',
             _PROFILE_SIZE,
-            backed(STANDARD, writer_key, databases=(), images=spot_restore),
+            backed(conventions.STANDARD, writer_key, databases=(), images=spot_restore),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.export.constraints,

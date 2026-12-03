@@ -29,7 +29,6 @@ from kluster import conventions
 from kluster.components.apps import spoolman as spoolman_app
 from kluster.components.apps.exposure import PORTAL
 from kluster.components.apps.spoolman import Spoolman
-from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
 from kluster.conventions.routes import Gate
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
@@ -180,7 +179,7 @@ def test_the_route_is_gated_from_outside_and_open_at_home(declared: Recorder) ->
 
 
 def test_the_namespace_is_one_whose_writer_key_is_sealed() -> None:
-    assert BackupFamily.VOLSYNC in BACKED_NAMESPACES[spoolman_app.NAME]
+    assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[spoolman_app.NAME]
 
 
 def test_the_database_is_in_the_backed_up_claim_read_by_a_mover_as_the_pod(declared: Recorder) -> None:

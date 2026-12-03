@@ -34,7 +34,7 @@ from fake_pulumi import RecordedPulumi
 from memory_kit import MemoryKit
 from scratch_projects import cli_directories
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.lib import pulumi_cli, stack_environment, workstation
 from kluster.scripts.credentials import cli, devices, escrow, pulumi_config, slots
 from kluster.scripts.credentials.github_secrets import Forge
@@ -699,7 +699,7 @@ def test_a_stack_whose_state_is_committed_is_pointed_at_the_checkouts_checkpoint
     # the `operator-stack` driver uses, whatever URL this machine holds for the
     # estate's backend.
     monkeypatch.setattr(
-        identity, 'OPERATOR_STACKS', {**identity.OPERATOR_STACKS, 'probe': identity.StateHome.COMMITTED}
+        conventions, 'OPERATOR_STACKS', {**conventions.OPERATOR_STACKS, 'probe': conventions.StateHome.COMMITTED}
     )
     environment = pulumi_config.BackendEnvironment(url='postgres://operator@192.0.2.10/pulumi_state')
 
@@ -778,7 +778,7 @@ def test_with_no_backend_no_method_starts_pulumi(method: str, tmp_path: Path) ->
     runner = RecordedPulumi(stacks=[STACK])
     environment = pulumi_config.BackendEnvironment(passphrase=lambda: 'the-stack-passphrase', no_backend='no bundle')
     stack = pulumi_config.Stack(name=STACK, directory=tmp_path, environment=environment, run=runner)
-    assert stack_environment.home(STACK) is not identity.StateHome.COMMITTED
+    assert stack_environment.home(STACK) is not conventions.StateHome.COMMITTED
 
     with pytest.raises(pulumi_config.MachineRefused):
         _ = STARTING_PULUMI[method](stack)
@@ -1179,7 +1179,7 @@ NEWEST_GENERATION = 'the-newest-stack-passphrase'
 PHYSICAL_OWN = 'physicals-own-passphrase'
 #: The stack whose configuration holds no secret, as `main`'s `k8s-base`
 #: holds only a plain setting, and the setting it holds.
-PLAIN_ONLY = identity.STACK_NAMES.k8s_base
+PLAIN_ONLY = conventions.STACK_NAMES.k8s_base
 PLAIN_KEY = 'example:aSetting'
 
 
@@ -1199,7 +1199,7 @@ def test_the_stacks_under_the_stack_passphrase_are_the_ones_a_run_hands_it_to(tm
     )
     handed = [
         name
-        for name in identity.STACK_NAMES.names()
+        for name in conventions.STACK_NAMES.names()
         if environment.variables(name, checkout=tmp_path).get(pulumi_config.PASSPHRASE_ENV) == 'the-stack-passphrase'
     ]
 
@@ -1576,7 +1576,7 @@ def _committed_files(checkout: Path, stack: str) -> list[str]:
 #: The operator stack whose state is committed, and the environment a
 #: `credentials` run against it is given on a workstation holding the operator
 #: passphrase.
-COMMITTED_OPERATOR_STACK = identity.STACK_NAMES.state_backend
+COMMITTED_OPERATOR_STACK = conventions.STACK_NAMES.state_backend
 OPERATOR_ENVIRONMENT = pulumi_config.BackendEnvironment(operator=lambda: 'probe-operator-passphrase')
 
 
@@ -1598,7 +1598,7 @@ def test_a_credentials_run_against_an_operator_stack_writes_its_checkpoint_witho
     # operator stack under it still writes the one checkpoint the checks read,
     # where the switch alone would have compressed it or kept a copy beside it.
     stack = COMMITTED_OPERATOR_STACK
-    assert stack_environment.home(stack) is identity.StateHome.COMMITTED
+    assert stack_environment.home(stack) is conventions.StateHome.COMMITTED
     checkout = _scratch_cli(tmp_path, monkeypatch, switch)
 
     pulumi_config.Stack(name=stack, directory=checkout, environment=OPERATOR_ENVIRONMENT).ensure()
@@ -1632,7 +1632,7 @@ def test_a_credentials_run_against_a_stack_ci_deploys_keeps_the_callers_compress
     # its checkpoint -- is laid over its caller's environment, so it writes
     # the checkpoint compressed as every other writer of that stack does,
     # rather than back uncompressed beside a superseded `.json.zst.bak`.
-    stack = identity.STACK_NAMES.dns
+    stack = conventions.STACK_NAMES.dns
     assert stack_environment.home(stack) is None
     checkout = _scratch_cli(tmp_path, monkeypatch, {'PULUMI_DIY_BACKEND_ZSTD': 'true'})
     state = tmp_path / 'state'

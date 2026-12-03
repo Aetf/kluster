@@ -104,7 +104,6 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pulumi.runtime import rpc
 
-from kluster.conventions.backup import ETCD_DRILL_RECIPIENT
 from kluster.lib import bundle, stack_environment
 from kluster.lib import workstation as lib_workstation
 from kluster.lib.state_backend import committed
@@ -238,7 +237,7 @@ BACKUP_RECIPIENTS_FILE = committed.BACKUP_RECIPIENTS
 #: The etcd restore-verify's age identity, public half, committed for the
 #: cluster's etcd snapshots to be encrypted to; its row is
 #: `ETCD_DRILL_AGE_IDENTITY_ROW`.
-ETCD_DRILL_RECIPIENT_FILE = ETCD_DRILL_RECIPIENT
+ETCD_DRILL_RECIPIENT_FILE = conventions.ETCD_DRILL_RECIPIENT
 
 #: The names these rows carry on the command line and in the slot map. One
 #: string per row, defined here because this is where the mint lives: the map

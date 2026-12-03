@@ -42,7 +42,6 @@ from oci_conventions import with_tenancy_ocid
 from oci_tenancy import ROOT_USER, TENANCY, Tenancy
 
 from kluster import conventions
-from kluster.conventions import identity
 from kluster.lib import pulumi_cli, stack_environment
 from kluster.scripts.credentials import (
     age,
@@ -993,8 +992,8 @@ def test_with_no_bundle_every_stack_in_the_backend_is_refused_and_no_committed_o
         except pulumi_config.MachineRefused:
             refused.add(name)
 
-    committed = {name for name in names if stack_environment.home(name) is identity.StateHome.COMMITTED}
-    in_backend = {name for name, where in identity.OPERATOR_STACKS.items() if where is identity.StateHome.BACKEND}
+    committed = {name for name in names if stack_environment.home(name) is conventions.StateHome.COMMITTED}
+    in_backend = {name for name, where in conventions.OPERATOR_STACKS.items() if where is conventions.StateHome.BACKEND}
     assert committed, 'nothing to exercise: no stack keeps its state committed'
     assert in_backend, 'nothing to exercise: no operator stack keeps its state in the backend'
     assert refused == names - committed
@@ -1012,7 +1011,7 @@ def test_an_empty_backend_url_is_no_backend(kit: KdbxStore, registry: escrow.Reg
     (name, *_) = (
         name
         for name in pulumi_config.ON_STACK_PASSPHRASE
-        if stack_environment.home(name) is not identity.StateHome.COMMITTED
+        if stack_environment.home(name) is not conventions.StateHome.COMMITTED
     )
 
     assert found.url is None

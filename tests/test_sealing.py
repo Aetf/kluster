@@ -55,7 +55,6 @@ from pulumi.runtime import rpc
 from scratch_projects import cli_directories, scrubbed
 
 from kluster import conventions
-from kluster.conventions.backup import BACKED_NAMESPACES, ETCD_READER_SCOPE, ETCD_SCOPE, writer_scope
 from kluster.lib import bundle, pulumi_cli
 from kluster.lib.k8s import rendered_template
 from kluster.lib.state_backend import settings
@@ -1403,10 +1402,10 @@ BACKUP_KEYS = conventions.PHYSICAL_OUTPUTS.backup_keys
 EXPORTED = {
     scope: {'id': f'{scope}-id', 'secret': f'{scope}-secret'}
     for scope in (
-        ETCD_SCOPE,
+        conventions.ETCD_SCOPE,
         *(
-            writer_scope(namespace, family)
-            for namespace, families in BACKED_NAMESPACES.items()
+            conventions.writer_scope(namespace, family)
+            for namespace, families in conventions.BACKED_NAMESPACES.items()
             for family in sorted(families)
         ),
     )
@@ -1414,17 +1413,22 @@ EXPORTED = {
 
 #: Every writer key the seal writes, by the scope `physical` exports it under.
 WRITER_ROWS = {
-    ETCD_SCOPE: conventions.sealed.ETCD_WRITER_KEY,
+    conventions.ETCD_SCOPE: conventions.sealed.ETCD_WRITER_KEY,
     **{
-        writer_scope(namespace, family): conventions.sealed.writer_key(namespace, family)
-        for namespace, families in BACKED_NAMESPACES.items()
+        conventions.writer_scope(namespace, family): conventions.sealed.writer_key(namespace, family)
+        for namespace, families in conventions.BACKED_NAMESPACES.items()
         for family in families
     },
 }
 
 #: The etcd snapshots' read-only key, as the stack's state carries it beside
 #: the writer keys.
-READER_EXPORTED = {ETCD_READER_SCOPE: {'id': f'{ETCD_READER_SCOPE}-id', 'secret': f'{ETCD_READER_SCOPE}-secret'}}
+READER_EXPORTED = {
+    conventions.ETCD_READER_SCOPE: {
+        'id': f'{conventions.ETCD_READER_SCOPE}-id',
+        'secret': f'{conventions.ETCD_READER_SCOPE}-secret',
+    }
+}
 
 #: Every stack a bucket key is sealed into: the one that declares what reads
 #: it, by its row.
@@ -1491,7 +1495,7 @@ def test_the_etcd_snapshots_key_is_sealed_alone_into_k8s_base_without_any_other_
     `physical` exports nothing else here, so a seal that read every key
     would refuse; and nothing but this key's path is written.
     """
-    backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: {ETCD_SCOPE: EXPORTED[ETCD_SCOPE]}}
+    backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: {conventions.ETCD_SCOPE: EXPORTED[conventions.ETCD_SCOPE]}}
     row = conventions.sealed.ETCD_WRITER_KEY
     sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
 
@@ -1499,8 +1503,8 @@ def test_the_etcd_snapshots_key_is_sealed_alone_into_k8s_base_without_any_other_
 
     assert sealed == [row.name]
     assert backed.runner(row.stack).plain == {
-        row.path('AWS_ACCESS_KEY_ID'): f'AgB-sealed-{ETCD_SCOPE}-id',
-        row.path('AWS_SECRET_ACCESS_KEY'): f'AgB-sealed-{ETCD_SCOPE}-secret',
+        row.path('AWS_ACCESS_KEY_ID'): f'AgB-sealed-{conventions.ETCD_SCOPE}-id',
+        row.path('AWS_SECRET_ACCESS_KEY'): f'AgB-sealed-{conventions.ETCD_SCOPE}-secret',
     }
     assert all(not backed.runner(stack).plain for stack in DECLARING if stack != row.stack)
 
@@ -1509,7 +1513,7 @@ def test_the_etcd_snapshots_key_physical_does_not_export_refuses_its_seal_before
     backed: Stacks,
 ) -> None:
     backed.runner(PHYSICAL).outputs = {
-        BACKUP_KEYS: {scope: key for scope, key in EXPORTED.items() if scope != ETCD_SCOPE}
+        BACKUP_KEYS: {scope: key for scope, key in EXPORTED.items() if scope != conventions.ETCD_SCOPE}
     }
     sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
 
@@ -1605,7 +1609,9 @@ def test_the_etcd_snapshots_reader_is_sealed_out_of_physicals_state_for_its_one_
     would refuse.
     """
     exported = {'id': 'the-reader-key-id', 'secret': 'the-reader-key'}
-    stacks.runners[PHYSICAL] = StatePulumi(stacks=[PHYSICAL], outputs={BACKUP_KEYS: {ETCD_READER_SCOPE: exported}})
+    stacks.runners[PHYSICAL] = StatePulumi(
+        stacks=[PHYSICAL], outputs={BACKUP_KEYS: {conventions.ETCD_READER_SCOPE: exported}}
+    )
 
     sealed = derived.b2_reader_seal(sealer=sealer)
 
@@ -1690,8 +1696,8 @@ class UnderOwnPassphrases:
 @pytest.mark.parametrize(
     ('row', 'value', 'scope'),
     [
-        (derived.B2_WRITER_ROW, conventions.sealed.ETCD_WRITER_KEY, ETCD_SCOPE),
-        (derived.B2_READER_ROW, READER, ETCD_READER_SCOPE),
+        (derived.B2_WRITER_ROW, conventions.sealed.ETCD_WRITER_KEY, conventions.ETCD_SCOPE),
+        (derived.B2_READER_ROW, READER, conventions.ETCD_READER_SCOPE),
     ],
     ids=[derived.B2_WRITER_ROW, derived.B2_READER_ROW],
 )

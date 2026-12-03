@@ -95,7 +95,6 @@ from kluster.components.reloader import Reloader
 from kluster.components.scheduling import HeldPriority
 from kluster.components.sealing import SealedSecretsController
 from kluster.components.state_upkeep import StateUpkeep
-from kluster.conventions.backup import BackupFamily
 from kluster.lib import etcd_backup, stack_addresses, stack_volumes
 from kluster.lib.k8s import KUBECONFIG_KEY, client_certificate_expiry, kubeconfig_from, sealed_ciphertext
 from kluster.lib.release_assets import fetch_manifest
@@ -205,7 +204,7 @@ async def main() -> None:
         alert_webhook=sealed_ciphertext(conventions.sealed.ALERT_WEBHOOK, sealed),
         kubeconfig_expiry=kubeconfig_expiry,
         writer_key=sealed_ciphertext(
-            conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, BackupFamily.VM), sealed
+            conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, conventions.BackupFamily.VM), sealed
         ),
         history_image=versions.image['metrics-history'],
         backup_image=versions.image['metrics-backup'],

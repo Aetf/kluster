@@ -107,9 +107,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from kluster import conventions
-from kluster.conventions.backup import duration, max_age
-from kluster.conventions.cluster import STATE_UPKEEP_NAMESPACE
-from kluster.conventions.providers import OCI_BLOCKSTORE_METRICS
 from kluster.conventions.schedule import OCI_METRICS_PULL
 from kluster.lib.monitoring.jobs import (
     APISERVER_JOB,
@@ -187,7 +184,7 @@ PLATFORM_NAMESPACES: tuple[str, ...] = (
     conventions.LOCAL_PATH_NAMESPACE,
     conventions.CNPG_NAMESPACE,
     conventions.RELOADER_NAMESPACE,
-    STATE_UPKEEP_NAMESPACE,
+    conventions.STATE_UPKEEP_NAMESPACE,
     conventions.VOLSYNC_NAMESPACE,
 )
 
@@ -357,7 +354,7 @@ class Reading:
     @property
     def record(self) -> str:
         """The name of the reading's recorded series."""
-        return f'{RECORD_PREFIX}:{self.name}:{duration(self.window)}'
+        return f'{RECORD_PREFIX}:{self.name}:{conventions.duration(self.window)}'
 
     @property
     def expr(self) -> str:
@@ -383,11 +380,11 @@ def series(metric: str, *matchers: str, job: str | None) -> str:
 def _quantile(metric: str, by: str, window: dt.timedelta, *matchers: str, job: str) -> str:
     """The 99th percentile of a histogram's observations over the window, per `by`."""
     buckets = series(f'{metric}_bucket', *matchers, job=job)
-    return f'histogram_quantile(0.99, sum by ({by}, le) (rate({buckets}[{duration(window)}])))'
+    return f'histogram_quantile(0.99, sum by ({by}, le) (rate({buckets}[{conventions.duration(window)}])))'
 
 
 def _increase(metric: str, by: str, window: dt.timedelta, *matchers: str, job: str | None) -> str:
-    return f'sum by ({by}) (increase({series(metric, *matchers, job=job)}[{duration(window)}]))'
+    return f'sum by ({by}) (increase({series(metric, *matchers, job=job)}[{conventions.duration(window)}]))'
 
 
 def _changes(metric: str, window: dt.timedelta, *, job: str) -> str:
@@ -406,11 +403,11 @@ def _changes(metric: str, window: dt.timedelta, *, job: str) -> str:
     start, so a change inside a gap is counted.
     """
     selected = series(metric, job=job)
-    return f'sum by (node) (increase({selected}[{duration(window)}]) and {selected} offset {duration(window)})'
+    return f'sum by (node) (increase({selected}[{conventions.duration(window)}]) and {selected} offset {conventions.duration(window)})'
 
 
 def _rate(metric: str, by: str, window: dt.timedelta, *matchers: str, job: str | None) -> str:
-    return f'sum by ({by}) (rate({series(metric, *matchers, job=job)}[{duration(window)}]))'
+    return f'sum by ({by}) (rate({series(metric, *matchers, job=job)}[{conventions.duration(window)}]))'
 
 
 _FIVE = dt.timedelta(minutes=5)
@@ -634,7 +631,7 @@ def _cpu() -> tuple[Reading, ...]:
                 'node_pressure_cpu_waiting_seconds_total', 'node', length, job=NODE_EXPORTER_JOB
             ),
             unit='percentunit',
-            title=f'CPU pressure (some), {duration(window)}',
+            title=f'CPU pressure (some), {conventions.duration(window)}',
             resource=Resource.CPU,
             per=node,
             budget=budget,
@@ -678,7 +675,7 @@ def _memory() -> tuple[Reading, ...]:
         Reading(
             name='node_memory_available',
             window=_FIVE,
-            compute=lambda window: f'min by (node) (min_over_time({available}[{duration(window)}]))',
+            compute=lambda window: f'min by (node) (min_over_time({available}[{conventions.duration(window)}]))',
             unit='bytes',
             title='Memory available, lowest',
             resource=Resource.MEMORY,
@@ -720,13 +717,13 @@ BOOT_DEVICE = 'device="sda"'
 #: `OciMetricsPullStale` reports it. A sample OCI's pull writes is stamped
 #: with its own minute, up to a period after that minute, and a window this
 #: long reads it for at least half a period after it lands.
-OCI_WINDOW = max_age(OCI_METRICS_PULL.period)
+OCI_WINDOW = conventions.max_age(OCI_METRICS_PULL.period)
 
 
 def _oci(metric: str, over: str, window: dt.timedelta) -> str:
     """A per-volume reading of one of OCI's series, over the window."""
-    selected = series(f'{OCI_BLOCKSTORE_METRICS}_{metric}', job=None)
-    return f'{over} by (node, volume) ({over}_over_time({selected}[{duration(window)}]))'
+    selected = series(f'{conventions.OCI_BLOCKSTORE_METRICS}_{metric}', job=None)
+    return f'{over} by (node, volume) ({over}_over_time({selected}[{conventions.duration(window)}]))'
 
 
 def _boot_volume(metric: str, window: dt.timedelta, *matchers: str) -> str:
@@ -908,13 +905,13 @@ def _both_ways(kind: str, link: str, by: str, function: str, window: dt.timedelt
         series(f'node_network_{direction}_{kind}', f'device=~"{link}"', job=NODE_EXPORTER_JOB)
         for direction in ('receive', 'transmit')
     )
-    over = duration(window)
+    over = conventions.duration(window)
     return f'sum by ({by}) ({function}({received}[{over}]) + {function}({transmitted}[{over}]))'
 
 
 def _scraped(window: dt.timedelta) -> str:
     """The lowest `up` of each node's Cilium agent over the window."""
-    return f'min by (node) (min_over_time({series("up", job=CILIUM_AGENT_JOB)}[{duration(window)}]))'
+    return f'min by (node) (min_over_time({series("up", job=CILIUM_AGENT_JOB)}[{conventions.duration(window)}]))'
 
 
 def _paths_reachable(window: dt.timedelta) -> str:
@@ -922,7 +919,7 @@ def _paths_reachable(window: dt.timedelta) -> str:
     unreachable = series(NODE_HEALTH, 'type="node"', 'status="unreachable"', job=CILIUM_AGENT_JOB)
     return (
         f'({_scraped(window)} == 0)'
-        f' or (max by (node) (max_over_time({unreachable}[{duration(window)}])) == bool 0)'
+        f' or (max by (node) (max_over_time({unreachable}[{conventions.duration(window)}])) == bool 0)'
         f' or ({_scraped(window)} * 0)'
     )
 
@@ -931,7 +928,7 @@ def _active_peers(window: dt.timedelta) -> str:
     """Each member's peers connected over the window, of those whose own listener reported its ID over it."""
     active = series('etcd_network_active_peers', job=ETCD_JOB)
     server_id = series('etcd_server_id', job=ETCD_JOB)
-    over = duration(window)
+    over = conventions.duration(window)
     return (
         f'min by (node, Remote) (min_over_time({active}[{over}]))'
         f' and on (Remote) label_replace(max by (server_id) (max_over_time('
@@ -1087,7 +1084,7 @@ POD_CGROUP = ('container=""', 'image=""', 'pod!=""')
 def _pods(metric: str, function: str, window: dt.timedelta, *matchers: str) -> str:
     """The pods' own control groups, as `cAdvisor` reports each pod on a control plane, over the window."""
     pods = series(metric, *POD_CGROUP, CONTROL_PLANE, *matchers, job=KUBELET_JOB)
-    return f'{function}({pods}[{duration(window)}])'
+    return f'{function}({pods}[{conventions.duration(window)}])'
 
 
 def _by_class(metric: str, function: str, etcd: str, node: str, window: dt.timedelta) -> str:
@@ -1099,7 +1096,7 @@ def _by_class(metric: str, function: str, etcd: str, node: str, window: dt.timed
     """
     platform = '|'.join(PLATFORM_NAMESPACES)
     control_plane = (
-        f'sum by (node) ({function}({series(etcd, CONTROL_PLANE, job=ETCD_JOB)}[{duration(window)}]))'
+        f'sum by (node) ({function}({series(etcd, CONTROL_PLANE, job=ETCD_JOB)}[{conventions.duration(window)}]))'
         f' + sum by (node) ({_pods(metric, function, window, 'namespace="kube-system"', f'pod=~"{CONTROL_PLANE_PODS}"')})'
     )
     envoy = _pods(metric, function, window, f'namespace="{conventions.CILIUM_NAMESPACE}"', f'pod=~"{ENVOY_PODS}"')
@@ -1133,7 +1130,7 @@ def _limits(resource: str, window: dt.timedelta) -> str:
     )
     holding = series('kube_pod_status_phase', 'phase=~"Pending|Running"', job=KUBE_STATE_METRICS_JOB)
     return (
-        f'sum by (node) (last_over_time({limits}[{duration(window)}])'
+        f'sum by (node) (last_over_time({limits}[{conventions.duration(window)}])'
         f' * on (namespace, pod) group_left () max by (namespace, pod) ({holding} == 1))'
     )
 
@@ -1152,7 +1149,7 @@ def _unscheduled(window: dt.timedelta) -> str:
     rather than as no pod left unscheduled.
     """
     unscheduled = series('kube_pod_status_scheduled', 'condition="false"', job=KUBE_STATE_METRICS_JOB)
-    over = duration(window)
+    over = conventions.duration(window)
     return (
         f'(max by (namespace, pod) (min_over_time({unscheduled}[{over}]) and {unscheduled} offset {over}) == 1)'
         f' or (0 * count({unscheduled}))'
@@ -1163,7 +1160,7 @@ def _memory_used(window: dt.timedelta) -> str:
     """Each control plane's memory in use over the window: its total less its available, each its mean."""
     total = series('node_memory_MemTotal_bytes', CONTROL_PLANE, job=NODE_EXPORTER_JOB)
     available = series('node_memory_MemAvailable_bytes', CONTROL_PLANE, job=NODE_EXPORTER_JOB)
-    over = duration(window)
+    over = conventions.duration(window)
     return f'sum by (node) (avg_over_time({total}[{over}]) - avg_over_time({available}[{over}]))'
 
 

@@ -35,8 +35,6 @@ from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinne
 from kluster import conventions
 from kluster.components.apps import shoko as shoko_app
 from kluster.components.apps.shoko import Shoko
-from kluster.conventions.backup import BACKED_NAMESPACES, BackupFamily
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import (
     PROXIED,
     REWRITE,
@@ -224,7 +222,7 @@ def test_a_gated_internet_side_reaches_the_interface_behind_the_portal(gated: Re
 
 
 def test_the_namespace_is_one_whose_writer_key_is_sealed() -> None:
-    assert BackupFamily.VOLSYNC in BACKED_NAMESPACES[shoko_app.NAME]
+    assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[shoko_app.NAME]
 
 
 def test_the_configuration_is_the_backed_up_claim_under_the_servers_home(declared: Recorder) -> None:
@@ -336,7 +334,8 @@ def test_the_server_answers_its_probe_and_keeps_its_settings_in_the_claim(declar
     [
         pytest.param(Exposure(routes=(Route('sk-a', lan=REWRITE), Route('sk-b', lan=REWRITE))), id='two-routes'),
         pytest.param(
-            Exposure(routes=LIBRARY.routes, ports=(Port('sk-p', 1, Transports.TCP, lan=Vip('sk-p')),)), id='a-port'
+            Exposure(routes=LIBRARY.routes, ports=(Port('sk-p', 1, conventions.Transports.TCP, lan=Vip('sk-p')),)),
+            id='a-port',
         ),
     ],
 )

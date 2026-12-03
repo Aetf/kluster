@@ -45,8 +45,8 @@ from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 
+from kluster import conventions
 from kluster.components.apps.static_site import GitSource, NasSource, StaticSite
-from kluster.conventions.cluster import Transports
 from kluster.conventions.routes import PROXIED, Apex, Balancer, Device, Direct, Exposure, Held, Passthrough, Port, Route
 
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
@@ -342,7 +342,9 @@ async def test_a_nas_path_above_the_export_is_refused_before_anything_registers(
 
 
 def test_a_raw_port_is_refused() -> None:
-    exposure = Exposure(routes=BLOG.routes, ports=(Port('static', 8443, Transports.TCP, internet=Balancer()),))
+    exposure = Exposure(
+        routes=BLOG.routes, ports=(Port('static', 8443, conventions.Transports.TCP, internet=Balancer()),)
+    )
 
     with pytest.raises(ValueError, match='never at a raw port'):
         _ = declare_blog(exposure=exposure)

@@ -57,7 +57,6 @@ from kluster.components.apps.splitpro import (
     SplitPro,
 )
 from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX, claim_name
-from kluster.conventions.backup import BACKED_NAMESPACES, PRECIOUS, BackupFamily
 from kluster.conventions.routes import Exposure
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
@@ -226,7 +225,7 @@ def test_the_receipts_are_on_a_claim_backed_up_as_precious_and_protected(declare
 
     assert volume_at(declared, RECEIPTS)['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
-    assert source['metadata']['labels'][conventions.RETENTION_LABEL] == PRECIOUS.name
+    assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
     assert declared.options_of(logical, CLAIM).protect is True
 
 
@@ -246,7 +245,7 @@ def test_the_receipts_are_backed_up_from_a_backed_namespace_with_its_writer_key(
         it.inputs for it in declared.of_type(SEALED_SECRET) if it.inputs['spec']['encryptedData'] == RECEIPTS_WRITER_KEY
     ]
 
-    assert BackupFamily.VOLSYNC in BACKED_NAMESPACES[namespace]
+    assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[namespace]
     assert [key['metadata']['namespace'] for key in keys] == [namespace]
 
 
@@ -315,9 +314,9 @@ def test_the_database_is_archived_as_precious_from_a_backed_namespace_with_its_w
         it.inputs for it in declared.of_type(SEALED_SECRET) if it.inputs['spec']['encryptedData'] == DATABASE_WRITER_KEY
     ]
 
-    assert BackupFamily.BARMAN in BACKED_NAMESPACES[namespace]
+    assert conventions.BackupFamily.BARMAN in conventions.BACKED_NAMESPACES[namespace]
     assert database(declared)['metadata']['namespace'] == namespace
-    assert backup['metadata']['labels'][conventions.RETENTION_LABEL] == PRECIOUS.name
+    assert backup['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
     assert [key['metadata']['namespace'] for key in keys] == [namespace]
 
 

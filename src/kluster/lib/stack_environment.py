@@ -52,7 +52,7 @@ import tomllib
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.lib import acquisition, bundle, pulumi_cli, workstation
 
 #: The CLI's variable naming a run's backend, which the runner names in its own lines.
@@ -111,7 +111,7 @@ OPERATOR_PASSPHRASE_ROW = 'operator-passphrase'
 #: branches only (credentials.md §3): what keeps `physical`'s provider
 #: credentials out of a pull request's runs is that no Environment a pull
 #: request can reach holds it (rfc-005 §5.1).
-PHYSICAL_STACK = identity.STACK_NAMES.physical
+PHYSICAL_STACK = conventions.STACK_NAMES.physical
 PHYSICAL_PASSPHRASE_SLOT = 'physical.passphrase'
 PHYSICAL_PASSPHRASE_ROW = 'physical-passphrase'
 #: The slot holding the `operator` client bundle, named likewise in
@@ -132,13 +132,13 @@ class EnvironmentRefused(pulumi_cli.PulumiRefused):
     """
 
 
-def home(stack: str) -> identity.StateHome | None:
+def home(stack: str) -> conventions.StateHome | None:
     """Where `stack` keeps its state, if it is an operator stack; None for every other stack.
 
     Read from the census on every call rather than bound at import, so the
     census is the one place the answer comes from.
     """
-    return identity.OPERATOR_STACKS.get(stack)
+    return conventions.OPERATOR_STACKS.get(stack)
 
 
 def committed_url(checkout: Path) -> str:
@@ -201,14 +201,14 @@ def backend_variables(stack: str, *, checkout: Path | None, estate_url: str | No
     would never leave the machine.
     """
     where = home(stack)
-    if where is identity.StateHome.COMMITTED:
+    if where is conventions.StateHome.COMMITTED:
         if checkout is None:
             raise EnvironmentRefused(f'the {stack} stack keeps its state in a checkout, and none was named')
         return {BACKEND_URL_ENV: committed_url(checkout), DISABLE_BACKUPS_ENV: 'true'}
     if estate_url is None:
         return {}
     backend = {BACKEND_URL_ENV: bundle.form(estate_url, bundle.Purpose.PULUMI)}
-    return backend | state_switches() if where is identity.StateHome.BACKEND else backend
+    return backend | state_switches() if where is conventions.StateHome.BACKEND else backend
 
 
 #: How the chain's last layer asks: the question in, the answer out, or None
@@ -270,10 +270,10 @@ def operator_variables(stack: str, checkout: Path) -> dict[str, str]:
     where = home(stack)
     if where is None:
         raise EnvironmentRefused(
-            f'{stack} is not an operator stack; the census holds {sorted(identity.OPERATOR_STACKS)}'
+            f'{stack} is not an operator stack; the census holds {sorted(conventions.OPERATOR_STACKS)}'
         )
     variables = {PASSPHRASE_ENV: operator_passphrase(checkout)}
-    if where is identity.StateHome.COMMITTED:
+    if where is conventions.StateHome.COMMITTED:
         return variables | backend_variables(stack, checkout=checkout, estate_url=None)
     slot = workstation.slots(checkout) / BUNDLE_SLOT
     url = bundle.read(slot, bundle.Purpose.PULUMI)

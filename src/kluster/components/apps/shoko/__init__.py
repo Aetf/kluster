@@ -43,6 +43,7 @@ from collections.abc import Mapping
 import pulumi
 import pulumi_kubernetes as k8s
 
+from kluster import conventions
 from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
 from kluster.components.apps.storage import (
     Claim,
@@ -54,7 +55,6 @@ from kluster.components.apps.storage import (
     claim,
     nas_claim,
 )
-from kluster.conventions.backup import STANDARD
 from kluster.conventions.routes import Exposure, Proxied, Route
 from kluster.lib.k8s import ApplicationNamespace, application_namespace
 from kluster.lib.versions import ImagePin
@@ -197,7 +197,12 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
             f'{name}-configuration',
             'configuration',
             _CONFIGURATION_SIZE,
-            backed(STANDARD, writer_key, databases=(Database(Engine.SQLITE, _DATABASE_DIR),), images=spot_restore),
+            backed(
+                conventions.STANDARD,
+                writer_key,
+                databases=(Database(Engine.SQLITE, _DATABASE_DIR),),
+                images=spot_restore,
+            ),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.library.constraints,

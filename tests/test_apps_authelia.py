@@ -81,7 +81,6 @@ from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, route
 from kluster.components.apps.storage import claim_name
 from kluster.components.monitoring.operator_objects import type_token
-from kluster.conventions.backup import BACKED_NAMESPACES, PRECIOUS, BackupFamily, duration, max_age
 from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Gate, Proxied, Route
 from kluster.conventions.sso import Factor
 from kluster.lib.k8s import sealed_ciphertext
@@ -372,7 +371,7 @@ def test_the_users_and_the_database_are_on_the_claim_backed_up_as_precious_and_p
     for path in (config['authentication_backend']['file']['path'], config['storage']['local']['path']):
         assert volume_at(pod, container, path)['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
-    assert source['metadata']['labels'][conventions.RETENTION_LABEL] == PRECIOUS.name
+    assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
     (logical,) = [it.name for it in portal.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
     assert portal.options_of(logical, CLAIM).protect is True
 
@@ -396,7 +395,7 @@ def test_the_namespace_is_one_whose_backups_the_bucket_holds_and_its_writer_key_
 ) -> None:
     (repository,) = [it.inputs for it in portal.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == 'storage']
 
-    assert BackupFamily.VOLSYNC in BACKED_NAMESPACES[NAMESPACE]
+    assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[NAMESPACE]
     assert repository['spec']['encryptedData'] == WRITER_KEY
 
 
@@ -650,8 +649,8 @@ def test_the_canarys_rules_watch_the_cronjob_declared_beside_them_and_their_play
     period = dt.timedelta(minutes=int(cronjob['spec']['schedule'].split()[0].removeprefix('*/')))
 
     assert rules_object['metadata']['namespace'] == cronjob['metadata']['namespace']
-    assert failed['for'] == duration(dt.timedelta(seconds=spec['activeDeadlineSeconds']))
-    assert _threshold(stale['expr']) == max_age(period)
+    assert failed['for'] == conventions.duration(dt.timedelta(seconds=spec['activeDeadlineSeconds']))
+    assert _threshold(stale['expr']) == conventions.max_age(period)
     for rule in group['rules']:
         assert selector in rule['expr'], rule['expr']
         document, section = rule['annotations']['playbook'].split(' §')

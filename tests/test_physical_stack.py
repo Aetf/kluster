@@ -77,9 +77,6 @@ from kluster.components.overlay import Overlay, flow_rules
 from kluster.components.talos import TalosCluster
 from kluster.components.talos import image as talos_image
 from kluster.components.talos.image import TalosArtifact
-from kluster.conventions import backup as backup_conventions
-from kluster.conventions.backup import BackupFamily, writer_scope
-from kluster.conventions.outputs import BOOT_VOLUME
 from kluster.lib import config as lib_config
 from kluster.providers.talos_factory import FactoryImage
 from kluster.stacks import physical
@@ -992,7 +989,8 @@ async def test_every_cloud_nodes_volumes_are_exported_under_the_node_that_holds_
 
     node_of_instance = {instance: node for node, instance in INSTANCE_IDS.items()}
     expected = {
-        node: {BOOT_VOLUME: f'ocid1.bootvolume.{conventions.CLUSTER_NAME}-{node}'} for node in conventions.CLOUD_NODES
+        node: {conventions.BOOT_VOLUME: f'ocid1.bootvolume.{conventions.CLUSTER_NAME}-{node}'}
+        for node in conventions.CLOUD_NODES
     }
     for name in conventions.NODE_VOLUMES:
         attachment = setup.inputs_of(f'{conventions.CLUSTER_NAME}-{name}-attachment')
@@ -1591,7 +1589,7 @@ async def test_the_bucket_census_is_exported_for_the_stacks_that_fill_the_bucket
     # the key minted for that scope: its prefix and what it may do there. The
     # prefix alone does not tell them apart, since the etcd snapshots'
     # uploader and reader share one.
-    scopes = physical.backup_scopes(backup_conventions.BACKED_NAMESPACES)
+    scopes = physical.backup_scopes(conventions.BACKED_NAMESPACES)
     keys = cast('dict[str, dict[str, pulumi.Output[str]]]', exported[conventions.PHYSICAL_OUTPUTS.backup_keys])
     assert set(keys) == {scope.name for scope in scopes}
     minted = {
@@ -1616,11 +1614,11 @@ async def test_the_bucket_holds_a_writer_key_per_family_of_each_backed_namespace
     it by when it seals the key for the stack that declares what reads it.
     """
     census = {
-        'alpha': frozenset({BackupFamily.VOLSYNC, BackupFamily.BARMAN}),
-        'beta': frozenset({BackupFamily.BARMAN}),
-        'gamma': frozenset({BackupFamily.VM}),
+        'alpha': frozenset({conventions.BackupFamily.VOLSYNC, conventions.BackupFamily.BARMAN}),
+        'beta': frozenset({conventions.BackupFamily.BARMAN}),
+        'gamma': frozenset({conventions.BackupFamily.VM}),
     }
-    monkeypatch.setattr(backup_conventions, 'BACKED_NAMESPACES', census)
+    monkeypatch.setattr(conventions, 'BACKED_NAMESPACES', census)
     exported: dict[str, object] = {}
     export = pulumi.export
 
@@ -1641,17 +1639,17 @@ async def test_the_bucket_holds_a_writer_key_per_family_of_each_backed_namespace
             conventions.volsync_repo_path('alpha', ''),
             conventions.barman_repo_path('alpha', ''),
             conventions.barman_repo_path('beta', ''),
-            backup_conventions.metrics_repo_path('gamma', ''),
+            conventions.metrics_repo_path('gamma', ''),
         ]
     )
     keys = cast('dict[str, object]', exported[conventions.PHYSICAL_OUTPUTS.backup_keys])
     assert set(keys) == {
         etcd_scope().name,
         etcd_reader_scope().name,
-        writer_scope('alpha', BackupFamily.VOLSYNC),
-        writer_scope('alpha', BackupFamily.BARMAN),
-        writer_scope('beta', BackupFamily.BARMAN),
-        writer_scope('gamma', BackupFamily.VM),
+        conventions.writer_scope('alpha', conventions.BackupFamily.VOLSYNC),
+        conventions.writer_scope('alpha', conventions.BackupFamily.BARMAN),
+        conventions.writer_scope('beta', conventions.BackupFamily.BARMAN),
+        conventions.writer_scope('gamma', conventions.BackupFamily.VM),
     }
 
 

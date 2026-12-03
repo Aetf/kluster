@@ -32,7 +32,6 @@ from client_kubeconfig import KUBECONFIG
 from mock_monitor import Recorder, declaring, run_under_backstop
 
 from kluster import conventions
-from kluster.conventions.outputs import BOOT_VOLUME
 from kluster.lib.k8s import KUBECONFIG_KEY
 from kluster.lib.stack_addresses import UnusableAddressOutput
 from kluster.lib.versions import ManifestPin, SourcePin
@@ -54,7 +53,7 @@ PUBLISHED: dict[str, object] = {
     OUTPUTS.worker_gua: '2001:db8:70::10',
     OUTPUTS.volume_ids: {
         node: {
-            BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}',
+            conventions.BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}',
             **{
                 name: f'ocid1.volume.oc1.phx.{name}'
                 for name, entry in conventions.NODE_VOLUMES.items()

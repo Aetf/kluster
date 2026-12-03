@@ -71,7 +71,7 @@ from credentials_command_tree import named_leaves
 from memory_keyring import MemoryKeyring, installed
 from scratch_projects import cli_directories
 
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.lib import acquisition, bundle, pulumi_cli, stack_environment, state_only, workstation
 from kluster.lib.state_backend import permission, settings, state, table
 from kluster.scripts import manual_run
@@ -329,7 +329,9 @@ def _fill_slots(checkout: Path) -> None:
 @pytest.fixture
 def committed(monkeypatch: pytest.MonkeyPatch) -> str:
     """`probe`, in the census as a stack whose state is committed, for this case alone."""
-    monkeypatch.setattr(identity, 'OPERATOR_STACKS', {**identity.OPERATOR_STACKS, PROBE: identity.StateHome.COMMITTED})
+    monkeypatch.setattr(
+        conventions, 'OPERATOR_STACKS', {**conventions.OPERATOR_STACKS, PROBE: conventions.StateHome.COMMITTED}
+    )
     return PROBE
 
 
@@ -1055,7 +1057,7 @@ def test_a_stack_behind_the_forge_is_refused_before_pulumi_starts(
     # `github` keeps its state in the estate's backend, so no checkpoint of
     # the checkout's is behind; the code a run plans against is. A stack whose
     # state is committed has both behind.
-    assert stack_environment.home('github') is identity.StateHome.BACKEND
+    assert stack_environment.home('github') is conventions.StateHome.BACKEND
     repository.advance_the_forge()
     if fetched:
         repository.fetch()
@@ -2084,10 +2086,10 @@ from pathlib import Path
 sys.path.insert(0, {tests!r})
 from memory_keyring import MemoryKeyring, installed
 from scratch_projects import cli_directories
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.scripts.operator_stack import driver
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
-identity.OPERATOR_STACKS = {{**identity.OPERATOR_STACKS, {stack!r}: identity.StateHome.COMMITTED}}
+conventions.OPERATOR_STACKS = {{**conventions.OPERATOR_STACKS, {stack!r}: conventions.StateHome.COMMITTED}}
 with installed(MemoryKeyring()):
     run = driver.Run.open({stack!r}, Path({checkout!r}), helm_homes=Path({checkout!r}).parent / 'helm', base=json.loads({base!r}))
     sys.exit(run.up(yes=True))
@@ -2198,11 +2200,11 @@ import json, logging, sys
 from pathlib import Path
 sys.path.insert(0, {tests!r})
 from memory_keyring import MemoryKeyring, installed
-from kluster.conventions import identity
+from kluster import conventions
 from kluster.scripts.operator_stack import driver, progress
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 progress.INTERVAL = {interval!r}
-identity.OPERATOR_STACKS = {{**identity.OPERATOR_STACKS, {stack!r}: identity.StateHome.COMMITTED}}
+conventions.OPERATOR_STACKS = {{**conventions.OPERATOR_STACKS, {stack!r}: conventions.StateHome.COMMITTED}}
 with installed(MemoryKeyring()):
     run = driver.Run.open({stack!r}, Path({checkout!r}), helm_homes=Path({checkout!r}).parent / 'helm', base=json.loads({base!r}))
     sys.exit(run.up(yes=True) if {how!r} == 'up' else run.plan())
