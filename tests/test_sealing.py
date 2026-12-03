@@ -434,7 +434,7 @@ def test_the_write_is_held_to_what_the_real_cli_accepts(
         pulumi_config.run_pulumi(
             ['config', 'get', conventions.sealed.CONFIG_KEY, '--json', '--stack', value.stack],
             cwd=project,
-            env=stack.env,
+            env=os.environ | stack.env,
             stdin=None,
         )
     )

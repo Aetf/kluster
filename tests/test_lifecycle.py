@@ -15,7 +15,6 @@ import functools
 import io
 import json
 import logging
-import os
 import re
 import shutil
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -1419,17 +1418,18 @@ def test_the_stacks_under_the_stack_passphrase_are_moved_from_its_earlier_genera
 # -- with no client bundle, no command starts `pulumi` ------------------------
 #
 # A `pulumi` run started with no `PULUMI_BACKEND_URL` of its own does not
-# refuse: `run_pulumi` lays its variables over the caller's environment, so
-# the run answers from whatever backend that names -- under `mise x`, the
-# shell's own export; with none, the CLI's stored login. So each command that
-# reaches a stack whose state is in the backend is run here on the
-# environment a `credentials` run builds on a machine with no client bundle,
-# every passphrase recoverable, with a backend the caller's environment names
-# and a runner in place of the CLI that records which backend each run would
-# have answered from. The runner is `kluster.lib.pulumi_cli`'s, beneath every
-# `pulumi` run this package makes, so no case can reach the pinned CLI with
-# the placeholder: `pulumi` is never started, and the refusal names the
-# bundle directory looked in.
+# refuse: a run against a stack that is no operator stack lays its variables
+# over the caller's environment (`pulumi_config.Stack`), so it answers from
+# whatever backend that names, under `mise x` the shell's own export; an
+# operator stack's run, and any run whose caller names none, answers from the
+# CLI's stored login. So each command that reaches a stack whose state is in
+# the backend is run here on the environment a `credentials` run builds on a
+# machine with no client bundle, every passphrase recoverable, with a backend
+# the caller's environment names and a runner in place of the CLI that
+# records which backend each run would have answered from. The runner is
+# `kluster.lib.pulumi_cli`'s, beneath every `pulumi` run this package makes,
+# so no case can reach the pinned CLI with the placeholder: `pulumi` is never
+# started, and the refusal names the bundle directory looked in.
 
 #: A backend the caller's environment names, which no run here may answer from.
 CALLERS_BACKEND = 'postgres://the-callers-backend.invalid/pulumi_state'
@@ -1491,7 +1491,7 @@ def _recording_pulumi(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], 
     ) -> str:
         _ = cwd, stdin, timeout
         # What `pulumi_cli.run_pulumi` would start the process with.
-        started.append((list(args), {**os.environ, **env}.get(pulumi_config.BACKEND_URL_ENV)))
+        started.append((list(args), env.get(pulumi_config.BACKEND_URL_ENV)))
         return ''
 
     monkeypatch.setattr(pulumi_cli, 'run_pulumi', run)

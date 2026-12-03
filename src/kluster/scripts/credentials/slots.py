@@ -436,8 +436,10 @@ class Context:
     _vault: escrow.Vault | None = field(default=None, init=False, repr=False, compare=False)
     _environment: pulumi_config.BackendEnvironment | None = field(default=None, init=False, repr=False, compare=False)
     #: The first refusal at the bound of each backend that gave one, keyed by
-    #: the URL its run was started with; None for a run started with none,
-    #: against whatever backend the caller's environment names.
+    #: the URL in the environment its run was started with, which is the
+    #: caller's own where the stack names none and keeps the caller's; None
+    #: for a run started with none, against the backend the CLI's own login
+    #: names.
     _timed_out: dict[str | None, pulumi_config.BackendTimedOut] = field(
         default_factory=dict[str | None, pulumi_config.BackendTimedOut], init=False, repr=False, compare=False
     )

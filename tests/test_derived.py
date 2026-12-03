@@ -360,8 +360,9 @@ def live_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[pulum
     state = tmp_path / 'state'
     state.mkdir()
     # A home of its own, in the ambient environment: it is not part of what a
-    # `credentials` run knows, and `run_pulumi` overlays the stack's own
-    # variables on whatever is already there.
+    # `credentials` run knows, and the run lays the stack's own variables over
+    # whatever is already there (`pulumi_config.Stack`, for a stack that is no
+    # operator stack).
     for variable, directory in cli_directories(tmp_path).items():
         monkeypatch.setenv(variable, directory)
     monkeypatch.setenv('PULUMI_SKIP_UPDATE_CHECK', 'true')

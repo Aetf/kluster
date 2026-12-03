@@ -180,7 +180,7 @@ class Cli:
                 return child.returncode, printed or ''
 
     def capture(self, args: Sequence[str], *, cwd: Path, env: Mapping[str, str]) -> str:
-        return pulumi_cli.run_pulumi(args, cwd=cwd, env=pulumi_cli.WholeEnvironment(env), stdin=None)
+        return pulumi_cli.run_pulumi(args, cwd=cwd, env=env, stdin=None)
 
 
 def ask(question: str) -> bool:
@@ -391,9 +391,7 @@ class Run:
         `jj` checks start processes of their own environment, which run no
         program and so act on no permission.
         """
-        env = pulumi_cli.WholeEnvironment(
-            manual_run.ci_helm(stack_environment.process(self.base, self.variables), self.helm_homes)
-        )
+        env = manual_run.ci_helm(stack_environment.process(self.base, self.variables), self.helm_homes)
         _ = env.pop(permission.ENV, None)
         return env
 

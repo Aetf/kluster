@@ -376,9 +376,11 @@ class Stack:
         case it exists for is a slot written before a rotation filed on
         another workstation.
         """
-        env = self._started_with(passphrase)
+        started = self._started_with(passphrase)
         if stack_environment.home(self.name) is not None:
-            env = stack_environment.process(os.environ, env)
+            env = stack_environment.process(os.environ, started)
+        else:
+            env = os.environ | started
         try:
             return self.run([*args], cwd=self.directory, env=env, stdin=stdin)
         except SlotRefused as exc:
@@ -387,7 +389,7 @@ class Stack:
             # a slot happens to hold.
             if passphrase is not None or 'incorrect passphrase' not in str(exc):
                 raise
-            held = self._slot_holding(env)
+            held = self._slot_holding(started)
             if held is None:
                 raise
             # `pulumi`'s text is kept whole beside what is said of the slot.
