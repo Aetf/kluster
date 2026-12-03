@@ -19,11 +19,18 @@ owns sequencing, data movement, and teardown.
         own, and no program calls it, so the merge declares nothing and
         changes nothing live. Its census rows arrive with the wiring.
     -   **The legacy application is stopped by a kluster-code change**,
-        never by `kubectl scale`: kluster-code's deploy applies on every
-        merge to its `main`, and would undo a scale made by hand. The
+        not by `kubectl scale`, save one stop the same step undoes:
+        kluster-code's deploy applies on every merge to its `main`, and
+        would undo a scale made by hand. The
         stop sets the application's workloads to no replicas, keeps
         every claim it holds, and merges at the head of the window,
-        before the data move (§3).
+        before the data move (§3). The only stop made by hand is
+        authelia's for its copy (rfc-008 §5.2): `kubectl scale` takes
+        its server to none and back to one around the copy. It starts
+        when kluster-code's deploy workflow has no run queued or in
+        progress (`gh run list`), and nothing merges to kluster-code's
+        `main` until the scale back, so no deploy undoes it, and the
+        server ends as kluster-code declares it.
     -   **Land.** A pull request wires the component into the `apps`
         program and adds its route rows held by the legacy estate
         (rfc-008 §3.3). The application runs on the new cluster and its
@@ -54,18 +61,25 @@ owns sequencing, data movement, and teardown.
         deletes the workload and published nothing, then the stop; after
         the cut, revert the cut in one merge, re-run the chain once its
         first run has failed in `up-dns` (rule 2), then revert the stop.
-        Data written to the new application after its cut is not
-        carried back.
+        authelia has no stop to revert, and after its cut the change
+        that pointed the legacy forward-auth checks at the portal is
+        reverted first, and then the cut (rfc-008 §3.6). Data written to
+        the new application after its cut is not carried back.
     -   **A legacy service that other legacy applications depend on
         stops when its last legacy consumer has moved**, not with its
         successor's land. The mail relay keeps relaying for legacy
         immich and the legacy monitoring until Wave C's head. The
-        authentication service stops at Wave A1's head, and the same
-        kluster-code change points the legacy forward-auth checks at the
-        new service's public authorization endpoints, so the gated
-        legacy fronts ask the one service whose sessions the portal
-        issues until each is cut; that target goes with `spool`, the
-        last of them, at Wave B's cut.
+        authentication service serves beside its successor until Wave
+        A1's cut, when its legacy consumers change over: the OpenID
+        Connect clients by the portal's name, and the legacy
+        forward-auth checks by a kluster-code change merged once the
+        cut's run has succeeded, which points them at the new service's
+        public authorization endpoints, so the gated legacy fronts ask
+        the one service whose sessions the portal issues until each is
+        cut. A check cannot ask by the name ahead of the cut, since the
+        legacy front deletes the forwarded headers it carries
+        (rfc-008 §3.5). That target goes with `spool`, the last of the
+        gated fronts, at Wave B's cut.
     -   **The legacy application is removed by a second kluster-code
         change, after its cut has soaked**, as part of the next window's
         head: the component goes, and its claims' directories are mapped
@@ -299,12 +313,21 @@ spends its way back (rfc-008 §5.9).
     relay keeps relaying for its legacy senders until Wave C's head
     (§0 rule 1). **authelia** (SSO gates everything else) moves with it,
     its users and second factors on a backed claim, and the legacy
-    authentication service stops at this wave's head (§0 rule 1). It
-    moves in three merges: a land that wires it with a receiver in the
-    server's place, which the legacy claim is streamed into, a second
-    merge that starts the server on what was streamed, and the cut,
-    which deletes the receiver (rfc-008 §5.2). The authentication canary
-    ships with it, in a namespace of its own.
+    authentication service serves beside it until the cut, so no
+    sign-in waits on the move (§0 rule 1). It moves in three merges: a
+    land that wires it with a receiver in the server's place, which the
+    legacy claim is streamed into while the legacy server is stopped for
+    the copy alone; a second merge that starts the server on what was
+    streamed, verified while the legacy service serves; and the cut,
+    which deletes the receiver and at which every session signs in once
+    (rfc-008 §5.2). The operator freezes users, passwords and second
+    factors from the copy until the wave's soak ends, since neither
+    service carries a change made at the other. From the wave's head the
+    legacy cluster's DNS forwards to public resolvers rather than the
+    home's, so the legacy front on the VPS reaches the new portal
+    through Cloudflare once the cut rewrites the name at home (rfc-008
+    §3.5). The authentication canary ships with it, in a namespace of
+    its own.
 -   **Wave A2 — blog, splitpro, matrix, syncthing, stdiscosrv.** This
     wave reaches the home site as well as the cloud nodes. **blog/static
     sites** (prerequisite: blog CI publishes the built branch; cluster

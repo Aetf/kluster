@@ -280,6 +280,28 @@
     `kluster.lib.k8s.AbsentSealedValue`, is
     `kluster.lib.k8s.sealed_ciphertext`, and its refusal is a
     `ValueError` with no type of its own (rfc-007's header, 2026-12-02).
+*   **Updated:** 2026-12-03. authelia starts beside the legacy service,
+    and its cut is seamless
+    ([Aetf/kluster-ops#78](https://github.com/Aetf/kluster-ops/issues/78),
+    the operator's ruling of 2026-12-03, §11.4 item 19). The legacy
+    authentication service serves until Wave A1's cut, stopped only for
+    its claim's copy, by `kubectl scale` and back, the only stop made by
+    hand (§3.5). The copy feeds the receiver, which stays and goes at
+    the cut. The operator freezes users, passwords and second factors
+    from the copy until A1's soak ends. The new service is verified
+    before the cut while the legacy one serves, every session signs in
+    once at the cut, and the rollback reverts the checks' change, then
+    the cut, onto the running legacy service. The legacy forward-auth
+    checks change over by a kluster-code change merged after the cut's
+    run, not by the name from the head: the legacy front deletes the
+    forwarded headers a check by name would carry, and trusting them
+    would let a client choose the host a check judges (§3.5). §3.2's land, §3.5, §3.6, §5.2,
+    slices 27 to 29 of §10.3 and §11.4 follow it. Slice 29's owned paths
+    gain `tests/apps_authelia.py`, which holds the receiving layer's
+    `declare`, and slice 28's name the echo server's paths. The legacy
+    cluster's DNS forwards to public resolvers from A1's head, so the
+    legacy front on the VPS reaches the portal through Cloudflare after
+    the cut (§3.5, §11.4 item 20).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -476,8 +498,9 @@ An application then moves in two merges and one verification between
 them, save hath (§5.4), authelia (§5.2) and matrix (§5.3), which move
 in three:
 
-1.  **Land.** The legacy application is stopped (§3.5) and its data
-    moved (§5, by storage kind). The land pull request wires the
+1.  **Land.** The legacy application is stopped (§3.5), save authelia,
+    which serves until its cut (§5.2), and its data moved (§5, by
+    storage kind). The land pull request wires the
     component into the `apps` program and adds its route rows in the
     legacy-held state (§3.3). The application runs on the new cluster;
     its route attaches to the Gateways; no public record and no rewrite
@@ -608,12 +631,23 @@ is already stopped.
 ### 3.5 Stopping and removing the legacy side
 
 **A legacy application is stopped by a kluster-code change, not by
-`kubectl scale`.** kluster-code's deploy applies on every merge to its
+`kubectl scale`**, save a stop the same step undoes, below.
+kluster-code's deploy applies on every merge to its
 `main`, so a scale made by hand is undone by the next merge there,
 whatever it is about. The stop sets the application's workloads to no
 replicas and keeps every claim it holds. It merges at the head of the
 window, before the data move. **New rule**, landing in migration.md §0
 rule 1.
+
+**The only stop made by hand is undone by the same step.** authelia's
+copy (§5.2) takes its legacy server to no replicas with `kubectl scale`,
+and back to one once the copy has run. It starts when
+kluster-code's deploy workflow has no run queued or in progress
+(`gh run list`), and nothing merges to kluster-code's `main` until the
+scale back, since a merge there is what starts a deploy: no deploy can
+undo the stop while it lasts, and once it ends the server runs as
+kluster-code declares it, so no later deploy has anything to undo.
+**New rule**, landing in migration.md §0 rule 1.
 
 **A legacy service that other legacy applications depend on stops when
 its last legacy consumer has moved**, not with its own successor's
@@ -624,16 +658,68 @@ land. Two such services move first:
     head, when both stop. The new relay signs with the same key under
     the same selector, so two relays signing at once is invisible to a
     receiver.
-*   **The authentication service** stops at Wave A1's head, and the
-    same kluster-code change points the legacy forward-auth checks
-    at the new service's public authorization endpoints, the session
-    check and the HTTP Basic check alike. The gated legacy fronts —
-    `sync`, `sync-nas`, `dav`, `spool` — then ask the one service whose
-    sessions the portal issues, until each is cut. Two services side by
-    side would each hold their own sessions, and a sign-in at the portal
-    would never satisfy the other. The checks' target is the
-    legacy cluster's transitional state; it goes with the last gated
-    legacy front, `spool`, at Wave B's cut.
+*   **The authentication service** serves beside its successor until
+    Wave A1's cut, so no sign-in waits on the move (§5.2). Its legacy
+    consumers change over at the cut: the OpenID Connect clients by the
+    portal's name, and the forward-auth checks in front of the gated
+    legacy fronts — `sync`, `sync-nas`, `dav`, `spool` — by a
+    kluster-code change merged once the cut's run has succeeded, which
+    points the session check and the HTTP Basic check alike at the new
+    service's public authorization endpoints. Two services side by side
+    each hold their own sessions, and a check has to ask the one that
+    issued the session its request carries: the legacy service until
+    the cut, the portal from it. The checks' target is the legacy
+    cluster's transitional state; it goes with the last gated legacy
+    front, `spool`, at Wave B's cut.
+
+    **A check cannot ask by the name ahead of the cut.** Pointed at the
+    public name ahead of it, a check reaches the legacy server through
+    the legacy front, whose entry point deletes the `X-Forwarded-*`
+    headers of a request from a peer it does not trust (the legacy
+    proxy's `forwardedheaders` middleware). That is every request, since
+    each arrives from the address of k3s's service load balancer rather
+    than the client's (kluster-code's `src/hath/index.ts` records the
+    same of hath), so the check would reach the legacy server without
+    the request it asks about. Trusting that peer trusts every client's
+    forwarded headers, and the legacy checks hand those headers to the
+    legacy server (`trustForwardHeader`, beside the legacy proxy setting
+    a forwarded host only where a request carries none), so a client would
+    choose the host the server judges: a session that passed the
+    one-factor rule of `spool` would pass the two-factor rule of `sync`.
+    No narrower trust exists, since the load balancer's address is every
+    client's. So the checks change over by the change at the cut. Until
+    it applies, a session the portal issued is unknown to
+    the legacy checks, and a session-gated legacy front sends its holder
+    back to the portal. A legacy session still passes, and the Basic
+    check answers the same on both, since both servers read the same
+    users file.
+
+    **The legacy cluster resolves every name from public resolvers, from
+    A1's head on.** The cluster's one DNS server, k3s's `coredns`,
+    forwards to the resolvers of the node it runs on, which on
+    `aetf-arch-homelab` are the home's; they answer a cut name with a
+    home VIP, and the VPS, where the legacy front runs the checks, has
+    no route to one. A kluster-code change at A1's head (slice 27) puts
+    `forward` to public resolvers in k3s's `coredns-custom` override,
+    which k3s's configuration for the server imports ahead of its own
+    `forward . /etc/resolv.conf`, and the server evaluates the `forward`
+    plugins of a server block in the order they are listed (the plugin's
+    manual), so the first answers every name and the second is never
+    reached. Its `reload` plugin follows an imported file, so neither
+    the server nor the legacy control plane restarts; k3s's
+    `resolv-conf` on the node would do the same at the cost of
+    restarting the k3s server there, the legacy control plane with it.
+    No legacy workload resolves a name only the home's resolvers answer:
+    the names kluster-code's workloads and the legacy cluster's objects
+    are configured with resolve the same at a public resolver, save two
+    that only a comment and a browser's redirect name, and the legacy
+    cluster has no `ExternalName` Service (read 2026-12-03, slice 27).
+    So after the cut every legacy pod reaches `auth` through Cloudflare,
+    as an internet client does, and every name a later cut moves
+    resolves for it as it does on the internet. Its rollback is the
+    change's revert, which puts the home's resolvers back and so is not
+    made while the checks ask the portal. The override goes with the
+    legacy cluster; nothing in this repository changes for it.
 
 **It is removed by a second kluster-code change, after its cut has
 soaked**: the component goes, and its claims' directories are mapped
@@ -655,6 +741,12 @@ slices of §10 carry them.
 
 Between `apps` deleting its record and the re-run, the name resolves
 nowhere; the window re-runs the chain at once.
+
+**authelia has no stop to revert**: its legacy server is stopped only
+for its copy, by the step that starts it again (§3.5). After its cut,
+the kluster-code change that pointed the legacy forward-auth checks at
+the portal is reverted first, so a legacy session passes the gated
+legacy fronts again, and then the cut (§5.2).
 
 **Data written to the new application after its cut is not carried
 back.** Rule 1's rollback restarts the legacy application on its own
@@ -2017,23 +2109,82 @@ nodes, the architecture its legacy image is built for (workloads.md
     from the cut until Wave B's (§3.5), a layer of the component's own
     that goes with them (slice 38). Its users and second factors are
     backed up nowhere today; the backed claim is what changes that.
-    **Data**: the legacy claim's users file and SQLite database, by
-    stream. authelia moves in three merges. The land wires it with
-    `receiving`, and the legacy claim is streamed into the receiver,
-    while the gate fails closed and the canary fails by design. A
-    second merge wires it without, which starts the server on what was
-    streamed. Then the cut, which deletes the receiver, a migration layer
-    of the component's own whose boundary is stated in the component
-    (slice 29). **Verified** after the second merge and before the cut by
-    a login with a second factor at the balancer and by the canary
-    green. The legacy applications and the legacy forward-auth
-    checks reach the service by its public name, which resolves to the
-    stopped legacy service until the cut, so they are **verified after
-    it**, as the cut's own done-means: a sign-in to one legacy application
-    through its client, and a request through one legacy gated front
-    after a portal sign-in, with §3.6's rollback after a cut if either
-    fails. **Cut**: `auth`. **Rollback** loses the enrollments made
-    since the cut, and points the legacy forward-auth checks back.
+    **It starts beside the legacy service, and the cut is seamless**:
+    the legacy service serves throughout. **The operator freezes users,
+    passwords and second factors from the copy until A1's soak ends**
+    (slice 30). Both portals let a user reset a password and enroll a
+    second factor, and nothing carries such a change from one service
+    to the other: one made at the legacy portal after the copy is
+    missing from the new service at the cut, and one made at the portal
+    after the cut is missing after a rollback, so a change made in the
+    freeze is made again at whichever service serves. Three readings,
+    each taken at the copy and again before the cut, read the freeze's
+    first half, one for each kind of thing it holds: the users file's
+    digest, for users and passwords; the legacy server's list of
+    security-key credentials (`authelia storage user webauthn list`);
+    and a digest of its TOTP configurations, exported as URIs
+    (`… totp export uri`) and digested inside the legacy pod, so that no
+    secret leaves it. The second factors live in the database, which
+    every sign-in writes, so its own digest reads nothing; the URI
+    export, unlike the YAML one, carries no time of last use.
+    **Data**: the legacy claim's users file and SQLite database, copied
+    whole by stream while the legacy server is stopped. Neither image
+    carries an SQLite client and Authelia's own command line has no
+    backup, so the consistent copy is the files of a stopped server,
+    which `tar` reads at one end and the receiver extracts at the other.
+    authelia moves in three merges. The land wires it with `receiving`,
+    which runs a receiver in the server's place, while the gate fails
+    closed and the canary fails by design. Then the copy: with no
+    kluster-code deploy queued or running and none started (§3.5), the
+    legacy server is scaled to none, the claim's directory is streamed
+    from its node, once the pod is gone, into the receiver's emptied
+    `/storage`, and the server is scaled back to one; the files'
+    digests at both ends are the copy's reading. Emptying comes first
+    because a journal left from an earlier copy beside a newer database
+    is replayed by SQLite as a hot journal. The legacy service is down
+    for the stop, the copy and the start, which the copy records, and
+    its sessions, in a Redis of their own, outlive the stop. A second merge
+    wires authelia without `receiving`, which starts the server on what
+    was streamed. Then the cut, which deletes the receiver, a migration
+    layer of the component's own whose boundary is stated in the
+    component (slice 29). The layer stays, fed by the copy, because the
+    server started on an empty claim makes a database of its own, and
+    the claim binds where its first consumer is scheduled: the copy
+    needs a pod placed and run as the server, mounting the claim, before
+    the server's first start, which the layer derives from the component
+    and a pod made by hand would restate. It goes at the cut, the first
+    merge after the server has started on the copy and been verified;
+    until then a copy that proves bad is taken again by wiring
+    `receiving` once more. **Verified** after the second merge and
+    before the cut, while the legacy service serves: at the balancer, a
+    login with a second factor, which proves the copy and the escrowed
+    storage key; at the balancer and at the `lan` VIP, the two addresses
+    the row sets (migration.md §0 rule 1), the OpenID Connect
+    discovery document and keys, which name the same issuer and signing
+    key as the legacy service's, so an ID token from either service
+    validates at a client across the cut, and the forward-auth
+    endpoints, which pass a request carrying that login's session and a
+    gated legacy front's forwarded headers, refuse one without, and
+    pass the Basic check for the WebDAV user; and the canary green.
+    **Cut**: `auth`, and then the kluster-code
+    change that points the legacy forward-auth checks at the portal's
+    public endpoints, merged once the chain has run to success (§3.5).
+    The legacy side reaches the portal by name, through Cloudflare,
+    since the legacy cluster resolves from public resolvers from the
+    head on (§3.5). Before the checks' change merges, a pod on the VPS
+    requests the canary's path at `auth` and is sent to sign in, which
+    only the portal does there. The rest of its half is
+    **verified after the cut**, as the cut's own
+    done-means: a sign-in to one legacy application through its client,
+    and a request through one session-gated legacy front after a portal
+    sign-in, which passes, and without one, which is sent to the portal.
+    Every session signs in once at the cut: the legacy sessions, and any
+    refresh token the legacy service issued after the copy, do not
+    carry. **Rollback** reverts the checks' change, then the cut (§3.6),
+    onto the legacy service, still running on its own data. It loses
+    the password changes and second-factor enrollments made at the
+    portal since the cut, which the freeze makes none, and every session
+    signs in once more.
 
 **The canary of cluster-infra.md §2 ships with authelia**, with a target
 of its own, because no gated route exists before Wave A2: a protected
@@ -2044,9 +2195,10 @@ gated route takes. A `CronJob` requests it with no credential every few
 minutes, at the Gateway's address with the portal's name as its host,
 so that it answers the same before the cut as after, and publishes the
 result, and a rule fires on anything but a refusal, with its tier and
-playbook. The same request, made with the filter's target unreachable,
-is part of the verification, and closes the two items the bring-up's
-gate could not run: the filter failing closed, and the canary alerting.
+playbook. The same request through the receiving window, when the
+portal's pod is the receiver and its target is unreachable, is part of
+the verification, and closes the two items the bring-up's gate could
+not run: the filter failing closed, and the canary alerting.
 The third, a writer key's prefix isolation, is read at the head, once
 the keys are sealed.
 
@@ -3403,15 +3555,17 @@ Each window is a sequence of slices, in the order below within it;
 Wave B and hath overlap, and §5.9 gives the days. Each pull request is
 its own slice, save authelia's two in slice 28 and matrix's two in slice
 31, and so is each step with
-none. A removal waits for its
+none. The kluster-code change of authelia's forward-auth checks is
+written at the head, slice 27, and merged at the cut, slice 29, since
+it waits for the cut's run. A removal waits for its
 wave's soak (§3.5), so a head carries only the removals whose soak has
 ended, and slice 45 carries the rest.
 
 | Slice | Window | What | Owned paths |
 | --- | --- | --- | --- |
-| 27 | A1 | The head: Home Assistant's configured addresses read; physical/bring-up.md's last stage has run; kluster-code stops authelia and points its forward-auth checks at the new service | kluster-code |
-| 28 | A1 | **Land**: exim and authelia wired, `auth` held; the echo component, its row, its pin and its tests deleted; authelia lands in two pull requests, its receiver's and then its server's (§5.2) | `src/kluster/stacks/apps.py`, `src/kluster/conventions/routes.py`, `docs/sources-of-truth.md`, the echo component's module, `tests/test_apps.py`, `Pulumi.yaml` |
-| 29 | A1 | **Cut**: `auth`; authelia's receiver deleted | `src/kluster/conventions/routes.py`, `src/kluster/components/dns/legacy.py`, `docs/sources-of-truth.md`, `src/kluster/components/apps/authelia/`, `tests/test_apps_authelia.py` |
+| 27 | A1 | The head: Home Assistant's configured addresses read; the legacy authelia's claim, its node and directory, and its server's Deployment read, for the copy; the kluster-code change that has the legacy cluster's DNS forward to public resolvers merged, and read from a pod on each legacy node (§3.5); the kluster-code change that points the legacy forward-auth checks at the portal's public endpoints opened and held for the cut (§3.5) | kluster-code |
+| 28 | A1 | **Land**: exim and authelia wired, `auth` held; the echo component, its row, its pin and its tests deleted; authelia lands in two pull requests, its receiver's and then its server's, with the copy between them (§5.2) | `src/kluster/stacks/apps.py`, `src/kluster/conventions/routes.py`, `docs/sources-of-truth.md`, `tests/test_apps.py`, `Pulumi.yaml`; at A1's land alone, the echo server's `src/kluster/components/apps/echo.py`, `tests/apps_echo.py`, `tests/test_apps_placement.py`, `tests/test_gpu_canary.py`, `tests/test_stack_programs.py`, `tests/k8s_base_installation.py`, `tests/test_versions.py`, `docs/declarative/dns.md`, `docs/declarative/physical.md` and `docs/framework/ci.md` (serialized) |
+| 29 | A1 | **Cut**: `auth`; authelia's receiver deleted; then the change slice 27 holds, merged in kluster-code once the chain has run to success (§5.2) | `src/kluster/conventions/routes.py`, `src/kluster/components/dns/legacy.py`, `docs/sources-of-truth.md`, `src/kluster/components/apps/authelia/`, `tests/apps_authelia.py`, `tests/test_apps_authelia.py`; kluster-code |
 | 30 | A2 | The head: A1's legacy authelia removed; Home Assistant's configured addresses read; both instances' devices and folders read, and each gap fixed on the device; the DNS-01 token minted for the co-host zone into the land's branch; kluster-code stops A2's applications | kluster-code |
 | 31 | A2 | **Land**: blog, splitpro, matrix, syncthing, stdiscosrv; stdiscosrv's row already stands in `EXPOSURES` (§3.1), so the land changes no `physical` plan for it; matrix lands in two pull requests, its receiver's and then its server's (§5.3) | as slice 28, and `Pulumi.k8s-base.yaml` |
 | 32 | A2 | **Cut**: `split`, `matrix` with its SRV, `dav`, `sync`, `syncapi`, the web origin's served apex and both `www`; the `sync-nas` and `btsync` records deleted; matrix's receiver deleted; splitpro's recovery from the legacy store deleted, once its database has archived a base backup of its own | as slice 29, and `src/kluster/components/dns/base.py`, `src/kluster/components/apps/matrix/`, `tests/test_apps_matrix.py`, `src/kluster/components/apps/splitpro/`, `tests/test_apps_splitpro.py` |
@@ -3487,7 +3641,8 @@ decision (§5.8). The question is asked if Wave C's reading (§6.3, item
 ### 11.4 Ruled: the operator's answers
 
 The operator ruled items 1 to 9 on the reviews of 2026-11-05, items 10
-to 13 on 2026-11-09, and items 14 to 18 on 2026-11-11.
+to 13 on 2026-11-09, items 14 to 18 on 2026-11-11, and items 19 and
+20 on 2026-12-03.
 
 1.  **shoko stays for now.** It moves in Wave C beside jellyfin, on the
     LAN (§5.6).
@@ -3542,3 +3697,23 @@ to 13 on 2026-11-09, and items 14 to 18 on 2026-11-11.
     names alone once `LEGACY_VHOSTS` is empty. Both names depend on the
     cluster from then, and each stays reachable at its own address
     (§4.1, §4.7).
+19. **Wave A1's authelia starts beside the legacy service, and the cut is
+    seamless.** Users, passwords and second factors do not change in the
+    window, a freeze the operator holds from the copy until A1's soak
+    ends. The copy is taken with the legacy server stopped for the copy
+    alone; the new service is verified before the cut while the
+    legacy one serves; every session signs in once at the cut; and the
+    rollback points the name back at the legacy service, still running
+    (§5.2). exim runs beside its legacy relay, unchanged. The ruling
+    also had the legacy forward-auth checks point at the public
+    authorization endpoints ahead of the cut, so that they follow the
+    name; a check by the name cannot cross the legacy front ahead of the
+    cut, and trusting the front's peer to let it through lets any
+    client choose the host a check judges, a bypass of the second
+    factor, so they change over by a kluster-code change merged after
+    the cut's run instead (§3.5).
+20. **The legacy cluster resolves through public resolvers, not the
+    home's**, for every name, and only the legacy cluster changes: half
+    of it runs on the VPS, which cannot reach the home addresses the
+    home's resolvers answer with. Its DNS server forwards to public
+    resolvers from A1's head (§3.5).
