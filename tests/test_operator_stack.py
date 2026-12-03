@@ -556,6 +556,18 @@ def test_the_slots_the_driver_reads_are_the_ones_the_credentials_commands_write(
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize('args', [[], ['--color', 'never', 'stack']], ids=['no-words', 'flag-first'])
+def test_a_passthrough_that_does_not_name_its_command_first_starts_no_pulumi(
+    repository: Repository, args: list[str]
+) -> None:
+    fake = FakePulumi()
+    run = _open('github', repository.checkout, pulumi=fake, base=AMBIENT)
+
+    with pytest.raises(driver.Refused):
+        _ = run.passthrough(args)
+    assert fake.streamed == []
+
+
 def test_a_passed_through_pulumi_killed_by_a_signal_exits_128_plus_the_signal(repository: Repository) -> None:
     fake = FakePulumi(code=-signal.SIGTERM)
     run = _open('github', repository.checkout, pulumi=fake, base=AMBIENT)
@@ -778,23 +790,25 @@ def _step(op: str) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ('printed', 'why'),
+    'printed',
     [
-        (_events(_step('same')), driver.Why.PREVIEW_UNSUMMARIZED),
-        (_events(_step('same'), {'summaryEvent': {'result': 'succeeded'}}), driver.Why.PREVIEW_UNSUMMARIZED),
-        (_events({'summaryEvent': {'resourceChanges': {}}}), driver.Why.PREVIEW_COUNTS_NOTHING),
-        (_events({'summaryEvent': {'resourceChanges': ['same']}}), driver.Why.PREVIEW_UNCOUNTED),
-        (_events(_step('update'), {'summaryEvent': {'resourceChanges': {'same': 2}}}), driver.Why.PREVIEW_DISAGREES),
-        ('Previewing update (probe):\n', driver.Why.PREVIEW_NOT_EVENTS),
+        _events(_step('same')),
+        _events(_step('same'), {'summaryEvent': {'result': 'succeeded'}}),
+        _events({'summaryEvent': {'resourceChanges': {}}}),
+        _events({'summaryEvent': {'resourceChanges': ['same']}}),
+        _events(_step('update'), {'summaryEvent': {'resourceChanges': {'same': 2}}}),
+        # A line that is not an event, among a stream that is otherwise whole.
+        _events(_step('same'))
+        + 'Previewing update (probe):\n'
+        + _events({'summaryEvent': {'resourceChanges': {'same': 1}}}),
     ],
+    ids=['no-summary', 'summary-without-counts', 'counts-nothing', 'not-a-count', 'disagrees', 'not-events'],
 )
-def test_a_preview_whose_plan_cannot_be_read_is_refused(printed: str, why: driver.Why) -> None:
+def test_a_preview_whose_plan_cannot_be_read_is_refused(printed: str) -> None:
     # "Nothing planned" is the answer that stays quiet, so every way the
     # events stop saying what was planned refuses instead.
-    with pytest.raises(driver.Refused) as refused:
+    with pytest.raises(driver.Refused):
         _ = driver.read_preview(printed)
-
-    assert refused.value.why is why
 
 
 #: A resource of the `github` stack, as the preview without a refresh names it.
@@ -933,7 +947,7 @@ FAILURE = 'error: Program failed with an unhandled exception: RuntimeError: the 
 
 
 @pytest.mark.parametrize(
-    ('unrefreshed', 'why', 'naming'),
+    ('unrefreshed', 'naming'),
     [
         pytest.param(
             Unrefreshed(
@@ -941,38 +955,33 @@ FAILURE = 'error: Program failed with an unhandled exception: RuntimeError: the 
                 document=json.dumps({'steps': [], 'diagnostics': [{'message': FAILURE + '\n', 'severity': 'error'}]}),
                 events=None,
             ),
-            driver.Why.UNREFRESHED_FAILED,
             FAILURE,
             id='an exit other than 0 and a step',
         ),
         pytest.param(
             Unrefreshed(document='Previewing update (github):'),
-            driver.Why.UNREFRESHED_UNREADABLE,
             'not JSON',
             id='a document that is not JSON',
         ),
         pytest.param(
             _unrefreshed(RESOURCE_STATE, RESOURCE_STATE, events=[RESOURCE_OUTPUTS]),
-            driver.Why.UNREFRESHED_UNREADABLE,
             'cut short',
             id='an event log that ends before its summary',
         ),
         pytest.param(
             _unrefreshed(RESOURCE_STATE, RESOURCE_STATE, events=[SUMMARY]),
-            driver.Why.UNREFRESHED_UNREADABLE,
             RESOURCE_URN,
             id='a step whose resource has no outputs event',
         ),
         pytest.param(
             replace(_unrefreshed(RESOURCE_STATE, RESOURCE_STATE), events=None),
-            driver.Why.UNREFRESHED_UNREADABLE,
             'event log',
             id='no event log',
         ),
     ],
 )
 def test_a_preview_without_a_refresh_that_does_not_say_what_an_up_writes_is_refused(
-    repository: Repository, unrefreshed: Unrefreshed, why: driver.Why, naming: str
+    repository: Repository, unrefreshed: Unrefreshed, naming: str
 ) -> None:
     # "Nothing to write" is the answer that stays quiet, so each of these is
     # a refusal, exit 2 at the command line, rather than a plan of nothing.
@@ -984,7 +993,6 @@ def test_a_preview_without_a_refresh_that_does_not_say_what_an_up_writes_is_refu
         with pytest.raises(driver.Refused) as refused:
             _ = command()
 
-        assert refused.value.why is why
         assert naming in str(refused.value)
     assert fake.ups() == []
 
@@ -994,31 +1002,9 @@ def test_a_preview_without_a_refresh_that_does_not_say_what_an_up_writes_is_refu
 # --------------------------------------------------------------------------
 
 
-def test_a_forge_main_never_fetched_is_refused_naming_the_fetch(repository: Repository, committed: str) -> None:
-    repository.advance_the_forge()
-    fake = FakePulumi()
-    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
-
-    with pytest.raises(driver.Refused) as refused:
-        _ = run.plan()
-    assert refused.value.why is manual_run.Unready.MAIN_NOT_FETCHED
-    assert manual_run.spelled(refused.value.remedy) in str(refused.value)
-    assert fake.streamed == []
-
-
-def test_a_forge_main_fetched_but_not_under_the_working_copy_is_refused_naming_the_rebase(
-    repository: Repository, committed: str
-) -> None:
-    repository.advance_the_forge()
-    repository.fetch()
-    fake = FakePulumi()
-    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
-
-    with pytest.raises(driver.Refused) as refused:
-        _ = run.plan()
-    assert refused.value.why is manual_run.Unready.BEHIND_MAIN
-    assert manual_run.spelled(refused.value.remedy) in str(refused.value)
-    assert fake.streamed == []
+def _named_commands(refusal: BaseException) -> list[list[str]]:
+    """Each command a refusal's sentence names in backticks, as a reader copies it out to run."""
+    return [shlex.split(span) for span in re.findall(r'`([^`]+)`', str(refusal))]
 
 
 CONFLICTED = '<<<<<<< Conflict 1 of 1\n+++++++ side #1\n{"version":3}\n+++++++ side #2\n{"version":3}\n>>>>>>> Conflict 1 of 1 ends\n'
@@ -1030,28 +1016,13 @@ def test_a_conflicted_checkpoint_is_refused_naming_the_reconcile(repository: Rep
     fake = FakePulumi()
     run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
-    with pytest.raises(driver.Refused) as refused:
+    with pytest.raises(manual_run.CheckRefused) as refused:
         _ = run.plan()
-    assert refused.value.why is manual_run.Unready.CONFLICTED
     # Keeping main's side of the one file that is conflicted.
-    ((*_, restored),) = refused.value.remedy
-    assert restored == str(path.relative_to(repository.checkout))
-    assert manual_run.spelled(refused.value.remedy) in str(refused.value)
+    assert ['jj', 'restore', '--from', 'main', str(path.relative_to(repository.checkout))] in _named_commands(
+        refused.value
+    )
     assert fake.streamed == []
-
-
-def test_behind_the_forge_and_conflicted_the_ancestry_is_what_is_refused(
-    repository: Repository, committed: str
-) -> None:
-    path = _checkpoint(repository.checkout, [])
-    _ = path.write_text(CONFLICTED)
-    repository.advance_the_forge()
-    repository.fetch()
-    run = _open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT)
-
-    with pytest.raises(driver.Refused) as refused:
-        _ = run.plan()
-    assert refused.value.why is manual_run.Unready.BEHIND_MAIN
 
 
 #: Each command of the driver, as a case runs it against a run.
@@ -1062,24 +1033,38 @@ COMMANDS: dict[str, Callable[[driver.Run], int]] = {
 }
 
 
+def test_a_forge_with_no_main_is_refused_before_pulumi_starts(repository: Repository) -> None:
+    empty = repository.checkout.parent / 'empty.git'
+    _ = _git('init', '-q', '--bare', str(empty), cwd=repository.checkout.parent)
+    _ = _git('remote', 'set-url', 'origin', str(empty), cwd=repository.checkout)
+    fake = FakePulumi()
+    run = _open('github', repository.checkout, pulumi=fake, base=AMBIENT)
+
+    with pytest.raises(manual_run.CheckRefused):
+        _ = run.plan()
+    assert fake.envs == []
+
+
+@pytest.mark.usefixtures('committed')
 @pytest.mark.parametrize('fetched', [False, True], ids=['main not fetched', 'main fetched'])
 @pytest.mark.parametrize('command', list(COMMANDS))
-def test_an_estate_stack_behind_the_forge_is_refused_before_pulumi_starts(
-    repository: Repository, command: str, fetched: bool
+@pytest.mark.parametrize('stack', ['github', PROBE], ids=['estate', 'committed'])
+def test_a_stack_behind_the_forge_is_refused_before_pulumi_starts(
+    repository: Repository, stack: str, command: str, fetched: bool
 ) -> None:
     # `github` keeps its state in the estate's backend, so no checkpoint of
-    # the checkout's is behind; the code a run plans against is.
+    # the checkout's is behind; the code a run plans against is. A stack whose
+    # state is committed has both behind.
     assert stack_environment.home('github') is identity.StateHome.BACKEND
     repository.advance_the_forge()
     if fetched:
         repository.fetch()
     fake = FakePulumi()
-    run = _open('github', repository.checkout, pulumi=fake, base=AMBIENT)
+    run = _open(stack, repository.checkout, pulumi=fake, base=AMBIENT)
 
-    with pytest.raises(driver.Refused) as refused:
+    with pytest.raises(manual_run.CheckRefused):
         _ = COMMANDS[command](run)
 
-    assert refused.value.why is (manual_run.Unready.BEHIND_MAIN if fetched else manual_run.Unready.MAIN_NOT_FETCHED)
     assert fake.envs == [], 'pulumi started before the working copy was checked'
 
 
@@ -1181,13 +1166,14 @@ def test_in_a_jj_checkout_the_working_copy_is_jjs(repository: Repository, commit
     # bookmark the remedy rebases onto.
     repository.advance_the_forge()
     _ = process_sessions.run(['jj', 'git', 'fetch'], cwd=repository.checkout, env=jj_env, check=True, timeout=60)
-    with pytest.raises(driver.Refused) as refused:
+    with pytest.raises(manual_run.CheckRefused) as refused:
         _ = _open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT).plan()
-    assert refused.value.why is manual_run.Unready.BEHIND_MAIN
 
-    # The remedy is commands this checkout's jj runs as written, and once they
-    # have run the working copy is one a run starts from.
-    for command in refused.value.remedy:
+    # The commands the refusal names are ones this checkout's jj runs as
+    # written, and once they have run the working copy is one a run starts from.
+    named = _named_commands(refused.value)
+    assert named, str(refused.value)
+    for command in named:
         _ = process_sessions.run(command, cwd=repository.checkout, env=jj_env, check=True, timeout=60)
     assert _open(committed, repository.checkout, pulumi=FakePulumi(), base=AMBIENT).plan() == 0
 
@@ -1226,10 +1212,8 @@ def test_a_primary_working_copy_another_workspace_rewrote_is_refused(
     _ = _jj('workspace', 'add', str(second), cwd=primary)
     _ = _jj('rebase', '-b', 'default@', '-d', 'main@origin', cwd=second)
 
-    with pytest.raises(manual_run.CheckRefused) as refused:
+    with pytest.raises(manual_run.CheckRefused):
         checkpoint.require_current(primary, ours)
-
-    assert refused.value.why is manual_run.Unready.UNREADABLE
 
 
 # --------------------------------------------------------------------------
@@ -1290,15 +1274,10 @@ def test_a_secret_value_in_the_clear_fails_the_run_naming_the_property(
     assert KEY.splitlines()[1] not in record + caplog.text
 
 
-def _found(caplog: pytest.LogCaptureFixture, committed: str, checkout: Path) -> list[checkpoint.Finding]:
-    """The findings a run reported, each read off its own log record, and each one the record file holds."""
-    found = [
-        cast('checkpoint.Finding', getattr(record, driver.FOUND))
-        for record in caplog.records
-        if hasattr(record, driver.FOUND)
-    ]
-    recorded = checkpoint.record(checkout, committed).read_text()
-    assert all(str(finding) in recorded for finding in found), recorded
+def _found(caplog: pytest.LogCaptureFixture, committed: str, checkout: Path) -> list[str]:
+    """The findings a run left in its record file, one a line, each of which it also logged."""
+    found = checkpoint.record(checkout, committed).read_text().splitlines()
+    assert all(finding in caplog.messages for finding in found), caplog.messages
     return found
 
 
@@ -1318,8 +1297,8 @@ def test_a_secret_value_from_the_state_is_searched_for_too(
     assert run.passthrough(['refresh', '--yes']) == driver.FAILED
     path = stack_environment.checkpoint(repository.checkout, committed)
     assert path is not None
-    assert checkpoint.Finding(
-        'urn:key outputs.copy', checkpoint.Kind.CLEARTEXT, sources=('urn:key outputs.secret',)
+    assert str(
+        checkpoint.Finding('urn:key outputs.copy', checkpoint.Kind.CLEARTEXT, sources=('urn:key outputs.secret',))
     ) in (_found(caplog, committed, repository.checkout))
 
 
@@ -1350,7 +1329,7 @@ def test_a_declared_secret_property_in_the_clear_fails_the_run_naming_it(
     assert run.passthrough(['refresh', '--yes']) == driver.FAILED
     path = stack_environment.checkpoint(repository.checkout, committed)
     assert path is not None
-    assert found in _found(caplog, committed, repository.checkout)
+    assert str(found) in _found(caplog, committed, repository.checkout)
 
 
 def test_a_checkpoint_holding_its_secrets_as_ciphertext_passes(repository: Repository, committed: str) -> None:
@@ -1457,13 +1436,10 @@ def test_a_secret_that_lost_its_marking_in_the_run_fails_it(
     run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
     assert run.passthrough(['up', '--yes', '--skip-preview']) == driver.FAILED
-    # The one source is the place's own value, read from the state before
-    # the command: the only marking that said it was secret.
-    ((place, kind, (source,)),) = [
-        (finding.where, finding.kind, finding.sources) for finding in _found(caplog, committed, repository.checkout)
-    ]
-    assert (place, kind) == ('urn:dumpkey outputs.key', checkpoint.Kind.CLEARTEXT)
-    assert source.startswith(place) and source != place
+    # The place holds its own value, which only the state before the command
+    # marked secret.
+    (finding,) = _found(caplog, committed, repository.checkout)
+    assert finding.startswith('urn:dumpkey outputs.key: '), finding
 
 
 @pytest.mark.parametrize('stray', ['probe.json.gz', 'probe.json.zst', 'probe.json.1790591454000000000'])
@@ -1484,7 +1460,7 @@ def test_a_file_for_the_stack_beside_its_checkpoint_fails_the_run_naming_it(
     written = stack_environment.checkpoint(repository.checkout, committed)
     assert written is not None
     beside = str((written.parent / stray).relative_to(repository.checkout))
-    assert checkpoint.Finding(beside, checkpoint.Kind.STRAY) in _found(caplog, committed, repository.checkout)
+    assert str(checkpoint.Finding(beside, checkpoint.Kind.STRAY)) in _found(caplog, committed, repository.checkout)
 
 
 def test_a_run_stopped_before_its_checks_leaves_the_record_and_the_next_up_checks_again(
@@ -1552,10 +1528,8 @@ def test_one_place_holding_a_secret_is_one_finding_naming_every_source() -> None
 def test_a_failed_git_is_quoted_whole(tmp_path: Path) -> None:
     # Outside a repository `git ls-remote` explains itself over several lines,
     # and the one that says what failed is the first.
-    with pytest.raises(manual_run.CheckRefused, match=r'fatal: .*\n') as refused:
+    with pytest.raises(manual_run.CheckRefused, match=r'fatal: .*\n'):
         checkpoint.require_current(tmp_path, None)
-
-    assert refused.value.why is manual_run.Unready.UNREADABLE
 
 
 # --------------------------------------------------------------------------
@@ -2699,6 +2673,26 @@ def test_replace_passes_the_instance_urn_and_grants_the_permission(repository: R
     assert fake.previewed_without_refresh == []
 
 
+def _another_box() -> dict[str, Any]:
+    """A step of a second instance, beside the one the stack declares."""
+    step = _box('same', after=BEFORE)
+    step['resourcePreEvent']['metadata']['urn'] = INSTANCE_URN + '-2'
+    return step
+
+
+@pytest.mark.parametrize(
+    'boxes', [[], [_box('same', after=BEFORE), _another_box()]], ids=['no-instance', 'two-instances']
+)
+def test_replace_with_no_one_instance_to_name_is_refused_before_any_up(
+    repository: Repository, boxes: list[dict[str, Any]]
+) -> None:
+    fake = FakePulumi(printed=_planned(*boxes, *_address('ocid1.privateip.box')))
+
+    with pytest.raises(appliance.Refused):
+        _ = _appliance(repository, fake).up(yes=True, replace=True)
+    assert fake.ups() == []
+
+
 @pytest.mark.parametrize('force', [False, True], ids=['plain', 'force'])
 def test_a_create_beside_a_held_address_is_refused_whatever_the_flags(repository: Repository, force: bool) -> None:
     # The refreshed state holds no box, and the refreshed address points at
@@ -2811,13 +2805,9 @@ def test_a_create_beside_an_imported_held_address_is_named_by_plan_and_refused_b
     assert fake.ups() == []
 
 
-def _held(caplog: pytest.LogCaptureFixture) -> list[tuple[appliance.Movement, ...]]:
-    """What each hold the run logged would have moved the box for, read off the record."""
-    return [
-        cast('tuple[appliance.Movement, ...]', getattr(record, driver.HELD))
-        for record in caplog.records
-        if hasattr(record, driver.HELD)
-    ]
+def _moved(printed: str) -> list[appliance.Moved]:
+    """What the box would move for, as the hold reads it off the preview `printed`."""
+    return [movement.kind for movement in appliance.moved(appliance.box_steps(driver.read_preview(printed)))]
 
 
 def test_a_create_beside_an_imported_address_assigned_to_nothing_is_a_launch(repository: Repository) -> None:
@@ -2829,34 +2819,23 @@ def test_a_create_beside_an_imported_address_assigned_to_nothing_is_a_launch(rep
 
 
 @pytest.mark.parametrize(
-    ('expiry', 'state'),
+    ('expiry', 'due'),
     [
-        (NOW + settings.RENEWAL_MARGIN - dt.timedelta(days=1), appliance.Expiry.EXPIRING),
-        (NOW - dt.timedelta(days=1), appliance.Expiry.EXPIRED),
-        (LATER, None),
+        (NOW + settings.RENEWAL_MARGIN - dt.timedelta(days=1), True),
+        (NOW - dt.timedelta(days=1), True),
+        (LATER, False),
     ],
     ids=['inside-the-margin', 'expired', 'outside-the-margin'],
 )
-def test_an_expiry_inside_the_margin_is_named(
-    repository: Repository, caplog: pytest.LogCaptureFixture, expiry: dt.datetime, state: appliance.Expiry | None
-) -> None:
-    fake = FakePulumi(printed=_planned(*_address('ocid1.privateip.box'), expiry=expiry))
+def test_an_expiry_inside_the_margin_is_named(expiry: dt.datetime, due: bool) -> None:
+    renewal = appliance.renewal(driver.read_preview(_planned(*_address('ocid1.privateip.box'), expiry=expiry)), NOW)
 
-    _ = _appliance(repository, fake).plan()
-
-    due = [
-        (cast('appliance.Renewal', getattr(record, appliance.DUE)), record.getMessage())
-        for record in caplog.records
-        if hasattr(record, appliance.DUE)
-    ]
-    if state is None:
-        assert due == []
+    if not due:
+        assert renewal is None
     else:
-        ((renewal, message),) = due
-        assert renewal.state is state
-        assert renewal.expires.date() == expiry.date()
-        assert expiry.date().isoformat() in message
-        assert ('derived', derived.STATE_BACKEND_SERVER_ROW, 'issue') in named_leaves(message)
+        assert renewal is not None
+        assert expiry.date().isoformat() in renewal
+        assert ('derived', derived.STATE_BACKEND_SERVER_ROW, 'issue') in named_leaves(renewal)
 
 
 @pytest.mark.parametrize(
@@ -3092,9 +3071,7 @@ def test_a_real_replacement_of_the_box_names_only_the_digest_that_moved_and_wait
     assert run.plan() == driver.NOTHING_PLANNED
 
 
-def test_a_pending_delete_of_the_box_waits_for_force_and_says_so(
-    repository: Repository, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_a_pending_delete_of_the_box_waits_for_force_and_says_so(repository: Repository) -> None:
     gone = {
         'op': 'delete',
         'urn': INSTANCE_URN,
@@ -3102,13 +3079,13 @@ def test_a_pending_delete_of_the_box_waits_for_force_and_says_so(
         'old': {'inputs': {appliance.BILL_OF_MATERIALS: BEFORE}},
         'new': None,
     }
-    fake = FakePulumi(printed=_planned({'resourcePreEvent': {'metadata': gone}}, *_address('ocid1.privateip.box')))
+    printed = _planned({'resourcePreEvent': {'metadata': gone}}, *_address('ocid1.privateip.box'))
+    fake = FakePulumi(printed=printed)
 
     assert _appliance(repository, fake).up(yes=True) == driver.PLANNED
 
     assert fake.ups() == []
-    (held,) = _held(caplog)
-    assert [movement.kind for movement in held] == [appliance.Moved.DELETE]
+    assert _moved(printed) == [appliance.Moved.DELETE]
 
 
 def test_an_up_over_nothing_planned_answers_from_the_estate_backend(repository: Repository) -> None:
@@ -3218,9 +3195,7 @@ def test_a_checkout_with_no_bundle_is_refused_before_anything_runs(repository: R
     assert fake.streamed == []
 
 
-def test_a_replacement_that_names_nothing_moved_says_so_rather_than_inventing_a_reason(
-    repository: Repository, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_a_replacement_that_names_nothing_moved_says_so_rather_than_inventing_a_reason(repository: Repository) -> None:
     # The provider replaces the box and the events name no digest and no
     # input: the refusal says that, and sends the operator to the plan.
     steps = [
@@ -3237,9 +3212,10 @@ def test_a_replacement_that_names_nothing_moved_says_so_rather_than_inventing_a_
         }
         for op in ('delete-replaced', 'replace', 'create-replacement')
     ]
-    fake = FakePulumi(printed=_planned(*steps, *_address('ocid1.privateip.box')))
+    printed = _planned(*steps, *_address('ocid1.privateip.box'))
+    fake = FakePulumi(printed=printed)
 
     assert _appliance(repository, fake).up(yes=True) == driver.PLANNED
 
-    (held,) = _held(caplog)
-    assert [movement.kind for movement in held] == [appliance.Moved.UNNAMED]
+    assert fake.ups() == []
+    assert _moved(printed) == [appliance.Moved.UNNAMED]

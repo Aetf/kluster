@@ -39,7 +39,6 @@ What every run shares (framework/pulumi.md §3.3):
 
 from __future__ import annotations
 
-import enum
 import json
 import logging
 import os
@@ -84,59 +83,8 @@ NO_CHANGE = frozenset({'same', 'read', 'discard', 'read-replacement'})
 STREAMING_JSON_ENV = 'PULUMI_ENABLE_STREAMING_JSON_PREVIEW'
 
 
-#: The attribute of the log record that holds a box back: the movements it
-#: would make, as `appliance.Movement`s.
-HELD = 'held'
-
-#: The attribute of the log record that reports a finding: the
-#: `checkpoint.Finding` itself.
-FOUND = 'found'
-
-
-class Why(enum.Enum):
-    """Why the driver refused a run."""
-
-    #: The preview itself exited non-zero.
-    PREVIEW_FAILED = 'preview failed'
-    #: A line of the preview is not an engine event.
-    PREVIEW_NOT_EVENTS = 'preview not events'
-    #: The preview recorded no summary of its steps.
-    PREVIEW_UNSUMMARIZED = 'preview unsummarized'
-    #: The preview's summary is not a count by operation.
-    PREVIEW_UNCOUNTED = 'preview uncounted'
-    #: The preview's summary counts no step at all.
-    PREVIEW_COUNTS_NOTHING = 'preview counts nothing'
-    #: The preview names changing steps that its summary does not count.
-    PREVIEW_DISAGREES = 'preview disagrees'
-    #: `--force` or `--replace` was given for a stack that holds no box.
-    NO_BOX = 'no box'
-    #: The preview creates a box beside a reserved address the state does not hold.
-    BESIDE_HELD_ADDRESS = 'beside held address'
-    #: The preview replaces a resource the program imports by id.
-    REPLACES_AN_IMPORT = 'replaces an import'
-    #: A passthrough named no `pulumi` command first.
-    NO_COMMAND = 'no command'
-    #: A passthrough would import into a stack whose state is committed.
-    IMPORTS_UNMARKED = 'imports unmarked'
-    #: The preview without a refresh exited with neither 0 nor a step's refusal.
-    UNREFRESHED_FAILED = 'preview without a refresh failed'
-    #: The preview without a refresh does not say what an `up` would write.
-    #: Its reading's own, it goes with `kluster.lib.state_only`.
-    UNREFRESHED_UNREADABLE = 'preview without a refresh unreadable'
-
-
 class Refused(RuntimeError):
-    """The run would not start, or a preview did not say what it planned.
-
-    `why` says which: one of the driver's own reasons, or, for a working copy
-    a run may not start from, the working-copy check's, with its `remedy` as
-    the commands that clear it.
-    """
-
-    def __init__(self, message: str, *, why: Why | manual_run.Unready, remedy: manual_run.Remedy = ()) -> None:
-        super().__init__(message)
-        self.why: Why | manual_run.Unready = why
-        self.remedy: manual_run.Remedy = remedy
+    """The run would not start, or a preview did not say what it planned."""
 
 
 class Pulumi(Protocol):
@@ -322,8 +270,7 @@ def read_preview(printed: str) -> Preview:
             event = cast('dict[str, Any]', json.loads(line))
         except ValueError as exc:
             raise Refused(
-                f'line {number} of the preview is not an engine event, so what it planned is unknown',
-                why=Why.PREVIEW_NOT_EVENTS,
+                f'line {number} of the preview is not an engine event, so what it planned is unknown'
             ) from exc
         if (pre := event.get('resourcePreEvent')) is not None:
             metadata = cast('dict[str, Any]', pre.get('metadata') or {})
@@ -353,22 +300,14 @@ def read_preview(printed: str) -> Preview:
         if (ended := event.get('summaryEvent')) is not None:
             summary = cast('dict[str, Any]', ended).get('resourceChanges')
     if summary is None:
-        raise Refused(
-            'the preview recorded no summary of its steps, so what it planned is unknown', why=Why.PREVIEW_UNSUMMARIZED
-        )
+        raise Refused('the preview recorded no summary of its steps, so what it planned is unknown')
     if not isinstance(summary, dict) or not all(
         isinstance(count, int) for count in cast('dict[str, object]', summary).values()
     ):
-        raise Refused(
-            f'the preview summarized its steps as {summary!r}, which is not a count by operation',
-            why=Why.PREVIEW_UNCOUNTED,
-        )
+        raise Refused(f'the preview summarized its steps as {summary!r}, which is not a count by operation')
     changes = cast('dict[str, int]', summary)
     if sum(changes.values()) == 0:
-        raise Refused(
-            'the preview counted no step at all, not even the stack, so what it planned is unknown',
-            why=Why.PREVIEW_COUNTS_NOTHING,
-        )
+        raise Refused('the preview counted no step at all, not even the stack, so what it planned is unknown')
     preview = Preview(
         changes=changes,
         steps=tuple(steps),
@@ -380,9 +319,7 @@ def read_preview(printed: str) -> Preview:
     )
     changing = [step for step in steps if step[0] not in NO_CHANGE]
     if changing and not any(count for op, count in changes.items() if op not in NO_CHANGE):
-        raise Refused(
-            f'the preview names {len(changing)} changing steps and its summary counts none', why=Why.PREVIEW_DISAGREES
-        )
+        raise Refused(f'the preview names {len(changing)} changing steps and its summary counts none')
     return preview
 
 
@@ -503,8 +440,7 @@ class Run:
         """
         if (force or replace) and self.gate is None:
             raise Refused(
-                f'--force and --replace hold a replacement of the state-backend box; the {self.stack} stack has none',
-                why=Why.NO_BOX,
+                f'--force and --replace hold a replacement of the state-backend box; the {self.stack} stack has none'
             )
         self._require_current()
         if self.gate is not None:
@@ -518,22 +454,18 @@ class Run:
         recorded = self._recorded()
         if self.gate is not None:
             if (beside := appliance.creates_beside_held_address(preview)) is not None:
-                raise Refused(beside, why=Why.BESIDE_HELD_ADDRESS)
+                raise Refused(beside)
             if refused := appliance.imported_replacements(preview):
-                raise Refused(appliance.refuse_imported_replacements(refused), why=Why.REPLACES_AN_IMPORT)
+                raise Refused(appliance.refuse_imported_replacements(refused))
             self.gate.report(preview)
             box = appliance.box_steps(preview)
             if box and not (force or replace):
-                movements = appliance.moved(box)
-                # The record carries what the box would move for, as well as
-                # saying it: a reader acts on the kind, not on the words.
                 log.error(
                     'this run would create, replace or delete the %s box, for %s; nothing is applied. `%s` is the run '
                     'that does, dumping the box before it goes and restoring into the new one',
                     self.stack,
-                    ', '.join(map(str, movements)),
+                    ', '.join(map(str, appliance.moved(box))),
                     permission.REMEDY,
-                    extra={HELD: tuple(movements)},
                 )
                 return PLANNED
         planned = preview.stepped or (not replace and self._unrefreshed())
@@ -561,8 +493,7 @@ class Run:
         """
         if not args or args[0].startswith('-'):
             raise Refused(
-                f'name the pulumi command first, as in `operator-stack {self.stack} pulumi stack --show-urns`',
-                why=Why.NO_COMMAND,
+                f'name the pulumi command first, as in `operator-stack {self.stack} pulumi stack --show-urns`'
             )
         # `import` among the words wherever it stands, `stack import` and a
         # global flag's value ahead of it included (`manual_run.command_words`).
@@ -571,8 +502,7 @@ class Run:
             raise Refused(
                 f'the {self.stack} stack keeps its state in this repository, and `pulumi {" ".join(args)}` '
                 "would record what it brings in without the program's secret markings: import through the "
-                "program's `import_` option",
-                why=Why.IMPORTS_UNMARKED,
+                "program's `import_` option"
             )
         self._require_current()
         # A `pulumi` killed by signal N answers 128+N, as `ci-stack`'s does.
@@ -584,15 +514,12 @@ class Run:
         return manual_run.with_stack(args, self.stack)
 
     def _require_current(self) -> None:
-        """Refuse a working copy behind the forge's `main`, for every stack, and a conflicted checkpoint after it."""
+        """Refuse, as `manual_run.CheckRefused`, a working copy behind the forge's `main`, for every stack, and a conflicted checkpoint after it."""
         log.info("checking the working copy against the forge's main")
-        try:
-            if self.committed:
-                checkpoint.require_current(self.checkout, stack_environment.checkpoint(self.checkout, self.stack))
-            else:
-                manual_run.require_main(self.checkout)
-        except manual_run.CheckRefused as exc:
-            raise Refused(str(exc), why=exc.why, remedy=exc.remedy) from exc
+        if self.committed:
+            checkpoint.require_current(self.checkout, stack_environment.checkpoint(self.checkout, self.stack))
+        else:
+            manual_run.require_main(self.checkout)
 
     def _settle(self, code: int) -> int:
         """`code`, unless the gate reads the estate's backend as owed a restore or not answering.
@@ -627,7 +554,7 @@ class Run:
             doing=doing,
         )
         if code != 0:
-            raise Refused(f'the preview of the {self.stack} stack failed (exit {code})', why=Why.PREVIEW_FAILED)
+            raise Refused(f'the preview of the {self.stack} stack failed (exit {code})')
         preview = read_preview(printed)
         show(preview)
         return preview
@@ -687,13 +614,11 @@ class Run:
                             '`up` would write with no step is unknown',
                             *recorded,
                         ]
-                    ),
-                    why=Why.UNREFRESHED_FAILED,
+                    )
                 ) from failed
             except state_only.Unreadable as exc:
                 raise Refused(
-                    f'the preview of {self.stack} without a refresh does not say what an `up` would write: {exc}',
-                    why=Why.UNREFRESHED_UNREADABLE,
+                    f'the preview of {self.stack} without a refresh does not say what an `up` would write: {exc}'
                 ) from exc
         match written:
             case state_only.Stepped():
@@ -760,7 +685,7 @@ class Run:
         if findings:
             _ = record.write_text(''.join(f'{finding}\n' for finding in findings))
             for finding in findings:
-                log.error('%s', finding, extra={FOUND: finding})
+                log.error('%s', finding)
             log.error(
                 'the %s checkpoint must not be pushed as it stands. Mark each property above secret in the program, '
                 'remove each stray file, and run `operator-stack %s up`: it checks again even with nothing planned '

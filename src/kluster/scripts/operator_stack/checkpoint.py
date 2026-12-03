@@ -122,14 +122,12 @@ def require_current(checkout: Path, checkpoint: Path | None) -> None:
     """
     manual_run.require_main(checkout)
     if checkpoint is not None and conflicted(checkpoint):
-        remedy: manual_run.Remedy = (('jj', 'restore', '--from', 'main', str(checkpoint.relative_to(checkout))),)
+        restore = ('jj', 'restore', '--from', 'main', str(checkpoint.relative_to(checkout)))
         raise manual_run.CheckRefused(
             f"{checkpoint} is conflicted: two runs wrote it from one base. Keep main's side "
-            f'({manual_run.spelled(remedy)}), run a refreshed `plan`, and bring in '
+            f'({manual_run.spelled(restore)}), run a refreshed `plan`, and bring in '
             "through the program's `import_` what the other run created, or delete it by hand. An instance "
-            'the other run created is terminated by hand, never imported.',
-            why=manual_run.Unready.CONFLICTED,
-            remedy=remedy,
+            'the other run created is terminated by hand, never imported.'
         )
 
 

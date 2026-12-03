@@ -783,7 +783,7 @@ def test_the_control_planes_are_read_only_from_a_working_copy_that_holds_the_for
 
     def behind(checkout: Path) -> None:
         checked.append(checkout)
-        raise manual_run.CheckRefused("the forge's main moved", why=manual_run.Unready.BEHIND_MAIN)
+        raise manual_run.CheckRefused("the forge's main moved")
 
     with pytest.raises(manual_run.CheckRefused):
         _ = cluster.control_planes(pulumi, physical=lambda: 'physicals-own-passphrase', require_main=behind)

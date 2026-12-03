@@ -258,10 +258,9 @@ def test_a_working_copy_behind_the_forges_main_is_refused_before_pulumi_starts(
 ) -> None:
     repository.move_past()
 
-    with pytest.raises(manual_run.CheckRefused) as refused:
+    with pytest.raises(manual_run.CheckRefused):
         _ = _run(stand_in, 'dns', *args, checkout=repository.checkout, main=True)
 
-    assert refused.value.why is manual_run.Unready.BEHIND_MAIN
     assert not stand_in.started
 
 
