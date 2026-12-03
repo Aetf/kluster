@@ -701,9 +701,10 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     from-scratch apply writes beside etcd on each boot volume. Why the variable holds the
     value it does, and what the flag bounds in the pinned CLI, are
     [cluster/nodes.md](../cluster/nodes.md) §1.2. A test in `checks`
-    runs each `Up` step against a stand-in `pulumi`, with the variable
-    set to a value the workflow does not hold, and holds the apply of
-    each of the two stacks to that value.
+    runs each `Up` step against stand-ins for `mise` and `uv`, with the
+    variable set to a value the workflow does not hold, and holds the
+    `pulumi up` each step asks `stack-up` for, for each of the two
+    stacks, to that value.
 -   **PR previews run in parallel** (previews don't mutate state). When
     an upstream layer has a diff, downstream previews are computed
     against the *current* StackReference outputs and may be off — accepted
@@ -1185,10 +1186,11 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     needs the same procedure. GitHub stops a timed-out step the way it
     cancels a job, and what it signals is the step's shell alone: SIGINT,
     then SIGTERM, then a kill, seconds apart (`ProcessInvoker.cs` at
-    runner v2.338.2). `pulumi`, a child of that shell, receives none of
-    them and goes on applying until the job ends, when the runner kills
-    every process the job left (`Cleaning up orphan processes` in the
-    job's log). The apply stops wherever it was at that kill, so the
+    runner v2.338.2). `pulumi`, which that shell started through
+    `stack-up` (below), receives none of them, nor does `stack-up`, and
+    it goes on applying until the job ends, when the runner kills every
+    process the job left (`Cleaning up orphan processes` in the job's
+    log). The apply stops wherever it was at that kill, so the
     resource operations in flight then stay pending in the state, and
     the stack's lock stays behind. First
     find what the apply was waiting on — the last resource its log
@@ -1276,34 +1278,37 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     answering at the end of the run — as the diagnostic `there was a
     problem deleting the lock at <key>`, leaving its exit status as the
     update made it, a success included. So every `Up` step in
-    `deploy.yml` runs `state-backend release-lock` once its `pulumi up`
-    has exited by itself, failed or not. The proof that a lock is the
-    run's own is what `pulumi` writes into it, the PID, the hostname and
-    the time of the process that took it (`lockContent` in
-    `pkg/backend/diy/lock.go` at the pinned CLI). The step records the
-    PID of the `pulumi` it starts and the time before it started, and a
-    lock naming that PID and the runner's hostname, taken no earlier
-    than that time, is that process's: a hosted runner runs one job, the
-    `up` is the one command of a deploy job that takes a lock, and a
-    lock an earlier run left on a machine that happened to share both
-    names was taken before this run started. The command waits a
-    bounded time for the backend to answer,
-    then deletes that one row and no other. It does not run `pulumi
+    `deploy.yml` is one line, `stack-up` with the stack and the
+    arguments its `pulumi up` takes (`src/kluster/scripts/stack_up.py`),
+    which runs `pulumi up` and deletes the run's lock once `pulumi` has
+    exited by itself, failed or not. The proof that a lock is the run's
+    own is what `pulumi` writes into it, the PID, the hostname and the
+    time of the process that took it (`lockContent` in
+    `pkg/backend/diy/lock.go` at the pinned CLI). `stack-up` reads the
+    time before it starts `pulumi` and the PID of the process it starts,
+    which is `pulumi`'s own, and a lock naming that PID and the runner's
+    hostname, taken no earlier than that time, is that process's: a
+    hosted runner runs one job, the `up` is the one command of a deploy
+    job that takes a lock, and a lock an earlier run left on a machine
+    that happened to share both names was taken before this run started.
+    `stack-up` waits a bounded time for the backend to answer, then
+    deletes that one row and no other. It does not run `pulumi
     cancel`, which deletes every lock the stack holds: a process taking
     the lock at that moment could lose its own row to it and go on
     unlocked. Any other lock is named in the step's log and left. When
     the backend did not answer in time, the step fails with an
     annotation naming the stack, and that stack's lock is this
     procedure's from step 1. So is the lock of a killed `pulumi`, which
-    the step leaves alone. An `Up` step that timed out or was cancelled
-    runs nothing more. While its step lives, `pulumi` traps SIGINT and
-    SIGTERM during an update, cancels and exits by itself, and its lock
-    is released like any other; a status above 128 is a signal it does
-    not trap, in practice SIGKILL, and leaves the lock to this
-    procedure — every such status but 255, which the CLI's exit-code
-    table keeps for an internal error. A killed apply never tried its
-    own delete, may have stopped where the next one would stop again,
-    and finding where is the first thing this procedure does.
+    `stack-up` leaves alone, and the lock of an `Up` step that timed out
+    or was cancelled, whose `pulumi` and `stack-up` go on until the job's
+    end kills both. `pulumi` traps SIGINT and SIGTERM during an update,
+    cancels and exits by itself, and its lock is released like any
+    other; the signal that ends one is a signal it does not trap, in
+    practice SIGKILL, which leaves the lock to this procedure, and the
+    step then exits as a shell reports such an end, 128 plus the
+    signal's number. A killed apply never tried its own delete, may have
+    stopped where the next one would stop again, and finding where is
+    the first thing this procedure does.
 -   **Enforceable because the repo is public** (2026-08-25). Branch
     protection and rulesets return `403` on a private repository
     under this account's plan, and an Environment's reviewer gate is

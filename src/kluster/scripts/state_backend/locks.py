@@ -1,4 +1,4 @@
-"""`state-backend release-lock`: a deploy deletes the lock its own `pulumi up` left, and no other.
+"""The release `stack-up` runs: a deploy deletes the lock its own `pulumi up` left, and no other.
 
 A `pulumi` that holds a stack's lock deletes it on the way out, and reports a
 delete that failed as a diagnostic alone: `Unlock` prints `there was a
@@ -18,7 +18,7 @@ own `os.Getpid()`, `os.Hostname()` and `time.Now()` among them
 `{"data": "<base64 of the bytes>"}` (`blobData` in
 `pkg/backend/diy/postgres/bucket.go`), and a lock is written uncompressed
 whatever the checkpoints' format. The caller records the pid its `pulumi`
-runs as and the time before it started (`Start`). A lock that names this
+runs as and a time no later than its start (`Start`). A lock that names this
 machine's hostname and that pid, taken no earlier than that time, is that
 process's: a hosted runner runs one job, in its deploy job the `up` is the
 one command that takes a lock, and a lock an earlier run left on a machine
@@ -29,8 +29,7 @@ deletes every lock the stack holds (`CancelCurrentUpdate` in
 `pkg/backend/diy/backend.go`), and a process whose `Lock` raced it can lose
 its own row between writing it and reading the directory again, then go on
 unlocked. A lock this cannot prove is the run's -- another run's, a
-workstation's, an unreadable one, or every lock when the caller recorded no
-start -- is named and left where it is.
+workstation's, an unreadable one -- is named and left where it is.
 
 **The backend is waited for.** The failure this exists for is a backend that
 is not answering, so the read is tried again until it answers or `WAIT`
@@ -48,7 +47,6 @@ import re
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import cast
 
 from kluster.lib.state_backend import settings, table
@@ -169,29 +167,12 @@ def stack_locks(rows: Sequence[tuple[str, str]], stack: str, database: str) -> l
     return [Lock(key=key, holder=holder(content)) for key, content in rows if pattern.fullmatch(key)]
 
 
-def ours(lock: Lock, *, start: Start | None, hostname: str) -> bool:
-    """Whether `lock` was taken by the process `start` names on `hostname`, after `start`; never without a `start`."""
-    if start is None or lock.holder is None:
+def ours(lock: Lock, *, start: Start, hostname: str) -> bool:
+    """Whether `lock` was taken by the process `start` names on `hostname`, no earlier than `start`."""
+    if lock.holder is None:
         return False
     found = lock.holder
     return (found.pid, found.hostname) == (start.pid, hostname) and found.timestamp >= start.at
-
-
-def read_start(path: Path) -> Start | None:
-    """What the caller recorded in `path`; None where it recorded nothing usable.
-
-    The file is one line, the pid and then the time in whole seconds since
-    the epoch, the time read before `pulumi` started (`date +%s`), so it is
-    no later than the lock that `pulumi` takes.
-    """
-    try:
-        fields = path.read_text().split()
-    except FileNotFoundError:
-        return None
-    if len(fields) != 2 or not all(field.isdecimal() for field in fields):
-        return None
-    pid, seconds = (int(field) for field in fields)
-    return Start(pid=pid, at=dt.datetime.fromtimestamp(seconds, tz=dt.UTC))
 
 
 def listing(target: table.Connection) -> list[tuple[str, str]]:
@@ -220,7 +201,7 @@ def delete(target: table.Connection, keys: Sequence[str]) -> list[str]:
     return cast('list[str]', deleted)
 
 
-def _attempt(target: table.Connection, *, stack: str, start: Start | None, hostname: str) -> None:
+def _attempt(target: table.Connection, *, stack: str, start: Start, hostname: str) -> None:
     """One read of the stack's locks, and the delete of the one this run took."""
     log.info('reading the locks held on %s from %s', stack, table.endpoint(target.url))
     held = stack_locks(listing(target), stack, settings.DATABASE)
@@ -241,7 +222,7 @@ def release(
     target: table.Connection,
     *,
     stack: str,
-    start: Start | None,
+    start: Start,
     hostname: str,
     wait: float = WAIT,
     interval: float = INTERVAL,
@@ -254,8 +235,6 @@ def release(
     of this run's to delete. 1 when it did not answer within `wait`, so a
     lock of this run's may still be there.
     """
-    if start is None:
-        log.warning("the caller recorded no start, so no lock on %s can be proven this run's", stack)
     deadline = clock() + wait
     while True:
         try:

@@ -1,12 +1,13 @@
-"""`state-backend release-lock` against a scratch Postgres, over locks the pinned `pulumi` left.
+"""`stack-up`'s release of a lock against a scratch Postgres, over locks the pinned `pulumi` left.
 
 Each lock here is the real thing: a `pulumi up` run as a role that may write
 the state table but may not delete from it. That is how a backend that stops
 answering at the end of a run leaves one -- `pulumi` cannot delete its lock,
 says so, and exits as the update made it -- so the value the command reads is
 the one the pinned CLI writes, and the pid and start time it is held to are
-the ones the case recorded of the `pulumi` it started. The command is run the way a deploy's `Up` step runs it, through
-`cli.main`, over a client bundle whose connection string reaches the box.
+the ones the case recorded of the `pulumi` it started. The release is run
+the way `stack-up` runs it, through `stack_up.release`, over a client bundle
+whose connection string reaches the box.
 
 The box is the image the appliance pins, with nothing in front of it: what is
 held here is the lock's format and the proof read from it, and the role the
@@ -37,7 +38,8 @@ from scratch_projects import PASSPHRASE, cli_directories, scrubbed
 
 from kluster.lib import bundle, stack_environment
 from kluster.lib.state_backend import settings, state, table
-from kluster.scripts.state_backend import cli, locks
+from kluster.scripts import stack_up
+from kluster.scripts.state_backend import locks
 
 IMAGE = settings.POSTGRES_IMAGE
 ADDRESS = '127.0.0.1'
@@ -170,11 +172,11 @@ def box() -> Iterator[Box]:
 
 @dataclass(frozen=True)
 class Left:
-    """A lock `pulumi` left, and what a step would have recorded of the `pulumi` that took it.
+    """A lock `pulumi` left, and what `stack-up` would have recorded of the `pulumi` that took it.
 
-    `started` is the time read before that `pulumi` started, in whole
-    seconds, as the step reads it; `taken` is the time the lock names, read
-    off the stored value here rather than through the code under test.
+    `started` is a time read before that `pulumi` started, in whole
+    seconds; `taken` is the time the lock names, read off the stored value
+    here rather than through the code under test.
     """
 
     stack: str
@@ -242,7 +244,7 @@ def _leave_lock(box: Box, root: Path) -> Left:
 
 @pytest.fixture
 def release(box: Box, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The bundle `release-lock` reads the box over, and each of its `psql` statements bounded below the case."""
+    """The bundle the release reads the box over, and each of its `psql` statements bounded below the case."""
     directory = tmp_path / 'bundle'
     directory.mkdir()
     _ = (directory / bundle.URL_FILE).write_text(f'{box.url("postgres")}\n')
@@ -250,14 +252,9 @@ def release(box: Box, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return directory
 
 
-def _start_file(path: Path, pid: int, started: int) -> Path:
-    """The file a step writes before its `pulumi` starts: the pid, then the time in seconds."""
-    _ = path.write_text(f'{pid} {started}\n')
-    return path
-
-
-def _run(bundle_dir: Path, stack: str, start_file: Path) -> int:
-    return cli.main(['release-lock', '--stack', stack, '--start-file', str(start_file), '--bundle', str(bundle_dir)])
+def _start_at(pid: int, started: int) -> locks.Start:
+    """What `stack-up` records of a `pulumi`: the pid it runs as, and a time no later than its start."""
+    return locks.Start(pid=pid, at=dt.datetime.fromtimestamp(started, tz=dt.UTC))
 
 
 #: An image the store does not hold. A `podman create` of it with
@@ -298,7 +295,7 @@ def test_the_lock_the_runs_own_pulumi_left_is_deleted_and_nothing_else(box: Box,
     )
     before = box.state_keys()
 
-    assert _run(release, mine.stack, _start_file(tmp_path / 'start', mine.pid, mine.started)) == 0
+    assert stack_up.release(mine.stack, _start(mine), release)
 
     assert box.state_keys() == before - {mine.key}
 
@@ -307,7 +304,7 @@ def test_a_lock_another_process_took_on_the_stack_is_left(box: Box, release: Pat
     theirs, other = _leave_lock(box, tmp_path), _leave_lock(box, tmp_path)
     before = box.state_keys()
 
-    assert _run(release, theirs.stack, _start_file(tmp_path / 'start', other.pid, theirs.started)) == 0
+    assert stack_up.release(theirs.stack, _start_at(other.pid, theirs.started), release)
 
     assert box.state_keys() == before
 
@@ -334,23 +331,14 @@ def test_a_lock_taken_before_the_step_started_is_left(box: Box, release: Path, t
     before = box.state_keys()
 
     after = math.floor(left.taken.timestamp()) + 1
-    assert _run(release, left.stack, _start_file(tmp_path / 'start', left.pid, after)) == 0
-
-    assert box.state_keys() == before
-
-
-def test_a_step_that_recorded_no_start_proves_no_lock(box: Box, release: Path, tmp_path: Path) -> None:
-    left = _leave_lock(box, tmp_path)
-    before = box.state_keys()
-
-    assert _run(release, left.stack, tmp_path / 'never-written') == 0
+    assert stack_up.release(left.stack, _start_at(left.pid, after), release)
 
     assert box.state_keys() == before
 
 
 def _start(left: Left) -> locks.Start:
-    """What the step that ran `left`'s `pulumi` recorded."""
-    return locks.Start(pid=left.pid, at=dt.datetime.fromtimestamp(left.started, tz=dt.UTC))
+    """What `stack-up` would have recorded of `left`'s `pulumi`."""
+    return _start_at(left.pid, left.started)
 
 
 class Clock:

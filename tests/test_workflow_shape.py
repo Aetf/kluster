@@ -50,13 +50,10 @@ authenticated with the job's token, and that token reaches no step that runs
 the program, a console script that runs a `pulumi` subcommand of the program
 read as that subcommand.
 
-And every `Up` step of the merge chain hands `release-lock` the stack it
-applied, the pid its `pulumi` ran as and a time no later than its start, once
-that `pulumi` has exited by itself, and never after a signal it does not trap
-ended it (framework/ci.md §3.3), held by running the step against stand-ins
-for `mise`, `pulumi` and `uv`. And every `Up` step that applies a stack whose
-objects start pods on the control planes runs `pulumi up` at the parallelism
-the workflow's own `env` holds (cluster/nodes.md §1.2), held the same way.
+And every `Up` step that applies a stack whose objects start pods on the
+control planes runs `pulumi up` at the parallelism the workflow's own `env`
+holds (cluster/nodes.md §1.2), held by running the step against stand-ins for
+`mise` and `uv`.
 
 The workflow files are read the way the other seams read them, through the
 loaders in `workflow_files`.
@@ -1261,12 +1258,14 @@ PROJECT_SCRIPTS = frozenset(tomllib.loads((ROOT / 'pyproject.toml').read_text())
 #: Every console script a step runs, by the `pulumi` subcommand it runs over
 #: the arguments it is given, or `None` for one that runs no `pulumi`
 #: subcommand of the program: `stack-plan` previews the stack it is given
-#: (`kluster.scripts.stack_plan.cli`), `state-backend` releases a lock or
-#: prints pins, `typecheck` runs `basedpyright`, and `interpreter`,
+#: (`kluster.scripts.stack_plan.cli`), `stack-up` runs `pulumi up` with the
+#: arguments it is given (`kluster.scripts.stack_up`), `state-backend` prints
+#: pins, `typecheck` runs `basedpyright`, and `interpreter`,
 #: `appliance-image` and `ltex-config` print or write what they read and run
 #: nothing.
 SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'stack-plan': 'preview',
+    'stack-up': 'up',
     'state-backend': None,
     'typecheck': None,
     'interpreter': None,
@@ -1565,14 +1564,15 @@ Stand(
 AS_IT_WAS = 'as it was'
 
 #: `uv run <script>` runs the console script of that name the test run has
-#: installed, for every script `pyproject.toml` declares, but `state-backend`,
-#: whose `release-lock` reads a Postgres backend and is answered with success:
-#: a case's backend is a directory, where `pulumi` deletes its own lock.
-#: Anything else is the real `uv`'s, which the program's language host also
-#: calls.
+#: installed, for every script `pyproject.toml` declares, but `stack-up`, whose
+#: release of the lock its `pulumi` left reads a Postgres backend, and is
+#: answered with success instead: a case's backend is a directory, where
+#: `pulumi` deletes its own lock. Anything else is the real `uv`'s, which the
+#: program's language host also calls.
 UV_RUNS_THE_PROJECTS_SCRIPT = """#!/bin/sh
-if [ "$1" = run ] && [ "$2" = state-backend ]; then
-  exit 0
+if [ "$1" = run ] && [ "$2" = stack-up ]; then
+  shift 2
+  exec {python} -c '{stack_up_released}' "$@"
 fi
 if [ "$1" = run ]; then
   for script in {scripts}; do
@@ -1592,6 +1592,12 @@ exec {uv} "$@"
 #: stop-loss, which nothing asserts on, set as `tests/test_stack_plan_engine.py`
 #: sets its own, which runs the same command against a larger program.
 ENGINE_CASE_TIMEOUT = 240
+#: `stack-up`, its release answered with success, for `UV_RUNS_THE_PROJECTS_SCRIPT`.
+STACK_UP_RELEASED = (
+    'import sys; from kluster.scripts import stack_up; '
+    'stack_up.release = lambda stack, start, bundle: True; '
+    'sys.exit(stack_up.main(sys.argv[1:]))'
+)
 #: The bound of one command of such a case, the plan step's included: a
 #: stop-loss below the case's, so a stalled command fails naming itself.
 ENGINE_COMMAND_TIMEOUT = 120
@@ -1662,6 +1668,8 @@ def _launched(tmp_path: Path) -> Launched:
         stand_ins={
             'mise': MISE_STAND_IN,
             'uv': UV_RUNS_THE_PROJECTS_SCRIPT.format(
+                python=shlex.quote(sys.executable),
+                stack_up_released=STACK_UP_RELEASED,
                 scripts=' '.join(shlex.quote(script) for script in sorted(PROJECT_SCRIPTS)),
                 installed=shlex.quote(str(Path(sys.executable).parent)),
                 uv=shlex.quote(uv),
@@ -1830,24 +1838,15 @@ def test_a_resource_step_that_appears_after_the_verdict_is_refused_with_the_stat
     assert launched.backend_files() == before
 
 
-#: Stand-ins for what a deploy's `Up` step runs. `mise x -- <command>` runs the
-#: command. `pulumi` logs its own pid, the time it started in seconds and what
-#: it was asked to run, then exits with `UP_EXIT`, or kills itself with the
-#: signal `UP_SIGNAL` names. `uv` logs what it was asked to run and exits with
-#: `RELEASE_EXIT`.
+#: Stand-ins for what a deploy's `Up` step runs: `mise x -- <command>` runs the
+#: command, and `uv` logs what it was asked to run.
 MISE_STAND_IN = """#!/bin/sh
 [ "$1" = x ] && [ "$2" = -- ] || exit 90
 shift 2
 exec "$@"
 """
-PULUMI_STAND_IN = """#!/bin/sh
-printf 'pulumi %s %s %s\\n' "$$" "$(date +%s)" "$*" >> "$STAND_IN_LOG"
-[ -z "$UP_SIGNAL" ] || kill -s "$UP_SIGNAL" $$
-exit "$UP_EXIT"
-"""
 UV_STAND_IN = """#!/bin/sh
 printf 'uv %s\\n' "$*" >> "$STAND_IN_LOG"
-exit "$RELEASE_EXIT"
 """
 #: The step's bound in a case: every stand-in exits at once.
 UP_STEP_TIMEOUT = 20
@@ -1867,157 +1866,24 @@ def _up_steps() -> dict[str, dict[str, object]]:
     return found
 
 
-@dataclass(frozen=True)
-class StandInRun:
-    """One run of the `pulumi` stand-in: the pid it ran as, the second it started in, and what it was asked."""
-
-    pid: int
-    started: int
-    command: PulumiCommand
-
-
-@dataclass(frozen=True)
-class UpStepRun:
-    """What an `Up` step did: its exit and output, each `pulumi` it ran, and each `release-lock` it ran."""
-
-    code: int
-    output: str
-    pulumi: list[StandInRun]
-    releases: list[list[str]]
-
-
-def _run_up_step(
-    tmp_path: Path,
-    step: dict[str, object],
-    *,
-    up_exit: int,
-    signal: str = '',
-    release_exit: int = 0,
-    workflow_env: Mapping[str, str] | None = None,
-) -> UpStepRun:
-    """The step run against the stand-ins, with `workflow_env` in its environment as the runner gives a step its `env`."""
+def _run_up_step(tmp_path: Path, step: dict[str, object], env: Mapping[str, str], where: str) -> PulumiCommand:
+    """The `pulumi up` the step asks for, run against the stand-ins with `env` as the runner gives a step its `env`."""
     assert 'shell' not in step, 'the Up step names a shell, which this case does not model'
     run = step.get('run')
     assert isinstance(run, str)
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir(parents=True)
-    for name, text in {'mise': MISE_STAND_IN, 'pulumi': PULUMI_STAND_IN, 'uv': UV_STAND_IN}.items():
+    for name, text in {'mise': MISE_STAND_IN, 'uv': UV_STAND_IN}.items():
         _ = (bin_dir / name).write_text(text)
         (bin_dir / name).chmod(0o755)
-    runner_temp = tmp_path / 'runner-temp'
-    runner_temp.mkdir()
     log = tmp_path / 'log'
     log.touch()
-    env = {
-        **(workflow_env or {}),
-        'PATH': f'{bin_dir}:{os.environ["PATH"]}',
-        'HOME': str(tmp_path),
-        'RUNNER_TEMP': str(runner_temp),
-        'STAND_IN_LOG': str(log),
-        'UP_EXIT': str(up_exit),
-        'UP_SIGNAL': signal,
-        'RELEASE_EXIT': str(release_exit),
-    }
-    # A step that names no shell runs as `bash -e {0}` on a Linux runner. It
-    # starts with SIGHUP at its default, whatever this process inherited: a
-    # suite launched under `nohup` hands its children SIGHUP ignored, a shell
-    # can neither trap nor reset a signal ignored on entry, and the HUP the
-    # `pulumi` stand-in sends itself would then end nothing.
-    argv = ['env', '--default-signal=HUP', 'bash', '-e', '-c', run]
-    done = process_sessions.run(argv, cwd=tmp_path, env=env, text=True, timeout=UP_STEP_TIMEOUT)
-    pulumi: list[StandInRun] = []
-    releases: list[list[str]] = []
-    for line in log.read_text().splitlines():
-        tool, rest = line.split(' ', 1)
-        if tool == 'pulumi':
-            pid, started, asked = rest.split(' ', 2)
-            command = PulumiCommand('the stand-in log', tuple(shlex.split(asked)))
-            pulumi.append(StandInRun(pid=int(pid), started=int(started), command=command))
-        else:
-            releases.append(shlex.split(rest))
-    return UpStepRun(code=done.returncode, output=done.stdout + done.stderr, pulumi=pulumi, releases=releases)
-
-
-def _released(release: list[str]) -> tuple[str, int, int]:
-    """The stack a `uv run state-backend release-lock …` names, and the pid and time in the file it names."""
-    assert release[:3] == ['run', 'state-backend', 'release-lock'], release
-    options = dict(zip(release[3::2], release[4::2], strict=True))
-    pid, started = (int(field) for field in Path(options['--start-file']).read_text().split())
-    return options['--stack'], pid, started
-
-
-#: Statuses `pulumi` exits with by itself, from the exit-code table of the
-#: pinned CLI (`pkg/cmd/pulumi/cmd/exit_codes.go` at 3.274.1): success, a
-#: generic error, `ExitCancelled` and `ExitInternalError`.
-PULUMI_EXITS = (0, 1, 8, 255)
-
-
-@pytest.mark.parametrize('up_exit', PULUMI_EXITS)
-def test_an_up_that_exits_by_itself_has_the_lock_its_pulumi_left_released(tmp_path: Path, up_exit: int) -> None:
-    """A `pulumi` reports a failed delete of its own lock as a diagnostic, and exits as its update made it.
-
-    So the step hands `release-lock` the stack it applied, the pid that
-    `pulumi` ran as and a time no later than its start, after a success as
-    after a failure, and keeps the status `pulumi` gave (framework/ci.md
-    §3.3).
-    """
-    for job, step in _up_steps().items():
-        ran = _run_up_step(tmp_path / job, step, up_exit=up_exit)
-
-        assert ran.code == up_exit, f'{job}: {ran.output}'
-        (pulumi,) = ran.pulumi
-        assert pulumi.command.subcommand == 'up'
-        ((stack, pid, started),) = [_released(release) for release in ran.releases]
-        assert (stack, pid) == (pulumi.command.stack, pulumi.pid), job
-        assert started <= pulumi.started, job
-
-
-def test_mise_x_runs_its_command_as_its_own_process() -> None:
-    """The pid an `Up` step records is `pulumi`'s only because `mise x` replaces itself with what it runs.
-
-    The stand-in above does the same, so the cases above hold the step to
-    that pid and this one holds the `mise` on `PATH` -- the pinned release, on
-    a runner -- to the stand-in. A `mise` that ran its command as a child
-    instead would hand `release-lock` a pid no lock names, and every lock a
-    deploy left would wait for the hand procedure.
-    """
-    mise = shutil.which('mise')
-    if mise is None:
-        pytest.skip('mise is not on PATH')
-    with process_sessions.started(
-        [mise, 'x', '--', 'sh', '-c', 'echo "$$"'], cwd=ROOT, stdout=process_sessions.PIPE, text=True
-    ) as command:
-        printed, _ = command.communicate(timeout=UP_STEP_TIMEOUT)
-
-    assert command.returncode == 0
-    assert int(printed.split()[-1]) == command.pid
-
-
-#: Signals the pinned `pulumi` does not trap during an update: it traps SIGINT
-#: and SIGTERM there, cancels and exits by itself (`signal.Notify` in
-#: `pkg/backend/cancellation_scope.go` at 3.274.1).
-UNTRAPPED_SIGNALS = ('KILL', 'HUP')
-
-
-@pytest.mark.parametrize('signal', UNTRAPPED_SIGNALS)
-def test_an_up_a_signal_ended_leaves_its_lock_to_the_hand_procedure(tmp_path: Path, signal: str) -> None:
-    """A killed apply never tried its own delete, and may have hung where the next one would (§3.3)."""
-    for job, step in _up_steps().items():
-        ran = _run_up_step(tmp_path / job, step, up_exit=0, signal=signal)
-
-        assert ran.code > 128, f'{job}: {ran.output}'
-        assert ran.releases == [], job
-
-
-@pytest.mark.parametrize('up_exit', [0, 4])
-def test_a_lock_left_uncleared_fails_the_step_by_name(tmp_path: Path, up_exit: int) -> None:
-    """The next `up` refuses on a lock left behind, so a release that could not finish fails the apply that took it."""
-    for job, step in _up_steps().items():
-        ran = _run_up_step(tmp_path / job, step, up_exit=up_exit, release_exit=1)
-
-        assert ran.code == (up_exit or 1), f'{job}: {ran.output}'
-        (pulumi,) = ran.pulumi
-        assert f'::error::the lock this run took on {pulumi.command.stack} may be left' in ran.output, ran.output
+    env = {**env, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'HOME': str(tmp_path), 'STAND_IN_LOG': str(log)}
+    # A step that names no shell runs as `bash -e {0}` on a Linux runner.
+    done = process_sessions.run(['bash', '-e', '-c', run], cwd=tmp_path, env=env, text=True, timeout=UP_STEP_TIMEOUT)
+    assert done.returncode == 0, f'{where}: {done.stdout}{done.stderr}'
+    (command,) = _pulumi_commands(log.read_text(), where)
+    return command
 
 
 #: The variable of `deploy.yml`'s own `env` that holds how many resource
@@ -2059,13 +1925,12 @@ def test_every_up_of_a_stack_that_starts_pods_runs_at_the_workflows_apply_parall
             **_written_env(jobs[job].get('env'), f'{where}: {job} env:'),
             **_written_env(step.get('env'), f'{where}: {job} Up env:'),
         }
-        ran = _run_up_step(tmp_path / job, step, up_exit=0, workflow_env=env)
+        command = _run_up_step(tmp_path / job, step, env, f'{where}: {job}')
 
-        assert ran.code == 0, f'{job}: {ran.output}'
-        (pulumi,) = ran.pulumi
-        if pulumi.command.stack in CLUSTER_OBJECT_STACKS:
-            applied.add(pulumi.command.stack)
-            assert pulumi.command.parallel == stand_in, f'{job}: {pulumi.command.arguments}'
+        assert command.subcommand == 'up', f'{job}: {command.arguments}'
+        if command.stack in CLUSTER_OBJECT_STACKS:
+            applied.add(command.stack)
+            assert command.parallel == stand_in, f'{job}: {command.arguments}'
     # A read that stopped finding these applies would pass on nothing.
     assert applied == CLUSTER_OBJECT_STACKS
 
