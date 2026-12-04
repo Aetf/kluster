@@ -90,6 +90,7 @@ from kluster.lib.monitoring.selectors import JOB_LABEL, selectors
 
 __all__ = (
     'ALERT_GROUPS',
+    'BACKUP_SOURCE_CREATED',
     'BACKUP_SYNC_TIME',
     'BASE_BACKUP_STORE_CREATED',
     'BASE_BACKUP_TIME',
@@ -142,12 +143,16 @@ HEARTBEAT_TIMER = conventions.max_age(HEARTBEAT_REPEAT)
 #: Each carries the source's `namespace` and `name`, which the rule keeps
 #: apart, and its retention class in `CLASS_LABEL`; a series without the first
 #: two folds every source of a class into one, stale only when the class's
-#: newest backup is. kube-state-metrics publishes it from the source object,
-#: since VolSync's own metrics carry neither the time nor the class (rfc-008
-#: §4.2), and its configuration for that, the producer of this name and these
-#: labels, is rfc-008 §10 slice 24's. Until it runs the family reads no series
-#: of it, which is the state it is designed to start from (rfc-007 §7.2).
+#: newest backup is. kube-state-metrics publishes it off the source object
+#: (`custom_resources`), since VolSync's own metrics carry neither the time
+#: nor the class (rfc-008 §4.2).
 BACKUP_SYNC_TIME = 'kube_customresource_volsync_last_sync_time_seconds'
+
+#: When a VolSync source was created, under the same labels as
+#: `BACKUP_SYNC_TIME`: what the rule reads where the source has never synced,
+#: so a source whose syncs never succeed is reported as one whose syncs
+#: stopped.
+BACKUP_SOURCE_CREATED = 'kube_customresource_volsync_replication_source_created'
 
 #: The series a database's backup freshness is read from: the time of the last
 #: successful base backup of each server name in a database's `ObjectStore`,
@@ -169,8 +174,8 @@ BASE_BACKUP_TIME = 'kube_customresource_barman_last_successful_backup_time_secon
 #: succeed is reported as one whose base backups stopped.
 BASE_BACKUP_STORE_CREATED = 'kube_customresource_barman_object_store_created'
 
-#: The label carrying a backup's retention class on `BACKUP_SYNC_TIME`,
-#: `BASE_BACKUP_TIME` and `BASE_BACKUP_STORE_CREATED`.
+#: The label carrying a backup's retention class on every series the
+#: backup-freshness family reads.
 CLASS_LABEL = 'class'
 
 #: The label carrying the server name on `BASE_BACKUP_TIME`.
@@ -370,12 +375,14 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
     """The backup-freshness rule for one retention class: a backup whose last success is older than the class allows.
 
     A backup is a VolSync source or a database's store, each its own series,
-    and the newest of its series is its last success: for a store, its newest
-    base backup over every server name, or its creation where it has none.
+    and the newest of its series is its last success: for a source, its last
+    sync, or its creation where it has none; for a store, its newest base
+    backup over every server name, or its creation where it has none.
     """
     selector = f'{{{CLASS_LABEL}="{retention.name}"}}'
     last = ' or '.join(
-        f'{metric}{selector}' for metric in (BACKUP_SYNC_TIME, BASE_BACKUP_TIME, BASE_BACKUP_STORE_CREATED)
+        f'{metric}{selector}'
+        for metric in (BACKUP_SYNC_TIME, BACKUP_SOURCE_CREATED, BASE_BACKUP_TIME, BASE_BACKUP_STORE_CREATED)
     )
     return AlertRule(
         alert='BackupStale',

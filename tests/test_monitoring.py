@@ -3233,6 +3233,23 @@ def _selects(rule: Mapping[str, Any], name: str, labels: Mapping[str, str]) -> b
     )
 
 
+def _scraped_series(applied: Run, obj: Mapping[str, Any]) -> dict[str, tuple[dict[str, str], float]]:
+    """The series kube-state-metrics publishes off one object as its scrape stores them, by name: labels and value.
+
+    The scrape keeps the labels kube-state-metrics publishes (`honorLabels`).
+    """
+    ksm = _values(applied)['kube-state-metrics']
+    endpoint = _kube_state_metrics_endpoint(applied)
+    assert endpoint.get('honorLabels')
+    published: dict[str, tuple[dict[str, str], float]] = {}
+    for name, labels, value in _custom_resource_series(ksm['customResourceState'], obj):
+        scraped = _relabel({**KUBE_STATE_METRICS_TARGET, **labels}, endpoint.get('metricRelabelConfigs', []))
+        assert scraped is not None, name
+        assert name not in published, f'{name} published twice'
+        published[name] = (scraped, value)
+    return published
+
+
 def test_a_database_the_program_declares_yields_the_series_its_class_reads_its_last_base_backup_from(
     applied: Run, wired: Recorder
 ) -> None:
@@ -3246,7 +3263,6 @@ def test_a_database_the_program_declares_yields_the_series_its_class_reads_its_l
     publishes. The backup's series carries its server name; the failure yields
     none, and the store's creation stands beside it.
     """
-    ksm = _values(applied)['kube-state-metrics']
     (store,) = [
         declared.inputs
         for declared in wired.of_type(OBJECT_STORE)
@@ -3266,14 +3282,7 @@ def test_a_database_the_program_declares_yields_the_series_its_class_reads_its_l
             }
         },
     }
-    endpoint = _kube_state_metrics_endpoint(applied)
-    assert endpoint.get('honorLabels')
-    published: dict[str, tuple[dict[str, str], float]] = {}
-    for name, labels, value in _custom_resource_series(ksm['customResourceState'], obj):
-        scraped = _relabel({**KUBE_STATE_METRICS_TARGET, **labels}, endpoint.get('metricRelabelConfigs', []))
-        assert scraped is not None, name
-        assert name not in published, f'{name} published twice'
-        published[name] = (scraped, value)
+    published = _scraped_series(applied, obj)
     freshness = [rule for rule in _declared_rules(applied) if rule['alert'] == 'BackupStale']
 
     assert set(published) == {rules.BASE_BACKUP_TIME, rules.BASE_BACKUP_STORE_CREATED}
@@ -3284,6 +3293,43 @@ def test_a_database_the_program_declares_yields_the_series_its_class_reads_its_l
         assert (labels['namespace'], labels['name']) == (WIRED_NAMESPACE, store['metadata']['name']), name
         reading = [rule['labels'][rules.CLASS_LABEL] for rule in freshness if _selects(rule, name, labels)]
         assert reading == [conventions.STANDARD.name], name
+
+
+#: The type `claim` declares a backed claim's VolSync source under.
+REPLICATION_SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
+
+
+def test_every_source_the_program_declares_yields_the_series_its_class_reads_its_last_sync_from(
+    applied: Run, wired: Recorder
+) -> None:
+    """Each VolSync source, synced or not yet, yields series its class's rule alone reads, under its namespace and name.
+
+    The sources kube-state-metrics reads are those the `apps` program
+    declares, with the status VolSync writes, whose `lastSyncTime` is "the time
+    of the most recent successful synchronization" (the definition's
+    description, `pulumi_crds.volsync.v1alpha1`): a synced source's sync time
+    stands beside its creation, and a source that has never synced has no
+    `lastSyncTime`, its creation alone standing for it.
+    """
+    sources = [declared.inputs for declared in wired.of_type(REPLICATION_SOURCE)]
+    assert sources
+    freshness = [rule for rule in _declared_rules(applied) if rule['alert'] == 'BackupStale']
+    created, synced = '2026-12-03T18:00:00Z', '2026-12-04T03:00:12Z'
+
+    for source in sources:
+        metadata: dict[str, Any] = {**source['metadata'], 'creationTimestamp': created}
+        retention = metadata['labels'][conventions.RETENTION_LABEL]
+        never = _scraped_series(applied, {**source, 'metadata': metadata})
+        published = _scraped_series(applied, {**source, 'metadata': metadata, 'status': {'lastSyncTime': synced}})
+
+        assert set(never) == {rules.BACKUP_SOURCE_CREATED}, metadata['name']
+        assert set(published) == {rules.BACKUP_SYNC_TIME, rules.BACKUP_SOURCE_CREATED}, metadata['name']
+        assert published[rules.BACKUP_SYNC_TIME][1] == dt.datetime.fromisoformat(synced).timestamp()
+        assert published[rules.BACKUP_SOURCE_CREATED][1] == dt.datetime.fromisoformat(created).timestamp()
+        for name, (labels, _) in published.items():
+            assert (labels['namespace'], labels['name']) == (metadata['namespace'], metadata['name']), name
+            reading = [rule['labels'][rules.CLASS_LABEL] for rule in freshness if _selects(rule, name, labels)]
+            assert reading == [retention], name
 
 
 def _row(

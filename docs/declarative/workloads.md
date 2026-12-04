@@ -264,13 +264,12 @@ per-app number:
 -   **Freshness is monitored centrally, not per-app**: one vmalert rule
     family — *any* backup whose last success is older than its class
     threshold alerts. A volume's last success is its source's
-    `.status.lastSyncTime`, which kube-state-metrics is to publish, and
-    its class is the label `claim` puts on the source
+    `.status.lastSyncTime`, which kube-state-metrics publishes off the
+    source (`kluster.components.monitoring.custom_resources`), and the
+    source's creation stands for it where the source has never synced.
+    Its class is the label `claim` puts on the source
     (`conventions.RETENTION_LABEL`), since VolSync's own metrics carry
-    neither. The configuration that publishes the series is not written
-    (rfc-008 §10, slice 24), so the family evaluates over no series yet;
-    once it is, a new claim is covered with nothing added, because the
-    label comes from `claim`. Restore drills are designed as unattended automations —
+    neither, so a new claim is covered with nothing added. Restore drills are designed as unattended automations —
     the weekly spot-restore of each backed claim, which `claim` emits,
     among them — because a backup that
     hasn't restored recently is assumed broken; each drill, and how to

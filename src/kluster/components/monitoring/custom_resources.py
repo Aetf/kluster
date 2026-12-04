@@ -1,4 +1,4 @@
-"""What kube-state-metrics publishes off custom resources: the series the backup-freshness family reads of a database.
+"""What kube-state-metrics publishes off custom resources: the series the backup-freshness family reads.
 
 kube-state-metrics reads a custom resource's fields into series by a
 configuration of its own, its custom-resource state, which the chart renders
@@ -18,13 +18,24 @@ database is covered by its declaration: the class travels with the store,
 and the rule of each class reads every series carrying it
 (`rules.BASE_BACKUP_TIME`, `rules.BASE_BACKUP_STORE_CREATED`).
 
+**A volume's last backup is read off its VolSync `ReplicationSource`**
+(`REPLICATION_SOURCE`): the time of the source's last successful sync,
+`.status.lastSyncTime`, which VolSync sets when a sync succeeds, and the
+source's creation, under the same labels as a store's, the class being the
+one `claim` labels a backed claim's source with. A source that has never
+synced has the second alone, so a source whose syncs never succeed is
+reported as one whose syncs stopped (`rules.BACKUP_SYNC_TIME`,
+`rules.BACKUP_SOURCE_CREATED`). A source labelled with no class yields
+series no class's rule reads.
+
 The semantics the rows rely on are kube-state-metrics' at v2.19.1, the
 release the chart runs (`pkg/customresourcestate/registry_factory.go` and
 `config.go`, and `docs/metrics/extend/customresourcestate-metrics.md`): a
 `path` that reaches a map yields one series per entry, labelled with the
 entry's key under `labelFromKey`, and its value read at `valueFrom` inside
-the entry, an entry without that field yielding none; an RFC 3339 string is
-read as its Unix time; the resource's `labelsFromPath` are read from the
+the entry, an entry without that field yielding none; a `path` that reaches
+a field yields one series of its value, and one that reaches nothing yields
+none; an RFC 3339 string is read as its Unix time (`toFloat64`); the resource's `labelsFromPath` are read from the
 object's root onto every series of it, and a path that reaches nothing adds
 no label; and `metricNamePrefix` set empty names each series by its row's
 `name` alone, so the names the rules read are spelled once, in `rules`.
@@ -37,13 +48,15 @@ from dataclasses import dataclass
 
 from kluster import conventions
 from kluster.components.monitoring.rules import (
+    BACKUP_SOURCE_CREATED,
+    BACKUP_SYNC_TIME,
     BASE_BACKUP_STORE_CREATED,
     BASE_BACKUP_TIME,
     CLASS_LABEL,
     SERVER_LABEL,
 )
 
-__all__ = ('OBJECT_STORE', 'RESOURCES', 'Resource', 'values')
+__all__ = ('OBJECT_STORE', 'REPLICATION_SOURCE', 'RESOURCES', 'Resource', 'values')
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -74,6 +87,14 @@ class Resource:
         return {'apiGroups': [self.group], 'resources': [self.plural], 'verbs': ['list', 'watch']}
 
 
+#: The labels of every series of a backup: the namespace and name of the
+#: object it is read off, and the retention class the object is labelled with.
+_BACKUP_LABELS: Mapping[str, Sequence[str]] = {
+    'namespace': ['metadata', 'namespace'],
+    'name': ['metadata', 'name'],
+    CLASS_LABEL: ['metadata', 'labels', conventions.RETENTION_LABEL],
+}
+
 #: A database's archive, the Barman Cloud plugin's `ObjectStore`, at the
 #: version the database shape declares it (`pulumi_crds.barmancloud.v1`).
 OBJECT_STORE = Resource(
@@ -81,11 +102,7 @@ OBJECT_STORE = Resource(
     version='v1',
     kind='ObjectStore',
     plural='objectstores',
-    labels={
-        'namespace': ['metadata', 'namespace'],
-        'name': ['metadata', 'name'],
-        CLASS_LABEL: ['metadata', 'labels', conventions.RETENTION_LABEL],
-    },
+    labels=_BACKUP_LABELS,
     metrics=(
         {
             'name': BASE_BACKUP_TIME,
@@ -107,8 +124,30 @@ OBJECT_STORE = Resource(
     ),
 )
 
+#: A volume's backup, VolSync's `ReplicationSource`, at the version the claim
+#: declares it (`pulumi_crds.volsync.v1alpha1`).
+REPLICATION_SOURCE = Resource(
+    group='volsync.backube',
+    version='v1alpha1',
+    kind='ReplicationSource',
+    plural='replicationsources',
+    labels=_BACKUP_LABELS,
+    metrics=(
+        {
+            'name': BACKUP_SYNC_TIME,
+            'help': 'The time of the last successful sync of the source, as a Unix time',
+            'each': {'type': 'Gauge', 'gauge': {'path': ['status', 'lastSyncTime']}},
+        },
+        {
+            'name': BACKUP_SOURCE_CREATED,
+            'help': 'The time the source was created, as a Unix time',
+            'each': {'type': 'Gauge', 'gauge': {'path': ['metadata', 'creationTimestamp']}},
+        },
+    ),
+)
+
 #: Every custom resource kube-state-metrics publishes series off.
-RESOURCES: Sequence[Resource] = (OBJECT_STORE,)
+RESOURCES: Sequence[Resource] = (OBJECT_STORE, REPLICATION_SOURCE)
 
 
 def values() -> dict[str, object]:
