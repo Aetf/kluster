@@ -76,6 +76,7 @@ from kluster.conventions import (
     sso,
 )
 from kluster.lib import k8s as lib_k8s
+from kluster.scripts import noop_automerge
 from kluster.scripts.credentials import cli, pulumi_config, slots
 
 # --------------------------------------------------------------------------
@@ -1894,9 +1895,9 @@ def test_every_login_a_workflow_compares_against_is_one_the_census_names() -> No
     }
 
     # The login this scan reaches is sdk-regenerate's, which spells it in a
-    # step; noop-automerge keeps its own in `env:`, a form this scan cannot
-    # see and the recipe-step case holds instead. What this holds still is
-    # that a workflow naming the login names one the census carries.
+    # step; noop-automerge's admission compares against the census by import
+    # and spells it nowhere. What this holds still is that a workflow naming
+    # the login names one the census carries.
     assert 'renovate[bot]' in read
     assert read <= named, f'compared against by a workflow and named nowhere: {sorted(read - named)}'
 
@@ -3054,107 +3055,28 @@ def test_renovate_reads_the_crd_entrys_provider_as_the_pinned_dependency() -> No
     assert r'/^Pulumi\.yaml$/' in manager['managerFilePatterns']
 
 
-#: The workflow that merges a bump of the block without a human, and the one
-#: `Pulumi.*` admission it carries (framework/ci.md §3).
-NOOP_AUTOMERGE = GITHUB / 'workflows' / 'noop-automerge.yml'
-
-#: How the admission step names the key it removes before comparing the two
-#: revisions of `Pulumi.yaml`: a `yq` expression, in the one step that reads
-#: that file at all.
-BLOCK_REMOVED_BEFORE_COMPARING = re.compile(r'del\(\.(\w+)\)')
-
-
-def test_the_unattended_route_for_a_bump_removes_the_block_and_tests_renovate() -> None:
-    """`classify` admits a bump of the block, and neither half of how it decides is written twice.
+def test_the_unattended_route_for_a_bump_sets_aside_the_block_and_nothing_else() -> None:
+    """`classify` admits a bump of the block, and the key it sets aside is the block `sdks/` is generated from.
 
     A bump of `packages:` is the one change to a `Pulumi.*` path that merges
     unattended: the block is the generator's recipe, no stack program reads it,
-    and `checks` holds every `sdks/<name>` to it. What makes that route
-    admissible is exactly two things, and each fails silently on its own. The
-    key removed before the two revisions are compared has to be *this* block --
-    remove `config:` instead and the versions pins stop being compared, which
-    is a stack configuration change merging on a proof that never looked at it.
-    And the login has to be the one the census names, spelled once: a workflow
-    cannot notice that it guessed a login wrong, because the comparison is
-    simply never true, and two spellings are two chances to guess wrong.
+    and `checks` holds every `sdks/<name>` to it. The admission compares the
+    two revisions with that block removed, and the key it removes has to be
+    *this* block -- remove `config:` instead and a stack configuration change
+    merges on a proof that never looked at it, while the bump it was for stops
+    merging, which reads as caution rather than as the fault it is.
 
-    Neither is restated here. The key is read out of the workflow and held
-    against the block `Pulumi.yaml` declares, and the login comes from the
-    census rather than from a literal typed in this file.
+    Held on this repository's own `Pulumi.yaml`: an edit to each of its
+    top-level keys in turn is set aside exactly when that key holds the block
+    the SDK cases read.
     """
-    workflow = NOOP_AUTOMERGE.read_text()
-    classify = cast('dict[str, object]', yaml.safe_load(workflow)['jobs']['classify'])
-    steps = cast('list[dict[str, str]]', classify['steps'])
+    recipe = cast('dict[str, object]', yaml.safe_load(PULUMI_YAML.read_text()))
 
-    deciding = [step for step in steps if BLOCK_REMOVED_BEFORE_COMPARING.search(step.get('run', ''))]
-    assert len(deciding) == 1, f'{len(deciding)} steps of `classify` strip a key before comparing; the admission is one'
-    assert 'Pulumi.yaml' in deciding[0]['run'], 'the admission compares some document other than Pulumi.yaml'
-    (removed,) = BLOCK_REMOVED_BEFORE_COMPARING.findall(deciding[0]['run'])
-    declared = cast('dict[str, object]', yaml.safe_load(PULUMI_YAML.read_text())[removed])
+    set_aside = {
+        key for key in recipe if noop_automerge.unchanged_but_for_the_block(recipe, {**recipe, key: 'an edit'})
+    }
 
-    assert set(declared) == set(_block()), (
-        f'the admission compares the two revisions with `{removed}` removed, which is not the block sdks/ is generated from'
-    )
-    # A verdict that consults nothing the step decided is the same dead route
-    # as a login nothing declares: the step runs, and its answer goes nowhere.
-    assert f'steps.{deciding[0]["id"]}.outputs.' in workflow, "nothing reads the admission step's verdict"
-    assert workflow.count(conventions.forge.RENOVATE.login) == 1, (
-        'the login the admission tests the author against is spelled here more or less than once'
-    )
-
-
-#: How the candidacy test asks for a list GitHub pages, and the reader that
-#: stops at that list's first page. `gh pr view --json files` answers with at
-#: most a hundred paths and reports nothing about the rest, so a verdict taken
-#: on it is a verdict about whatever sorted early; `gh api --paginate` walks
-#: every page. The capped form is matched in any `--json` list it is asked for
-#: alongside, and `changedFiles` -- how many there were -- is not it.
-PAGED_READ = re.compile(r'gh api\b[^\n]*--paginate\b')
-CAPPED_FILE_READ = re.compile(r'--json\s+(?:\w+,)*files\b')
-
-#: The refusal `classify` writes, spelled as its step writes it.
-REFUSAL_IN_CLASSIFY = 'echo \'noop=false\' >> "$GITHUB_OUTPUT"'
-
-
-def test_the_candidacy_test_reads_every_changed_path_or_refuses() -> None:
-    """A path the verdict never saw is the one that merges a deploy unattended.
-
-    `classify` decides candidacy by holding every changed path of a pull request
-    to the workflow's allow-list, so the verdict is worth exactly what that list
-    of paths is. Read from the API's first page it covers at most a hundred
-    paths and says nothing about the rest -- a pull request with a hundred
-    allow-listed paths can then carry a `src/` file the test never sees, and be
-    admitted as a no-op by the job whose whole purpose is the fence.
-
-    Three things keep the list honest, and each is silent on its own: the read
-    pages, what arrived is counted against the number the pull request itself
-    reports, and every way out of the step short of the verdict refuses. The
-    last is what the count is for -- a short list still passes the allow-list,
-    so noticing it only helps if noticing it stands the merge down. What the
-    step decides, run as the runner runs it, is `test_noop_automerge`.
-    """
-    workflow = NOOP_AUTOMERGE.read_text()
-    classify = cast('dict[str, object]', yaml.safe_load(workflow)['jobs']['classify'])
-    steps = cast('list[dict[str, str]]', classify['steps'])
-
-    # The verdict names its own step: `noop=true` is written in one place.
-    (deciding,) = [step for step in steps if 'noop=true' in step.get('run', '')]
-    # What the shell runs, which is what decides anything; a comment is free to
-    # name the capped reader in order to say why it is not used.
-    code = '\n'.join(line for line in deciding['run'].splitlines() if not line.lstrip().startswith('#'))
-
-    assert PAGED_READ.search(code), 'the candidacy test reads the changed paths without paging them'
-    assert not CAPPED_FILE_READ.search(code), (
-        "the candidacy test reads the changed paths through a call that stops at the list's first page"
-    )
-    assert 'changedFiles' in code, 'nothing holds the list the candidacy test read against how long it should be'
-
-    lines = [line.strip() for line in code.splitlines() if line.strip()]
-    leaving = [index for index, line in enumerate(lines) if line.startswith('exit ')]
-    assert leaving, 'no route out of the candidacy test refuses, so a read that fell short cannot'
-    assert all(lines[index - 1] == REFUSAL_IN_CLASSIFY for index in leaving), (
-        'a route out of the candidacy test leaves without refusing'
-    )
+    assert set_aside == {key for key, value in recipe.items() if value == _block()}
 
 
 def test_nothing_under_packages_is_a_generated_sdk() -> None:

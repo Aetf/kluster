@@ -102,6 +102,7 @@ prose = 'kluster.scripts.prose:main'
 etcd-snapshot = 'kluster.scripts.etcd_snapshot.cli:main'
 images = 'kluster.scripts.images:main'
 alert = 'kluster.scripts.alert:main'
+noop-automerge = 'kluster.scripts.noop_automerge:main'
 ci-bundle = 'kluster.scripts.ci_bundle:main'
 
 [dependency-groups]
