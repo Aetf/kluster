@@ -19,10 +19,13 @@ Three credentials, three lifetimes:
     and the mint creates the one that is not there yet — which is what the
     seed's `manage compartments` is for. A consumer whose stack has to declare
     something in the tenancy's root compartment holds the families that takes
-    as well, and only those (`TENANCY_POLICIES`). The **metrics reader** (§3)
-    has this lifetime and this delivery too, and administers nothing: its one
-    statement reads the block-volume metrics of `physical`'s compartment
-    (`mint_metrics_reader`).
+    as well, and only those (`TENANCY_POLICIES`). A **reader** (§3) has this
+    lifetime and this delivery too: it reads one compartment that a stack
+    declares into and creates, and changes nothing there (`_mint_reader`).
+    The metrics reader reads the block-volume metrics of `physical`'s
+    compartment (`mint_metrics_reader`); the address reader reads which
+    instance the state backend's reserved address is assigned to, in the
+    state backend's compartment (`mint_address_reader`).
 
 **An OCI API key is five things, and the row stores three** (§2): the user
 OCID as `UserName`, the private key as an attachment because it is a file, and
@@ -77,7 +80,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Protocol
 
@@ -126,11 +129,46 @@ SEED_POLICY = 'templates/seed-policy.oci.j2'
 CONSUMER_POLICY = 'templates/consumer-policy.oci.j2'
 GUARDRAILS_POLICY = 'templates/guardrails-policy.oci.j2'
 METRICS_READER_POLICY = 'templates/metrics-reader-policy.oci.j2'
+ADDRESS_READER_POLICY = 'templates/address-reader-policy.oci.j2'
 
-#: What the metrics reader's user, group and policy are named after
+#: What each reader's user, group and policy are named after
 #: (`Identity.name_for`): a role rather than a consumer's compartment, since
-#: the reader administers none.
+#: a reader administers none.
 METRICS_READER = 'metrics-reader'
+ADDRESS_READER = 'address-reader'
+
+#: What the address reader may do in the state backend's compartment, by
+#: resource type: the verb each type is granted at, and the whole of the
+#: grant. The verbs and what they cover are Oracle's Core Services policy
+#: reference.
+#:
+#: The reading it serves asks three things: which private IP the reserved
+#: address is assigned to (`GetPublicIpByIpAddress`), which VNIC that private
+#: IP is on (`GetPrivateIp`), and which instance that VNIC is attached to
+#: (`ListVnicAttachments`).
+#:
+#: -   `read public-ips`: `GetPublicIpByIpAddress` on a reserved public IP
+#:     needs `PUBLIC_IP_READ`, which `read` is the lowest verb to carry:
+#:     `inspect` grants nothing on this type.
+#: -   `inspect private-ips`: `PRIVATE_IP_READ`, which covers `GetPrivateIp`;
+#:     `read` adds nothing on this type.
+#: -   `inspect vnic-attachments`: `VNIC_ATTACHMENT_READ`, one half of what
+#:     `ListVnicAttachments` needs.
+#: -   `inspect instances`: `INSTANCE_INSPECT`, the other half, which fully
+#:     covers no call on its own.
+#:
+#: **Never `read instances`, nor any type that includes instances at
+#: `read` or above** (`instance-family`, `all-resources`): `read` is what
+#: covers `ListInstances` and `GetInstance`, and the reference notes that
+#: both include the user-provided metadata added to the instance. The
+#: state backend's metadata carries its Ignition, with the keys the box
+#: holds (rfc-006 §4.1, the Instance row).
+ADDRESS_READER_GRANT: Mapping[str, str] = {
+    'public-ips': 'read',
+    'private-ips': 'inspect',
+    'vnic-attachments': 'inspect',
+    'instances': 'inspect',
+}
 
 #: What a consumer holds in the tenancy itself, beside its compartment, by
 #: consumer: the policy file whose statements its group carries as well. A
@@ -195,14 +233,15 @@ class Identity:
     descriptions say in the console what the register says here, because a
     principal nobody can explain is a principal nobody dares delete.
 
-    Three kinds exist. The seed's (§2) may manage users, groups and policies
-    across the tenancy, which is what makes it able to mint the other two;
-    a consumer's (§3) may do anything it likes inside one compartment, and
-    outside it only what `TENANCY_POLICIES` names for that consumer; and the
-    metrics reader's (§3) may read one metric namespace of one compartment and
-    nothing else. The seed's is the constant `SEED`; each of the other two is
-    built by its own constructor, and every statement is rendered from a policy
-    file under `templates/`.
+    The seed's (§2) may manage users, groups and policies across the tenancy,
+    which is what makes it able to mint every other; a consumer's (§3) may do
+    anything it likes inside one compartment, and outside it only what
+    `TENANCY_POLICIES` names for that consumer; and a reader's (§3) may read
+    what one compartment publishes and change nothing: the metrics reader one
+    metric namespace, the address reader which instance an address is
+    assigned to. The seed's is the constant `SEED`; every other is built by
+    its own constructor, and every statement is rendered from a policy file
+    under `templates/`.
 
     One of the provider roles credentials.md §3 describes, in this platform's
     own vocabulary.
@@ -274,6 +313,31 @@ class Identity:
             group=name,
             compartment_id=compartment_id,
             namespace=namespace,
+        )
+        return cls(
+            name=name,
+            email=f'{name}@{conventions.OCI_TENANCY.user_email_domain}',
+            section='§3',
+            statements=statements,
+        )
+
+    @classmethod
+    def address_reader(cls, *, compartment_id: str) -> Identity:
+        """The identity the address reading's key belongs to (§3): `ADDRESS_READER_GRANT` in one compartment.
+
+        A statement per resource type of the grant, each at its verb and
+        confined to `compartment_id`, so the key follows a public address to
+        the instance it is assigned to and reads nothing an instance carries:
+        not its metadata, which `read instances` would return. Nothing in the
+        tenancy, and nothing its policy lets it change anywhere; like every
+        OCI user, it manages its own API keys with no policy at all.
+        """
+        name = cls.name_for(ADDRESS_READER)
+        statements = _statements(
+            ADDRESS_READER_POLICY,
+            group=name,
+            compartment_id=compartment_id,
+            grant=ADDRESS_READER_GRANT,
         )
         return cls(
             name=name,
@@ -1740,25 +1804,64 @@ def mint_metrics_reader(kit: KdbxStore, *, seed_entry: str, connect: Connect = i
     """Mint the metrics reader's API key from the seed, with the IAM objects under it.
 
     The reader reads `conventions.providers.OCI_BLOCKSTORE_METRICS` in `physical`'s compartment
-    (`Identity.metrics_reader`), because that is where the volumes are. The
-    compartment is `physical`'s to create, so this mint creates none: it
-    refuses by naming `physical`'s mint while `conventions` records no OCID
+    (`Identity.metrics_reader`), because that is where the volumes are.
+    """
+    return _mint_reader(
+        kit,
+        consumer=conventions.PHYSICAL,
+        identity=lambda compartment: Identity.metrics_reader(
+            compartment_id=compartment, namespace=conventions.OCI_BLOCKSTORE_METRICS
+        ),
+        seed_entry=seed_entry,
+        connect=connect,
+    )
+
+
+def mint_address_reader(kit: KdbxStore, *, seed_entry: str, connect: Connect = identity_client) -> Delivery[ApiKey]:
+    """Mint the address reader's API key from the seed, with the IAM objects under it.
+
+    The reader follows the state backend's reserved address to the instance
+    it is assigned to, in the state backend's compartment
+    (`Identity.address_reader`), because that is where the address, the box
+    and its network are.
+    """
+    return _mint_reader(
+        kit,
+        consumer=conventions.STATE_BACKEND,
+        identity=lambda compartment: Identity.address_reader(compartment_id=compartment),
+        seed_entry=seed_entry,
+        connect=connect,
+    )
+
+
+def _mint_reader(
+    kit: KdbxStore,
+    *,
+    consumer: str,
+    identity: Callable[[str], Identity],
+    seed_entry: str,
+    connect: Connect,
+) -> Delivery[ApiKey]:
+    """Mint a reader of `consumer`'s compartment from the seed: `identity` of that compartment, and its key.
+
+    The compartment is `consumer`'s to create, so this mint creates none: it
+    refuses by naming `consumer`'s mint while `conventions` records no OCID
     for it, and is otherwise held to that OCID the way any mint is
-    (`ensure_compartment`), each before anything is created. No
-    drill override, since a reader of a compartment no stack declares into
-    reads nothing.
+    (`ensure_compartment`), each before anything is created. No drill
+    override, since a reader of a compartment no stack declares into reads
+    nothing.
 
     The account is proven before anything is created, as `mint_api_key`
     proves it, and the rest is that function's: converged rather than
     created, verified by being used, and swept only once delivered.
     """
-    compartment = conventions.OCI_TENANCY.compartments[conventions.PHYSICAL]
+    compartment = conventions.OCI_TENANCY.compartments[consumer]
     _ = compartment.require()
     log.info('opening the OCI seed from the kit')
     seed = _seed_session(kit, seed_entry, connect=connect)
     verify_tenancy(seed.row.tenancy)
-    found = ensure_compartment(seed.iam, conventions.PHYSICAL)
-    return _mint_for(seed, Identity.metrics_reader(compartment_id=found, namespace=conventions.OCI_BLOCKSTORE_METRICS))
+    found = ensure_compartment(seed.iam, consumer)
+    return _mint_for(seed, identity(found))
 
 
 def _mint_for(seed: _SeedSession, identity: Identity) -> Delivery[ApiKey]:

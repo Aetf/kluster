@@ -1984,6 +1984,17 @@ def _oci_metrics(request: pytest.FixtureRequest) -> KdbxStore:
     return kit
 
 
+def _oci_address_reader(request: pytest.FixtureRequest) -> KdbxStore:
+    tenancy: Tenancy = request.getfixturevalue('tenancy')
+    monkeypatch: pytest.MonkeyPatch = request.getfixturevalue('monkeypatch')
+    kit = _oci_kit(tenancy, ELSEWHERE_ENTRY)
+    # The reader reads the state backend's compartment, which exists by the
+    # time anything is sealed.
+    tenancy.identity.hold(with_recorded_compartment(monkeypatch, conventions.STATE_BACKEND, RECORDED_COMPARTMENT))
+    _ = derived.oci_address_reader(kit, sealer=_sealer_writing_nothing(), seed_entry=ELSEWHERE_ENTRY, connect=tenancy)
+    return kit
+
+
 def _b2_management(request: pytest.FixtureRequest) -> KdbxStore:
     kit = _b2_kit(request.getfixturevalue('b2_api_fake'), ELSEWHERE_ENTRY)
     slot, _ = request.getfixturevalue('physical_stack')
@@ -2024,6 +2035,7 @@ SEEDED_MINTS: dict[object, Callable[[pytest.FixtureRequest], KdbxStore]] = {
     derived.oci_physical: _oci_physical,
     derived.oci_state_backend: _oci_state_backend,
     derived.oci_metrics: _oci_metrics,
+    derived.oci_address_reader: _oci_address_reader,
     derived.b2_management: _b2_management,
     derived.b2_state_backend_management: _b2_state_backend_management,
     derived.b2_freshness_dumps: _b2_freshness_dumps,

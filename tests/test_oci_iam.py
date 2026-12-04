@@ -12,6 +12,7 @@ because the row shape (§2) is the other half of the same decision.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -894,6 +895,86 @@ def test_rotating_the_metrics_reader_retires_its_own_key_and_no_other_principals
     assert second.user == first.user != physical.user
     assert tenancy.identity.keys[second.user] == [second.fingerprint]
     assert tenancy.identity.keys[physical.user] == [physical.fingerprint]
+
+
+#: A statement confined to one compartment, in the form OCI's policy language
+#: gives it, read into the parts a grant is made of.
+COMPARTMENT_STATEMENT = re.compile(
+    r'Allow group (?P<group>\S+) to (?P<verb>\S+) (?P<resource>\S+) in compartment id (?P<compartment>\S+)'
+)
+
+#: OCI's verbs, each covering every one before it (the policy reference's
+#: "Verbs" table).
+VERBS = ('inspect', 'read', 'use', 'manage')
+
+#: The resource types whose `read` covers `GetInstance`: the type itself, the
+#: family that includes it, and every type there is.
+INSTANCE_TYPES = frozenset({'instances', 'instance-family', 'all-resources'})
+
+
+def test_the_address_reader_holds_its_declared_grant_in_the_compartment_it_is_given_and_nothing_else() -> None:
+    identity = oci_iam.Identity.address_reader(compartment_id='ocid1.compartment.oc1..given')
+
+    # Every statement is one resource type of the grant at its verb, for the
+    # reader's own group, inside the one compartment: a statement of any
+    # other shape -- in the tenancy, under a condition, for another group --
+    # fails to parse here.
+    parsed = [COMPARTMENT_STATEMENT.fullmatch(statement) for statement in identity.statements]
+    grants = [match.groupdict() for match in parsed if match is not None]
+    assert len(grants) == len(identity.statements), identity.statements
+    assert {grant['group'] for grant in grants} == {identity.name}
+    assert {grant['compartment'] for grant in grants} == {'ocid1.compartment.oc1..given'}
+    assert {grant['resource']: grant['verb'] for grant in grants} == oci_iam.ADDRESS_READER_GRANT
+    assert len(grants) == len(oci_iam.ADDRESS_READER_GRANT)
+
+
+def test_the_address_reader_reads_no_instance_and_manages_nothing() -> None:
+    identity = oci_iam.Identity.address_reader(compartment_id='ocid1.compartment.oc1..given')
+
+    # `read` on a type that includes instances covers `GetInstance`, whose
+    # answer carries the instance's metadata: the state backend's Ignition.
+    granted = [
+        match.groups()
+        for match in map(re.compile(r'Allow group \S+ to (\S+) (\S+) ').match, identity.statements)
+        if match
+    ]
+    assert len(granted) == len(identity.statements), identity.statements
+    for verb, resource in granted:
+        assert verb in VERBS, verb
+        assert verb != 'manage', resource
+        if resource in INSTANCE_TYPES:
+            assert VERBS.index(verb) < VERBS.index('read'), (verb, resource)
+
+
+@pytest.fixture
+def state_backend_recorded(tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch) -> conventions.Compartment:
+    """The state backend's compartment, recorded in `conventions` and held by the tenancy, as it is once that stack is minted."""
+    recorded = with_recorded_compartment(monkeypatch, conventions.STATE_BACKEND, 'ocid1.compartment.oc1..state-backend')
+    tenancy.identity.hold(recorded)
+    return recorded
+
+
+def test_the_address_reader_reads_the_state_backends_compartment_beside_the_metrics_reader(
+    seeded: KdbxStore,
+    tenancy: Tenancy,
+    physical_recorded: conventions.Compartment,
+    state_backend_recorded: conventions.Compartment,
+) -> None:
+    metrics = _delivered(oci_iam.mint_metrics_reader(seeded, seed_entry=SEED_ENTRY, connect=tenancy))
+
+    minted = _delivered(oci_iam.mint_address_reader(seeded, seed_entry=SEED_ENTRY, connect=tenancy))
+
+    # The address, the box and its network are the state backend's, so its
+    # compartment is the reader's scope, and the reader creates none. A
+    # principal of its own: minting it leaves the metrics reader's key alone.
+    name = oci_iam.Identity.name_for(oci_iam.ADDRESS_READER)
+    policy = _policy(tenancy, name)
+    assert policy
+    assert all(statement.endswith(f' in compartment id {state_backend_recorded.ocid}') for statement in policy)
+    assert set(tenancy.identity.compartments) == {physical_recorded.ocid, state_backend_recorded.ocid}
+    assert minted.user == _user(tenancy, name) != metrics.user
+    assert tenancy.identity.keys[minted.user] == [minted.fingerprint]
+    assert tenancy.identity.keys[metrics.user] == [metrics.fingerprint]
 
 
 def test_a_compartment_named_on_the_command_line_is_taken_as_given(seeded: KdbxStore, tenancy: Tenancy) -> None:

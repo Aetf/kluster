@@ -1049,6 +1049,13 @@ ROWS: dict[str, Row] = {
         source=Minted(f'credentials derived {derived.OCI_METRICS_ROW} mint'),
         targets=(SealedSecret(conventions.sealed.OCI_METRICS),),
     ),
+    derived.OCI_ADDRESS_READER_ROW: Row(
+        register='OCI API key (address reader)',
+        # Sealed in the run that mints it, into the stack that declares the
+        # reading: the one consumer is in the cluster.
+        source=Minted(f'credentials derived {derived.OCI_ADDRESS_READER_ROW} mint'),
+        targets=(SealedSecret(conventions.sealed.OCI_ADDRESS_READER),),
+    ),
     derived.ZONES_ROW: Row(
         register='Cloudflare token (zones)',
         source=Minted(f'credentials derived {derived.ZONES_ROW} mint'),

@@ -8,7 +8,8 @@ rfc-007 §6.2). Two programs agree on each one: the `credentials` command seals
 it and writes it there, and the stack program reads it there and hands it to
 `sealed_secret`. Two readers is what places the census here. A row lands ahead
 of what reads it, with its ciphertext between the two (credentials.md §1 rule
-6).
+6, "A sealed value is on `main` before what reads it"), and until its reader
+lands it says what that reader waits on (`SealedValue.unread`).
 
 Each row names the Secret it becomes, the namespace that Secret lives in, the
 keys of its data, the scope it is sealed at and the stack that declares it.
@@ -62,6 +63,7 @@ __all__ = (
     'ETCD_READER_KEY',
     'ETCD_WRITER_KEY',
     'NAMESPACE_WRITER_KEYS',
+    'OCI_ADDRESS_READER',
     'OCI_METRICS',
     'QBITTORRENT_API_KEY',
     'QBITTORRENT_API_KEY_ALPHABET',
@@ -171,6 +173,11 @@ class SealedValue:
     """The command that seals the value into `stack`'s configuration, which
     the program names when it finds the value absent."""
     scope: SealingScope = SealingScope.STRICT
+    unread: str = ''
+    """What stands between the value and a program that reads it; empty once
+    `stack`'s program reads it. A value marked here is sealed and committed
+    like any other, and its stack's program declares nothing from it, so a
+    run that finds it absent goes on rather than stopping at its read."""
 
     def path(self, key: str) -> str:
         """Where the ciphertext of `key` is (`config_path`); refused for a key the value does not carry."""
@@ -226,6 +233,20 @@ OCI_METRICS = SealedValue(
     keys=('fingerprint', 'key_content', 'user'),
     stack=STACK_NAMES.k8s_base,
     sealed_by=SealingCommand('oci-metrics', 'mint'),
+)
+
+#: The OCI API key the state backend's address is read with: its own user's,
+#: which follows the reserved address to the private IP, the VNIC and the
+#: instance it is assigned to in the state backend's compartment, and reads
+#: nothing an instance carries (credentials.md §3). Its data keys are those
+#: of `OCI_METRICS`, for the reason given there.
+OCI_ADDRESS_READER = SealedValue(
+    name='oci-address-reader',
+    namespace=MONITORING_NAMESPACE,
+    keys=('fingerprint', 'key_content', 'user'),
+    stack=STACK_NAMES.k8s_base,
+    sealed_by=SealingCommand('oci-address-reader', 'mint'),
+    unread="the reading of the state backend's address in the monitoring namespace is not built (kluster-ops#1120 slice 3)",
 )
 
 #: The client bundle the state table's daily upkeep reaches the state backend
@@ -453,6 +474,7 @@ VALUES: Mapping[str, SealedValue] = MappingProxyType(
             BGP_PASSWORD,
             ALERT_WEBHOOK,
             OCI_METRICS,
+            OCI_ADDRESS_READER,
             STATE_UPKEEP_BUNDLE,
             B2_FRESHNESS_DUMPS,
             ETCD_WRITER_KEY,

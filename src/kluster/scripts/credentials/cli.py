@@ -1045,6 +1045,51 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_bundle_dir(metrics_mint)
 
+    address = rows.add_parser(
+        derived.OCI_ADDRESS_READER_ROW,
+        help="the OCI key the cluster reads the state backend's address with, sealed to the cluster",
+        description=(
+            "The OCI credential the cluster reads the state backend's reserved address with: its own IAM user, "
+            'whose policy follows the address to the private IP, the VNIC and the instance it is assigned to, in '
+            "the state backend's compartment, and reads nothing an instance carries -- never `read instances`, "
+            "which returns the instance's metadata and with it the box's Ignition. It holds nothing in the "
+            'tenancy and nothing its policy lets it change; like every OCI user, it manages its own API keys. Its '
+            "one consumer is in the cluster, so it is sealed to the cluster's certificate rather than written as "
+            'a stack secret. Which stack takes it is not a choice -- the user is named after its role, and '
+            'minting retires every other key of that name.'
+        ),
+    )
+    address_verbs = address.add_subparsers(dest='action', required=True, metavar='<verb>')
+
+    def mint_address(args: argparse.Namespace, context: _Context) -> None:
+        _ = derived.oci_address_reader(context.kit, sealer=context.sealer, seed_entry=args.entry)
+
+    address_mint = _leaf(
+        address_verbs,
+        'mint',
+        mint_address,
+        help="mint the user, group, policy and key from the seed and seal them into the k8s-base stack's config",
+        description=(
+            "Fetch the sealing certificate from the cluster's sealed-secrets controller, with the kubeconfig in "
+            "the physical stack's state; sign as the OCI seed to create the user, its group and the policy that "
+            'lets that group read the public IPs, and inspect the private IPs, the VNIC attachments and the '
+            "instances, of the state backend's compartment, and a key, which is used before anything else "
+            'happens to it; seal the user, the fingerprint and the key with kubeseal for the Secret the reading '
+            "takes it from, bound to that Secret's name and namespace; and write the ciphertext in the clear into the "
+            'config of the stack that declares the reading, reading it back. The tenancy, the region and the '
+            'compartment do not travel with the credential: each is a constant `conventions` names. Everything '
+            'that can refuse -- the cluster, the stack, a compartment not recorded, the account -- refuses '
+            'before the key exists, and a live key of the same name is retired only once the ciphertext is '
+            'written. The stack file is then committed. Re-running this is the rotation.'
+        ),
+    )
+    _ = address_mint.add_argument(
+        '--entry',
+        default=derived.OCI_SEED_ENTRY,
+        help=f'the kit entry the seed is read from (default: {derived.OCI_SEED_ENTRY})',
+    )
+    _add_bundle_dir(address_mint)
+
     writer = rows.add_parser(
         derived.B2_WRITER_ROW,
         help="the backup bucket's writer keys, sealed to the cluster",

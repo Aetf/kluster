@@ -156,6 +156,7 @@ class Dispatch:
             (cli.derived, 'cloudflare_gateway_acme', 'token-id'),
             (cli.derived, 'cloudflare_dns01', 'token-id'),
             (cli.derived, 'oci_metrics', 'ocid1.user.test'),
+            (cli.derived, 'oci_address_reader', 'ocid1.user.test'),
             (cli.derived, 'oci_physical', 'ocid1.user.test'),
             (cli.derived, 'oci_state_backend', 'ocid1.user.test'),
             (cli.derived, 'b2_management', 'key-id'),
@@ -466,6 +467,15 @@ def test_the_zones_row_is_pushed_into_every_stack_its_slot_map_row_names(dispatc
         # confined to any other reads series no volume of this installation
         # publishes, and the run would still retire the reader's live key.
         pytest.param(['derived', 'oci-metrics', 'mint', '--compartment', 'ocid1.x'], '--compartment', id='oci-metrics'),
+        # The address reader reads the state backend's address where that
+        # stack declares it, the compartment `conventions` records for it; a
+        # key confined to any other finds no such address, and the run would
+        # still retire the reader's live key.
+        pytest.param(
+            ['derived', 'oci-address-reader', 'mint', '--compartment', 'ocid1.x'],
+            '--compartment',
+            id='oci-address-reader',
+        ),
     ],
 )
 def test_a_row_has_no_flag_that_would_aim_it_elsewhere(

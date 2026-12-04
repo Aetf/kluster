@@ -311,7 +311,19 @@ async def test_a_sealed_value_the_stack_does_not_hold_stops_k8s_base_at_its_read
     stops at this one's read and at no other: a value read some other way,
     or read only where something else is present, would let the run go on
     and declare a consumer of a Secret that is not there.
+
+    A value marked as having no reader yet (`SealedValue.unread`) is held to
+    the marker's own contract instead: with the value present, the run
+    declares no SealedSecret of its name in its namespace. A reader written
+    while the marker stands turns its case red whatever its read path, and
+    taking the marker off puts it under the check above.
     """
+    if value.unread:
+        run = await declare(conventions.STACK_NAMES.k8s_base)
+        sealed = run.of_type('crds:bitnami.com/v1alpha1:SealedSecret')
+        declared = [(it.inputs['metadata'].get('namespace'), it.inputs['metadata'].get('name')) for it in sealed]
+        assert (value.namespace, value.name) not in declared
+        return
     with pytest.raises(ValueError) as refused:
         _ = await declare(conventions.STACK_NAMES.k8s_base, sealed=sealed_without(value))
 
