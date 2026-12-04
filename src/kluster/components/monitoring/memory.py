@@ -240,12 +240,16 @@ CONTAINERS: tuple[Container, ...] = (
         ('victoria-metrics-operator', 'resources'),
         Resources(Memory(48, 128), Cpu(request=20, limit=100)),
     ),
-    # Its CPU is a relist of every object it reports on.
+    # Its CPU is a relist of every object it reports on. Its memory is unread
+    # at the load it now carries, the custom resources included: its working
+    # set reached a 64 MiB limit at its peaks and it was stopped there, so the
+    # peak it needs is unknown above that. The limit is two and a half times
+    # that floor, and the request three quarters of it; estimates.
     Container(
         'kube-state-metrics',
         STACK_CHART,
         ('kube-state-metrics', 'resources'),
-        Resources(Memory(24, 64), Cpu(request=270, limit=400)),
+        Resources(Memory(48, 160), Cpu(request=270, limit=400)),
     ),
     Container(
         'node-exporter',
