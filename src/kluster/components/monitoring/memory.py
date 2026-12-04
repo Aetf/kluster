@@ -6,7 +6,8 @@ its rows' requests and limits from there (`chart_values`), and the history
 store, which the component declares itself, its own (`HISTORY_STORE`). A job's
 container is no row: its resources are declared here beside the rows
 (`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`, `VMBACKUP`,
-`BUCKET_STEP`, and `VMRESTORE` for the restore that runs ahead of each store).
+`BUCKET_STEP`, `SNAPSHOT_STEP`, and `VMRESTORE` for the restore that runs ahead
+of each store).
 Every container carries a request and a limit of both, since the scheduler
 may place any of these pods on a cloud node (workloads.md §1), and no
 request is above its limit. How the figures are sized, and the memory
@@ -26,6 +27,7 @@ __all__ = (
     'HISTORY_STORE',
     'METRICS_SERVER_CHART',
     'OCI_PULL',
+    'SNAPSHOT_STEP',
     'STACK_CHART',
     'STATE_BACKEND_CERTIFICATE',
     'STATE_BACKEND_DUMPS',
@@ -163,12 +165,22 @@ STATE_BACKEND_CERTIFICATE = Resources(Memory(request=40, limit=128), _JOB_CPU)
 #: VictoriaMetrics' tools' floor and the limit leaves its upload buffers room.
 VMBACKUP = Resources(Memory(request=64, limit=512), Cpu(request=15, limit=250))
 
-#: A step in the bucket client's image, busybox's shell and one `curl` at a
-#: time: every step of a store's backup job but `vmbackup`, and the check
-#: ahead of a store's restore. Neither its CPU nor its
-#: memory is read, a run being shorter than a scrape's rate: both are a
-#: shell's and a client's few MiB with room, estimates.
-BUCKET_STEP = Resources(Memory(request=16, limit=64), Cpu(request=10, limit=100))
+#: A step in the bucket client's image, busybox's shell and one `rclone` at a
+#: time: the check ahead of a store's restore, and the history store's check
+#: ahead of its backup and record after it. Each of rclone's calls there, the
+#: listing of a backup's prefix, the read of the record and its write, peaks
+#: at about 16 to 18 MiB of anonymous memory, read in its image against a
+#: local S3 server; its resident peak, about 70 MiB with the pages of its
+#: binary, sits under the limit. The shell, `wget` and the few files the step
+#: writes to the work volume in memory add under a MiB. Its CPU is unread, a
+#: run being shorter than a scrape's rate: an estimate.
+BUCKET_STEP = Resources(Memory(request=24, limit=128), Cpu(request=10, limit=100))
+
+#: A step that takes or deletes a store's snapshot, in curl's image: busybox's
+#: shell and one `curl`. Neither its CPU nor its memory is read, a run being
+#: shorter than a scrape's rate: both are a shell's and a client's few MiB
+#: with room, estimates.
+SNAPSHOT_STEP = Resources(Memory(request=16, limit=64), Cpu(request=10, limit=100))
 
 #: `vmrestore`, ahead of each store: it runs before the store, on the node the
 #: store is then given, so its limit is the store's own, which whatever node

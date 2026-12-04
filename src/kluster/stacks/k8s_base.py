@@ -89,7 +89,7 @@ from kluster.components.cilium import BgpSession, Cilium, internet_pool_members
 from kluster.components.coredns import CoreDnsPerSite
 from kluster.components.gpu import IntelGpuPlugin, NodeFeatureDiscovery
 from kluster.components.local_path import LocalPathProvisioner
-from kluster.components.monitoring import Monitoring, OciPull
+from kluster.components.monitoring import Monitoring
 from kluster.components.postgres import PostgresOperator
 from kluster.components.reloader import Reloader
 from kluster.components.scheduling import HeldPriority
@@ -208,10 +208,9 @@ async def main() -> None:
         backup_image=versions.image['metrics-backup'],
         restore_image=versions.image['metrics-restore'],
         bucket_image=versions.image['metrics-bucket'],
-        oci_pull=OciPull(
-            ciphertext=sealed_ciphertext(conventions.sealed.OCI_METRICS, sealed),
-            volume_ids=stack_volumes.volume_ids(physical, conventions.PHYSICAL_OUTPUTS.volume_ids),
-        ),
+        snapshot_image=versions.image['metrics-snapshot'],
+        oci_metrics_key=sealed_ciphertext(conventions.sealed.OCI_METRICS, sealed),
+        volume_ids=stack_volumes.volume_ids(physical, conventions.PHYSICAL_OUTPUTS.volume_ids),
         oci_sdk_image=versions.image['oci-sdk'],
         dumps_image=versions.image['state-backend-dumps'],
         freshness_key=sealed_ciphertext(conventions.sealed.B2_FRESHNESS_DUMPS, sealed),
