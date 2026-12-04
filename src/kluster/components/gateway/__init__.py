@@ -120,6 +120,12 @@ UPNP_QUERY = (
     'db.networkconf.find({upnp_lan_enabled: true}).forEach(function (n) { print((n.ip_subnet || "") + "\t" + n.name) })'
 )
 
+#: The kernel's log on the device, as the firmware's syslog writes it: one line
+#: per message, its time first in RFC 3339. The health reading reads the WAN
+#: port's losses of carrier off it, and off the file rotated out of it beside
+#: it, `.1` (physical/gateway.md §1.6, reading 11).
+KERNEL_LOG = '/var/log/kern.log'
+
 #: The address families in each of which the health reading holds a policy
 #: rule that looks up the main table (physical/gateway.md §1.6, reading 7).
 POLICY_RULE_FAMILIES: tuple[str, ...] = ('4', '6')
@@ -226,6 +232,7 @@ class Playbooks:
     prefix: str = "The site's delegated prefix rotated"
     lease: str = 'The PD lease no longer reads as declared'
     upnp: str = 'UPnP answers other networks than rule 8 names'
+    carrier: str = 'The WAN port lost carrier'
 
 
 PLAYBOOKS = Playbooks()
@@ -248,8 +255,9 @@ def health_program(
     from; `DELIVERED_UNITS`; `peer`, the routing session's neighbor, held at
     the cluster's AS; `DEVICE_BASE`; `nspawn.FOREIGN_MANAGEMENT`, so the
     networkd drop-in and its reading cannot part; `delegated`, each bridge on
-    the site's delegated prefix with the /64 the run read for it; and the
-    networks the census's port-mapping row names (`port_mapping`). The lease
+    the site's delegated prefix with the /64 the run read for it; the
+    networks the census's port-mapping row names (`port_mapping`); and
+    `WAN_INTERFACE`, the port whose losses of carrier it reads. The lease
     reading belongs to the PD lease read's layer (`kluster.providers.pd_lease`),
     which goes once a controller field carries the held prefix; the UPnP
     reading belongs to the layer physical/gateway.md §4.2 rule 8 lists, which
@@ -257,10 +265,14 @@ def health_program(
     not model. Each reading leaves with its layer.
 
     `packages_script` is where the boot chain holds `10-packages.sh`, and
-    `root` the tree the base's files and the PD lease are read under, empty
-    for the device's own. Both default to the device's paths, and are
-    parameters so the executable can be run against a tree that is not a
-    device.
+    `root` the tree the base's files, the PD lease and the kernel's log are
+    read under, empty for the device's own. Both default to the device's
+    paths, and are parameters so the executable can be run against a tree
+    that is not a device.
+
+    `--state` makes every reading but those of the device's record over the
+    last day, the WAN port's carrier among them: what holds the device to the
+    declaration alone.
 
     `--certificates` lists the proxy's address with one name per site block
     of its `Caddyfile`, each block being one wildcard certificate.
@@ -315,7 +327,8 @@ def health_program(
             for bridge, subnet in delegated.items()
         ),
         pd_leases=shlex.quote(f'{root}{pd_lease.LEASES}'),
-        pd_wan=shlex.quote(WAN_INTERFACE),
+        wan=shlex.quote(WAN_INTERFACE),
+        kernel_log=shlex.quote(f'{root}{KERNEL_LOG}'),
         # The subnets the controller's UPnP service answers, zero-based, from the
         # census's port-mapping row: one word each, and all of them as one.
         upnp_subnets=tuple(shlex.quote(str(network.v4)) for network in port_mapping().networks),

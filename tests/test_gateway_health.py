@@ -18,8 +18,10 @@ stand-ins that answer what a case sets and record what they were asked.
 `networkctl` and `systemd-analyze` are the stand-in systemd's own: the links it
 reports are the ones a case set, and the configuration it assembles is the
 files under the stand-in's tree. The base is read under that tree too: its
-`/etc/debian_version` and its `/bin/sh` are files there, and so is the PD
-lease.
+`/etc/debian_version` and its `/bin/sh` are files there, and so are the PD
+lease and the kernel's log. `date` is the host's, except that the time it
+gives for now is the one a case sets, so a case's day is fixed against the
+recorded log it reads.
 
 What it reads it reads against the declaration, so the wiring of the
 declaration into the program -- which machines, which units -- is
@@ -34,6 +36,7 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from ipaddress import IPv6Network
 from pathlib import Path
 
@@ -135,6 +138,45 @@ DELEGATED = network_subnets(
 #: The cluster network's bridge.
 BRIDGE = gateway.NETWORK_BRIDGES[conventions.CLUSTER_VLAN]
 
+#: The kernel's log across a day of the WAN port losing carrier, as the
+#: gateway's `/var/log/kern.log` held it: each loss a `link down`, and the
+#: driver's two lines when the carrier came back. The first loss is the
+#: earliest of the day, at 07:30:09Z.
+LOSSES = (
+    '2026-12-02T23:30:09-08:00 DMSE kernel: r8125: eth8: link down\n'
+    '2026-12-02T23:30:13-08:00 DMSE kernel: r8125 0001:01:00.0 eth8: Using TX_DMA_BURST[7]\n'
+    '2026-12-02T23:30:13-08:00 DMSE kernel: r8125: eth8: link up\n'
+    '2026-12-03T03:29:23-08:00 DMSE kernel: r8125: eth8: link down\n'
+    '2026-12-03T03:30:20-08:00 DMSE kernel: r8125 0001:01:00.0 eth8: Using TX_DMA_BURST[7]\n'
+    '2026-12-03T03:30:20-08:00 DMSE kernel: r8125: eth8: link up\n'
+    '2026-12-03T03:32:01-08:00 DMSE kernel: r8125: eth8: link down\n'
+    '2026-12-03T03:32:05-08:00 DMSE kernel: r8125 0001:01:00.0 eth8: Using TX_DMA_BURST[7]\n'
+    '2026-12-03T03:32:05-08:00 DMSE kernel: r8125: eth8: link up\n'
+    '2026-12-03T03:32:21-08:00 DMSE kernel: r8125: eth8: link down\n'
+    '2026-12-03T03:32:39-08:00 DMSE kernel: r8125 0001:01:00.0 eth8: Using TX_DMA_BURST[7]\n'
+    '2026-12-03T03:32:39-08:00 DMSE kernel: r8125: eth8: link up\n'
+    '2026-12-03T03:32:43-08:00 DMSE kernel: r8125: eth8: link down\n'
+    '2026-12-03T03:32:51-08:00 DMSE kernel: r8125 0001:01:00.0 eth8: Using TX_DMA_BURST[7]\n'
+    '2026-12-03T03:32:51-08:00 DMSE kernel: r8125: eth8: link up\n'
+    '2026-12-03T10:44:37-08:00 DMSE kernel: r8125: eth8: link down\n'
+    '2026-12-03T10:44:41-08:00 DMSE kernel: r8125 0001:01:00.0 eth8: Using TX_DMA_BURST[7]\n'
+    '2026-12-03T10:44:41-08:00 DMSE kernel: r8125: eth8: link up\n'
+    '2026-12-03T12:44:55-08:00 DMSE kernel: r8125: eth8: link down\n'
+    '2026-12-03T12:44:59-08:00 DMSE kernel: r8125 0001:01:00.0 eth8: Using TX_DMA_BURST[7]\n'
+    '2026-12-03T12:44:59-08:00 DMSE kernel: r8125: eth8: link up\n'
+)
+
+#: The same day with the port holding its carrier: what the driver logs of a
+#: link that comes up, and nothing of one going down.
+CLEAN = ''.join(line for line in LOSSES.splitlines(keepends=True) if not line.endswith(' link down\n'))
+
+#: The zone the device's clock is set to, whose offset its kernel's log gives.
+DEVICE_ZONE = 'America/Los_Angeles'
+
+#: When the daily run reads the day's log: a day after the second loss, so
+#: the first falls outside the day and every other one inside it.
+MORNING = datetime(2026, 12, 4, 8, 0, tzinfo=UTC)
+
 
 def _renumbered(lease: str, subnets: Mapping[str, IPv6Network]) -> str:
     """`lease` with each line for one of `subnets`' bridges naming that bridge's /64 instead, as the gateway writes it."""
@@ -227,6 +269,11 @@ class _Device:
     addresses: Path
     #: The PD lease, where the device keeps it under the stand-in's tree.
     leases: Path
+    #: The kernel's log, where the device keeps it under the stand-in's tree;
+    #: the file rotated out of it is beside it, with `.1` appended.
+    kernel_log: Path
+    #: The time `date +%s` gives for now, in seconds since the epoch.
+    now: Path
     #: What `ip -o link show host0` prints in each leader's network namespace, one file per leader, and
     #: beside each a `<leader>.warn` it writes to stderr first, where a case sets one.
     netns: Path
@@ -323,6 +370,7 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         root / 'gone',
         root / 'addresses',
         root / pd_lease.LEASES.lstrip('/').rpartition('/')[0],
+        root / gateway.KERNEL_LOG.lstrip('/').rpartition('/')[0],
         etc_networkd,
     ):
         directory.mkdir(parents=True)
@@ -348,6 +396,8 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         links_fail=root / 'links-fail',
         addresses=root / 'addresses',
         leases=root / pd_lease.LEASES.lstrip('/'),
+        kernel_log=root / gateway.KERNEL_LOG.lstrip('/'),
+        now=root / 'now',
         netns=root / 'netns',
         gone=root / 'gone',
         machinectl_calls=logs / 'machinectl',
@@ -452,6 +502,14 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
     for bridge, subnet in DELEGATED.items():
         _ = (device.addresses / bridge).write_text(_holding(bridge, subnet))
     _ = device.leases.write_text(LEASE)
+    # `date +%s` gives the time a case set for now; every other question goes
+    # to the host's `date`, which reads a log's times as the device's does.
+    _stub(
+        tools / 'date',
+        f'if [ "$*" = +%s ]; then cat {device.now}; exit 0; fi\nexec /usr/bin/date "$@"\n',
+    )
+    _ = device.now.write_text(f'{int(MORNING.timestamp())}\n')
+    _ = device.kernel_log.write_text(CLEAN)
     # `vtysh -c 'show bgp neighbors <peer> json'`, which prints what the case
     # set, or fails with what it set; nothing else is modeled.
     _stub(
@@ -557,7 +615,9 @@ def _read(device: _Device, *args: str) -> _Reading:
     """Run the executable once, as `ssh gw /data/custom/bin/gateway-health` would."""
     completed = process_sessions.run(
         [*device_shell.argv(gateway.HEALTH_PROGRAM, device.program), *args],
-        env={'PATH': f'{device.tools}:{device.systemd.tools}:/usr/bin:/bin'},
+        # The device's zone, so a time the reading gives in UTC is one it
+        # converted, as it must on the device.
+        env={'PATH': f'{device.tools}:{device.systemd.tools}:/usr/bin:/bin', 'TZ': DEVICE_ZONE},
         text=True,
         timeout=30,
     )
@@ -755,6 +815,14 @@ def _misshape_the_bridges_lease_line(device: _Device) -> None:
     )
 
 
+def _lose_carrier_within_the_day(device: _Device) -> None:
+    _ = device.kernel_log.write_text(LOSSES)
+
+
+def _remove_the_kernel_log(device: _Device) -> None:
+    device.kernel_log.unlink()
+
+
 @pytest.mark.parametrize(
     ('deviation', 'subject', 'playbook'),
     [
@@ -788,6 +856,8 @@ def _misshape_the_bridges_lease_line(device: _Device) -> None:
         (_opt_the_server_lan_out, str(conventions.SERVER_LAN.v4), gateway.PLAYBOOKS.upnp),
         (_opt_another_network_in, str(conventions.IOT_VLAN.v4), gateway.PLAYBOOKS.upnp),
         (_stop_the_controller_database, 'networkconf', gateway.PLAYBOOKS.upnp),
+        (_lose_carrier_within_the_day, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
+        (_remove_the_kernel_log, WAN_INTERFACE, gateway.PLAYBOOKS.carrier),
     ],
     ids=[
         'machine',
@@ -820,6 +890,8 @@ def _misshape_the_bridges_lease_line(device: _Device) -> None:
         'upnp-server-lan-out',
         'upnp-other-network-in',
         'upnp-no-database',
+        'carrier-lost',
+        'no-kernel-log',
     ],
 )
 def test_each_deviation_is_exactly_one_finding_that_names_its_subject_and_its_playbook(
@@ -1306,6 +1378,7 @@ def _healthy(_: _Device) -> None:
         _renumber_the_bridge,
         _name_another_subnet_in_the_lease,
         _opt_another_network_in,
+        _lose_carrier_within_the_day,
     ],
 )
 def test_the_reading_writes_nothing(tmp_path: Path, deviation: Callable[[_Device], None]) -> None:
@@ -1429,3 +1502,77 @@ def test_an_argument_it_does_not_take_reads_nothing(tmp_path: Path, args: tuple[
     assert 'usage' in reading.errors
     assert device.systemd.take_calls() == []
     assert not device.check_calls.exists()
+
+
+def _losses_in(log: str) -> list[datetime]:
+    """The time of each `link down` in `log`, read by its RFC 3339 stamp."""
+    return [datetime.fromisoformat(line.split(' ', 1)[0]) for line in log.splitlines() if line.endswith(' link down')]
+
+
+def test_each_loss_of_carrier_in_the_day_is_reported_by_its_time_in_utc(tmp_path: Path) -> None:
+    """One finding carries every loss of the last 24 hours, each at its time in UTC, and none from before."""
+    device = _device(tmp_path)
+    _lose_carrier_within_the_day(device)
+
+    (finding,) = _findings(_read(device))
+
+    day = [loss for loss in _losses_in(LOSSES) if loss >= MORNING - timedelta(days=1)]
+    before = [loss for loss in _losses_in(LOSSES) if loss < MORNING - timedelta(days=1)]
+    assert day and before
+    times = re.findall(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', finding['state'])
+    assert times == [loss.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ') for loss in day]
+
+
+def test_a_loss_older_than_the_day_is_not_reported(tmp_path: Path) -> None:
+    device = _device(tmp_path)
+    _lose_carrier_within_the_day(device)
+    last = max(_losses_in(LOSSES))
+    _ = device.now.write_text(f'{int((last + timedelta(days=1, minutes=1)).timestamp())}\n')
+
+    reading = _read(device)
+
+    assert (reading.status, reading.lines) == (0, [])
+
+
+def test_a_loss_in_the_rotated_log_is_read_with_the_current_one(tmp_path: Path) -> None:
+    """The day can straddle a rotation, so a loss the rotated file holds is reported as one the current file holds."""
+    device = _device(tmp_path)
+    rotated = Path(f'{device.kernel_log}.1')
+    _ = rotated.write_text(LOSSES)
+    written = (MORNING - timedelta(hours=1)).timestamp()
+    os.utime(rotated, (written, written))
+
+    (finding,) = _findings(_read(device))
+
+    assert finding['subject'] == WAN_INTERFACE
+    assert max(_losses_in(LOSSES)).astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ') in finding['state']
+
+
+def test_the_state_alone_leaves_a_loss_of_carrier_out(tmp_path: Path) -> None:
+    """`--state` holds the device to its declaration, which a loss the kernel's log records is no departure from."""
+    device = _device(tmp_path)
+    _lose_carrier_within_the_day(device)
+
+    reading = _read(device, '--state')
+
+    assert (reading.status, reading.lines, reading.errors) == (0, [], '')
+
+
+def test_a_link_down_on_another_port_is_not_the_wans(tmp_path: Path) -> None:
+    device = _device(tmp_path)
+    _ = device.kernel_log.write_text(LOSSES.replace(f' {WAN_INTERFACE}: ', ' eth9: '))
+
+    reading = _read(device)
+
+    assert (reading.status, reading.lines) == (0, [])
+
+
+def test_a_loss_whose_time_date_cannot_read_is_quoted(tmp_path: Path) -> None:
+    """A stamp in another format places the loss nowhere in the day, so the finding quotes what `date` said of it."""
+    device = _device(tmp_path)
+    _ = device.kernel_log.write_text(f'{CLEAN}Dec  3 12:44:55 DMSE kernel: r8125: {WAN_INTERFACE}: link down\n')
+
+    (finding,) = _findings(_read(device))
+
+    assert (finding['subject'], finding['title']) == (WAN_INTERFACE, gateway.PLAYBOOKS.carrier)
+    assert 'Dec' in finding['state']

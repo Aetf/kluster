@@ -62,8 +62,21 @@ CLUSTER_CA = record.DIRECTORY / 'kluster-ca.pem'
 DRILL_BACKUP_JOB = 'drill-history'
 HISTORY_BACKUP = schedule.METRICS_BACKUPS[conventions.HISTORY_STORE]
 
-#: How `gateway-health` is run, in the form physical/gateway.md §1.6 gives.
-GATEWAY_HEALTH = ('ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', 'gw', '/data/custom/bin/gateway-health')
+#: How `gateway-health` is run, in the form physical/gateway.md §1.6 gives:
+#: `--state`, which holds the device to its declaration and leaves out what it
+#: recorded over the last day. Nothing the drill changes reaches the device, so
+#: an event the device recorded, a carrier loss on its WAN port among them, is
+#: none of the drill's.
+GATEWAY_HEALTH = (
+    'ssh',
+    '-o',
+    'BatchMode=yes',
+    '-o',
+    'ConnectTimeout=10',
+    'gw',
+    '/data/custom/bin/gateway-health',
+    '--state',
+)
 
 #: The label Talos gives every control plane.
 CONTROL_PLANE_LABEL = 'node-role.kubernetes.io/control-plane'
@@ -325,7 +338,7 @@ def _compare[T](ctx: Context, kind: readings.Kind[T], reading: Reading[T]) -> bo
 
 
 def gateway_health(ctx: Context) -> Verdict:
-    """`gateway-health`, clean when it prints nothing and exits 0; asked of the operator where it cannot run here."""
+    """`GATEWAY_HEALTH`, clean when it prints nothing and exits 0; asked of the operator where it cannot run here."""
     done = ctx.run(list(GATEWAY_HEALTH))
     if done.exit == 0 and not done.out.strip():
         ctx.note('gateway-health is clean')
@@ -334,7 +347,8 @@ def gateway_health(ctx: Context) -> Verdict:
         ctx.note(f'gateway-health reports findings:\n{done.out.rstrip()}')
         return FAIL
     got = ctx.answer(
-        f'gateway-health did not run from here ({done.said}). Run it as physical/gateway.md §1.6 gives, and type '
+        f'gateway-health did not run from here ({done.said}). Run `gateway-health --state` as physical/gateway.md '
+        '§1.6 gives, and type '
         '`clean` if it printed nothing and exited 0:'
     )
     return _verdict(got is not None and got.strip() == 'clean')

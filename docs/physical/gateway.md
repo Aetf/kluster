@@ -1293,7 +1293,7 @@ each sits where the fact it compares against is declared:
 
 | Piece | Lives in | Runs | Compares the device against |
 | --- | --- | --- | --- |
-| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, each declared network's /64 of the delegated prefix and the PD lease's line for it, the networks the controller's UPnP answers, the offline package cache, the base the program is written for, and what `networkd` is told |
+| `gateway-health` | this repository, rendered onto the device as `/data/custom/bin/gateway-health` | on demand, over the homelab host's SSH | what `Gateway` declares: its machines and the bridge each attaches to, the units the persistence layer delivers, the BGP daemon's hold on the declared peer, each declared network's /64 of the delegated prefix and the PD lease's line for it, the networks the controller's UPnP answers, the offline package cache, the base the program is written for, and what `networkd` is told; and the kernel's record of the WAN port's carrier over the last day |
 | `check-gateway` | homelab-ops, behind a yadm timer on the homelab host | daily | `gateway-health`'s verdict, the proxy's certificates as a LAN host sees them, and how fresh the copies of the backups are; it mails each finding with its playbook, and checks in to a Home Assistant timer of its own after every run that delivered its findings or had none |
 | `gateway-backup-pull` | homelab-ops, behind a yadm timer on the homelab host | weekly | nothing: it copies the controller's autobackups into `~/.config/gw-backups` |
 
@@ -1306,12 +1306,13 @@ is `gateway-health` and its playbooks in §3. How the cutover window
 starts and stops each of them is
 [gateway-cutover.md](gateway-cutover.md) §3–6.
 
-**`gateway-health` reads the device against the declaration, and
-writes nothing.** It is rendered from the same declarations `Gateway`
-builds its children from, so a fifth machine or another delivered unit
-is read from the push that declares it, and it is an executable with no
-unit (§1.2). On a healthy device it prints nothing and exits 0.
-Otherwise, it prints one line per finding and exits 1:
+**`gateway-health` reads the device against the declaration, and its
+record of the last day, and writes nothing.** It is rendered from the
+same declarations `Gateway` builds its children from, so a fifth
+machine or another delivered unit is read from the push that declares
+it, and it is an executable with no unit (§1.2). On a healthy device it
+prints nothing and exits 0. Otherwise, it prints one line per finding
+and exits 1:
 
     <subject>: <state> — playbook: physical/gateway.md §3, "<title>"
 
@@ -1491,6 +1492,31 @@ What it reads:
     reading is what holds it to the census: it belongs to the layer
     §4.2 rule 8 removes once the census declares that opt-in, and leaves
     with it.
+11. **The WAN port held its carrier through the last day**: the kernel's
+    log, `/var/log/kern.log` (`KERNEL_LOG`), holds no `link down` for
+    the WAN port (`WAN_INTERFACE`, `eth8`) timed in the 24 hours before
+    the reading, the daily run's period. The file rotated out of it,
+    `kern.log.1`, is read with it, since the day can straddle a
+    rotation, unless it was last written before the day. The kernel logs
+    one such line each time the port loses carrier, the driver's name
+    ahead of the port's, and a `link up` when the carrier comes back:
+
+        2026-12-03T12:44:55-08:00 DMSE kernel: r8125: eth8: link down
+
+    Each line starts with its time in RFC 3339, at the device's offset,
+    which `date` reads. Every loss in the day is one finding together,
+    "The WAN port lost carrier", giving each loss's time in UTC. Nothing
+    places a loss whose time `date` cannot read in the day or outside it,
+    so the finding counts every such loss, with what `date` said of the
+    first, and a kernel's log that is missing is the same finding, naming
+    the file.
+
+`gateway-health --state` makes every reading but those of what the
+device recorded over the last day, today reading 11. It holds the
+device to its declaration alone, which an event the device recorded is
+no departure from, and it is the form a reading of the device's state
+takes, such as the rebuild drill's ([operations.md](../operations.md)).
+The bare form is the daily run's.
 
 `gateway-health --certificates` reads nothing, and prints one line per
 certificate the declared proxy obtains: the proxy's address and one
@@ -3725,8 +3751,44 @@ unless the entry says otherwise.
         silent is a fault of the controller itself, which its console
         shows.
 
-    Then run `gateway-health` again; it reports nothing once the
-    networks that opt in are rule 8's.
+    Then run `gateway-health --state` again; it reports nothing once
+    the networks that opt in are rule 8's.
+-   **The WAN port lost carrier** — trigger: `gateway-health` reports
+    a `link down` of the WAN port, `eth8`, in the last 24 hours, with
+    each loss's time in UTC, or the kernel's log missing (§1.6 reading
+    11). On each loss the gateway removes the WAN's address and default
+    route and the delegated prefix, from the WAN and from every bridge
+    the prefix numbers, and empties its connection tracking about two
+    seconds later. So every connection across the uplink is cut, the
+    worker's to the API servers among them, and the uplink stays down
+    until the carrier is back and the DHCP client holds its lease again.
+    The finding says the port lost its link, not which end of the link
+    dropped it:
+    -   **The modem's event log, at the finding's times**, tells the two
+        ends apart. A reboot or a resync of the cable link there puts the
+        cause on the provider's side, which the provider answers. A quiet
+        log puts it on the Ethernet link between the modem and the
+        gateway. The finding's times are UTC, and the device's own
+        `kern.log` writes them at its offset.
+    -   **The Ethernet link** is answered by replacing the patch cable
+        between the modem and the gateway. The port negotiates 2.5 Gb/s,
+        as `ethtool eth8` reads on the device. Fixing it at 1 Gb/s full
+        duplex in the console takes the 2.5 Gb/s signalling off the link,
+        and caps the uplink at 1 Gb/s, below the plan wherever the plan is
+        faster, as the site's is. So it is a diagnostic rather than a
+        remedy: losses that stop under it put the fault in that signalling
+        over the cable or the ports, and the port goes back to negotiating
+        once the link is answered. No stack declares the port's link
+        settings, so the console holds that one.
+    -   **The kernel's log missing**: the firmware's syslog no longer
+        writes the kernel's messages to that file. `grep -l 'kernel:'
+        /var/log/*` names the file that holds them now, and `KERNEL_LOG`
+        follows it.
+
+    How long each loss kept the uplink down is the device's own record,
+    "The uplink's own record of a window" above. The finding clears on
+    the first run with a day behind it in which the port lost no
+    carrier.
 -   **The homelab member reads `RELAY`** — trigger: `ci-physical`'s
     join or at-failure reading lists `Aetf-Arch-Homelab=RELAY`. The
     member's direct path is §4.2 rule 8's mapping, and the readings
