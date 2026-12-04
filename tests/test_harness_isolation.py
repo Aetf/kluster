@@ -273,7 +273,7 @@ def test_a_pickler_change_is_named_on_what_made_it_and_on_nothing_else(child: st
 #: route a suite has: at collection, from a module's fixture, from cases,
 #: through a process a case starts, through `credential_files`, and inside
 #: `file_layer.live()`. Its running checkout is `DECOY_CHECKOUT`, whose every
-#: slot holds a decoy naming itself.
+#: slot holds a decoy naming itself, and its kit is the decoy `DECOY_KIT`.
 FILE_LAYER_CHILD = """
 import os
 from pathlib import Path
@@ -345,10 +345,11 @@ def test_the_next_case_finds_the_layer_closed_again() -> None:
     assert all(layer is None for fields in _held().values() for layer in fields.values())
 
 
-def test_inside_live_the_decoys_answer() -> None:
+def test_inside_live_only_the_kits_path_comes_back() -> None:
     with file_layer.live():
-        assert masters.stored(masters.ROOTS[masters.B2])[masters.B2_KEY] == masters.FILE
-        assert os.environ.get('KLUSTER_KDBX') == str(DECOYS / workstation.KIT)
+        assert os.environ.get('KLUSTER_KDBX') == os.environ['DECOY_KIT']
+        assert all(layer is None for fields in _held().values() for layer in fields.values())
+        assert 'PGSSLKEY' not in os.environ
     assert 'KLUSTER_KDBX' not in os.environ
 """
 
@@ -363,10 +364,12 @@ def test_the_running_checkouts_file_layer_is_closed_to_every_reader(tmp_path: Pa
 
     The child's running checkout is one this case made: a copy of the
     package beside an empty `mise.toml`, and a decoy in each slot -- every
-    field of every account root, the kit, the operator passphrase and the
-    client bundle's key -- with `PGSSLKEY` and `KLUSTER_KDBX` naming theirs,
-    as mise renders them. Every path here is under `tmp_path`, so even a run
-    with the closure gone reads decoys and nothing else.
+    field of every account root, the operator passphrase and the client
+    bundle's key -- with `PGSSLKEY` naming the key as mise renders it, and a
+    decoy kit in a folder of its own, outside the checkout, which
+    `KLUSTER_KDBX` names as a workstation's environment does. Every path
+    here is under `tmp_path`, so even a run with the closure gone reads
+    decoys and nothing else.
     """
     checkout = tmp_path / 'checkout'
     _ = shutil.copytree(
@@ -375,7 +378,7 @@ def test_the_running_checkouts_file_layer_is_closed_to_every_reader(tmp_path: Pa
     (checkout / 'mise.toml').write_text('')
     layer = lib_workstation.slots(checkout)
     key = layer / stack_environment.BUNDLE_SLOT / bundle.KEY_FILE
-    kit = layer / workstation.KIT
+    kit = tmp_path / 'sync' / 'kit.kdbx'
     decoys = [
         *(layer / workstation.ROOTS / field.file for root in masters.ROOTS.values() for field in root.fields),
         kit,
@@ -385,7 +388,7 @@ def test_the_running_checkouts_file_layer_is_closed_to_every_reader(tmp_path: Pa
     for decoy in decoys:
         decoy.parent.mkdir(parents=True, exist_ok=True)
         _ = decoy.write_text(f'decoy {decoy.name}\n')
-    planted = _tree(checkout)
+    planted = _tree(checkout), _tree(kit.parent)
     work = tmp_path / 'child'
     work.mkdir()
 
@@ -394,6 +397,7 @@ def test_the_running_checkouts_file_layer_is_closed_to_every_reader(tmp_path: Pa
         FILE_LAYER_CHILD,
         env={
             'DECOY_CHECKOUT': str(checkout),
+            'DECOY_KIT': str(kit),
             bundle.KEY_ENV: str(key),
             'KLUSTER_KDBX': str(kit),
             'PYTHONDONTWRITEBYTECODE': '1',
@@ -402,5 +406,5 @@ def test_the_running_checkouts_file_layer_is_closed_to_every_reader(tmp_path: Pa
     )
 
     assert run.returncode == 0, run.stdout + run.stderr
-    assert _tree(checkout) == planted
+    assert (_tree(checkout), _tree(kit.parent)) == planted
     assert not _resolved(work), 'the child resolved the machine store'

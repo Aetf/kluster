@@ -482,9 +482,13 @@ itself is self-service (§4.3).
     exact locations are a register note, not repo content). Losing the
     home to fire must not lose the recovery root (the same reasoning
     that keeps backups off the OCI tenancy). The master copy of the
-    database lives on the operator workstation, where the
-    `credentials` scripts read and write it; re-issuing the kit is a
-    copy onto both sticks.
+    database is **one file in the operator's synced folder**, where the
+    `credentials` scripts read and write it, and no workstation keeps a
+    copy or a link in its checkout. Each workstation's environment names
+    the file with `$KLUSTER_KDBX`, set outside this repository; `--kdbx`
+    names another for one run, and a command that opens the kit with
+    neither is refused rather than guessing a path (§4). Re-issuing the
+    kit is a copy onto both sticks.
 -   **Row shape**: `seeds/<name>`, one group deep. `UserName` holds the
     credential's public identifier — the half that appears in a console
     and is not a secret — and the secret is the entry's `Password`
@@ -522,8 +526,8 @@ itself is self-service (§4.3).
 -   **Opened by an operator's command, never by anything that runs
     unattended.** The envelopes come out at bring-up (§4.1), at
     rotation (§4.2) and on the yearly offline day, which opens one kit
-    and verifies it against §2's table. The workstation's master copy
-    is opened more often: every command that mints from a seed, writes
+    and verifies it against §2's table. The master copy is opened more
+    often: every command that mints from a seed, writes
     to the escrow or recovers an escrowed value unlocks it — every
     `mint`; every command that reads or writes the configuration of a
     stack under the stack passphrase or `physical`'s, for that passphrase,
@@ -1374,12 +1378,14 @@ shape — **generate → escrow → push → verify** — and drops the idempote
 deliberately: a re-run produces a new generation, which is exactly what
 rotating that row means.
 
-Two global options sit in front of every subject, because both defaults
-are per-checkout rather than universal: `--kdbx` names the kit
-(otherwise `$KLUSTER_KDBX`, otherwise the workstation slot §4.4 names),
-and `--escrow` names the registry directory (otherwise this checkout's
-`escrow/`). A kit on removable media and a registry in a second clone
-are the two cases they exist for.
+Two global options sit in front of every subject. `--kdbx` names the
+kit, and `$KLUSTER_KDBX` names it where `--kdbx` is not given; a command
+that opens the kit with neither is refused, naming both, because the kit
+is one file in the operator's synced folder (§2.1) and no checkout holds
+a default for it. `--kdbx` is for a kit other than that one: a stick out
+of its envelope, or a successor being checked. `--escrow` names the
+registry directory (otherwise this checkout's `escrow/`), for a registry
+in a second clone.
 
 A third option, `--bundle-dir`, sits on every command that reaches the
 state backend rather than in front of the subject: each that writes into
@@ -1611,8 +1617,9 @@ passphrase's two and the model gates' key's `recover`.
     for the account roots the mints borrow (§2). Skipping it costs a
     prompt rather than a failure, which is also how a headless run works.
 1.  `credentials kit bootstrap` — fills the kit with every §2 row, the
-    recovery key included, creating the kit if it is absent. A row
-    whose platform can mint it is minted; the rest stop and print their
+    recovery key included, creating the kit if it is absent, at the
+    path `--kdbx` or `$KLUSTER_KDBX` names in the synced folder (§2.1).
+    A row whose platform can mint it is minted; the rest stop and print their
     console steps. The kit is all it writes secrets to; the recovery
     row additionally writes `escrow/RECIPIENTS` into the checkout — the
     public half, and a file to commit.
@@ -2281,13 +2288,13 @@ console errand.
 ### 4.4 What a workstation keeps, and where
 
 Everything local a checkout needs lives in one git-ignored directory
-beside `mise.toml`, so a second machine is a clone plus a copy and
-never a hunt for per-machine environment wiring. The one slot outside
-it is the kubeconfig's, below the table:
+beside `mise.toml`, so a second machine is a clone plus a copy. The kit
+is not in it: the kit is one file in the operator's synced folder, which
+each workstation's environment names with `$KLUSTER_KDBX` (§2.1). The
+one slot outside the directory is the kubeconfig's, below the table:
 
 | `.credentials/` | What it is | Written by |
 | --- | --- | --- |
-| `kit.kdbx` | The seed kit (§2.1), on the workstation that holds one. Not a slot — the offline store, whose canonical copies are the two envelopes. `$KLUSTER_KDBX` overrides the path, for a kit on removable media. | `credentials kit bootstrap` |
 | `pulumi.passphrase` | The stack passphrase (§2.2), kept here because `mise.toml` reads it from a file on every `pulumi` run: a template can neither prompt nor open a kit. A `credentials` command that reaches a stack under it reads it here too, so a machine holding it opens those stacks with no kit, and recovers it with the kit only where the slot is absent or empty. `generate` writes it in the same act as the generation it files, and `recover` with no `--generation` writes the newest. A slot written before a rotation filed on another workstation meets `incorrect passphrase` once the stacks have moved; a `credentials` command's refusal then names this slot and `recover`, which replaces it. | `credentials derived pulumi-passphrase generate`, `credentials derived pulumi-passphrase recover` |
 | `physical.passphrase` | `physical`'s passphrase (§2.2), which opens that stack and nothing else. No `mise.toml` template reads it, for the operator passphrase's reason: `PULUMI_CONFIG_PASSPHRASE` is process-global and a template never sees the stack a command names. A `credentials` command that reaches `physical` reads it here, so a machine holding it opens that stack with no kit, and recovers it with the kit only where the slot is absent or empty. A `pulumi` run by hand against `physical` names it to `pulumi` as below. `perf record` reads it here and hands its value to the `pulumi` run that reads the control planes' addresses, in the environment every manual run of a stack CI deploys is given (`manual_run.Environments`, framework/pulumi.md §3.4; operations.md §8.5). `generate` writes it in the same act as the generation it files, and `recover` with no `--generation` writes the newest. A slot written before a rotation filed on another workstation meets `incorrect passphrase` once the stack has moved; a `credentials` command's refusal then names this slot and `recover`, which replaces it. | `credentials derived physical-passphrase generate`, `credentials derived physical-passphrase recover` |
 | `operator.passphrase` | The operator passphrase (§2.2), which opens the operator stacks (framework/pulumi.md §3.3) and nothing else, on a machine whose desktop secret store does not hold it: the file layer of §2's chain, below the store. Found by the `operator-stack` driver, which hands it to `pulumi` for every run of an operator stack, and read by no `mise.toml` template: `PULUMI_CONFIG_PASSPHRASE` is process-global, so which passphrase is right depends on the stack a command names, which a template never sees. | `credentials derived operator-passphrase generate`, `credentials derived operator-passphrase recover`, where the machine has no store |
@@ -2305,12 +2312,10 @@ identity, its pinned host key and the worker's seed image, and the
 client key, which libpq refuses to use when anyone but its owner can
 read it. What takes the
 process `umask` under that directory holds no private key in the clear —
-the bundle's CA, certificate and connection string, the appliance's
-host-key pin beside them, and the kit, which is encrypted. Only the kit
-is irreplaceable, and it is irreplaceable in the envelopes rather than
-here; every other entry is recovered, re-issued or re-pasted by the
-command in the right-hand column, so a lost `.credentials/` costs a few
-commands and no credential.
+the bundle's CA, certificate and connection string, and the appliance's
+host-key pin beside them. Every entry is recovered, re-issued or
+re-pasted by the command in the right-hand column, so a lost
+`.credentials/` costs a few commands and no credential.
 
 **The kubeconfig is the one slot outside `.credentials/`**, at
 `$XDG_CONFIG_HOME/kube/kluster`, or `~/.config/kube/kluster` where the
@@ -2389,11 +2394,12 @@ template rather than by a program, nothing on that path can prompt: that
 is the whole reason these are files and not secret-store entries (§1
 rule 6).
 
-**Moving to another workstation** is copying the directory (`rsync -a`),
-minus `kit.kdbx` unless that machine is meant to hold the kit — one copy
-in place of the mixture of an `rsync` under `~/.config` and a piped
-passphrase that it replaces — and the kubeconfig is written there by
-`credentials derived sync --only kubeconfig`. A second workstation needs nothing more to
+**Moving to another workstation** is copying the directory (`rsync -a`)
+— one copy in place of the mixture of an `rsync` under `~/.config` and a
+piped passphrase that it replaces — and the kubeconfig is written there
+by `credentials derived sync --only kubeconfig`. A machine meant to open
+the kit also sets `$KLUSTER_KDBX` to the kit's path in its synced folder
+(§2.1). A second workstation needs nothing more to
 apply any stack: every credential a stack authenticates with travels in
 the committed stack files, which the passphrases open. The operator
 passphrase travels with the copy only where it was kept in its slot; one

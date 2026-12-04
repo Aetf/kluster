@@ -18,8 +18,8 @@ import pytest
 from credentials_command_tree import named_commands
 from keyring import errors as keyring_errors
 
-from kluster.scripts.credentials import kdbx, workstation
-from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxStore
+from kluster.scripts.credentials import kdbx
+from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxError, KdbxStore
 
 PASSWORD = 'correct horse battery staple'
 
@@ -63,26 +63,35 @@ def test_created_database_round_trips_a_secret(store: KdbxStore) -> None:
     assert store.get('seeds/B2 seed key', attribute='UserName') == 'key-id'
 
 
-def test_the_kit_defaults_to_the_checkouts_own_directory(credential_files: Path) -> None:
-    # A checkout carries everything local it needs: no environment wiring is
-    # the difference between a second machine working and a second machine
-    # needing a note somewhere about which variable to set.
-    _ = KdbxStore.create(workstation.kit_path(), PASSWORD)
+def test_a_kit_named_by_neither_is_refused_whatever_the_checkout_holds(
+    credential_files: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The kit lives in the operator's synced folder, so a database in the
+    # checkout's own directory is not one to fall back on: it is a stale copy
+    # at best, and a rotation run against it would leave the real kit behind.
+    monkeypatch.delenv(PATH_ENV, raising=False)
+    _ = KdbxStore.create(credential_files / 'kit.kdbx', PASSWORD)
 
-    assert KdbxStore.from_env().path == workstation.kit_path()
-    # Created by the kit itself, and no wider than the operator: everything
-    # else in there is a workstation slot.
-    assert credential_files.stat().st_mode & 0o777 == 0o700
+    with pytest.raises(KdbxError):
+        _ = KdbxStore.from_env()
 
 
-def test_the_environment_overrides_the_default_kit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # A kit on removable media, or shared between checkouts, is the case the
-    # variable stays for.
-    elsewhere = tmp_path / 'stick' / 'kluster.kdbx'
-    _ = KdbxStore.create(elsewhere, PASSWORD)
-    monkeypatch.setenv(PATH_ENV, str(elsewhere))
+def test_the_environment_names_the_kit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    synced = tmp_path / 'sync' / 'kluster.kdbx'
+    _ = KdbxStore.create(synced, PASSWORD)
+    monkeypatch.setenv(PATH_ENV, str(synced))
 
-    assert KdbxStore.from_env().path == elsewhere
+    assert KdbxStore.from_env().path == synced
+
+
+def test_kdbx_wins_over_the_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # `--kdbx` names a kit for one run: a stick out of its envelope, or a
+    # successor being checked, beside the kit the environment names.
+    synced = KdbxStore.create(tmp_path / 'sync' / 'kit.kdbx', PASSWORD)
+    stick = KdbxStore.create(tmp_path / 'stick' / 'kit.kdbx', PASSWORD)
+    monkeypatch.setenv(PATH_ENV, str(synced.path))
+
+    assert KdbxStore.from_env(stick.path).path == stick.path
 
 
 def test_create_refuses_an_existing_file(tmp_path: Path) -> None:

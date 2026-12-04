@@ -1,8 +1,8 @@
 """The checkout-local secret directory, and how a file gets into it.
 
 The mechanics only: find the checkout root, keep the directory `0700`, and put
-a secret into it as a `0600` file. What each file *is* — a seed kit, a
-passphrase, a client bundle — belongs to whichever package owns that file; the
+a secret into it as a `0600` file. What each file *is* — a passphrase, a
+client bundle — belongs to whichever package owns that file; the
 credentials scripts name their slots in `kluster.scripts.credentials.workstation`
 and the `physical` stack's libvirt transport names its working files beside the
 component that writes them.
@@ -10,9 +10,10 @@ component that writes them.
 One directory holds all of it but the cluster's kubeconfig (below), for two
 reasons:
 
--   **A checkout carries everything local it needs.** No per-machine
-    environment wiring. Moving a workstation is `git clone` plus copying one
-    directory, and the kubeconfig is written again by the command that
+-   **A checkout carries everything local it needs.** The seed kit is not a
+    checkout's: a machine that opens it names it with `$KLUSTER_KDBX`
+    (credentials.md §2.1). Moving a workstation is `git clone` plus copying
+    one directory, and the kubeconfig is written again by the command that
     wrote it.
 -   **One thing to protect.** `.credentials/` is `0700`, and so is every
     level under it that a write passes through; `.gitignore` covers it in one

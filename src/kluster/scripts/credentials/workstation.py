@@ -45,7 +45,6 @@ __all__ = (
     'GATES_KEY',
     'GATES_KEY_ACCOUNT',
     'GATES_KEY_ENV',
-    'KIT',
     'OPERATOR_PASSPHRASE',
     'PASSPHRASE',
     'PHYSICAL_PASSPHRASE',
@@ -54,7 +53,6 @@ __all__ = (
     'bundle_dir',
     'directory',
     'gates_key_path',
-    'kit_path',
     'passphrase_path',
     'physical_passphrase',
     'physical_passphrase_path',
@@ -74,10 +72,6 @@ directory = lib_workstation.directory
 repo_root = lib_workstation.repo_root
 secret_dir = lib_workstation.secret_dir
 write = lib_workstation.write
-
-#: The seed kit's default location (§2.1). `$KLUSTER_KDBX` overrides it, which
-#: is how a kit kept on removable media or shared between checkouts is used.
-KIT = 'kit.kdbx'
 
 #: The Pulumi stack passphrase, recovered from the escrow (§2.2) and cached
 #: here so a local `pulumi preview`, and a `credentials` command, needs
@@ -112,10 +106,6 @@ ROOTS = 'roots'
 
 #: The state backend's `operator` client bundle: CA, certificate, key, URL.
 BUNDLE = 'state-backend'
-
-
-def kit_path() -> Path:
-    return directory() / KIT
 
 
 def passphrase_path() -> Path:

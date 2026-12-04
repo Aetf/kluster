@@ -57,7 +57,7 @@ from . import (
     workstation,
 )
 from .escrow import EscrowError
-from .kdbx import PATH_ENV, KdbxError, KdbxStore, default_path
+from .kdbx import PATH_ENV, KdbxError, KdbxStore, locate
 
 log = logging.getLogger(__name__)
 
@@ -202,14 +202,23 @@ class _Context:
         return escrow.Registry.open(self.args.escrow)
 
     @functools.cached_property
+    def kit_path(self) -> Path:
+        """Where the seed kit is: `--kdbx`, else `$KLUSTER_KDBX`, refused where neither names one (`kdbx.locate`).
+
+        The one place a command forms the kit's path, so a kit opened and a
+        kit created in one run are always the same file.
+        """
+        return locate(self.args.kdbx)
+
+    @functools.cached_property
     def kit(self) -> KdbxStore:
-        """The seed kit, found and not yet unlocked; it has to exist already.
+        """The seed kit at `kit_path`, found and not yet unlocked; it has to exist already.
 
         Only `kit bootstrap` starts from none. Anywhere else a kit made on the
         spot, because a path was mistyped, would look like an empty kit rather
         than a missing one.
         """
-        return KdbxStore.from_env(self.args.kdbx)
+        return KdbxStore.from_env(self.kit_path)
 
     @functools.cached_property
     def vault(self) -> escrow.Vault:
@@ -297,7 +306,7 @@ def build_parser() -> argparse.ArgumentParser:
         '--kdbx',
         type=Path,
         default=None,
-        help=f'the offline kit to open (default: ${PATH_ENV}, else {workstation.kit_path()})',
+        help=f'the offline kit to open (default: ${PATH_ENV}; a command that opens the kit refuses without either)',
     )
     _ = parser.add_argument(
         '--escrow',
@@ -516,8 +525,8 @@ def build_parser() -> argparse.ArgumentParser:
             'reads, so none of those opens it. Every `credentials` command but `root`, `derived ls` and '
             '`derived check` looks for it, and one that mints from a seed or recovers an escrowed value '
             'unlocks it; so do the `state-backend` commands that reach the CA or the backup identities. '
-            '`--kdbx` or '
-            '$KLUSTER_KDBX says where it is. The verbs here act '
+            '`--kdbx` or $KLUSTER_KDBX says where it is, since no checkout holds a copy, and a command that '
+            'looks for it with neither is refused. The verbs here act '
             'on the whole of it: `bootstrap` fills one, `rotate` writes a successor, `rewrap` re-encrypts '
             'the escrow to the key it holds, and `ls`/`show` read it without disclosing a secret. The '
             'database is unlocked once per run, from the desktop secret store when `password remember` '
@@ -530,7 +539,7 @@ def build_parser() -> argparse.ArgumentParser:
     # The one command that may start from no kit: every other needs it to
     # exist already (`_Context.kit`).
     def bootstrap(args: argparse.Namespace, context: _Context) -> None:
-        path = args.kdbx or default_path()
+        path = context.kit_path
         if path.exists():
             kit = context.kit
         else:

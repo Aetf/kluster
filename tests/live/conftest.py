@@ -20,13 +20,14 @@ to remember: the marker outranks the ini value and a `--timeout` flag alike.
 
 The other is the one credential channel opened for the drills. The test
 process closes the running checkout's file layer before collection
-(`tests/file_layer.py`, framework/testing.md §1.1), and a drill opens and
-rotates the operator's kit, which is a file in that layer or wherever
-`KLUSTER_KDBX` names it. So every drill module runs inside
-`file_layer.live()`: the checkout's own `.credentials/`, and the path
-variables as the process received them. Module-scoped rather than
-session-scoped, so that a run collecting unit cases beside the drills never
-leaves the real layer open for the cases after them.
+(`tests/file_layer.py`, framework/testing.md §1.1), and removes the
+variables that carry a path into credential material, while a drill opens
+and rotates the operator's kit, which is wherever `KLUSTER_KDBX` names it.
+So every drill module runs inside `file_layer.live()`, which hands that one
+variable back as the process received it and leaves the layer closed.
+Module-scoped rather than session-scoped, so that a run collecting unit
+cases beside the drills never leaves the variable in place for the cases
+after them.
 
 How to run a drill, and when one is required, is `docs/framework/testing.md`
 §5.
@@ -69,7 +70,7 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 @pytest.fixture(autouse=True, scope='module')
-def operator_file_layer() -> Iterator[Path]:
-    """The running checkout's own `.credentials/`, for every drill in the module."""
-    with file_layer.live() as real:
-        yield real
+def operator_kit() -> Iterator[None]:
+    """`$KLUSTER_KDBX` as the process received it, for every drill in the module."""
+    with file_layer.live():
+        yield
