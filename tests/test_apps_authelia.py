@@ -55,6 +55,7 @@ from apps_authelia import (
     declare,
 )
 from committed_stack_files import StackFiles
+from k8s_quantity import quantity
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
@@ -364,6 +365,17 @@ def test_every_pod_keeps_working_while_the_uplink_is_down_at_home_with_cpu_and_m
         (container,) = pod['spec']['containers']
         assert {'cpu', 'memory'} <= container['resources']['limits'].keys()
         assert {'cpu', 'memory'} <= container['resources']['requests'].keys()
+
+
+def test_the_servers_go_runtime_collects_before_its_container_reaches_the_memory_limit(portal: Recorder) -> None:
+    """`GOMEMLIMIT` is where the runtime collects the freed hash buffers; at or above the limit, the kernel kills first.
+
+    Go writes the limit with a `B` after the binary suffix (`640MiB`), the
+    Kubernetes quantity without it (`640Mi`).
+    """
+    (container,) = pod_of(portal)['spec']['containers']
+    (go_limit,) = (it['value'] for it in container['env'] if it['name'] == 'GOMEMLIMIT')
+    assert quantity(go_limit.removesuffix('B')) < quantity(container['resources']['limits']['memory'])
 
 
 def test_no_pod_carries_a_service_account_token(portal: Recorder) -> None:
