@@ -1464,12 +1464,34 @@ failure is cheap:
     drill-credentials mint` mints that key from this same seed
     (credentials.md §3) into the ops repository's `drill` Environment,
     which no workstation can read back, so the rehearsal makes its own
-    copy of the same grant by hand. Nothing in this repository fetches an object,
-    so listing the prefix and downloading the newest `.dump.age` are
-    `b2_list_file_names` and `b2_download_file_by_name` under it. Record
-    the object's name, size and timestamp — the same stamp the dump-age
-    check of §6 reads, checked here by a person. Keep the file outside
-    the checkout: it is every stack's state.
+    copy of the same grant by hand. Nothing in this repository fetches a
+    dump, so the prefix is listed and the newest `.dump.age` downloaded
+    with the pinned `rclone`, over B2's S3-compatible API:
+    `mise x -- rclone lsl --use-server-modtime
+    bucket:kluster-state-backend/pulumi-state/`, then
+    `mise x -- rclone copyto --error-on-no-transfer
+    bucket:kluster-state-backend/pulumi-state/<name> <file>`. Both run
+    with the remote `kluster.lib.bucket` describes in the environment,
+    which this sets from a checkout:
+
+    ```sh
+    eval "$(mise x uv -- uv run python -c 'import shlex; from kluster import conventions; from kluster.lib import bucket; print("\n".join(f"export {k}={shlex.quote(v)}" for k, v in bucket.remote(conventions.B2_ACCOUNT).items()))')"
+    ```
+
+    and the temporary key's two halves under
+    `RCLONE_CONFIG_BUCKET_ACCESS_KEY_ID` and
+    `RCLONE_CONFIG_BUCKET_SECRET_ACCESS_KEY`, each read in with `read -rs`
+    and `export`ed, so that no key is an argument or in the shell's
+    history. The prefix keeps its trailing `/`, since without it `rclone`
+    first sends a HEAD that B2 refuses a key without `listBuckets`. With
+    `--error-on-no-transfer`, a name the bucket does not hold is refused,
+    by B2's 403 to a key without `listBuckets`, or with exit 9 where
+    `rclone` would otherwise exit 0 having written nothing.
+    `--use-server-modtime` has `lsl` print when the bucket took
+    each object, read off the listing, rather than send a HEAD for each.
+    Record the object's name, size and timestamp — the same stamp the
+    dump-age check of §6 reads, checked here by a person. Keep the file
+    outside the checkout: it is every stack's state.
 2.  **Render the scratch box.** `state-backend render --address
     127.0.0.1 > <scratch>/scratch.ign` — the command prints the
     Ignition rather than placing it. The address is the server

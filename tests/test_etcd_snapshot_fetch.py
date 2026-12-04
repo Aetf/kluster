@@ -1,13 +1,10 @@
-"""`etcd-snapshot fetch` against a stand-in for the backup bucket on the loopback, on real snapshots.
+"""`etcd-snapshot fetch` against a local S3 server, `s3_server`'s, on real snapshots.
 
-The bucket is a stand-in for B2's native API on the host's loopback, answering
-the calls the snapshots' read-only key makes as B2 documents them: the
-authorization at its fixed host, in the v4 form B2's own example answer has
-(`fake_b2_shell.AUTHORIZATION_V4`); the listing of the current files, which
-leaves out a name whose newest version is a `hide` marker; the listing of
-every version, by name and newest first within one; and a download by a
-version's id. It pages both listings two files at a time, so a caller that
-reads one page reads part of the prefix.
+The bucket is a versioned bucket of the server, named as the backup bucket is,
+which the pinned `rclone` reaches over S3 with the remote `kluster.lib.bucket`
+configures: only the endpoint, the server's, and the key, one it holds,
+differ from what a run against B2 hands it. A snapshot the bucket hides is
+an upload under a delete marker, as B2's lifecycle rule leaves one over S3.
 
 Each snapshot is real: the pinned `etcd`, started on the loopback, written a
 few keys and saved with `etcdctl snapshot save`, which ends the file in
@@ -20,29 +17,30 @@ pinned `etcdutl`.
 
 from __future__ import annotations
 
-import base64
 import datetime as dt
 import json
 import shutil
 import socket
 import subprocess
 import tempfile
-import threading
 import time
 import tomllib
-from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass, field
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, override
+from typing import Any
 
 import pinned_tools
 import process_sessions
 import pytest
-from fake_b2_shell import BUCKET, FAKE_KEY, authorization
+import s3_server
+from moto.core.models import DEFAULT_ACCOUNT_ID
+from moto.iam.models import iam_backends
+from moto.s3.models import s3_backends
 from talos_images import default_images
 
+from kluster import conventions
+from kluster.lib import bucket
 from kluster.scripts.credentials import age, b2
 from kluster.scripts.etcd_snapshot import cli, fetch
 
@@ -53,169 +51,56 @@ COMMAND_TIMEOUT = 15
 #: How long the fixture's etcd may take to answer healthy: a stop-loss.
 START_TIMEOUT = 20.0
 
-#: How many files the stand-in answers a listing page with.
-PAGE = 2
-
-#: The token the stand-in hands out, which every call after the authorization carries.
-TOKEN = 'stand-in-token'
-
 #: Three names of `talos-backup`'s form, in order: an hour apart, then half an
 #: hour.
 OLDER = 'etcd/kluster-2026-11-17T05:00:00Z.snap.age'
 MIDDLE = 'etcd/kluster-2026-11-17T05:30:00Z.snap.age'
 NEWER = 'etcd/kluster-2026-11-17T06:00:00Z.snap.age'
-#: When the stand-in took each upload, five seconds after its stamp, and in
-#: milliseconds, as B2's `uploadTimestamp` is.
-OLDER_UPLOADED = dt.datetime(2026, 11, 17, 5, 0, 5, tzinfo=dt.UTC)
-NEWER_UPLOADED = dt.datetime(2026, 11, 17, 6, 0, 5, tzinfo=dt.UTC)
-OLDER_MS = int(OLDER_UPLOADED.timestamp() * 1000)
-NEWER_MS = int(NEWER_UPLOADED.timestamp() * 1000)
-#: How long after its upload the bucket hides a snapshot, in milliseconds.
-HIDDEN_AFTER_MS = 14 * 86_400_000
 
 
-@dataclass
-class Version:
-    """One version of one file in the stand-in: an upload with its bytes, or a hide marker."""
-
-    file_id: str
-    name: str
-    action: str
-    uploaded_ms: int
-    body: bytes = b''
-
-    def listed(self) -> dict[str, Any]:
-        return {
-            'fileId': self.file_id,
-            'fileName': self.name,
-            'action': self.action,
-            'uploadTimestamp': self.uploaded_ms,
-            'contentLength': len(self.body),
-        }
-
-
-@dataclass
 class Bucket:
-    """The stand-in's one bucket: every version of every file, and the calls it took by path."""
+    """The backup bucket in the local server: what a case puts in it and hides, and the key the server holds."""
 
-    versions: list[Version] = field(default_factory=list)
-    seen: Counter[str] = field(default_factory=Counter)
-    address: str = ''
+    def __init__(self, server: s3_server.S3Server) -> None:
+        self.server = server
+        self.key = b2.AppKey(key_id=server.key.id, key=server.key.secret)
+        server.bucket(conventions.BUCKET_BACKUP)
 
-    def upload(self, name: str, body: bytes, uploaded_ms: int) -> None:
-        self.versions.append(Version(f'id-{len(self.versions)}', name, 'upload', uploaded_ms, body))
+    def put(self, name: str, body: bytes) -> None:
+        self.server.put(conventions.BUCKET_BACKUP, name, body)
 
-    def hide(self, name: str, uploaded_ms: int) -> None:
-        self.versions.append(Version(f'id-{len(self.versions)}', name, 'hide', uploaded_ms))
+    def hide(self, name: str) -> None:
+        """A delete marker over `name`, so its upload is a version that is no longer current."""
+        _ = s3_backends[DEFAULT_ACCOUNT_ID]['aws'].delete_object(conventions.BUCKET_BACKUP, name)
 
-    def ordered(self) -> list[Version]:
-        """Every version, by name and newest first within a name, as `b2_list_file_versions` lists them."""
-        return sorted(self.versions, key=lambda it: (it.name, -it.uploaded_ms))
+    def uploaded(self, name: str) -> str:
+        """When the server took the current version of `name`, in UTC, to the second."""
+        taken = s3_backends[DEFAULT_ACCOUNT_ID]['aws'].get_object(conventions.BUCKET_BACKUP, name)
+        assert taken is not None
+        return f'{taken.last_modified:%Y-%m-%dT%H:%M:%SZ}'
 
-    def current(self) -> list[Version]:
-        """Each name's newest version where it is an upload, by name, as `b2_list_file_names` lists them."""
-        newest: dict[str, Version] = {}
-        for version in self.ordered():
-            _ = newest.setdefault(version.name, version)
-        return [it for it in newest.values() if it.action == 'upload']
-
-
-def _page(listed: list[Version], body: dict[str, Any], *, by_version: bool) -> dict[str, Any]:
-    """One page of a listing: the entries from the start the body names, at most `PAGE` of them."""
-    prefix = str(body.get('prefix', ''))
-    entries = [it for it in listed if it.name.startswith(prefix)]
-    start_name, start_id = body.get('startFileName'), body.get('startFileId')
-    if start_name is not None:
-        at = next(
-            (
-                index
-                for index, it in enumerate(entries)
-                if it.name > start_name or (it.name == start_name and (start_id is None or it.file_id == start_id))
-            ),
-            len(entries),
-        )
-        entries = entries[at:]
-    size = min(PAGE, int(body['maxFileCount']))
-    shown, rest = entries[:size], entries[size:]
-    answer: dict[str, Any] = {'files': [it.listed() for it in shown], 'nextFileName': rest[0].name if rest else None}
-    if by_version:
-        answer['nextFileId'] = rest[0].file_id if rest else None
-    return answer
-
-
-def _handler(bucket: Bucket) -> type[BaseHTTPRequestHandler]:
-    class Handler(BaseHTTPRequestHandler):
-        protocol_version = 'HTTP/1.1'
-
-        def _send(self, status: int, body: bytes, content_type: str = 'application/json') -> None:
-            self.send_response(status)
-            self.send_header('Content-Type', content_type)
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            _ = self.wfile.write(body)
-
-        def _refuse(self, status: int, code: str) -> None:
-            self._send(status, json.dumps({'status': status, 'code': code, 'message': code}).encode())
-
-        def do_GET(self) -> None:
-            bucket.seen[self.path] += 1
-            expected = 'Basic ' + base64.b64encode(':'.join(FAKE_KEY).encode()).decode()
-            if self.path != '/b2api/v4/b2_authorize_account':
-                self._refuse(404, 'not_found')
-                return
-            if self.headers.get('Authorization') != expected:
-                self._refuse(401, 'unauthorized')
-                return
-            answer = authorization([BUCKET])
-            answer['authorizationToken'] = TOKEN
-            answer['apiInfo']['storageApi'] |= {'apiUrl': bucket.address, 'downloadUrl': bucket.address}
-            self._send(200, json.dumps(answer).encode())
-
-        def do_POST(self) -> None:
-            bucket.seen[self.path] += 1
-            body: dict[str, Any] = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
-            if self.headers.get('Authorization') != TOKEN:
-                self._refuse(401, 'bad_auth_token')
-                return
-            match self.path:
-                case '/b2api/v4/b2_list_file_names' if body.get('bucketId') == BUCKET['id']:
-                    self._send(200, json.dumps(_page(bucket.current(), body, by_version=False)).encode())
-                case '/b2api/v4/b2_list_file_versions' if body.get('bucketId') == BUCKET['id']:
-                    self._send(200, json.dumps(_page(bucket.ordered(), body, by_version=True)).encode())
-                case '/b2api/v4/b2_download_file_by_id':
-                    found = [it for it in bucket.versions if it.file_id == body.get('fileId') and it.action == 'upload']
-                    if found:
-                        self._send(200, found[0].body, 'application/octet-stream')
-                    else:
-                        self._refuse(404, 'not_found')
-                case _:
-                    self._refuse(400, 'bad_request')
-
-        @override
-        def log_message(self, format: str, *args: object) -> None:
-            pass
-
-    return Handler
+    def environment(self) -> dict[str, str]:
+        """rclone's environment for the fetch, as the command builds it, with the server's key."""
+        return fetch.rclone_environment(self.key)
 
 
 @pytest.fixture(name='bucket')
 def bucket_fixture(monkeypatch: pytest.MonkeyPatch) -> Iterator[Bucket]:
     # The loopback is reached directly, whatever proxy the environment names.
-    monkeypatch.setenv('no_proxy', '127.0.0.1')
-    monkeypatch.setenv('NO_PROXY', '127.0.0.1')
-    bucket = Bucket()
-    server = ThreadingHTTPServer(('127.0.0.1', 0), _handler(bucket))
-    host, port = server.server_address[:2]
-    bucket.address = f'http://{host!s}:{port}'
-    monkeypatch.setattr(b2, 'AUTHORIZE_HOST', bucket.address)
-    serving = threading.Thread(target=server.serve_forever, daemon=True)
-    serving.start()
-    try:
-        yield bucket
-    finally:
-        server.shutdown()
-        server.server_close()
-        serving.join(timeout=5)
+    monkeypatch.setenv('no_proxy', s3_server.HOST)
+    monkeypatch.setenv('NO_PROXY', s3_server.HOST)
+    with s3_server.serving() as server:
+        declared = bucket.remote
+
+        def remote(account: conventions.B2Account) -> dict[str, str]:
+            """The remote on `account`, its endpoint the server's."""
+            return {
+                name: server.endpoint if value == account.s3_endpoint else value
+                for name, value in declared(account).items()
+            }
+
+        monkeypatch.setattr(bucket, 'remote', remote)
+        yield Bucket(server)
 
 
 def _free_ports(count: int) -> list[int]:
@@ -310,22 +195,18 @@ def _sealed(snapshot: bytes, identity: age.Identity, into: Path) -> bytes:
 
 
 def _fetched(bucket: Bucket, identity: age.Identity, into: Path, start: str = fetch.PREFIX) -> fetch.Fetched:
-    session = b2.BucketSession.authorize(b2.AppKey(*FAKE_KEY))
-    return fetch.fetch(session, start=start, destination=into / 'out.snapshot', identities=[identity.secret])
+    return fetch.fetch(
+        bucket.environment(), start=start, destination=into / 'out.snapshot', identities=[identity.secret]
+    )
 
 
 def test_it_fetches_the_newest_snapshot_and_reads_its_revision(
     bucket: Bucket, snapshots: dict[str, Snapshot], identity: age.Identity, tmp_path: Path
 ) -> None:
-    # Three current files, so the newest is on the listing's second page.
-    for name, label, uploaded in (
-        (OLDER, 'older', OLDER_MS),
-        (MIDDLE, 'older', OLDER_MS + 1_800_000),
-        (NEWER, 'newer', NEWER_MS),
-    ):
-        bucket.upload(name, _sealed(snapshots[label].path.read_bytes(), identity, tmp_path), uploaded)
+    for name, label in ((OLDER, 'older'), (MIDDLE, 'older'), (NEWER, 'newer')):
+        bucket.put(name, _sealed(snapshots[label].path.read_bytes(), identity, tmp_path))
     got = _fetched(bucket, identity, tmp_path)
-    assert (got.stored.name, got.hidden) == (NEWER, False)
+    assert (got.stored.name, got.stored.hidden) == (NEWER, False)
     assert got.status.revision == snapshots['newer'].revision
     assert got.path.read_bytes() == snapshots['newer'].path.read_bytes()
     assert got.path.stat().st_mode & 0o777 == 0o600
@@ -334,32 +215,91 @@ def test_it_fetches_the_newest_snapshot_and_reads_its_revision(
 def test_the_newest_is_taken_from_names_of_the_snapshot_jobs_form_alone(
     bucket: Bucket, snapshots: dict[str, Snapshot], identity: age.Identity, tmp_path: Path
 ) -> None:
-    bucket.upload(NEWER, _sealed(snapshots['newer'].path.read_bytes(), identity, tmp_path), NEWER_MS)
-    bucket.upload('etcd/stray.snap.age', _sealed(snapshots['older'].path.read_bytes(), identity, tmp_path), NEWER_MS)
+    bucket.put(NEWER, _sealed(snapshots['newer'].path.read_bytes(), identity, tmp_path))
+    bucket.put('etcd/stray.snap.age', _sealed(snapshots['older'].path.read_bytes(), identity, tmp_path))
     assert _fetched(bucket, identity, tmp_path).stored.name == NEWER
+
+
+def test_a_prefix_holding_no_snapshot_is_refused_naming_what_it_holds(
+    bucket: Bucket, identity: age.Identity, tmp_path: Path
+) -> None:
+    bucket.put('etcd/stray.snap.age', b'not a snapshot')
+    with pytest.raises(fetch.SnapshotRefused) as refused:
+        _ = _fetched(bucket, identity, tmp_path)
+    assert 'etcd/stray.snap.age' in str(refused.value)
+    assert sorted(path.name for path in tmp_path.iterdir()) == []
 
 
 def test_a_hidden_snapshot_is_reached_through_the_listing_of_its_versions(
     bucket: Bucket, snapshots: dict[str, Snapshot], identity: age.Identity, tmp_path: Path
 ) -> None:
-    for name, label, uploaded in ((OLDER, 'older', OLDER_MS), (NEWER, 'newer', NEWER_MS)):
-        bucket.upload(name, _sealed(snapshots[label].path.read_bytes(), identity, tmp_path), uploaded)
-        bucket.hide(name, uploaded + HIDDEN_AFTER_MS)
+    for name, label in ((OLDER, 'older'), (NEWER, 'newer')):
+        bucket.put(name, _sealed(snapshots[label].path.read_bytes(), identity, tmp_path))
+        bucket.hide(name)
     got = _fetched(bucket, identity, tmp_path)
-    assert (got.stored.name, got.hidden) == (NEWER, True)
+    assert (got.stored.name, got.stored.hidden) == (NEWER, True)
     assert got.status.revision == snapshots['newer'].revision
-    assert bucket.seen['/b2api/v4/b2_list_file_versions'] > 0
+    assert got.path.read_bytes() == snapshots['newer'].path.read_bytes()
 
 
 def test_a_snapshot_named_by_its_hour_that_is_hidden_is_reached_through_its_versions(
     bucket: Bucket, snapshots: dict[str, Snapshot], identity: age.Identity, tmp_path: Path
 ) -> None:
-    bucket.upload(OLDER, _sealed(snapshots['older'].path.read_bytes(), identity, tmp_path), OLDER_MS)
-    bucket.hide(OLDER, OLDER_MS + HIDDEN_AFTER_MS)
-    bucket.upload(NEWER, _sealed(snapshots['newer'].path.read_bytes(), identity, tmp_path), NEWER_MS)
+    bucket.put(OLDER, _sealed(snapshots['older'].path.read_bytes(), identity, tmp_path))
+    bucket.hide(OLDER)
+    bucket.put(NEWER, _sealed(snapshots['newer'].path.read_bytes(), identity, tmp_path))
     got = _fetched(bucket, identity, tmp_path, start=OLDER.removesuffix(':00:00Z.snap.age'))
-    assert (got.stored.name, got.hidden) == (OLDER, True)
+    assert (got.stored.name, got.stored.hidden) == (OLDER, True)
     assert got.status.revision == snapshots['older'].revision
+
+
+def test_a_version_the_bucket_no_longer_holds_is_refused_naming_it_and_writes_no_file(
+    bucket: Bucket, tmp_path: Path
+) -> None:
+    # A hidden version the bucket's lifecycle rule removed after the listing
+    # named it: rclone takes the name for a directory and reads nothing.
+    gone = fetch.Stored(
+        name=NEWER,
+        listed='kluster-2026-11-17T06:00:00Z.snap-v2026-12-01-060005-000.age',
+        hidden=True,
+        uploaded=dt.datetime(2026, 12, 1, 6, 0, 5, tzinfo=dt.UTC),
+    )
+    destination = tmp_path / 'snapshot.age'
+    with pytest.raises(fetch.SnapshotRefused) as refused:
+        fetch.download(bucket.environment(), gone, destination)
+    assert NEWER in str(refused.value)
+    assert not destination.exists()
+
+
+def _listing_refused(server: s3_server.S3Server) -> b2.AppKey:
+    """A key the server holds that may read objects and not list them."""
+    iam = iam_backends[DEFAULT_ACCOUNT_ID]['global']
+    user = 'kluster-test-reader'
+    _ = iam.create_user(s3_server.REGION, user)
+    policy = {'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': 's3:GetObject', 'Resource': '*'}]}
+    iam.put_user_policy(user, 'read', json.dumps(policy))
+    minted = iam.create_access_key(user)
+    return b2.AppKey(key_id=minted.access_key_id, key=minted.secret_access_key)
+
+
+@pytest.mark.parametrize('refused', ['a key the server does not hold', 'a wrong secret', 'a key refused the listing'])
+def test_a_key_b2_refuses_is_refused_naming_its_scope_and_neither_half(
+    bucket: Bucket, snapshots: dict[str, Snapshot], identity: age.Identity, tmp_path: Path, refused: str
+) -> None:
+    """S3's own refusals of a key, `InvalidAccessKeyId`, `SignatureDoesNotMatch` and `AccessDenied`, each a 403."""
+    bucket.put(NEWER, _sealed(snapshots['newer'].path.read_bytes(), identity, tmp_path))
+    if refused == 'a key the server does not hold':
+        bucket.key = b2.AppKey(key_id='AKIAKLUSTERTESTRETIRED', key=bucket.key.key)
+    elif refused == 'a wrong secret':
+        bucket.key = b2.AppKey(key_id=bucket.key.key_id, key='a-key-b2-no-longer-holds')
+    else:
+        bucket.key = _listing_refused(bucket.server)
+    with pytest.raises(fetch.SnapshotRefused) as caught:
+        _ = _fetched(bucket, identity, tmp_path)
+    assert fetch.READER_SCOPE in str(caught.value)
+    assert bucket.key.key not in str(caught.value)
+    assert bucket.key.key_id not in str(caught.value)
+    assert not (tmp_path / 'out.snapshot').exists()
 
 
 def test_a_snapshot_whose_hash_does_not_match_is_refused_and_leaves_no_file(
@@ -369,7 +309,7 @@ def test_a_snapshot_whose_hash_does_not_match_is_refused_and_leaves_no_file(
     # whole and only the hash says the file is not what was saved.
     data = bytearray(snapshots['newer'].path.read_bytes())
     data[-1] ^= 0xFF
-    bucket.upload(NEWER, _sealed(bytes(data), identity, tmp_path), NEWER_MS)
+    bucket.put(NEWER, _sealed(bytes(data), identity, tmp_path))
     with pytest.raises(fetch.SnapshotRefused, match='hash'):
         _ = _fetched(bucket, identity, tmp_path)
     assert not (tmp_path / 'out.snapshot').exists()
@@ -387,12 +327,9 @@ def test_a_destination_in_a_working_copy_is_refused_before_anything_is_fetched(
         _ = (checkout / marker).write_text('gitdir: /elsewhere\n')
     with pytest.raises(fetch.SnapshotRefused, match='working copy'):
         _ = fetch.fetch(
-            b2.BucketSession.authorize(b2.AppKey(*FAKE_KEY)),
-            destination=checkout / 'nested' / 'out.snapshot',
-            identities=[identity.secret],
+            bucket.environment(), destination=checkout / 'nested' / 'out.snapshot', identities=[identity.secret]
         )
     assert sorted(path.name for path in (checkout / 'nested').iterdir()) == []
-    assert not any('list_file' in path for path in bucket.seen)
 
 
 class _Physical:
@@ -400,15 +337,14 @@ class _Physical:
 
     name = 'physical'
 
+    def __init__(self, key: b2.AppKey) -> None:
+        self.key = key
+
     def outputs(self) -> dict[str, Any]:
-        return {fetch.BACKUP_KEYS: {fetch.READER_SCOPE: {'id': FAKE_KEY[0], 'secret': FAKE_KEY[1]}}}
+        return {fetch.BACKUP_KEYS: {fetch.READER_SCOPE: {'id': self.key.key_id, 'secret': self.key.key}}}
 
 
-def _physical(_bundle: Path) -> _Physical:
-    return _Physical()
-
-
-def test_the_command_prints_the_object_and_the_snapshots_revision(
+def test_the_command_prints_the_object_when_it_was_uploaded_and_the_snapshots_revision(
     bucket: Bucket,
     snapshots: dict[str, Snapshot],
     identity: age.Identity,
@@ -416,14 +352,18 @@ def test_the_command_prints_the_object_and_the_snapshots_revision(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    bucket.upload(NEWER, _sealed(snapshots['newer'].path.read_bytes(), identity, tmp_path), NEWER_MS)
+    bucket.put(NEWER, _sealed(snapshots['newer'].path.read_bytes(), identity, tmp_path))
     identities = tmp_path / 'identity.txt'
     _ = identities.write_text(f'# drawn for this case\n{identity.secret}\n')
-    monkeypatch.setattr(cli, 'physical', _physical)
+
+    def physical(_bundle: Path) -> _Physical:
+        return _Physical(bucket.key)
+
+    monkeypatch.setattr(cli, 'physical', physical)
     output = tmp_path / 'recover.snapshot'
     assert cli.main(['fetch', '--identity-file', str(identities), '--output', str(output)]) == 0
     printed = capsys.readouterr().out.splitlines()
-    assert printed[0].startswith(f'fetched {NEWER}, uploaded {NEWER_UPLOADED:%Y-%m-%dT%H:%M:%SZ}, to {output}')
+    assert printed[0] == f'fetched {NEWER}, uploaded {bucket.uploaded(NEWER)}, to {output}'
     assert f'revision {snapshots["newer"].revision},' in printed[1]
     assert printed[1].startswith('snapshot info: hash ')
 

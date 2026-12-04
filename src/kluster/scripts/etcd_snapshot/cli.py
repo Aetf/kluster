@@ -18,7 +18,9 @@ What it reads, and from where:
     recovered with the kit, or the identities in `--identity-file`, which
     needs no kit.
 
-No key is printed and nothing is minted.
+It lists the bucket and downloads the snapshot with the pinned `rclone`, the
+key in its environment, and checks the snapshot with the pinned `etcdutl`,
+so it runs under `mise x`. No key is printed and nothing is minted.
 """
 
 from __future__ import annotations
@@ -29,11 +31,9 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-import requests
-
 from kluster.lib import stack_environment
 from kluster.lib.state_backend import state, table
-from kluster.scripts.credentials import b2, escrow, oci_recovery, workstation
+from kluster.scripts.credentials import escrow, oci_recovery, workstation
 from kluster.scripts.credentials.age import AgeError
 from kluster.scripts.credentials.escrow import EscrowError
 from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
@@ -47,8 +47,8 @@ log = logging.getLogger(__name__)
 
 #: What `main` turns into one line and an exit status of 1, for the reason
 #: `state-backend`'s census of them gives: a refusal carries its repair, and a
-#: traceback buries it. A call to B2 that fails on the network, or that B2
-#: answers with an error, is one of them too: the run is repeated, nothing
+#: traceback buries it. A listing or a download B2 does not answer, or answers
+#: with an error, is a `fetch.SnapshotRefused`: the run is repeated, nothing
 #: having been written.
 REFUSALS = (
     AgeError,
@@ -57,7 +57,6 @@ REFUSALS = (
     KdbxError,
     SlotRefused,
     fetch.SnapshotRefused,
-    requests.RequestException,
     stack_environment.EnvironmentRefused,
     table.StateError,
 )
@@ -133,11 +132,9 @@ def run_fetch(args: argparse.Namespace) -> int:
     stack = physical(args.bundle)
     log.info("reading the etcd snapshots' read-only key out of the %s stack's state", stack.name)
     key = fetch.reader_key(stack.outputs(), stack=stack.name)
-    log.info('authorizing that key (%s) with the backup bucket', key.key_id)
-    session = b2.BucketSession.authorize(key)
-    fetched = fetch.fetch(session, start=args.name, destination=destination, identities=opening)
-    hidden = ', a version the bucket hides' if fetched.hidden else ''
-    print(f'fetched {fetched.stored.name}, uploaded {fetch.uploaded(fetched.stored)}{hidden}, to {fetched.path}')
+    fetched = fetch.fetch(fetch.rclone_environment(key), start=args.name, destination=destination, identities=opening)
+    hidden = ', a version the bucket hides' if fetched.stored.hidden else ''
+    print(f'fetched {fetched.stored.name}, uploaded {fetched.stored.when()}{hidden}, to {fetched.path}')
     print(f'snapshot info: {fetched.status.line()}')
     return 0
 
