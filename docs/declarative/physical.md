@@ -1066,8 +1066,8 @@ rotation visible, and the traps that come with all three — is
 [framework/pulumi.md](../framework/pulumi.md) §5. ZeroTier Central's network config
 (managed routes via the UDM member, member authorizations) is managed
 from the `physical` stack via the bridged `zerotier/zerotier`
-provider (architecture.md §5.3). The gw-config repo retires;
-periodic backup *pulls* move to a yadm timer on the homelab host.
+provider (architecture.md §5.3). The controller's autobackups are
+pulled by a yadm timer on the homelab host (physical/gateway.md §1.6).
 
 The same session carries **one read**: the site's delegated prefix,
 which the ISP decides and moves, and which the controller does not report.
