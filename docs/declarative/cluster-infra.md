@@ -342,7 +342,14 @@ classes its objects fall into (§1.2):
     the chart, since a component that declares a CronJob and its rules
     together declares them in its own namespace. The component declares the scrape objects for
     Cilium's metrics endpoints, which are instances of this chart's
-    definitions and so cannot be Cilium's. **What vmagent scrapes is
+    definitions and so cannot be Cilium's. **An application's scrape is
+    the application's**: its component declares it through `scraped`
+    ([workloads.md](workloads.md) §1), in its own namespace, with the
+    alerts that read it. A scrape is declared with what reads it, alerts
+    or the readings of `kluster.lib.monitoring.readings`: it keeps only
+    the metrics they read under its job, and one that nothing reads is
+    refused. The job they read is watched beside the alerts, so nothing
+    here names an application. **What vmagent scrapes is
     held to what the store keeps.** Every job is scraped every 30 s.
     The chart's kubelet scrapes, the per-container metrics among them,
     label a series with its node's name and none of the node's labels:
