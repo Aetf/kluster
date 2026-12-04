@@ -697,6 +697,37 @@ def test_rotating_the_metrics_reader_retires_the_key_it_replaces(
     assert second != first
 
 
+def test_the_address_reader_is_sealed_in_monitoring_under_its_own_row_and_signs_as_its_own_user(
+    tenancy: Tenancy,
+    oci_kit: KdbxStore,
+    sealer: sealing.Sealer,
+    stacks: Stacks,
+    kubeseal: str,
+    key_pair: KeyPair,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    value = conventions.sealed.OCI_ADDRESS_READER
+    tenancy.identity.hold(
+        with_recorded_compartment(monkeypatch, conventions.STATE_BACKEND, 'ocid1.compartment.oc1..state-backend')
+    )
+
+    user = derived.oci_address_reader(oci_kit, sealer=sealer, connect=tenancy)
+
+    # The metrics reader's path, under the address reader's own row and user:
+    # the ciphertext opens under that row's name in the monitoring namespace,
+    # as a signing configuration the tenancy accepts for the user the mint
+    # converged, and the metrics reader holds no key from it.
+    assert written(stacks, value).keys() == set(value.keys)
+    opened = unseal(kubeseal, key_pair, value, written(stacks, value), namespace=conventions.MONITORING_NAMESPACE)
+    name = oci_iam.Identity.name_for(oci_iam.ADDRESS_READER)
+    assert opened['user'] == user == next(it.id for it in tenancy.identity.users.values() if it.name == name)
+    assert opened['fingerprint'] == oci_iam.fingerprint(opened['key_content'])
+    assert tenancy.identity.keys[user] == [opened['fingerprint']]
+    assert _reader_keys(tenancy) == []
+    session = oci_iam.Iam.authorize(TENANCY, opened['user'], opened['key_content'], connect=tenancy)
+    assert session.key_fingerprints(opened['user']) == [opened['fingerprint']]
+
+
 # -- the dump freshness key's mint ----------------------------------------------
 
 FRESHNESS = conventions.sealed.B2_FRESHNESS_DUMPS

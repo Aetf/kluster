@@ -30,8 +30,9 @@ which the `state-backend` stack builds its OCI provider from. A credential the
 cluster consumes is sealed to the cluster instead and its ciphertext written
 in the clear into the configuration of the stack that declares it
 (`sealing.py`): the DNS-01 token cert-manager answers challenges with, the
-OCI key the block-volume metrics pull reads with (`oci_metrics`), and
-the backup bucket's writer keys, which `physical` mints and this side seals
+OCI key the block-volume metrics pull reads with (`oci_metrics`), the
+OCI key the state backend's address is read with (`oci_address_reader`),
+and the backup bucket's writer keys, which `physical` mints and this side seals
 out of that stack's state into `apps`, or into `k8s-base` for a namespace
 the platform holds and for the etcd snapshots (`b2_writer_seal`), and the
 etcd snapshots' read-only key the same way into `k8s-base`
@@ -112,6 +113,7 @@ from kluster.lib.state_backend import settings as appliance_settings
 from ... import conventions
 from ..state_backend import config as appliance
 from . import age, b2, cloudflare, entries, escrow, oci_iam, pki, pulumi_config, sealing
+from .delivery import Delivery
 from .github_secrets import Forge, Slot
 from .kdbx import KdbxStore
 
@@ -236,6 +238,7 @@ B2_READER_ROW = 'b2-reader'
 OCI_PHYSICAL_ROW = 'oci-physical'
 OCI_STATE_BACKEND_ROW = f'oci-{conventions.STATE_BACKEND}'
 OCI_METRICS_ROW = 'oci-metrics'
+OCI_ADDRESS_READER_ROW = 'oci-address-reader'
 B2_MANAGEMENT_ROW = 'b2-management'
 DRILL_AGE_IDENTITY_ROW = f'{conventions.DRILL}-age-identity'
 DRILL_CREDENTIALS_ROW = f'{conventions.DRILL}-credentials'
@@ -859,33 +862,64 @@ def oci_metrics(
     """Mint the metrics reader's OCI user and key, and seal them for the pull. Returns the user OCID.
 
     The key reads the block-volume metrics of `physical`'s compartment and
-    nothing else (`oci_iam.mint_metrics_reader`). Its consumer is in the
-    cluster, so the delivery is a seal, as `cloudflare_dns01`'s is: the user,
-    the fingerprint and the key sealed strict for the Secret the census row
-    names (`conventions.sealed.OCI_METRICS`), in the monitoring namespace,
-    and the ciphertext written in the clear into `k8s-base`'s configuration.
-    The tenancy, the region and the compartment are not sealed with it:
-    each is a constant `conventions` names.
+    nothing else (`oci_iam.mint_metrics_reader`). It is sealed for the Secret
+    `conventions.sealed.OCI_METRICS` names (`_sealed_reader`).
+    """
+    return _sealed_reader(
+        conventions.sealed.OCI_METRICS,
+        lambda: oci_iam.mint_metrics_reader(kit, seed_entry=seed_entry, connect=connect),
+        sealer=sealer,
+    )
+
+
+def oci_address_reader(
+    kit: KdbxStore,
+    *,
+    sealer: sealing.Sealer,
+    seed_entry: str = OCI_SEED_ENTRY,
+    connect: oci_iam.Connect = oci_iam.identity_client,
+) -> str:
+    """Mint the address reader's OCI user and key, and seal them for the reading. Returns the user OCID.
+
+    The key follows the state backend's reserved address to the instance it
+    is assigned to and reads nothing an instance carries
+    (`oci_iam.mint_address_reader`). It is sealed for the Secret
+    `conventions.sealed.OCI_ADDRESS_READER` names (`_sealed_reader`).
+    """
+    return _sealed_reader(
+        conventions.sealed.OCI_ADDRESS_READER,
+        lambda: oci_iam.mint_address_reader(kit, seed_entry=seed_entry, connect=connect),
+        sealer=sealer,
+    )
+
+
+def _sealed_reader(
+    value: conventions.sealed.SealedValue,
+    mint: Callable[[], Delivery[oci_iam.ApiKey]],
+    *,
+    sealer: sealing.Sealer,
+) -> str:
+    """Mint an OCI reader's key with `mint` and seal it as `value`. Returns the user OCID.
+
+    A reader's consumer is in the cluster, so the delivery is a seal, as
+    `cloudflare_dns01`'s is: the user, the fingerprint and the key sealed
+    strict for the Secret `value` names, and the ciphertext written in the
+    clear into the configuration of the stack that declares it. The tenancy,
+    the region and the compartment are not sealed with it: each is a
+    constant `conventions` names.
 
     **Every refusal the run can know before minting fires before anything is
     minted**: a declaring stack that does not exist or that this machine has
     no backend to reach, and -- by the time this is called -- a cluster whose
     certificate could not be fetched, which is what building `sealer` does;
-    then a compartment `conventions` records no OCID for, and a seed in an
-    account other than the one it records. A live key on the reader's user is
-    retired only once the ciphertext is written, so a run that fails leaves
-    the working key alone.
+    then, inside `mint`, a compartment `conventions` records no OCID for, and
+    a seed in an account other than the one it records. A live key on the
+    reader's user is retired only once the ciphertext is written, so a run
+    that fails leaves the working key alone.
     """
-    value = conventions.sealed.OCI_METRICS
     _ = sealer.stack(value)
-    pending = oci_iam.mint_metrics_reader(kit, seed_entry=seed_entry, connect=connect)
-
-    delivered, _ = pending.deliver(lambda key: sealer.deliver(value, _reader_data(key)))
-    log.info(
-        'the block-volume metrics pull reads as %s from the apply that hands it the sealed %s',
-        delivered.user,
-        value.name,
-    )
+    delivered, _ = mint().deliver(lambda key: sealer.deliver(value, _reader_data(key)))
+    log.info('the sealed %s signs as %s from the apply that hands it to its reader', value.name, delivered.user)
     return delivered.user
 
 
