@@ -22,13 +22,12 @@ does, so a stack's state follows the object to the class with nothing added at
 the call.
 
 **Removal**: once a type check of the tree that declares these objects
-through `pulumi_crds.operator.v1beta1` keeps its cache under `HEAP_MB`, each
-call becomes the SDK class of its kind, its spec the class's `Args`, and this
-module goes, with each caller (this component, the `VMRule` of a database's
-drill in `components.apps.database`, of Authelia's canary and of immich's
-watchdog), the lookups by `type_token` in the tests that read them, and the
-check in `tests/test_monitoring.py` of each spec against its definition, which
-the class's `Args` then make.
+through `pulumi_crds.operator.v1beta1` keeps its cache under `HEAP_MB`, every
+call of `operator_object`, in whichever component, becomes the SDK class of
+its kind, its spec the class's `Args`, and this module goes, with the lookups
+by `type_token` in the tests that read them, and the check in
+`tests/test_monitoring.py` of each spec against its definition, which the
+class's `Args` then make.
 """
 
 from __future__ import annotations
@@ -44,8 +43,7 @@ __all__ = ('API_VERSION', 'OperatorKind', 'operator_object', 'type_token')
 #: The group and version every kind declared here is served at.
 API_VERSION = 'operator.victoriametrics.com/v1beta1'
 
-#: The kinds declared through here: the monitoring component's, and the
-#: `VMRule` a component declares beside its CronJob.
+#: The kinds declared through here.
 type OperatorKind = Literal['VMAlertmanagerConfig', 'VMNodeScrape', 'VMPodScrape', 'VMRule', 'VMSingle']
 
 

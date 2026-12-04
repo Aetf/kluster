@@ -2770,7 +2770,9 @@ alert fires, a scrape interval and its hold after the last sample
 (§4). The family
 watches every job some other alert reads, directly or through the
 recording rules it reads, which the program derives from the rules'
-expressions.
+expressions. An application's job is watched by the alert its component
+declares beside the alerts that read it, through `scraped`
+(`kluster.components.apps.metrics`).
 
 -   **`ScrapeTargetDown`**, one alert per job, told apart by its `job`
     label: a target of that job whose scrape fails, or no target of it
@@ -2798,10 +2800,16 @@ after it. vmagent writes no marker when it stops, which is why
    Explore: a target at 0 is listed and failing, step 2; no series at
    all is no target listed, step 3.
 2. **A target listed and failing.** Its pod runs, or ran, and its
-   metrics endpoint does not answer vmagent.
-   `mise x -- kubectl -n monitoring get pods` shows a pod restarting or
-   killed for memory, and `mise x -- kubectl -n monitoring describe pod
-   <pod>` and its log say why. vmagent's own reading of the scrape is
+   metrics endpoint does not answer vmagent. The pod is in the job's
+   namespace: `monitoring` for the platform's jobs, and the
+   application's own for a job an application declares.
+   `mise x -- kubectl -n <namespace> get pods` shows a pod restarting or
+   killed for memory, and `mise x -- kubectl -n <namespace> describe pod
+   <pod>` and its log say why. An application's target that reads 0
+   from its first scrape while its pod runs is also the scraper refused
+   at the port: the policy `scraped` declares beside the scrape,
+   `<job>-scraper` in the application's namespace, admits vmagent to the
+   metrics port. vmagent's own reading of the scrape is
    its targets page: `mise x -- kubectl -n monitoring port-forward
    svc/vmagent-monitoring-victoria-metrics-k8s-stack 8429`, then
    `http://localhost:8429/targets`, which names the error each target's
@@ -2809,15 +2817,19 @@ after it. vmagent writes no marker when it stops, which is why
 3. **No target listed.** Service discovery finds nothing for the job:
    its workload is gone or scaled to nothing, its pod has no address
    (`Pending`, waiting for a node, §3), or its Service or its scrape
-   object is gone. `mise x -- kubectl -n monitoring get pods,svc` and
-   the scrape objects (`vmservicescrape`, `vmpodscrape`, `vmnodescrape`)
-   name which, and vmagent's `/service-discovery` page, beside the
-   targets page of step 2, lists the targets discovery found and
-   dropped. A job whose name changed — a scrape's relabeling, or the
+   object is gone. `mise x -- kubectl -n <namespace> get pods,svc` in the
+   job's namespace, and the scrape objects in every namespace,
+   `mise x -- kubectl get vmservicescrape,vmpodscrape,vmnodescrape -A`,
+   name which: an application's scrape is a `vmpodscrape` named after its
+   job, in the application's namespace, declared by its component.
+   vmagent's `/service-discovery` page, beside the targets page of
+   step 2, lists the targets discovery found and dropped. A job whose name changed — a scrape's relabeling, or the
    release the stack is installed as — is watched under the old name
    until the program derives the new one: the names come from
    `scrape_jobs` in `kluster.components.monitoring`, which a change to
-   a scrape updates in the same pull request.
+   a scrape updates in the same pull request, and an application's from
+   the job its `Metrics` states, which names its scrape and its alerts
+   together.
 4. **No target of any job.** vmagent:
    `mise x -- kubectl -n monitoring get pods -l app.kubernetes.io/name=vmagent`
    and its log, which says whether it scrapes and whether the recent
@@ -2825,7 +2837,9 @@ after it. vmagent writes no marker when it stops, which is why
    buffered on its disk and sent once the store accepts it again.
 5. **Repair** in the component that declares the scrape or the
    workload: the chart's scrapes, etcd's and Cilium's in
-   `components.monitoring`. A previewed apply of `k8s-base` lands it.
+   `components.monitoring`, which a previewed apply of `k8s-base` lands;
+   an application's in its own component, which declares its scrape
+   through `scraped`, and which a previewed apply of `apps` lands.
 6. **Confirm**: `up{job="<job>"}` reads 1 for every target, and the
    alert resolves at the next evaluation. The rules that read the job
    read it again from then on. Those reading a state, such as a node's

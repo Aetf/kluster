@@ -258,6 +258,21 @@ VOLSYNC_NAMESPACE = 'volsync-system'
 HISTORY_STORE = 'history'
 
 
+class Scraper(NamedTuple):
+    """The pods that scrape every target, as a policy names a peer: the namespace they run in and a label each carries."""
+
+    namespace: str
+    labels: Mapping[str, str]
+
+
+#: vmagent's pods: the monitoring stack's namespace, and the label the operator
+#: puts on every pod of a `VMAgent`, over any its `podMetadata` names
+#: (`SelectorLabels` and `PodLabels`, `api/operator/v1beta1/vmagent_types.go`
+#: L531-547 at operator v0.74.0). A policy that admits the scraper matches
+#: both, so a pod of another namespace carrying the label gains nothing by it.
+SCRAPER = Scraper(namespace=MONITORING_NAMESPACE, labels=MappingProxyType({'app.kubernetes.io/name': 'vmagent'}))
+
+
 class TalosGrant(NamedTuple):
     """A Talos role a pod may ask a certificate for, and the namespace it may ask from.
 

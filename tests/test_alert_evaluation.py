@@ -3,7 +3,8 @@
 `tests/test_monitoring.py` holds each rule to the fields it carries and to the
 rows it is derived from; this module holds what each expression does. The
 rule groups are the `VMRule` the `k8s-base` program declares against mocks,
-written out as vmalert reads them, and `vmalert-tool unittest` -- vmalert's
+and each one the `apps` program declares through `scraped`, `APPLICATION`'s
+among them, written out as vmalert reads them, and `vmalert-tool unittest` -- vmalert's
 rule engine, from the pinned `vmutils` archive, which is held to the release
 the stack chart runs vmalert at -- evaluates each group over series the cases
 synthesize, at the evaluation interval the component gives vmalert and over
@@ -49,6 +50,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import apps_program
 import k8s_base_installation
 import pinned_tools
 import process_sessions
@@ -61,6 +63,7 @@ from k8s_base_installation import Run, applied
 
 from kluster import conventions
 from kluster.components.apps.database import drill_job
+from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.monitoring import EVALUATION_INTERVAL
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
@@ -78,13 +81,14 @@ from kluster.components.monitoring.rules import (
     SERVER_LABEL,
     TARGET_DOWN_PENDING,
     TIER_LABEL,
+    AlertRule,
     RuleGroup,
     rule_group_spec,
     scheduled_job_rules,
     target_down,
 )
 from kluster.conventions import schedule
-from kluster.conventions.alert import Tier
+from kluster.conventions.alert import Playbook, Tier
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import (
@@ -2261,6 +2265,97 @@ class Family:
     (`BACKUP_CLOCK`, `_clock`), since no split shortens one case."""
 
 
+# -- An application's scrape ---------------------------------------------------------
+
+
+def _application_targets(group: Group) -> Iterator[Case]:
+    """The application's job reporting, its target's scrape failing, and no target of it ever reporting.
+
+    The job is the one the group's `ScrapeTargetDown` watches, read off the
+    declared rule. Another job's target reports throughout, as some target of
+    the cluster's does: with no `up` at all, `ScraperDown` holds, and the
+    alert holds back for it.
+    """
+    rule = group.rule(TARGET_DOWN)
+    job = rule['labels'][JOB_LABEL]
+    instance = {JOB_LABEL: job, 'instance': '10.0.0.1:9000'}
+    pending = TARGET_DOWN_PENDING
+    until = _minutes(20)
+    start = dt.timedelta(0)
+    stops = _minutes(5)
+    elsewhere = series('up', {JOB_LABEL: 'another-job', 'instance': '10.0.0.2:8080'}, {start: 1}, until)
+
+    def quiet(*at: dt.timedelta) -> list[Check]:
+        return [Check(time, TARGET_DOWN) for time in at]
+
+    yield Case(
+        f'{job}: the target reports',
+        [elsewhere, series('up', instance, {start: 1}, until)],
+        quiet(stops + pending + MARGIN, until - MARGIN),
+    )
+    yield Case(
+        f"{job}: the target's scrape fails",
+        [elsewhere, series('up', instance, {start: 1, stops: 0}, until)],
+        [*quiet(stops + pending - MARGIN), Check(stops + pending + MARGIN, TARGET_DOWN, [Alert(rule, instance)])],
+    )
+    yield Case(
+        f'{job}: no target ever reports',
+        [elsewhere],
+        [*quiet(pending - MARGIN), Check(pending + MARGIN, TARGET_DOWN, [Alert(rule, {JOB_LABEL: job})])],
+    )
+
+
+def scraped_family(own: Callable[[Group], Iterator[Case]]) -> Family:
+    """The family of a group an application declares through `scraped`: its job's target cases, then its alerts' own."""
+
+    def cases(group: Group) -> Iterator[Case]:
+        yield from _application_targets(group)
+        yield from own(group)
+
+    return Family(cases)
+
+
+#: An application the cases declare beside the `apps` program, whose group
+#: stands for every group an application declares through `scraped`.
+APPLICATION = Metrics(
+    job='an-application',
+    pods={'app.kubernetes.io/name': 'an-application'},
+    port=9000,
+    alerts=(
+        AlertRule(
+            alert='ApplicationFailing',
+            expr='sum(increase(failures_total{job="an-application"}[15m])) > 0',
+            tier=Tier.NOTIFY,
+            summary='The application failed',
+            playbook=Playbook('docs/operations.md', '6.4'),
+        ),
+    ),
+)
+
+
+def _application_failing(group: Group) -> Iterator[Case]:
+    """The application's count of failures steady, and rising once."""
+    rule = group.rule('ApplicationFailing')
+    labels = {JOB_LABEL: APPLICATION.job, 'instance': '10.0.0.1:9000'}
+    window = _minutes(15)
+    failed = window + _minutes(5)
+    until = failed + window + _minutes(5)
+    yield Case(
+        'no failure',
+        [series('failures_total', labels, {dt.timedelta(0): 2}, until)],
+        [Check(failed, rule['alert']), Check(until, rule['alert'])],
+    )
+    yield Case(
+        'a failure',
+        [series('failures_total', labels, {dt.timedelta(0): 2, failed: 3}, until)],
+        [
+            Check(failed - MARGIN, rule['alert']),
+            Check(failed + MARGIN, rule['alert'], [Alert(rule)]),
+            Check(failed + window + MARGIN, rule['alert']),
+        ],
+    )
+
+
 #: The scheduled-job family's group, by the name the program declares it under.
 SCHEDULED_JOBS_GROUP = 'scheduled-jobs'
 
@@ -2302,27 +2397,40 @@ FAMILIES: Mapping[str, Family] = {
     'network': Family(network),
     'load-classes': Family(load_classes),
     'apiserver': Family(api_server),
+    APPLICATION.job: scraped_family(_application_failing),
 }
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='groups')
 async def groups_fixture() -> dict[str, Group]:
-    """Every rule group the program declares, by name, as its `VMRule` spells it.
+    """Every rule group `k8s-base` declares and every group the `apps` program declares through `scraped`, by name.
 
-    The program is configured with a copy of the kubeconfig whose certificate
+    `k8s-base` is configured with a copy of the kubeconfig whose certificate
     expires at `COPY_NOT_AFTER`, in place of the one `k8s_base_installation`
     configures; nothing else of the run differs. The scheduled-job family's
     group carries `MONTHLY`'s rules after the ones the program declares, as
-    the program renders a row's.
+    the program renders a row's. The `apps` program is declared with
+    `APPLICATION` beside it, and its groups are those that hold a
+    `ScrapeTargetDown`: the ones `scraped` declares, the alerts that read a
+    job beside the alert that watches it.
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(k8s_base_installation, 'KUBECONFIG', kubeconfig(certificate_user(COPY_NOT_AFTER)))
         run: Run = await applied()
+    apps = await apps_program.declared(lambda: scraped('an-application', APPLICATION, namespace=APPLICATION.job))
+    declared_groups = [
+        *(group for rule in run.monitor.of_type(VM_RULE) for group in rule.inputs['spec']['groups']),
+        *(
+            group
+            for rule in apps.of_type(VM_RULE)
+            for group in rule.inputs['spec']['groups']
+            if any(one.get('alert') == TARGET_DOWN for one in group['rules'])
+        ),
+    ]
     groups: dict[str, Group] = {}
-    for rule in run.monitor.of_type(VM_RULE):
-        for declared in rule.inputs['spec']['groups']:
-            assert declared['name'] not in groups, f'two groups are declared under the name {declared["name"]}'
-            groups[declared['name']] = Group(declared['name'], declared['rules'])
+    for declared in declared_groups:
+        assert declared['name'] not in groups, f'two groups are declared under the name {declared["name"]}'
+        groups[declared['name']] = Group(declared['name'], declared['rules'])
     scheduled = groups[SCHEDULED_JOBS_GROUP]
     spec = rule_group_spec(RuleGroup(scheduled.name, scheduled_job_rules(MONTHLY)))
     groups[scheduled.name] = Group(scheduled.name, [*scheduled.rules, *cast('list[Rule]', spec['rules'])])
