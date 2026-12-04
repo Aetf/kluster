@@ -71,6 +71,9 @@ from kluster.components.monitoring.rules import (
     HEARTBEAT,
     KIND_LABEL,
     KUBECONFIG_COPY,
+    PROGRESS_DEADLINE,
+    RESTART_WINDOW,
+    RESTARTS,
     SCRAPER_DOWN,
     SERVER_LABEL,
     TARGET_DOWN_PENDING,
@@ -489,6 +492,359 @@ def nodes(group: Group) -> Iterator[Case]:
             Check(down + EVALUATION_INTERVAL * k, rule['alert'])
             for k in range((blip + EVALUATION_INTERVAL) // EVALUATION_INTERVAL + 1)
         ],
+    )
+
+
+# -- workloads ----------------------------------------------------------------------
+
+#: The step of the series, and of the evaluation, of the workload family's
+#: cases that run past `RESTART_WINDOW` (`DAY`). `ContainerRestarting` holds no
+#: `for`, so evaluating it less often delays it by at most a step, and each of
+#: those checks lies two steps from the step at which its alert changes.
+RESTART_CLOCK = dt.timedelta(minutes=5)
+
+#: The run of the workload family that holds the cases on `RESTART_CLOCK`.
+DAY = 'a day'
+
+#: The target kube-state-metrics' series carry once it has moved to a new pod.
+MOVED = {**KSM, 'instance': '10.0.0.2:8080'}
+
+#: The container every pod of the workload family's cases runs.
+CONTAINER = 'server'
+
+#: A Deployment's pod's controller, a ReplicaSet.
+REPLICA_SET = ('ReplicaSet', 'server-5d4f8')
+
+
+def _container(
+    pod: str,
+    restarts: Sequence[dt.timedelta],
+    until: dt.timedelta,
+    interval: dt.timedelta = SCRAPE_INTERVAL,
+    *,
+    before: int = 0,
+    owner: tuple[str, str] = REPLICA_SET,
+    reason: str = 'OOMKilled',
+    start: dt.timedelta = dt.timedelta(0),
+    end: dt.timedelta | None = None,
+    target: Labels = KSM,
+    gaps: Sequence[dt.timedelta] = (),
+) -> list[Series]:
+    """kube-state-metrics' series for the container of `pod`, in the namespace `app`, from `start`.
+
+    Its restart count is `before` at `start` and grows by one at each of
+    `restarts`; its last termination carries `reason` from its first restart
+    on, or from `start` where it restarted before; its pod's controller is
+    `owner`. Each series ends at `end` with a stale marker, and is published
+    by `target`. kube-state-metrics restarts at each of `gaps`, for `RESTART`:
+    each series that has a sample by then gets a stale marker there, and from
+    that end on the value it holds then.
+    """
+    labels = {'namespace': 'app', 'pod': pod}
+    count: dict[dt.timedelta, Point] = {start: float(before)}
+    count.update({at: float(before + k) for k, at in enumerate(restarts, start=1)})
+    terminated: dict[dt.timedelta, Point] = {}
+    if before or restarts:
+        terminated[start if before else restarts[0]] = 1.0
+
+    def published(points: dict[dt.timedelta, Point]) -> dict[dt.timedelta, Point]:
+        out = dict(points)
+        for gap in gaps:
+            held: list[Point] = [value for at, value in sorted(points.items()) if at <= gap]
+            if held:
+                assert not [at for at in points if gap < at < gap + RESTART], f'{pod}: a value inside a restart'
+                out[gap] = STALE
+                out[gap + RESTART] = held[-1]
+        if end is not None:
+            out[end] = STALE
+        return out
+
+    kind, name = owner
+    return [
+        series(
+            'kube_pod_container_status_restarts_total',
+            {**labels, 'container': CONTAINER, **target},
+            published(count),
+            until,
+            interval,
+        ),
+        series(
+            'kube_pod_owner',
+            {**labels, 'owner_kind': kind, 'owner_name': name, 'owner_is_controller': 'true', **target},
+            published({start: 1.0}),
+            until,
+            interval,
+        ),
+        *(
+            [
+                series(
+                    'kube_pod_container_status_last_terminated_reason',
+                    {**labels, 'container': CONTAINER, 'reason': reason, **target},
+                    published(terminated),
+                    until,
+                    interval,
+                )
+            ]
+            if terminated
+            else []
+        ),
+    ]
+
+
+def _restarting(pod: str, owner: tuple[str, str] = REPLICA_SET, reason: str = 'OOMKilled') -> dict[str, str]:
+    """The labels `ContainerRestarting` keeps for the container of `pod`: its own, its pod's controller and its reason."""
+    kind, name = owner
+    return {
+        'namespace': 'app',
+        'pod': pod,
+        'container': CONTAINER,
+        'owner_kind': kind,
+        'owner_name': name,
+        'reason': reason,
+    }
+
+
+def _replicas(
+    kind: str,
+    spec: float,
+    available: Mapping[dt.timedelta, Point],
+    until: dt.timedelta,
+    gaps: Sequence[dt.timedelta] = (),
+) -> list[Series]:
+    """kube-state-metrics' spec and available replicas for the workload `web` of `kind`, in the namespace `app`.
+
+    kube-state-metrics restarts at each of `gaps`, for `RESTART`, as it does
+    in `_container`.
+    """
+    names = {
+        'deployment': ('kube_deployment_spec_replicas', 'kube_deployment_status_replicas_available'),
+        'statefulset': ('kube_statefulset_replicas', 'kube_statefulset_status_replicas_available'),
+    }
+
+    def published(points: Mapping[dt.timedelta, Point]) -> dict[dt.timedelta, Point]:
+        out = dict(points)
+        for gap in gaps:
+            out[gap] = STALE
+            held: list[Point] = [value for at, value in sorted(points.items()) if at <= gap]
+            out[gap + RESTART] = held[-1]
+        return out
+
+    labels = {'namespace': 'app', kind: 'web', **KSM}
+    spec_metric, available_metric = names[kind]
+    return [
+        series(spec_metric, labels, published({dt.timedelta(0): spec}), until),
+        series(available_metric, labels, published(available), until),
+    ]
+
+
+def workloads(group: Group) -> Iterator[Case]:
+    """Containers restarting under, at and across the family's count and window; workloads short for a rollout and longer.
+
+    The restart cases name their times after the readings the count is
+    argued from: the portal's server's three restarts within eighty minutes.
+    kube-state-metrics moving to a new pod, and restarting in place, is
+    read through by each rule.
+    """
+    yield from _restart_cases(group.rule('ContainerRestarting'))
+    yield from _availability_cases(group.rule('WorkloadUnavailable'))
+
+
+def _restart_cases(rule: Rule) -> Iterator[Case]:
+    alert = rule['alert']
+    clock = RESTART_CLOCK
+    near = 2 * clock
+    hour = dt.timedelta(hours=1)
+    once = [2 * hour]
+    short = [3 * hour + 6 * hour * k for k in range(RESTARTS - 1)]
+    until = RESTART_WINDOW + 4 * hour
+    yield Case(
+        'one container restarts once within the window, another one time short of the count',
+        [*_container('once-7c9f2', once, until, clock), *_container('short-7c9f2', short, until, clock)],
+        [Check(at, alert) for at in (once[0] + near, short[-1] + near, until)],
+        clock,
+        part=DAY,
+        evaluation=clock,
+    )
+    # The portal's server's restarts, at 21:50, 22:20 and 23:10.
+    portal = [2 * hour, 2 * hour + _minutes(30), 2 * hour + _minutes(80)]
+    first, last = portal[0], portal[-1]
+    until = first + RESTART_WINDOW + 4 * clock
+    firing = [Alert(rule, _restarting('portal-7c9f2'))]
+    yield Case(
+        "a container restarts as the portal's server did, three times within eighty minutes",
+        _container('portal-7c9f2', portal, until, clock),
+        [
+            Check(last - near, alert),
+            Check(last + near, alert, firing),
+            Check(first + RESTART_WINDOW - near, alert, firing),
+            Check(first + RESTART_WINDOW + near, alert),
+        ],
+        clock,
+        part=DAY,
+        evaluation=clock,
+    )
+    spread = [2 * hour + (RESTART_WINDOW / 2 + hour) * k for k in range(RESTARTS)]
+    until = spread[-1] + 4 * clock
+    yield Case(
+        'a container restarts the count of times, never all within one window',
+        _container('spread-7c9f2', spread, until, clock),
+        [Check(at + near, alert) for at in spread],
+        clock,
+        part=DAY,
+        evaluation=clock,
+    )
+    loop = [hour + _minutes(30) * k for k in range(RESTARTS)]
+    gone = loop[-1] + hour
+    until = gone + hour
+    yield Case(
+        "a restarting container's pod is replaced by one of another name",
+        [
+            *_container('loop-7c9f2', loop, until, clock, end=gone),
+            *_container('loop-a81b4', [], until, clock, start=gone),
+        ],
+        [
+            Check(loop[-1] + near, alert, [Alert(rule, _restarting('loop-7c9f2'))]),
+            Check(gone - near, alert, [Alert(rule, _restarting('loop-7c9f2'))]),
+            Check(gone + near, alert),
+        ],
+        clock,
+        part=DAY,
+        evaluation=clock,
+    )
+    # A StatefulSet's pod is recreated under its name, which carries its
+    # series on from the old pod's count down to 0, and restarts once.
+    statefulset = ('StatefulSet', 'redis')
+    pod = 'redis-0'
+    labels = {'namespace': 'app', 'pod': pod}
+    again = gone + clock
+    once_more = again + hour
+    until = once_more + hour
+    count: dict[dt.timedelta, Point] = {dt.timedelta(0): 0.0, **{at: float(k) for k, at in enumerate(loop, 1)}}
+    count |= {gone: STALE, again: 0.0, once_more: 1.0}
+    kind, name = statefulset
+    yield Case(
+        "a StatefulSet's restarting pod is recreated under its name, and restarts once",
+        [
+            series(
+                'kube_pod_container_status_restarts_total',
+                {**labels, 'container': CONTAINER, **KSM},
+                count,
+                until,
+                clock,
+            ),
+            series(
+                'kube_pod_owner',
+                {**labels, 'owner_kind': kind, 'owner_name': name, 'owner_is_controller': 'true', **KSM},
+                {dt.timedelta(0): 1.0, gone: STALE, again: 1.0},
+                until,
+                clock,
+            ),
+            series(
+                'kube_pod_container_status_last_terminated_reason',
+                {**labels, 'container': CONTAINER, 'reason': 'OOMKilled', **KSM},
+                {loop[0]: 1.0, gone: STALE},
+                until,
+                clock,
+            ),
+            series(
+                'kube_pod_container_status_last_terminated_reason',
+                {**labels, 'container': CONTAINER, 'reason': 'Error', **KSM},
+                {once_more: 1.0},
+                until,
+                clock,
+            ),
+        ],
+        [
+            Check(gone - near, alert, [Alert(rule, _restarting(pod, statefulset))]),
+            Check(again + near, alert),
+            Check(once_more + near, alert),
+        ],
+        clock,
+        part=DAY,
+        evaluation=clock,
+    )
+    # kube-state-metrics moves to a new pod: a container that restarted
+    # before the window, at no point inside it, is read under the new target
+    # from its whole count; one restarting across the move is counted whole;
+    # and one whose alert fires at the move keeps firing while the old
+    # target's series and the new are read side by side, each join reading
+    # one owner and one reason for it.
+    move = _minutes(20)
+    old = [_minutes(5) * k for k in range(1, RESTARTS)]
+    new = [move + _minutes(10)]
+    fired = [_minutes(4) * k for k in range(1, RESTARTS + 1)]
+    until = _minutes(60)
+    at_move = Alert(rule, _restarting('firing-7c9f2'))
+    across = Alert(rule, _restarting('looping-7c9f2'))
+    yield Case(
+        'kube-state-metrics moves to a new pod',
+        [
+            *_container('steady-7c9f2', [], until, before=RESTARTS + 2, end=move),
+            *_container('steady-7c9f2', [], until, before=RESTARTS + 2, start=move, target=MOVED),
+            *_container('looping-7c9f2', old, until, end=move),
+            *_container('looping-7c9f2', new, until, before=len(old), start=move, target=MOVED),
+            *_container('firing-7c9f2', fired, until, end=move),
+            *_container('firing-7c9f2', [], until, before=RESTARTS, start=move, target=MOVED),
+        ],
+        [
+            Check(move - MARGIN, alert, [at_move]),
+            Check(move + MARGIN, alert, [at_move]),
+            Check(new[-1] + MARGIN, alert, [at_move, across]),
+            Check(until, alert, [at_move, across]),
+        ],
+    )
+    # kube-state-metrics restarts in place while a container's alert fires.
+    looping = [_minutes(5) * k for k in range(1, RESTARTS + 1)]
+    gap = looping[-1] + _minutes(5)
+    until = gap + RESTART + _minutes(10)
+    firing = [Alert(rule, _restarting('looping-7c9f2'))]
+    yield Case(
+        "kube-state-metrics restarts while a container's alert fires",
+        _container('looping-7c9f2', looping, until, gaps=[gap]),
+        [
+            Check(looping[-1] - MARGIN, alert),
+            Check(gap + RESTART / 2, alert, firing),
+            Check(gap + RESTART + MARGIN, alert, firing),
+        ],
+    )
+
+
+def _availability_cases(rule: Rule) -> Iterator[Case]:
+    alert = rule['alert']
+    pending = _pending(rule)
+    short = _minutes(5)
+    full = {dt.timedelta(0): 2.0}
+    until = short + pending + _minutes(15)
+    # A rollout that is making progress, which is back to full inside the
+    # progress deadline.
+    back = short + PROGRESS_DEADLINE
+    yield Case(
+        'a Deployment and a StatefulSet each roll out',
+        [
+            *_replicas('deployment', 2, {**full, short: 1, back: 2}, until),
+            *_replicas('statefulset', 2, {**full, short: 1, back: 2}, until),
+        ],
+        [Check(at, alert) for at in (back - MARGIN, short + pending + MARGIN, until)],
+    )
+    both = [
+        Alert(rule, {'namespace': 'app', 'deployment': 'web'}),
+        Alert(rule, {'namespace': 'app', 'statefulset': 'web'}),
+    ]
+    yield Case(
+        'a Deployment and a StatefulSet each stay short',
+        [
+            *_replicas('deployment', 2, {**full, short: 1}, until),
+            *_replicas('statefulset', 2, {**full, short: 0}, until),
+        ],
+        [Check(short + pending - MARGIN, alert), Check(short + pending + MARGIN, alert, both)],
+    )
+    yield Case(
+        'kube-state-metrics restarts while a Deployment and a StatefulSet are short',
+        [
+            *_replicas('deployment', 2, {**full, short: 1}, until, gaps=[short + _minutes(5)]),
+            *_replicas('statefulset', 2, {**full, short: 0}, until, gaps=[short + _minutes(5)]),
+        ],
+        [Check(short + pending - MARGIN, alert), Check(short + pending + MARGIN, alert, both)],
     )
 
 
@@ -1933,6 +2289,7 @@ SCHEDULED_JOB_PARTS = (
 FAMILIES: Mapping[str, Family] = {
     'alert-channel': Family(alert_channel),
     'nodes': Family(nodes),
+    'workloads': Family(workloads, parts=('', DAY)),
     'backup-freshness': Family(backup_freshness),
     'metrics-store': Family(metrics_store),
     SCHEDULED_JOBS_GROUP: Family(scheduled_jobs, parts=SCHEDULED_JOB_PARTS),

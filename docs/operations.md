@@ -2392,7 +2392,9 @@ entry says which label tells one row's alert from another's: the
 scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
 `<Job>Failed`, by the alert's `namespace` and `cronjob` (§4);
 `BackupStale`, by its `class` and the backup's `namespace` and `name`;
-`ScrapeTargetDown`, by its `job`. An alert of any other tier names a
+`ScrapeTargetDown`, by its `job`; `ContainerRestarting`, by its
+`namespace`, `pod` and `container`; `WorkloadUnavailable`, by its
+`namespace` and its `deployment` or `statefulset`. An alert of any other tier names a
 section that says what it means. The alerts a workflow raises through
 the dispatch intake name a section of their own document, which
 `tests/test_conventions.py` holds to one that exists.
@@ -2416,6 +2418,8 @@ the dispatch intake name a section of their own document, which
 | §10.2 here | `AuthCanaryStale`, `AuthCanaryFailed` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
 | §12.1 here | `VolumeSpotRestoreStale`, `VolumeSpotRestoreFailed` |
+| §13.1 here | `ContainerRestarting` |
+| §13.2 here | `WorkloadUnavailable` |
 | cluster/storage.md §5 | `BackupStale` |
 | physical/state-backend.md §6, an entry each | `StateBackendCertificateStale`, `StateBackendCertificateFailed`; `StateBackendDumpsStale`, `StateBackendDumpsFailed` |
 | physical/state-backend.md §7.6 | `StateUpkeepStale`, `StateUpkeepFailed` |
@@ -2436,6 +2440,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The authentication canary (a run the gate did not refuse, or a canary gone stale) | §10.2 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
 | The volumes (a spot-restore that failed, found a copy torn, or went stale) | §12 here |
+| The workloads (a container that keeps restarting; a Deployment or StatefulSet short of the replicas it asks for) | §13 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | architecture.md §4.3; the contract, the dead-man and the entry for alertmanager's failing notifications are §4 here |
 | CI alerts (a red `checks` or `images` run; a drift diff) | framework/ci.md §3.1 and §3.2 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's block-volume series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
@@ -4025,3 +4030,105 @@ claim's size.
    run,
    `mise x -- kubectl -n <namespace> create job --from=cronjob/<name>-spot-restore <name>-spot-restore-manual-<stamp>`,
    reads it without waiting for the next week.
+
+## 13. The workloads' playbooks
+
+What to do when a container or a workload the cluster runs does not
+stay up. The workload family of `components.monitoring.rules` reads
+the series kube-state-metrics publishes for every pod, Deployment and
+StatefulSet in the cluster, whatever program or chart declared it
+([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
+item 6). The commands below run from the root of the checkout, with
+`<namespace>`, `<pod>`, `<container>` and `<name>` the alert's labels.
+
+### 13.1 A container keeps restarting
+
+**Trigger: `ContainerRestarting`**, `actionable`. A container restarted
+three times within a day (`RESTARTS` and `RESTART_WINDOW`). The alert's
+`namespace`, `pod` and `container` name it; `owner_kind` and
+`owner_name` name its pod's controller, which for a Deployment's pod is
+a `ReplicaSet` named after the Deployment and a hash, and which is empty
+for a pod with no controller; `reason` is the reason its last run
+ended. It fires at the evaluation that counts the third restart, and
+resolves when the first of the three leaves the day, or a few minutes
+after the pod is gone, so a rollout that replaces the pod resolves it.
+
+**Gist**:
+
+1. **Read the last run.**
+   `mise x -- kubectl -n <namespace> describe pod <pod>` gives the
+   container's last state, its exit code and the pod's events, and
+   `mise x -- kubectl -n <namespace> logs <pod> -c <container> --previous`
+   the last run's log. The steps below go by the `reason`.
+2. **`OOMKilled`: the container used more memory than its limit.** Read
+   its working set over the day, `container_memory_working_set_bytes`
+   under the alert's `namespace`, `pod` and `container`, against the
+   limit
+   `mise x -- kubectl -n <namespace> get pod <pod> -o jsonpath='{.spec.containers[?(@.name=="<container>")].resources}'`
+   shows. Usage that climbs until each kill is a leak, or a load the
+   container was never sized for. Usage that never nears the limit is
+   the node out of memory, its kernel choosing the container to kill:
+   the kernel log of the pod's node, `mise x -- talosctl -n <node> dmesg`,
+   says `Memory cgroup out of memory` for a container past its limit and
+   `Out of memory` for a node with none left. A container's request and limit are
+   declared by the component that declares it, sized from evidence
+   ([declarative/workloads.md](declarative/workloads.md) §1), and a
+   limit raised there lands with a previewed apply of its stack.
+3. **`Error`: the process exited with a status other than 0.** The
+   previous run's log says why. A liveness probe the container failed
+   kills it too, and the pod's events then list `Liveness probe failed`
+   ahead of each restart: a probe whose timeout the container outgrew
+   under load, or a container that stopped answering.
+4. **`Completed`: the process exited with status 0, and its pod
+   restarts it.** A process that leaves the foreground, or one that runs
+   once, in a pod whose restart policy is `Always`.
+5. **`ContainerCannotRun` or `StartError`: the runtime could not start
+   it.** The last state's message names what failed: a command or a
+   mount the image does not have.
+6. **Confirm**: the pod's restart count in
+   `mise x -- kubectl -n <namespace> get pod <pod>` stops growing, or a
+   rollout replaces the pod, and the alert resolves.
+
+### 13.2 A workload has fewer available replicas than it asks for
+
+**Trigger: `WorkloadUnavailable`**, `actionable`. A Deployment, which
+the alert's `deployment` label names, or a StatefulSet, which its
+`statefulset` label names, in the alert's `namespace`, has had fewer
+available replicas than its spec asks for, for fifteen minutes: one and
+a half of the ten minutes a Deployment that states no progress
+deadline of its own may go without progress before its controller
+reports the rollout failed (`PROGRESS_DEADLINE`). The deadline bounds a
+step of a rollout, not the whole of it: a step that
+replaces one replica and is making progress is back to full inside the
+hold, while a rollout that replaces several replicas in turn is short
+through every step, and raises the alert once those steps together
+outlast it.
+
+**Gist**:
+
+1. **Read the workload.**
+   `mise x -- kubectl -n <namespace> describe deployment <name>`, or
+   `statefulset <name>`, gives its conditions, its pods' selector and its
+   events. A Deployment's `Progressing` condition reads
+   `ProgressDeadlineExceeded` for a rollout that stalled, and a
+   `ReplicaFailure` condition, or a `FailedCreate` event on either kind,
+   is a pod that was never created: a refusal by admission, whose
+   message names the policy.
+2. **Read its pods.**
+   `mise x -- kubectl -n <namespace> get pods -o wide` with the selector
+   lists them, and `describe pod` each one that is not ready.
+   -   **`Pending`**: the scheduler's event says why. A claim bound to a
+       node that is not ready keeps its pod off every other node, which
+       is §3's case, beside `NodeNotReady`; requests no node has room
+       for are the workload's own sizing.
+   -   **`ErrImagePull` or `ImagePullBackOff`**: the image or its tag
+       does not exist at its registry, or the registry refused the pull.
+   -   **Running but not ready**: its readiness probe fails, and the
+       events say how. A container that restarts as well raises
+       `ContainerRestarting` beside this alert, whose reason is §13.1's.
+3. **Repair it in the component that declares it**, and land the repair
+   with a previewed apply of its stack. A chart's workload is repaired
+   in the values the component gives it.
+4. **Confirm**: `mise x -- kubectl -n <namespace> rollout status deployment/<name>`,
+   or `statefulset/<name>`, returns, and the alert resolves at the next
+   evaluation.
