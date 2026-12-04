@@ -1099,11 +1099,11 @@ The entire stack is deployed via Pulumi using multiple providers:
 
 ### 5.2 UDM Configuration: a device-files dynamic provider
 
-The UDM already has a proven declarative mechanism for what no API
-reaches: `~/.config/gw-config` (the retiring repo) pushed
-desired-state files idempotently over SSH (`deploy.sh`, `/data` +
-`on_boot.d` persistence model). Pulumi grows a small **dynamic provider
-that pushes those files itself**:
+What no API on the UDM reaches is delivered as files under `/data`,
+the one root a firmware update keeps; the scripts in `/data/on_boot.d`
+put back at boot whatever the device needs outside it
+(physical/gateway.md §1.2). Pulumi has a small **dynamic provider that
+pushes those files** idempotently over SSH:
 
 -   **Resource model**: a `DeviceFile` (path + content + owner/mode +
     optional post-apply hook such as `vtysh reload` or a container restart).
@@ -1161,17 +1161,16 @@ that pushes those files itself**:
     on_boot.d recovery scripts (pushed files that execute autonomously
     at firmware updates — Pulumi need not be present at boot), caddy
     config, and device-side secrets (from Pulumi config secrets).
-    **The gw-config repo retires** with a pointer commit (the old-tracker rule) — one
-    source of truth per device. What survives outside Pulumi is the
-    host's scheduled jobs that *read* the device: the pull (periodic
-    UniFi-autobackup and config-snapshot retrieval) and the daily
-    check of the device against the declaration. They are scheduled
-    jobs, not desired state, and run from yadm-managed timers on the
-    homelab host (physical/gateway.md §1.6). Firewall-rule needs
-    (e.g. the qbittorrent v6 pinhole, §3.5) go through the bridged
-    unifi provider (§5.1), not this one — unless zone-policy support
-    there fails verification, in which case this provider grows the
-    `UnifiFirewallPolicy` fallback resource (§5.1).
+    No other tracker writes the device — one source of truth per
+    device. What lives outside Pulumi is the host's scheduled jobs
+    that *read* the device: the pull of the controller's autobackups,
+    and the daily check of the device against the declaration. They
+    are scheduled jobs, not desired state, and run from yadm-managed
+    timers on the homelab host (physical/gateway.md §1.6).
+    Firewall-rule needs (e.g. the qbittorrent v6 pinhole, §3.5) go
+    through the bridged unifi provider (§5.1), not this one — unless
+    zone-policy support there fails verification, in which case this
+    provider grows the `UnifiFirewallPolicy` fallback resource (§5.1).
 -   **Images: Pulumi pins and deploys, CI builds.** Image *building* stays
     in the CI of homelab-containers (renovate keeps bases fresh; builds are
     slow, cache-dependent, and don't belong inside `pulumi up` —
