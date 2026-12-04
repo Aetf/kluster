@@ -80,13 +80,12 @@ def doors(
     exposure: Exposure,
     image: ImagePin,
     fronts: Fronts,
-    zone_ids: pulumi.Input[Mapping[str, str]],
     opts: pulumi.ResourceOptions | None = None,
 ) -> StaticSite:
     """The doors' static site: `CONTENT` from the NAS, each name reading its own directory, and no documents.
 
     `exposure` is the doors' row of the census, route rows alone; `image` is the
-    server's pin, and `fronts` and `zone_ids` are what the program read for
+    server's pin, and `fronts` is what the program read for
     `expose`. The providers arrive in `opts`: the Kubernetes provider for the
     cluster's objects and the Cloudflare one for its records.
     """
@@ -96,7 +95,6 @@ def doors(
         source=NasSource(CONTENT),
         image=image,
         fronts=fronts,
-        zone_ids=zone_ids,
         directories=directories(exposure),
         documents={},
         opts=opts,

@@ -56,7 +56,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.certificates import ISSUER
 from kluster.conventions.routes import Exposure, Port, PortRedirect, unwrapped
@@ -143,16 +143,14 @@ class Stdiscosrv(Component, pulumi_type='kluster:apps:Stdiscosrv'):
     """The discovery server's namespace, its certificate, its Deployment, and what its exposure derives.
 
     `exposure` is its row of the census, one raw port on TCP dialed at a name,
-    and any redirect to it; `image` is the pin it runs, and `fronts` and
-    `zone_ids` what the program read for `expose`. The providers arrive in
-    `opts`: the Kubernetes provider for the cluster's objects and the
-    Cloudflare one for its records.
+    and any redirect to it; `image` is the pin it runs, and `fronts` what the
+    program read for `expose`. The providers arrive in `opts`: the Kubernetes
+    provider for the cluster's objects and the Cloudflare one for its records.
     """
 
     namespace: ApplicationNamespace
     certificate: crds.cert_manager.v1.Certificate
     deployment: k8s.apps.v1.Deployment
-    exposed: Exposed
 
     def __init__(
         self,
@@ -161,7 +159,6 @@ class Stdiscosrv(Component, pulumi_type='kluster:apps:Stdiscosrv'):
         exposure: Exposure,
         image: ImagePin,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
@@ -219,14 +216,13 @@ class Stdiscosrv(Component, pulumi_type='kluster:apps:Stdiscosrv'):
             ),
             opts=self.child_opts(),
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=None,
             selector=LABELS,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

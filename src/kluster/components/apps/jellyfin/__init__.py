@@ -129,7 +129,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import GPU_HOLD, Backend, Exposed, Fronts, declared_constraints, expose, issuer_aliases
+from kluster.components.apps import GPU_HOLD, Backend, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.storage import (
     Claim,
     Database,
@@ -298,14 +298,13 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
     """The media server: its namespace, its claims, its network configuration, its Deployment, and its exposure.
 
     `exposure` is its row of the census, its interface's route and its
-    discovery port; `client` its row of the single sign-on census, and
-    `issuer` the portal's issuer, whose name its pod reaches at the issuer's
-    addresses. `image` is the server's pin, `writer_key` the namespace's
-    sealed writer key as the program read it, `spot_restore` the images its
-    claim's weekly drill runs, and `fronts` and `zone_ids`
-    what the program read for `expose`. The providers arrive in `opts`: the
-    Kubernetes provider for the cluster's objects and the Cloudflare one for
-    its records.
+    discovery port; `client` its row of the single sign-on census, and `issuer`
+    the portal's issuer, whose name its pod reaches at the issuer's addresses.
+    `image` is the server's pin, `writer_key` the namespace's sealed writer key
+    as the program read it, `spot_restore` the images its claim's weekly drill
+    runs, and `fronts` what the program read for `expose`. The providers arrive
+    in `opts`: the Kubernetes provider for the cluster's objects and the
+    Cloudflare one for its records.
     """
 
     namespace: ApplicationNamespace
@@ -316,7 +315,6 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
     gpu: GpuRequest
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
-    exposed: Exposed
 
     def __init__(
         self,
@@ -329,7 +327,6 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
         writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
@@ -403,14 +400,13 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
             ),
             opts=self.child_opts(),
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=Backend(service=self.service.metadata.name, port=HTTP_PORT),
             selector=LABELS,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

@@ -16,6 +16,7 @@ fields of a Cloudflare record.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from ipaddress import IPv4Address, IPv6Address
 from typing import Any
 
@@ -91,6 +92,10 @@ BALANCER_V6 = '2001:db8::10'
 WORKER_GUA = '2001:db8:70::10'
 
 
+#: Each zone's identifier, as the program reads them from the `dns` stack:
+#: the primary, and the zone the website's `www` is published in.
+ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id', 'a.example': 'a-examples-zone-id'}
+
 FRONTS = Fronts(
     internet=InternetPoolMembers(
         node_private_ips=NODE_PRIVATE_IPS,
@@ -100,11 +105,8 @@ FRONTS = Fronts(
         balancer_v6=BALANCER_V6,
     ),
     worker_gua=WORKER_GUA,
+    zone_ids=ZONE_IDS,
 )
-
-#: Each zone's identifier, as the program reads them from the `dns` stack:
-#: the primary, and the zone the website's `www` is published in.
-ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id', 'a.example': 'a-examples-zone-id'}
 
 #: The applications this suite exposes, one per shape, by the namespace each
 #: is declared in.
@@ -152,14 +154,13 @@ async def exposed() -> Recorder:
             after=(),
         )
         for application, exposure in EXPOSURES.items():
-            _ = expose(
+            expose(
                 application,
                 exposure,
                 namespace=application,
                 backend=Backend(service=application, port=8080),
                 selector=selector(application),
                 fronts=FRONTS,
-                zone_ids=ZONE_IDS,
             )
     return monitor
 
@@ -348,17 +349,15 @@ async def test_an_exposure_whose_only_route_rows_are_redirects_needs_no_backend(
     """A redirect forwards to nothing, so an application reached otherwise at a raw port alone names no Service."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
-        exposed = expose(
+        expose(
             'find',
             EXPOSURES['find'],
             namespace='find',
             backend=None,
             selector=selector('find'),
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
 
-    assert len(exposed.http_routes) == 2
     assert len(in_namespace(monitor, HTTP_ROUTE, 'find')) == 2
 
 
@@ -370,14 +369,13 @@ def test_a_passthrough_is_refused_naming_its_host_and_where_its_reach_is_decided
     exposure = Exposure(routes=(Passthrough('peer', internet=Direct('clients present a certificate'), lan=REWRITE),))
 
     with pytest.raises(PassthroughRefused, match=r"'peer'.*kluster-ops#723"):
-        _ = expose(
+        expose(
             'peer',
             exposure,
             namespace='peer',
             backend=Backend(service='peer', port=8080),
             selector=None,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
 
 
@@ -396,36 +394,32 @@ def test_two_apex_rows_in_one_exposure_are_refused() -> None:
     exposure = Exposure(routes=(Apex(('a.example',)), Apex(('b.example',))))
 
     with pytest.raises(ValueError, match='one apex row'):
-        _ = expose(
+        expose(
             'site',
             exposure,
             namespace='site',
             backend=Backend(service='site', port=8080),
             selector=None,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
 
 
 def test_an_exposure_with_route_rows_and_no_backend_is_refused() -> None:
     with pytest.raises(ValueError, match='needs the Service'):
-        _ = expose(
-            'dav', EXPOSURES['dav'], namespace='dav', backend=None, selector=None, fronts=FRONTS, zone_ids=ZONE_IDS
-        )
+        expose('dav', EXPOSURES['dav'], namespace='dav', backend=None, selector=None, fronts=FRONTS)
 
 
 @pytest.mark.parametrize('pods', [None, {}], ids=['none', 'empty'])
 def test_an_exposure_with_ports_and_no_pods_named_is_refused(pods: dict[str, str] | None) -> None:
     """An empty selector picks every pod in the namespace, and the port's allow would open them all to the world."""
     with pytest.raises(ValueError, match='needs the pods'):
-        _ = expose(
+        expose(
             'cache',
             EXPOSURES['cache'],
             namespace='cache',
             backend=None,
             selector=pods,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
 
 
@@ -759,16 +753,14 @@ async def test_a_zone_the_identifiers_lack_stops_the_run_naming_it() -> None:
     _ = await run_with(Recorder(), stack='apps')
     with pytest.raises(ValueError, match=r"none for 'a\.example'"):
         async with declaring():
-            exposed = expose(
+            expose(
                 'site',
                 EXPOSURES['site'],
                 namespace='site',
                 backend=Backend(service='site', port=8080),
                 selector=None,
-                fronts=FRONTS,
-                zone_ids={conventions.ZONE_PRIMARY: ZONE_IDS[conventions.ZONE_PRIMARY]},
+                fronts=replace(FRONTS, zone_ids={conventions.ZONE_PRIMARY: ZONE_IDS[conventions.ZONE_PRIMARY]}),
             )
-            _ = await exposed.records[0].zone_id.future()
 
 
 def test_two_exposures_that_publish_one_name_are_refused_naming_it() -> None:

@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from exposure_fronts import FRONTS
+
 from kluster import conventions
-from kluster.components.apps import Fronts
 from kluster.components.apps.golinks import NAME, Golinks
 from kluster.components.apps.storage import SpotRestoreImages
-from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import (
     BARE,
     Exposure,
@@ -17,18 +17,6 @@ from kluster.conventions.routes import (
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
-
-FRONTS = Fronts(
-    internet=InternetPoolMembers(
-        node_private_ips={'cp-1': '10.0.1.11'},
-        node_guas={'cp-1': '2001:db8:1::11'},
-        dedicated_vip='10.0.1.99',
-        balancer_v4='203.0.113.10',
-        balancer_v6='2001:db8::10',
-    ),
-    worker_gua='2001:db8:70::10',
-)
-ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id'}
 
 #: A home route with its bare label, as golinks is used.
 LINKS = Exposure(routes=(Route('gl-links', lan=BARE),))
@@ -57,6 +45,5 @@ def declared() -> Sequence[Component]:
             writer_key=WRITER_KEY,
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         ),
     )

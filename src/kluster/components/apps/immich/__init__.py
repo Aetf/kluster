@@ -120,14 +120,13 @@ from kluster import conventions
 from kluster.components.apps import (
     GPU_HOLD,
     Backend,
-    Exposed,
     Fronts,
     declared_constraints,
     exim,
     expose,
     issuer_aliases,
 )
-from kluster.components.apps.database import Database, Drill, Recovery, Resources, database
+from kluster.components.apps.database import Drill, Recovery, Resources, database
 from kluster.components.apps.immich import watchdog
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
@@ -668,18 +667,17 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
 
     `exposure` is its row of the route census and `client` its row of the
     single sign-on census; `issuer` is the portal's issuer, whose URL the
-    configuration names and whose name the server's pod reaches at the
-    issuer's addresses (`issuer_aliases`). `server_image`,
-    `ml_image`, `redis_image`, `exporter_image`, `database_image` and
-    `drill_image` are the pins it runs. `redis` and `config` are the
-    ciphertexts `kluster.lib.k8s.sealed_ciphertext` reads for the ported
-    Secrets `REDIS` and `CONFIG`; `recovery` the one it reads for `RECOVERY`,
-    which the recovery layer reads (above). `writer_key` is the namespace's
-    sealed writer key
-    of the barman family, which the database's archive is written with.
-    `fronts` and `zone_ids` are what the program read for `expose`. The
-    providers arrive in `opts`: the Kubernetes provider for the cluster's
-    objects and the Cloudflare one for its record.
+    configuration names and whose name the server's pod reaches at the issuer's
+    addresses (`issuer_aliases`). `server_image`, `ml_image`, `redis_image`,
+    `exporter_image`, `database_image` and `drill_image` are the pins it runs.
+    `redis` and `config` are the ciphertexts
+    `kluster.lib.k8s.sealed_ciphertext` reads for the ported Secrets `REDIS`
+    and `CONFIG`; `recovery` the one it reads for `RECOVERY`, which the
+    recovery layer reads (above). `writer_key` is the namespace's sealed writer
+    key of the barman family, which the database's archive is written with.
+    `fronts` is what the program read for `expose`. The providers arrive in
+    `opts`: the Kubernetes provider for the cluster's objects and the
+    Cloudflare one for its record.
     """
 
     namespace: ApplicationNamespace
@@ -688,15 +686,12 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
     gpu: GpuRequest
     library: NasClaim
     cache: Claim
-    database: Database
     redis: k8s.apps.v1.Deployment
     redis_service: k8s.core.v1.Service
     machine_learning: k8s.apps.v1.Deployment
     ml_service: k8s.core.v1.Service
     server: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
-    watchdog: watchdog.Watchdog
-    exposed: Exposed
 
     def __init__(
         self,
@@ -716,7 +711,6 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         recovery: Ciphertext,
         writer_key: Ciphertext,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
@@ -758,7 +752,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             constraints=self.constraints & GPU_HOLD,
             opts=behind,
         )
-        self.database = database(
+        database(
             f'{name}-database',
             DATABASE,
             _DATABASE_GIB,
@@ -816,7 +810,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             reload=True,
         )
         self.service = self._service(f'{name}-server', SERVER_SERVICE, SERVER_LABELS, SERVER_PORT, 'http', namespace)
-        self.watchdog = watchdog.job_slot_watchdog(
+        watchdog.job_slot_watchdog(
             f'{name}-watchdog',
             namespace=NAMESPACE,
             image=server_image,
@@ -828,14 +822,13 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             constraints=self.constraints,
             opts=behind,
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=Backend(service=self.service.metadata.name, port=SERVER_PORT),
             selector=None,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

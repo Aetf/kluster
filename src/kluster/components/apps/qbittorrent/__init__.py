@@ -94,7 +94,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, BulkEgress, Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, BulkEgress, Fronts, declared_constraints, expose
 from kluster.components.apps.qbittorrent import seedwatch as seedwatch_app
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Seedwatch
 from kluster.components.apps.qbittorrent.settings import FromEnvironment, OwnedSetting
@@ -269,8 +269,8 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
     pins they run, `api_key` the ciphertext the program read for
     `conventions.sealed.QBITTORRENT_API_KEY`, `writer_key` the namespace's
     sealed writer key as the program read it, which both claims' repositories
-    take, `spot_restore` the images both claims' weekly drills run, and `fronts` and
-    `zone_ids` what the program read for `expose`. The providers arrive in
+    take, `spot_restore` the images both claims' weekly drills run, and
+    `fronts` what the program read for `expose`. The providers arrive in
     `opts`: the Kubernetes provider for the cluster's objects and the
     Cloudflare one for its records.
     """
@@ -282,7 +282,6 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
     settings: k8s.core.v1.ConfigMap
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
-    exposed: Exposed
     seedwatch: Seedwatch
 
     def __init__(
@@ -298,7 +297,6 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
         writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
@@ -368,14 +366,13 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             ),
             opts=self.child_opts(),
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=Backend(service=self.service.metadata.name, port=HTTP_PORT),
             selector=LABELS,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
         self.seedwatch = Seedwatch(
@@ -391,7 +388,6 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             writer_key=writer_key,
             spot_restore=spot_restore,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

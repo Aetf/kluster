@@ -39,15 +39,14 @@ from apps_splitpro import (
     DATABASE_WRITER_KEY_DATA,
     DRILL_IMAGE,
     EXPOSURE,
-    FRONTS,
     IMAGE,
     RECEIPTS_WRITER_KEY,
     RECEIPTS_WRITER_KEY_DATA,
     RECOVERY_CIPHERTEXT,
     RECOVERY_DATA,
     SPOT_RESTORE,
-    ZONE_IDS,
 )
+from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
@@ -109,7 +108,6 @@ def declare(
         receipts_writer_key=RECEIPTS_WRITER_KEY,
         spot_restore=SPOT_RESTORE,
         fronts=FRONTS,
-        zone_ids=ZONE_IDS,
     )
 
 

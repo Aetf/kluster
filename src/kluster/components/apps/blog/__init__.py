@@ -34,8 +34,6 @@ namespace's `restricted` level admits the pod as the site declares it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-
 import pulumi
 
 from kluster import conventions
@@ -77,7 +75,6 @@ def blog(
     image: ImagePin,
     sync: ImagePin,
     fronts: Fronts,
-    zone_ids: pulumi.Input[Mapping[str, str]],
     opts: pulumi.ResourceOptions | None = None,
 ) -> StaticSite:
     """Declare the blog: its static site, pulling `BRANCH` of `REPOSITORY`, with Matrix's delegation at its apex.
@@ -87,7 +84,7 @@ def blog(
     name; `matrix` is the homeserver's row of the single sign-on census, which
     the delegation names. `image` is the server's pin,
     `versions:image-static-site`, and `sync` git-sync's,
-    `versions:image-static-site-git-sync`. `fronts` and `zone_ids` are what
+    `versions:image-static-site-git-sync`. `fronts` is what
     the program read for `expose`. The providers arrive in `opts`: the
     Kubernetes provider for the cluster's objects and the Cloudflare one for
     its records.
@@ -99,7 +96,6 @@ def blog(
         source=GitSource(REPOSITORY, BRANCH, sync),
         image=image,
         fronts=fronts,
-        zone_ids=zone_ids,
         directories={},
         documents=delegation(matrix),
         opts=opts,

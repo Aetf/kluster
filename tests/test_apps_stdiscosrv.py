@@ -17,7 +17,8 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from apps_stdiscosrv import EXPOSURE, FIND, FRONTS, IMAGE, ZONE_IDS
+from apps_stdiscosrv import EXPOSURE, FIND, IMAGE
+from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
@@ -51,7 +52,7 @@ async def declared() -> Recorder:
     """The discovery server, as the `apps` program declares it."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
-        _ = Stdiscosrv('stdiscosrv', exposure=EXPOSURE, image=IMAGE, fronts=FRONTS, zone_ids=ZONE_IDS)
+        _ = Stdiscosrv('stdiscosrv', exposure=EXPOSURE, image=IMAGE, fronts=FRONTS)
     return monitor
 
 
@@ -238,7 +239,7 @@ def test_the_server_carries_a_limit_of_cpu_and_of_memory(declared: Recorder) -> 
 
 
 def declare(exposure: Exposure) -> None:
-    _ = Stdiscosrv('stdiscosrv', exposure=exposure, image=IMAGE, fronts=FRONTS, zone_ids=ZONE_IDS)
+    _ = Stdiscosrv('stdiscosrv', exposure=exposure, image=IMAGE, fronts=FRONTS)
 
 
 @pytest.mark.parametrize(

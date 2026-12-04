@@ -30,7 +30,8 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_hath import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, FINAL, FRONTS, IMAGE, SERVE, ZONE_IDS
+from apps_hath import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, FINAL, IMAGE, SERVE
+from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
@@ -63,7 +64,6 @@ def declare(**changed: Any) -> None:
         'login': CIPHERTEXT,
         'stage': FINAL,
         'fronts': FRONTS,
-        'zone_ids': ZONE_IDS,
     } | changed
     _ = Hath('hath', **arguments)
 
@@ -191,7 +191,9 @@ def test_the_final_pass_is_waited_for_and_the_client_starts_behind_it(declared: 
 def test_the_cache_is_claimed_under_its_node_volumes_class_protected(declared: Recorder) -> None:
     """The class's allowed topology is the node carrying the volume, and the class retains a claim's data; the claim is protected too."""
     found = cache_claim(declared)
-    logical = next(it.name for it in declared.of_type(CLAIM))
+    (logical,) = [
+        it.name for it in declared.of_type(CLAIM) if it.inputs['metadata']['name'] == found['metadata']['name']
+    ]
 
     assert found['spec']['storageClassName'] == conventions.node_volume_class(hath_app.CACHE_VOLUME)
     assert declared.options_of(logical, CLAIM).protect is True

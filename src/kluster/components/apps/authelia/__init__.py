@@ -101,7 +101,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, Fronts, declared_constraints, expose
 from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, check_allow, gate_filter
@@ -737,7 +737,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     it reads for `conventions.sealed.AUTHELIA_STORAGE_KEY`, and `writer_key` the
     ciphertext of the namespace's sealed writer key, which the claim's backups
     carry, and `spot_restore` the images their weekly drill runs. `gated` is each namespace whose routes the gate guards, which the
-    grant names beside the canary's. `fronts` and `zone_ids` are what the
+    grant names beside the canary's. `fronts` is what the
     program read for `expose`; the canary dials the balancer's IPv4 among the
     fronts. The providers arrive in `opts`: the Kubernetes provider for the
     cluster's objects and the Cloudflare one for its record.
@@ -762,7 +762,6 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     canary_run: k8s.core.v1.ConfigMap
     canary: k8s.batch.v1.CronJob
     canary_rules: k8s.apiextensions.CustomResource
-    exposed: Exposed
 
     def __init__(
         self,
@@ -780,7 +779,6 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         spot_restore: SpotRestoreImages,
         gated: Sequence[str],
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         configuration = portal_configuration(exposure)
@@ -992,14 +990,13 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             opts=self.child_opts(),
         )
 
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=Backend(service=self.service.metadata.name, port=PORTAL.port),
             selector=None,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

@@ -70,8 +70,6 @@ class PostgresOperator(Component, pulumi_type='kluster:postgres:PostgresOperator
             namespace=self.namespace.metadata.name,
             opts=self.child_opts(depends_on=[*after, self.operator]),
         )
-        self.drill_admission = drill_admission(
-            f'{name}-restore-drill', opts=self.child_opts(depends_on=[*after, self.operator])
-        )
+        drill_admission(f'{name}-restore-drill', opts=self.child_opts(depends_on=[*after, self.operator]))
 
         self.register_outputs({})

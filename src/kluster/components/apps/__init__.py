@@ -3,10 +3,10 @@
 An application's component declares how it is reached with one call,
 `expose(exposure)`, which emits everything its `Exposure` row derives
 (`kluster.components.apps.exposure`). The base re-exports what every
-component reaches for there -- `expose`, what it returns (`Exposed`), the
-Service its routes forward to (`Backend`) and the fronts the program read
-(`Fronts`) -- so a component imports them from here; anything else an exposure
-derives is imported from that module.
+component reaches for there -- `expose`, the Service its routes forward to
+(`Backend`) and what the program read of other stacks for it (`Fronts`) -- so
+a component imports them from here; anything else an exposure derives is
+imported from that module.
 
 **Where an application's pods may run is the scheduler's**, within the
 constraints a fact about nodes or the component's own declaration forces
@@ -64,7 +64,7 @@ from ipaddress import IPv4Address, IPv6Address
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps.exposure import Backend, Exposed, Fronts, expose
+from kluster.components.apps.exposure import Backend, Fronts, expose
 from kluster.components.gpu import GPU_NODE, GPU_RESOURCE
 from kluster.conventions.routes import Exposure, SiteForward
 from kluster.lib.k8s import UNCONSTRAINED, ApplicationNamespace, Constraints, Keeper, at_home, kept
@@ -74,7 +74,6 @@ __all__ = (
     'UPLINK_DOWN',
     'Backend',
     'BulkEgress',
-    'Exposed',
     'Fronts',
     'declared_constraints',
     'expose',

@@ -1,8 +1,9 @@
-"""A zone and everything declared in it.
+"""A zone and everything declared in it, and the one conversion of a record into Cloudflare's.
 
-The component is the only place that knows Cloudflare's resource shapes:
-everywhere else a record is a `record.Record`, so adding a record is a data
-change and a provider upgrade is one file's problem.
+This module is the only place that knows Cloudflare's resource shapes:
+everywhere else a record is a `record.Record`, which `dns_record` declares as
+a `cloudflare.DnsRecord` in a zone, so adding a record is a data change and a
+provider upgrade is one file's problem.
 
 Two per-zone hygiene resources come with every zone rather than being
 opted into: DNSSEC, and the CAA records the census carries. Both are cheap,
@@ -20,7 +21,7 @@ import pulumi_cloudflare as cloudflare
 from kluster.components.dns.record import Record
 from putils import Component
 
-__all__ = ('ManagedZone',)
+__all__ = ('ManagedZone', 'dns_record')
 
 
 class ManagedZone(Component, pulumi_type='kluster:dns:ManagedZone'):
@@ -79,24 +80,43 @@ class ManagedZone(Component, pulumi_type='kluster:dns:ManagedZone'):
             key = record.resource_key
             if key in self.records:
                 raise ValueError(f'{zone}: two records share the state key {key!r}; give one an explicit key')
-            self.records[key] = cloudflare.DnsRecord(
-                f'{name}-{key}',
-                zone_id=self.zone.id,
-                name=record.fqdn(zone),
-                type=record.type,
-                content=record.content,
-                data=_data(record),
-                ttl=record.ttl,
-                proxied=record.proxied,
-                priority=record.priority,
-                comment=record.comment or None,
-                # Cloudflare refuses a record identical to one the zone holds,
-                # so a replacement that keeps the record's content, created
-                # before the delete, would fail.
-                opts=self.child_opts(delete_before_replace=True),
+            self.records[key] = dns_record(
+                f'{name}-{key}', record, zone=zone, zone_id=self.zone.id, opts=self.child_opts()
             )
 
         self.register_outputs({'zone_id': self.zone.id})
+
+
+def dns_record(
+    resource_name: str,
+    record: Record,
+    *,
+    zone: str,
+    zone_id: pulumi.Input[str],
+    opts: pulumi.ResourceOptions | None = None,
+) -> cloudflare.DnsRecord:
+    """`record` in `zone`, whose Cloudflare identifier is `zone_id`, as Cloudflare's resource.
+
+    The record's DNS fields and its comment go across, an empty comment as
+    none, and `unproxied` only as the `proxied` it derives; `key` names
+    nothing here, since the resource's name is the caller's. The record is
+    deleted before its replacement is created: Cloudflare refuses a record
+    identical to one the zone holds, so a replacement that keeps the
+    record's content, created first, would fail.
+    """
+    return cloudflare.DnsRecord(
+        resource_name,
+        zone_id=zone_id,
+        name=record.fqdn(zone),
+        type=record.type,
+        content=record.content,
+        data=_data(record),
+        ttl=record.ttl,
+        proxied=record.proxied,
+        priority=record.priority,
+        comment=record.comment or None,
+        opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(delete_before_replace=True)),
+    )
 
 
 def _data(record: Record) -> cloudflare.DnsRecordDataArgs | None:

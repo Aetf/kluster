@@ -83,7 +83,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.storage import (
     Claim,
@@ -261,14 +261,14 @@ def _retired(devices: Sequence[str]) -> tuple[str, ...]:
 class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
     """The NAS's syncthing instance: its namespace, its claims, its configuration, its Deployment, and its exposure.
 
-    `exposure` is its row of the census, its interface's route and its one
-    peer port; `discovery` is the discovery server's raw port, which the
-    instance announces to; `retired_devices` the device IDs the instance
-    drops. `image` and `config_image` are the pins of syncthing and of the
-    merge, `writer_key` the namespace's sealed writer key as the program read
-    it, `spot_restore` the images its claim's weekly drill runs, and `fronts` and `zone_ids` what the program read for `expose`. The
-    providers arrive in `opts`: the Kubernetes provider for the cluster's
-    objects and the Cloudflare one for its records.
+    `exposure` is its row of the census, its interface's route and its one peer
+    port; `discovery` is the discovery server's raw port, which the instance
+    announces to; `retired_devices` the device IDs the instance drops. `image`
+    and `config_image` are the pins of syncthing and of the merge, `writer_key`
+    the namespace's sealed writer key as the program read it, `spot_restore`
+    the images its claim's weekly drill runs, and `fronts` what the program
+    read for `expose`. The providers arrive in `opts`: the Kubernetes provider
+    for the cluster's objects and the Cloudflare one for its records.
     """
 
     namespace: ApplicationNamespace
@@ -277,7 +277,6 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
     config: k8s.core.v1.ConfigMap
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
-    exposed: Exposed
 
     def __init__(
         self,
@@ -291,7 +290,6 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
         writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
@@ -361,14 +359,13 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
             ),
             opts=self.child_opts(),
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=Backend(service=self.service.metadata.name, port=GUI_PORT),
             selector=LABELS,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

@@ -31,7 +31,6 @@ import pytest_asyncio
 from apps_syncthing import (
     DAV,
     DISCOVERY,
-    FRONTS,
     MERGE_IMAGE,
     PEER,
     RETIRED,
@@ -40,9 +39,9 @@ from apps_syncthing import (
     SYNC,
     SYNCTHING_IMAGE,
     WEBDAV_IMAGE,
-    ZONE_IDS,
     writer_key,
 )
+from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
 
@@ -99,7 +98,6 @@ async def declared() -> Recorder:
             writer_key=writer_key(syncthing_app.NAME),
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
         _ = WebDav(
             'webdav',
@@ -108,7 +106,6 @@ async def declared() -> Recorder:
             writer_key=writer_key(webdav_app.NAME),
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
     return monitor
 
@@ -128,7 +125,6 @@ async def tcp_only() -> Recorder:
             writer_key=writer_key(syncthing_app.NAME),
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
     return monitor
 
@@ -337,14 +333,12 @@ async def with_the_discovery_server() -> Recorder:
             writer_key=writer_key(syncthing_app.NAME),
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
         _ = Stdiscosrv(
             'stdiscosrv',
             exposure=discovery,
             image=ImagePin('registry.example.invalid/discosrv', 'v9.9.9', f'sha256:{"3" * 64}'),
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
     return monitor
 
@@ -502,7 +496,6 @@ def declare_syncthing(**changed: Any) -> None:
         'writer_key': writer_key(syncthing_app.NAME),
         'spot_restore': SPOT_RESTORE,
         'fronts': FRONTS,
-        'zone_ids': ZONE_IDS,
     } | changed
     _ = Syncthing('syncthing', **arguments)
 
