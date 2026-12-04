@@ -19,10 +19,9 @@ anyone. Asked for any other checkout -- one a case built under its `tmp_path`
 A case that needs the running checkout's layer opens a block of its own over
 the closed one, `opened`, on a directory the case owns. The drills, which read
 and rotate the operator's kit, open no layer: `live` hands back the one
-variable that names the kit, which lives outside every checkout. A named
-module rather than part of `conftest`, because test modules import from it and
-`conftest` is not a name an import can aim at -- the reason `memory_keyring` is
-one.
+variable that names the kit. A named module rather than part of `conftest`,
+because test modules import from it and `conftest` is not a name an import can
+aim at -- the reason `memory_keyring` is one.
 
 The one slot outside the checkout, the workstation's kubeconfig, is closed the
 same way: `kluster.lib.workstation.kubeconfig` is replaced, and asked while the

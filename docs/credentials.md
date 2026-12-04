@@ -483,12 +483,11 @@ itself is self-service (§4.3).
     home to fire must not lose the recovery root (the same reasoning
     that keeps backups off the OCI tenancy). The master copy of the
     database is **one file in the operator's synced folder**, where the
-    `credentials` scripts read and write it, and no workstation keeps a
-    copy or a link in its checkout. Each workstation's environment names
-    the file with `$KLUSTER_KDBX`, set outside this repository; `--kdbx`
-    names another for one run, and a command that opens the kit with
-    neither is refused rather than guessing a path (§4). Re-issuing the
-    kit is a copy onto both sticks.
+    `credentials` scripts read and write it. Each workstation's
+    environment names the file with `$KLUSTER_KDBX`, set outside this
+    repository; `--kdbx` names another for one run, and a command that
+    opens the kit with neither is refused rather than guessing a path
+    (§4). Re-issuing the kit is a copy onto both sticks.
 -   **Row shape**: `seeds/<name>`, one group deep. `UserName` holds the
     credential's public identifier — the half that appears in a console
     and is not a secret — and the secret is the entry's `Password`
@@ -1381,8 +1380,8 @@ rotating that row means.
 Two global options sit in front of every subject. `--kdbx` names the
 kit, and `$KLUSTER_KDBX` names it where `--kdbx` is not given; a command
 that opens the kit with neither is refused, naming both, because the kit
-is one file in the operator's synced folder (§2.1) and no checkout holds
-a default for it. `--kdbx` is for a kit other than that one: a stick out
+is one file in the operator's synced folder (§2.1), and only those two
+say where. `--kdbx` is for a kit other than that one: a stick out
 of its envelope, or a successor being checked. `--escrow` names the
 registry directory (otherwise this checkout's `escrow/`), for a registry
 in a second clone.
@@ -1675,7 +1674,7 @@ passphrase's two and the model gates' key's `recover`.
     environment of every later run, so no stage below prepares a shell.
     A second workstation that holds the kit fills the same slot once with
     `credentials derived pulumi-passphrase recover`, and one that does not
-    hold the kit gets it in the copied `.credentials/` directory (§4.4).
+    hold the kit gets the slot in the copied `.credentials/` directory (§4.4).
     A kit that predates the escrow carries a live passphrase already and
     uses `import` here instead (§4.2), which escrows that value rather
     than replacing it.
@@ -2289,9 +2288,9 @@ console errand.
 
 Everything local a checkout needs lives in one git-ignored directory
 beside `mise.toml`, so a second machine is a clone plus a copy. The kit
-is not in it: the kit is one file in the operator's synced folder, which
-each workstation's environment names with `$KLUSTER_KDBX` (§2.1). The
-one slot outside the directory is the kubeconfig's, below the table:
+is one file in the operator's synced folder, which each workstation's
+environment names with `$KLUSTER_KDBX` (§2.1). The one slot outside the
+directory is the kubeconfig's, below the table:
 
 | `.credentials/` | What it is | Written by |
 | --- | --- | --- |

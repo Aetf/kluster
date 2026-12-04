@@ -173,13 +173,12 @@ def test_a_checkout_reached_through_a_symlink_still_has_its_tree_narrowed(
 
 
 def test_a_directory_outside_the_credentials_tree_is_left_as_it_is(checkout: Path) -> None:
-    # A kit may sit anywhere the operator points it, and the directory it sits
-    # in is theirs.
-    elsewhere = checkout / 'media'
+    # A directory outside the tree is the operator's, at the mode they gave it.
+    elsewhere = checkout / 'elsewhere'
     elsewhere.mkdir()
     elsewhere.chmod(0o755)
 
-    made = workstation.secret_dir(elsewhere / 'kit')
+    made = workstation.secret_dir(elsewhere / 'new')
 
     assert _mode(elsewhere) == 0o755
     assert _mode(made) == 0o700
@@ -194,9 +193,9 @@ def test_a_link_out_of_the_credentials_tree_does_not_carry_the_narrowing_with_it
     media.chmod(0o755)
     tree = workstation.slots(checkout)
     tree.mkdir(mode=0o700)
-    (tree / 'kit').symlink_to(media, target_is_directory=True)
+    (tree / 'link').symlink_to(media, target_is_directory=True)
 
-    _ = workstation.secret_dir(tree / 'kit')
+    _ = workstation.secret_dir(tree / 'link')
 
     assert _mode(media) == 0o755
 

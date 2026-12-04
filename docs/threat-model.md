@@ -99,9 +99,10 @@ Every local Claude Code session. They hold what the operator's user can
 read on the workstation:
 
 -   `.credentials/` (credentials.md §4.4): the passphrase slots, the
-    state backend's `operator` bundle, the libvirt identity, the account
-    roots' token files on a machine with no desktop secret store, and
-    the kit where the workstation keeps one;
+    state backend's `operator` bundle, the libvirt identity, and the
+    account roots' token files on a machine with no desktop secret store;
+-   the kit, one file in the operator's synced folder, which
+    `$KLUSTER_KDBX` names (credentials.md §2.1);
 -   the desktop secret store, which holds the account roots
     (credentials.md §2), the operator passphrase, and, wherever
     `credentials kit password remember` has run, the kit's master

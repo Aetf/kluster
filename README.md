@@ -79,9 +79,8 @@ file, and the bundle's three certificates travel beside it as `PGSSLROOTCERT`,
 `PGSSLCERT` and `PGSSLKEY`, which `mise.toml` derives from the slot of whichever
 checkout it runs in (docs/physical/state-backend.md §3).
 
-The seed kit is not in that directory: the kit is one file in the operator's synced
-folder, and a machine that opens it sets `$KLUSTER_KDBX` to its path there
-(docs/credentials.md §2.1).
+The seed kit is one file in the operator's synced folder, and a machine that
+opens it sets `$KLUSTER_KDBX` to its path there (docs/credentials.md §2.1).
 
 On a machine that holds the kit, `credentials derived pulumi-passphrase recover`
 writes the stack passphrase's slot, `credentials derived physical-passphrase
