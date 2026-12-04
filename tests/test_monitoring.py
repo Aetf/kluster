@@ -3575,6 +3575,7 @@ def _check_pod(run: Run, row: schedule.ScheduledJob) -> dict[str, Any]:
 CHECKS = {
     schedule.STATE_BACKEND_DUMPS: 'versions:image-state-backend-dumps',
     schedule.STATE_BACKEND_CERTIFICATE: 'versions:image-oci-sdk',
+    schedule.STATE_BACKEND_CHECKPOINT: 'versions:image-oci-sdk',
 }
 
 
@@ -3583,8 +3584,12 @@ def test_each_check_runs_its_pin_on_the_code_its_config_map_carries(
     applied: Run, tmp_path: Path, row: schedule.ScheduledJob
 ) -> None:
     """The image is the runtime alone; the code and the settings arrive as files of the mounted ConfigMap."""
-    from kluster.components.monitoring import state_backend, state_backend_check
+    from kluster.components.monitoring import state_backend, state_backend_check, state_backend_checkpoint
 
+    readers = {
+        state_backend.SETTINGS_FILE: state_backend_check.Settings.read,
+        state_backend.CHECKPOINT_SETTINGS_FILE: state_backend_checkpoint.Settings.read,
+    }
     pod = _check_pod(applied, row)
     (configmap,) = _named(applied, CONFIGMAP, state_backend.CHECKS_CONFIGMAP)
     (container,) = pod['containers']
@@ -3598,10 +3603,10 @@ def test_each_check_runs_its_pin_on_the_code_its_config_map_carries(
     assert container['image'] == VERSIONS_CONFIG[CHECKS[row]]
     assert files
     for name in files:
-        if name == state_backend.SETTINGS_FILE:
+        if name in readers:
             path = tmp_path / name
             path.write_text(configmap['data'][name])
-            assert state_backend_check.Settings.read(path).address == backend_settings.ADDRESS
+            assert readers[name](path).address == backend_settings.ADDRESS
         else:
             assert configmap['data'][name] == (source / name).read_text(), name
 
@@ -3619,6 +3624,27 @@ def test_the_dump_check_reads_the_key_its_row_seals_by_secret_key_ref(applied: R
     assert secret['spec']['encryptedData'] == SEALED[FRESHNESS_KEY.name]
     assert {it['name'] for it in references} == {secret['spec']['template']['metadata']['name']}
     assert sorted(it['key'] for it in references) == sorted(secret['spec']['encryptedData'])
+
+
+ADDRESS_READER_KEY = conventions.sealed.OCI_ADDRESS_READER
+
+
+def test_the_checkpoint_reading_mounts_the_key_its_row_seals_as_the_files_the_program_opens(applied: Run) -> None:
+    """The SealedSecret opens into the Secret the pod mounts, at the directory the program is told, a file per key the group reads."""
+    from kluster.components.monitoring import state_backend_checkpoint
+
+    (secret,) = _named(applied, SEALED_SECRET, ADDRESS_READER_KEY.name)
+    pod = _check_pod(applied, schedule.STATE_BACKEND_CHECKPOINT)
+    (container,) = pod['containers']
+    (key_volume,) = [it for it in pod['volumes'] if it.get('secret', {}).get('secretName') == ADDRESS_READER_KEY.name]
+    (mount,) = [it for it in container['volumeMounts'] if it['name'] == key_volume['name']]
+
+    assert secret['metadata']['namespace'] == schedule.STATE_BACKEND_CHECKPOINT.namespace
+    assert secret['spec']['encryptedData'] == SEALED[ADDRESS_READER_KEY.name]
+    assert set(secret['spec']['encryptedData']) == set(state_backend_checkpoint.CREDENTIAL_KEYS)
+    assert container['command'][-1] == mount['mountPath']
+    assert pod['securityContext']['fsGroup'] == pod['securityContext']['runAsGroup']
+    assert not [arg for arg in container['command'] if 'AgB-sealed' in arg]
 
 
 def test_the_certificate_check_mounts_no_secret(applied: Run) -> None:

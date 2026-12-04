@@ -49,18 +49,21 @@ of the scheduled-job family (`conventions.schedule.OCI_METRICS_PULL`): one older
 than its period allows raises `OciMetricsPullStale`, and one whose last run
 failed `OciMetricsPullFailed` (`rules`).
 
-**The state backend is checked from here every hour** (`state_backend`) by
-two CronJobs, each running code of this repository rendered into one
+**The state backend is checked from here every hour** (`state_backend`) by a
+CronJob per check, each running code of this repository rendered into one
 ConfigMap. `state-backend-certificate` runs `state_backend_check`, a program,
 in the same `oci-sdk` image, and reads the server certificate off a handshake
-with the box, which needs no credential. `state-backend-dumps` runs a script
-in rclone's image and lists the dump prefix with the freshness key, which
-`k8s-base` holds sealed (`conventions.sealed.B2_FRESHNESS_DUMPS`). Each is a
-row of the scheduled-job family
-(`conventions.schedule.STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`):
-`StateBackendDumpsFailed` or `StateBackendCertificateFailed` for a run that
-failed, and the `…Stale` alerts for a check that has not passed in an hour
-and a half, all naming physical/state-backend.md §6.
+with the box, which needs no credential. `state-backend-checkpoint` runs
+`state_backend_checkpoint`, a program, in that image too, and reads which box
+OCI has the box's address assigned to against the box the checkpoint on the
+forge's `main` records, under the address reader's key, which `k8s-base` holds
+sealed (`conventions.sealed.OCI_ADDRESS_READER`). `state-backend-dumps` runs a
+script in rclone's image and lists the dump prefix with the freshness key,
+which `k8s-base` holds sealed (`conventions.sealed.B2_FRESHNESS_DUMPS`). Each
+is a row of the scheduled-job family (`conventions.schedule.STATE_BACKEND_DUMPS`,
+`STATE_BACKEND_CERTIFICATE`, `STATE_BACKEND_CHECKPOINT`): a `…Failed` alert for
+a run that failed, and a `…Stale` alert for a check that has not passed in an
+hour and a half, all naming physical/state-backend.md §6.
 
 **What the chart would install that this cluster does not** is switched off
 (`stack_values`): the sync job, a Helm hook that fetches rules and dashboards
@@ -740,11 +743,14 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     `conventions.sealed.OCI_METRICS`, and `volume_ids`, `physical`'s
     `volume_ids` output, read through `kluster.lib.stack_volumes`.
     `oci_sdk_image` is the pin it runs, and the pin the state backend's
-    certificate check runs. `dumps_image` is the pin the state backend's dump-age
-    check runs, rclone's.
+    certificate check and checkpoint reading run. `dumps_image` is the pin the
+    state backend's dump-age check runs, rclone's.
 
     `freshness_key` is the ciphertext the stack's configuration holds for
-    `conventions.sealed.B2_FRESHNESS_DUMPS`, which the dump-age check reads.
+    `conventions.sealed.B2_FRESHNESS_DUMPS`, which the dump-age check reads,
+    and `address_reader_key` the one it holds for
+    `conventions.sealed.OCI_ADDRESS_READER`, which the checkpoint reading
+    reads.
     """
 
     def __init__(
@@ -767,6 +773,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         oci_sdk_image: ImagePin,
         dumps_image: ImagePin,
         freshness_key: Ciphertext,
+        address_reader_key: Ciphertext,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
@@ -1028,6 +1035,23 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             ),
             spec=state_backend.dumps_cronjob_spec(image=dumps_image, constraints=UNCONSTRAINED),
             opts=self.child_opts(depends_on=[self.state_backend_checks, self.freshness_key]),
+        )
+        # Behind the sealing controller, whose chart defines the kind, and the
+        # namespace the key is sealed to.
+        self.address_reader_key = sealed_value(
+            f'{name}-oci-address-reader',
+            conventions.sealed.OCI_ADDRESS_READER,
+            ciphertext=address_reader_key,
+            opts=self.child_opts(depends_on=[*after, self.namespace]),
+        )
+        # Behind what its pod mounts: the program's ConfigMap and the key.
+        self.state_backend_checkpoint = k8s.batch.v1.CronJob(
+            f'{name}-{schedule.STATE_BACKEND_CHECKPOINT.cronjob}',
+            metadata=k8s.meta.v1.ObjectMetaArgs(
+                name=schedule.STATE_BACKEND_CHECKPOINT.cronjob, namespace=self.namespace.metadata.name
+            ),
+            spec=state_backend.checkpoint_cronjob_spec(image=oci_sdk_image, constraints=UNCONSTRAINED),
+            opts=self.child_opts(depends_on=[self.state_backend_checks, self.address_reader_key]),
         )
 
         self.register_outputs({})

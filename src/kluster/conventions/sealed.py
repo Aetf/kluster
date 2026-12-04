@@ -246,7 +246,6 @@ OCI_ADDRESS_READER = SealedValue(
     keys=('fingerprint', 'key_content', 'user'),
     stack=STACK_NAMES.k8s_base,
     sealed_by=SealingCommand('oci-address-reader', 'mint'),
-    unread="the reading of the state backend's address in the monitoring namespace is not built (kluster-ops#1120 slice 3)",
 )
 
 #: The client bundle the state table's daily upkeep reaches the state backend

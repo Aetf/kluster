@@ -172,13 +172,15 @@ STATE_UPKEEP = ScheduledJob(
     playbook=Playbook('docs/physical/state-backend.md', '7.6'),
 )
 
-#: The state backend's two checks from the cluster
-#: (`components.monitoring.state_backend`): the age of its newest dump, and
-#: the server certificate it serves. Hourly, each a CronJob of its own, so a
-#: finding of one never hides a later finding of the other behind an alert
-#: already firing; a run retries a dropped connection twice and is cut off at a
-#: quarter of an hour. Both name physical/state-backend.md §6, which holds an
-#: entry for each and routes each finding, which the run's log names, to its own.
+#: The state backend's checks from the cluster
+#: (`components.monitoring.state_backend`): the age of its newest dump, the
+#: server certificate it serves, and the box its address is assigned to
+#: against the one the checkpoint on the forge's `main` records. Hourly, each
+#: a CronJob of its own, so a finding of one never hides a later finding of
+#: another behind an alert already firing; a run retries a dropped connection
+#: twice and is cut off at a quarter of an hour. Each names
+#: physical/state-backend.md §6, which holds an entry for each and routes each
+#: finding, which the run's log names, to its own.
 STATE_BACKEND_DUMPS = ScheduledJob(
     alert='StateBackendDumps',
     namespace=MONITORING_NAMESPACE,
@@ -191,6 +193,14 @@ STATE_BACKEND_CERTIFICATE = ScheduledJob(
     alert='StateBackendCertificate',
     namespace=MONITORING_NAMESPACE,
     cronjob='state-backend-certificate',
+    period=dt.timedelta(hours=1),
+    deadline=dt.timedelta(minutes=15),
+    playbook=Playbook('docs/physical/state-backend.md', '6'),
+)
+STATE_BACKEND_CHECKPOINT = ScheduledJob(
+    alert='StateBackendCheckpoint',
+    namespace=MONITORING_NAMESPACE,
+    cronjob='state-backend-checkpoint',
     period=dt.timedelta(hours=1),
     deadline=dt.timedelta(minutes=15),
     playbook=Playbook('docs/physical/state-backend.md', '6'),
@@ -210,4 +220,5 @@ SCHEDULED_JOBS: Sequence[ScheduledJob] = (
     STATE_UPKEEP,
     STATE_BACKEND_DUMPS,
     STATE_BACKEND_CERTIFICATE,
+    STATE_BACKEND_CHECKPOINT,
 )

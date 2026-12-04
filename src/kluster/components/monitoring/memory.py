@@ -5,9 +5,9 @@ charts' and the history store's, is a row of `CONTAINERS`: each chart takes
 its rows' requests and limits from there (`chart_values`), and the history
 store, which the component declares itself, its own (`HISTORY_STORE`). A job's
 container is no row: its resources are declared here beside the rows
-(`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`, `VMBACKUP`,
-`BUCKET_STEP`, `SNAPSHOT_STEP`, and `VMRESTORE` for the restore that runs ahead
-of each store).
+(`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`,
+`STATE_BACKEND_CHECKPOINT`, `VMBACKUP`, `BUCKET_STEP`, `SNAPSHOT_STEP`, and
+`VMRESTORE` for the restore that runs ahead of each store).
 Every container carries a request and a limit of both, since the scheduler
 may place any of these pods on a cloud node (workloads.md §1), and no
 request is above its limit. How the figures are sized, and the memory
@@ -30,6 +30,7 @@ __all__ = (
     'SNAPSHOT_STEP',
     'STACK_CHART',
     'STATE_BACKEND_CERTIFICATE',
+    'STATE_BACKEND_CHECKPOINT',
     'STATE_BACKEND_DUMPS',
     'VMBACKUP',
     'VMRESTORE',
@@ -159,6 +160,14 @@ STATE_BACKEND_DUMPS = Resources(Memory(request=32, limit=128), _JOB_CPU)
 #: interpreter, about 25 MiB resident, and the `openssl` it waits on beside it,
 #: about 11 MiB, read in the image.
 STATE_BACKEND_CERTIFICATE = Resources(Memory(request=40, limit=128), _JOB_CPU)
+
+#: The state backend's checkpoint reading, a job's one container: the
+#: interpreter with the `oci` SDK imported and a request made, about 55 MiB as
+#: `OCI_PULL` reads it in the same image, and the checkpoint on `main` parsed,
+#: a document of a few hundred KiB. Its own memory is unread: the request is
+#: that reading with room for the parse, and the limit `OCI_PULL`'s, an
+#: estimate.
+STATE_BACKEND_CHECKPOINT = Resources(Memory(request=72, limit=256), _JOB_CPU)
 
 #: `vmbackup`, in a store's backup job: it streams the snapshot's parts to the
 #: bucket over TLS. Its memory is unread, an estimate: the request is
