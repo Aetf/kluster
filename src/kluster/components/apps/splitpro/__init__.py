@@ -56,6 +56,7 @@ from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, cl
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
     ApplicationNamespace,
+    Ciphertext,
     PortedSecret,
     application_namespace,
     restricted_container,
@@ -188,15 +189,6 @@ _DATABASE_RESOURCES = Resources(
     requests={'cpu': '25m', 'memory': '128Mi'},
     limits={'cpu': '100m', 'memory': '384Mi'},
 )
-
-
-def _refuse_ported(ported: PortedSecret, ciphertext: Mapping[str, pulumi.Input[str]]) -> None:
-    """Refuse a ciphertext that does not hold each key `ported` carries and no other: a pod would read a missing one."""
-    if sorted(ciphertext) != sorted(ported.keys):
-        raise ValueError(
-            f'the ported {ported.name!r} Secret carries {sorted(ported.keys)}, and the ciphertext handed '
-            f'holds {sorted(ciphertext)}',
-        )
 
 
 def _from_secret(variable: str, secret: pulumi.Input[str], key: str) -> k8s.core.v1.EnvVarArgs:
@@ -344,7 +336,7 @@ def _server(
 # `_LEGACY_SERVER` and
 # `_recovery` here, the module docstring's last paragraph, and the
 # `recovery_key` parameter of `SplitPro` with its sentence in the class's
-# docstring, its refusal and the `recovery` it hands `database`; and there
+# docstring and the `recovery` it hands `database`; and there
 # the import of `RECOVERY_KEY`, `OBJECT_STORE`, `RECOVERY_CIPHERTEXT`, the
 # `recovery_key` its `declare` hands and the cases under "the recovery layer". It goes with Wave A2's
 # cut, slice 32 (rfc-008 §10.3), once the database has archived a base backup
@@ -363,13 +355,13 @@ _LEGACY_STORE = 'gs://splitpro-postgresql-backup'
 _LEGACY_SERVER = 'splitpro-db-61dcba6a'
 
 
-def _recovery(recovery_key: Mapping[str, pulumi.Input[str]]) -> Recovery:
+def _recovery(recovery_key: Ciphertext) -> Recovery:
     """The legacy store the database recovers from once, read with the ported key."""
     return Recovery(
         destination_path=_LEGACY_STORE,
         server_name=_LEGACY_SERVER,
         key=_RECOVERY_DATA_KEY,
-        ciphertext=recovery_key[_RECOVERY_DATA_KEY],
+        ciphertext=recovery_key.of(RECOVERY_KEY)[_RECOVERY_DATA_KEY],
     )
 
 
@@ -416,18 +408,16 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
         image: ImagePin,
         database_image: ImagePin,
         drill_image: ImagePin,
-        auth: Mapping[str, pulumi.Input[str]],
-        recovery_key: Mapping[str, pulumi.Input[str]],
-        database_writer_key: Mapping[str, pulumi.Input[str]],
-        receipts_writer_key: Mapping[str, pulumi.Input[str]],
+        auth: Ciphertext,
+        recovery_key: Ciphertext,
+        database_writer_key: Ciphertext,
+        receipts_writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         refuse_sign_in(client, _SIGN_IN)
-        _refuse_ported(AUTH, auth)
-        _refuse_ported(RECOVERY_KEY, recovery_key)
         super().__init__(name, opts=opts)
 
         self.namespace = application_namespace(

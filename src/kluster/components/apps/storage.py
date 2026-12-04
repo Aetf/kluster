@@ -155,6 +155,7 @@ from kluster.lib.k8s import (
     HOME_NODE_SELECTOR,
     HOME_NODE_SELECTOR_JSON,
     BackedVolumeBesideNodeVolume,
+    Ciphertext,
     Constraints,
     Keeper,
     MovingVolumeBesideVolume,
@@ -342,8 +343,8 @@ class Backed:
     """A claim backed up under a retention class: the writer key its repository Secret carries, its databases and its drill's images."""
 
     retention: conventions.RetentionClass
-    writer_key: Mapping[str, pulumi.Input[str]]
-    """The ciphertext of the namespace's sealed writer key, as the program read it."""
+    writer_key: Ciphertext
+    """The ciphertext of the namespace's sealed writer key of the VolSync family, as the program read it."""
     databases: tuple[Database, ...]
     """The embedded databases the claim holds, which its spot-restore opens; none for a claim that holds none."""
     images: SpotRestoreImages
@@ -357,24 +358,19 @@ _UNCARRIED = frozenset(' \t\n*?[]\\')
 
 def backed(
     retention: conventions.RetentionClass,
-    writer_key: Mapping[str, pulumi.Input[str]],
+    writer_key: Ciphertext,
     *,
     databases: Sequence[Database],
     images: SpotRestoreImages,
 ) -> Backed:
     """A backup under `retention`, written with `writer_key`, holding `databases`, drilled in `images`.
 
-    Refused unless the key holds a mover's fields, and unless every
-    database's path, and every path it excludes, is one under the claim's
-    root that the drill can name: not absolute, not climbing out with `..`,
-    and carrying no blank and no glob character. `databases` is required, and empty for a claim that
-    holds none, so that each backed claim states what its drill opens.
+    Refused unless every database's path, and every path it excludes, is one
+    under the claim's root that the drill can name: not absolute, not
+    climbing out with `..`, and carrying no blank and no glob character.
+    `databases` is required, and empty for a claim that holds none, so that
+    each backed claim states what its drill opens.
     """
-    if frozenset(writer_key) != conventions.WRITER_KEY_FIELDS:
-        raise ValueError(
-            f'a writer key under {retention.name!r} holds {sorted(writer_key)}, '
-            f'and a repository Secret carries {sorted(conventions.WRITER_KEY_FIELDS)}'
-        )
     declared: list[Database] = []
     for database in databases:
         path = PurePosixPath(database.path)
@@ -927,19 +923,21 @@ def _repository(
     *,
     namespace: str,
     password: random.RandomPassword,
-    writer_key: Mapping[str, pulumi.Input[str]],
+    writer_key: Ciphertext,
     opts: pulumi.ResourceOptions | None,
 ) -> crds.bitnami.v1alpha1.SealedSecret:
     """The repository Secret: the namespace's writer key, sealed, with the repository and its password in the template.
 
     Named for the claim rather than for the value's row, so it is declared
-    here rather than through `kluster.lib.k8s.sealed_value`.
+    here rather than through `kluster.lib.k8s.sealed_value`; `writer_key` is
+    refused unless it was read for the namespace's VolSync row
+    (`Ciphertext.of`).
     """
     return sealed_secret(
         f'{resource_name}-restic',
         name=name,
         namespace=namespace,
-        encrypted_data=writer_key,
+        encrypted_data=writer_key.of(conventions.sealed.writer_key(namespace, conventions.BackupFamily.VOLSYNC)),
         template=SecretTemplate(
             data={'RESTIC_REPOSITORY': _repository_url(namespace, name), 'RESTIC_PASSWORD': password.result}
         ),

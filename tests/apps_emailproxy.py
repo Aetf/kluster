@@ -11,6 +11,7 @@ from kluster.components.apps.emailproxy import EmailProxy
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Exposure, Port, Vip
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -31,9 +32,13 @@ MAIL = Port('ep-mail', 1994, conventions.Transports.TCP, lan=Vip('ep-mail'))
 PROXY = Exposure(ports=(MAIL,))
 
 IMAGE = ImagePin('registry.example.invalid/emailproxy', 'v9.9.9', f'sha256:{"4" * 64}')
-WRITER_KEY = {'AWS_ACCESS_KEY_ID': 'emailproxy-id', 'AWS_SECRET_ACCESS_KEY': 'emailproxy-secret'}
+WRITER_KEY_DATA = {'AWS_ACCESS_KEY_ID': 'emailproxy-id', 'AWS_SECRET_ACCESS_KEY': 'emailproxy-secret'}
+WRITER_KEY = Ciphertext(
+    conventions.sealed.writer_key(emailproxy_app.NAMESPACE, conventions.BackupFamily.VOLSYNC), WRITER_KEY_DATA
+)
 #: Ciphertext of each key of the ported Secret, which names the key.
-CIPHERTEXT = {key: f'sealed-{key}' for key in emailproxy_app.PORTED.keys}
+CIPHERTEXT_DATA = {key: f'sealed-{key}' for key in emailproxy_app.PORTED.keys}
+CIPHERTEXT = Ciphertext(emailproxy_app.PORTED, CIPHERTEXT_DATA)
 
 
 #: The images the spot-restore of each backed claim runs, of the test's own.

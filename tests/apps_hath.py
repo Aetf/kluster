@@ -10,6 +10,7 @@ from kluster.components.apps import hath as hath_app
 from kluster.components.apps.hath import Hath, Stage
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Dedicated, Exposure, Port
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -33,7 +34,8 @@ FINAL = Stage('a-final-pass', final=True)
 
 IMAGE = ImagePin('registry.example.invalid/hath', 'v9.9.9', f'sha256:{"5" * 64}')
 #: Ciphertext of each key of the ported Secret, which names the key.
-CIPHERTEXT = {key: f'sealed-{key}' for key in hath_app.PORTED.keys}
+CIPHERTEXT_DATA = {key: f'sealed-{key}' for key in hath_app.PORTED.keys}
+CIPHERTEXT = Ciphertext(hath_app.PORTED, CIPHERTEXT_DATA)
 
 
 def declared() -> Sequence[Component]:

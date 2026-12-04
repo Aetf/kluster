@@ -34,7 +34,18 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_matrix import CIPHERTEXT, CLIENT, EXPOSURE, FRONTS, IMAGE, SPOT_RESTORE, WRITER_KEY, ZONE_IDS
+from apps_matrix import (
+    CIPHERTEXT,
+    CIPHERTEXT_DATA,
+    CLIENT,
+    EXPOSURE,
+    FRONTS,
+    IMAGE,
+    SPOT_RESTORE,
+    WRITER_KEY,
+    WRITER_KEY_DATA,
+    ZONE_IDS,
+)
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 from pulumi import runtime
@@ -235,7 +246,7 @@ def test_the_namespace_is_one_whose_backups_the_bucket_holds_and_its_writer_key_
 
     assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[namespace]
     assert repository['metadata']['namespace'] == namespace
-    assert repository['spec']['encryptedData'] == WRITER_KEY
+    assert repository['spec']['encryptedData'] == WRITER_KEY_DATA
 
 
 # -- the client ------------------------------------------------------------------
@@ -246,7 +257,7 @@ def test_the_client_secret_is_ported_namespace_wide_into_the_namespace_it_was_se
 
     assert secret['metadata']['namespace'] == NAMESPACE == the_one(homeserver, NAMESPACE_TYPE)['metadata']['name']
     assert secret['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
-    assert secret['spec']['encryptedData'] == CIPHERTEXT
+    assert secret['spec']['encryptedData'] == CIPHERTEXT_DATA
 
 
 def test_the_client_secret_is_the_file_the_configuration_names_readable_by_the_pods_group_alone(

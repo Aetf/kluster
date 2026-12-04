@@ -15,6 +15,7 @@ from kluster.components.apps.syncthing import webdav as webdav_app
 from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import Balancer, Exposure, Gate, Held, Host, Port, Proxied, Route, Vip
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -60,9 +61,12 @@ SPOT_RESTORE = SpotRestoreImages(
 )
 
 
-def writer_key(namespace: str) -> dict[str, str]:
-    """A namespace's sealed writer key, its ciphertext naming the namespace."""
-    return {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'}
+def writer_key(namespace: str) -> Ciphertext:
+    """A namespace's sealed writer key of the VolSync family, its ciphertext naming the namespace."""
+    return Ciphertext(
+        conventions.sealed.writer_key(namespace, conventions.BackupFamily.VOLSYNC),
+        {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'},
+    )
 
 
 def declared() -> Sequence[Component]:

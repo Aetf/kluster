@@ -63,6 +63,7 @@ from kluster.conventions.routes import Exposure, Port
 from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
+    Ciphertext,
     PortedSecret,
     application_namespace,
     restricted_container,
@@ -156,16 +157,6 @@ def _certified(row: Port) -> tuple[str, ...]:
     return names
 
 
-def _ported(config: Mapping[str, pulumi.Input[str]]) -> Mapping[str, pulumi.Input[str]]:
-    """The ciphertext, refused unless it holds each key `PORTED` seals and no other: a missing one would render empty."""
-    if sorted(config) != sorted(PORTED.keys):
-        raise ValueError(
-            f'the ported {PORTED.name!r} Secret carries {sorted(PORTED.keys)}, and the ciphertext handed '
-            f'holds {sorted(config)}'
-        )
-    return config
-
-
 class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
     """The proxy's namespace, its configuration, its certificate, its claim, its Deployment, and its raw port.
 
@@ -193,8 +184,8 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
         *,
         exposure: Exposure,
         image: ImagePin,
-        config: Mapping[str, pulumi.Input[str]],
-        writer_key: Mapping[str, pulumi.Input[str]],
+        config: Ciphertext,
+        writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
@@ -203,7 +194,6 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
         # Refused before anything is registered.
         row = _port(exposure)
         names = _certified(row)
-        ciphertext = _ported(config)
         config_file = PurePosixPath(CONFIG)
         rendered = templates.render(
             __name__,
@@ -224,7 +214,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
 
         self.config = sealed_value(
-            f'{name}-config', PORTED, ciphertext=ciphertext, rendered={config_file.name: rendered}, opts=in_namespace
+            f'{name}-config', PORTED, ciphertext=config, rendered={config_file.name: rendered}, opts=in_namespace
         )
         self.issuer = crds.cert_manager.v1.Issuer(
             f'{name}-issuer',

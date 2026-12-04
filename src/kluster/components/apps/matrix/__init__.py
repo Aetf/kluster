@@ -61,6 +61,7 @@ from kluster.conventions.routes import Exposure
 from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
+    Ciphertext,
     PortedSecret,
     application_namespace,
     restricted_container,
@@ -397,8 +398,8 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
         client: conventions.sso.Client,
         issuer: conventions.sso.Issuer,
         image: ImagePin,
-        oidc: Mapping[str, pulumi.Input[str]],
-        writer_key: Mapping[str, pulumi.Input[str]],
+        oidc: Ciphertext,
+        writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],

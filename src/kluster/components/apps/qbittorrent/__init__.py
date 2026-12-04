@@ -103,6 +103,7 @@ from kluster.conventions.routes import Exposure, Held, Port, Proxied, Route, Sit
 from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
+    Ciphertext,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -293,8 +294,8 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
         policy: Policy,
         image: ImagePin,
         seedwatch_image: ImagePin,
-        api_key: Mapping[str, pulumi.Input[str]],
-        writer_key: Mapping[str, pulumi.Input[str]],
+        api_key: Ciphertext,
+        writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],

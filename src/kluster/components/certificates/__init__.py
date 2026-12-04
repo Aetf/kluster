@@ -36,7 +36,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.lib.k8s import helm_chart, namespace, sealed_value
+from kluster.lib.k8s import Ciphertext, helm_chart, namespace, sealed_value
 from kluster.lib.versions import ChartPin
 from putils import Component
 
@@ -77,7 +77,7 @@ class CertManager(Component, pulumi_type='kluster:certificates:CertManager'):
         *,
         chart: ChartPin,
         after: Sequence[pulumi.Resource],
-        dns01_token: Mapping[str, str],
+        dns01_token: Ciphertext,
         certificates: Mapping[str, str],
         certificates_namespace: pulumi.Input[str],
         opts: pulumi.ResourceOptions | None = None,

@@ -21,6 +21,7 @@ from kluster.conventions.routes import (
     Route,
 )
 from kluster.conventions.sso import Client, Factor, Grant, Issuer, Scope, TokenEndpointAuth
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -59,14 +60,20 @@ EXPORTER_IMAGE = ImagePin('registry.example.invalid/exporter', 'v9.9.9', f'sha25
 DATABASE_IMAGE = ImagePin('registry.example.invalid/vchord', '15.99', f'sha256:{"4" * 64}')
 DRILL_IMAGE = ImagePin('registry.example.invalid/drill', '1.0.0', f'sha256:{"5" * 64}')
 
-REDIS_CIPHERTEXT = {key: f'AgB-ported-{key}' for key in REDIS.keys}
-CONFIG_CIPHERTEXT = {key: f'AgB-ported-{key}' for key in CONFIG.keys}
-RECOVERY_CIPHERTEXT = {key: f'AgB-ported-{key}' for key in RECOVERY.keys}
+REDIS_DATA = {key: f'AgB-ported-{key}' for key in REDIS.keys}
+REDIS_CIPHERTEXT = Ciphertext(REDIS, REDIS_DATA)
+CONFIG_DATA = {key: f'AgB-ported-{key}' for key in CONFIG.keys}
+CONFIG_CIPHERTEXT = Ciphertext(CONFIG, CONFIG_DATA)
+RECOVERY_DATA = {key: f'AgB-ported-{key}' for key in RECOVERY.keys}
+RECOVERY_CIPHERTEXT = Ciphertext(RECOVERY, RECOVERY_DATA)
 
 
-def writer_key(namespace: str) -> dict[str, str]:
-    """A namespace's sealed writer key, its ciphertext naming the namespace."""
-    return {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'}
+def writer_key(namespace: str) -> Ciphertext:
+    """A namespace's sealed writer key of the barman family, its ciphertext naming the namespace."""
+    return Ciphertext(
+        conventions.sealed.writer_key(namespace, conventions.BackupFamily.BARMAN),
+        {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'},
+    )
 
 
 def arguments(**changed: Any) -> dict[str, Any]:

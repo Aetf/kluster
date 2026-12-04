@@ -44,7 +44,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.talos import BGP_PORT
-from kluster.lib.k8s import lb_pool_labels, sealed_value
+from kluster.lib.k8s import Ciphertext, lb_pool_labels, sealed_value
 from putils import Component
 
 __all__ = (
@@ -85,7 +85,7 @@ class BgpSession(Component, pulumi_type='kluster:cilium:BgpSession'):
         name: str,
         *,
         after: Sequence[pulumi.Resource],
-        password: Mapping[str, str],
+        password: Ciphertext,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)

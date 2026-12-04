@@ -137,6 +137,7 @@ from kluster.conventions.sso import Client, Issuer
 from kluster.lib.k8s import (
     ApiClients,
     ApplicationNamespace,
+    Ciphertext,
     Constraints,
     PortedSecret,
     SecretTemplate,
@@ -450,18 +451,6 @@ def _constant(text: str) -> str:
     return f'{{{{ {json.dumps(text, ensure_ascii=False)} }}}}' if text else ''
 
 
-# -- refusals ------------------------------------------------------------------------
-
-
-def _refuse_ported(ported: PortedSecret, ciphertext: Mapping[str, pulumi.Input[str]]) -> None:
-    """Refuse a ciphertext that does not hold each key `ported` carries and no other: a pod would read a missing one."""
-    if sorted(ciphertext) != sorted(ported.keys):
-        raise ValueError(
-            f'the ported {ported.name!r} Secret carries {sorted(ported.keys)}, and the ciphertext handed '
-            f'holds {sorted(ciphertext)}',
-        )
-
-
 # -- the pods --------------------------------------------------------------------------
 
 
@@ -638,7 +627,7 @@ def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) 
 # `__all__`, the import of `Recovery`, `_RECOVERY_KEY`, `_LEGACY_STORE`,
 # `_LEGACY_SERVER` and `_recovery` here, the module docstring's paragraph on
 # the land's recovery, and the `recovery` parameter of `Immich` with its
-# sentence in the class's docstring, its refusal and the `recovery` it hands
+# sentence in the class's docstring and the `recovery` it hands
 # `database`; and there the import of `RECOVERY`, `RECOVERY_CIPHERTEXT`, the
 # `recovery` its `arguments` hands and the cases under "the recovery layer".
 # Every other case reads the declared bootstrap whichever way it bootstraps,
@@ -661,13 +650,13 @@ _LEGACY_STORE = 'gs://immich-postgresql-backup'
 _LEGACY_SERVER = 'immich-db-b925d327'
 
 
-def _recovery(recovery: Mapping[str, pulumi.Input[str]]) -> Recovery:
+def _recovery(recovery: Ciphertext) -> Recovery:
     """The legacy store the database recovers from once, read with the ported key."""
     return Recovery(
         destination_path=_LEGACY_STORE,
         server_name=_LEGACY_SERVER,
         key=_RECOVERY_KEY,
-        ciphertext=recovery[_RECOVERY_KEY],
+        ciphertext=recovery.of(RECOVERY)[_RECOVERY_KEY],
     )
 
 
@@ -722,19 +711,16 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
         exporter_image: ImagePin,
         database_image: ImagePin,
         drill_image: ImagePin,
-        redis: Mapping[str, pulumi.Input[str]],
-        config: Mapping[str, pulumi.Input[str]],
-        recovery: Mapping[str, pulumi.Input[str]],
-        writer_key: Mapping[str, pulumi.Input[str]],
+        redis: Ciphertext,
+        config: Ciphertext,
+        recovery: Ciphertext,
+        writer_key: Ciphertext,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
         refuse_sign_in(client, _SIGN_IN)
-        _refuse_ported(REDIS, redis)
-        _refuse_ported(CONFIG, config)
-        _refuse_ported(RECOVERY, recovery)
         template = _configuration_template(client.served, client, issuer=issuer.url)
         super().__init__(name, opts=opts)
 
@@ -754,7 +740,7 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             f'{name}-config',
             name=CONFIG.name,
             namespace=CONFIG.namespace,
-            encrypted_data=config,
+            encrypted_data=config.of(CONFIG),
             template=SecretTemplate(data={_CONFIG_KEY: template}),
             scope=CONFIG.scope,
             opts=behind,

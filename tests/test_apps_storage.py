@@ -54,6 +54,7 @@ from kluster.components.apps.storage import (
 from kluster.lib.k8s import (
     UNCONSTRAINED,
     BackedVolumeBesideNodeVolume,
+    Ciphertext,
     Constraints,
     Keeper,
     MovingVolumeBesideVolume,
@@ -130,9 +131,16 @@ CONSTRAINTS: dict[str, Constraints] = {
 }
 
 
-def writer_key(namespace: str) -> dict[str, str]:
-    """A namespace's sealed writer key, its ciphertext naming the namespace."""
+def writer_key_data(namespace: str) -> dict[str, str]:
+    """The ciphertext a namespace's writer key holds, naming the namespace."""
     return {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'}
+
+
+def writer_key(namespace: str) -> Ciphertext:
+    """A namespace's sealed writer key of the VolSync family (`writer_key_data`)."""
+    return Ciphertext(
+        conventions.sealed.writer_key(namespace, conventions.BackupFamily.VOLSYNC), writer_key_data(namespace)
+    )
 
 
 class Generating(Recorder):
@@ -354,7 +362,7 @@ def test_the_repository_secret_carries_the_namespaces_writer_key_and_a_password_
 
     assert sorted(it['metadata']['name'] for it in secrets) == ['data', 'index']
     for secret in secrets:
-        assert secret['spec']['encryptedData'] == writer_key('notes')
+        assert secret['spec']['encryptedData'] == writer_key_data('notes')
         assert secret['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
         assert secret['spec']['template']['data']['RESTIC_PASSWORD'] == GENERATED
     assert {it.name for it in declared.of_type(PASSWORD)} >= {'notes-restic-password', 'notes-index-restic-password'}
@@ -388,9 +396,23 @@ def test_a_protected_claim_is_registered_protected_and_so_is_the_claim_it_copies
 # -- the writer key -----------------------------------------------------------
 
 
-def test_a_writer_key_of_other_fields_is_refused() -> None:
-    with pytest.raises(ValueError, match='AWS_SECRET_ACCESS_KEY'):
-        _ = backed(WEEKDAY, {'AWS_ACCESS_KEY_ID': 'only-half'}, databases=(), images=IMAGES)
+@pytest.mark.asyncio
+async def test_a_claim_handed_the_ciphertext_of_another_row_than_its_namespaces_writer_key_is_refused() -> None:
+    """Sealed to another row's name or namespace, it would not open in the claim's repository Secret."""
+    handed = writer_key('another')
+    _ = await run_with(Recorder(), stack='apps')
+    volsync = conventions.sealed.writer_key('notes', conventions.BackupFamily.VOLSYNC)
+    with pytest.raises(ValueError, match=f'{volsync.name!r} .* read for {handed.value.name!r}'):
+        async with declaring():
+            _ = claim(
+                'notes',
+                'data',
+                2,
+                backed(WEEKDAY, handed, databases=(), images=IMAGES),
+                namespace='notes',
+                uid=UID,
+                constraints=CONSTRAINTS['notes'],
+            )
 
 
 def test_a_backed_retention_cannot_be_made_without_a_writer_key() -> None:

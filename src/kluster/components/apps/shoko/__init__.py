@@ -56,7 +56,13 @@ from kluster.components.apps.storage import (
     nas_claim,
 )
 from kluster.conventions.routes import Exposure, Proxied, Route
-from kluster.lib.k8s import ApplicationNamespace, application_namespace, restricted_container, restricted_pod
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    Ciphertext,
+    application_namespace,
+    restricted_container,
+    restricted_pod,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -173,7 +179,7 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
         *,
         exposure: Exposure,
         image: ImagePin,
-        writer_key: Mapping[str, pulumi.Input[str]],
+        writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],

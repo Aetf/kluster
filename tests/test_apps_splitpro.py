@@ -32,15 +32,19 @@ import pytest
 import pytest_asyncio
 from apps_splitpro import (
     CIPHERTEXT,
+    CIPHERTEXT_DATA,
     CLIENT,
     DATABASE_IMAGE,
     DATABASE_WRITER_KEY,
+    DATABASE_WRITER_KEY_DATA,
     DRILL_IMAGE,
     EXPOSURE,
     FRONTS,
     IMAGE,
     RECEIPTS_WRITER_KEY,
+    RECEIPTS_WRITER_KEY_DATA,
     RECOVERY_CIPHERTEXT,
+    RECOVERY_DATA,
     SPOT_RESTORE,
     ZONE_IDS,
 )
@@ -58,6 +62,7 @@ from kluster.components.apps.splitpro import (
 )
 from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX, claim_name
 from kluster.conventions.routes import Exposure
+from kluster.lib.k8s import Ciphertext
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
@@ -87,8 +92,8 @@ def declare(
     *,
     exposure: Exposure = EXPOSURE,
     client: conventions.sso.Client = CLIENT,
-    auth: Mapping[str, str] = CIPHERTEXT,
-    recovery_key: Mapping[str, str] = RECOVERY_CIPHERTEXT,
+    auth: Ciphertext = CIPHERTEXT,
+    recovery_key: Ciphertext = RECOVERY_CIPHERTEXT,
 ) -> SplitPro:
     return SplitPro(
         'splitpro',
@@ -242,7 +247,9 @@ def test_the_receipts_are_backed_up_from_a_backed_namespace_with_its_writer_key(
     """The writer key `physical` mints is per backed namespace and family, so the receipts' repository is in one."""
     namespace = the_one(declared, NAMESPACE_TYPE)['metadata']['name']
     keys = [
-        it.inputs for it in declared.of_type(SEALED_SECRET) if it.inputs['spec']['encryptedData'] == RECEIPTS_WRITER_KEY
+        it.inputs
+        for it in declared.of_type(SEALED_SECRET)
+        if it.inputs['spec']['encryptedData'] == RECEIPTS_WRITER_KEY_DATA
     ]
 
     assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[namespace]
@@ -311,7 +318,9 @@ def test_the_database_is_archived_as_precious_from_a_backed_namespace_with_its_w
     namespace = the_one(declared, NAMESPACE_TYPE)['metadata']['name']
     backup = the_one(declared, SCHEDULED_BACKUP)
     keys = [
-        it.inputs for it in declared.of_type(SEALED_SECRET) if it.inputs['spec']['encryptedData'] == DATABASE_WRITER_KEY
+        it.inputs
+        for it in declared.of_type(SEALED_SECRET)
+        if it.inputs['spec']['encryptedData'] == DATABASE_WRITER_KEY_DATA
     ]
 
     assert conventions.BackupFamily.BARMAN in conventions.BACKED_NAMESPACES[namespace]
@@ -346,7 +355,7 @@ def test_the_ported_secret_is_sealed_namespace_wide_into_the_namespace_it_was_se
 
     assert secret['metadata']['namespace'] == NAMESPACE == the_one(declared, NAMESPACE_TYPE)['metadata']['name']
     assert secret['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
-    assert secret['spec']['encryptedData'] == CIPHERTEXT
+    assert secret['spec']['encryptedData'] == CIPHERTEXT_DATA
 
 
 def test_the_session_secret_and_the_client_reach_the_server_from_the_ported_secret(declared: Recorder) -> None:
@@ -379,12 +388,6 @@ def test_a_client_whose_id_token_lacks_the_email_is_refused() -> None:
         _ = declare(client=client)
 
 
-def test_a_ported_secret_short_of_its_keys_is_refused() -> None:
-    """A pod reading a key the ported Secret lacks would never start, which is found only live."""
-    with pytest.raises(ValueError):
-        _ = declare(auth={key: CIPHERTEXT[key] for key in AUTH.keys[:1]})
-
-
 # -- the recovery layer ----------------------------------------------------------
 #
 # What `kluster.components.apps.splitpro`'s recovery layer declares, which goes
@@ -409,14 +412,9 @@ def test_the_database_recovers_from_the_legacy_server_with_the_ported_credential
     assert cluster['spec']['bootstrap']['recovery']['source'] == source['name']
     assert parameters['serverName'] != archiver['parameters']['serverName']
     assert store['spec']['configuration']['destinationPath'].startswith('gs://')
-    assert credential['spec']['encryptedData'] == {reference['key']: RECOVERY_CIPHERTEXT[RECOVERY_KEY.keys[0]]}
+    assert credential['spec']['encryptedData'] == {reference['key']: RECOVERY_DATA[RECOVERY_KEY.keys[0]]}
     assert credential['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
     assert credential['metadata']['namespace'] == the_one(declared, NAMESPACE_TYPE)['metadata']['name']
-
-
-def test_a_recovery_key_short_of_its_key_is_refused() -> None:
-    with pytest.raises(ValueError):
-        _ = declare(recovery_key={})
 
 
 # -- the exposure ----------------------------------------------------------------

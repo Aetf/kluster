@@ -97,7 +97,13 @@ from kluster.components.apps.storage import (
 )
 from kluster.conventions.routes import Exposure, Port
 from kluster.lib import templates
-from kluster.lib.k8s import ApplicationNamespace, application_namespace, restricted_container, restricted_pod
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    Ciphertext,
+    application_namespace,
+    restricted_container,
+    restricted_pod,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -282,7 +288,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
         retired_devices: Sequence[str],
         image: ImagePin,
         config_image: ImagePin,
-        writer_key: Mapping[str, pulumi.Input[str]],
+        writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],

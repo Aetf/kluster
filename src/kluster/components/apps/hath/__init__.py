@@ -82,6 +82,7 @@ from kluster.components.apps.storage import Claim, NasClaim, Seeding, claim, nas
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib.k8s import (
     ApplicationNamespace,
+    Ciphertext,
     PortedSecret,
     application_namespace,
     restricted_container,
@@ -198,16 +199,6 @@ def _cache_class() -> str:
     return conventions.node_volume_class(CACHE_VOLUME)
 
 
-def _ported(login: Mapping[str, pulumi.Input[str]]) -> Mapping[str, pulumi.Input[str]]:
-    """The ciphertext, refused unless it holds each key `PORTED` seals and no other."""
-    if sorted(login) != sorted(PORTED.keys):
-        raise ValueError(
-            f'the ported {PORTED.name!r} Secret carries {sorted(PORTED.keys)}, and the ciphertext handed '
-            f'holds {sorted(login)}'
-        )
-    return login
-
-
 class Hath(Component, pulumi_type='kluster:apps:Hath'):
     """The client's namespace, its login, its cache's claim seeded from the legacy cache, its Deployment, and its raw port.
 
@@ -234,7 +225,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         *,
         exposure: Exposure,
         image: ImagePin,
-        login: Mapping[str, pulumi.Input[str]],
+        login: Ciphertext,
         stage: Stage,
         fronts: Fronts,
         zone_ids: pulumi.Input[Mapping[str, str]],
@@ -243,7 +234,6 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         # Refused before anything is registered.
         row = _port(exposure)
         cache_class = _cache_class()
-        ciphertext = _ported(login)
         super().__init__(name, opts=opts)
 
         self.namespace = application_namespace(f'{name}-namespace', name=NAMESPACE, opts=self.child_opts())
@@ -254,7 +244,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         namespace = self.namespace.namespace.metadata.name
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
 
-        self.login = sealed_value(f'{name}-login', PORTED, ciphertext=ciphertext, opts=in_namespace)
+        self.login = sealed_value(f'{name}-login', PORTED, ciphertext=login, opts=in_namespace)
         self.legacy = nas_claim(
             f'{name}-legacy', 'legacy', LEGACY, namespace=NAMESPACE, read_only=True, opts=in_namespace
         )

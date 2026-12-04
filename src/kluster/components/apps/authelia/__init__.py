@@ -115,6 +115,7 @@ from kluster.conventions.sso import Factor
 from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
+    Ciphertext,
     Constraints,
     PortedSecret,
     application_namespace,
@@ -772,10 +773,10 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         redis_image: ImagePin,
         canary_image: ImagePin,
         target_image: ImagePin,
-        secrets: Mapping[str, pulumi.Input[str]],
-        config_secrets: Mapping[str, pulumi.Input[str]],
-        storage_key: Mapping[str, pulumi.Input[str]],
-        writer_key: Mapping[str, pulumi.Input[str]],
+        secrets: Ciphertext,
+        config_secrets: Ciphertext,
+        storage_key: Ciphertext,
+        writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         gated: Sequence[str],
         fronts: Fronts,

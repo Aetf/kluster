@@ -22,6 +22,7 @@ from kluster.conventions.routes import (
     Port,
     Route,
 )
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -50,9 +51,12 @@ SPOT_RESTORE = SpotRestoreImages(
 )
 
 
-def writer_key(namespace: str) -> dict[str, str]:
-    """A namespace's sealed writer key, its ciphertext naming the namespace."""
-    return {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'}
+def writer_key(namespace: str) -> Ciphertext:
+    """A namespace's sealed writer key of the VolSync family, its ciphertext naming the namespace."""
+    return Ciphertext(
+        conventions.sealed.writer_key(namespace, conventions.BackupFamily.VOLSYNC),
+        {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'},
+    )
 
 
 def declared() -> Sequence[Component]:

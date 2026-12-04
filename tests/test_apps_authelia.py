@@ -47,11 +47,11 @@ import pytest
 import pytest_asyncio
 import yaml
 from apps_authelia import (
-    CONFIG_CIPHERTEXT,
+    CONFIG_DATA,
     GATED,
-    SECRETS_CIPHERTEXT,
-    STORAGE_KEY,
-    WRITER_KEY,
+    SECRETS_DATA,
+    STORAGE_KEY_DATA,
+    WRITER_KEY_DATA,
     declare,
 )
 from committed_stack_files import StackFiles
@@ -420,7 +420,7 @@ def test_the_namespace_is_one_whose_backups_the_bucket_holds_and_its_writer_key_
     (repository,) = [it.inputs for it in portal.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == 'storage']
 
     assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[NAMESPACE]
-    assert repository['spec']['encryptedData'] == WRITER_KEY
+    assert repository['spec']['encryptedData'] == WRITER_KEY_DATA
 
 
 def test_the_sessions_redis_holds_no_claim(portal: Recorder) -> None:
@@ -461,13 +461,13 @@ def test_every_secret_the_configuration_reads_is_a_key_of_the_ported_configurati
 
 
 def test_the_ported_secrets_are_declared_namespace_wide_and_the_storage_key_strict(portal: Recorder) -> None:
-    for value, ciphertext in ((SECRETS, SECRETS_CIPHERTEXT), (CONFIG_SECRETS, CONFIG_CIPHERTEXT)):
+    for value, data in ((SECRETS, SECRETS_DATA), (CONFIG_SECRETS, CONFIG_DATA)):
         declared = sealed_secret(portal, value.name)
         assert declared['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
-        assert declared['spec']['encryptedData'] == ciphertext
+        assert declared['spec']['encryptedData'] == data
     storage = sealed_secret(portal, conventions.sealed.AUTHELIA_STORAGE_KEY.name)
     assert storage['metadata']['annotations'] == {'sealedsecrets.bitnami.com/strict': 'true'}
-    assert storage['spec']['encryptedData'] == STORAGE_KEY
+    assert storage['spec']['encryptedData'] == STORAGE_KEY_DATA
 
 
 def test_the_stacks_configuration_holds_every_key_the_ported_secrets_are_read_with(
@@ -482,7 +482,7 @@ def test_the_stacks_configuration_holds_every_key_the_ported_secrets_are_read_wi
     )
 
     for value in (SECRETS, CONFIG_SECRETS):
-        assert set(sealed_ciphertext(value, configured)) == set(value.keys)
+        assert set(sealed_ciphertext(value, configured).of(value)) == set(value.keys)
         assert set(configured[value.name]) == set(value.keys)
 
 

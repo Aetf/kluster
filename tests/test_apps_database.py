@@ -57,7 +57,7 @@ from kluster.components.apps.database import (
     recovery_window,
 )
 from kluster.components.monitoring.operator_objects import type_token
-from kluster.lib.k8s import UNCONSTRAINED, application_namespace, at_home
+from kluster.lib.k8s import UNCONSTRAINED, Ciphertext, application_namespace, at_home
 from kluster.lib.versions import ImagePin
 
 CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
@@ -97,9 +97,16 @@ LEGACY = Recovery(
 )
 
 
-def writer_key(namespace: str) -> dict[str, str]:
-    """A namespace's sealed writer key, its ciphertext naming the namespace."""
+def writer_key_data(namespace: str) -> dict[str, str]:
+    """The ciphertext a namespace's writer key holds, naming the namespace."""
     return {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'}
+
+
+def writer_key(namespace: str) -> Ciphertext:
+    """A namespace's sealed writer key of the barman family (`writer_key_data`)."""
+    return Ciphertext(
+        conventions.sealed.writer_key(namespace, conventions.BackupFamily.BARMAN), writer_key_data(namespace)
+    )
 
 
 def declare(name: str, namespace: str, cluster: str | None = None, **overrides: Any) -> None:
@@ -231,8 +238,8 @@ def test_the_archive_is_written_with_the_namespaces_writer_key_at_the_buckets_en
     assert {credentials[it]['name'] for it in ('accessKeyId', 'secretAccessKey', 'region')} == {
         secret['metadata']['name']
     }
-    assert secret['spec']['encryptedData'] == writer_key('ledger')
-    assert {credentials['accessKeyId']['key'], credentials['secretAccessKey']['key']} == set(writer_key('ledger'))
+    assert secret['spec']['encryptedData'] == writer_key_data('ledger')
+    assert {credentials['accessKeyId']['key'], credentials['secretAccessKey']['key']} == set(writer_key_data('ledger'))
     assert secret['spec']['template']['data'][credentials['region']['key']] == conventions.B2_ACCOUNT.region
     assert secret['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
 
@@ -610,7 +617,6 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
     [
         ({'size': 0}, Refusal.SIZE),
         ({'generation': -1}, Refusal.GENERATION),
-        ({'writer_key': {'AWS_ACCESS_KEY_ID': 'only-half'}}, Refusal.WRITER_KEY),
         ({'drill': Drill(table='asset; drop table asset')}, Refusal.IDENTIFIER),
         ({'drill': Drill(table='asset', extensions=("vector'",))}, Refusal.IDENTIFIER),
         (
@@ -624,7 +630,6 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
     ids=[
         'no size',
         'a negative generation',
-        'half a writer key',
         'a table that is no name',
         'an extension that is no name',
         'an s3 store',
@@ -638,6 +643,16 @@ def test_what_a_database_cannot_be_is_refused_before_anything_is_declared(
         _refused(**overrides)
 
     assert refused.value.refusal is refusal
+
+
+def test_a_database_handed_another_row_than_its_namespaces_barman_writer_key_is_refused() -> None:
+    """Its namespace's VolSync key is sealed to another name, and would not open under the store's."""
+    barman = conventions.sealed.writer_key('refused', conventions.BackupFamily.BARMAN)
+    volsync = Ciphertext(
+        conventions.sealed.writer_key('refused', conventions.BackupFamily.VOLSYNC), writer_key_data('refused')
+    )
+    with pytest.raises(ValueError, match=f'{barman.name!r} .* read for {volsync.value.name!r}'):
+        _refused(writer_key=volsync)
 
 
 # -- The drill, run ---------------------------------------------------------------------

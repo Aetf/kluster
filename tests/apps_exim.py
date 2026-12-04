@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from kluster.components.apps.exim import Exim
+from kluster import conventions
+from kluster.components.apps.exim import SMTP, Exim
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -13,8 +15,10 @@ from putils import Component
 IMAGE = ImagePin('registry.example.invalid/exim-relay', 'v9.9.9', f'sha256:{"e" * 64}')
 
 #: The ciphertexts it is handed, each naming what it stands for.
-SMTP_CIPHERTEXT = {'smtp_user': 'sealed-account', 'smtp_pass': 'sealed-app-password'}
-DKIM = {'tls.key': 'sealed-dkim-key'}
+SMTP_DATA = {'smtp_user': 'sealed-account', 'smtp_pass': 'sealed-app-password'}
+SMTP_CIPHERTEXT = Ciphertext(SMTP, SMTP_DATA)
+DKIM_DATA = {'tls.key': 'sealed-dkim-key'}
+DKIM = Ciphertext(conventions.sealed.DKIM_EXIM, DKIM_DATA)
 
 
 def declared() -> Sequence[Component]:
