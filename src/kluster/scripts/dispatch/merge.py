@@ -36,31 +36,26 @@ never a verdict on the checks.
 
 from __future__ import annotations
 
-import enum
-import json
 import logging
 import re
 import shutil
-import subprocess as sp
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol
 
-from . import ledger, prbody, record
+from . import hooks, ledger, prbody, record
 from .brief import Role
 from .claim import Precondition, Refusal, Refused
-from .forge import CODE, LEDGER, TIMEOUT, ForgeError
-from .prcheck import Dispatched, PullForge, PullGh, PullRequest, dispatched
+from .forge import Bucket, Check, ForgeError, PullForge, PullRequest, run_local
+from .prcheck import Dispatched, dispatched
 from .record import Event, Record, RecordUnreadable
 
 log = logging.getLogger(__name__)
 
 #: How many times `merge` goes round while `main` moves under the pull request.
 ATTEMPTS = 3
-#: The branch every pull request here merges into, whose protection names the required checks.
-MAIN = 'main'
 
 #: A full commit SHA.
 FULL_SHA = re.compile(r'[0-9a-f]{40}')
@@ -86,22 +81,6 @@ class Stopped(Exception):
     """The merge stopped part way: before the merge with nothing merged, or in the close-out after it."""
 
 
-class Bucket(enum.StrEnum):
-    """Where `gh pr checks` puts a check."""
-
-    PASS = 'pass'
-    FAIL = 'fail'
-    PENDING = 'pending'
-    SKIPPING = 'skipping'
-    CANCEL = 'cancel'
-
-
-@dataclass(frozen=True)
-class Check:
-    name: str
-    bucket: Bucket
-
-
 class MergeForge(PullForge, Protocol):
     """The forge, with what landing a pull request takes."""
 
@@ -110,7 +89,7 @@ class MergeForge(PullForge, Protocol):
         ...
 
     def required_contexts(self) -> frozenset[str]:
-        """The status contexts `MAIN`'s protection requires, reported or not."""
+        """The status contexts the protection of `forge.MAIN` requires, reported or not."""
         ...
 
     def merge(self, number: int, head: str) -> None:
@@ -120,43 +99,6 @@ class MergeForge(PullForge, Protocol):
     def close(self, number: int, comment: str) -> None:
         """Close a ledger issue, with a comment."""
         ...
-
-
-@dataclass(frozen=True)
-class MergeGh(PullGh):
-    """`MergeForge` through the `gh` on `PATH`."""
-
-    def required_checks(self, number: int) -> list[Check]:
-        args = ['pr', 'checks', str(number), '--repo', CODE, '--required', '--json', 'name,bucket']
-        try:
-            done = sp.run(['gh', *args], capture_output=True, text=True, timeout=TIMEOUT, check=False)
-        except (OSError, sp.TimeoutExpired) as exc:
-            raise ForgeError(f'`gh {" ".join(args)}` did not run: {exc}') from exc
-        # The JSON is read whatever the exit status, which is not a verdict on
-        # the checks; a run that prints none is no check reported only where
-        # its error says so.
-        try:
-            raw = cast(list[dict[str, Any]], json.loads(done.stdout))
-        except json.JSONDecodeError:
-            if 'no ' in done.stderr and 'checks reported' in done.stderr:
-                return []
-            raise ForgeError(f'`gh {" ".join(args)}` failed: {done.stderr.strip() or done.returncode}') from None
-        try:
-            return [Check(name=str(c['name']), bucket=Bucket(c['bucket'])) for c in raw]
-        except (KeyError, ValueError) as exc:
-            raise ForgeError(f'`gh {" ".join(args)}` answered in a shape this module does not read: {exc}') from exc
-
-    def required_contexts(self) -> frozenset[str]:
-        raw = cast(
-            dict[str, Any], self._json(['api', f'repos/{CODE}/branches/{MAIN}/protection/required_status_checks'])
-        )
-        return frozenset(str(context) for context in cast(list[object], raw['contexts']))
-
-    def merge(self, number: int, head: str) -> None:
-        _ = self._run(['pr', 'merge', str(number), '--repo', CODE, '--rebase', '--match-head-commit', head])
-
-    def close(self, number: int, comment: str) -> None:
-        _ = self._run(['issue', 'close', str(number), '--repo', LEDGER, '--reason', 'completed', '--comment', comment])
 
 
 class Repository(Protocol):
@@ -212,28 +154,18 @@ def _symbol(name: str) -> str:
 
 @dataclass(frozen=True)
 class Jj:
-    """`Repository` through the `jj` and `git` on `PATH`, run in the checkout at `root`, which `jj` colocates."""
+    """`Repository` through the `jj` and `git` on `PATH`, run in the checkout at `root`, which `jj` colocates.
+
+    The workspaces are listed by `hooks.Jj`, which reads the store without
+    snapshotting a working copy.
+    """
 
     root: Path
     #: How long one call may take; a fetch or a push is network work.
     timeout: float = 300
 
     def _run(self, *args: str, program: str = 'jj', stdin: str | None = None) -> str:
-        try:
-            done = sp.run(
-                [program, *args],
-                cwd=self.root,
-                input=stdin,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout,
-                check=False,
-            )
-        except (OSError, sp.TimeoutExpired) as exc:
-            raise ForgeError(f'`{program} {" ".join(args)}` did not run: {exc}') from exc
-        if done.returncode != 0:
-            raise ForgeError(f'`{program} {" ".join(args)}` failed: {done.stderr.strip() or done.returncode}')
-        return done.stdout
+        return run_local([program, *args], self.root, timeout=self.timeout, stdin=stdin)
 
     def fetch(self) -> None:
         unmerged = self._run('log', '-r', 'mutable() & ~::main & ~empty()', '--no-graph', '-T', 'builtin_log_oneline')
@@ -277,7 +209,7 @@ class Jj:
         _ = self._run('git', 'push', '--bookmark', branch)
 
     def workspaces(self) -> list[str]:
-        return self._run('workspace', 'list', '-T', 'name ++ "\\n"').split()
+        return hooks.Jj(self.root).workspaces()
 
     def workspace_root(self, name: str) -> Path:
         return Path(self._run('workspace', 'root', '--name', name).strip())

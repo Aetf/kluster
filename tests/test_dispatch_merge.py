@@ -28,9 +28,8 @@ from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch import audit, brief, claim, hooks, ledger, prcheck, record
 from kluster.scripts.dispatch.claim import Precondition, Refused
-from kluster.scripts.dispatch.forge import Comment, ForgeError, Milestone
-from kluster.scripts.dispatch.merge import ATTEMPTS, Bucket, Check, Jj, Stopped, Wait, merge
-from kluster.scripts.dispatch.prcheck import PullRequest
+from kluster.scripts.dispatch.forge import Bucket, Check, Comment, ForgeError, Milestone, PullRequest
+from kluster.scripts.dispatch.merge import ATTEMPTS, Jj, Stopped, Wait, merge
 
 #: Each command's bound: a stop-loss, which nothing asserts on.
 TIMEOUT = 60
@@ -115,7 +114,6 @@ class Forge(MemoryForge):
     """
 
     remote: Remote | None = None
-    requests: dict[int, PullRequest] = field(default_factory=dict[int, PullRequest])
     reports: list[list[Check]] = field(default_factory=lambda: [PASSED])
     fail: set[str] = field(default_factory=set[str])
     blocked: bool = False

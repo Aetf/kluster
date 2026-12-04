@@ -35,11 +35,10 @@ import subprocess as sp
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, cast
 
 from . import ledger, prbody, record
 from .brief import FrontMatter, Role
-from .forge import CODE, Comment, Forge, ForgeError, Gh, Issue
+from .forge import Forge, ForgeError, Gh, Issue, PullForge, PullRequest
 from .paths import OwnedPath
 
 log = logging.getLogger(__name__)
@@ -56,57 +55,9 @@ class PullUnreadable(ValueError):
     """The pull request belongs to no live dispatch, or its commits are not in the local store."""
 
 
-@dataclass(frozen=True)
-class PullRequest:
-    """A pull request of the code repository, as the gates and the merge read it."""
-
-    number: int
-    title: str
-    body: str
-    #: `OPEN`, `MERGED` or `CLOSED`.
-    state: str
-    branch: str
-    #: The full SHA of its head on the forge.
-    head: str
-    #: The full SHA of the tip of the branch it merges into, as the forge last saw it.
-    base: str
-    comments: tuple[Comment, ...]
-    #: Whether the forge can merge it, as `gh pr view` reports `mergeStateStatus`:
-    #: `BEHIND`, `BLOCKED`, `CLEAN`, `DIRTY`, `UNKNOWN` while it is worked out, and others.
-    merge_state: str = 'UNKNOWN'
-
-    @property
-    def url(self) -> str:
-        return f'https://github.com/{CODE}/pull/{self.number}'
-
-
-class PullForge(Forge, Protocol):
-    """The forge, with the pull request read whole."""
-
-    def pull_request(self, number: int) -> PullRequest: ...
-
-
-@dataclass(frozen=True)
-class PullGh(Gh):
-    """`PullForge` through the `gh` on `PATH`."""
-
-    def pull_request(self, number: int) -> PullRequest:
-        fields = 'number,title,body,state,headRefName,headRefOid,baseRefOid,comments,mergeStateStatus'
-        raw = cast(dict[str, Any], self._json(['pr', 'view', str(number), '--repo', CODE, '--json', fields]))
-        return PullRequest(
-            number=int(raw['number']),
-            title=str(raw['title']),
-            body=str(raw['body']),
-            state=str(raw['state']).upper(),
-            branch=str(raw['headRefName']),
-            head=str(raw['headRefOid']),
-            base=str(raw['baseRefOid']),
-            comments=tuple(
-                Comment(body=str(c['body']), mine=c['viewerDidAuthor'] is True)
-                for c in cast(list[dict[str, Any]], raw['comments'])
-            ),
-            merge_state=str(raw['mergeStateStatus']),
-        )
+#: An alias of `Gh` that keeps an existing import resolving; new code names `Gh`, and the alias goes once nothing
+#: imports it.
+PullGh = Gh
 
 
 # -- the dispatch a pull request belongs to -----------------------------------

@@ -1,24 +1,32 @@
 """The forge, as the ledger's operations need it, and the `gh` that reaches it.
 
-Everything the subcommands read or write on GitHub goes through `Forge`, so
+Everything the subcommands read or write on GitHub goes through a `Protocol`
+naming the part of the forge its step reads, `Forge` or one extending it, so
 the cases run against a forge of their own and the real one is reached only
-from `Gh`. `Gh` names the repository on every call: `--repo` where the
-subcommand takes it, the path where it is `gh api`. It holds no credential;
-`gh` authenticates as whatever account the workstation logged it in as.
+from `Gh`, which holds every call and so satisfies each of them. `Gh` names
+the repository on every call: `--repo` where the subcommand takes it, the
+path where it is `gh api`. It holds no credential; `gh` authenticates as
+whatever account the workstation logged it in as. The local `jj` and `git`
+commands the steps run go through `run_local`, whose failure is a
+`ForgeError` too.
 """
 
 from __future__ import annotations
 
+import enum
 import json
 import subprocess as sp
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 #: The ledger: the private repository whose issues are the work (dispatch.md §4).
 LEDGER = 'Aetf/kluster-ops'
 #: The repository whose pull requests do the work.
 CODE = 'Aetf/kluster'
+#: The branch every pull request here merges into, whose protection names the required checks.
+MAIN = 'main'
 
 #: How long any one `gh` invocation may take. Each is a few API calls, so a
 #: slow one is a broken one rather than a big one.
@@ -32,6 +40,23 @@ LISTING_LIMIT = 2000
 
 class ForgeError(RuntimeError):
     """A call to the forge failed, or answered in a shape this module does not read."""
+
+
+def run_local(command: Sequence[str], root: Path, *, timeout: float, stdin: str | None = None) -> str:
+    """The standard output of a local `jj` or `git` `command` run in the checkout at `root`.
+
+    A command that does not start, does not finish within `timeout`
+    seconds, or exits non-zero raises `ForgeError` with its standard error.
+    """
+    try:
+        done = sp.run(
+            list(command), cwd=root, input=stdin, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except (OSError, sp.TimeoutExpired) as exc:
+        raise ForgeError(f'`{" ".join(command)}` did not run: {exc}') from exc
+    if done.returncode != 0:
+        raise ForgeError(f'`{" ".join(command)}` failed: {done.stderr.strip() or done.returncode}')
+    return done.stdout
 
 
 @dataclass(frozen=True)
@@ -76,6 +101,50 @@ class Pull:
     by_bot: bool
 
 
+@dataclass(frozen=True)
+class PullRequest:
+    """A pull request of the code repository, read whole."""
+
+    number: int
+    title: str
+    body: str
+    #: `OPEN`, `MERGED` or `CLOSED`.
+    state: str
+    branch: str
+    #: The full SHA of its head on the forge.
+    head: str
+    #: The full SHA of the tip of the branch it merges into, as the forge last saw it.
+    base: str
+    comments: tuple[Comment, ...]
+    #: Whether the forge can merge it, as `gh pr view` reports `mergeStateStatus`:
+    #: `BEHIND`, `BLOCKED`, `CLEAN`, `DIRTY`, `UNKNOWN` while it is worked out, and others.
+    merge_state: str = 'UNKNOWN'
+    #: How many files it changes against its base.
+    changed_files: int = 0
+
+    @property
+    def url(self) -> str:
+        return f'https://github.com/{CODE}/pull/{self.number}'
+
+
+class Bucket(enum.StrEnum):
+    """Where `gh pr checks` puts a check."""
+
+    PASS = 'pass'
+    FAIL = 'fail'
+    PENDING = 'pending'
+    SKIPPING = 'skipping'
+    CANCEL = 'cancel'
+
+
+@dataclass(frozen=True)
+class Check:
+    """A required check of a pull request, as reported at its head."""
+
+    name: str
+    bucket: Bucket
+
+
 class Forge(Protocol):
     """The operations the subcommands make. Issue numbers are the ledger's."""
 
@@ -106,6 +175,12 @@ class Forge(Protocol):
         ...
 
 
+class PullForge(Forge, Protocol):
+    """The forge, with the pull request read whole."""
+
+    def pull_request(self, number: int) -> PullRequest: ...
+
+
 def _issue(raw: dict[str, Any]) -> Issue:
     milestone = cast(dict[str, Any] | None, raw.get('milestone'))
     return Issue(
@@ -123,7 +198,7 @@ _ISSUE_FIELDS = 'number,title,state,labels,milestone'
 
 @dataclass(frozen=True)
 class Gh:
-    """`Forge` through the `gh` on `PATH`, which `mise x` makes the pinned one."""
+    """The forge through the `gh` on `PATH`, which `mise x` makes the pinned one."""
 
     def _run(self, args: Sequence[str], *, stdin: str | None = None) -> str:
         """One `gh` command, its standard output, and its failure turned into a `ForgeError`.
@@ -131,8 +206,9 @@ class Gh:
         The refusal quotes the last line of standard error, or of standard
         output where that is empty, and no secret can reach either: what these
         commands print is the ledger's issues, comments and milestones, the
-        code repository's pull requests, and the URL of an issue filed or
-        edited or of a comment written, all of which the caller reads anyway;
+        code repository's pull requests and its branch protection, and the
+        URL of an issue filed or edited, a comment written or a pull request
+        merged, all of which the caller reads anyway;
         `gh` prints its own credential only from its `auth` commands, which
         nothing here runs.
         """
@@ -235,3 +311,54 @@ class Gh:
             self._json(['api', '--paginate', '--slurp', f'repos/{CODE}/pulls/{raw["number"]}/files?per_page=100']),
         )
         return frozenset(str(f['filename']) for page in pages for f in page)
+
+    def pull_request(self, number: int) -> PullRequest:
+        fields = 'number,title,body,state,headRefName,headRefOid,baseRefOid,comments,mergeStateStatus,changedFiles'
+        raw = cast(dict[str, Any], self._json(['pr', 'view', str(number), '--repo', CODE, '--json', fields]))
+        return PullRequest(
+            number=int(raw['number']),
+            title=str(raw['title']),
+            body=str(raw['body']),
+            state=str(raw['state']).upper(),
+            branch=str(raw['headRefName']),
+            head=str(raw['headRefOid']),
+            base=str(raw['baseRefOid']),
+            comments=tuple(
+                Comment(body=str(c['body']), mine=c['viewerDidAuthor'] is True)
+                for c in cast(list[dict[str, Any]], raw['comments'])
+            ),
+            merge_state=str(raw['mergeStateStatus']),
+            changed_files=int(raw['changedFiles']),
+        )
+
+    def required_checks(self, number: int) -> list[Check]:
+        args = ['pr', 'checks', str(number), '--repo', CODE, '--required', '--json', 'name,bucket']
+        try:
+            done = sp.run(['gh', *args], capture_output=True, text=True, timeout=TIMEOUT, check=False)
+        except (OSError, sp.TimeoutExpired) as exc:
+            raise ForgeError(f'`gh {" ".join(args)}` did not run: {exc}') from exc
+        # The JSON is read whatever the exit status, which is not a verdict on
+        # the checks; a run that prints none is no check reported only where
+        # its error says so.
+        try:
+            raw = cast(list[dict[str, Any]], json.loads(done.stdout))
+        except json.JSONDecodeError:
+            if 'no ' in done.stderr and 'checks reported' in done.stderr:
+                return []
+            raise ForgeError(f'`gh {" ".join(args)}` failed: {done.stderr.strip() or done.returncode}') from None
+        try:
+            return [Check(name=str(c['name']), bucket=Bucket(c['bucket'])) for c in raw]
+        except (KeyError, ValueError) as exc:
+            raise ForgeError(f'`gh {" ".join(args)}` answered in a shape this module does not read: {exc}') from exc
+
+    def required_contexts(self) -> frozenset[str]:
+        raw = cast(
+            dict[str, Any], self._json(['api', f'repos/{CODE}/branches/{MAIN}/protection/required_status_checks'])
+        )
+        return frozenset(str(context) for context in cast(list[object], raw['contexts']))
+
+    def merge(self, number: int, head: str) -> None:
+        _ = self._run(['pr', 'merge', str(number), '--repo', CODE, '--rebase', '--match-head-commit', head])
+
+    def close(self, number: int, comment: str) -> None:
+        _ = self._run(['issue', 'close', str(number), '--repo', LEDGER, '--reason', 'completed', '--comment', comment])

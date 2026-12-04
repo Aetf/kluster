@@ -24,7 +24,6 @@ from __future__ import annotations
 import argparse
 import logging
 import os
-import subprocess as sp
 import sys
 from pathlib import Path
 
@@ -32,7 +31,7 @@ import anthropic
 
 from kluster.lib import workstation
 
-from . import audit, brief, claim, filing, merge, prcheck, record, serialized
+from . import audit, brief, claim, filing, hooks, merge, prcheck, record, serialized
 from .forge import ForgeError, Gh
 from .gates import appeal, calibrate, calibration, cases, comment, gate, harvest, model, run
 from .gates.forge import GateGh
@@ -151,19 +150,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _workspaces() -> list[str]:
-    """The `jj` workspaces of the checkout this package runs from."""
-    listed = sp.run(
-        ['jj', 'workspace', 'list', '-T', 'name ++ "\\n"'],
-        cwd=workstation.repo_root(),
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=True,
-    )
-    return listed.stdout.split()
-
-
 def _gates(number: int) -> int:
     forge = GateGh()
     git = prcheck.Git(workstation.repo_root())
@@ -233,7 +219,7 @@ def _run(args: argparse.Namespace) -> int:
         )
         return DONE
     if args.command == 'audit':
-        findings = audit.audit(forge, _workspaces())
+        findings = audit.audit(forge, hooks.Jj(workstation.repo_root()).workspaces())
         for finding in findings:
             print(finding)
         log.info('%d findings', len(findings))
@@ -252,7 +238,7 @@ def _run(args: argparse.Namespace) -> int:
         return DONE
     if args.command == 'merge':
         merged = merge.merge(
-            merge.MergeGh(), merge.Jj(workstation.repo_root()), args.pr, args.head, session, remains=args.remains
+            forge, merge.Jj(workstation.repo_root()), args.pr, args.head, session, remains=args.remains
         )
         log.info('%s is merged, and its dispatch ended', merged.url)
         return DONE
@@ -305,8 +291,6 @@ def main(argv: list[str] | None = None) -> int:
         serialized.SetUnreadable,
         ForgeError,
         OSError,
-        sp.CalledProcessError,
-        sp.TimeoutExpired,
     ) as exc:
         log.error('refused: %s', exc)
     return REFUSED

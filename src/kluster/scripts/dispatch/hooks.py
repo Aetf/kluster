@@ -23,9 +23,9 @@ included, which is why dispatch.md §2.2 names the way to turn the hooks off.
 the session's context ("SessionStart decision control"); a `SessionStart`
 hook blocks nothing, so it reports a failure there rather than exiting with it.
 
-Each check reads the forge through `HookForge` and the `jj` repository through
-`Repository`, so the cases run against stand-ins and the real ones are
-reached only from `HookGh` and `Jj`.
+Each check reads the forge through `Forge`, or `PullForge` where it reads a
+pull request, and the `jj` repository through `Repository`, so the cases run
+against stand-ins and the real ones are reached only from `Gh` and `Jj`.
 """
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ import json
 import logging
 import re
 import shlex
-import subprocess as sp
 import sys
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -47,7 +46,7 @@ from ruamel.yaml import YAML, YAMLError
 from kluster.lib import workstation
 
 from . import audit, brief, ledger, prbody, record
-from .forge import CODE, Forge, Gh
+from .forge import CODE, Forge, Gh, PullForge, run_local
 
 log = logging.getLogger(__name__)
 
@@ -124,42 +123,6 @@ class Deny:
         )
 
 
-@dataclass(frozen=True)
-class PullHead:
-    """An open pull request of the code repository, as the report is checked against it."""
-
-    number: int
-    #: The branch it merges from.
-    branch: str
-    #: The full SHA of its head commit on the forge.
-    head: str
-    #: How many files it changes against its base.
-    changed_files: int
-
-
-class HookForge(Forge, Protocol):
-    """The forge, with the one read only the hooks make."""
-
-    def pull(self, number: int) -> PullHead: ...
-
-
-@dataclass(frozen=True)
-class HookGh(Gh):
-    """`HookForge` through the `gh` on `PATH`."""
-
-    def pull(self, number: int) -> PullHead:
-        raw = cast(
-            dict[str, Any],
-            self._json(['pr', 'view', str(number), '--repo', CODE, '--json', 'headRefName,headRefOid,changedFiles']),
-        )
-        return PullHead(
-            number=number,
-            branch=str(raw['headRefName']),
-            head=str(raw['headRefOid']),
-            changed_files=int(raw['changedFiles']),
-        )
-
-
 class Repository(Protocol):
     """The `jj` repository every workspace of the checkout shares."""
 
@@ -182,14 +145,7 @@ class Jj:
     root: Path
 
     def _run(self, *args: str) -> str:
-        return sp.run(
-            ['jj', '--ignore-working-copy', *args],
-            cwd=self.root,
-            capture_output=True,
-            text=True,
-            timeout=JJ_TIMEOUT,
-            check=True,
-        ).stdout
+        return run_local(['jj', '--ignore-working-copy', *args], self.root, timeout=JJ_TIMEOUT)
 
     def workspaces(self) -> list[str]:
         return self._run('workspace', 'list', '-T', 'name ++ "\\n"').split()
@@ -413,7 +369,7 @@ def repository_agents(root: Path) -> frozenset[str]:
     return frozenset(names)
 
 
-def agent(event: Event, forge: HookForge, agents: Collection[str]) -> Deny | None:
+def agent(event: Event, forge: Forge, agents: Collection[str]) -> Deny | None:
     """An `Agent` call spawning one of `agents` goes ahead only under its brief's dispatch record."""
     kind = event.tool_input.get('subagent_type')
     if kind not in agents:
@@ -435,7 +391,7 @@ _PULL_URL = re.compile(rf'https://github\.com/{re.escape(CODE)}/pull/(?P<number>
 _FULL_SHA = re.compile(r'(?<![0-9a-fA-F])[0-9a-f]{40}(?![0-9a-fA-F])')
 
 
-def handback(event: Event, forge: HookForge, repository: Repository) -> Deny | None:
+def handback(event: Event, forge: PullForge, repository: Repository) -> Deny | None:
     """A builder's report goes back only naming its brief, and a pull request whose head is the work.
 
     The report names the brief it was dispatched with. A report whose first
@@ -469,7 +425,7 @@ def handback(event: Event, forge: HookForge, repository: Repository) -> Deny | N
             )
         return None
     log.info('reading the pull requests the report names')
-    pulls = [forge.pull(number) for number in numbers]
+    pulls = [forge.pull_request(number) for number in numbers]
     pull = next((p for p in pulls if p.branch == front.branch), None)
     if pull is None:
         named = ', '.join(f'#{p.number} on {p.branch}' for p in pulls)
@@ -577,7 +533,7 @@ def _branch_record(forge: Forge, branch: str) -> brief.FrontMatter | str:
     return next(iter(fronts.values()))
 
 
-def pr_create(event: Event, forge: HookForge) -> Deny | None:
+def pr_create(event: Event, forge: Forge) -> Deny | None:
     """A `gh pr create` on the code repository goes ahead only with a description of the form `prbody` reads."""
     command = event.text('command')
     calls = _pr_creates(command)
@@ -649,9 +605,9 @@ def session_start(forge: Forge, repository: Repository) -> str:
 
 #: Each `PreToolUse` hook, by its subcommand: what it decides from the event.
 _PRE_TOOL_USE: Mapping[str, Callable[[Event, Path], Deny | None]] = {
-    'agent': lambda event, root: agent(event, HookGh(), repository_agents(root)),
-    'handback': lambda event, root: handback(event, HookGh(), Jj(root)),
-    'pr-create': lambda event, _: pr_create(event, HookGh()),
+    'agent': lambda event, root: agent(event, Gh(), repository_agents(root)),
+    'handback': lambda event, root: handback(event, Gh(), Jj(root)),
+    'pr-create': lambda event, _: pr_create(event, Gh()),
     'builder-bash': lambda event, _: builder_bash(event),
 }
 SESSION_START = 'session-start'
@@ -672,7 +628,7 @@ def main(argv: list[str] | None = None) -> int:
     root = workstation.repo_root()
     try:
         if args.hook == SESSION_START:
-            print(session_start(HookGh(), Jj(root)))
+            print(session_start(Gh(), Jj(root)))
             return RAN
         decision = _PRE_TOOL_USE[args.hook](Event.read(sys.stdin.read()), root)
     except Exception as exc:  # noqa: BLE001 -- a hook fails closed: whatever it hit refuses the call
