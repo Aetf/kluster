@@ -280,9 +280,8 @@ def test_a_site_host_off_its_network_or_without_a_mac_is_refused_where_it_is_dec
 
 
 # The gateway census is held against the artifacts that can disagree with it,
-# and restated nowhere. `test_device_services` checks the rendered units and
-# files against `tests/data/live-caddyfile`, a transcript of what the
-# device serves today; that one goes when the device does.
+# and restated nowhere. `test_device_services` checks the units and files
+# rendered from it.
 #
 # What no artifact reaches -- a service's address, the build it runs, a vhost's
 # label, a legacy row's retirement wave -- is not restated here either. Each is
@@ -338,8 +337,6 @@ def test_every_legacy_name_is_one_label_under_the_retiring_zone() -> None:
 
     `LegacyVhost.host` is the label joined to `ZONE_LEGACY`, so what this can
     catch is a label carrying a dot, and a zone rename moves the rows with it.
-    The rendered names themselves are held by `test_device_services`, against
-    the configuration the device serves today.
     """
     hosts = [vhost.host for vhost in conventions.gateway.LEGACY_VHOSTS]
 

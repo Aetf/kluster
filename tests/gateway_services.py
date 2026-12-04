@@ -1,9 +1,8 @@
 """The gateway's proxy as a suite declares it, and a Caddyfile read back as the vhosts it serves.
 
 The pins are placeholders: nothing here pulls an image, so a digest of the
-right shape is all a declaration needs. `served` reads a Caddyfile, the
-render's or the device's, as what each vhost tells Caddy, so two files compare
-on content rather than layout.
+right shape is all a declaration needs. `served` reads the rendered Caddyfile
+as the directives each vhost's block holds.
 """
 
 from __future__ import annotations
@@ -38,8 +37,8 @@ def caddy(
 
 
 #: One `@name host <host>` matcher and the `handle` block it guards, which is
-#: how both the render and the device's live file spell a vhost. The body ends
-#: at the first closing brace back at the block's own indentation.
+#: how the render spells a vhost. The body ends at the first closing brace back
+#: at the block's own indentation.
 VHOST_BLOCK = re.compile(
     r'^\t@(?P<matcher>\S+) host (?P<host>\S+)\n\thandle @(?P=matcher) \{\n(?P<body>.*?)\n\t\}$',
     re.MULTILINE | re.DOTALL,
@@ -47,30 +46,13 @@ VHOST_BLOCK = re.compile(
 
 
 def served(caddyfile: str) -> dict[str, tuple[str, ...]]:
-    """Each vhost in a Caddyfile, as what its block tells Caddy.
+    """Each vhost in the rendered Caddyfile, as the directives its block holds.
 
-    Keyed by the name clients ask for, so two files are compared on the
-    thing they have in common rather than on how they are laid out. What a
-    block says is its directives with the spelling taken out: comments and
-    indentation dropped, and the two defaults the live file leans on written
-    the way the render writes them — an upstream with no scheme is plain HTTP
-    on port 80, and `tls` inside a transport is what the `https://` scheme
-    already turned on.
+    Keyed by the name clients ask for. A directive is one line of the block
+    with its indentation folded away, so a case reads what the block tells
+    Caddy rather than how the template indents it.
     """
-    return {match['host']: directives(match['body']) for match in VHOST_BLOCK.finditer(caddyfile)}
-
-
-def directives(body: str) -> tuple[str, ...]:
-    lines = (' '.join(line.split()) for line in body.splitlines())
-    return tuple(explicit(line) for line in lines if line and not line.startswith('#') and line != 'tls')
-
-
-def explicit(directive: str) -> str:
-    """One directive with the upstream's scheme and port spelled out."""
-    proxy, _, upstream = directive.partition('reverse_proxy ')
-    if proxy or not upstream:
-        return directive
-    dial, brace, trailer = upstream.partition(' {')
-    if '://' not in dial:
-        dial = f'http://{dial}' if ':' in dial else f'http://{dial}:80'
-    return f'reverse_proxy {dial}{brace}{trailer}'
+    return {
+        match['host']: tuple(' '.join(line.split()) for line in match['body'].splitlines())
+        for match in VHOST_BLOCK.finditer(caddyfile)
+    }

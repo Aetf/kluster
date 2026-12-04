@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -429,42 +428,47 @@ def test_the_certificate_asked_for_is_the_wildcard_and_never_the_apex() -> None:
 ## The legacy vhosts, until each application migrates
 ##
 
+#: A census with a row on each branch the render takes for a legacy row: a plain
+#: upstream, a self-signed one, a self-signed one that names the client's `Host`,
+#: and a bare-name redirect on one row but not the others. Rows of its own
+#: rather than the stack's, which the waves empty one kind at a time.
+CENSUS = (
+    conventions.gateway.LegacyVhost(
+        label='plain',
+        upstream=conventions.gateway.PlainUpstream(host='plain.home.arpa', port=8096),
+        wave=conventions.gateway.RetirementWave.B,
+    ),
+    conventions.gateway.LegacyVhost(
+        label='card',
+        upstream=conventions.gateway.SelfSignedUpstream(host='card.home.arpa'),
+        wave=conventions.gateway.RetirementWave.B,
+    ),
+    conventions.gateway.LegacyVhost(
+        label='console',
+        upstream=conventions.gateway.SelfSignedUpstream(host='console.home.arpa', pass_host_header=True),
+        wave=conventions.gateway.RetirementWave.B,
+        bare_name=True,
+    ),
+)
 
-#: The device's live configuration, checked in beside this module: what the
-#: legacy half of the render has to keep serving.
-LIVE_CADDYFILE = Path(__file__).parent / 'data' / 'live-caddyfile'
 
+def test_each_legacy_row_is_served_at_its_name_and_dials_its_upstream() -> None:
+    """A row is a vhost at its own name whose block dials the row's upstream as that upstream's kind asks.
 
-def test_every_name_the_device_serves_today_is_still_served() -> None:
-    """The cutover replaces the live file whole, weeks before the first application moves.
-
-    So each name the device answers for under the retiring zone is a row in the
-    census, and each row renders — a name missing from here is a name that goes
-    dark on the day the device is taken over rather than on the day its
-    application migrates.
+    The upstream's own `dial`, a transport that skips verification exactly for
+    an upstream on a certificate of its own, and the `Host` line exactly where
+    the row asks for it. A row the render drops, or dials somewhere else, is a
+    name that stops answering at the next apply.
     """
-    rendered = served(container.caddyfile(caddy()))
-    live = served(LIVE_CADDYFILE.read_text(encoding='utf-8'))
+    vhosts = served(container.caddyfile(caddy(legacy=CENSUS)))
 
-    legacy = [vhost.host for vhost in conventions.gateway.LEGACY_VHOSTS]
-    assert set(legacy) == {host for host in live if host.endswith(conventions.gateway.ZONE_LEGACY)}
-    for host in legacy:
-        assert host in rendered
-
-
-def test_each_legacy_vhost_proxies_where_the_device_proxies_it() -> None:
-    """Transcription, not redesign: the census carries what the live file carries.
-
-    Every directive of every legacy block — the upstream, the header the UniFi
-    console needs, the transport that skips verification on an appliance's own
-    certificate — comes across as it is. What changes at the cutover is which
-    program renders the file, not what the file says.
-    """
-    rendered = served(container.caddyfile(caddy()))
-    live = served(LIVE_CADDYFILE.read_text(encoding='utf-8'))
-
-    for vhost in conventions.gateway.LEGACY_VHOSTS:
-        assert rendered[vhost.host] == live[vhost.host], vhost.host
+    for row in CENSUS:
+        assert row.host in vhosts, row.host
+        block = vhosts[row.host]
+        assert block[0].startswith(f'reverse_proxy {row.upstream.dial}'), row.host
+        assert ('tls_insecure_skip_verify' in block) == row.upstream.self_signed, row.host
+        names_host = isinstance(row.upstream, conventions.gateway.SelfSignedUpstream) and row.upstream.pass_host_header
+        assert ('header_up Host {host}' in block) == names_host, row.host
 
 
 def test_the_legacy_block_is_its_own_certificate_and_refuses_the_rest() -> None:
@@ -507,13 +511,11 @@ def test_the_names_typed_by_hand_redirect_to_the_name_that_has_a_certificate() -
     certificate does not cover a one-label name, so the only thing the proxy
     can do over plain HTTP is send the client to the name it does cover.
     """
-    rendered = container.caddyfile(caddy())
-    live = LIVE_CADDYFILE.read_text(encoding='utf-8')
+    rendered = container.caddyfile(caddy(legacy=CENSUS))
 
-    for vhost in conventions.gateway.LEGACY_VHOSTS:
+    for vhost in CENSUS:
         block = f'http://{vhost.label} {{\n\tredir https://{vhost.host}{{uri}} permanent\n}}\n'
         assert (block in rendered) == vhost.bare_name
-        assert (block in live) == vhost.bare_name
 
 
 ##
