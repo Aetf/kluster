@@ -1908,8 +1908,9 @@ replacement: §3.6, and §3.7 where no member is left.
         `tal -n "$(ip_of <node>)" reboot`, so that its kubelet registers
         it anew;
     -   `etcd-snapshot fetch` against the bucket itself: the reader key
-        read out of `physical`'s state, its authorization, and the
-        listings and the download as B2 answers them.
+        read out of `physical`'s state, and a hidden snapshot listed with
+        `--s3-versions` and downloaded by its version, which B2 offers
+        once a snapshot is past its retention (cluster/storage.md §4).
 
 ## 4. Drill program
 

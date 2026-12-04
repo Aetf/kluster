@@ -29,7 +29,12 @@ Two rules every call follows, each stated again where a script makes one:
 -   **Every read carries `--error-on-no-transfer`.** rclone takes a name the
     bucket does not hold for a directory, or for a filtered file in its
     parent, and reads nothing from it with exit 0; with the flag, a read of
-    nothing exits 9 ("List of exit codes" in rclone's documentation).
+    nothing exits 9 ("List of exit codes" in rclone's documentation). To a
+    key without `listBuckets`, B2 answers the HEAD of a current name it does
+    not hold with 403, and the read then fails on that 403 instead: the
+    status a refused key gets too, so a read of a name just listed cannot
+    tell the two apart by it. A version name is looked up in a listing and
+    never sent a HEAD, so one the bucket no longer holds exits 9.
 
 **The bound.** rclone tries a request again itself where it fails on the
 network or on a 429, 500 or 503, backing off between tries; a 401, 403 or

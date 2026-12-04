@@ -140,14 +140,6 @@ class Payload:
             raise self._refused(field, 'a string', value)
         return value
 
-    def whole(self, field: str) -> int:
-        """A field that must be a whole number; one absent is read as null, and refused as null."""
-        value = self.fields.get(field)
-        # `True` is an `int` in Python, and is not a number.
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise self._refused(field, 'a whole number', value)
-        return value
-
     def texts(self, field: str) -> tuple[str, ...]:
         """A field that must be a list of strings, such as a capability set."""
         value = self.value(field)
