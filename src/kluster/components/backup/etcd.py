@@ -200,8 +200,7 @@ MEMORY = f'{_WORK_SIZE_MIB + PROCESS_MEMORY_MIB}Mi'
 #: 500, 502, 503 or 504, and nothing else B2 refuses; before the k-th retry it waits a random time
 #: under 2^k seconds, and 20 seconds from the fifth on (`aws/retry`,
 #: `retryable_error.go`, `jitter_backoff.go`, `standard.go`). So ten tries wait
-#: between 100 and 130 seconds in all, the two minutes the shell client's
-#: calls retry for (`shell/b2.sh`), well inside the run's deadline of 15
+#: between 100 and 130 seconds in all, well inside the run's deadline of 15
 #: minutes. The SDK logs no retry: a call that runs out of tries fails the run
 #: with its last error.
 UPLOAD_ATTEMPTS = 10

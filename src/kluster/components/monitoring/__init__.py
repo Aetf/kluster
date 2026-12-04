@@ -247,7 +247,6 @@ __all__ = (
     'WEBHOOK_URL_KEY',
     'CiliumScrape',
     'Monitoring',
-    'OciPull',
     'etcd_scrape_spec',
     'grafana_datasources_mount',
     'history_store_spec',
@@ -710,16 +709,6 @@ CILIUM_SCRAPES: tuple[CiliumScrape, ...] = (
 )
 
 
-@dataclass(frozen=True)
-class OciPull:
-    """What the pull of OCI's block-volume series is declared from."""
-
-    ciphertext: Ciphertext
-    """The ciphertext the stack's configuration holds for `conventions.sealed.OCI_METRICS`."""
-    volume_ids: pulumi.Output[dict[str, dict[str, str]]]
-    """`physical`'s `volume_ids` output, read through `kluster.lib.stack_volumes`."""
-
-
 class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     """The VictoriaMetrics stack and metrics-server, the history store, the rules, the receiver and the scrape objects.
 
@@ -727,9 +716,10 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     beside the stack, declared ahead of it, since each vmsingle mounts it.
 
     `writer_key` is the ciphertext the stack's configuration holds for the
-    namespace's writer key on the backup bucket. `history_image`, `backup_image`, `restore_image` and
-    `bucket_image` are the pins the history store, `vmbackup`, `vmrestore`
-    and the bucket's client run.
+    namespace's writer key on the backup bucket. `history_image`,
+    `backup_image`, `restore_image`, `bucket_image` and `snapshot_image` are
+    the pins the history store, `vmbackup`, `vmrestore`, the bucket's client
+    and the steps that take and delete a backup's snapshot run.
 
     `after` is what the stack is installed behind: Cilium, and the sealing
     controller, whose chart defines the receiver's SealedSecret. It is stated
@@ -743,8 +733,11 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     stack's copy of the cluster-admin kubeconfig, declassified, from which
     `KubeconfigCopyExpiring` is built (`rules.kubeconfig_copy`).
 
-    `oci_pull` is what the pull of OCI's block-volume series is declared
-    from. `oci_sdk_image` is the pin it runs, and the pin the state backend's
+    The pull of OCI's block-volume series is declared from `oci_metrics_key`,
+    the ciphertext the stack's configuration holds for
+    `conventions.sealed.OCI_METRICS`, and `volume_ids`, `physical`'s
+    `volume_ids` output, read through `kluster.lib.stack_volumes`.
+    `oci_sdk_image` is the pin it runs, and the pin the state backend's
     certificate check runs. `dumps_image` is the pin the state backend's dump-age
     check runs, rclone's.
 
@@ -766,7 +759,9 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         backup_image: ImagePin,
         restore_image: ImagePin,
         bucket_image: ImagePin,
-        oci_pull: OciPull,
+        snapshot_image: ImagePin,
+        oci_metrics_key: Ciphertext,
+        volume_ids: pulumi.Output[dict[str, dict[str, str]]],
         oci_sdk_image: ImagePin,
         dumps_image: ImagePin,
         freshness_key: Ciphertext,
@@ -818,15 +813,14 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             ciphertext=writer_key,
             opts=self.child_opts(depends_on=[*after, self.namespace]),
         )
-        backups = _Backups(
-            images=stores.Images(backup=str(backup_image), restore=str(restore_image), bucket=str(bucket_image)),
-            bucket=stores.Bucket(
-                # The SealedSecret's name is the row's, and so is the Secret's.
-                writer_secret=writer.name,
-                endpoint=conventions.B2_ACCOUNT.s3_endpoint,
-                region=conventions.B2_ACCOUNT.region,
-            ),
+        images = stores.Images(
+            backup=str(backup_image),
+            restore=str(restore_image),
+            bucket=str(bucket_image),
+            snapshot=str(snapshot_image),
         )
+        # The SealedSecret's name is the row's, and so is the Secret's.
+        writer_secret = writer.name
         self.shell = k8s.core.v1.ConfigMap(
             f'{name}-backup-shell',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=stores.SHELL_CONFIGMAP, namespace=self.namespace.metadata.name),
@@ -840,7 +834,11 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             name,
             pin=stack_chart,
             namespace=self.namespace.metadata.name,
-            values=stack_values(name, stack_chart, restore=backups.restore(recent)),
+            values=stack_values(
+                name,
+                stack_chart,
+                restore=stores.restore_containers(recent, images=images, writer_secret=writer_secret),
+            ),
             # Behind Grafana's Secret, which its pod reads at start, and the
             # stores' keys, which vmsingle mounts and does not start without, and
             # the recent store's restore.
@@ -935,14 +933,20 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             # Named, since vmagent's remote write and Grafana's datasource
             # address the Service the operator names after it.
             metadata=k8s.meta.v1.ObjectMetaArgs(name=history.vmsingle, namespace=self.namespace.metadata.name),
-            spec=marked_spec(stack_chart, history_store_spec(image=history_image, restore=backups.restore(history))),
+            spec=marked_spec(
+                stack_chart,
+                history_store_spec(
+                    image=history_image,
+                    restore=stores.restore_containers(history, images=images, writer_secret=writer_secret),
+                ),
+            ),
             opts=self.child_opts(depends_on=[self.chart, self.auth_keys, *restored]),
         )
         self.backups = [
             k8s.batch.v1.CronJob(
                 f'{name}-{store.backup.cronjob}',
                 metadata=k8s.meta.v1.ObjectMetaArgs(name=store.backup.cronjob, namespace=self.namespace.metadata.name),
-                spec=backups.cronjob(store),
+                spec=_backup_cronjob(store, images=images, writer_secret=writer_secret),
                 opts=self.child_opts(depends_on=[self.chart, self.history, *restored]),
             )
             for store in (recent, history)
@@ -953,12 +957,12 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         self.metrics_reader_key = sealed_value(
             f'{name}-oci-metrics',
             conventions.sealed.OCI_METRICS,
-            ciphertext=oci_pull.ciphertext,
+            ciphertext=oci_metrics_key,
             opts=self.child_opts(depends_on=[*after, self.namespace]),
         )
         compartment = conventions.OCI_TENANCY.compartments[conventions.PHYSICAL].require()
         importer = stores.vmagent_url(name, stack_chart.name)
-        settings = oci_pull.volume_ids.apply(
+        settings = volume_ids.apply(
             lambda ids: oci_metrics.settings(
                 oci_metrics.targets(
                     ids,
@@ -1027,41 +1031,31 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         self.register_outputs({})
 
 
-@dataclass(frozen=True)
-class _Backups:
-    """What the stores' backups and restores are declared from: the images they run and the bucket they reach."""
+def _backup_cronjob(store: Store, *, images: stores.Images, writer_secret: str) -> k8s.batch.v1.CronJobSpecArgs:
+    """The store's backup every hour at its minute, one run at a time, cut off before the next is due.
 
-    images: stores.Images
-    bucket: stores.Bucket
-
-    def restore(self, store: Store) -> list[dict[str, Any]]:
-        return stores.restore_containers(store, images=self.images, bucket=self.bucket)
-
-    def cronjob(self, store: Store) -> k8s.batch.v1.CronJobSpecArgs:
-        """The store's backup every hour at its minute, one run at a time, cut off before the next is due.
-
-        A failed run is left to the next hour's. A run that hangs is cut off
-        at its row's deadline (`Store.backup`), which `Forbid` would otherwise
-        let hold every later run back.
-        """
-        return k8s.batch.v1.CronJobSpecArgs(
-            schedule=store.schedule,
-            concurrency_policy='Forbid',
-            job_template=k8s.batch.v1.JobTemplateSpecArgs(
-                spec=k8s.batch.v1.JobSpecArgs(
-                    backoff_limit=0,
-                    active_deadline_seconds=int(store.backup.deadline.total_seconds()),
-                    template=k8s.core.v1.PodTemplateSpecArgs(
-                        spec=stores.backup_pod(
-                            store,
-                            images=self.images,
-                            bucket=self.bucket,
-                            snapshot_key=(AUTH_KEYS_SECRET, 'snapshotAuthKey'),
-                        ),
+    A failed run is left to the next hour's. A run that hangs is cut off at
+    its row's deadline (`Store.backup`), which `Forbid` would otherwise let
+    hold every later run back.
+    """
+    return k8s.batch.v1.CronJobSpecArgs(
+        schedule=store.schedule,
+        concurrency_policy='Forbid',
+        job_template=k8s.batch.v1.JobTemplateSpecArgs(
+            spec=k8s.batch.v1.JobSpecArgs(
+                backoff_limit=0,
+                active_deadline_seconds=int(store.backup.deadline.total_seconds()),
+                template=k8s.core.v1.PodTemplateSpecArgs(
+                    spec=stores.backup_pod(
+                        store,
+                        images=images,
+                        writer_secret=writer_secret,
+                        snapshot_key=(AUTH_KEYS_SECRET, 'snapshotAuthKey'),
                     ),
                 ),
             ),
-        )
+        ),
+    )
 
 
 def history_store_spec(*, image: ImagePin, restore: Sequence[Mapping[str, Any]]) -> dict[str, object]:

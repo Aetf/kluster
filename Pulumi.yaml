@@ -83,9 +83,15 @@ config:
   versions:image-metrics-history: docker.io/victoriametrics/victoria-metrics:v1.150.0@sha256:54467c7764a3e6579199af1914bb779f01ce32265cd552eb5ae0d4f8a2b80a97
   versions:image-metrics-backup: docker.io/victoriametrics/vmbackup:v1.150.0@sha256:43dc2cb6e36e265ac5f5197c831cf29eed3078f1610f3b04961361a1bc4159db
   versions:image-metrics-restore: docker.io/victoriametrics/vmrestore:v1.150.0@sha256:7d684cfce7c6ab904611582ce6a4ae3929efee5a268bef495771b71f31aac8e0
-  # The client the stores' backups and restores reach B2's native API with,
-  # which reads the headers carrying the writer key from a file.
-  versions:image-metrics-bucket: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+  # The client the stores' backups and restores reach the bucket with beside
+  # `vmbackup` and `vmrestore`: rclone's own image, whose busybox runs the
+  # scripts that read and write it (`kluster.lib.bucket`). The digest is the
+  # image index's.
+  versions:image-metrics-bucket: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
+  # The client that takes and deletes the snapshot each store's backup
+  # copies, posting the store's snapshot key from its file: curl's image, for
+  # as long as the snapshot layer of `components/monitoring/stores.py` stands.
+  versions:image-metrics-snapshot: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
   # The runtime the pull of OCI's block-volume series runs in: the interpreter
   # and the `oci` SDK, built by this repository (`docker/oci-sdk.conf`), with
   # the program a ConfigMap of the monitoring component's. The digest is the

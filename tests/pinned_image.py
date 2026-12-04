@@ -124,6 +124,7 @@ DEPLOYED = (
     'metrics-bucket',
     'metrics-history',
     'metrics-restore',
+    'metrics-snapshot',
     'oci-sdk',
     'qbittorrent',
     'seedwatch',

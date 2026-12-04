@@ -14,22 +14,23 @@ census is held to that.
 
 from __future__ import annotations
 
-import base64
 import dataclasses
 import datetime as dt
 import http.client
+import http.server
 import json
 import re
+import socket
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlencode, urlsplit
 
 import apps_program
-import fake_b2_shell
 import image_busybox
 import process_sessions
 import promql_parser
@@ -37,9 +38,9 @@ import psutil
 import pulumi
 import pytest
 import pytest_asyncio
+import s3_server
 import yaml
 from client_kubeconfig import KUBECONFIG, NOT_AFTER
-from fake_b2_shell import AUTHORIZATION_V4, BUCKET, FAKE_KEY, FAKE_TOKENS, authorization, fake_env
 from fences import prose
 from k8s_base_installation import (
     PUBLISHED,
@@ -51,6 +52,8 @@ from k8s_base_installation import (
 )
 from k8s_quantity import quantity
 from mock_monitor import Recorder, declaring, run_under_backstop
+from moto.core.models import DEFAULT_ACCOUNT_ID
+from moto.s3.models import s3_backends
 from node_selection import NODES, schedulable
 from renovate_text import effective, renovate_config
 
@@ -1995,13 +1998,22 @@ def _env(container: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _reaches_the_bucket(container: Mapping[str, Any]) -> bool:
-    """Whether `container` runs `vmbackup` or `vmrestore`, or a script that calls the bucket through `b2.sh`."""
+    """Whether `container` runs `vmbackup` or `vmrestore`, or a script that calls `rclone`."""
     from kluster.components.monitoring import stores
 
     scripts = [arg.rsplit('/', 1)[-1] for arg in container['command'] if arg.startswith(f'{stores.SHELL_DIR}/')]
     return any(arg in ('/vmbackup-prod', '/vmrestore-prod') for arg in container['command']) or any(
-        'b2.sh' in stores.SHELL[script] for script in scripts
+        re.search(r'^[^#\n]*\brclone ', stores.SHELL[script], re.MULTILINE) for script in scripts
     )
+
+
+def _secret_references(container: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    """Each variable `container` takes from a Secret, and the Secret's name and key it takes it from."""
+    return {
+        it['name']: it['valueFrom']['secretKeyRef']
+        for it in container.get('env', [])
+        if 'secretKeyRef' in it.get('valueFrom', {})
+    }
 
 
 def test_the_writer_key_is_declared_where_the_backups_and_restores_read_it(applied: Run) -> None:
@@ -2022,12 +2034,12 @@ def test_the_writer_key_is_declared_where_the_backups_and_restores_read_it(appli
     assert any(_reaches_the_bucket(it) for it in containers)
     assert not all(_reaches_the_bucket(it) for it in containers)
     for container in containers:
-        env = _env(container)
-        for field in conventions.WRITER_KEY_FIELDS:
-            if _reaches_the_bucket(container):
-                assert env[field] == {'secretKeyRef': {'name': secret['metadata']['name'], 'key': field}}
-            else:
-                assert field not in env, container['name']
+        references = _secret_references(container).values()
+        if _reaches_the_bucket(container):
+            assert {it['name'] for it in references} == {secret['metadata']['name']}, container['name']
+            assert sorted(it['key'] for it in references) == sorted(conventions.WRITER_KEY_FIELDS), container['name']
+        else:
+            assert not references, container['name']
 
 
 # -- The scripts, run --------------------------------------------------------------------
@@ -2056,15 +2068,14 @@ for arg in sys.argv[1:]:
             sys.exit(f'no snapshot {arg}')
 """
 
-#: A store's `/snapshot/*` endpoints as `curl` reaches them, in front of the
-#: fake bucket (`fake_b2_shell`), to which every other call is handed on.
-#: The store takes its key as the form value `authKey`, and the fake takes it
-#: from the url-encoded body alone, as `--data-urlencode` sends it -- a
-#: `name@file` argument reads the file -- so a key sent in the address is
+#: A store's `/snapshot/*` endpoints as `curl` reaches them; any other path is
+#: refused. The store takes its key as the form value `authKey`, and the fake
+#: takes it from the url-encoded body alone, as `--data-urlencode` sends it --
+#: a `name@file` argument reads the file -- so a key sent in the address is
 #: refused like a wrong one. `/snapshot/create` answers a name and keeps it
-#: under the state directory's `snapshots`, and `/snapshot/delete` deletes
-#: the one its body names, each as a line of `events`, in the shapes the
-#: store answers (`app/vmstorage/main.go` at v1.150.0, which
+#: under the state directory's `snapshots`, and `/snapshot/delete` deletes the
+#: one its body names, each as a line of `events`, in the shapes the store
+#: answers (`app/vmstorage/main.go` at v1.150.0, which
 #: `test_the_pinned_store_takes_its_snapshot_key_from_a_posts_body` holds).
 FAKE_STORE_CURL = """
 import json, os, sys
@@ -2089,8 +2100,6 @@ while rest:
     elif not arg.startswith('-'):
         url = arg
 path = urlsplit(url).path
-if not path.startswith('/snapshot/'):
-    os.execv(str(Path(sys.argv[0]).with_name('curl-b2')), sys.argv)
 with (state / 'curl.argv').open('a') as log:
     log.write(json.dumps(args) + '\\n')
 
@@ -2105,6 +2114,8 @@ def event(line):
         events.write(line + '\\n')
 
 
+if not path.startswith('/snapshot/'):
+    refuse(404)
 if urlsplit(url).query or fields.get('authKey') != os.environ['FAKE_SNAPSHOT_KEY']:
     refuse(401)
 snapshots = state / 'snapshots'
@@ -2126,21 +2137,38 @@ if path == '/snapshot/delete':
 refuse(400)
 """
 
+#: `rclone` as the bucket steps call it: each run's arguments appended to the
+#: state directory's `rclone.argv`, then the image's own binary run with them.
+RCLONE_SHIM = """
+import json, os, sys
+from pathlib import Path
+
+with (Path(os.environ['FAKE_STATE']) / 'rclone.argv').open('a') as log:
+    log.write(json.dumps(sys.argv[1:]) + '\\n')
+os.execv(os.environ['FAKE_RCLONE'], ['rclone', *sys.argv[1:]])
+"""
+
 #: The store's snapshot key as a backup pod's Secret volume holds it, and as
 #: the fake store takes it.
 SNAPSHOT_KEY = 'theStoresSnapshotKey0123456789'
 
-#: The bound on one script's run, which takes a fraction of a second.
-SHELL_TIMEOUT = 30
+#: The bound on one script's run: a fraction of a second, or a few retries of a
+#: bucket that does not answer. A stop-loss under the case bound, which
+#: nothing asserts on.
+SHELL_TIMEOUT = 45
 
 #: The shell a script container's command names, which is its image's busybox.
 SHELL = '/bin/sh'
 
 #: The pins of the images a backup or restore pod runs a script in, each
-#: script under its own image's busybox (`image_busybox`): curl's runs every
-#: script but `restore.sh`, which `vmrestore`'s runs, and `backup.sh`, which
-#: `vmbackup`'s runs.
-SCRIPT_IMAGES = ('metrics-bucket', 'metrics-restore', 'metrics-backup')
+#: script under its own image's busybox (`image_busybox`): rclone's runs the
+#: scripts that reach the bucket, curl's those that take and delete the
+#: snapshot, `vmrestore`'s runs `restore.sh` and `vmbackup`'s `backup.sh`.
+BUCKET_PIN = 'metrics-bucket'
+SCRIPT_IMAGES = (BUCKET_PIN, 'metrics-snapshot', 'metrics-restore', 'metrics-backup')
+
+#: Where rclone's image keeps `rclone`, beside its busybox.
+RCLONE_BINARY = '/usr/local/bin/rclone'
 
 #: The pin each image reference the installation is configured with comes from,
 #: so a container's `image` names the pin whose busybox it runs its script under.
@@ -2163,9 +2191,75 @@ def shells_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.Temp
     }
 
 
+@pytest.fixture(scope='module', name='rclone')
+def rclone_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The `rclone` of the bucket client's image."""
+    cache = image_busybox.cache_directory(request.config, tmp_path_factory)
+    return image_busybox.copied(image_busybox.pinned(BUCKET_PIN), RCLONE_BINARY, cache)
+
+
+def _free_port() -> int:
+    """A port nothing on the host's loopback holds, asked of the kernel."""
+    with socket.socket() as bound:
+        bound.bind((s3_server.HOST, 0))
+        return bound.getsockname()[1]
+
+
+class _Exposition(http.server.BaseHTTPRequestHandler):
+    """A store's `/metrics`, answered from the file the server names, or a 404 where it is not there."""
+
+    def do_GET(self) -> None:
+        found = cast('_ExpositionServer', self.server).metrics
+        if self.path != '/metrics' or not found.exists():
+            self.send_error(404)
+            return
+        body = found.read_bytes()
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        _ = self.wfile.write(body)
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 -- the name the base class gives it
+        """Nothing: a request is the case's, and its answer is what the script reads."""
+
+
+class _ExpositionServer(http.server.ThreadingHTTPServer):
+    def __init__(self, metrics: Path) -> None:
+        super().__init__((s3_server.HOST, 0), _Exposition)
+        self.metrics = metrics
+
+    @property
+    def url(self) -> str:
+        host, port = self.server_address[:2]
+        return f'http://{host!s}:{port}'
+
+
+@dataclasses.dataclass(frozen=True)
+class Stand:
+    """What a pod's containers reach beside the files: the bucket, a local S3 server, and the store's `/metrics`."""
+
+    shells: Mapping[str, Path]
+    rclone: Path
+    server: s3_server.S3Server
+    store: _ExpositionServer
+
+
+@pytest.fixture(name='stand')
+def stand_fixture(shells: Mapping[str, Path], rclone: Path, tmp_path: Path) -> Iterator[Stand]:
+    with s3_server.serving() as server, _ExpositionServer(tmp_path / 'store-metrics') as store:
+        server.bucket(conventions.BUCKET_BACKUP)
+        serving = threading.Thread(target=store.serve_forever, daemon=True)
+        serving.start()
+        try:
+            yield Stand(shells, rclone, server, store)
+        finally:
+            store.shutdown()
+            serving.join()
+
+
 @pytest.mark.parametrize('kind', ['restore', 'backup'])
 def test_each_script_runs_under_the_busybox_of_its_containers_own_image(
-    applied: Run, tmp_path: Path, shells: Mapping[str, Path], kind: str
+    applied: Run, tmp_path: Path, stand: Stand, kind: str
 ) -> None:
     """The `/bin/sh` a container runs a script under is its image's `/bin/busybox` and the loader it names, byte for byte.
 
@@ -2173,7 +2267,7 @@ def test_each_script_runs_under_the_busybox_of_its_containers_own_image(
     and the sums are the ones the container's own pinned image computes
     itself, so they are read apart from the copy the suite runs.
     """
-    pod = (_restore_pod if kind == 'restore' else _backup_pod)(applied, 'history', tmp_path, shells)
+    pod = (_restore_pod if kind == 'restore' else _backup_pod)(applied, 'history', tmp_path, stand)
     scripted = [it for it in pod.containers if SHELL in it['command']]
     assert scripted, f'the {kind} pod runs no script'
 
@@ -2192,7 +2286,7 @@ def test_each_script_runs_under_the_busybox_of_its_containers_own_image(
 
 
 class Pod:
-    """A store's restore or backup pod, its containers run in order against the fakes, each under its image's busybox.
+    """A store's restore or backup pod, its containers run in order against the stand, each under its image's busybox.
 
     The init containers run as the kubelet runs them, one after another, the
     next only once the one before it has succeeded, and then the pod's main
@@ -2201,17 +2295,23 @@ class Pod:
     restore's pod is its store's, whose main container, the store itself,
     is not run. A container's `/bin/sh` and its `PATH`'s applets are the
     busybox of the pin its `image` is configured from, and `PATH` holds the
-    fakes beside them alone, as the images hold no other tool. A container
-    whose command names `/bin/sh` in an image whose busybox is not read is
-    refused, naming the image. Each Secret volume of `volumes` is laid out as
-    the kubelet lays it out, a file per item, holding `SNAPSHOT_KEY`, and a
+    fakes beside them alone, as the images hold no other tool, and `rclone`
+    in the bucket client's image. A container whose command names `/bin/sh`
+    in an image whose busybox is not read is refused, naming the image.
+
+    What a container reads from its environment is the declared value, with
+    each path of the pod written as the case's directory for it, the
+    account's endpoint as the S3 server's (`endpoint`), a store's address as
+    the stand's (`store`), and each half of the writer key as the server's
+    key's (`halves`). Each Secret volume of `volumes` is laid out as the
+    kubelet lays it out, a file per item, holding `SNAPSHOT_KEY`, and a
     container sees it at its mount path.
     """
 
     def __init__(
         self,
         tmp_path: Path,
-        shells: Mapping[str, Path],
+        stand: Stand,
         init: Sequence[Mapping[str, Any]],
         main: Sequence[Mapping[str, Any]] = (),
         volumes: Sequence[Mapping[str, Any]] = (),
@@ -2224,17 +2324,19 @@ class Pod:
         self.state = tmp_path / 'state'
         self.data = tmp_path / 'data'
         self.work = tmp_path / 'work'
-        self.bucket = self.state / 'bucket'
-        shell, self.fakes = tmp_path / 'shell', tmp_path / 'bin'
-        for directory in (self.state, self.data, self.work, self.bucket, shell, self.fakes):
+        shell, self.fakes, self.rclone = tmp_path / 'shell', tmp_path / 'bin', tmp_path / 'rclone'
+        for directory in (self.state, self.data, self.work, shell, self.fakes, self.rclone):
             directory.mkdir(parents=True, exist_ok=True)
         for name, text in stores.SHELL.items():
-            (shell / name).write_text(text)
-        fake_b2_shell.install(self.state, self.fakes)
-        _ = (self.fakes / 'curl').rename(self.fakes / 'curl-b2')
-        for name, text in (('vmrestore', FAKE_BINARY), ('vmbackup', FAKE_BINARY), ('curl', FAKE_STORE_CURL)):
-            binary = self.fakes / name
-            binary.write_text(f'#!{sys.executable}\n{text}')
+            _ = (shell / name).write_text(text)
+        for directory, name, text in (
+            (self.fakes, 'vmrestore', FAKE_BINARY),
+            (self.fakes, 'vmbackup', FAKE_BINARY),
+            (self.fakes, 'curl', FAKE_STORE_CURL),
+            (self.rclone, 'rclone', RCLONE_SHIM),
+        ):
+            binary = directory / name
+            _ = binary.write_text(f'#!{sys.executable}\n{text}')
             binary.chmod(0o755)
         self.local = {
             stores.SHELL_DIR: str(shell),
@@ -2251,44 +2353,45 @@ class Pod:
                 directory = tmp_path / 'volumes' / mount['name']
                 directory.mkdir(parents=True, exist_ok=True)
                 for item in secrets[mount['name']]['items']:
-                    (directory / item['path']).write_text(SNAPSHOT_KEY)
+                    _ = (directory / item['path']).write_text(SNAPSHOT_KEY)
                 self.local[mount['mountPath']] = str(directory)
-        self.snapshot_key = SNAPSHOT_KEY
-        self.shells = shells
+        self.stand = stand
+        self.stores = {store.url for store in stores.stores(STACK, memory.STACK_CHART)}
         self.containers = containers
-        self.key = ':'.join(FAKE_KEY)
-        self.restrict([BUCKET])
-
-    def restrict(self, buckets: Sequence[Mapping[str, str | None]]) -> None:
-        """Answer the authorization with the key restricted to `buckets`."""
-        (self.state / 'authorization.json').write_text(json.dumps(authorization(buckets), indent=2))
+        self.endpoint = stand.server.endpoint
+        self.store = stand.store.url
+        self.halves = {'AWS_ACCESS_KEY_ID': stand.server.key.id, 'AWS_SECRET_ACCESS_KEY': stand.server.key.secret}
 
     def _shell(self, container: Mapping[str, Any]) -> Path | None:
         """The applets of the busybox in `container`'s image, `None` for an image whose busybox is not read."""
         image = container['image']
         assert image in IMAGE_PINS, f'{container["name"]} runs {image}, which no `versions:image-*` pin configures'
-        shell = self.shells.get(IMAGE_PINS[image])
+        shell = self.stand.shells.get(IMAGE_PINS[image])
         assert shell is not None or SHELL not in container['command'], (
             f'{container["name"]} names {SHELL} in {image}, whose busybox the suite does not read'
         )
         return shell
 
     def _here(self, value: str, shell: Path | None) -> str:
+        if value == conventions.B2_ACCOUNT.s3_endpoint:
+            return self.endpoint
+        if value in self.stores:
+            return self.store
         for remote, path in self.local.items():
             value = value.replace(remote, path)
         return value.replace(SHELL, str(shell / 'sh')) if shell is not None else value
 
-    def fake_env(self) -> dict[str, str]:
-        """What the fakes read: the state directory, the keys B2 and the store admit, and the bucket it is restricted to."""
-        return {**fake_env(self.state, self.key), 'FAKE_SNAPSHOT_KEY': self.snapshot_key}
-
     def _env(self, container: Mapping[str, Any], shell: Path | None) -> dict[str, str]:
-        halves = dict(zip(sorted(conventions.WRITER_KEY_FIELDS), FAKE_KEY, strict=True))
+        tools = [self.fakes, *([self.rclone] if IMAGE_PINS[container['image']] == BUCKET_PIN else []), shell]
         return {
-            'PATH': ':'.join(str(it) for it in (self.fakes, shell) if it is not None),
-            **self.fake_env(),
+            'PATH': ':'.join(str(it) for it in tools if it is not None),
+            'FAKE_STATE': str(self.state),
+            'FAKE_SNAPSHOT_KEY': SNAPSHOT_KEY,
+            'FAKE_RCLONE': str(self.stand.rclone),
             **{
-                it['name']: self._here(it['value'], shell) if 'value' in it else halves[it['name']]
+                it['name']: self._here(it['value'], shell)
+                if 'value' in it
+                else self.halves[it['valueFrom']['secretKeyRef']['key']]
                 for it in container.get('env', [])
             },
         }
@@ -2326,23 +2429,37 @@ class Pod:
         found = self.state / f'{binary}.args'
         return found.read_text().split('\n') if found.exists() else None
 
-    def curl_arguments(self) -> list[list[str]]:
-        found = self.state / 'curl.argv'
+    def arguments(self, client: str) -> list[list[str]]:
+        """The arguments of each run of `client`, `curl` or `rclone`, in order."""
+        found = self.state / f'{client}.argv'
         return [json.loads(line) for line in found.read_text().splitlines()] if found.exists() else []
 
+    def unreachable(self) -> str:
+        """An address on the host's loopback that nothing answers at."""
+        return f'http://{s3_server.HOST}:{_free_port()}'
 
-def _restore_pod(run: Run, store: str, tmp_path: Path, shells: Mapping[str, Path]) -> Pod:
-    return Pod(tmp_path, shells, _restores(run)[store])
+    def put(self, name: str, body: bytes = b'') -> None:
+        """`body` as the object `name` of the backup bucket."""
+        self.stand.server.put(conventions.BUCKET_BACKUP, name, body)
+
+    def held(self, name: str) -> bytes | None:
+        """The current object `name` of the backup bucket, `None` where it holds none."""
+        found = s3_backends[DEFAULT_ACCOUNT_ID]['aws'].get_object(conventions.BUCKET_BACKUP, name)
+        return found.value if found is not None else None
 
 
-def _backup_pod(run: Run, store: str, tmp_path: Path, shells: Mapping[str, Path]) -> Pod:
+def _restore_pod(run: Run, store: str, tmp_path: Path, stand: Stand) -> Pod:
+    return Pod(tmp_path, stand, _restores(run)[store])
+
+
+def _backup_pod(run: Run, store: str, tmp_path: Path, stand: Stand) -> Pod:
     (job,) = [
         it.inputs
         for it in run.monitor.of_type(CRONJOB)
         if it.inputs['metadata']['name'] == schedule.METRICS_BACKUPS[store].cronjob
     ]
     pod = job['spec']['jobTemplate']['spec']['template']['spec']
-    return Pod(tmp_path, shells, pod.get('initContainers', []), pod['containers'], pod['volumes'])
+    return Pod(tmp_path, stand, pod.get('initContainers', []), pod['containers'], pod['volumes'])
 
 
 def _prefix(pod: Pod) -> str:
@@ -2350,127 +2467,21 @@ def _prefix(pod: Pod) -> str:
     return _env(check)['PREFIX']
 
 
-def _record(pod: Pod) -> Path:
+def _record(pod: Pod) -> str:
     (check, *_) = pod.containers
-    return pod.bucket / _env(check)['RECORD']
+    return _env(check)['RECORD']
 
 
 def _backed_up(pod: Pod, prefix: str) -> None:
     """A complete backup under `prefix`, as `vmbackup` leaves one."""
     for name in ('backup_complete.ignore', 'data/small/2026_11/part/index.bin'):
-        target = pod.bucket / prefix / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text('')
-
-
-#: The pin of the image the bucket's scripts run in, curl's (`SCRIPT_IMAGES`).
-BUCKET_PIN = 'metrics-bucket'
-
-
-def _authorized(pod: Pod, shells: Mapping[str, Path], then: str = '') -> subprocess.CompletedProcess[str]:
-    """`b2_authorize` from `b2.sh` under curl's busybox against the fake bucket, then `then`, then what it set, a line each."""
-    from kluster.components.monitoring import stores
-
-    shell = shells[BUCKET_PIN]
-    script = (
-        '. "$1" && b2_authorize && ' + (f'{then} && ' if then else '') + 'printf "%s\\n" '
-        '"$B2_BUCKET_ID" "$B2_BUCKET_NAME" "$B2_API_URL" "$B2_DOWNLOAD_URL"'
-    )
-    return process_sessions.run(
-        [str(shell / 'sh'), '-c', script, 'sh', f'{pod.local[stores.SHELL_DIR]}/b2.sh'],
-        env={
-            'PATH': f'{pod.fakes}:{shell}',
-            'WORK': str(pod.work),
-            **pod.fake_env(),
-            **dict(zip(sorted(conventions.WRITER_KEY_FIELDS), FAKE_KEY, strict=True)),
-        },
-        text=True,
-        timeout=SHELL_TIMEOUT,
-    )
-
-
-def test_the_writer_key_authorizes_on_v4_as_the_one_bucket_its_answer_lists(
-    tmp_path: Path, shells: Mapping[str, Path]
-) -> None:
-    """The bucket's id and name from `allowed.buckets`, the addresses from `apiInfo.storageApi`, and every call on v4.
-
-    The answer is B2's own example with the key restricted to one bucket, so
-    the Partner API's address and the S3 address beside the storage API's are
-    there to be mistaken for it, and the listing that follows is addressed to
-    the storage API's.
-    """
-    pod = Pod(tmp_path, shells, [])
-    storage = AUTHORIZATION_V4['apiInfo']['storageApi']
-
-    run = _authorized(pod, shells, 'b2_listed vm/ >/dev/null')
-
-    assert run.returncode == 0, run.stderr
-    assert run.stdout.splitlines() == [BUCKET['id'], BUCKET['name'], storage['apiUrl'], storage['downloadUrl']]
-    assert [call[-1] for call in pod.curl_arguments()] == [
-        'https://api.backblazeb2.com/b2api/v4/b2_authorize_account',
-        f'{storage["apiUrl"]}/b2api/v4/b2_list_file_names',
-    ]
-    token = AUTHORIZATION_V4['authorizationToken']
-    assert (pod.work / 'b2-account').read_text().startswith(f'Authorization: {token}\n')
-
-
-@pytest.mark.parametrize(
-    ('buckets', 'refusal'),
-    [
-        ([], 'to no bucket'),
-        (AUTHORIZATION_V4['apiInfo']['storageApi']['allowed']['buckets'][:2], 'to more than one bucket'),
-        ([{'id': None, 'name': BUCKET['name']}], 'no id'),
-    ],
-    ids=['none', 'two', 'no id'],
-)
-def test_an_authorization_that_does_not_list_one_bucket_with_an_id_is_refused(
-    tmp_path: Path, shells: Mapping[str, Path], buckets: list[dict[str, str | None]], refusal: str
-) -> None:
-    """No bucket, two, or one B2 gives no id: refused by what is wrong, before any call reads the bucket.
-
-    The key is restricted to one bucket, so an answer listing any other
-    number is not the key the scripts were handed, and every call but a
-    download by name addresses the bucket by its id.
-    """
-    pod = Pod(tmp_path, shells, [])
-    pod.restrict(buckets)
-
-    run = _authorized(pod, shells)
-
-    assert run.returncode != 0
-    assert refusal in run.stderr
-    assert not (pod.work / 'b2-account').exists()
-    assert len(pod.curl_arguments()) == 1
-
-
-def test_a_bucket_b2_names_null_authorizes_and_only_a_read_by_name_is_refused(
-    tmp_path: Path, shells: Mapping[str, Path]
-) -> None:
-    """B2's own example answers `null` for a bucket's name: the listing by id goes on, and `b2_cat` refuses, naming why.
-
-    A refusal ahead of the call is what keeps a download from being sent to
-    `/file//<name>`, an address of no bucket.
-    """
-    pod = Pod(tmp_path, shells, [])
-    pod.restrict([{'id': BUCKET['id'], 'name': None}])
-    (pod.bucket / 'vm').mkdir()
-    (pod.bucket / 'vm' / 'record').write_text('42')
-
-    listed = _authorized(pod, shells, 'b2_listed vm/ >/dev/null')
-    read = _authorized(pod, shells, 'b2_cat vm/record')
-
-    assert listed.returncode == 0, listed.stderr
-    assert read.returncode != 0
-    assert "named no bucket, and vm/record is read by its bucket's name" in read.stderr
-    assert not [call for call in pod.curl_arguments() if '/file/' in call[-1]]
+        pod.put(f'{prefix}{name}')
 
 
 @pytest.mark.parametrize('store', ['recent', 'history'])
-def test_an_empty_store_with_a_backup_is_restored(
-    applied: Run, tmp_path: Path, shells: Mapping[str, Path], store: str
-) -> None:
+def test_an_empty_store_with_a_backup_is_restored(applied: Run, tmp_path: Path, stand: Stand, store: str) -> None:
     """From its own prefix, by the `vmrestore` command the container declares, into the store's data directory."""
-    pod = _restore_pod(applied, store, tmp_path, shells)
+    pod = _restore_pod(applied, store, tmp_path, stand)
     _backed_up(pod, _prefix(pod))
 
     assert pod.succeeded(), pod.stderr
@@ -2481,9 +2492,9 @@ def test_an_empty_store_with_a_backup_is_restored(
     assert (pod.data / 'restored-part').exists()
 
 
-def test_an_empty_store_with_no_backup_starts_empty(applied: Run, tmp_path: Path, shells: Mapping[str, Path]) -> None:
+def test_an_empty_store_with_no_backup_starts_empty(applied: Run, tmp_path: Path, stand: Stand) -> None:
     """The first install: nothing at the store's prefix, whatever another store's prefix holds."""
-    pod = _restore_pod(applied, 'history', tmp_path, shells)
+    pod = _restore_pod(applied, 'history', tmp_path, stand)
     _backed_up(pod, 'vm/monitoring/recent/')
 
     assert pod.succeeded(), pod.stderr
@@ -2492,36 +2503,34 @@ def test_an_empty_store_with_no_backup_starts_empty(applied: Run, tmp_path: Path
 
 
 def test_a_store_holding_data_starts_on_it_without_reading_the_bucket(
-    applied: Run, tmp_path: Path, shells: Mapping[str, Path]
+    applied: Run, tmp_path: Path, stand: Stand
 ) -> None:
     """A restarted store keeps what it holds, with the bucket unreachable all the while."""
-    pod = _restore_pod(applied, 'history', tmp_path, shells)
+    pod = _restore_pod(applied, 'history', tmp_path, stand)
     _backed_up(pod, _prefix(pod))
     (pod.data / 'flock.lock').write_text('')
-    (pod.state / 'down').write_text('')
+    pod.endpoint = pod.unreachable()
 
     assert pod.succeeded(), pod.stderr
     assert pod.ran('vmrestore') is None
 
 
-@pytest.mark.parametrize('failure', ['bucket down', 'key refused', 'listing fails', 'restore fails', 'data unreadable'])
+@pytest.mark.parametrize('failure', ['bucket down', 'key refused', 'restore fails', 'data unreadable'])
 def test_a_backup_that_cannot_be_read_keeps_the_store_from_starting(
-    applied: Run, tmp_path: Path, shells: Mapping[str, Path], failure: str
+    applied: Run, tmp_path: Path, stand: Stand, failure: str
 ) -> None:
-    """Whatever stops the read -- the bucket, the key, its listing, `vmrestore`, the data directory -- the store waits.
+    """Whatever stops the read -- the bucket, the key, `vmrestore`, the data directory -- the store waits.
 
-    A listing that fails after the key is authorized reads as nothing listed
-    unless its failure stops the container, and nothing listed starts the
-    store empty over the backup that exists.
+    A listing that fails reads as nothing listed unless its failure stops the
+    container, and nothing listed starts the store empty over the backup that
+    exists.
     """
-    pod = _restore_pod(applied, 'history', tmp_path, shells)
+    pod = _restore_pod(applied, 'history', tmp_path, stand)
     _backed_up(pod, _prefix(pod))
     if failure == 'bucket down':
-        (pod.state / 'down').write_text('')
+        pod.endpoint = pod.unreachable()
     elif failure == 'key refused':
-        pod.key = 'another-id:another-secret'
-    elif failure == 'listing fails':
-        (pod.state / 'list-down').write_text('')
+        pod.halves = {**pod.halves, 'AWS_SECRET_ACCESS_KEY': 'not-the-key'}
     elif failure == 'restore fails':
         (pod.state / 'fails').write_text('vmrestore')
     else:
@@ -2534,10 +2543,10 @@ def test_a_backup_that_cannot_be_read_keeps_the_store_from_starting(
 
 @pytest.mark.parametrize('held', [True, False])
 def test_a_restore_that_did_not_finish_is_run_again_and_never_started_on(
-    applied: Run, tmp_path: Path, shells: Mapping[str, Path], held: bool
+    applied: Run, tmp_path: Path, stand: Stand, held: bool
 ) -> None:
     """`vmrestore`'s lock file left in the directory: restored again, or refused where the backup is gone."""
-    pod = _restore_pod(applied, 'history', tmp_path, shells)
+    pod = _restore_pod(applied, 'history', tmp_path, stand)
     if held:
         _backed_up(pod, _prefix(pod))
     (pod.data / 'restore-in-progress').write_text('')
@@ -2549,7 +2558,7 @@ def test_a_restore_that_did_not_finish_is_run_again_and_never_started_on(
 def _metrics(pod: Pod, rows: int) -> None:
     """The store's exposition with `rows` rows across its parts, beside its index's items, which are not rows."""
     small, big = rows // 3, rows - rows // 3
-    (pod.state / 'metrics').write_text(
+    _ = pod.stand.store.metrics.write_text(
         f'vm_rows{{type="indexdb/file"}} 999999999\n'
         f'vm_rows{{type="storage/inmemory"}} 0\n'
         f'vm_rows{{type="storage/small"}} {small}\n'
@@ -2558,63 +2567,68 @@ def _metrics(pod: Pod, rows: int) -> None:
     )
 
 
-def _recorded(pod: Pod, text: str) -> Path:
-    record = _record(pod)
-    record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text(text)
-    return record
-
-
 @pytest.mark.parametrize('recorded', [None, 41_000_000_000, 42_000_000_000])
 def test_the_history_store_is_backed_up_and_its_rows_recorded_where_it_holds_no_fewer(
-    applied: Run, tmp_path: Path, shells: Mapping[str, Path], recorded: int | None
+    applied: Run, tmp_path: Path, stand: Stand, recorded: int | None
 ) -> None:
-    """The backup copies a snapshot the store took for it, then deletes it, and the count read becomes the record."""
-    pod = _backup_pod(applied, 'history', tmp_path, shells)
+    """The backup copies a snapshot the store took for it, then deletes it, and the count read becomes the record.
+
+    With no record, the store has never been backed up, and is.
+    """
+    pod = _backup_pod(applied, 'history', tmp_path, stand)
     _metrics(pod, 42_000_000_000)
     if recorded is not None:
-        _ = _recorded(pod, str(recorded))
+        pod.put(_record(pod), str(recorded).encode())
 
     assert pod.succeeded(), pod.stderr
     _copied_one_snapshot(pod)
-    assert _record(pod).read_text() == '42000000000'
+    assert pod.held(_record(pod)) == b'42000000000'
 
 
-@pytest.mark.parametrize('failure', ['fewer rows', 'listing fails', 'record not a number', 'record empty'])
+@pytest.mark.parametrize(
+    'failure', ['fewer rows', 'record not a number', 'record empty', 'bucket down', 'key refused', 'store down']
+)
 def test_the_history_store_is_not_backed_up_where_its_record_does_not_clear_it(
-    applied: Run, tmp_path: Path, shells: Mapping[str, Path], failure: str
+    applied: Run, tmp_path: Path, stand: Stand, failure: str
 ) -> None:
-    """Fewer rows than the record, a record that cannot be listed, or one that is no count: no backup, the record kept.
+    """Fewer rows than the record, a record that cannot be read or is no count, or rows that cannot be: no backup, the record kept.
 
-    An empty record that is listed is no count either, rather than no record.
+    An empty record is no count either, rather than no record. A store that
+    does not answer is not counted as holding none, which with no record
+    would be backed up and recorded at nought.
 
     A store that started without its history would otherwise overwrite the
     history in the bucket, and lower the record so that every later run
-    passes. A listing that fails after the key is authorized reads as no
-    record unless its failure stops the container.
+    passes. A read of the record that fails reads as no record unless its
+    failure stops the container.
     """
-    pod = _backup_pod(applied, 'history', tmp_path, shells)
+    pod = _backup_pod(applied, 'history', tmp_path, stand)
     _metrics(pod, 1_000)
-    held = {'record not a number': 'some rows', 'record empty': ''}.get(failure, '42000000000')
-    record = _recorded(pod, held)
-    if failure == 'listing fails':
-        (pod.state / 'list-down').write_text('')
+    held = {'record not a number': b'some rows', 'record empty': b'', 'store down': None}.get(failure, b'42000000000')
+    if held is not None:
+        pod.put(_record(pod), held)
+    if failure == 'bucket down':
+        pod.endpoint = pod.unreachable()
+    elif failure == 'key refused':
+        pod.halves = {**pod.halves, 'AWS_SECRET_ACCESS_KEY': 'not-the-key'}
+    elif failure == 'store down':
+        pod.store = pod.unreachable()
 
     assert not pod.succeeded()
     assert pod.ran('vmbackup') is None
-    assert record.read_text() == held
+    assert pod.held(_record(pod)) == held
 
 
 @pytest.mark.parametrize('store', ['recent', 'history'])
 def test_a_failed_backup_deletes_its_snapshot_fails_and_records_nothing(
-    applied: Run, tmp_path: Path, shells: Mapping[str, Path], store: str
+    applied: Run, tmp_path: Path, stand: Stand, store: str
 ) -> None:
     """The snapshot goes whatever `vmbackup` did, and the record is of the last backup that completed.
 
     A snapshot left behind holds its parts' hard links, and so every part
     merged away since, until the store's `-snapshotsMaxAge` deletes it.
     """
-    pod = _backup_pod(applied, store, tmp_path, shells)
+    pod = _backup_pod(applied, store, tmp_path, stand)
     _metrics(pod, 1_000)
     (pod.state / 'fails').write_text('vmbackup')
 
@@ -2623,7 +2637,7 @@ def test_a_failed_backup_deletes_its_snapshot_fails_and_records_nothing(
     assert f'delete {created}' in pod.events()
     assert not list((pod.state / 'snapshots').iterdir())
     if store == 'history':
-        assert not _record(pod).exists()
+        assert pod.held(_record(pod)) is None
 
 
 def _copied_one_snapshot(pod: Pod) -> None:
@@ -2636,59 +2650,51 @@ def _copied_one_snapshot(pod: Pod) -> None:
     assert not list((pod.state / 'snapshots').iterdir())
 
 
-def test_the_recent_store_is_backed_up_whatever_it_holds(
-    applied: Run, tmp_path: Path, shells: Mapping[str, Path]
-) -> None:
+def test_the_recent_store_is_backed_up_whatever_it_holds(applied: Run, tmp_path: Path, stand: Stand) -> None:
     """Its rows age out with its retention, so its count falls, and its backup reads neither its rows nor a record.
 
-    The bucket is down throughout, and the store is called for its snapshot
-    alone.
+    The bucket is unreachable throughout, and the store is called for its
+    snapshot alone.
     """
-    pod = _backup_pod(applied, 'recent', tmp_path, shells)
-    (pod.state / 'down').write_text('')
+    pod = _backup_pod(applied, 'recent', tmp_path, stand)
+    pod.endpoint = pod.unreachable()
 
     assert pod.succeeded(), pod.stderr
     _copied_one_snapshot(pod)
-    assert [urlsplit(call[-1]).path for call in pod.curl_arguments()] == ['/snapshot/create', '/snapshot/delete']
+    assert [urlsplit(call[-1]).path for call in pod.arguments('curl')] == ['/snapshot/create', '/snapshot/delete']
+    assert not pod.arguments('rclone')
 
 
 def test_no_credential_is_an_argument_or_a_line_of_output_of_any_process_the_pods_start(
-    applied: Run, tmp_path: Path, shells: Mapping[str, Path]
+    applied: Run, tmp_path: Path, stand: Stand
 ) -> None:
-    """The node exporter reads every process's arguments on the node, and a pod's log outlives it: credentials go as files.
+    """The node exporter reads every process's arguments on the node, and a pod's log outlives it.
 
-    Every call the restore and each backup make, recorded by the fake `curl`,
-    and the arguments `vmbackup` and `vmrestore` are run with, are read for the
-    writer key's two halves, the Basic credential made of them, each token the
-    fake bucket hands out, and the store's snapshot key; so is everything each
-    container writes. The files the scripts write them to instead are their
-    owner's alone, since the node exporter reads the host's filesystem too.
+    Every call the restore and each backup make to the bucket and the store,
+    recorded by `rclone`'s shim and the fake `curl`, and the arguments
+    `vmbackup` and `vmrestore` are run with, are read for the writer key's two
+    halves and the store's snapshot key; so is everything each container
+    writes.
     """
-    basic = base64.b64encode(':'.join(FAKE_KEY).encode()).decode()
-    secrets = (*FAKE_KEY, basic, *FAKE_TOKENS, SNAPSHOT_KEY)
-    restore = _restore_pod(applied, 'history', tmp_path / 'restore', shells)
+    restore = _restore_pod(applied, 'history', tmp_path / 'restore', stand)
     _backed_up(restore, _prefix(restore))
-    backups = [_backup_pod(applied, store, tmp_path / store, shells) for store in ('recent', 'history')]
-    for pod in backups:
-        _metrics(pod, 1_000)
-    _ = _recorded(backups[-1], '1')
+    backups = [_backup_pod(applied, store, tmp_path / store, stand) for store in ('recent', 'history')]
+    _metrics(backups[-1], 1_000)
+    backups[-1].put(_record(backups[-1]), b'1')
 
     pods = [restore, *backups]
     for pod in pods:
         assert pod.succeeded(), pod.stderr
-    calls = [call for pod in pods for call in pod.curl_arguments()]
+    secrets = (*restore.halves.values(), SNAPSHOT_KEY)
+    calls = [call for pod in pods for client in ('curl', 'rclone') for call in pod.arguments(client)]
     binaries = [args for pod in pods for args in (pod.ran('vmbackup'), pod.ran('vmrestore')) if args is not None]
-    assert len(calls) >= 6
+    assert {client for pod in pods for client in ('curl', 'rclone') if pod.arguments(client)} == {'curl', 'rclone'}
     assert len(binaries) == len(pods)
     assert any(arg.startswith('authKey@') for call in calls for arg in call), 'no call sends the snapshot key'
     for call in [*calls, *binaries]:
         assert not [secret for secret in secrets if any(secret in arg for arg in call)], call
     for pod in pods:
         assert not [secret for secret in secrets if secret in pod.output]
-    written = [path for pod in pods for path in pod.work.iterdir()]
-    assert written
-    for path in written:
-        assert path.stat().st_mode & 0o077 == 0, f'{path.name} is readable beyond its owner'
 
 
 def test_the_snapshot_key_reaches_only_the_steps_that_call_the_store_and_only_as_a_file(applied: Run) -> None:

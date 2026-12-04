@@ -30,18 +30,18 @@ store only where the bucket holds no backup, and fail where the backup cannot
 be read, so a store never starts empty over a history that exists. vmagent's
 persistent queue holds what is scraped meanwhile.
 
-**The bucket is reached through B2's native API** (`b2.sh`, the backup
-bucket's shell client, which `components.backup` keeps beside its own
-scripts), for the two things `vmbackup` and `vmrestore` do not do: whether a prefix holds a backup at
-all, and the history's row count kept beside its backup. Those calls run in
-curl's image, whose `curl` reads the request headers carrying the writer key
-and B2's tokens from files in the pod's memory, so no credential is ever a
-process's argument, which every process on the node that sees the PID can
-read; `vmbackup` and `vmrestore` read the writer key from their environment,
-and the snapshot steps read the store's snapshot key from its Secret, mounted
-as a file. The scripts are shell because the images
-carry no other interpreter: busybox, and the one binary each. They are one
-ConfigMap, the scripts of `shell/` and `b2.sh` beside them, which the jobs and
+**The bucket is reached through rclone** (`kluster.lib.bucket`) for the two
+things `vmbackup` and `vmrestore` do not do: whether a prefix holds a backup
+at all, and the history's row count kept beside its backup. Those calls run
+in rclone's image, as a user of no privilege (`BUCKET_USER`), each step
+taking the remote and the writer key's two halves in its environment
+(`components.backup.KEY_VARIABLES`). No credential is ever a process's
+argument, which every process on the node that sees the PID can read:
+rclone, `vmbackup` and `vmrestore` read the writer key from their
+environment, and the snapshot steps, in curl's image, read the store's
+snapshot key from its Secret, mounted as a file. The scripts are shell
+because the images carry no other interpreter: busybox, and the one binary
+each. They are one ConfigMap, the scripts of `shell/`, which the jobs and
 the init containers mount.
 """
 
@@ -55,13 +55,15 @@ from typing import Any
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
+from kluster.components.backup import KEY_VARIABLES
 from kluster.components.monitoring import memory
 from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
-from kluster.lib import templates
+from kluster.lib import bucket, templates
 from kluster.lib.monitoring.jobs import ETCD_JOB
 from kluster.lib.monitoring.vmsingle import VMSINGLE_PORT, vmsingle_workload
 
 __all__ = (
+    'BUCKET_USER',
     'DATA_DIR',
     'DATA_VOLUME',
     'HISTORY_CLASS',
@@ -77,7 +79,6 @@ __all__ = (
     'VMAGENT_PORT',
     'WORK_DIR',
     'WORK_VOLUME',
-    'Bucket',
     'Images',
     'Kept',
     'Store',
@@ -127,12 +128,20 @@ WORK_DIR = '/work'
 SNAPSHOT_KEY_VOLUME = 'snapshot-key'
 SNAPSHOT_KEY_DIR = '/opt/kluster/snapshot-key'
 
-#: The scripts, by file name, as the ConfigMap carries them: this package's
-#: own, and the bucket client they source.
-SHELL: Mapping[str, str] = {
-    **templates.render_tree('kluster.components.monitoring', 'shell'),
-    'b2.sh': templates.load('kluster.components.backup', 'shell/b2.sh'),
-}
+#: The scripts, by file name, as the ConfigMap carries them.
+SHELL: Mapping[str, str] = templates.render_tree('kluster.components.monitoring', 'shell')
+
+#: The user and group a step in rclone's image runs as, rather than the
+#: image's own, root: `nobody`, whose home the image's `/etc/passwd` gives as
+#: `/`, which rclone reads no file under, its configuration being its
+#: environment alone. A step writes to the work volume, which every user may,
+#: and reads the store's data directory, which `local-path` makes readable to
+#: every user.
+BUCKET_USER = 65534
+
+#: The bucket the stores are backed up to, as rclone addresses it under the
+#: remote the steps' environment configures (`_bucket_env`).
+_BUCKET = f'{bucket.REMOTE}:{conventions.BUCKET_BACKUP}'
 
 #: Where each image keeps its one binary.
 _VMBACKUP = '/vmbackup-prod'
@@ -294,43 +303,57 @@ def shell_volume() -> dict[str, Any]:
     return {'name': SHELL_VOLUME, 'configMap': {'name': SHELL_CONFIGMAP, 'defaultMode': SHELL_MODE}}
 
 
-#: The work volume's source: memory, so the bucket's header files never reach
-#: a disk, and a few files' worth of it.
+#: The work volume's source: memory, a few files' worth of it. What the steps
+#: leave there, a decision, a count of rows, the snapshot's name and the
+#: store's exposition, ends with the pod.
 _WORK_MEDIUM = 'Memory'
 _WORK_SIZE = '1Mi'
 
 
 def work_volume() -> dict[str, Any]:
-    """Where one container of a pod leaves what the next reads, and the bucket's header files are written: memory."""
+    """Where one container of a pod leaves what the next reads: memory."""
     return {'name': WORK_VOLUME, 'emptyDir': {'medium': _WORK_MEDIUM, 'sizeLimit': _WORK_SIZE}}
 
 
 @dataclass(frozen=True)
 class Images:
-    """The images a store's backups and restores run: `vmbackup`'s, `vmrestore`'s, and the bucket's client's."""
+    """The images a store's backups and restores run: `vmbackup`'s, `vmrestore`'s, the bucket client's and the snapshot's."""
 
     backup: str
     restore: str
     bucket: str
-    """curl's, which reads the request headers carrying the bucket's
-    credentials from a file rather than from its arguments."""
+    """rclone's, whose busybox runs the scripts that read and write the bucket."""
+    snapshot: str
+    """curl's, which posts the store's snapshot key from its file (the snapshot layer, below)."""
 
 
-@dataclass(frozen=True)
-class Bucket:
-    """Where the stores are backed up, and the Secret the writer key opens into."""
-
-    writer_secret: str
-    endpoint: str
-    """B2's S3-compatible endpoint for the account's region."""
-    region: str
+def _settings(values: Mapping[str, str]) -> list[dict[str, Any]]:
+    """Each of `values` as a variable."""
+    return [{'name': name, 'value': value} for name, value in values.items()]
 
 
-def _writer_env(bucket: Bucket) -> list[dict[str, Any]]:
-    """The writer key's two halves, under the names `vmbackup`, `vmrestore` and `b2.sh` read them by."""
+def _secret_ref(name: str, secret: str, key: str) -> dict[str, Any]:
+    """The variable `name`, the value of `key` in the Secret `secret`."""
+    return {'name': name, 'valueFrom': {'secretKeyRef': {'name': secret, 'key': key}}}
+
+
+def _writer_env(writer_secret: str) -> list[dict[str, Any]]:
+    """What `vmbackup` and `vmrestore` reach the bucket with: the account's region, and the writer key's two halves from `writer_secret`."""
     return [
-        {'name': field, 'valueFrom': {'secretKeyRef': {'name': bucket.writer_secret, 'key': field}}}
-        for field in sorted(conventions.WRITER_KEY_FIELDS)
+        *_settings({'AWS_REGION': conventions.B2_ACCOUNT.region}),
+        *(_secret_ref(field, writer_secret, field) for field in sorted(conventions.WRITER_KEY_FIELDS)),
+    ]
+
+
+def _bucket_env(writer_secret: str) -> list[dict[str, Any]]:
+    """rclone's remote on the backup account (`kluster.lib.bucket`), and the writer key's two halves from `writer_secret`.
+
+    Each half is paired with the key of the Secret it is sealed under by
+    `components.backup.KEY_VARIABLES`.
+    """
+    return [
+        *_settings(bucket.remote(conventions.B2_ACCOUNT)),
+        *(_secret_ref(name, writer_secret, field) for name, field in KEY_VARIABLES.items()),
     ]
 
 
@@ -348,29 +371,47 @@ def _mounts(*, data: bool, data_read_only: bool = True, snapshot_key: bool = Fal
     ]
 
 
-def restore_containers(store: Store, *, images: Images, bucket: Bucket) -> list[dict[str, Any]]:
+def _bucket_step(
+    name: str, script: str, settings: Mapping[str, str], *, image: str, writer_secret: str, data: bool
+) -> dict[str, Any]:
+    """A container in rclone's image, as `BUCKET_USER`, that runs `script` with `settings` beside the bucket's remote.
+
+    The writer key's two halves come from the Secret `writer_secret`. It
+    mounts the scripts and the work volume, and the store's data, read-only,
+    where `data` holds.
+    """
+    return {
+        'name': name,
+        'image': image,
+        'command': ['/bin/sh', f'{SHELL_DIR}/{script}'],
+        'env': [*_settings({'BUCKET': _BUCKET, **settings, 'WORK': WORK_DIR}), *_bucket_env(writer_secret)],
+        'volumeMounts': _mounts(data=data),
+        'securityContext': {'runAsUser': BUCKET_USER, 'runAsGroup': BUCKET_USER, 'runAsNonRoot': True},
+        'resources': memory.BUCKET_STEP.rendered(),
+    }
+
+
+def restore_containers(store: Store, *, images: Images, writer_secret: str) -> list[dict[str, Any]]:
     """The two init containers that decide whether `store` is restored before it starts, and restore it.
 
     The first, in the bucket client's image, reads the data directory and the
     bucket and leaves its decision in the work directory; the second, in
-    `vmrestore`'s, restores where it was decided to. Until the Secret the
-    writer key opens into exists, the kubelet starts neither, so the store
-    waits for its key rather than starting empty.
+    `vmrestore`'s, restores where it was decided to. Each reaches the bucket
+    with the writer key, which opens into the Secret `writer_secret`. Until
+    that Secret exists, the kubelet starts neither, so the store waits for its
+    key rather than starting empty.
     """
     return [
-        {
-            'name': 'restore-check',
-            'image': images.bucket,
-            'command': ['/bin/sh', f'{SHELL_DIR}/restore-check.sh'],
-            'env': [
-                {'name': 'DATA', 'value': DATA_DIR},
-                {'name': 'PREFIX', 'value': f'{store.repository}/'},
-                {'name': 'WORK', 'value': WORK_DIR},
-                *_writer_env(bucket),
-            ],
-            'volumeMounts': _mounts(data=True),
-            'resources': memory.BUCKET_STEP.rendered(),
-        },
+        _bucket_step(
+            'restore-check',
+            'restore-check.sh',
+            # The prefix ends in its `/`: given none, rclone would send a HEAD
+            # for it as an object first (`kluster.lib.bucket`).
+            {'DATA': DATA_DIR, 'PREFIX': f'{store.repository}/'},
+            image=images.bucket,
+            writer_secret=writer_secret,
+            data=True,
+        ),
         {
             'name': 'restore',
             'image': images.restore,
@@ -380,13 +421,9 @@ def restore_containers(store: Store, *, images: Images, bucket: Bucket) -> list[
                 _VMRESTORE,
                 f'-src={_bucket_url(store)}',
                 f'-storageDataPath={DATA_DIR}',
-                f'-customS3Endpoint={bucket.endpoint}',
+                f'-customS3Endpoint={conventions.B2_ACCOUNT.s3_endpoint}',
             ],
-            'env': [
-                {'name': 'WORK', 'value': WORK_DIR},
-                {'name': 'AWS_REGION', 'value': bucket.region},
-                *_writer_env(bucket),
-            ],
+            'env': [*_settings({'WORK': WORK_DIR}), *_writer_env(writer_secret)],
             'volumeMounts': _mounts(data=True, data_read_only=False),
             'resources': memory.VMRESTORE.rendered(),
         },
@@ -415,6 +452,7 @@ def _typed_env(env: list[dict[str, Any]]) -> list[k8s.core.v1.EnvVarArgs]:
 def _typed_container(container: Mapping[str, Any]) -> k8s.core.v1.ContainerArgs:
     """A container declared as a pod's object spells it, as the provider's type."""
     resources = container['resources']
+    context = container.get('securityContext')
     return k8s.core.v1.ContainerArgs(
         name=container['name'],
         image=container['image'],
@@ -424,52 +462,48 @@ def _typed_container(container: Mapping[str, Any]) -> k8s.core.v1.ContainerArgs:
             k8s.core.v1.VolumeMountArgs(name=it['name'], mount_path=it['mountPath'], read_only=it.get('readOnly'))
             for it in container['volumeMounts']
         ],
+        security_context=k8s.core.v1.SecurityContextArgs(
+            run_as_user=context['runAsUser'],
+            run_as_group=context['runAsGroup'],
+            run_as_non_root=context['runAsNonRoot'],
+        )
+        if context is not None
+        else None,
         resources=k8s.core.v1.ResourceRequirementsArgs(requests=resources['requests'], limits=resources['limits']),
     )
 
 
 def backup_pod(
-    store: Store, *, images: Images, bucket: Bucket, snapshot_key: tuple[str, str]
+    store: Store, *, images: Images, writer_secret: str, snapshot_key: tuple[str, str]
 ) -> k8s.core.v1.PodSpecArgs:
     """The pod of `store`'s backup job: `vmbackup` of a snapshot of the claim, read-only, and around it the refusal to shrink.
 
-    `snapshot_key` is the Secret and the key in it that hold the store's
-    snapshot key, which the pod mounts as a file, that key alone. A store
-    that keeps every row is checked ahead of the backup and its rows recorded
-    after it, by containers in the bucket client's image. The containers run
-    one after another, the last as the pod's container and the rest as its
-    init containers, so each runs only once every one before it has
-    succeeded.
+    `writer_secret` is the Secret the writer key opens into, which every
+    container that reaches the bucket reads it from. `snapshot_key` is the
+    Secret and the key in it that hold the store's snapshot key, which the
+    pod mounts as a file, that key alone. A store that keeps every row is
+    checked ahead of the backup and its rows recorded after it, by containers
+    in the bucket client's image. The containers run one after another, the
+    last as the pod's container and the rest as its init containers, so each
+    runs only once every one before it has succeeded.
     """
     key_secret, key = snapshot_key
     copy = [
         _VMBACKUP,
         f'-storageDataPath={DATA_DIR}',
         f'-dst={_bucket_url(store)}',
-        f'-customS3Endpoint={bucket.endpoint}',
+        f'-customS3Endpoint={conventions.B2_ACCOUNT.s3_endpoint}',
     ]
-    copy_env = [{'name': 'AWS_REGION', 'value': bucket.region}, *_writer_env(bucket)]
 
     def bucket_step(name: str, script: str, record: str) -> dict[str, Any]:
-        return {
-            'name': name,
-            'image': images.bucket,
-            'command': ['/bin/sh', f'{SHELL_DIR}/{script}'],
-            'env': [
-                {'name': 'STORE', 'value': store.url},
-                {'name': 'RECORD', 'value': record},
-                {'name': 'WORK', 'value': WORK_DIR},
-                *_writer_env(bucket),
-            ],
-            # The bucket and the store's address are all it reads: no data.
-            'volumeMounts': _mounts(data=False),
-            'resources': memory.BUCKET_STEP.rendered(),
-        }
+        # The bucket and the store's address are all it reads: no data.
+        settings = {'STORE': store.url, 'RECORD': record}
+        return _bucket_step(name, script, settings, image=images.bucket, writer_secret=writer_secret, data=False)
 
     record = store.record
     steps = [
         *([bucket_step('backup-check', 'backup-check.sh', record)] if record is not None else []),
-        *_snapshotted(store, copy, copy_env, images=images, key_file=f'{SNAPSHOT_KEY_DIR}/{key}'),
+        *_snapshotted(store, copy, _writer_env(writer_secret), images=images, key_file=f'{SNAPSHOT_KEY_DIR}/{key}'),
         *([bucket_step('backup-record', 'backup-record.sh', record)] if record is not None else []),
     ]
     volumes = {
@@ -522,13 +556,16 @@ def backup_pod(
 # naming this layer: `shell/snapshot-create.sh` and `shell/snapshot-delete.sh`,
 # in the curl image, which send the key read from its mounted file as the
 # url-encoded body of a POST, and `shell/backup.sh`, in `vmbackup`'s, which
-# runs `vmbackup` on the snapshot by name (`-snapshotName`). `backup_pod`
-# hands the layer what it would hand `vmbackup` with no defect: the copy's
-# command, its environment, and the path of the mounted key. In
-# `tests/test_monitoring.py`, what reads the snapshot steps goes with the
-# layer, or moves to the one-container form: the fake store
-# `FAKE_STORE_CURL`, which `Pod` installs in front of the fake bucket, and
-# the snapshot check of the fake `vmbackup` in `FAKE_BINARY`;
+# runs `vmbackup` on the snapshot by name (`-snapshotName`). The curl image
+# is the layer's alone: `Images.snapshot`, its pin
+# `versions:image-metrics-snapshot`, and its steps' resources,
+# `memory.SNAPSHOT_STEP`. `backup_pod` hands the layer what it would hand
+# `vmbackup` with no defect: the copy's command, its environment, and the
+# path of the mounted key. In `tests/test_monitoring.py`, what reads the
+# snapshot steps goes with the layer, or moves to the one-container form:
+# the curl image among the images whose busybox `Pod` runs a script under
+# (`SCRIPT_IMAGES`); the fake store `FAKE_STORE_CURL`, which `Pod` installs
+# as `curl`, and the snapshot check of the fake `vmbackup` in `FAKE_BINARY`;
 # `_copied_one_snapshot` and its callers,
 # `test_the_history_store_is_backed_up_and_its_rows_recorded_where_it_holds_no_fewer`
 # and `test_the_recent_store_is_backed_up_whatever_it_holds`, whose assertion
@@ -547,7 +584,7 @@ def backup_pod(
 # the release that ships it, takes the key the way that flag sends it. Then
 # `_snapshotted` returns one container, `vmbackup` with `-snapshot.createURL`
 # at the store and that flag at `key_file`, mounting the key and the data, and
-# the three scripts go.
+# the three scripts go, with the curl image's pin and what names it.
 #
 # **The tripwire.** `tests/test_monitoring.py` runs the pinned `vmbackup` and
 # the pinned store. Its case of the removal condition,
@@ -582,23 +619,19 @@ def _snapshotted(
     def snapshot_step(name: str, script: str) -> dict[str, Any]:
         return {
             'name': name,
-            'image': images.bucket,
+            'image': images.snapshot,
             'command': ['/bin/sh', f'{SHELL_DIR}/{script}'],
-            'env': [
-                {'name': 'STORE', 'value': store.url},
-                {'name': 'KEY', 'value': key_file},
-                {'name': 'WORK', 'value': WORK_DIR},
-            ],
+            'env': _settings({'STORE': store.url, 'KEY': key_file, 'WORK': WORK_DIR}),
             # The store's address and its snapshot key are all it reads.
             'volumeMounts': _mounts(data=False, snapshot_key=True),
-            'resources': memory.BUCKET_STEP.rendered(),
+            'resources': memory.SNAPSHOT_STEP.rendered(),
         }
 
     vmbackup = {
         'name': 'vmbackup',
         'image': images.backup,
         'command': ['/bin/sh', f'{SHELL_DIR}/backup.sh', *copy],
-        'env': [{'name': 'WORK', 'value': WORK_DIR}, *copy_env],
+        'env': [*_settings({'WORK': WORK_DIR}), *copy_env],
         'volumeMounts': _mounts(data=True),
         'resources': memory.VMBACKUP.rendered(),
     }

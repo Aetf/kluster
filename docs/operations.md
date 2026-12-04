@@ -2538,20 +2538,25 @@ behind, and a rebuild would restore it only as far as its last success
    newest of the alert's job is the last of its name, and
    `mise x -- kubectl -n monitoring logs job/<run> --all-containers` says
    where it stopped. Each line before the failure names the step it
-   starts. A `Warning: Problem … Retrying in <n> seconds` line is a call
-   to the bucket or to the store tried again (the shell client's,
-   `components/backup/shell/b2.sh`), and a call is tried for two minutes
-   before its step fails, so a run that failed on the network met an
-   outage at least that long. The one upload the client makes, the
-   history store's row count in its run's last step, is tried at a new
-   upload address instead, as B2 asks: up to five addresses, each
-   asked for within two minutes of the first, and each that failed
-   logged as `the backup bucket did not take <name> at upload address
-   <n> of 5: <why>`; after a 429, B2 asking for fewer requests, the
-   next address waits a second, twice that after the next 429. An
-   upload B2 refuses for a reason a new address
-   does not mend fails at once, its line reading `the backup bucket
-   refused <name>: <status> <code>` with B2's status and error code.
+   starts. The history store's run reads and writes its row count
+   through `rclone`, in its first step, `backup-check`, and its last,
+   `backup-record`. A call to the bucket that failed writes `rclone`'s
+   `ERROR` and `NOTICE` lines, naming S3's error code, such as
+   `AccessDenied`, `InvalidAccessKeyId` or `SignatureDoesNotMatch`, or
+   the network error. `rclone` tries a call that failed on the network
+   or on B2's side again by itself, within the bound
+   `kluster.lib.bucket` states, before its step fails, so a run that
+   failed on the network met an outage of minutes. `InvalidAccessKeyId`
+   or `SignatureDoesNotMatch` is B2 refusing the writer key the cluster
+   holds, `writer-vm-monitoring`, which differs from what `physical`
+   holds after a `physical` apply that replaced it: seal it again with
+   `credentials derived b2-writer seal --only writer-vm-monitoring`,
+   commit `Pulumi.k8s-base.yaml`, and apply `k8s-base` through the merge
+   chain. `AccessDenied` on a key B2 accepts is a key restricted
+   otherwise than `physical` declares it. The store itself is called
+   once for its row count and once each to take and to delete its
+   snapshot, and no call to it is tried again: one it does not answer
+   fails the run, step 5.
 3. **A run cut off at its deadline.**
    `mise x -- kubectl -n monitoring describe job <run>` reads
    `DeadlineExceeded`, and the run's log ends partway through the
@@ -2575,8 +2580,9 @@ behind, and a rebuild would restore it only as far as its last success
    `ConfigMap`, `metrics-backup-shell`. `mise x -- kubectl -n
    monitoring describe pod` names which.
 5. **The store did not answer.** The snapshot is taken through the
-   store's Service, by the run's `snapshot-create` container, so a
-   store that is down fails every backup. A store whose pod sits in
+   store's Service, by the run's `snapshot-create` container, and the
+   history store's rows are read there first, by its `backup-check`, so
+   a store that is down fails every backup. A store whose pod sits in
    `Init` is its restore, step 7. The run's `snapshot-delete`
    container deletes the snapshot after `vmbackup`, whether it
    succeeded or failed, and is the container that fails where
@@ -2600,8 +2606,9 @@ behind, and a rebuild would restore it only as far as its last success
 7. **A store that does not restore** sits in `Init`, one of its two
    restore containers failing: `mise x -- kubectl -n monitoring logs <pod> -c
    restore-check`, then `-c restore`. The first fails where the bucket
-   or the key does not answer within the two minutes a call is tried;
-   the second where `vmrestore` refuses the
+   does not answer within `rclone`'s tries or refuses the key, its
+   `rclone` line naming the network error or S3's error code, as in step
+   2; the second where `vmrestore` refuses the
    backup, which it does for one whose last run was cut off part way.
    The store does not start meanwhile, by design: an empty store would
    start over the history the bucket holds. vmagent queues what it

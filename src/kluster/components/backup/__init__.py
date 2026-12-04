@@ -65,7 +65,7 @@ somewhere to land before Pulumi exists.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 import pulumi
@@ -390,15 +390,23 @@ class BackupBucket(Component, pulumi_type='kluster:backup:BackupBucket'):
         return self.keys[scope].application_key
 
 
+#: Each variable rclone reads a half of the key from (`kluster.lib.bucket`),
+#: and the key of a backup key's Secret that half is sealed under
+#: (`conventions.WRITER_KEY_FIELDS`).
+KEY_VARIABLES: Mapping[str, str] = {
+    bucket.ACCESS_KEY_ID: 'AWS_ACCESS_KEY_ID',
+    bucket.SECRET_ACCESS_KEY: 'AWS_SECRET_ACCESS_KEY',
+}
+
+
 def bucket_environment(secret: str) -> list[k8s.core.v1.EnvVarArgs]:
     """A bucket step's environment: rclone's remote on the backup account, its key from the Secret `secret`.
 
     The remote's settings go in as values (`kluster.lib.bucket.remote`), and
     the key's two halves by `secretKeyRef`, from the keys a backup key's
-    Secret carries them under (`conventions.WRITER_KEY_FIELDS`). Only the
-    container handed this environment holds the key.
+    Secret carries them under (`KEY_VARIABLES`). Only the container handed
+    this environment holds the key.
     """
-    halves = {bucket.ACCESS_KEY_ID: 'AWS_ACCESS_KEY_ID', bucket.SECRET_ACCESS_KEY: 'AWS_SECRET_ACCESS_KEY'}
     return [
         *(
             k8s.core.v1.EnvVarArgs(name=name, value=value)
@@ -411,7 +419,7 @@ def bucket_environment(secret: str) -> list[k8s.core.v1.EnvVarArgs]:
                     secret_key_ref=k8s.core.v1.SecretKeySelectorArgs(name=secret, key=field)
                 ),
             )
-            for name, field in halves.items()
+            for name, field in KEY_VARIABLES.items()
         ),
     ]
 

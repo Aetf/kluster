@@ -22,9 +22,8 @@ ARG AGE_VERSION
 RUN CGO_ENABLED=0 GOTOOLCHAIN=local GOBIN=/out \
     go install -trimpath "filippo.io/age/cmd/age@v${AGE_VERSION}"
 
-# curl's image at the digest the stores' bucket client already runs from
-# (`versions:image-metrics-bucket` in `Pulumi.yaml`): its busybox is the shell
-# that client's script runs under, and its curl reads headers from a file.
+# curl's image at the digest `versions:image-metrics-snapshot` pins in
+# `Pulumi.yaml`: its busybox is the shell `etcd-restore-verify.sh` runs under.
 FROM docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
 COPY --from=etcd /usr/local/bin/etcd /usr/local/bin/etcdctl /usr/local/bin/etcdutl /usr/local/bin/
 COPY --from=age /out/age /usr/local/bin/age

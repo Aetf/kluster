@@ -35,10 +35,7 @@
 # said so first.
 #
 # **A B2 call that fails is tried again, by `curl` itself, for up to
-# `RETRY_TIME` seconds**, in the form the cluster's backup client states for
-# its own calls (`components/backup/shell/b2.sh`, whose header has the whole
-# reasoning). The box sources nothing of this repository, so `b2()` below
-# writes that form out again. B2 is across the internet from the box, and a
+# `RETRY_TIME` seconds**. B2 is across the internet from the box, and a
 # lookup that fails, a connection refused, reset or timed out, an answer cut
 # off and a 5xx are the network's or B2's moment rather than a finding, while
 # a run that fails on one leaves a day without a dump. So every call hands

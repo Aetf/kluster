@@ -190,22 +190,22 @@ classes its objects fall into (§1.2):
     fails where the backup cannot be read, so a store never starts empty
     over a history that exists. What `vmbackup` and `vmrestore` do not
     do themselves, whether a prefix holds a backup at all and the
-    history's row count beside its backup, is B2's native API, called
-    from containers of their own in curl's image: shell, since the
-    images carry no other interpreter. **The snapshot a backup copies
-    is taken and deleted by containers of the job's own**, in curl's
-    image, around a `vmbackup` that copies it by name: `vmbackup` can
+    history's row count beside its backup, is `rclone`'s
+    (`kluster.lib.bucket`), called from containers of their own in
+    `rclone`'s image: shell, since the images carry no other interpreter.
+    **The snapshot a backup copies is taken and deleted by containers of
+    the job's own**, in curl's image, around a `vmbackup` that copies it
+    by name: `vmbackup` can
     send the store's snapshot key only in the address it takes a
     snapshot at, and it logs that address, so these containers send the
     key in a request's body instead, and no log carries it. That detour
     is a workaround layer, whose boundary and removal condition
     `components/monitoring/stores.py` states. **No credential is a
-    process's argument**: `curl` reads the headers carrying the writer
-    key and B2's tokens, and the store's snapshot key, from files in
-    the pod's memory, and `vmbackup` and `vmrestore` read the writer key
-    from their environment. A process's arguments are readable by every
-    process that sees its PID, the node exporter among them, which runs
-    in the host's PID namespace
+    process's argument**: `rclone`, `vmbackup` and `vmrestore` read the
+    writer key from their environment, and `curl` reads the store's
+    snapshot key from a file of its Secret. A process's arguments are
+    readable by every process that sees its PID, the node exporter
+    among them, which runs in the host's PID namespace
     ([threat-model.md](../threat-model.md) §2.5); its environment and
     the pod's files are its own user's. What the node exporter still
     sees of these pods is their commands: the scripts' paths, the store's

@@ -345,12 +345,12 @@ esac
 # case that does runs a real `curl` against `Stand`, through the script's
 # `STATE_DUMP_B2_API` seam. The box's `curl` is Fedora CoreOS's, which nothing
 # here pins; the one a case runs is the cluster's curl image's
-# (`versions:image-metrics-bucket`), read out of the image by its digest and run
+# (`versions:image-metrics-snapshot`), read out of the image by its digest and run
 # through the image's loader, so the curl a case holds is a pinned one rather
 # than whichever a host has.
 
 #: The pin of the image whose `curl` a case runs, the cluster's curl image.
-CURL_PIN = 'metrics-bucket'
+CURL_PIN = 'metrics-snapshot'
 
 #: What is read out of that image: `curl`, and the directory of the libraries
 #: it loads, beside the loader its binary names.
