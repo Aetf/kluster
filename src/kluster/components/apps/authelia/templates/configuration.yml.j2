@@ -24,10 +24,20 @@ server:
 {%- if strategy.schemes %}
             schemes: {{ strategy.schemes | tojson }}
 {%- endif %}
+{%- if strategy.basic_cache_lifespan %}
+            scheme_basic_cache_lifespan: {{ strategy.basic_cache_lifespan | tojson }}
+{%- endif %}
 {%- endfor %}
 {%- endfor %}
 
 theme: light
+
+# The metrics listener, apart from the server's own. The Service does not
+# publish it; the scraper reaches it through the policy `scraped` declares.
+telemetry:
+  metrics:
+    enabled: true
+    address: {{ metrics | tojson }}
 
 log:
   # Debug writes several lines per forward-auth request.
@@ -87,10 +97,14 @@ notifier:
     subject: '[Authelia] {title}'
 
 # Failed sign-ins are counted by user alone: the first element of
-# `X-Forwarded-For` the gate hands the portal is the client's own word.
+# `X-Forwarded-For` the gate hands the portal is the client's own word. A user
+# who fails `max_retries` within `find_time` is banned for `ban_time`.
 regulation:
   modes:
     - user
+  max_retries: {{ max_retries }}
+  find_time: {{ find_time | tojson }}
+  ban_time: {{ ban_time | tojson }}
 
 access_control:
   default_policy: deny

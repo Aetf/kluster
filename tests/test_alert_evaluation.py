@@ -3,8 +3,8 @@
 `tests/test_monitoring.py` holds each rule to the fields it carries and to the
 rows it is derived from; this module holds what each expression does. The
 rule groups are the `VMRule` the `k8s-base` program declares against mocks,
-and each one the `apps` program declares through `scraped`, `APPLICATION`'s
-among them, written out as vmalert reads them, and `vmalert-tool unittest` -- vmalert's
+and each one the `apps` program declares through `scraped`, written out as
+vmalert reads them, and `vmalert-tool unittest` -- vmalert's
 rule engine, from the pinned `vmutils` archive, which is held to the release
 the stack chart runs vmalert at -- evaluates each group over series the cases
 synthesize, at the evaluation interval the component gives vmalert and over
@@ -62,8 +62,8 @@ from client_kubeconfig import certificate_user, kubeconfig
 from k8s_base_installation import Run, applied
 
 from kluster import conventions
+from kluster.components.apps import authelia
 from kluster.components.apps.database import drill_job
-from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.monitoring import EVALUATION_INTERVAL
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
@@ -81,14 +81,13 @@ from kluster.components.monitoring.rules import (
     SERVER_LABEL,
     TARGET_DOWN_PENDING,
     TIER_LABEL,
-    AlertRule,
     RuleGroup,
     rule_group_spec,
     scheduled_job_rules,
     target_down,
 )
 from kluster.conventions import schedule
-from kluster.conventions.alert import Playbook, Tier
+from kluster.conventions.alert import Tier
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import (
@@ -2315,44 +2314,78 @@ def scraped_family(own: Callable[[Group], Iterator[Case]]) -> Family:
     return Family(cases)
 
 
-#: An application the cases declare beside the `apps` program, whose group
-#: stands for every group an application declares through `scraped`.
-APPLICATION = Metrics(
-    job='an-application',
-    pods={'app.kubernetes.io/name': 'an-application'},
-    port=9000,
-    alerts=(
-        AlertRule(
-            alert='ApplicationFailing',
-            expr='sum(increase(failures_total{job="an-application"}[15m])) > 0',
-            tier=Tier.NOTIFY,
-            summary='The application failed',
-            playbook=Playbook('docs/operations.md', '6.4'),
-        ),
-    ),
-)
+#: The labels the portal's series carry beside their own, as its scrape writes them.
+PORTAL_TARGET = {JOB_LABEL: authelia.METRICS.job, 'instance': '10.0.0.1:9959'}
 
 
-def _application_failing(group: Group) -> Iterator[Case]:
-    """The application's count of failures steady, and rising once."""
-    rule = group.rule('ApplicationFailing')
-    labels = {JOB_LABEL: APPLICATION.job, 'instance': '10.0.0.1:9000'}
-    window = _minutes(15)
-    failed = window + _minutes(5)
-    until = failed + window + _minutes(5)
+def _event_cases(rule: Rule, metric: str, event: Labels, other: Labels) -> Iterator[Case]:
+    """An alert on single events: none in a window, and one, whose labelled counter first appears with it.
+
+    `client_golang` creates a labelled counter at its first count, so the
+    event's series starts there, and whether `increase` counts that first
+    sample is vmalert's answer. `other` is a series of the same counter whose
+    counts are no event, rising throughout.
+    """
+    alert = rule['alert']
+    window = authelia.EVENT_WINDOW
+    at = window + _minutes(5)
+    until = at + window + _minutes(5)
+    beside = counter(metric, {**PORTAL_TARGET, **other}, {dt.timedelta(0): 1}, until)
+    yield Case(f'{alert}: no event', [beside], [Check(at, alert), Check(until, alert)])
     yield Case(
-        'no failure',
-        [series('failures_total', labels, {dt.timedelta(0): 2}, until)],
-        [Check(failed, rule['alert']), Check(until, rule['alert'])],
+        f'{alert}: one event',
+        [beside, series(metric, {**PORTAL_TARGET, **event}, {at: 1}, until)],
+        [Check(at - MARGIN, alert), Check(at + MARGIN, alert, [Alert(rule)]), Check(at + window + MARGIN, alert)],
     )
+
+
+def _sign_in_cases(rule: Rule) -> Iterator[Case]:
+    """`MAX_RETRIES` failures within `FIND_TIME`, one more, and one account failing on through its ban.
+
+    The failures land in two scrapes a step apart, inside one find window.
+    The last case's account fails `MAX_RETRIES` times and is banned, and its
+    next attempt is counted under `banned="true"`, a series that first appears
+    with it.
+    """
+    alert = rule['alert']
+    retries = authelia.MAX_RETRIES
+    window = authelia.FIND_TIME
+    metric = 'authelia_authn'
+    unbanned = {**PORTAL_TARGET, 'success': 'false', 'banned': 'false'}
+    at = _minutes(10)
+    last = at + SCRAPE_INTERVAL
+    until = last + window + _minutes(5)
+
+    def failures(count: int) -> Series:
+        # Two failed before the case began, and `count` within it.
+        return series(metric, unbanned, {dt.timedelta(0): 2, at: 2 + count - 1, last: 2 + count}, until)
+
+    def checks(*firing: Alert) -> list[Check]:
+        return [Check(at - MARGIN, alert), Check(last + MARGIN, alert, firing), Check(last + window + MARGIN, alert)]
+
+    yield Case(f'{alert}: as many failures as regulation allows in a window', [failures(retries)], checks())
+    yield Case(f'{alert}: one failure more', [failures(retries + 1)], checks(Alert(rule)))
     yield Case(
-        'a failure',
-        [series('failures_total', labels, {dt.timedelta(0): 2, failed: 3}, until)],
-        [
-            Check(failed - MARGIN, rule['alert']),
-            Check(failed + MARGIN, rule['alert'], [Alert(rule)]),
-            Check(failed + window + MARGIN, rule['alert']),
-        ],
+        f'{alert}: an account fails on through its ban',
+        [failures(retries), series(metric, {**unbanned, 'banned': 'true'}, {last: 1}, until)],
+        checks(Alert(rule)),
+    )
+
+
+def _portal(group: Group) -> Iterator[Case]:
+    """The portal's own alerts, each crossing its threshold both ways."""
+    yield from _event_cases(
+        group.rule('PortalServerErrors'),
+        'authelia_request',
+        {'code': '500', 'method': 'GET'},
+        {'code': '200', 'method': 'GET'},
+    )
+    yield from _sign_in_cases(group.rule('PortalSignInFailures'))
+    yield from _event_cases(
+        group.rule('PortalSecondFactorFailed'),
+        'authelia_authn_second_factor',
+        {'success': 'false', 'banned': 'false', 'type': 'totp'},
+        {'success': 'true', 'banned': 'false', 'type': 'totp'},
     )
 
 
@@ -2397,7 +2430,7 @@ FAMILIES: Mapping[str, Family] = {
     'network': Family(network),
     'load-classes': Family(load_classes),
     'apiserver': Family(api_server),
-    APPLICATION.job: scraped_family(_application_failing),
+    authelia.METRICS.job: scraped_family(_portal),
 }
 
 
@@ -2409,15 +2442,14 @@ async def groups_fixture() -> dict[str, Group]:
     expires at `COPY_NOT_AFTER`, in place of the one `k8s_base_installation`
     configures; nothing else of the run differs. The scheduled-job family's
     group carries `MONTHLY`'s rules after the ones the program declares, as
-    the program renders a row's. The `apps` program is declared with
-    `APPLICATION` beside it, and its groups are those that hold a
-    `ScrapeTargetDown`: the ones `scraped` declares, the alerts that read a
-    job beside the alert that watches it.
+    the program renders a row's. The `apps` program's groups are those that
+    hold a `ScrapeTargetDown`: the ones `scraped` declares, the alerts that
+    read a job beside the alert that watches it.
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(k8s_base_installation, 'KUBECONFIG', kubeconfig(certificate_user(COPY_NOT_AFTER)))
         run: Run = await applied()
-    apps = await apps_program.declared(lambda: scraped('an-application', APPLICATION, namespace=APPLICATION.job))
+    apps = await apps_program.declared()
     declared_groups = [
         *(group for rule in run.monitor.of_type(VM_RULE) for group in rule.inputs['spec']['groups']),
         *(

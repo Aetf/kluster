@@ -2420,6 +2420,7 @@ the dispatch intake name a section of their own document, which
 | §9.1 here | `DatabaseRestoreDrillStale`, `DatabaseRestoreDrillFailed` |
 | §10.1 here | `ImmichJobSlotWatchdogStale`, `ImmichJobSlotWatchdogFailed` |
 | §10.2 here | `AuthCanaryStale`, `AuthCanaryFailed` |
+| §10.3 here | `PortalServerErrors` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
 | §12.1 here | `VolumeSpotRestoreStale`, `VolumeSpotRestoreFailed` |
 | §13.1 here | `ContainerRestarting` |
@@ -2442,6 +2443,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The databases (a restore drill that failed or went stale) | §9 here |
 | The applications (immich's job-slot watchdog: a run that failed, a leak it released, or the watchdog gone stale) | §10 here |
 | The authentication canary (a run the gate did not refuse, or a canary gone stale) | §10.2 here |
+| The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
 | The volumes (a spot-restore that failed, found a copy torn, or went stale) | §12 here |
 | The workloads (a container that keeps restarting; a Deployment or StatefulSet short of the replicas it asks for) | §13 here |
@@ -3648,10 +3650,13 @@ from which the database's backups are not known to restore.
 
 ## 10. The applications' playbooks
 
-What to do when a scheduled job of an application's own reports on
-itself. Each is declared by its application's component, in a namespace
-the component declares, beside the scheduled-job family's rules over
-it (§4). The commands below run from the root of the checkout.
+What to do when an application's own alerts fire: those on its
+scheduled jobs, which report on themselves, and those on its metrics.
+Each is declared by its application's component, in a namespace the
+component declares: a scheduled job's beside the scheduled-job family's
+rules over it (§4), and a metric's through `scraped`, beside the
+`ScrapeTargetDown` that watches the job it reads (§6.4). The commands
+below run from the root of the checkout.
 
 ### 10.1 immich's job-slot watchdog failed or is stale
 
@@ -3801,6 +3806,68 @@ is known to refuse a request that carries no session.
    which
    `mise x -- kubectl -n auth-canary get cronjob auth-canary -o jsonpath='{.status.lastSuccessfulTime}'`
    reads. Gated applications stopped at step 3 start again then.
+
+### 10.3 The portal's own alerts
+
+**Trigger**: the alerts Authelia's component declares over the
+server's own metrics (`kluster.components.apps.authelia.METRICS`), in
+the namespace `serving-system`, beside `ScrapeTargetDown` on the job
+`authelia` (§6.4). Each counts what happened within its own window, with
+no hold: one event fires it, and it resolves one window after the
+last. A portal down for long is the canary's to report (§10.2), and a
+server that keeps restarting is the workloads' (§13).
+
+-   **`PortalServerErrors`**, `actionable`: the server answered a server
+    error within the last 15 minutes. Authelia answers most of its
+    internal failures with a `200` or a `401`, so a server error is a
+    panic, which its recovery turns into a `500`, or a `server_error` of
+    the OpenID Connect provider, which is a native client's sign-in
+    failing: those clients do not ride the gate, so neither the canary
+    nor the gate sees it.
+    1.  Read
+        `sum by (code) (increase(authelia_request{job="authelia", code=~"5.."}[1h]))`
+        in Grafana's Explore, then the server's log,
+        `mise x -- kubectl -n serving-system logs deploy/authelia`.
+    2.  A `panic` line is a defect of Authelia: an issue, with the stack
+        and the pinned version.
+    3.  An OpenID Connect `server_error` names the client and the step,
+        most often the storage: a claim that is full or a database that
+        cannot be written, which
+        `mise x -- kubectl -n serving-system exec deploy/authelia -- df -h /storage`
+        reads.
+    4.  Confirm: the alert resolves 15 minutes after the last error.
+-   **`PortalSignInFailures`**, `notify`: more first factors failed
+    within regulation's find window, two minutes, than the three that
+    regulation lets one user fail before it bans that user for five; a
+    Basic check of the gate is a first factor too, and an attempt made
+    while banned counts as a failure. The log's lines
+    `Unsuccessful 1FA authentication attempt by user '<user>'` name the
+    accounts. One account failing on is a user locked out, or someone
+    guessing that account; several accounts at once is a spray. The
+    client's address is the first element of `X-Forwarded-For`, which is
+    the client's own word (the component's docstring), so what to block
+    is decided at the edge, not here.
+-   **`PortalSecondFactorFailed`**, `notify`: a correct password followed
+    by a wrong second factor within the last 15 minutes. The log's line
+    `Unsuccessful <type> authentication attempt by user '<user>'` names
+    the account. If its owner was not signing in, that password is
+    known: reset it, restart the server as the paragraph below says, and
+    read the account's sessions.
+
+**A password changed because it leaked stops passing the Basic gate
+only after five minutes, or at the server's restart.** The Basic form of
+the gate, and the legacy forward-auth check's, trusts a credential it
+verified for five minutes (`BASIC_CACHE`), in the server's memory, so
+the old password keeps passing on each Basic endpoint until the entry
+it last wrote expires; a request with the new password ends that entry
+sooner. A change of the users file and a reset through the portal are
+alike in this. The restart empties every entry, and it is the step:
+`mise x -- kubectl -n serving-system rollout restart deploy/authelia`.
+The server's Deployment is `Recreate`, so the portal answers nothing
+until the new pod is ready, and the sessions survive it, since they live
+in the Redis beside it. Disabling or deleting the user, a ban, and a
+change of groups or rules need no restart: each takes effect on the
+next request.
 
 ## 11. The GPU's playbooks
 
