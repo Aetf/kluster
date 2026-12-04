@@ -687,8 +687,8 @@ shape itself):
     free. NLB ×1 + 10 Mbps flexible LB ×1: free (unused by the Cilium
     design, but there).
 -   **OCIR** (container registry): billed as Object Storage (first
-    10 GB free) — a natural same-region home for homelab-containers
-    images consumed by the cloud node.
+    10 GB free) — a natural same-region home for the images the cloud
+    nodes pull.
 -   Monitoring/Notifications free tiers are huge (500M datapoints/mo,
     1M HTTPS deliveries) — good for an **out-of-band alert channel**
     (MQL, not PromQL; no substitute for VictoriaMetrics).
@@ -802,7 +802,7 @@ cluster:
 | --- | --- | --- |
 | ZFS + NFS + Samba serving | the NAS role; the cluster consumes it | ZFS ARC (in-RAM read cache) ≥4 GiB and at most 32 GiB (`zfs_arc_max`, aconfmgr's `nas` role; Aetf/kluster-ops#948), the share of the host that gives way first (§4.2) |
 | HAOS libvirt VM (2 vCPU / 4 GiB, PCIe USB3 + Wi-Fi/BT passthrough) | home automation must survive cluster outages; architecture.md §6.8 | 4 GiB |
-| AdGuard alice/bob run as nspawn containers **on the UDM**, not here; the `dns` stack writes both instances, and the host runs no synchronizer between them (declarative/dns.md §3) | LAN DNS lives on the gateway and must survive cluster (and this host's) outages | ~0 |
+| AdGuard alice/bob run as nspawn containers **on the UDM**, not here; the `dns` stack writes both instances (declarative/dns.md §3) | LAN DNS lives on the gateway and must survive cluster (and this host's) outages | ~0 |
 | The *legacy* Pulumi state-backend Postgres (podman) — serves kluster-code until decommission; the new cluster's backend lives on an OCI micro (framework/ci.md §1) | a state backend cannot live inside the cluster it manages | ~0.2 GiB (until Wave F) |
 | zerotier, sshd, apcupsd, smartd, syslog-ng, small relays, Claude sessions | host plumbing / management path. The relays: `samsung-tv`, between Home Assistant and a television on the Default LAN, neither end the cluster's; and the **heard relay** of the `jellyfin-discovery` row, a unit whose `socat` hears discovery broadcasts on each home VLAN and sends each as a unicast to the row's port at the media VIP. The row, a `Heard` side of its `Port`, is its declaration, and the host belongs to no stack, so the unit copies the row's port, group and VIP by hand, and each window's verification holds the copy | ~1.5 GiB |
 | thread-dashboard | operator ruling: its HomeKit names need multicast on the IoT bridge, which no pod has. Its name is a device row at `lan-gw`, served through a device relay on the worker that reaches the host's leg on the cluster VLAN | 35 MB |

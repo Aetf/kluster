@@ -1155,13 +1155,13 @@ that pushes those files itself**:
     (physical/gateway.md §1.3).
 -   **Scope — full absorption of the push direction (2026-08-22)**:
     the provider manages *all* desired-state files on the device —
-    the nspawn container services (unit files, rootfs
-    image pushes for AdGuard alice/bob and caddy, images from
-    `~/homelab-containers`), the on_boot.d recovery scripts (pushed
-    files that execute autonomously at firmware updates — Pulumi need
-    not be present at boot), caddy config, AdGuard static configs, and
-    device-side secrets (from Pulumi config secrets). **The gw-config
-    repo retires** with a pointer commit (the old-tracker rule) — one
+    the nspawn container services (unit files, and the root
+    filesystems of AdGuard alice/bob and caddy, which the device pulls
+    by digest from the images the CI of homelab-containers publishes), the
+    on_boot.d recovery scripts (pushed files that execute autonomously
+    at firmware updates — Pulumi need not be present at boot), caddy
+    config, and device-side secrets (from Pulumi config secrets).
+    **The gw-config repo retires** with a pointer commit (the old-tracker rule) — one
     source of truth per device. What survives outside Pulumi is the
     host's scheduled jobs that *read* the device: the pull (periodic
     UniFi-autobackup and config-snapshot retrieval) and the daily

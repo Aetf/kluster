@@ -239,10 +239,10 @@ values are [credentials.md](../credentials.md) §4.1, stages 11 and 12.
     run that applies the rest of the stack (physical/gateway-cutover.md
     §5); unset the knob and apply once more, which dials over the
     overlay and is thereby the verification. Step by step, and why each
-    step is one: physical/gateway.md §2.5. The device is already
-    running the layout gw-config built, so the first of those applies
-    opens with a cutover window that moves the live container state
-    under the declared paths — procedure, verification and rollback:
+    step is one: physical/gateway.md §2.5. The device ran the layout
+    gw-config built until the first of those applies, which opened
+    with a cutover window that moved the live container state under the
+    declared paths — procedure, verification and rollback:
     physical/gateway-cutover.md. **The controller-side verifications
     come before that window, not after `k8s-base`**: the zone-policy
     round trip (declarative/physical.md §6) is first exercised by the

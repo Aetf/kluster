@@ -236,10 +236,8 @@ CADDY = BridgedService(name='caddy', address=IPv4Address('10.0.5.180'), artifact
 #: behind both, and a pin each: what the two keys buy is proving a new resolver
 #: build on one instance before the other (rfc-002 §11.1).
 #:
-#: Named individually as well as listed, because they are not
-#: interchangeable — alice is the pair's synchronization origin, and a
-#: declaration that means that one says so rather than taking the first of a
-#: tuple.
+#: Named individually as well as listed, so that a declaration that means one
+#: instance names it rather than taking the first of a tuple.
 ADGUARD_ALICE = BridgedService(
     name='adguard-alice',
     address=IPv4Address('10.0.5.3'),
@@ -400,7 +398,7 @@ LEGACY_VHOSTS: tuple[LegacyVhost, ...] = (
     # onto the public names the declared block already serves, which the `dns`
     # stack's first up publishes rewrites for. They are carried across the
     # window so that what is bookmarked keeps working, and `dns` stays pointed
-    # at alice, which is the pair's sync origin.
+    # at alice, as it was before the window.
     LegacyVhost(
         label='dns',
         upstream=PlainUpstream(host=str(ADGUARD_ALICE.address), port=ADGUARD_API_PORT),
