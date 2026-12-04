@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from kluster.lib import pulumi_engine
+from kluster.lib import Refused, pulumi_engine
 
 #: The step operations that change nothing: the engine's own `HasChanges` in
 #: `pkg/engine/update.go` counts every operation in a summary but these. A
@@ -27,10 +27,6 @@ NO_CHANGE = frozenset({'same', 'read', 'discard', 'read-replacement'})
 #: 3.267.0); an import's `resourcePreEvent` comes before its read and carries no
 #: outputs (`ImportStep.Apply`, pkg/resource/deploy/step.go).
 READS = frozenset({'refresh', 'import', 'import-replacement'})
-
-
-class Unreadable(RuntimeError):
-    """A refreshed preview whose events do not say what it planned, raised by `read_preview` in place of an empty plan."""
 
 
 @dataclass(frozen=True)
@@ -78,7 +74,7 @@ def read_preview(printed: str) -> Preview:
 
     **It fails closed.** "Nothing planned" is the one wrong answer that stays
     quiet, so every way the events can stop saying what was planned is
-    `Unreadable` rather than an empty plan: a line that is not an event, no
+    a `Refused` rather than an empty plan: a line that is not an event, no
     summary (`pulumi` writes one at the end of every preview that ran), a
     summary with no count of steps or one that counts none (a real preview
     counts the stack itself), and a summary that counts no change while a
@@ -95,7 +91,7 @@ def read_preview(printed: str) -> Preview:
         try:
             event = cast('dict[str, Any]', json.loads(line))
         except ValueError as exc:
-            raise Unreadable(
+            raise Refused(
                 f'line {number} of the preview is not an engine event, so what it planned is unknown'
             ) from exc
         if (pre := event.get('resourcePreEvent')) is not None:
@@ -124,14 +120,14 @@ def read_preview(printed: str) -> Preview:
         if (ended := event.get('summaryEvent')) is not None:
             summary = cast('dict[str, Any]', ended).get('resourceChanges')
     if summary is None:
-        raise Unreadable('the preview recorded no summary of its steps, so what it planned is unknown')
+        raise Refused('the preview recorded no summary of its steps, so what it planned is unknown')
     if not isinstance(summary, dict) or not all(
         isinstance(count, int) for count in cast('dict[str, object]', summary).values()
     ):
-        raise Unreadable(f'the preview summarized its steps as {summary!r}, which is not a count by operation')
+        raise Refused(f'the preview summarized its steps as {summary!r}, which is not a count by operation')
     changes = cast('dict[str, int]', summary)
     if sum(changes.values()) == 0:
-        raise Unreadable('the preview counted no step at all, not even the stack, so what it planned is unknown')
+        raise Refused('the preview counted no step at all, not even the stack, so what it planned is unknown')
     preview = Preview(
         changes=changes,
         details=tuple(details),
@@ -141,7 +137,7 @@ def read_preview(printed: str) -> Preview:
     )
     changing = [step for step in details if step.op not in NO_CHANGE]
     if changing and not preview.stepped:
-        raise Unreadable(f'the preview names {len(changing)} changing steps and its summary counts none')
+        raise Refused(f'the preview names {len(changing)} changing steps and its summary counts none')
     return preview
 
 

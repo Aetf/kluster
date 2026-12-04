@@ -193,6 +193,10 @@ the operator acts on, and stays. Today's instances include `Precondition`
 of `kluster.scripts.dispatch.claim` and of `.merge`, `Anomaly` of
 `.audit`, and `Check` of `.prcheck`.
 
+A refusal no program catches by name is raised as `kluster.lib.Refused`
+itself. A `main`'s catch of the base names no type, so being caught
+there is no reader.
+
 **Two branches need telling apart in a test only where they differ in
 more than their sentence:** in what they leave behind, or in how a
 program handles them. That difference is then what the test asserts,

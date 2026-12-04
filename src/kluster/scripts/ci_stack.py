@@ -49,9 +49,9 @@ from pathlib import Path
 from typing import NoReturn, Protocol, override
 
 from kluster import conventions
-from kluster.lib import stack_environment, workstation
+from kluster.lib import Refused, workstation
 from kluster.scripts import manual_run
-from kluster.scripts.credentials import oci_recovery, pulumi_config
+from kluster.scripts.credentials import oci_recovery
 
 log = logging.getLogger(__name__)
 
@@ -73,10 +73,6 @@ class Start(Protocol):
     """How `pulumi` is started once every check passes. Substituted in tests."""
 
     def __call__(self, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path) -> int: ...
-
-
-class Refused(RuntimeError):
-    """`ci-stack` will not start `pulumi`; the message says why and what clears it."""
 
 
 class _Parser(argparse.ArgumentParser):
@@ -149,12 +145,6 @@ def main(argv: list[str] | None = None) -> int:
         return run(args.stack, list[str](args.args), checkout=workstation.repo_root(), base=dict(os.environ))
     except manual_run.NoBackend as exc:
         log.error('%s, as `%s %s …`', exc, INVOCATION, args.stack)
-    except (
-        Refused,
-        manual_run.CheckRefused,
-        stack_environment.EnvironmentRefused,
-        pulumi_config.MachineRefused,
-        workstation.WorkstationError,
-    ) as exc:
+    except Refused as exc:
         log.error('%s', exc)
     return REFUSED

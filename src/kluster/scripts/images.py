@@ -39,8 +39,9 @@ can replace them.
 Everything the run does outside this process -- `git`, the `bash` that sources
 a conf, `skopeo` -- goes through one `Runner`, which a caller can stand in for.
 The jobs that run this have no environment of this project's, so it is run by
-path under the runner's `python3 -I -S` and needs nothing past the standard
-library.
+path under the runner's `python3 -I -S`. Run that way it puts the checkout's
+`src/` on `sys.path` itself and needs nothing past the standard library and
+`kluster.lib`.
 """
 
 from __future__ import annotations
@@ -56,6 +57,13 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, cast
+
+if not __package__:
+    # Run by path, as the jobs run it: the checkout's `src/` is not on the
+    # path of an interpreter with no environment of this project's.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from kluster.lib import Refused
 
 #: The directory the images' files live in, from the checkout's root.
 DOCKER = 'docker'
@@ -106,10 +114,6 @@ def run(command: Sequence[str]) -> Ran:
     """`command` in the current directory, its output captured as text."""
     done = subprocess.run(command, capture_output=True, text=True, check=False)
     return Ran(done.returncode, done.stdout, done.stderr)
-
-
-class Refused(RuntimeError):
-    """A command this run needs failed; the message names it and carries what it printed."""
 
 
 def _checked(runner: Runner, command: Sequence[str]) -> str:

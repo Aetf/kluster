@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 
 from tqdm.contrib.logging import logging_redirect_tqdm
 
+from kluster.lib import Refused
 from kluster.lib.release_assets import fetch_manifest
 from kluster.lib.versions import CHART, MANIFEST, ProjectFile, Versions, read_project
 from kluster.scripts.update_crds import pins, record, sources
@@ -111,7 +112,7 @@ def find_pulumi() -> Path:
     """
     found = shutil.which('pulumi')
     if found is None:
-        raise RuntimeError(
+        raise Refused(
             'no `pulumi` on PATH to generate the SDK with; run `mise x -- uv run update_crds`, '
             'which puts the CLI mise.toml pins there'
         )
@@ -215,7 +216,11 @@ def console() -> Generator[None]:
 
 def main(argv: list[str] | None = None) -> int:
     with console():
-        return _run(argv)
+        try:
+            return _run(argv)
+        except Refused as refusal:
+            log.error('%s', refusal)
+            return 1
 
 
 def _run(argv: list[str] | None) -> int:

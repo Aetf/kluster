@@ -21,49 +21,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-from kluster import conventions
-from kluster.lib import config as lib_config
-from kluster.lib import stack_environment
-from kluster.lib.pulumi_cli import PulumiRefused
-from kluster.lib.state_backend import committed, render, settings, state, table
+from kluster.lib import Refused
+from kluster.lib.state_backend import render, settings, state, table
 from kluster.scripts.credentials import escrow, pki, workstation
-from kluster.scripts.credentials.age import AgeError
-from kluster.scripts.credentials.escrow import EscrowError
-from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
-from kluster.scripts.credentials.pulumi_config import SlotRefused
-from kluster.scripts.credentials.workstation import WorkstationError
+from kluster.scripts.credentials.kdbx import KdbxStore
 
 from . import census, config, provision
 
 log = logging.getLogger(__name__)
-
-#: What `main` turns into one line and an exit status of 1: every refusal a
-#: module this program imports can raise. A refusal is a decision with the
-#: repair in its message, and an operator reads a traceback as a crash instead,
-#: with that repair buried under the stack. The census is the import closure
-#: rather than today's call paths, because that is the boundary a test can
-#: hold (`test_provision.py` walks it in both directions); the members no
-#: current call reaches -- `PulumiRefused`, which `state.stacks` and the
-#: configuration's reads translate into their own; `CompartmentMissing`,
-#: which `conventions` raises for a compartment it does not record; and
-#: `lib_config.ShapeRefused`, which the readers of a stack's structured
-#: configuration raise -- are here so that a call that reaches one tomorrow
-#: gets the line rather than the traceback.
-REFUSALS = (
-    AgeError,
-    conventions.CompartmentMissing,
-    EscrowError,
-    KdbxError,
-    PulumiRefused,
-    SlotRefused,
-    WorkstationError,
-    committed.Refused,
-    lib_config.ShapeRefused,
-    provision.DigestMissing,
-    provision.DocumentIncomplete,
-    stack_environment.EnvironmentRefused,
-    table.StateError,
-)
 
 
 def _hours(span: dt.timedelta) -> str:
@@ -335,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             case _:  # pragma: no cover - argparse rejects everything else
                 raise ValueError(f'unhandled action {args.action}')
-    except REFUSALS as exc:
+    except (Refused, table.StateError) as exc:
         log.error('%s', exc)
         return 1
 

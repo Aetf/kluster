@@ -15,13 +15,10 @@ import hashlib
 
 import requests
 
+from kluster.lib import Refused
 from kluster.lib.versions import SourcePin
 
-__all__ = ('PinnedDigestMismatch', 'fetch_pinned', 'fetch_source_files')
-
-
-class PinnedDigestMismatch(ValueError):
-    """A downloaded file is not the bytes its pin records."""
+__all__ = ('fetch_pinned', 'fetch_source_files')
 
 
 def fetch_pinned(key: str, url: str, sha256: str) -> str:
@@ -38,7 +35,7 @@ def fetch_pinned(key: str, url: str, sha256: str) -> str:
     _ = response.raise_for_status()
     digest = hashlib.sha256(response.content).hexdigest()
     if digest != sha256:
-        raise PinnedDigestMismatch(f'{key}: {url} has sha256 {digest}, and the pin records {sha256}')
+        raise Refused(f'{key}: {url} has sha256 {digest}, and the pin records {sha256}')
     return response.content.decode()
 
 

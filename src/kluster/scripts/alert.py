@@ -19,8 +19,8 @@ before anything is posted.
 
 The producer's job has no environment of this project's, so this is run by
 path under the runner's `python3 -I -S`. Run that way it puts the checkout's
-`src/` on `sys.path` itself and needs nothing past the standard library and
-`kluster.conventions`.
+`src/` on `sys.path` itself and needs nothing past the standard library,
+`kluster.conventions` and `kluster.lib`.
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from kluster import conventions
+from kluster.lib import Refused
 
 #: Posts a request body to a GitHub API endpoint and returns the exit code.
 Post = Callable[[str, bytes], int]
@@ -51,15 +52,13 @@ def gh_post(endpoint: str, body: bytes) -> int:
 
 
 def source(workflow_ref: str) -> str:
-    """`<repository>/<workflow>` from a `GITHUB_WORKFLOW_REF`; `ValueError` for one of another form."""
+    """`<repository>/<workflow>` from a `GITHUB_WORKFLOW_REF`, refused for one of another form."""
     path, at, ref = workflow_ref.partition('@')
     match path.split('/', 2):
         case [owner, repository, file] if at and ref and owner and repository and file:
             return f'{repository}/{PurePosixPath(file).stem}'
         case _:
-            raise ValueError(
-                f'GITHUB_WORKFLOW_REF {workflow_ref!r} is not of the form <owner>/<repository>/<path>@<ref>'
-            )
+            raise Refused(f'GITHUB_WORKFLOW_REF {workflow_ref!r} is not of the form <owner>/<repository>/<path>@<ref>')
 
 
 def fields(environ: Mapping[str, str]) -> dict[str, str]:
@@ -77,7 +76,7 @@ def fields(environ: Mapping[str, str]) -> dict[str, str]:
 def main(environ: Mapping[str, str] = os.environ, post: Post = gh_post) -> int:
     try:
         alert = fields(environ)
-    except ValueError as refused:
+    except Refused as refused:
         print(f'::error::{refused}', flush=True)
         return 1
     target = conventions.forge.OPS.full_name

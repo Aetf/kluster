@@ -40,7 +40,7 @@ from moto.s3.models import s3_backends
 from talos_images import default_images
 
 from kluster import conventions
-from kluster.lib import bucket
+from kluster.lib import Refused, bucket
 from kluster.scripts.credentials import age, b2
 from kluster.scripts.etcd_snapshot import cli, fetch
 
@@ -224,7 +224,7 @@ def test_a_prefix_holding_no_snapshot_is_refused_naming_what_it_holds(
     bucket: Bucket, identity: age.Identity, tmp_path: Path
 ) -> None:
     bucket.put('etcd/stray.snap.age', b'not a snapshot')
-    with pytest.raises(fetch.SnapshotRefused) as refused:
+    with pytest.raises(Refused) as refused:
         _ = _fetched(bucket, identity, tmp_path)
     assert 'etcd/stray.snap.age' in str(refused.value)
     assert sorted(path.name for path in tmp_path.iterdir()) == []
@@ -265,7 +265,7 @@ def test_a_version_the_bucket_no_longer_holds_is_refused_naming_it_and_writes_no
         uploaded=dt.datetime(2026, 12, 1, 6, 0, 5, tzinfo=dt.UTC),
     )
     destination = tmp_path / 'snapshot.age'
-    with pytest.raises(fetch.SnapshotRefused) as refused:
+    with pytest.raises(Refused) as refused:
         fetch.download(bucket.environment(), gone, destination)
     assert NEWER in str(refused.value)
     assert not destination.exists()
@@ -294,7 +294,7 @@ def test_a_key_b2_refuses_is_refused_naming_its_scope_and_neither_half(
         bucket.key = b2.AppKey(key_id=bucket.key.key_id, key='a-key-b2-no-longer-holds')
     else:
         bucket.key = _listing_refused(bucket.server)
-    with pytest.raises(fetch.SnapshotRefused) as caught:
+    with pytest.raises(Refused) as caught:
         _ = _fetched(bucket, identity, tmp_path)
     assert fetch.READER_SCOPE in str(caught.value)
     assert bucket.key.key not in str(caught.value)
@@ -310,7 +310,7 @@ def test_a_snapshot_whose_hash_does_not_match_is_refused_and_leaves_no_file(
     data = bytearray(snapshots['newer'].path.read_bytes())
     data[-1] ^= 0xFF
     bucket.put(NEWER, _sealed(bytes(data), identity, tmp_path))
-    with pytest.raises(fetch.SnapshotRefused, match='hash'):
+    with pytest.raises(Refused, match='hash'):
         _ = _fetched(bucket, identity, tmp_path)
     assert not (tmp_path / 'out.snapshot').exists()
 
@@ -325,7 +325,7 @@ def test_a_destination_in_a_working_copy_is_refused_before_anything_is_fetched(
         (checkout / marker).mkdir()
     else:
         _ = (checkout / marker).write_text('gitdir: /elsewhere\n')
-    with pytest.raises(fetch.SnapshotRefused, match='working copy'):
+    with pytest.raises(Refused, match='working copy'):
         _ = fetch.fetch(
             bucket.environment(), destination=checkout / 'nested' / 'out.snapshot', identities=[identity.secret]
         )

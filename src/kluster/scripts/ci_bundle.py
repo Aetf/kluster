@@ -24,7 +24,7 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from kluster.lib import bundle, workstation
+from kluster.lib import Refused, bundle, workstation
 from kluster.scripts.credentials import workstation as slots
 
 #: Each bundle file, the environment variable its value arrives in, and the
@@ -37,14 +37,13 @@ FILES = (
 )
 
 
-class Incomplete(ValueError):
-    """A value of the bundle came through empty; the message names each one and the secrets to fill."""
-
-
 def write(environ: Mapping[str, str], directory: Path) -> None:
-    """Write the bundle `environ` carries into `directory`, or raise `Incomplete` having written nothing."""
+    """Write the bundle `environ` carries into `directory`, or refuse having written nothing.
+
+    The refusal names each value that came through empty and the secrets to fill.
+    """
     if missing := [variable for _, variable, _ in FILES if not environ.get(variable)]:
-        raise Incomplete(
+        raise Refused(
             f'the ci client bundle is incomplete ({" ".join(missing)} empty): this Environment needs '
             + ', '.join(secret for _, _, secret in FILES)
         )
@@ -53,11 +52,11 @@ def write(environ: Mapping[str, str], directory: Path) -> None:
 
 
 def main(environ: Mapping[str, str] = os.environ) -> int:
-    directory = slots.bundle_dir()
     try:
+        directory = slots.bundle_dir()
         write(environ, directory)
-    except Incomplete as incomplete:
-        print(f'::error::{incomplete}', flush=True)
+    except Refused as refused:
+        print(f'::error::{refused}', flush=True)
         return 1
     print(f'wrote the ci client bundle to {directory}', flush=True)
     return 0

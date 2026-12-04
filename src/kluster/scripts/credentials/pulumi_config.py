@@ -33,14 +33,14 @@ from typing import Annotated, Any, cast
 from ruamel.yaml import YAML
 
 from kluster import conventions
-from kluster.lib import pulumi_cli, stack_environment
+from kluster.lib import Refused, pulumi_cli, stack_environment
 from kluster.lib.pulumi_cli import Runner
 from kluster.lib.secret import Secret
 
 log = logging.getLogger(__name__)
 
 
-class SlotRefused(RuntimeError):
+class SlotRefused(Refused):
     """A slot would not take the value — the push failed, so nothing consumed it."""
 
 

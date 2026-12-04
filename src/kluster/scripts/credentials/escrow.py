@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Annotated
 
 from kluster import conventions
-from kluster.lib import config, stack_environment
+from kluster.lib import Refused, config, stack_environment
 from kluster.lib.secret import Secret
 from kluster.lib.state_backend import settings as appliance_settings
 
@@ -134,7 +134,7 @@ _ALPHANUMERIC = string.ascii_letters + string.digits
 _LABEL = re.compile(r'[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*\Z')
 
 
-class EscrowError(RuntimeError):
+class EscrowError(Refused):
     """A call the escrow refused, said in the sentence an operator reads.
 
     No refusal carries a recipients-file line's content, since the likeliest

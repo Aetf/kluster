@@ -66,7 +66,7 @@ or exists only so that they can be read, in either caller. Today that is:
     reads the preview: the document and the event log, the temporary
     directory that holds the log, the section it prints, and the refusal
     only that reading makes, of a document or an event log that does not
-    say what an `up` writes (`Unreadable`, refused as `driver.Refused`);
+    say what an `up` writes (`Unreadable`, refused with the stack named);
     and the sentences that say so in
     the docstrings of the module, `Pulumi` (why the preview is given no
     `doing`), `Run.plan`, `Run.up` and `Run._unrefreshed`;
@@ -175,7 +175,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast, final
 
-from kluster.lib import pulumi_engine
+from kluster.lib import Refused, pulumi_engine
 from kluster.lib.dependency_sets import by_members
 
 #: The fields of a resource's state that an `up` of a `same` step does not
@@ -200,7 +200,7 @@ class _Absent:
 ABSENT = _Absent()
 
 
-class Unreadable(ValueError):
+class Unreadable(Refused):
     """The preview's document or its event log does not say what an `up` would write."""
 
 

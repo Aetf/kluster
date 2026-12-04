@@ -20,7 +20,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from kluster.lib import workstation
+from kluster.lib import Refused, workstation
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import oci_recovery, pulumi_config
 from kluster.scripts.drill import record, steps
@@ -31,7 +31,8 @@ from kluster.scripts.drill.tools import Exec, Session, shell
 DONE = 0
 #: A step ended on a failure, or on a reading that is no reading.
 STOPPED = 1
-#: Refused before any command of the step ran.
+#: Refused: before any command of the step ran, or by a refusal no step
+#: records as its verdict.
 REFUSED = 2
 
 
@@ -171,11 +172,11 @@ def _step(context: steps.Context, step: steps.Step, *, again: bool) -> Verdict |
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
     args = build_parser().parse_args(argv)
-    checkout = workstation.repo_root()
     try:
+        checkout = workstation.repo_root()
         manual_run.preflight(checkout)
-    except manual_run.CheckRefused as exc:
+        with manual_run.helm_homes(prefix='drill-helm-') as helm:
+            return rebuild(checkout, args.step, base=dict(os.environ), helm=helm)
+    except Refused as exc:
         print(exc, file=sys.stderr)
         return REFUSED
-    with manual_run.helm_homes(prefix='drill-helm-') as helm:
-        return rebuild(checkout, args.step, base=dict(os.environ), helm=helm)

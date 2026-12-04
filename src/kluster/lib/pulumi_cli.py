@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
 
-from kluster.lib import workstation
+from kluster.lib import Refused, workstation
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ TIMEOUT = 120
 BACKEND_URL_ENV = 'PULUMI_BACKEND_URL'
 
 
-class PulumiRefused(RuntimeError):
+class PulumiRefused(Refused):
     """A `pulumi` run failed, or the checkout it runs in could not be found."""
 
 

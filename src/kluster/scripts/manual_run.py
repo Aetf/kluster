@@ -50,7 +50,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from kluster.lib import stack_environment
+from kluster.lib import Refused, stack_environment
 from kluster.scripts.credentials import oci_recovery, pulumi_config
 
 #: Where the forge's `main` is read from, as `git ls-remote` names it.
@@ -77,7 +77,7 @@ def spelled(*commands: Sequence[str]) -> str:
     return ', then '.join(f'`{shlex.join(command)}`' for command in commands)
 
 
-class CheckRefused(RuntimeError):
+class CheckRefused(Refused):
     """A run by hand may not start: from this working copy, or with these words.
 
     Where commands clear it, the message names them, as a reader runs them

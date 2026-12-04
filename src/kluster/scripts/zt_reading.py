@@ -48,9 +48,9 @@ listing a wait prints.
 It is the `zt-reading` console script, and the join runs it by path from the
 checkout instead, with `python3 -I -S`: the runner has no environment of this
 project's at those steps. Run that way it puts the checkout's `src/` on
-`sys.path` itself and needs nothing past the standard library and
-`kluster.conventions`, so it reads the members' node ids and the identities'
-addresses from the roster rather than from literals of its own.
+`sys.path` itself and needs nothing past the standard library, `kluster.lib`
+and `kluster.conventions`, so it reads the members' node ids and the
+identities' addresses from the roster rather than from literals of its own.
 """
 
 from __future__ import annotations
@@ -80,6 +80,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from kluster.conventions import overlay
+from kluster.lib import Refused
 
 #: One address of a physical path, with the port written after it, in each
 #: form a tool writes one: ZeroTier's `<address>/<port>`, `<IPv4>:<port>`, and
@@ -330,10 +331,6 @@ class Runner:
     sleep: Callable[[float], None]
 
 
-class Unmet(Exception):
-    """What a wait waited for that never came, or a step of the join that failed, as one sentence."""
-
-
 def _run(argv: Sequence[str], *, bound: float | None = None, stdin: str = '') -> subprocess.CompletedProcess[str]:
     # `timeout` rather than the call's own: it ends the command with a signal
     # `sudo` hands on to what it runs, where the call's would kill `sudo` alone.
@@ -362,7 +359,7 @@ def deadline(text: str) -> float:
     the wait would fail at once and blame what it waited for.
     """
     if not text.strip().isdigit():
-        raise Unmet(f"the join's clock set no deadline ({text!r}), so there is none to wait under")
+        raise Refused(f"the join's clock set no deadline ({text!r}), so there is none to wait under")
     return float(text)
 
 
@@ -389,7 +386,7 @@ def _done(runner: Runner, argv: Sequence[str], *, stdin: str = '') -> str:
     """
     ran = runner.run(argv, stdin=stdin)
     if ran.returncode != 0:
-        raise Unmet(f'{shlex.join(argv)} exited {ran.returncode}: {ran.stderr.strip() or "no error output"}')
+        raise Refused(f'{shlex.join(argv)} exited {ran.returncode}: {ran.stderr.strip() or "no error output"}')
     return ran.stdout
 
 
@@ -428,7 +425,7 @@ def join(runner: Runner, network_id: str, identity: str, until: float) -> None:
             break
         if runner.now() >= until:
             _shown(runner, ['sudo', 'systemctl', 'status', '--no-pager', 'zerotier-one'])
-            raise Unmet(
+            raise Refused(
                 'the ZeroTier service never answered on its local control port, after '
                 f"{attempts} attempts, {_since(runner, started)} s; the join's deadline has passed "
                 f'(zerotier-cli info last printed: {answer or "nothing"})'
@@ -442,7 +439,7 @@ def join(runner: Runner, network_id: str, identity: str, until: float) -> None:
     joined = runner.run(['sudo', 'zerotier-cli', 'join', network_id])
     answer = (joined.stdout + joined.stderr).strip()
     if joined.returncode != 0:
-        raise Unmet(f'the ZeroTier service refused the join: {answer or "no answer"}')
+        raise Refused(f'the ZeroTier service refused the join: {answer or "no answer"}')
     print(answer, flush=True)
 
 
@@ -459,7 +456,7 @@ def install_routes(runner: Runner, routes: str, until: float) -> None:
     try:
         found = [each for line in routes.splitlines() if (each := route(line)) is not None]
     except ValueError as error:
-        raise Unmet(str(error)) from None
+        raise Refused(str(error)) from None
     for target, hop in found:
         print(f'waiting for {hop} to be on a link of this host, to route {target} through it', flush=True)
         started = runner.now()
@@ -471,7 +468,7 @@ def install_routes(runner: Runner, routes: str, until: float) -> None:
         ).returncode != 0 or ' via ' in asked.stdout:
             if runner.now() >= until:
                 _shown(runner, ['sudo', 'zerotier-cli', 'listnetworks'])
-                raise Unmet(
+                raise Refused(
                     f'{hop} is on no link of this host after {_since(runner, started)} s, so {target} '
                     "cannot be routed through it; the join's deadline has passed"
                 )
@@ -533,7 +530,7 @@ def wait(runner: Runner, every: str, any_of: str, until: float) -> None:
             break
         runner.sleep(min(left, STEP_SECONDS))
     _shown(runner, ['sudo', 'zerotier-cli', 'listnetworks'])
-    raise Unmet(
+    raise Refused(
         f'{" ".join(target for alternatives in pending for target in alternatives)} unreachable over ZeroTier '
         f"after {attempts} attempts, {_since(runner, started)} s; the join's deadline has passed"
     )
@@ -543,8 +540,8 @@ def _waited(text: str, waits: Callable[[float], None]) -> int:
     """Run one of the waits under the deadline `text`, a failure printed as the step's error annotation."""
     try:
         waits(deadline(text))
-    except Unmet as unmet:
-        print(f'::error::{unmet}', flush=True)
+    except Refused as refused:
+        print(f'::error::{refused}', flush=True)
         return 1
     return 0
 

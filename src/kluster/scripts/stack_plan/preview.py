@@ -32,9 +32,9 @@ land inside `Popen`'s own locking and leave the run unreapable, which is the
 hazard the `signal` documentation's note on handlers and exceptions names.
 
 **A run still going at `TIMEOUT` is stopped** the same way, asked with
-SIGTERM, and refused as `Stopped`; so is a run the wait is left by anything
-else, an exception in the command, before the exception goes on. Every
-bound is a stop-loss, not a measure of a run.
+SIGTERM, and refused (`kluster.lib.Refused`). A run the wait is left by
+anything else, an exception in the command, is stopped the same way before
+the exception goes on. Every bound is a stop-loss, not a measure of a run.
 """
 
 from __future__ import annotations
@@ -49,6 +49,8 @@ from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from types import FrameType
 from typing import NoReturn
+
+from kluster.lib import Refused
 
 log = logging.getLogger(__name__)
 
@@ -71,10 +73,6 @@ STEP = 0.5
 PASSED_ON = {signal.SIGINT: signal.SIGINT, signal.SIGTERM: signal.SIGTERM, signal.SIGHUP: signal.SIGTERM}
 
 
-class Stopped(RuntimeError):
-    """A run still going at its bound, and stopped there: no answer came back."""
-
-
 class Signalled(BaseException):
     """The command was sent `signum` while a run was going; the run has ended, and the command dies of it next."""
 
@@ -86,9 +84,9 @@ class Signalled(BaseException):
 def run(args: Sequence[str], *, env: Mapping[str, str] | None = None, captured: bool = False) -> tuple[int, str]:
     """`pulumi args`: its exit status, and its standard output where `captured`, which is otherwise the terminal's.
 
-    `env` replaces the command's own environment where it is given. Raises
-    `Stopped` for a run stopped at its bound and `Signalled` for one the
-    command was told to stop, in either case once the run has ended.
+    `env` replaces the command's own environment where it is given. Refuses a
+    run stopped at its bound, with no answer back, and raises `Signalled` for
+    one the command was told to stop, in either case once the run has ended.
     """
     sys.stdout.flush()
     with (
@@ -180,7 +178,7 @@ def _wait(child: sp.Popen[str], received: Received, named: str) -> tuple[int, st
             _signal(child, signal.SIGKILL)
             printed, _ = child.communicate()
         if at_bound:
-            raise Stopped(f'`pulumi {named}` did not finish within {TIMEOUT}s and was stopped')
+            raise Refused(f'`pulumi {named}` did not finish within {TIMEOUT}s and was stopped')
         return child.returncode, printed or ''
 
 

@@ -2,7 +2,7 @@
 
 The filter and the reading run as the action runs them, by path under
 `python3 -I -S`, so the cases also hold that the script needs nothing past the
-standard library and `kluster.conventions`.
+standard library, `kluster.lib` and `kluster.conventions`.
 """
 
 from __future__ import annotations

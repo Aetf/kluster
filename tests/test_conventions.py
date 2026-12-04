@@ -2611,7 +2611,7 @@ def test_a_run_whose_workflow_cannot_be_read_posts_nothing(tmp_path: Path) -> No
     under `bash`, from a tree holding only the paths its checkout fetches, with
     a `PATH` holding only a `python3`. So it holds the path the step names, the
     paths the checkout fetches, and that the post needs nothing past the
-    standard library and `kluster.conventions`. No `gh` is on the `PATH`, so a
+    standard library, `kluster.conventions` and `kluster.lib`. No `gh` is on the `PATH`, so a
     post reached would fail on that rather than on the reference.
     """
     checkout = tmp_path / 'checkout'

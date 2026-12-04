@@ -22,6 +22,6 @@ def fetch_manifest(pin: ManifestPin) -> str:
     release asset can be uploaded again under its tag, and the pin's sha256 is
     what holds the tag to what was proposed. The fetch and the check are
     `kluster.lib.source_files.fetch_pinned`'s, the one every `versions:` pin's
-    file goes through, which raises `PinnedDigestMismatch`.
+    file goes through, which refuses a mismatch as `kluster.lib.Refused`.
     """
     return fetch_pinned(pin.key, pin.url, pin.sha256)
