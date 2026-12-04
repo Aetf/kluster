@@ -1046,25 +1046,28 @@ The entire stack is deployed via Pulumi using multiple providers:
     as zerotier (§5.3). **The controller's certificate is not
     verified**: the device presents a self-signed certificate naming
     none of the addresses the stack dials, and the provider's one TLS
-    input is `allow_insecure` — no CA bundle, fingerprint or server
-    name — so the stack sets it explicitly rather than leaving it to
-    `UNIFI_INSECURE` in the environment of whoever runs the program,
-    and the exposure is a residual in §4.1. The resource is marked
-    experimental and targets UniFi OS ≥9 — round-tripped against the
-    UDM's current Network release by a probe on scratch objects before the cutover
-    window (physical/gateway-cutover.md §3, physical.md §6); fallback
-    if it or the
-    bridge misbehaves: a `UnifiFirewallPolicy` resource on the
+    input is `allow_insecure` — no CA bundle, fingerprint or server name
+    — so the stack sets it explicitly rather than leaving it to
+    `UNIFI_INSECURE` in the environment of whoever runs the program, and
+    the exposure is a residual in §4.1. The dynamic resources that reach
+    the controller with the same key, each pair's order and the site's
+    BGP configuration, take the same posture: their transport could pin
+    the certificate, and that would change nothing, since the key
+    crosses the same connection on every request of the bridged
+    provider. The resource is marked experimental and targets UniFi OS
+    ≥9 — round-tripped against the UDM's current Network release by a
+    probe on scratch objects before the cutover window
+    (physical/gateway-cutover.md §3, physical.md §6); fallback if it or
+    the bridge misbehaves: a `UnifiFirewallPolicy` resource on the
     device-files dynamic provider (§5.2) driving the v2 API directly
     (the AdGuard-rewrite technique). The rank of a zone pair's policies
     is on that technique already: the bridged order cannot send the
     whole batch the controller requires, so each pair's order is
     `ZonePolicyOrder`, a dynamic resource of this repository's own that
     comes out on the two conditions its docstring states
-    (physical/gateway.md §4.2).
-    Younger rewrites
-    (alexklibisz/terrifi, BadgerOps/unifi) were passed over as
-    pre-1.0 single-maintainer projects for a load-bearing gateway.
+    (physical/gateway.md §4.2). Younger rewrites (alexklibisz/terrifi,
+    BadgerOps/unifi) were passed over as pre-1.0 single-maintainer
+    projects for a load-bearing gateway.
     **All UniFi resources live in the `physical` stack** — a
     deliberate exception to app co-location: gateway resources follow
     the gateway's credential tier, so the `apps` CI environment never

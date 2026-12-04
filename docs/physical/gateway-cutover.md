@@ -487,8 +487,8 @@ without its state.
     `physical()` function defined at the top of this runbook, under that
     stack's own passphrase. `unifi_v2` reads it the same way and hands
     it to `curl` as a header on standard input, so it is in no command
-    line and is printed nowhere; `-k` is the provider's own posture, for
-    the reason `ALLOW_INSECURE` gives.
+    line and is printed nowhere; `-k` is the provider's own posture
+    (`ALLOW_INSECURE`), for the reason architecture.md §5.1 gives.
 
     The rest runs one line at a time, because each reads the result of
     the one before it — above all, `rm -rf` runs only once `destroy`

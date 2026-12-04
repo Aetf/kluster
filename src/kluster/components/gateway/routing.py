@@ -1,23 +1,12 @@
-"""The routing session the site learns the `lan` pool over.
+"""The routing session the site learns the `lan` pool over, from the homelab worker (physical/gateway.md §1.3).
 
-The device routes for the site, and one of the routes it must know is not the
-site's: the pool the cluster hands out to its own load balancers, learned from
-the homelab worker over BGP (cluster-infra.md §2), both families over one IPv4
-session, the IPv6 routes through the worker's link-local (`frr_config`).
-
-**The session has one manager, and it is the controller** (physical/gateway.md
-§1.3). The firmware carries the routing suite and runs it as the controller's
-own children while the site holds a BGP configuration, and runs none while it
-holds none; it ships no unit of the suite's own. So what this program declares
-is that configuration, one object on the controller (`unifi.site_bgp`),
-carrying the text `frr_config` renders. It puts nothing under the suite's
-directory on the device, starts nothing there and delivers no unit for it. A
-configuration edited on the console's BGP page is drift, which the next preview
-reports.
-
-**The content is a secret**, because the session's authentication password is
-in it. The controller stores it in the site's configuration, so it is in the
-controller's autobackups too.
+The session has one manager, the controller. What this program declares is the
+site's BGP configuration, one object on the controller (`unifi.site_bgp`)
+carrying the text `frr_config` renders, and nothing on the device: no file
+under the routing suite's directory, no daemon started, no unit. A
+configuration edited on the console's BGP page is drift, which the next
+preview reports. The text is a secret, because the session's authentication
+password is in it.
 """
 
 from __future__ import annotations
@@ -52,9 +41,9 @@ CONFIG_DESCRIPTION = f'Managed by the {conventions.CLUSTER_NAME} physical stack.
 #: The name the console shows the configuration as uploaded under.
 CONFIG_FILE_NAME = f'{conventions.CLUSTER_NAME}-frr.conf'
 
-#: The routing session's inbound cap. The prefix-list already confines what the
-#: peer may announce to the pool; this bounds how many /32s out of it arrive, so
-#: a peer that floods the table is dropped rather than believed.
+#: The routing session's inbound cap: how many routes out of the pool the
+#: prefix-list admits may arrive before the peer is dropped
+#: (declarative/cluster-infra.md §2).
 MAX_PREFIXES = 64
 
 
@@ -63,17 +52,14 @@ MAX_PREFIXES = 64
 class RoutingSession:
     """The BGP session the gateway learns the `lan` pool over.
 
-    `neighbor` is the worker VM's address, which the routing configuration
-    names. That address is a constant rather than another
-    resource's output on purpose — the session must not depend on a lease.
-    `neighbor_link_local` is the same machine's link-local address on the same
-    link, the next hop of every IPv6 route the session brings in: a constant
-    for the same reason, and refused here unless it is link-local (`frr_config`
-    says why it has to be). `password` authenticates the session, so that
-    claiming the peer's address is not enough to become the peer. It is a
-    `Secret`, and does not print: the stack hands it over as an `Output`, which
-    discloses nothing, but a test hands over the literal, and the field is
-    hidden for what it holds rather than for how one of its types prints.
+    `neighbor` is the worker VM's address, a constant rather than another
+    resource's output, so the session depends on no lease
+    (declarative/physical.md §4). `neighbor_link_local` is the same machine's
+    link-local address on the same link, the next hop of every IPv6 route the
+    session brings in, a constant for the same reason and refused here unless
+    it is link-local (physical/gateway.md §1.3). `password` authenticates the
+    session. It is a `Secret` and does not print, whatever type it is handed
+    over as.
     """
 
     neighbor: IPv4Address
@@ -93,36 +79,15 @@ def frr_config(
 ) -> str:
     """The routing daemon's configuration, rendered from the peer's addresses.
 
-    The peer is the homelab worker, whose address is a constant rather than a
-    lease precisely so that this file can name it. The session is defended
-    three ways, and each of them is load-bearing:
-
-    -   **an authentication password**, so that claiming the peer's address is
-        not enough to become the peer;
-    -   **an inbound prefix-list** admitting the `lan` pool and nothing else —
-        without it a compromised worker could announce the resolvers' own
-        addresses and take over the LAN's name service;
-    -   **a prefix cap**, which bounds the damage of an announcement flood that
-        the prefix-list would otherwise happily accept one /32 at a time.
-
-    `no bgp ebgp-requires-policy` is deliberate: the peering is external, and
-    the daemon's default would otherwise refuse to install anything until an
-    outbound policy exists, which for a session that only ever *receives* would
-    be ceremony with a failure mode.
-
-    **The IPv6 family sets its next hop on the way in.** Both families ride the
-    one IPv4 session, so the worker sends its IPv6 routes with its IPv4 address
-    as an IPv4-mapped next hop, and the kernel refuses a route through that.
-    An inbound route-map on the IPv6 family alone sets the worker's link-local
-    as the routes' link-local next hop (`set ipv6 next-hop local`), which the
-    daemon installs on the interface the session runs over and the kernel
-    accepts with that interface alone. Validity still follows the session's
-    IPv4 address, so a wrong link-local installs routes that go nowhere with
-    nothing reporting it — which is why the address is derived from the MAC the
-    worker is declared with rather than typed (`conventions.HOMELAB_NODE_MAC`).
-    The route-map, the line that applies it and `neighbor_link_local` are one
-    unit: a peer that sent a usable next hop of its own would make all three
-    go, and nothing else would change shape.
+    The session is defended by an authentication password, an inbound
+    prefix-list admitting the `lan` pool and nothing else, and a prefix cap,
+    `MAX_PREFIXES` (declarative/cluster-infra.md §2).
+    `no bgp ebgp-requires-policy` lets an external session that only receives
+    install what it learns. On the IPv6 family an inbound route-map sets
+    `neighbor_link_local` as the routes' next hop, in place of the
+    IPv4-mapped one the worker sends and the kernel refuses; the route-map,
+    the line that applies it and `neighbor_link_local` go together
+    (physical/gateway.md §1.3).
     """
     return templates.render(
         TEMPLATE_PACKAGE,
@@ -165,10 +130,10 @@ class SiteRouting(Component, pulumi_type='kluster:gateway:SiteRouting'):
         """
         super().__init__(name, opts=opts)
 
-        # The name is held. A rename or a re-parent without an alias plans a
-        # create under the new URN and a delete of the old one, and that
-        # delete removes the configuration the create took as its own: the
-        # change that moves it carries a `pulumi.Alias` naming the old URN.
+        # The name is held: a change that renames or re-parents it carries a
+        # `pulumi.Alias` naming the old URN, since without one the delete of
+        # the old removes the configuration the create under the new took as
+        # its own (physical/gateway.md §1.3).
         self.config: BgpConfiguration = site_bgp(
             f'{name}-bgp',
             api_url=api_url,

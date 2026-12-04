@@ -1,39 +1,28 @@
 """The gateway: the home site's router, and everything it must be told.
 
-Declared from the `physical` stack (physical.md §4). The device is configured
-through two doors, and `Gateway` owns both because each needs its own
-credential and neither implies the other:
+Declared from the `physical` stack (declarative/physical.md §4). `Gateway`
+reaches the device through two doors, each with a credential of its own that
+the other does not imply:
 
--   **The device itself**, over SSH. There is no API for most of what matters
-    here — the container services, and the boot chain that re-establishes
-    them after a firmware update — but there is a proven convention:
-    desired-state files under `/data`, written idempotently. That is
-    `kluster.providers.device_files`, a dynamic provider whose `diff` reads the
-    device and whose `create`/`update` writes and then runs a hook. Bulk
-    artifacts (container root filesystems built by CI) are named by a pin the
-    device pulls for itself, never carried as bytes in state, so a preview
-    compares two digests. `Gateway` says
-    where the device answers, and the key it must present is the pin in
-    `conventions`; the credential that opens the session is the provider's own,
-    read in its `configure` and handled by nothing here (framework/pulumi.md
-    §5.2).
-    The site's delegated prefix is read over the same session, on every run:
-    the controller does not report it, and the device's PD lease does
+-   **The device itself, over SSH**, through `kluster.providers.device_files`:
+    desired-state files under `/data`, each followed by a hook, and root
+    filesystems the device pulls for itself by pin (physical/gateway.md §1).
+    The host key the device must present is the pin in `conventions`, and the
+    credential that opens the session is the provider's own, read in its
+    `configure` and handled by nothing here (framework/pulumi.md §5.2). The
+    site's delegated prefix is read over the same session on every run
     (`prefix`).
--   **The UniFi controller**, over its API, for the firewall and for the
-    site's BGP configuration, which the routing session is (physical/gateway.md
-    §1.3). Those resources live in this stack and not beside the applications whose traffic they
-    admit — the one deliberate exception to co-location, because a gateway
-    credential must not be handed to the environment that deploys
-    applications. The key configures the controller provider and nothing else,
-    so it is read where that provider is built (rfc-002 §8.1).
+-   **The UniFi controller, over its API**, for the firewall and the site's
+    BGP configuration (`unifi`, `routing`). The API key opens the
+    controller's sessions and nothing else, and is read where each session's
+    provider is built (style/pulumi.md, "Layering"). These resources live in
+    this stack rather than beside the applications whose traffic they admit,
+    so a gateway credential never reaches the environment that deploys
+    applications (declarative/physical.md §4).
 
-**The overlay is not under here** (rfc-002 §6). The gateway is a member of the
-overlay with routes that bridge it to the site, which is a fact about the
-gateway; the overlay's own configuration — who may join, what the rules are —
-is not the gateway's business and does not go through it. The two meet only in
-`conventions`: the roster says which address the gateway answers at, and the
-network id which network its daemon asks to join, and both read them.
+The overlay's own configuration is not under here: it is the `Overlay`
+component's, and the two meet only in `conventions`, at the roster's address
+for the gateway and the network id its daemon joins (physical/gateway.md §2).
 """
 
 from __future__ import annotations
@@ -73,8 +62,8 @@ from kluster.providers import pd_lease
 from kluster.providers.device_files.provider import Connection, DeviceFile
 from putils import Component
 
-#: The declaration types the stack program builds a `Gateway` out of are
-#: re-exported here, so that wiring the gateway is one import.
+#: The declaration types a `Gateway` is built from are re-exported here, so
+#: that wiring the gateway is one import.
 __all__ = (
     'BACKUP_PULL_PACKAGES',
     'DELIVERED_UNITS',
@@ -100,31 +89,25 @@ __all__ = (
     'health_program',
 )
 
-#: What the device must hold for a consumer that is not on it: the homelab
-#: host's backup pull, which copies the controller's autobackups off the device
-#: with `rsync` and so runs `rsync` on this end of its session too. The pull is a
-#: host job that reads the device on either layout and runs across the cutover
-#: window (physical/gateway.md §1.6), and a firmware update wipes every package
-#: it did not ship, so the package set carries it beside what the layers here
-#: require.
+#: What the device must hold for a consumer off it: `rsync`, which the homelab
+#: host's backup pull runs on this end of its session (physical/gateway.md
+#: §1.2, §1.6).
 BACKUP_PULL_PACKAGES: tuple[str, ...] = ('rsync',)
 
-#: The read-only executable the homelab host's daily check runs over SSH: the
-#: device read against this declaration (physical/gateway.md §1.6). It is an
-#: executable with no unit, because it runs nothing on its own (§1.2).
+#: The read-only executable that reads the device against this declaration,
+#: for the homelab host's daily check over SSH: an executable with no unit
+#: (physical/gateway.md §1.2, §1.6).
 HEALTH_PROGRAM = 'gateway-health'
 
 #: The units the persistence layer delivers, which the health reading holds
-#: enabled and active: the boot chain's anchor, the runtime's bridge watchdog,
-#: and the key converger. A unit delivered through the mechanism
-#: and missing here is one nothing reads, which the gateway suite catches by
-#: comparing this reading against every unit source the program declares.
+#: enabled and active (physical/gateway.md §1.6). A unit delivered through the
+#: mechanism and missing here is one nothing reads, and the gateway suite
+#: compares this against every unit source the program declares.
 DELIVERED_UNITS: tuple[str, ...] = (UDM_BOOT_UNIT, WATCHDOG_UNIT, access.CONVERGER_UNIT)
 
 #: The controller's database as its own client on the device reaches it: the
 #: client, the port the controller's MongoDB answers on, and the database that
-#: holds the site's configuration. Read-only, as physical/gateway.md §3 reads
-#: the controller's statistics with the same client.
+#: holds the site's configuration. The reading through it is read-only.
 MONGO = 'mongo'
 CONTROLLER_DB_PORT = 27117
 CONTROLLER_DB = 'ace'
@@ -137,11 +120,8 @@ UPNP_QUERY = (
     'db.networkconf.find({upnp_lan_enabled: true}).forEach(function (n) { print((n.ip_subnet || "") + "\t" + n.name) })'
 )
 
-#: The address families whose policy rules the health reading holds to a rule
-#: that looks up the main table: the rule the gateway's own packets are routed
-#: by, and one networkd under its defaults removes with every other rule it did
-#: not create (physical/gateway.md §1.2). The healthy device holds that rule
-#: in both families.
+#: The address families in each of which the health reading holds a policy
+#: rule that looks up the main table (physical/gateway.md §1.6, reading 7).
 POLICY_RULE_FAMILIES: tuple[str, ...] = ('4', '6')
 
 #: The name `systemd-analyze cat-config` reads networkd's configuration by,
@@ -156,7 +136,7 @@ _MAIN_TABLE = 'main'
 #: bridge the device carries it on. Each one's /64 is the firmware's
 #: assignment, which the run reads off the device with the prefix (`prefix`),
 #: and the health reading holds its bridge to that /64 (physical/gateway.md
-#: §1.6). The console's networks join once they are declared.
+#: §1.6, reading 9).
 NETWORK_BRIDGES: Mapping[conventions.SiteNetwork, str] = {conventions.CLUSTER_VLAN: 'br7'}
 
 
@@ -170,9 +150,8 @@ def gateway_address(subnet: IPv6Network) -> IPv6Address:
 
 
 #: Where the overlay image installs its client, which the health reading runs in
-#: the member's mount namespace, entered through the machine's leader as the
-#: cutover runbook's verification does: the image runs s6-overlay rather than
-#: systemd, so `machinectl shell` has no guest systemd to start a command with.
+#: the member's mount namespace, entered through the machine's leader
+#: (physical/gateway.md §1.6, reading 4).
 ZEROTIER_CLI = '/usr/sbin/zerotier-cli'
 
 #: The routing suite's shell, which the health reading asks the BGP daemon
@@ -187,21 +166,17 @@ class DeviceBase:
     """The base under the vendor's firmware that this program is written for (physical/gateway.md §1).
 
     These are the facts a firmware update can move that something here
-    depends on, and nothing else about the device: a release that keeps them
-    moves nothing, so the vendor's own release string is not one of them. The
-    health reading compares each with the device, and a mismatch is a finding
-    whose playbook says what depends on it and what to move; moving the
-    declaration once that is done is what clears the finding.
+    depends on, and nothing else about the device. The health reading
+    compares each with the device (§1.6, reading 6), and a mismatch is the
+    finding whose playbook is §3's "The device's base moved".
     """
 
     #: The Debian major release, which `/etc/debian_version` starts with: the
     #: release whose dash `mise.toml`'s `http:dash` pin follows.
     debian_release: str
-    #: The version of the `dash` package, as `dpkg-query -W -f '${Version}' dash`
-    #: prints it. `mise.toml`'s `http:dash` pin is the amd64 build of that
-    #: package at that version: Debian's patches are part of the language the
-    #: device's scripts are written in, so a revision within the release can
-    #: change what they may say.
+    #: The version of the `dash` package, Debian revision included, as
+    #: `dpkg-query -W -f '${Version}' dash` prints it: the version whose amd64
+    #: build `mise.toml`'s `http:dash` pin installs.
     dash_version: str
     #: What `readlink -f /bin/sh` resolves to: the shell the device runs its
     #: `#!/bin/sh` scripts under, which the suite's shell for their templates
@@ -268,50 +243,27 @@ def health_program(
 ) -> str:
     """The executable that reads the device against the declaration, rendered from the declaration.
 
-    The machines are the declarations `Gateway` builds its containers from,
-    the units are `DELIVERED_UNITS`, and `peer` is the routing session's
-    neighbor, which the BGP daemon must hold at the cluster's AS. Each machine whose declaration names a bridge is
-    read for its port having that bridge as its master; one in the host's
-    network namespace has no port and is not read. The offline cache is judged by `10-packages.sh
-    --check` itself, so the rule for a cache that would carry an offline boot is
-    the mechanism's alone. `packages_script` defaults to where the boot chain
-    holds that script, and is a parameter so the executable can be run against
-    a tree that is not a device.
+    What it reads, and which finding each mismatch is, is physical/gateway.md
+    §1.6. It is rendered from: the declarations `Gateway` builds its machines
+    from; `DELIVERED_UNITS`; `peer`, the routing session's neighbor, held at
+    the cluster's AS; `DEVICE_BASE`; `nspawn.FOREIGN_MANAGEMENT`, so the
+    networkd drop-in and its reading cannot part; `delegated`, each bridge on
+    the site's delegated prefix with the /64 the run read for it; and the
+    networks the census's port-mapping row names (`port_mapping`). The lease
+    reading belongs to the PD lease read's layer (`kluster.providers.pd_lease`),
+    which goes once a controller field carries the held prefix; the UPnP
+    reading belongs to the layer physical/gateway.md §4.2 rule 8 lists, which
+    goes once the pinned provider's network update keeps the fields it does
+    not model. Each reading leaves with its layer.
 
-    The base is `DEVICE_BASE`, read off `/etc/debian_version`, `dpkg-query`'s
-    answer for the `dash` package, `/bin/sh` and `systemctl --version`. `root`
-    is the tree the two paths are read under, empty for the device's own, and a
-    parameter for the same reason.
+    `packages_script` is where the boot chain holds `10-packages.sh`, and
+    `root` the tree the base's files and the PD lease are read under, empty
+    for the device's own. Both default to the device's paths, and are
+    parameters so the executable can be run against a tree that is not a
+    device.
 
-    networkd is read three ways: the consequence, a policy rule that looks up
-    the main table in each of `POLICY_RULE_FAMILIES`; the trigger, a link
-    networkd manages; and the guard, every option of
-    `nspawn.FOREIGN_MANAGEMENT` reading as declared in networkd's effective
-    configuration. The options are the declaration's, rendered in, so the
-    drop-in and the reading cannot part.
-
-    `delegated` is each bridge on the site's delegated prefix and the /64 the
-    run read for it. The bridge is read for the gateway's address on that /64
-    (`gateway_address`) — which is the reading of a /64 that moved since that
-    run, by a rotation or by the firmware numbering the bridge anew — and,
-    while it holds it, the PD lease's line for the bridge is read for the same
-    /64 under `root`, which is the reading of the lease's format and part of
-    the lease read's layer (`kluster.providers.pd_lease`).
-
-    The networks the controller's UPnP service answers are read off the
-    controller's database (`UPNP_QUERY`) against the networks the census's
-    port-mapping row names (`port_mapping`). The server LAN's opt-in is set in
-    the console, and this reading is what holds it to the row. It and the
-    console setting are one layer, which physical/gateway.md §4.2 rule 8
-    lists, removed whole once the pinned provider writes a network's update
-    without the fields it does not model at zero, when the census declares
-    the opt-in.
-
-    `--certificates` lists one name per site block of the proxy's `Caddyfile`,
-    each block being one wildcard certificate: the controller's vhost, and the
-    first legacy vhost while the census has one (gateway.md §1.5). A probe of a
-    name is a probe of the certificate that covers it, and it goes to the
-    proxy's own address because an unmatched name gets no answer.
+    `--certificates` lists the proxy's address with one name per site block
+    of its `Caddyfile`, each block being one wildcard certificate.
     """
     machines = (caddy, *resolvers, overlay_daemon)
     names = (conventions.gateway.VHOST_CONTROLLER, *(vhost.host for vhost in caddy.legacy[:1]))
@@ -378,17 +330,14 @@ def health_program(
 
 
 def url_host(host: str) -> str:
-    """`host` as a URL's authority spells it.
+    """`host` as a URL's authority spells it: an IPv6 literal in brackets, an IPv4 literal or a name as given.
 
-    The two doors read one value, and they spell an IPv6 literal differently:
-    an SSH session takes it bare, a URL takes it in brackets. The value stays
-    the shape the device is dialed with — bare, which is also the only shape
-    the stack's `gatewayBootstrapHost` guard admits — and the URL is the one
-    place that adds the brackets. An IPv4 literal and a name are the same in
-    both spellings. A zoned literal (`fe80::1%eth0`) is not a shape the
-    bring-up ceremony offers: `ip_address` admits it, but a URL wants the zone
-    escaped and the provider's parser refuses it unescaped, and no address a
-    gateway is dialed at is link-local (physical/gateway.md §2.5).
+    The two doors read one value, held bare: the shape an SSH session dials,
+    and the only one the stack's `gatewayBootstrapHost` guard admits. The URL
+    is the one place that adds the brackets. A zoned literal (`fe80::1%eth0`)
+    comes back with its zone unescaped, which the provider's URL parser
+    refuses; the gateway is dialed at a LAN leg's literal or at its overlay
+    address (physical/gateway.md §2.5), neither of them link-local.
     """
     try:
         literal = ip_address(host)
@@ -417,47 +366,33 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
     ) -> None:
         """Declare the gateway.
 
-        `host` is where the device answers today, and both doors dial it: the
-        shell the desired state travels over and the controller API the
-        firewall resources call terminate on the same box. During a first
-        bring-up that is a LAN address, because the daemon answering at the
-        gateway's overlay address is one of the services this run is delivering
-        (physical/gateway.md §2.5).
-
-        The key the device must present is not a parameter: it is a pin this
-        repository decides, so it is `conventions.gateway.HOST_KEY` and a
-        preview shows it, which is where a reviewer checks what a session will
-        be held to (rfc-002 §11). The client credential that answers it is not
-        a parameter here either — it is the provider's own (framework/pulumi.md
-        §5.2).
+        `host` is where the device answers today, and both doors dial it:
+        during a first bring-up a LAN address, otherwise the gateway's overlay
+        address (physical/gateway.md §2.5). The host key the device must
+        present is `conventions.gateway.HOST_KEY`, a pin a preview shows
+        (declarative/physical.md §4), and the client credential that answers
+        it is the provider's own (framework/pulumi.md §5.2); neither is a
+        parameter.
 
         `keys` are the public keys the device's one account accepts, this
-        program's own among them. They are the parameter that keeps the SSH
-        door open across a firmware update, and the private half of each
-        belongs to whoever holds it rather than to anything here.
+        program's own among them (physical/gateway.md §1.4).
 
         The site's delegated prefix is read off the device on every run
         (`prefix`), and three values leave the component from it:
         `delegated_prefix`, the prefix with its length; `held_subnets`, the
-        /64s the site's networks hold on it; and `worker_gua`, the worker VM's
-        global IPv6 address. That address is the cluster network's /64 — the
-        one the firmware assigned it, which the read reports for its bridge —
-        with the EUI-64 of the worker's MAC, which is the address the worker
-        forms by SLAAC off that network's advertisement. The firewall's
-        pinhole names it, since the zone-policy API matches literal addresses
-        only, and the stack exports it, so a /64 that moved re-declares both
-        in the run that reads it. A lease with no line for a declared
-        network's bridge refuses the run, naming both (`SubnetNotHeld`).
+        /64s the site's networks hold on it; and `worker_gua`, the cluster
+        network's /64 with the EUI-64 of the worker's MAC, which the
+        firewall's pinhole names and the stack exports, so a /64 that moved
+        re-declares both in the run that reads it (physical/gateway.md §4.2
+        rule 5). A lease with no line for a declared network's bridge refuses
+        the run, naming both (`SubnetNotHeld`).
 
         `peer_on_worker` says the bulk-transfer application runs on the worker,
-        and it is what declares the IPv4 forward of the application's peer
-        port. `False`, the default, is the state before the application moves:
-        its legacy copy on the host holds that WAN port, and no forward is
-        declared to take it away.
+        and declares the IPv4 forward of its peer port; `False`, the default,
+        declares none (physical/gateway.md §4.2 rule 6).
 
         `static_hosts` is the site's roll of literal name-to-address entries on
-        the device's own resolver, passed through to the firewall component
-        that declares them.
+        the device's own resolver, which the firewall component declares.
         """
         super().__init__(name, opts=opts)
         connection = Connection(
@@ -466,23 +401,18 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
             username=conventions.gateway.SSH_USER,
         )
 
-        # The mechanism under everything else on the device: what puts the
-        # customization back after a firmware update, and the way the layers
-        # above deliver a script, an executable, a unit, a file of networkd's
-        # configuration or a directory. The package set it renders is the union
-        # of what its consumers require, so each of them states its own
-        # requirement and none of them writes the script.
+        # The mechanism under everything else on the device (physical/gateway.md
+        # §1.2). Its package set is the union of what its consumers require,
+        # each stating its own.
         self.persistence = DevicePersistence(
             f'{name}-persistence',
             connection=connection,
             packages=(*NspawnRuntime.REQUIRED_PACKAGES, *BACKUP_PULL_PACKAGES),
             opts=self.child_opts(),
         )
-        # The framework the services run on, told nothing about them. What
+        # The framework the services run on, told nothing about them: what
         # machines exist is what the `Container` declarations below put on the
-        # disk, and both convergers read that off the device -- so this
-        # component's files are the same on a gateway running one service and
-        # on one running five, and adding a service pushes none of them again.
+        # disk (physical/gateway.md §1.1).
         self.runtime = NspawnRuntime(f'{name}-nspawn', mechanism=self.persistence, opts=self.child_opts())
 
         def machine(declaration: ServiceDeclaration, after: Sequence[pulumi.Resource] = ()) -> Container:
@@ -497,21 +427,17 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
 
         proxy = machine(caddy)
         # The resolvers go one at a time, each behind the one declared before
-        # it. Their pins move in one change, and machines left unordered would
-        # restart together, leaving the site with no resolver for as long as
-        # the restarts overlap. Every piece of a machine runs the hook that
-        # restarts it where its definition moved and then holds it to systemd
-        # reporting it active, so the next resolver starts moving only once
-        # that holds for the one before it -- which is not the same as that one
-        # answering on port 53 (physical/gateway.md §1.1).
+        # it, so a change that moves every pin never restarts them together.
+        # The next one starts moving once systemd reports the one before it
+        # active, not once that one answers on port 53 (physical/gateway.md
+        # §1.1).
         ordered: list[Container] = []
         for declaration in resolvers:
             ordered.append(machine(declaration, after=ordered[-1:]))
         self.resolvers: tuple[Container, ...] = tuple(ordered)
         self.containers: tuple[Container, ...] = (proxy, *self.resolvers)
-        # The same address the shell goes to, for the same reason: the
-        # controller answers on the gateway itself. Recording it separately
-        # would be a second copy of one fact, free to disagree with the first.
+        # The controller answers on the gateway itself, so its URL is built
+        # from the address the shell dials rather than recorded beside it.
         api_url = f'https://{url_host(host)}'
 
         # The prefix the ISP delegates and the /64 the firmware gave each
@@ -526,9 +452,8 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
             lambda subnets: str(conventions.eui64_address(subnets[cluster_bridge], conventions.HOMELAB_NODE_MAC))
         )
 
-        # The site's routing, which the controller holds, and who may open a
-        # session on the device, which is its own files plus its own converger,
-        # built through the mechanism the same way the runtime's are.
+        # The site's routing, which the controller holds (physical/gateway.md
+        # §1.3), and who may open a session on the device (§1.4).
         self.routing = SiteRouting(
             f'{name}-routing', api_url=api_url, site=site, session=routing, opts=self.child_opts()
         )
@@ -549,9 +474,9 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
             opts=self.child_opts(),
         )
 
-        # The device read against this declaration, for the homelab host's daily
-        # check. It is delivered before the overlay member for the reason that
-        # member is last: a session may be riding the tunnel it carries.
+        # The device read against this declaration (physical/gateway.md §1.6),
+        # delivered before the overlay member for the reason that member is
+        # last.
         self.health: DeviceFile = self.persistence.executable(
             HEALTH_PROGRAM,
             held.declared.apply(
@@ -566,12 +491,10 @@ class Gateway(Component, pulumi_type='kluster:gateway:Gateway'):
             opts=self.child_opts(),
         )
 
-        # Last, and behind every other child of this component. Once the device
-        # is an overlay member, any resource's session may ride the tunnel this
-        # container carries, so restarting it before the last write has landed
-        # severs the apply mid-flight. The dependency is what says so, rather
-        # than an order inside a script: at boot no apply is in progress and
-        # nothing rides anything, and the converger is therefore free of it.
+        # Last, behind every other child of this component: any resource's
+        # session may ride the tunnel this container carries, so restarting it
+        # before the last write has landed severs the apply (physical/gateway.md
+        # §1.1).
         self.overlay_daemon = Container(
             f'{name}-{overlay_daemon.service.name}',
             declaration=overlay_daemon,
