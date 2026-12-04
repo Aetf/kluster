@@ -40,9 +40,10 @@ shape nor the domain, which reads like a permissions problem.
 > **drill key** of §5 has its generator
 > (`credentials derived drill-age-identity generate`), and its
 > committed public half is among the recipients the box encrypts to
-> (`committed.age_recipients`). The two scheduled checks of §6 — the server certificate's
-> expiry, and the age of the newest dump — run hourly in the cluster,
-> each a CronJob of its own (§6). Every key
+> (`committed.age_recipients`). The scheduled checks of §6 — the server certificate's
+> expiry, the age of the newest dump, and the box the address serves
+> against the one the checkpoint on `main` records — run hourly in the
+> cluster, each a CronJob of its own (§6). Every key
 > rotation this document describes is carried out with commands that exist and, for the age
 > identity, a pin edit (§7.4): a reissue into the stack's configuration
 > and the replacement that carries it for the server and host keys, a
@@ -1083,41 +1084,44 @@ shell on it:
 -   Every CI job and local `pulumi` operation is an implicit
     5432 + TLS + auth probe — backend-down is discovered by the first
     thing that needs it, which is the only thing that cares.
--   **The cluster checks the box every hour, twice.** Each check is a
-    CronJob of its own in `monitoring`, a free pod the scheduler places
-    on any node: `state-backend-certificate` and `state-backend-dumps`.
-    The certificate check is a program
-    (`components.monitoring.state_backend_check`) in the `oci-sdk`
-    image, and the dumps check a script
-    (`components/monitoring/state-backend-dumps.sh`) in `rclone`'s image,
-    the client every program here reads a bucket with
+-   **The cluster checks the box every hour, once per check.** Each
+    check is a CronJob of its own in `monitoring`, a free pod the
+    scheduler places on any node: `state-backend-certificate`,
+    `state-backend-dumps` and `state-backend-checkpoint`. The certificate
+    check and the checkpoint reading are programs
+    (`components.monitoring.state_backend_check` and
+    `state_backend_checkpoint`) in the `oci-sdk` image, and the dumps
+    check a script (`components/monitoring/state-backend-dumps.sh`) in
+    `rclone`'s image, the client every program here reads a bucket with
     (`kluster.lib.bucket`); one `ConfigMap`, `state-backend-checks`,
-    carries both. They are the cluster's under ci.md §3's rule,
-    since neither gives an unmerged ref's runs anything they do not
-    already hold. Each is a row of the
-    scheduled-job family (`conventions.schedule.STATE_BACKEND_CERTIFICATE`
-    and `STATE_BACKEND_DUMPS`, operations.md §4), so its two alerts,
-    both `actionable`, are the family's:
-    `StateBackendCertificateFailed` and `StateBackendDumpsFailed`, a run
-    scheduled after the last success that has not succeeded within the
-    deadline a run is cut off at, and `StateBackendCertificateStale` and
-    `StateBackendDumpsStale`, no success within the family's age over
-    the hourly period. Each names this section, and this section routes
+    carries each. They are the cluster's under ci.md §3's rule, since
+    none gives an unmerged ref's runs anything they do not already
+    hold. Each is a row of the
+    scheduled-job family (`conventions.schedule.STATE_BACKEND_CERTIFICATE`,
+    `STATE_BACKEND_DUMPS` and `STATE_BACKEND_CHECKPOINT`, operations.md
+    §4), so its two alerts, both `actionable`, are the family's:
+    `StateBackendCertificateFailed`, `StateBackendDumpsFailed` and
+    `StateBackendCheckpointFailed`, a run scheduled after the last
+    success that has not succeeded within the deadline a run is cut off
+    at, and `StateBackendCertificateStale`, `StateBackendDumpsStale` and
+    `StateBackendCheckpointStale`, no success within the family's age
+    over the hourly period. Each names this section, and this section routes
     the finding: the run's log, `mise x -- kubectl -n monitoring logs
     job/<the Job>`, prints every verdict the run reached as a line of
     its own, `<check>: FAILED — <what was measured>; playbook:
     <document> §<section>`, or `<check>: ok — <what was measured>` for
-    a pass, and the playbooks are the ones below. Two jobs rather than
-    one, so that a finding of one check never hides a later finding of
-    the other behind an alert already firing; within one check an open
-    alert does hide a later finding, and the other check covers the
-    case that matters most, a box that stops answering, which stops
-    landing dumps. A run retries twice before its Job fails: both
-    checks cross the internet, a dropped connection is no finding, and
+    a pass, and the playbooks are the ones below. A job per check
+    rather than one, so that a finding of one check never hides a later
+    finding of another behind an alert already firing; within one check
+    an open alert does hide a later finding, and the other checks cover
+    the case that matters most, a box that stops answering, which stops
+    landing dumps. A run retries twice before its Job fails: every
+    check crosses the internet, a dropped connection is no finding, and
     a finding repeats on every retry. Every threshold, the address and
     the prefix are rendered from `settings`, into the certificate
-    check's settings file and the dumps check's environment, so a change
-    to one reaches the cluster with `up-k8s-base`.
+    check's settings file, the dumps check's environment and the
+    checkpoint reading's settings file, so a change to one reaches the
+    cluster with `up-k8s-base`.
     -   **Certificate.** `openssl s_client -connect <ADDRESS>:5432
         -starttls postgres -showcerts` — the same handshake the
         stack's readiness wait makes, credential-free because the
@@ -1169,6 +1173,44 @@ shell on it:
         than at a playbook: the outage is B2's and not the box's,
         nothing is known about the dumps that run, and the next run is
         the retry.
+    -   **Checkpoint.** The box the address serves, read from OCI,
+        against the box the checkpoint on the forge's `main` records:
+        the question the stack's guard asks before a create beside the
+        held address (§7.5, "Running the stack"), read from the two
+        places the cluster can read without the operator passphrase.
+        The checkpoint is fetched each run from
+        `raw.githubusercontent.com`, at the path the stack commits it
+        under, and never rendered at deploy time: `checkpoints/` is off
+        the `changes` filter (ci.md §3), so a landing merges with no
+        `k8s-base` deploy behind it. Recorded is the reserved public IP
+        that carries `settings.ADDRESS`, its OCID and the private IP it
+        records the address assigned to (`privateIpId`), and the
+        instance. Live is OCI's answer under the address reader's key
+        (credentials.md §3, `OCI API key (address reader)`, the Secret
+        `monitoring/oci-address-reader`, mounted in this pod alone):
+        `GetPublicIpByIpAddress` names the address's OCID and the
+        private IP it is assigned to; where that is not the recorded
+        one, `GetPrivateIp` names its VNIC and its creation, the box's
+        launch, and `ListVnicAttachments` the instance. The verdicts:
+
+        | Live against recorded | Verdict |
+        | --- | --- |
+        | The address assigned to the private IP `main` records | ok, naming the instance and the private IP |
+        | Assigned to another private IP, launched no more than `settings.CHECKPOINT_GRACE` ago | ok, naming both boxes and when the grace ends, by which the landing of the run that launched it is due |
+        | Assigned to another private IP, launched longer ago | FAILED, naming both boxes, into §7.7 |
+        | Assigned to nothing | FAILED: the box is lost or being replaced, into §7.3 |
+        | The address under another OCID than `main` records, or `main` recording no public IP that carries it | FAILED, into §7.7 |
+        | The forge or OCI not answering, or the forge serving no checkpoint | FAILED, pointing back here: nothing is known that run, and the next run is the retry |
+        | OCI refusing the key, 401 or 403, or the key's files not loading | FAILED, into the mint, `credentials derived oci-address-reader mint` (credentials.md §4), named by its Secret and never by its user or fingerprint |
+
+        The grace is measured from the launch, so the reading needs no
+        look at the forge's open branches: it covers a replacement in
+        progress and a landing awaiting review alike, and a landing
+        still unmerged a day after the launch is an alert the reading is
+        right to raise. OCI answers a key its policy does not let read
+        the address with 404 `NotAuthorizedOrNotFound`, as it answers an
+        address that is gone, so that answer points back here rather
+        than at the mint: the line names the operation and the code.
     -   The renewal margin of §1 narrows the certificate's gap — any
         run of the stack names the coming expiry without being asked,
         though the reissue itself is a command and its delivery waits
@@ -1202,7 +1244,7 @@ it or did not. The checks are what report on an appliance nobody is
 using.
 
 The checks' alerts each have an entry here, and the readings below run
-from the root of the checkout. The runs of both checks are listed from
+from the root of the checkout. The runs of every check are listed from
 the oldest by `mise x -- kubectl -n monitoring get jobs
 --sort-by=.metadata.creationTimestamp`, each Job named after its
 CronJob, and `mise x -- kubectl -n monitoring logs job/<run>` prints a
@@ -1246,6 +1288,32 @@ the CronJob `state-backend-certificate`, the certificate check above.
     names which.
 3.  **Stale, with no failed run**: as for the certificate, with
     `state-backend-dumps` for the CronJob.
+
+**`StateBackendCheckpointStale` and `StateBackendCheckpointFailed`**: the
+CronJob `state-backend-checkpoint`, the checkpoint reading above.
+
+1.  **Read the last run.** Its `checkpoint: FAILED` line names what it
+    read and its playbook: a box the address has served for longer
+    than `settings.CHECKPOINT_GRACE` while `main` records another, or
+    an address `main` records under another OCID or not at all, into
+    §7.7; an address assigned to nothing into §7.3; a key OCI refuses,
+    401 or 403, or whose files the SDK cannot load, into the mint,
+    `credentials derived oci-address-reader mint` (credentials.md §4).
+    The forge or OCI not answering points back here: the line names the
+    URL, or the OCI operation and its status and code, and the next run
+    is the retry. A 404
+    `NotAuthorizedOrNotFound` on `GetPublicIpByIpAddress` is either an
+    address released from the reservation, which `operator-stack
+    state-backend plan` names, or a policy that does not reach the
+    state backend's compartment, which the mint converges again.
+2.  **A run with no verdict line** is a pod that never started: it
+    waits on the `ConfigMap` `state-backend-checks`, or on the Secret
+    `oci-address-reader`, which a SealedSecret the controller cannot
+    open never creates and the mint above seals again.
+    `mise x -- kubectl -n monitoring describe pod -l job-name=<run>`
+    names which.
+3.  **Stale, with no failed run**: as for the certificate, with
+    `state-backend-checkpoint` for the CronJob.
 
 ## 7. Playbooks
 
@@ -1917,3 +1985,51 @@ cause.
     state-upkeep get cronjob state-upkeep -o yaml`. A run the
     controller could not start within an hour of its time is skipped
     rather than run late, and leaves no Job.
+
+### 7.7 The box is not the one `main`'s checkpoint records
+
+**Trigger: `StateBackendCheckpointFailed`**, on a `checkpoint: FAILED`
+line naming this section (§6): the address has served a box for longer
+than `settings.CHECKPOINT_GRACE` since its launch while the checkpoint
+on the forge's `main` records another, or `main` records the address
+under another OCID or not at all. Every run of the stack starts from
+`main`'s checkpoint ([framework/pulumi.md](../framework/pulumi.md)
+§3.3), so until `main` records the box, the next run plans a box beside
+the one serving, and the stack's guard refuses it as a create beside the
+held address (§7.5, "Running the stack"). What is owed is the landing of
+the run that launched the box, which recorded it.
+
+**Outline**, from the root of the checkout:
+
+1.  **Read the run's line.** It names the instance and the private IP
+    the address serves, the box's launch, and the instance and the
+    private IP `main` records: `mise x -- kubectl -n monitoring logs
+    job/<run>` (§6).
+2.  **A landing is open.** `git ls-remote origin
+    refs/heads/checkpoint-state-backend` names a commit: the run's
+    landing is on the forge, and its pull request is the remedy. Review
+    and merge it as any other
+    ([framework/dispatch.md](../framework/dispatch.md) §3), and the next
+    run of the reading passes.
+3.  **A workstation holds it.** The bookmark `checkpoint-state-backend`
+    stands in its primary repository, or the checkpoint in its primary
+    `@` differs from `main`'s: `operator-stack state-backend land --issue
+    N` there pushes it and opens its pull request (§7.5, "Running the
+    stack"), and step 2 follows.
+4.  **Neither holds it.** The run's commit is in `jj op log` on the
+    workstation that ran it, addressable by its commit id after its
+    bookmark is gone: `jj new <id>` revives it with its files
+    ([framework/dispatch.md](../framework/dispatch.md) §2 rule 8). Land
+    the checkpoint it holds byte for byte, as step 3 does.
+5.  **Nothing holds it.** The stack's state is lost for this box: take
+    §7.5 "Losing it"'s path. Every resource but the instance is imported
+    through the program; the live box is dumped with `state-backend
+    dump`, terminated by hand, and `operator-stack state-backend up
+    --force --issue N` launches its successor and restores the dump into
+    it.
+
+An address `main` records under another OCID, or not at all, is the
+same case read from the address's side: the reservation the stack
+declares is not the one serving `settings.ADDRESS`. Steps 2 to 4 find
+the landing that records it; without one, step 5 imports the
+reservation that holds the address.

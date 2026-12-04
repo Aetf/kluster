@@ -1,4 +1,4 @@
-"""The state backend's two checks from the cluster: the certificate program against its seam and in its image, and the dumps script against an S3 server.
+"""The state backend's certificate and dumps checks from the cluster: the certificate program against its seam and in its image, and the dumps script against an S3 server.
 
 The certificate program runs in-process through its seam, `openssl`,
 answered here with a handshake's transcript and the leaf's fields as

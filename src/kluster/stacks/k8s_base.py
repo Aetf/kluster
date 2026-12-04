@@ -214,6 +214,7 @@ async def main() -> None:
         oci_sdk_image=versions.image['oci-sdk'],
         dumps_image=versions.image['state-backend-dumps'],
         freshness_key=sealed_ciphertext(conventions.sealed.B2_FRESHNESS_DUMPS, sealed),
+        address_reader_key=sealed_ciphertext(conventions.sealed.OCI_ADDRESS_READER, sealed),
         opts=opts,
     )
     # Encrypted to the escrowed backup generations, the recipients the state

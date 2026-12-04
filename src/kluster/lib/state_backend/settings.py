@@ -11,13 +11,14 @@ the image imports a new image and replaces nothing (physical/state-backend.md
 The state table's daily upkeep in the cluster reads from here too: the
 database, the retention rule's lengths (`EXPIRY_AGE`, `HISTORY_RECORDS`) and
 the ceiling (`LARGEST_ROW_BYTES`), in a settings file `k8s-base` renders from
-them (`components.state_upkeep`). So do the cluster's two checks of the box
+them (`components.state_upkeep`). So do the cluster's checks of the box
 (`components.monitoring.state_backend`): the address, the port and the alert
-margin (`EXPIRY_ALERT_MARGIN`) in the certificate check's settings file, and
-the dump prefix and the dump age (`DUMP_MAX_AGE`) in the dump-age check's
-environment. A change to one of them reaches those jobs through
-`up-k8s-base`, the deploy's apply of that stack on the merge, and not through
-a replacement of the box.
+margin (`EXPIRY_ALERT_MARGIN`) in the certificate check's settings file, the
+dump prefix and the dump age (`DUMP_MAX_AGE`) in the dump-age check's
+environment, and the address and the grace (`CHECKPOINT_GRACE`) in the
+checkpoint reading's settings file. A change to one of them reaches those
+jobs through `up-k8s-base`, the deploy's apply of that stack on the merge, and
+not through a replacement of the box.
 """
 
 from __future__ import annotations
@@ -349,3 +350,15 @@ RENEWAL_MARGIN = dt.timedelta(days=90)
 #: rather than the last. The gap between the two is the time a reported expiry
 #: has to be acted on before it is alerted as well.
 EXPIRY_ALERT_MARGIN = dt.timedelta(days=30)
+
+# --- The checkpoint on `main` -----------------------------------------------
+
+#: How long after a box's launch the checkpoint on the forge's `main` may go on
+#: recording another one before the cluster's reading of the address calls it
+#: a failure (physical/state-backend.md §6, §7.7). A run that replaces the box
+#: lands its checkpoint as a pull request, which merges through review
+#: (framework/pulumi.md §3.3), so `main` lags a replacement by that review;
+#: the grace is sized for it, and a landing still unmerged a day after the
+#: launch is one the alert is right to name. Measured from the launch, so the
+#: reading needs no look at the forge's open branches.
+CHECKPOINT_GRACE = dt.timedelta(days=1)

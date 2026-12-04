@@ -241,7 +241,7 @@ classes its objects fall into (§1.2):
     no sample. The pull is a row of the family too: a failed run raises
     `OciMetricsPullFailed`, and a pull older than an hour and a half
     `OciMetricsPullStale` (operations.md §6.3).
-    **The state backend is checked every hour**, each of its two checks
+    **The state backend is checked every hour**, each of its checks
     a CronJob of its own, a free pod, each running code of this
     repository rendered into one `ConfigMap` (physical/state-backend.md
     §6). `state-backend-certificate` runs a program, beside the settings
@@ -253,14 +253,21 @@ classes its objects fall into (§1.2):
     (`versions:image-state-backend-dumps`): it lists the appliance's
     dump prefix in B2 with the freshness key, sealed in the monitoring
     namespace (§1.1), which reaches its container alone, and holds the
-    newest dump's age to the dumps' greatest age. Each prints
+    newest dump's age to the dumps' greatest age.
+    `state-backend-checkpoint` runs a program in the `oci-sdk` image
+    too: it fetches the checkpoint on the forge's `main` each run and
+    holds the box OCI has the appliance's address assigned to against
+    the box that checkpoint records, a box launched within the grace
+    passing, under the address reader's key, sealed in the monitoring
+    namespace (§1.1), which reaches its container alone. Each prints
     every finding with its playbook and fails the run on any, and each
     is a row of the family: a failed run raises
-    `StateBackendCertificateFailed` or `StateBackendDumpsFailed`, and a
-    check that has not passed in an hour and a half the matching
-    `…Stale`, all into physical/state-backend.md §6, which routes the
-    finding the run's log names. A run is retried twice before it
-    fails, since both cross the internet.
+    `StateBackendCertificateFailed`, `StateBackendDumpsFailed` or
+    `StateBackendCheckpointFailed`, and a check that has not passed in
+    an hour and a half the matching `…Stale`, all into
+    physical/state-backend.md §6, which routes the finding the run's
+    log names. A run is retried twice before it fails, since every
+    check crosses the internet.
     **The control planes are read by readings defined once**
     (`lib/monitoring/readings.py`): each a name, a window, a
     PromQL expression over the history's series as a function of the
