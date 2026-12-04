@@ -9,7 +9,10 @@ deployment pulls through a chart's default, with no pin of its own in
 `Pulumi.yaml`, is pinned here, beside the census: today the VictoriaMetrics
 operator's (`VICTORIA_METRICS_OPERATOR`), which
 `tests/test_operator_updates.py` runs and which nothing yet holds to the
-chart's release (Aetf/kluster-ops#909). Neither is pinned in a test module,
+chart's release (Aetf/kluster-ops#909). An image the state-backend box
+pulls is pinned in its settings, and the census reads it there: today
+rclone's (`APPLIANCE_RCLONE`), whose binary the box's suite runs. None is
+pinned in a test module,
 since the census reads every pin and no module imports a test module
 (framework/testing.md §2). The image is pulled from Google's mirror where its
 repository is Docker Hub's, by digest (`source`, `pulled`), and only where it
@@ -58,6 +61,7 @@ from pathlib import Path
 import process_sessions
 import pytest
 
+from kluster.lib.state_backend import settings
 from kluster.lib.versions import ImagePin, Versions, read_project
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,6 +109,10 @@ VICTORIA_METRICS_OPERATOR = ImagePin(
     'v0.74.0',
     'sha256:c4fde419a4f03c7c45d7ee554e7039c12c75af161f7f7e1baef1b343015e3df9',
 )
+
+#: The image the state-backend box uploads its dumps with, as its settings
+#: pin it, apart from the cluster's rclone pins in `Pulumi.yaml`.
+APPLIANCE_RCLONE = ImagePin(settings.RCLONE_REPOSITORY, settings.RCLONE_TAG, settings.RCLONE_DIGEST)
 
 #: The `Pulumi.yaml` pins a case pulls, by the name `pinned` takes.
 DEPLOYED = (
@@ -185,7 +193,7 @@ def source(image: ImagePin) -> str:
 
 @functools.cache
 def census() -> frozenset[ImagePin]:
-    """Every image a case pulls: the `DEPLOYED` pins, the control plane's, and `VICTORIA_METRICS_OPERATOR`.
+    """Every image a case pulls: the `DEPLOYED` pins, the control plane's, `VICTORIA_METRICS_OPERATOR` and `APPLIANCE_RCLONE`.
 
     `control_plane` is imported here rather than at the top, since it
     imports this module.
@@ -197,6 +205,7 @@ def census() -> frozenset[ImagePin]:
             *(pinned(name) for name in DEPLOYED),
             *control_plane.CONTROL_PLANE_PINS.values(),
             VICTORIA_METRICS_OPERATOR,
+            APPLIANCE_RCLONE,
         }
     )
 

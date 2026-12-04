@@ -219,6 +219,7 @@ def test_a_618_from_githubs_signed_redirect_is_asked_again_from_github_and_nothi
     monkeypatch.setattr(settings, 'AGE_SHA256', hashlib.sha256(_TARBALL).hexdigest())
     monkeypatch.setattr(provision, '_postgres_pin_ok', lambda: True)
     monkeypatch.setattr(provision, '_pgbouncer_pin_ok', lambda: True)
+    monkeypatch.setattr(provision, '_rclone_pin_ok', lambda: True)
     monkeypatch.setattr(
         provision,
         'fcos_artifact',

@@ -1,14 +1,15 @@
 """The appliance's nightly dump — the script, the unit that runs it, and what the box can execute.
 
 The script is shell and runs unattended on a box nobody logs into, so the
-parts worth pinning are the ones a silent change would break: that the three
-B2 calls come in order and carry what B2 validates against, that a failing
-step ends the run rather than uploading a truncated object, and that an
-archive `pg_restore` cannot read, or one holding no stack checkpoint, never
-becomes an object at all, and that a B2 call that fails once is tried again.
-Every case runs the script as the box runs it (`state_dump_box`): as a file,
-through its shebang, with the tools it calls faked on `PATH`, or with a real
-`curl` against B2 on the loopback where the case is about a retry.
+parts worth pinning are the ones a silent change would break: that the dump
+lands in the bucket under its name with the bytes `age` wrote, that a key
+the bucket refuses fails the run naming what the bucket answered, that a
+failing step ends the run rather than uploading a truncated object, and that
+an archive `pg_restore` cannot read, or one holding no stack checkpoint,
+never becomes an object at all. Every case runs the script as the box runs it
+(`state_dump_box`): as a file, through its shebang, with the tools it calls
+faked on `PATH`, and the upload made by the pinned image's `rclone` against
+a local S3 server.
 
 The same standard reaches the wiring, which is why the later sections read
 the Butane template. Where the archive is spooled, where the listing gets its
@@ -22,9 +23,6 @@ not have.
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import json
 import re
 import tomllib
 from collections.abc import Iterator
@@ -34,9 +32,7 @@ import image_busybox
 import process_sessions
 import pytest
 from state_dump_box import (
-    ACCOUNT,
     ARCHIVE,
-    AUTHORIZE,
     CHECKPOINT,
     CHECKPOINT_BAK,
     CIPHERTEXT,
@@ -51,27 +47,18 @@ from state_dump_box import (
     SERVING,
     SHEBANG,
     UNOPENED,
-    UPLOAD,
-    UPLOAD_TARGET,
-    UPLOAD_URL,
     Box,
-    Closed,
-    Cut,
-    Stand,
-    Step,
+    Bucket,
     block,
     box_tools,
+    dump_bucket,
     key,
-    pinned_curl,
+    pinned_rclone,
     rows,
-    standing,
 )
 
+from kluster.lib import bucket as lib_bucket
 from kluster.lib.state_backend import render, settings, state, table
-
-#: The URL B2 documents `b2_authorize_account` under, up to the API version:
-#: the one host the script knows before B2 names the account's own.
-AUTHORIZATION_ROOT = 'https://api.backblazeb2.com/b2api/'
 
 TEXT = SCRIPT.read_text()
 
@@ -115,205 +102,72 @@ def _left_nothing_behind(box: Box) -> None:
     assert box.spooled() == []
 
 
-#: The key's basic authentication as B2 documents it for `b2_authorize_account`.
-BASIC = base64.b64encode(f'{ENV["B2_KEY_ID"]}:{ENV["B2_KEY"]}'.encode()).decode()
+@pytest.fixture(scope='module', name='rclone')
+def rclone_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return pinned_rclone(image_busybox.cache_directory(request.config, tmp_path_factory))
 
 
-def test_upload_walks_authorize_then_get_url_then_put(tmp_path: Path) -> None:
-    box = Box(tmp_path)
+@pytest.fixture(name='bucket')
+def bucket_fixture(rclone: Path) -> Iterator[Bucket]:
+    with dump_bucket(rclone) as held:
+        yield held
+
+
+# -- the upload ------------------------------------------------------------------
+
+
+def test_the_dump_lands_in_the_bucket_under_its_name_with_the_ciphertext(tmp_path: Path, bucket: Bucket) -> None:
+    """One object, under the prefix and the run's stamp, holding what `age` wrote, and the run's last word names it.
+
+    The name is what every reader of the bucket orders the dumps by: the
+    dump-age check and every recovery take the newest.
+    """
+    box = Box(tmp_path, bucket)
 
     ran = box.run()
 
     assert ran.returncode == 0, ran.stderr
-    authorize, get_url, put = box.of('curl')
-    assert authorize.argv[-1].startswith(AUTHORIZATION_ROOT) and authorize.argv[-1].endswith('/b2_authorize_account')
-    # Basic auth is the key id and secret, not a token; each later call
-    # carries the token the call before it answered with.
-    assert [call.header('Authorization') for call in (authorize, get_url, put)] == [
-        f'Basic {BASIC}',
-        ACCOUNT['authorizationToken'],
-        UPLOAD_TARGET['authorizationToken'],
-    ]
-
-    # The api url comes from the authorize response, never hardcoded.
-    api_url = ACCOUNT['apiInfo']['storageApi']['apiUrl']
-    assert get_url.argv[-1].startswith(f'{api_url}/b2api/') and get_url.argv[-1].endswith('/b2_get_upload_url')
-    # Addressed by id: the writeFiles-only key cannot resolve a bucket name.
-    assert get_url.argv[get_url.argv.index('--data') + 1] == '{"bucketId":"bucket-id"}'
-
-    assert put.argv[-1] == UPLOAD_TARGET['uploadUrl']
-    assert put.sent == CIPHERTEXT
-    assert put.header('X-Bz-Content-Sha1') == hashlib.sha1(CIPHERTEXT).hexdigest()
-    # The body is the file itself, so curl sets the length B2 validates.
-    assert '--data-binary' in put.argv and put.argv[put.argv.index('--data-binary') + 1].startswith('@/')
-    # Every call fails rather than hangs, and a large dump outlives the
-    # control calls' deadline.
-    deadlines = [float(call.argv[call.argv.index('--max-time') + 1]) for call in (authorize, get_url, put)]
-    assert deadlines[2] > deadlines[0] == deadlines[1], deadlines
-    # The failure the unit's timeout would otherwise be the only account of.
-    assert all('--fail-with-body' in call.argv for call in (authorize, get_url, put))
+    ((name, held),) = bucket.objects().items()
+    assert re.fullmatch(r'kluster/state/\d{8}T\d{6}Z\.dump\.age', name), name
+    assert held == CIPHERTEXT
+    assert name in ran.stdout.splitlines()[-1]
+    _left_nothing_behind(box)
 
 
-def test_no_credential_is_an_argument_of_any_call(tmp_path: Path) -> None:
-    """The key, and the tokens B2 answers with, never reach a command line (credentials.md §4).
+def test_a_key_the_bucket_refuses_fails_the_run_with_what_the_bucket_answered(tmp_path: Path, bucket: Bucket) -> None:
+    """The refusal's code is the diagnosis, on a box nobody logs into to retry the upload by hand.
+
+    rclone's own line names it -- here the signature a wrong secret makes --
+    and the run's failure says the lines above it are where to look.
+    """
+    box = Box(tmp_path, bucket, secret='not-the-secret-the-bucket-holds')
+
+    ran = box.run()
+
+    assert ran.returncode != 0
+    assert 'SignatureDoesNotMatch' in ran.stderr, ran.stderr
+    assert 'nothing was uploaded' in ran.stderr
+    assert bucket.objects() == {}
+    _left_nothing_behind(box)
+
+
+def test_no_credential_is_an_argument_of_any_call(tmp_path: Path, bucket: Bucket) -> None:
+    """The key never reaches a command line (credentials.md §4).
 
     An argument is in the process table, which every account on the box
     reads through `/proc`, for as long as the call runs -- the upload's for
     as long as the state takes to send. The box records the argument list of
-    every tool the run starts (`state_dump_box`), `jq` among them: the key
-    passes through it, and the script builds other values with `jq --arg`,
-    which is where a value sits on the command line.
+    every tool the run starts (`state_dump_box`), `rclone` among them, which
+    reads the key from its environment.
     """
-    box = Box(tmp_path)
+    box = Box(tmp_path, bucket)
 
     ran = box.run()
 
     assert ran.returncode == 0, ran.stderr
-    assert box.of('curl'), 'the run made its B2 calls'
-    assert box.of('jq'), 'the run reached jq'
-    credentials = (ENV['B2_KEY'], BASIC, ACCOUNT['authorizationToken'], UPLOAD_TARGET['authorizationToken'])
-    exposed = [
-        (call.tool, argument)
-        for call in box.calls
-        for argument in call.argv
-        if any(credential in argument for credential in credentials)
-    ]
-    assert exposed == []
-
-
-def test_the_stacks_multi_bucket_dump_key_authorizes_and_uploads(tmp_path: Path) -> None:
-    """The dump key as the stack mints it reaches the upload.
-
-    The stack confines the key to the dump bucket through `bucketIds`, which
-    makes it a multi-bucket key in B2's terms, and B2 refuses one on every
-    `b2_authorize_account` version before 4 (`state_dump_box` answers as B2
-    does). A box whose script authorizes on an earlier version fails every
-    night at its first B2 call and uploads nothing.
-    """
-    box = Box(tmp_path)
-
-    ran = box.run()
-
-    assert ran.returncode == 0, ran.stderr
-    *_, put = box.of('curl')
-    assert put.argv[-1] == UPLOAD_TARGET['uploadUrl']
-    assert put.sent == CIPHERTEXT
-
-
-def test_upload_percent_encodes_the_object_name(tmp_path: Path) -> None:
-    box = Box(tmp_path)
-
-    ran = box.run(env={'B2_PREFIX': 'kluster state/2026 08'})
-
-    assert ran.returncode == 0, ran.stderr
-    (put,) = box.of('curl')[2:]
-    name = put.header('X-Bz-File-Name')
-    assert name is not None
-    # Slashes stay: they are the object's path separator in B2.
-    assert name.startswith('kluster%20state/2026%2008/') and name.endswith('.dump.age')
-    assert '%2F' not in name and ' ' not in name
-
-
-def test_a_refused_b2_call_stops_the_run_with_what_b2_said(tmp_path: Path) -> None:
-    """B2's error document is the diagnosis; a status alone is not.
-
-    `bad_auth_token` and `cap_exceeded` are the same curl exit, and the box
-    is one nobody logs into to retry the call by hand.
-    """
-    box = Box(tmp_path, refuses='b2_get_upload_url')
-
-    ran = box.run()
-
-    assert ran.returncode != 0
-    assert 'bad_auth_token' in ran.stderr
-    assert len(box.of('curl')) == 2, 'nothing is uploaded after a refusal'
-    _left_nothing_behind(box)
-
-
-# -- a B2 call that fails is tried again -----------------------------------------
-#
-# Under a real `curl` against B2 on the loopback (`state_dump_box.Stand`),
-# since what a retry does is `curl`'s own. A retry waits a hundredth of a
-# second rather than `curl`'s doubling from one, so no case waits on a clock;
-# the bound on a run is the box's stop-loss, which nothing asserts on.
-
-#: The delay between tries the cases run under, in seconds.
-DELAY = '0.01'
-
-
-@pytest.fixture(scope='module', name='curl')
-def curl_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> list[str]:
-    return pinned_curl(image_busybox.cache_directory(request.config, tmp_path_factory))
-
-
-@pytest.fixture(name='stand')
-def stand_fixture() -> Iterator[Stand]:
-    with standing() as stand:
-        yield stand
-
-
-def _against(stand: Stand, **env: str) -> dict[str, str]:
-    """The seams that point a run at `stand`, under the case's delay unless `env` names another."""
-    return {'STATE_DUMP_B2_API': stand.address, 'STATE_DUMP_RETRY_DELAY': DELAY, **env}
-
-
-#: A call whose first try fails, by what fails it. A connection closed
-#: unanswered is no error `curl` calls transient, so only `--retry-all-errors`
-#: tries it again. A cut-off answer has already written half of itself, which
-#: the second try's answer replaces only in a file of `curl`'s own; captured
-#: from standard output, the two would run together and the upload URL would
-#: not parse.
-FIRST_TRIES = {
-    'the authorization, its connection closed unanswered': (AUTHORIZE, Closed(), f'Basic {BASIC}'),
-    'the upload URL, its answer cut off part way': (
-        UPLOAD_URL,
-        Cut(json.dumps(UPLOAD_TARGET).encode()),
-        ACCOUNT['authorizationToken'],
-    ),
-}
-
-
-@pytest.mark.parametrize(('path', 'failure', 'authorization'), FIRST_TRIES.values(), ids=FIRST_TRIES.keys())
-def test_a_b2_call_whose_first_try_fails_is_answered_by_its_second_and_the_dump_is_uploaded(
-    tmp_path: Path, curl: list[str], stand: Stand, path: str, failure: Step, authorization: str
-) -> None:
-    """One failed try costs the night nothing, and the journal says it was retried.
-
-    Both tries carry the call's credential, which `curl` read once on
-    standard input (`-H @-`), and the line `curl` writes before it waits is
-    in the run's log, the box's only trace.
-    """
-    stand.steps[path].insert(0, failure)
-    box = Box(tmp_path, curl=curl)
-
-    ran = box.run(env=_against(stand))
-
-    assert ran.returncode == 0, ran.stderr
-    assert [request.authorization for request in stand.taken(path)] == [authorization] * 2
-    assert [request.body for request in stand.taken(UPLOAD)] == [CIPHERTEXT]
-    assert 'Retrying in' in ran.stderr, ran.stderr
-    _left_nothing_behind(box)
-
-
-def test_a_b2_call_that_keeps_failing_stops_the_run_once_its_retry_time_is_spent(
-    tmp_path: Path, curl: list[str], stand: Stand
-) -> None:
-    """A B2 that never answers fails the run, saying so, after more than one try and before anything is uploaded.
-
-    The count `--retry` is handed is past any the time allows, so a call
-    whose tries were bounded by the count alone would still be retrying at
-    the run's stop-loss.
-    """
-    stand.steps[AUTHORIZE] = [Closed()]
-    box = Box(tmp_path, curl=curl)
-
-    ran = box.run(env=_against(stand, STATE_DUMP_RETRY_TIME='1', STATE_DUMP_RETRY_DELAY='0.1'))
-
-    assert ran.returncode != 0
-    assert 'b2_authorize_account still failed after 1 s of tries' in ran.stderr, ran.stderr
-    assert len(stand.taken(AUTHORIZE)) > 1
-    assert [request.path for request in stand.requests if request.path != AUTHORIZE] == []
-    _left_nothing_behind(box)
+    assert box.of('rclone'), 'the run made its upload'
+    secret = box.env[lib_bucket.SECRET_ACCESS_KEY]
+    assert [(call.tool, argument) for call in box.calls for argument in call.argv if secret in argument] == []
 
 
 # -- the stack checkpoints, counted the same way on both sides -----------------
@@ -413,9 +267,8 @@ def test_the_box_tools_a_run_here_reaches_are_the_pinned_releases(tmp_path: Path
 
     A host's `awk` is whatever its distribution chose, mawk or another gawk,
     and a parser that only one of them reads the box's way would pass or fail
-    by host. So the stub a run reaches
-    as `awk`, and the `jq` it reaches beside it, report the releases the pins
-    name.
+    by host. So the stub a run reaches as `awk` reports the release the pin
+    names.
     """
     pins = tomllib.loads((Path(__file__).parent.parent / 'mise.toml').read_text())['tools']
     tools = tmp_path / 'bin'
@@ -429,24 +282,22 @@ def test_the_box_tools_a_run_here_reaches_are_the_pinned_releases(tmp_path: Path
         return ran.stdout.splitlines()[0]
 
     assert version('awk').startswith(f'GNU Awk {pins["conda:gawk"]["version"]},')
-    assert version('jq') == f'jq-{pins["jq"]}'
 
 
-def test_calls_running_at_once_are_each_recorded(tmp_path: Path) -> None:
+def test_calls_running_at_once_are_each_recorded(tmp_path: Path, bucket: Bucket) -> None:
     """The record of one call is never another's, whatever runs beside it.
 
-    The script pipes one recorded tool into another (`sha1sum | cut`,
-    `jq | sed`, `podman | awk`), so the two sides number their calls at the
-    same moment. A call that took the number another had just taken would
-    overwrite that call's record, and a credential handed on the lost argv
-    would go unseen. A pipeline as wide as this one starts its members
-    faster than one of them records its call.
+    The script pipes one recorded tool into another (`podman | awk`), so the
+    two sides number their calls at the same moment. A call that took the
+    number another had just taken would overwrite that call's record, and a
+    credential handed on the lost argv would go unseen. A pipeline as wide as
+    this one starts its members faster than one of them records its call.
     """
-    box = Box(tmp_path)
+    box = Box(tmp_path, bucket)
     width = 32
 
     ran = process_sessions.run(
-        [SHEBANG, '-c', ' | '.join(f'cut -c {column}-' for column in range(1, width + 1))],
+        [SHEBANG, '-c', ' | '.join(f'awk -v column={column} 1' for column in range(1, width + 1))],
         input='x\n',
         env=box.env,
         text=True,
@@ -454,17 +305,19 @@ def test_calls_running_at_once_are_each_recorded(tmp_path: Path) -> None:
     )
 
     assert ran.returncode == 0, ran.stderr
-    assert sorted(call.argv for call in box.of('cut')) == sorted(['-c', f'{column}-'] for column in range(1, width + 1))
+    assert sorted(call.argv for call in box.of('awk')) == sorted(
+        ['-v', f'column={column}', '1'] for column in range(1, width + 1)
+    )
 
 
-def test_a_run_reaches_no_tool_the_box_does_not_record(tmp_path: Path) -> None:
+def test_a_run_reaches_no_tool_the_box_does_not_record(tmp_path: Path, bucket: Bucket) -> None:
     """The record holds every tool a run starts because nothing else is on its `PATH`.
 
     A tool the box's directory does not hold is not found: the shell names
     it, and it never starts unseen. `python3` is the plainest such tool,
     since the box has no interpreter (state-backend.md §1).
     """
-    box = Box(tmp_path)
+    box = Box(tmp_path, bucket)
 
     ran = process_sessions.run([SHEBANG, '-c', 'python3 -c pass'], env=box.env, text=True, timeout=30)
 
@@ -473,14 +326,14 @@ def test_a_run_reaches_no_tool_the_box_does_not_record(tmp_path: Path) -> None:
     assert box.calls == []
 
 
-def test_a_run_that_calls_a_tool_the_box_does_not_hold_fails_the_case(tmp_path: Path) -> None:
+def test_a_run_that_calls_a_tool_the_box_does_not_hold_fails_the_case(tmp_path: Path, bucket: Bucket) -> None:
     """A tool missing from the box's directory is a failed case, not a quiet run.
 
     The script calls `stat` inside the upload's log line, a substitution the
     run survives when the tool is not found. Taken out of the directory, it
     would leave a run that passes without ever starting it.
     """
-    box = Box(tmp_path)
+    box = Box(tmp_path, bucket)
     (box.bin / 'stat').unlink()
 
     with pytest.raises(pytest.fail.Exception, match=r'stat: command not found'):
@@ -497,8 +350,8 @@ def test_the_script_and_the_operator_name_the_same_table_and_layout() -> None:
 # -- the dump ------------------------------------------------------------------
 
 
-def test_dump_lists_the_archive_and_encrypts_to_every_recipient(tmp_path: Path) -> None:
-    box = Box(tmp_path)
+def test_dump_lists_the_archive_and_encrypts_to_every_recipient(tmp_path: Path, bucket: Bucket) -> None:
+    box = Box(tmp_path, bucket)
 
     ran = box.run()
 
@@ -519,7 +372,7 @@ def test_dump_lists_the_archive_and_encrypts_to_every_recipient(tmp_path: Path) 
     assert f'    - path: {_default("RECIPIENTS")}\n' in BUTANE
 
 
-def test_the_listing_is_fed_the_archive_the_dump_just_wrote(tmp_path: Path) -> None:
+def test_the_listing_is_fed_the_archive_the_dump_just_wrote(tmp_path: Path, bucket: Bucket) -> None:
     """`-i` in the argv is half of the plumbing; the handle is the other half.
 
     `pg_restore --list` with nothing on standard input reads an empty stream,
@@ -528,7 +381,7 @@ def test_the_listing_is_fed_the_archive_the_dump_just_wrote(tmp_path: Path) -> N
     worth its own case is that the argv the case above asserts does not
     change when the handle goes.
     """
-    box = Box(tmp_path)
+    box = Box(tmp_path, bucket)
 
     ran = box.run()
 
@@ -550,7 +403,7 @@ def test_the_listing_is_fed_the_archive_the_dump_just_wrote(tmp_path: Path) -> N
     assert read.stdin == ARCHIVE
 
 
-def test_the_archive_is_spooled_on_the_disk_rather_than_in_memory(tmp_path: Path) -> None:
+def test_the_archive_is_spooled_on_the_disk_rather_than_in_memory(tmp_path: Path, bucket: Bucket) -> None:
     """`/var/tmp` is a statement about this box, not a synonym for `/tmp`.
 
     The appliance has 1 GB of memory and a 50 GB boot volume with no separate
@@ -564,7 +417,7 @@ def test_the_archive_is_spooled_on_the_disk_rather_than_in_memory(tmp_path: Path
     The run here spools under the case's own directory, so the box's spool
     is the script's default, read off its text.
     """
-    box = Box(tmp_path)
+    box = Box(tmp_path, bucket)
 
     ran = box.run()
 
@@ -588,7 +441,7 @@ NO_STACK = {
 
 
 @pytest.mark.parametrize(('listing', 'holds'), list(NO_STACK.values()), ids=list(NO_STACK))
-def test_an_archive_holding_no_stack_is_not_uploaded(tmp_path: Path, listing: str, holds: str) -> None:
+def test_an_archive_holding_no_stack_is_not_uploaded(tmp_path: Path, bucket: Bucket, listing: str, holds: str) -> None:
     """Every object under the dump prefix holds a stack checkpoint (state-backend.md §5).
 
     A box replaced and not yet restored, or a site before its first `pulumi
@@ -597,12 +450,13 @@ def test_an_archive_holding_no_stack_is_not_uploaded(tmp_path: Path, listing: st
     recovery takes -- so the run fails before `age` and before B2, and the
     newest object stays the last dump that held state.
     """
-    box = Box(tmp_path, listing=listing, holds=holds)
+    box = Box(tmp_path, bucket, listing=listing, holds=holds)
 
     ran = box.run()
 
     assert ran.returncode != 0
-    assert box.of('age') == [] and box.of('curl') == []
+    assert box.of('age') == [] and box.of('rclone') == []
+    assert bucket.objects() == {}
     _left_nothing_behind(box)
 
 
@@ -612,7 +466,9 @@ FAILED_READS = {'nothing printed': '', 'every row printed': SERVING}
 
 
 @pytest.mark.parametrize('holds', list(FAILED_READS.values()), ids=list(FAILED_READS))
-def test_rows_that_cannot_be_read_stop_the_run_with_what_pg_restore_said(tmp_path: Path, holds: str) -> None:
+def test_rows_that_cannot_be_read_stop_the_run_with_what_pg_restore_said(
+    tmp_path: Path, bucket: Bucket, holds: str
+) -> None:
     """A failed read is refused whatever it printed, and says why it failed.
 
     The read is the truncation check for this database: its one data block
@@ -622,17 +478,17 @@ def test_rows_that_cannot_be_read_stop_the_run_with_what_pg_restore_said(tmp_pat
     carried past the counter by `pipefail`, refuses the archive.
     """
     said = 'pg_restore: error: could not read from input file: end of file'
-    box = Box(tmp_path, holds=holds, rows_status=1, complaint=f'{said}\n')
+    box = Box(tmp_path, bucket, holds=holds, rows_status=1, complaint=f'{said}\n')
 
     ran = box.run()
 
     assert ran.returncode != 0
     assert said in ran.stderr
-    assert box.of('age') == [] and box.of('curl') == []
+    assert box.of('age') == [] and box.of('rclone') == []
     _left_nothing_behind(box)
 
 
-def test_a_listing_that_cannot_be_read_stops_the_run_with_what_pg_restore_said(tmp_path: Path) -> None:
+def test_a_listing_that_cannot_be_read_stops_the_run_with_what_pg_restore_said(tmp_path: Path, bucket: Bucket) -> None:
     """`pg_restore` refusing the archive outright means the file is not an archive at all.
 
     It must not be read as an unusual but passable answer. And a status is
@@ -643,54 +499,41 @@ def test_a_listing_that_cannot_be_read_stops_the_run_with_what_pg_restore_said(t
     here, the reason is gone.
     """
     said = 'pg_restore: error: did not find magic string in file header'
-    box = Box(tmp_path, list_status=1, listing='', complaint=f'{said}\n')
+    box = Box(tmp_path, bucket, list_status=1, listing='', complaint=f'{said}\n')
 
     ran = box.run()
 
     assert ran.returncode != 0
     assert said in ran.stderr
-    assert box.of('age') == [] and box.of('curl') == []
+    assert box.of('age') == [] and box.of('rclone') == []
     _left_nothing_behind(box)
 
 
-def test_the_plaintext_archive_does_not_outlive_the_dump(tmp_path: Path) -> None:
+def test_the_plaintext_archive_does_not_outlive_the_dump(tmp_path: Path, bucket: Bucket) -> None:
     # It is the whole state in the clear, and the ciphertext beside it is what
     # the upload reads; keeping both to the end of the run buys nothing. What
-    # the upload found beside the object it sent is the moment that shows it.
-    box = Box(tmp_path)
+    # the spool held as the upload started is the moment that shows it.
+    box = Box(tmp_path, bucket)
 
     ran = box.run()
 
     assert ran.returncode == 0, ran.stderr
-    (put,) = box.of('curl')[2:]
-    assert put.beside is not None
-    assert not [name for name in put.beside if name.endswith('.dump')]
+    (upload,) = box.of('rclone')
+    assert upload.spooled is not None
+    assert [name for name in upload.spooled if name.endswith('.dump.age')], upload.spooled
+    assert not [name for name in upload.spooled if name.endswith('.dump')], upload.spooled
 
 
 @pytest.mark.parametrize(('pg', 'age', 'encrypted'), [(1, 0, False), (0, 2, True)])
-def test_dump_fails_when_a_step_fails(tmp_path: Path, pg: int, age: int, *, encrypted: bool) -> None:
-    box = Box(tmp_path, pg=pg, age=age)
+def test_dump_fails_when_a_step_fails(tmp_path: Path, bucket: Bucket, pg: int, age: int, *, encrypted: bool) -> None:
+    box = Box(tmp_path, bucket, pg=pg, age=age)
 
     ran = box.run()
 
     assert ran.returncode != 0
     assert bool(box.of('age')) == encrypted
-    assert box.of('curl') == []
+    assert box.of('rclone') == []
     _left_nothing_behind(box)
-
-
-def test_the_run_names_the_object_under_the_prefix_and_a_stamp(tmp_path: Path) -> None:
-    box = Box(tmp_path)
-
-    ran = box.run()
-
-    assert ran.returncode == 0, ran.stderr
-    (put,) = box.of('curl')[2:]
-    name = put.header('X-Bz-File-Name')
-    assert name is not None
-    assert re.fullmatch(r'kluster/state/\d{8}T\d{6}Z\.dump\.age', name), name
-    # The run's last word is the object it stored, once B2 has taken it.
-    assert name in ran.stdout.splitlines()[-1]
 
 
 # -- the unit that runs it ----------------------------------------------------
@@ -766,8 +609,12 @@ def test_the_script_reads_the_environment_the_unit_provides() -> None:
 
     A variable the template stops writing is an unbound-variable exit on
     the first line that reads it; one the script stops reading is a value
-    rendered for nothing. The harness runs the script under the same names,
-    so a run here is a run under the box's environment.
+    rendered for nothing. The names the template writes itself are the
+    script's: the rest of the file is rclone's, written under the names
+    `kluster.lib.bucket` gives them, and handed its container whole, which
+    is why the file the script hands it is the one the unit reads. The
+    harness runs the script under the same names, so a run here is a run
+    under the box's environment.
     """
     named = re.search(r'^\s*EnvironmentFile=(\S+)$', _unit('state-dump.service'), re.M)
     assert named is not None, 'the unit reads no environment'
@@ -776,6 +623,7 @@ def test_the_script_reads_the_environment_the_unit_provides() -> None:
 
     assert provided == set(ENV)
     assert {name for name in provided if f'${name}' not in TEXT and f'${{{name}' not in TEXT} == set()
+    assert _constant('ENV_FILE') == named.group(1), 'the container is handed another file than the unit reads'
 
 
 def test_the_dump_unit_spools_to_the_hosts_var_tmp() -> None:

@@ -42,7 +42,6 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
 
 import image_busybox
 import pinned_image
@@ -57,7 +56,7 @@ from k8s_base_installation import Run, applied
 from moto.core.models import DEFAULT_ACCOUNT_ID
 from moto.iam.models import iam_backends
 from section_numbers import sections
-from state_dump_box import Box
+from state_dump_box import Box, Bucket, pinned_rclone
 
 from kluster import conventions
 from kluster.components.monitoring import state_backend
@@ -700,23 +699,28 @@ def test_every_playbook_the_script_names_is_a_section_that_exists() -> None:
 # -- The name a dump is uploaded under ---------------------------------------------------
 
 
-def test_the_check_reads_the_name_the_box_uploads_under(dumps: Dumps, tmp_path: Path) -> None:
+@pytest.fixture(scope='module', name='box_rclone')
+def box_rclone_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The `rclone` the box uploads its dumps with, read out of the image it pulls."""
+    return pinned_rclone(image_busybox.cache_directory(request.config, tmp_path_factory))
+
+
+def test_the_check_reads_the_name_the_box_uploads_under(dumps: Dumps, box_rclone: Path, tmp_path: Path) -> None:
     """The seam is the box's writer: the objects under the prefix are named by the appliance's own script.
 
     The script is run as the box runs it, over fakes of what it calls
-    (`state_dump_box`), so the name it hands the upload is the one it would
-    hand B2, from its own format literal and its own clock.
+    (`state_dump_box`), and uploads into the bucket the check lists, so the
+    name the check reads is the one the script gives, from its own format
+    literal and its own clock.
     """
     (tmp_path / 'box').mkdir()
-    box = Box(tmp_path / 'box')
+    written = Bucket(dumps.server, box_rclone)
+    box = Box(tmp_path / 'box', written)
 
     ran = box.run(env={'B2_PREFIX': conventions.STATE_DUMP_PREFIX})
 
     assert ran.returncode == 0, ran.stderr
-    (put,) = box.of('curl')[2:]
-    sent = put.header('X-Bz-File-Name')
-    assert sent is not None
-    name = dumps.put(unquote(sent))
+    (name,) = written.objects()
     (verdict,) = _verdicts(dumps.run())
     assert verdict.playbook is None
     assert name in verdict.observed

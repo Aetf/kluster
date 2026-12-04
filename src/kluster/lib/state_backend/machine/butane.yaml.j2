@@ -305,18 +305,25 @@ storage:
           {{ recipient }}
 {%- endfor %}
 
-    # The dump reaches Postgres through `podman exec`, over the local socket,
-    # so the role it connects as is the one pg_hba admits there.
+    # The dump's environment, which the unit starts the script with and
+    # `podman` hands rclone's container whole (`--env-file`), so the key
+    # reaches rclone as its remote's two variables and is no argument of
+    # either. The dump reaches Postgres through `podman exec`, over the local
+    # socket, so the role it connects as is the one pg_hba admits there.
     - path: /etc/kluster/state-dump.env
       mode: 0600
       contents:
         inline: |
           PG_DATABASE={{ database }}
           PG_ROLE={{ superuser }}
-          B2_KEY_ID={{ b2_dump_key_id }}
-          B2_KEY={{ b2_dump_key }}
-          B2_BUCKET_ID={{ b2_bucket_id }}
+          B2_BUCKET={{ b2_bucket }}
           B2_PREFIX={{ b2_prefix }}
+          RCLONE_IMAGE={{ rclone_image }}
+{%- for name, value in b2_remote %}
+          {{ name }}={{ value }}
+{%- endfor %}
+          {{ access_key_id }}={{ b2_dump_key_id }}
+          {{ secret_access_key }}={{ b2_dump_key }}
 
     - path: /usr/local/bin/state-dump
       mode: 0755
@@ -399,7 +406,8 @@ systemd:
     # once Postgres serves -- the server answering on its loopback, which the
     # image's initialization never does -- so the first TLS handshake the box
     # completes is one whose client the state already answers; a box's first
-    # boot pulls both images and initializes the data directory before that.
+    # boot pulls the two units' images and initializes the data directory
+    # before that.
     - name: pgbouncer.service
       enabled: true
       contents: |
@@ -430,7 +438,12 @@ systemd:
     # this design would accept, and the encryptor must exist before the first
     # dump runs. The pin is `settings.AGE_VERSION`, `AGE_URL` and `AGE_SHA256`
     # in scripts/state_backend/settings.py, rendered in below; a custom regex
-    # manager in renovate.json5 moves the version there, not here.
+    # manager in renovate.json5 moves the version there, not here. A oneshot
+    # has no start timeout unless it asks for one, and a download that
+    # stalls on a connection nothing closes would hold the dump that requires
+    # this unit waiting with it, outside the dump's own timeout: bounded, a
+    # stalled install fails, and the dump fails on its dependency and leaves
+    # its notice (below).
     - name: age-install.service
       enabled: true
       contents: |
@@ -443,6 +456,7 @@ systemd:
         [Service]
         Type=oneshot
         RemainAfterExit=yes
+        TimeoutStartSec=10min
         ExecStart=/usr/bin/bash -c 'set -euo pipefail; \
           tmp=$(mktemp -d); \
           curl -fsSL -o "$tmp/age.tgz" {{ age_url }}; \
@@ -454,18 +468,48 @@ systemd:
         [Install]
         WantedBy=multi-user.target
 
+    # rclone's image, pulled by the digest `settings.RCLONE_IMAGE` pins, once
+    # at boot and before the first dump, as age is installed: the daily run
+    # then reads nothing from a registry. `--policy missing` asks the registry
+    # nothing once the image is on the box. A pull that failed is tried again
+    # by the next dump's start, which requires this unit, and a pull that
+    # fails there fails that dump: systemd starts `OnFailure=` for a start
+    # that failed on a dependency (`job_finish_and_invalidate` in its
+    # `src/core/job.c`), so the notice below is written as for any failed run.
+    # The start timeout, well above one pull of the image, is what makes a
+    # pull that stalls on a connection nothing closes such a failure, rather
+    # than a start the dump waits on outside its own timeout.
+    - name: rclone-pull.service
+      enabled: true
+      contents: |
+        [Unit]
+        Description=Pull the pinned rclone image
+        After=network-online.target
+        Wants=network-online.target
+
+        [Service]
+        Type=oneshot
+        RemainAfterExit=yes
+        TimeoutStartSec=10min
+        ExecStart=/usr/bin/podman pull --policy missing {{ rclone_image }}
+
+        [Install]
+        WantedBy=multi-user.target
+
     # A `Type=oneshot` unit has no start timeout unless it asks for one, and
     # every step of a dump can hang rather than fail: a `podman exec` whose
     # container has stopped answering waits forever, and so does a socket
     # nothing closes. Untimed, one hang is the last dump this box ever takes,
-    # because a timer does not start a service that is still running. The
-    # budget is the script's own bounds -- a B2 call that keeps failing is
-    # tried for 120 s and ends within one try more, 240 s for each of the two
-    # control calls and 720 s for the upload, 20 minutes for the three -- plus
-    # pg_dump, the listing and age on this shape's single OCPU. So anything
-    # past half an hour is a hang and not a slow dump, and a run whose B2
-    # calls keep failing ends before then with its own failure, which names
-    # the call. It is the unit that carries the budget rather than each
+    # because a timer does not start a service that is still running. The budget
+    # is the upload's own bound, which the remote's variables above carry
+    # (`kluster.lib.bucket`) -- rclone tries the upload whole
+    # `LOW_LEVEL_RETRIES` times, each try ending `TIMEOUT` after B2 stops
+    # answering, so against a server that accepts the connection and never
+    # answers, the pinned binary made three tries and ended after 60 s -- plus
+    # pg_dump, the listing and age on this shape's single OCPU. So anything past
+    # half an hour is a hang and not a slow dump, and an upload that keeps
+    # failing ends before then with rclone's own failure, which names what B2
+    # answered. It is the unit that carries the budget rather than each
     # subprocess: expiry here kills the whole cgroup, where a deadline inside
     # the script would leave the `podman exec` it gave up on still running.
     #
@@ -480,8 +524,8 @@ systemd:
       contents: |
         [Unit]
         Description=Dump, encrypt and upload the Pulumi state
-        After=pgstate.service age-install.service
-        Requires=age-install.service
+        After=pgstate.service age-install.service rclone-pull.service
+        Requires=age-install.service rclone-pull.service
         OnFailure=state-dump-failed.service
 
         [Service]
@@ -511,7 +555,7 @@ systemd:
 
         [Service]
         Type=oneshot
-        ExecStart=/usr/bin/bash -c '{ echo "kluster: the last state dump FAILED, so nothing was uploaded for it. Full story: journalctl -u state-dump.service"; journalctl -u state-dump.service -n 20 --no-pager -o short-iso; } > /etc/motd.d/10-state-dump.motd'
+        ExecStart=/usr/bin/bash -c '{ echo "kluster: the last state dump FAILED, so nothing was uploaded for it. Full story: journalctl -u state-dump.service -u rclone-pull.service -u age-install.service"; journalctl -u state-dump.service -u rclone-pull.service -u age-install.service -n 20 --no-pager -o short-iso; } > /etc/motd.d/10-state-dump.motd'
 
     - name: state-dump.timer
       enabled: true

@@ -778,7 +778,7 @@ def roots() -> config.Roots:
 
 @pytest.fixture(scope='module')
 def ignition(roots: config.Roots) -> dict[str, Any]:
-    built = config.machine(roots, address=ADDRESS, dump_key_id='key-id', dump_key='secret', bucket_id='bucket')
+    built = config.machine(roots, address=ADDRESS, dump_key_id='key-id', dump_key='secret')
     return json.loads(render.render_ignition(built))
 
 
@@ -791,7 +791,7 @@ def capped(roots: config.Roots) -> dict[str, Any]:
     next one meets, every time rather than when the pooler happens to lend
     it the same process.
     """
-    built = config.machine(roots, address=ADDRESS, dump_key_id='key-id', dump_key='secret', bucket_id='bucket')
+    built = config.machine(roots, address=ADDRESS, dump_key_id='key-id', dump_key='secret')
     return json.loads(render.render_ignition(dataclasses.replace(built, pool_cap=1)))
 
 

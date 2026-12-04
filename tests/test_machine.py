@@ -80,7 +80,7 @@ def test_the_certificate_the_box_gets_matches_the_key_it_gets(roots: config.Root
     # its private key does not answer for, and 5432 would never come up.
     from cryptography import x509
 
-    values = config.machine(roots, address=ADDRESS, dump_key_id='k', dump_key='s', bucket_id='b')
+    values = config.machine(roots, address=ADDRESS, dump_key_id='k', dump_key='s')
     cert = x509.load_pem_x509_certificate(values.server_cert.encode())
     key = serialization.load_pem_private_key(values.server_key.encode(), password=None)
 
@@ -354,7 +354,7 @@ def test_the_ignition_carries_every_recipient_the_roots_name_one_per_line() -> N
     roots = config.Roots(
         ca=pki.Authority.from_pem(pki.generate_ca_key()), age_recipients=(RECIPIENT, 'age1second', DRILL_RECIPIENT)
     )
-    built = config.machine(roots, address=ADDRESS, dump_key_id='key-id', dump_key='secret', bucket_id='bucket')
+    built = config.machine(roots, address=ADDRESS, dump_key_id='key-id', dump_key='secret')
 
     ignition = render.render_ignition(built)
 
@@ -389,7 +389,7 @@ def _statements(sql: str) -> list[str]:
 
 @pytest.fixture
 def ignition(roots: config.Roots) -> str:
-    built = config.machine(roots, address=ADDRESS, dump_key_id='key-id', dump_key='secret', bucket_id='bucket')
+    built = config.machine(roots, address=ADDRESS, dump_key_id='key-id', dump_key='secret')
     return render.render_ignition(built)
 
 
@@ -544,7 +544,7 @@ def test_the_package_renders_from_an_installed_copy_with_no_checkout_around_it(
     shutil.unpack_archive(wheel, site, format='zip')
 
     # What the script mints and recovers, and passes in.
-    minted = config.machine(roots, address=ADDRESS, dump_key_id='key-id', dump_key='secret', bucket_id='bucket')
+    minted = config.machine(roots, address=ADDRESS, dump_key_id='key-id', dump_key='secret')
     arguments: dict[str, Any] = {
         'ca_cert': minted.ca_cert,
         'server_cert': minted.server_cert,
@@ -553,7 +553,6 @@ def test_the_package_renders_from_an_installed_copy_with_no_checkout_around_it(
         'age_recipients': minted.age_recipients,
         'dump_key_id': minted.b2_dump_key_id,
         'dump_key': minted.b2_dump_key,
-        'bucket_id': minted.b2_bucket_id,
     }
     machine = render.machine(**arguments)
     rendered = process_sessions.run(

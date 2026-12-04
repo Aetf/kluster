@@ -4,9 +4,10 @@
 # Runs on the appliance from a systemd timer (physical/state-backend.md §5).
 # Shell rather than Python because the box has no interpreter: Fedora CoreOS
 # ships none, and nothing is installed here beyond the age binary
-# `age-install.service` fetches. Everything else this uses -- bash, coreutils,
-# curl, jq, gawk, sed, podman -- is in the image (state-backend.md §1
-# names the rule, and the test that holds the template to it).
+# `age-install.service` fetches and the rclone image `rclone-pull.service`
+# pulls. Everything else this uses -- bash, coreutils, gawk, podman -- is in
+# the image (state-backend.md §1 names the rule, and the test that holds the
+# template to it).
 #
 # **Every object under the dump prefix holds at least one stack checkpoint,
 # and this is the uploader that refuses anything else** (state-backend.md
@@ -21,9 +22,15 @@
 # why the dump lands in the clear beside its own ciphertext for the steps
 # that read it instead of being piped straight into `age`.
 #
-# The upload credential holds `writeFiles` alone -- it cannot list, read, or
-# delete, which is why the bucket is addressed by id (listing is not permitted)
-# and why pruning is a bucket lifecycle rule rather than this script's job.
+# The upload is rclone's, over B2's S3-compatible API, run in its pinned
+# image. The key holds `writeFiles` alone -- it cannot list, read, or delete
+# -- which is why the copy sends no HEAD of the object before or after it
+# (`--no-check-dest`, `--s3-no-head`): B2 refuses a HEAD to that key. And it
+# is why pruning is a bucket lifecycle rule rather than this script's job.
+# rclone tries a request that fails on the network or on a 429, 500 or 503
+# again itself, under the bound its remote's variables carry
+# (`kluster.lib.bucket`), and B2's refusal of the key is final at once; a
+# failure ends the run with rclone's own lines, which name what B2 answered.
 #
 # `state-dump count-stacks` reads what `pg_restore --data-only` prints on
 # standard input and prints how many stack checkpoints its rows hold: the
@@ -33,41 +40,9 @@
 # Every stage announces itself before it starts. The journal is this box's
 # only trace, and a run that hangs says where it hangs only if the stage
 # said so first.
-#
-# **A B2 call that fails is tried again, by `curl` itself, for up to
-# `RETRY_TIME` seconds**. B2 is across the internet from the box, and a
-# lookup that fails, a connection refused, reset or timed out, an answer cut
-# off and a 5xx are the network's or B2's moment rather than a finding, while
-# a run that fails on one leaves a day without a dump. So every call hands
-# `curl` `--retry` with `--retry-all-errors`, under `--fail-with-body`:
-# `--retry` alone tries again only what `curl` counts transient, and
-# `--retry-all-errors` adds every other error, an empty reply and an answer
-# cut off among them, and with them B2's refusals, which therefore stop the
-# run once the time is spent rather than at once. `--retry-max-time` is that
-# time, and the count `--retry` takes is set past any the time allows, so the
-# time is the one bound. Between tries `curl` waits a second, doubling each
-# time (`RETRY_DELAY` 0 is `curl`'s own backoff), and says so first, in a
-# `Warning: Problem … Retrying in <n> seconds` line on standard error that
-# reaches the journal; the calls run under `--no-progress-meter` because `-s`
-# mutes that line. `curl` throws away what a failed try wrote only where it
-# writes to a file of its own, so every answer is written with `-o` to a file
-# of its own in the run's spool directory, and read from there: captured from
-# standard output, a cut-off answer and the next try's would run together.
 
 set -euo pipefail
 
-# Version 4 of B2's native API, for both calls before the upload. The key the
-# `state-backend` stack mints for this box is confined to the dump bucket
-# through `bucketIds`, which makes it what B2 calls a multi-bucket application
-# key, and B2 authorizes one of those on `b2_authorize_account` v4 alone
-# ("Native API Versions" in B2's documentation). On v3 it answers
-# `bad_request`, "This request is not currently supported on API version
-# number 3" (Aetf/kluster-ops#665). A key minted with a single `bucketId`
-# authorizes on v4 as well. v4's answer carries `apiInfo.storageApi.apiUrl` and
-# `authorizationToken`, and `b2_get_upload_url`, which B2 documents as a GET
-# with a `bucketId` query parameter, accepts the POST with a JSON body that
-# `upload` sends (both operations' reference pages).
-NATIVE_API_PATH='b2api/v4'
 CONTAINER='pgstate'
 
 # Where the archive and its ciphertext sit while the run needs them. Not
@@ -80,27 +55,19 @@ CONTAINER='pgstate'
 #
 # Seams for the suite, which runs this file on a workstation where the
 # recipients file and age do not exist, where the spool is a directory of the
-# case's own, where B2 is a stand-in on the loopback, and where a retry waits
-# a hundredth of a second rather than `curl`'s backoff and a call that keeps
-# failing gives up within a second. The unit sets none of them: it spools to
-# the host's /var/tmp, it reads the template's recipients file and the age that
-# `age-install.service` pins, it authorizes at the host B2 documents
-# `b2_authorize_account` under -- the one host the script knows before B2
-# names the account's own -- and its calls retry for two minutes.
+# case's own, and where rclone is a binary of the host's, reaching a local S3
+# server with the remote's variables in the run's environment. The unit sets
+# none of them: it spools to the host's /var/tmp, it reads the template's
+# recipients file and the age that `age-install.service` pins, and it runs
+# rclone in its image.
 SPOOL=${STATE_DUMP_SPOOL:-/var/tmp}
 RECIPIENTS=${STATE_DUMP_RECIPIENTS:-/etc/kluster/age-recipients.txt}
 AGE=${STATE_DUMP_AGE:-/opt/bin/age}
-B2_API=${STATE_DUMP_B2_API:-https://api.backblazeb2.com}
-RETRY_TIME=${STATE_DUMP_RETRY_TIME:-120}
-RETRY_DELAY=${STATE_DUMP_RETRY_DELAY:-0}
-AUTHORIZE_URL="$B2_API/$NATIVE_API_PATH/b2_authorize_account"
+RCLONE=${STATE_DUMP_RCLONE:-rclone_in_its_image}
 
-# Past any count of tries `RETRY_TIME` allows, so the time is the one bound
-# (the header). A failing call ends within `RETRY_TIME` and one try more,
-# under its own `--max-time`: 240 s for each control call and 720 s for the
-# upload, 20 minutes for the three, which the unit's `TimeoutStartSec=`
-# leaves room for (butane.yaml.j2).
-RETRY_COUNT=1000
+# The unit's environment file (butane.yaml.j2), which rclone's container is
+# handed whole.
+ENV_FILE='/etc/kluster/state-dump.env'
 
 # Where the state is: the table Pulumi's Postgres backend keeps it in -- the
 # backend's default name, since the connection string names no `table=`
@@ -209,75 +176,29 @@ dump() {
   rm -f "$archive"
 }
 
-# One B2 call, `b2 <answer> <deadline> <authorization> <curl argument>...`,
-# which writes B2's answer to the file `<answer>`, each try cut off after
-# `<deadline>` seconds and the call tried again for up to `RETRY_TIME` (the
-# header). `<authorization>` is the `Authorization` header's value rather than
-# the whole header line. All three calls are JSON-in/JSON-out, the upload
-# included; curl's `--fail-with-body` keeps B2's error document in the answer's
-# file, whose `code` is the diagnosis a bare status would lose. A call that
-# keeps failing stops the run naming its operation, with that document where
-# the last try got one, and otherwise with `curl`'s exit, beside what `curl`
-# said on standard error just before.
-#
-# **No credential is ever an argument** (credentials.md §4): an argument is in
-# the process table, which every account on the box reads through `/proc`. So
-# each call's `Authorization` header -- the key itself on the first call, a
-# token B2 handed back on the others -- reaches curl on its standard input,
-# which `-H @-` reads headers from, and the shell's own here-string writes it
-# there. Standard input is therefore spoken for, and no curl argument a caller
-# passes may read it (`--data @-`, `-T -`): `-H @-` has already read it to its
-# end, so the request would go out with an empty body. `curl` reads it once,
-# as it parses its arguments, and every try sends what it read. Every other
-# tool that touches the key takes it on standard input too, and the answers
-# that carry B2's tokens are files in the run's spool directory, which
-# `mktemp -d` made the run's own.
-b2() {
-  local answer=$1 deadline=$2 authorization=$3
-  shift 3
-  # The operation, named by the URL's last segment without its query: every
-  # caller ends its arguments with the URL.
-  local url=${!#} call status=0
-  call=${url%%\?*}
-  call=${call##*/}
-  curl --no-progress-meter --fail-with-body --max-time "$deadline" \
-    --retry "$RETRY_COUNT" --retry-all-errors --retry-max-time "$RETRY_TIME" --retry-delay "$RETRY_DELAY" \
-    -o "$answer" -H @- "$@" <<< "Authorization: $authorization" || status=$?
-  # 22 is `curl`'s exit for an HTTP error, whose body `--fail-with-body` kept.
-  if (( status == 22 )) && [[ -s $answer ]]; then die "B2 refused $call: $(< "$answer")"; fi
-  (( status == 0 )) || die "$call still failed after ${RETRY_TIME} s of tries (curl exit $status)"
+# rclone, run in its pinned image with the unit's environment, the remote's
+# variables and the key's two halves among them. **No credential is ever an
+# argument** (credentials.md §4): an argument is in the process table, which
+# every account on the box reads through `/proc`, so `podman` reads the
+# environment from its file, and the key reaches rclone as two variables of
+# its container. The run's spool directory is mounted read-only at its own
+# path, so that a path under it names the same file inside the container as
+# outside, and labelled `Z`, the container's own, which is why it is the
+# run's directory and not /var/tmp, whose label the host's other services
+# read. `spool` is the run's, which `main` sets.
+rclone_in_its_image() {
+  podman run --rm --env-file "$ENV_FILE" --volume "$spool:$spool:ro,Z" "$RCLONE_IMAGE" "$@"
 }
 
+# Upload the file `$1` as the object `$2` of the bucket: one `PutObject`
+# below 200 MiB, rclone's single-part cutoff, carrying the file's MD5 as its
+# `Content-MD5`. rclone streams the file from the disk rather than holding it
+# in memory.
 upload() {
-  local spool=$1 path=$2 name=$3
-  local basic api_url token upload_url upload_token sha1 encoded
-  local account="$spool/b2-account.json" target="$spool/b2-upload-url.json"
-
-  # HTTP basic authentication, as B2 documents `b2_authorize_account`: the key
-  # id and the key, joined by a colon and base64-encoded. `printf` is the
-  # shell's own, and jq reads the pair on its standard input.
-  log 'authorizing with B2'
-  basic=$(printf '%s:%s' "$B2_KEY_ID" "$B2_KEY" | jq -Rr '@base64')
-  b2 "$account" 120 "Basic $basic" "$AUTHORIZE_URL"
-  api_url=$(jq -er '.apiInfo.storageApi.apiUrl' < "$account")
-  token=$(jq -er '.authorizationToken' < "$account")
-
-  # Addressed by id: the writeFiles-only key cannot resolve a bucket name.
-  log 'asking B2 for an upload URL'
-  b2 "$target" 120 "$token" -H 'Content-Type: application/json' \
-    --data "$(jq -cn --arg id "$B2_BUCKET_ID" '{bucketId: $id}')" \
-    "$api_url/$NATIVE_API_PATH/b2_get_upload_url"
-  upload_url=$(jq -er '.uploadUrl' < "$target")
-  upload_token=$(jq -er '.authorizationToken' < "$target")
-
-  # The object name is percent-encoded with its slashes kept: they are the
-  # object's path separator in B2, and `@uri` alone would encode them too.
-  encoded=$(jq -rn --arg name "$name" '$name | @uri' | sed 's|%2F|/|g')
-  sha1=$(sha1sum "$path" | cut -d ' ' -f 1)
-  log "uploading $(stat -c %s "$path") bytes as $name"
-  b2 "$spool/b2-uploaded.json" 600 "$upload_token" -H "X-Bz-File-Name: $encoded" \
-    -H 'Content-Type: application/octet-stream' -H "X-Bz-Content-Sha1: $sha1" \
-    --data-binary "@$path" "$upload_url"
+  local path=$1 name=$2 status=0
+  log "uploading $(stat -c %s "$path") bytes to $B2_BUCKET as $name"
+  "$RCLONE" copyto --no-check-dest --s3-no-head "$path" "bucket:$B2_BUCKET/$name" || status=$?
+  (( status == 0 )) || die "rclone failed ($status), so nothing was uploaded: its lines above say what B2 answered"
 }
 
 main() {
@@ -289,7 +210,7 @@ main() {
   spool=$(mktemp -d "$SPOOL/state-dump.XXXXXX")
   trap 'rm -rf "$spool"' EXIT
   dump "$spool" "$spool/state.dump.age"
-  upload "$spool" "$spool/state.dump.age" "$name"
+  upload "$spool/state.dump.age" "$name"
   log "uploaded $name"
 }
 

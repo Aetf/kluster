@@ -206,7 +206,6 @@ def machine(
     address: str,
     dump_key_id: str,
     dump_key: str,
-    bucket_id: str,
     now: dt.datetime | None = None,
 ) -> render.Machine:
     """The machine this commit describes, at this address, with this dump key: a scratch box.
@@ -241,7 +240,6 @@ def machine(
         age_recipients=roots.age_recipients,
         dump_key_id=dump_key_id,
         dump_key=dump_key,
-        bucket_id=bucket_id,
     )
 
 

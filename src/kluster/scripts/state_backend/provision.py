@@ -213,8 +213,8 @@ class Registry:
 
 
 #: The registries the appliance's images come from, by the host its
-#: repositories are named under: Docker Hub's for Postgres, GitHub's for
-#: PgBouncer.
+#: repositories are named under: Docker Hub's for Postgres and rclone,
+#: GitHub's for PgBouncer.
 REGISTRIES = {
     'docker.io': Registry(
         token_url='https://auth.docker.io/token?service=registry.docker.io&scope=repository:{name}:pull',
@@ -293,6 +293,11 @@ def _postgres_pin_ok() -> bool:
 def _pgbouncer_pin_ok() -> bool:
     """The pooler image's pin, through `_image_pin_ok`."""
     return _image_pin_ok(settings.PGBOUNCER_REPOSITORY, settings.PGBOUNCER_TAG, settings.PGBOUNCER_DIGEST)
+
+
+def _rclone_pin_ok() -> bool:
+    """The rclone image's pin, through `_image_pin_ok`."""
+    return _image_pin_ok(settings.RCLONE_REPOSITORY, settings.RCLONE_TAG, settings.RCLONE_DIGEST)
 
 
 #: The status GitHub answers a release download with when the redirect it has
@@ -374,6 +379,7 @@ def verify_pins() -> bool:
 
     ok = _postgres_pin_ok() and ok
     ok = _pgbouncer_pin_ok() and ok
+    ok = _rclone_pin_ok() and ok
 
     # The stream publishes its current release alone, so the pinned digest is
     # checked against it while the pin is that release; an older pin is held

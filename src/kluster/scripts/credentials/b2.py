@@ -57,7 +57,7 @@ AUTHORIZE_HOST = 'https://api.backblazeb2.com'
 #: authorizes is the account's master key or one this module mints itself, on
 #: v3 `b2_create_key` with a single `bucketId` or none, which v3 authorizes. A
 #: key a stack mints with `bucket_ids` is a multi-bucket key, which B2
-#: authorizes on v4 alone (`state-dump.sh`).
+#: authorizes on v4 alone ("Native API Versions" in B2's documentation).
 ACCOUNT_KEY_VERSION = 'v3'
 AUTHORIZE_URL = f'{AUTHORIZE_HOST}/b2api/{ACCOUNT_KEY_VERSION}/b2_authorize_account'
 

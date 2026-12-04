@@ -79,6 +79,8 @@ B2_KEY_ID = 'a-fake-b2-management-key-id'
 B2_KEY = 'a-fake-b2-management-key'
 DUMP_KEY_ID = 'a-fake-dump-key-id-0000001'
 DUMP_KEY = 'a-fake-dump-key-that-writes-nothing'
+#: Where the Ignition writes the dump's environment, the dump key among it.
+DUMP_ENV_FILE = '/etc/kluster/state-dump.env'
 DUMP_BUCKET_ID = 'a-fake-dump-bucket-id'
 
 #: Recipients in the form `age-keygen` draws, which is all a program reader
@@ -328,9 +330,8 @@ def test_metadata_carries_the_ignition_and_nothing_else(run: Appliance) -> None:
     metadata = _one(run, INSTANCE)['metadata']['value']
 
     assert set(metadata) == {'user_data'}
-    ignition = base64.b64decode(metadata['user_data']).decode()
-    assert DUMP_KEY_ID in ignition
-    assert '"ignition"' in ignition
+    ignition = json.loads(base64.b64decode(metadata['user_data']))
+    assert DUMP_KEY_ID in _file(ignition, DUMP_ENV_FILE)
 
 
 def test_the_bill_of_materials_is_in_the_clear_and_names_no_secret(run: Appliance, tmp_path: Path) -> None:
@@ -683,7 +684,6 @@ def _render_machine(keys: component.Keys) -> render.Machine:
         age_recipients=(CURRENT, DRILL),
         dump_key_id=DUMP_KEY_ID,
         dump_key=DUMP_KEY,
-        bucket_id=DUMP_BUCKET_ID,
     )
 
 

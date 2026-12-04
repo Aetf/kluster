@@ -97,6 +97,20 @@ PGBOUNCER_TAG = '1.26.1'
 PGBOUNCER_DIGEST = 'sha256:6c91fd7383b8b098bc0c3b71dba4e98bd568c0d301b9fc66027fbc23259c6a7d'
 PGBOUNCER_IMAGE = f'{PGBOUNCER_REPOSITORY}:{PGBOUNCER_TAG}@{PGBOUNCER_DIGEST}'
 
+#: The box's S3 client, rclone, pinned the way the Postgres image is: the
+#: release's tag, and the digest it named when the pin last moved, which is
+#: what the box pulls at boot (`rclone-pull.service`) and uploads each dump
+#: with. renovate moves the digest by a pull request opened on the first of
+#: the month, with the other images' refreshes, and the tag to a new
+#: release, with its digest, by a pull request in the appliance's group. The
+#: cluster's bucket steps pin rclone in `Pulumi.yaml` apart from this, and
+#: nothing holds the two equal. The three lines are one pair for renovate's
+#: manager, which reads them in this order.
+RCLONE_REPOSITORY = 'docker.io/rclone/rclone'
+RCLONE_TAG = '1.76.0'
+RCLONE_DIGEST = 'sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466'
+RCLONE_IMAGE = f'{RCLONE_REPOSITORY}:{RCLONE_TAG}@{RCLONE_DIGEST}'
+
 #: The uid and gid the pooler's image runs PgBouncer as. The server key is
 #: owned by the uid, and the gid is what reaches the directory Postgres's
 #: socket is shared through.
@@ -289,7 +303,7 @@ ADDRESS = '144.24.7.194'
 
 #: Declared by the `state-backend` stack, whose state is committed to this
 #: repository rather than kept in the backend whose dumps land here (rfc-006
-#: §3).
+#: §3). The box's upload names it, because S3 addresses a bucket by its name.
 B2_BUCKET = 'kluster-state-backend'
 
 #: The prefix the bucket's lifecycle rule governs and the appliance uploads
