@@ -52,7 +52,7 @@ from typing import Any
 
 import oci
 
-from kluster.lib import stack_environment
+from kluster.lib import Refused, stack_environment
 
 from ... import conventions
 from . import derived, lifecycle, oci_iam, pulumi_config, workstation
@@ -87,7 +87,7 @@ SUCCEEDED = 'SUCCEEDED'
 ATTACHING_OR_ATTACHED = frozenset({'ATTACHING', 'ATTACHED'})
 
 
-class OciRefused(RuntimeError):
+class OciRefused(Refused):
     """A call OCI refused, a work request that did not succeed, or a state other than the one a step ends in."""
 
 

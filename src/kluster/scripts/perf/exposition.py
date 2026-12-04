@@ -30,6 +30,7 @@ import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
+from kluster.lib import Refused
 from kluster.lib.monitoring.jobs import ETCD_JOB
 from kluster.lib.monitoring.readings import Reading
 from kluster.lib.monitoring.selectors import selectors
@@ -43,7 +44,6 @@ __all__ = (
     'SAMPLER_FAMILIES',
     'SOURCE',
     'SOURCE_LABEL',
-    'NotRecorded',
     'Recorded',
     'etcd_families',
     'etcd_lines',
@@ -131,14 +131,10 @@ class Recorded:
 _LEADING = re.compile(rf'^[a-zA-Z_:][a-zA-Z0-9_:]*\{{job="([^"\\]*)",node="([^"\\]*)",{SOURCE_LABEL}="{SOURCE}"[,}}]')
 
 
-class NotRecorded(ValueError):
-    """A line of a file that is not one `perf record` writes."""
-
-
 def parse(lines: Iterable[str]) -> Iterator[tuple[str, Recorded]]:
     """Each non-empty line of a recorded file, as read with its line ends, with its job, its node and its time.
 
-    `NotRecorded` at the first line that is none of those, but for a last
+    Refused at the first line that is none of those, but for a last
     line with no line end that does not read whole: the line a recorder
     killed partway through its write leaves, which is skipped and logged.
     """
@@ -152,7 +148,7 @@ def parse(lines: Iterable[str]) -> Iterator[tuple[str, Recorded]]:
             if not raw.endswith('\n'):
                 log.warning('line %d, the last, was cut off partway through its write, and is skipped', number)
                 return
-            raise NotRecorded(
+            raise Refused(
                 f'line {number} is not a line `perf record` writes: it does not open with its job, its node and its '
                 'source, or does not end with a timestamp'
             )

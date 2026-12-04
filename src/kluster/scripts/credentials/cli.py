@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from kluster.lib import acquisition
+from kluster.lib import Refused, acquisition
 from kluster.lib import workstation as lib_workstation
 
 from ... import conventions
@@ -56,12 +56,8 @@ from . import (
     slots,
     workstation,
 )
-from .age import AgeError
 from .escrow import EscrowError
 from .kdbx import PATH_ENV, KdbxError, KdbxStore, default_path
-from .masters import CredentialRejected
-from .pulumi_config import SlotRefused
-from .workstation import WorkstationError
 
 log = logging.getLogger(__name__)
 
@@ -2231,15 +2227,7 @@ def main(argv: list[str] | None = None) -> int:
     run: Handler = args.run
     try:
         code = run(args, _Context(args))
-    except (
-        KdbxError,
-        CredentialRejected,
-        SlotRefused,
-        EscrowError,
-        AgeError,
-        WorkstationError,
-        oci_recovery.OciRefused,
-    ) as exc:
+    except (Refused, conventions.CompartmentMissing) as exc:
         log.error('%s', exc)
         return 1
     return 0 if code is None else code

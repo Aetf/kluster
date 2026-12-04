@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
 
+from kluster.lib import Refused
 from kluster.lib.age import ARMOR_BEGIN, ARMOR_END, BINARY
 from kluster.lib.secret import Secret
 
@@ -60,7 +61,7 @@ SECRET_STEM = 'AGE-SECRET-KEY-'
 PUBLIC_PREFIX = 'age1'
 
 
-class AgeError(RuntimeError):
+class AgeError(Refused):
     pass
 
 

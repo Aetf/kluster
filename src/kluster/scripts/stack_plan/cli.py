@@ -33,7 +33,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from kluster.lib import state_only
+from kluster.lib import Refused, state_only
 from kluster.lib.state_only import REFUSED
 from kluster.scripts.stack_plan import preview
 
@@ -85,7 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     stack: str = args.stack
     try:
         return plan(stack)
-    except (state_only.Unreadable, preview.Stopped, OSError) as exc:
+    # An `OSError` is a `pulumi` that does not start, or the event log in its
+    # temporary directory.
+    except (Refused, OSError) as exc:
         log.error('no answer for %s: %s', stack, exc)
         return NO_ANSWER
     except preview.Signalled as signalled:

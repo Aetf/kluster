@@ -431,13 +431,13 @@ def test_a_manifest_whose_digest_differs_is_refused(monkeypatch: pytest.MonkeyPa
     The refusal names the pin's key and both digests, since what the caller
     has to decide is which of the two is wrong.
     """
+    from kluster.lib import Refused
     from kluster.lib.release_assets import fetch_manifest
-    from kluster.lib.source_files import PinnedDigestMismatch
 
     altered = ASSET.replace(b'gateways', b'gatewayz')
     _ = serve(monkeypatch, altered)
 
-    with pytest.raises(PinnedDigestMismatch, match='versions:manifest-gateway-api') as refused:
+    with pytest.raises(Refused, match='versions:manifest-gateway-api') as refused:
         _ = fetch_manifest(MANIFEST)
     assert hashlib.sha256(altered).hexdigest() in str(refused.value)
     assert MANIFEST.sha256 in str(refused.value)

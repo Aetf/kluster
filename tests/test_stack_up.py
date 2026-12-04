@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from kluster.lib import Refused
+from kluster.lib.state_backend import table
 from kluster.scripts import stack_up
 from kluster.scripts.state_backend import locks
 
@@ -174,3 +176,26 @@ def test_a_release_that_raises_fails_the_step_by_name_and_keeps_pulumis_status(
     assert status == 4
     assert f'::error::the lock this run took on {STACK} may be left' in capsys.readouterr().out
     assert 'PermissionError' in caplog.text
+
+
+@pytest.mark.parametrize('refusal', [table.StateError, Refused])
+def test_a_release_refused_says_so_in_one_line_and_keeps_pulumis_status(
+    setup: Setup,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+    refusal: type[Exception],
+) -> None:
+    """A release refused, as one with no client bundle in the slot is, is its sentence and not a traceback."""
+
+    def refused(stack: str, start: locks.Start, bundle: Path) -> bool:
+        raise refusal(f'no client bundle at {bundle}')
+
+    monkeypatch.setattr(stack_up, 'release', refused)
+
+    status, _ = setup.run('--stack', STACK, up_exit=0)
+
+    assert status == 1
+    assert f'::error::the lock this run took on {STACK} may be left' in capsys.readouterr().out
+    [record] = [record for record in caplog.records if 'no client bundle at' in record.getMessage()]
+    assert record.exc_info is None

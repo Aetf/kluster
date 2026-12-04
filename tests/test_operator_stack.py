@@ -72,7 +72,16 @@ from memory_keyring import MemoryKeyring, installed
 from scratch_projects import cli_directories
 
 from kluster import conventions
-from kluster.lib import acquisition, bundle, pulumi_cli, pulumi_engine, stack_environment, state_only, workstation
+from kluster.lib import (
+    Refused,
+    acquisition,
+    bundle,
+    pulumi_cli,
+    pulumi_engine,
+    stack_environment,
+    state_only,
+    workstation,
+)
 from kluster.lib.state_backend import permission, settings, state, table
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import derived, escrow
@@ -565,7 +574,7 @@ def test_a_passthrough_that_does_not_name_its_command_first_starts_no_pulumi(
     fake = FakePulumi()
     run = _open('github', repository.checkout, pulumi=fake, base=AMBIENT)
 
-    with pytest.raises(driver.Refused):
+    with pytest.raises(Refused):
         _ = run.passthrough(args)
     assert fake.streamed == []
 
@@ -665,7 +674,7 @@ def test_a_passed_through_import_is_refused_for_a_committed_stack(
     fake = FakePulumi()
     run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT)
 
-    with pytest.raises(driver.Refused) as refused:
+    with pytest.raises(Refused) as refused:
         _ = run.passthrough(args)
     assert ' '.join(args) in str(refused.value)
     assert fake.streamed == []
@@ -809,7 +818,7 @@ def _step(op: str) -> dict[str, Any]:
 def test_a_preview_whose_plan_cannot_be_read_is_refused(printed: str) -> None:
     # "Nothing planned" is the answer that stays quiet, so every way the
     # events stop saying what was planned refuses instead.
-    with pytest.raises(preview.Unreadable):
+    with pytest.raises(Refused):
         _ = preview.read_preview(printed)
 
 
@@ -992,7 +1001,7 @@ def test_a_preview_without_a_refresh_that_does_not_say_what_an_up_writes_is_refu
     run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     for command in (run.plan, lambda: run.up(yes=True)):
-        with pytest.raises(driver.Refused) as refused:
+        with pytest.raises(Refused) as refused:
             _ = command()
 
         assert naming in str(refused.value)
@@ -2690,7 +2699,7 @@ def test_replace_with_no_one_instance_to_name_is_refused_before_any_up(
 ) -> None:
     fake = FakePulumi(printed=_planned(*boxes, *_address('ocid1.privateip.box')))
 
-    with pytest.raises(appliance.Refused):
+    with pytest.raises(Refused):
         _ = _appliance(repository, fake).up(yes=True, replace=True)
     assert fake.ups() == []
 
@@ -2701,7 +2710,7 @@ def test_a_create_beside_a_held_address_is_refused_whatever_the_flags(repository
     # one: another workstation's launch, or a box the stack never declared.
     fake = FakePulumi(printed=_planned(_box('create', before=None), *_address('ocid1.privateip.elsewhere')))
 
-    with pytest.raises(appliance.Refused) as refused:
+    with pytest.raises(Refused) as refused:
         _ = _appliance(repository, fake).up(yes=True, force=force)
     assert 'ocid1.privateip.elsewhere' in str(refused.value)
 
@@ -2800,7 +2809,7 @@ def test_a_create_beside_an_imported_held_address_is_named_by_plan_and_refused_b
 
     assert run.plan() == driver.PLANNED
     assert any('ocid1.privateip.elsewhere' in message for message in caplog.messages)
-    with pytest.raises(appliance.Refused) as refused:
+    with pytest.raises(Refused) as refused:
         _ = run.up(yes=True, force=True)
     assert 'ocid1.privateip.elsewhere' in str(refused.value)
 
@@ -2905,7 +2914,7 @@ def test_force_and_replace_are_the_appliances_alone(tmp_path: Path) -> None:
     run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
     for flags in ({'force': True}, {'replace': True}):
-        with pytest.raises(driver.Refused) as refused:
+        with pytest.raises(Refused) as refused:
             _ = run.up(yes=True, **flags)
         assert 'github' in str(refused.value)
     assert fake.streamed == []
@@ -2918,7 +2927,7 @@ def test_the_gate_reads_a_silent_backend_apart_from_a_missing_bundle(
     gate = appliance.Gate.for_checkout(checkout)
 
     # No bundle in the slot is this checkout's to repair, and the run refuses.
-    with pytest.raises(appliance.Refused) as refusal:
+    with pytest.raises(table.StateError) as refusal:
         _ = gate.backend()
     assert _writes_the_operator_bundle(refusal.value)
 
@@ -3139,7 +3148,7 @@ def test_a_replacement_of_an_adopted_resource_is_refused_before_up_naming_it(
     # -- the terminate of the box among them on the cutover's run.
     fake = FakePulumi(printed=_planned(*events, *_address('')))
 
-    with pytest.raises(appliance.Refused) as refused:
+    with pytest.raises(Refused) as refused:
         _ = _appliance(repository, fake).up(yes=True, force=True)
     assert IMPORTED_URN in str(refused.value)
 
@@ -3191,7 +3200,7 @@ def test_a_checkout_with_no_bundle_is_refused_before_anything_runs(repository: R
     run = _open(STATE_BACKEND, repository.checkout, pulumi=fake, base=AMBIENT)
 
     for act in (run.plan, lambda: run.up(yes=True)):
-        with pytest.raises(appliance.Refused) as refusal:
+        with pytest.raises(table.StateError) as refusal:
             _ = act()
         assert _writes_the_operator_bundle(refusal.value)
     assert fake.streamed == []

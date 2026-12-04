@@ -82,6 +82,19 @@ they can read. This is runtime output, not documentation, so the
 as-built rule of [README.md](README.md) does not reach it: it describes
 the process as it happens, where docs and comments describe what is.
 
+**A refusal reaches the operator as one line.** A refusal a script's
+`main` can receive derives from `kluster.lib.Refused`, and its message is
+a sentence for the operator that says what is wrong and, where there is
+one, the repair. A `main` that some call can reach a refusal through
+catches `Refused` by that one name, and names beside it only what code
+that cannot import `kluster.lib` raises: the standard library, a third
+party, `kluster.conventions` (below `lib` in the layering), and a
+program that runs with no code of this repository beside it
+(`lib.state_backend.table`), each for a call that raises it. It turns
+what it catches into one line and its own refusal exit status, never a
+traceback. A refusal type keeps a built-in base beside `Refused` only
+where an `except` of that built-in must receive it.
+
 **Long literals are not code.** Another program's configuration
 language (a config file, a rules program) lives in a file beside the
 module, loaded by the shared mechanism — string literals in Python are

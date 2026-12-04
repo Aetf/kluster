@@ -77,7 +77,7 @@ from typing import Any
 
 import promql_parser
 
-from kluster import conventions
+from kluster import conventions, lib
 from kluster.lib.monitoring.jobs import SCRAPE_INTERVAL
 from kluster.lib.monitoring.readings import (
     CONTROL_PLANE,
@@ -99,7 +99,6 @@ __all__ = (
     'Judged',
     'Line',
     'Period',
-    'QueryFailed',
     'Refused',
     'Value',
     'Verdict',
@@ -121,12 +120,8 @@ _PERCENTILE = 0.99
 _SHORT_GAP = dt.timedelta(minutes=2)
 
 
-class Refused(ValueError):
+class Refused(lib.Refused):
     """Arguments the gate judges nothing under."""
-
-
-class QueryFailed(RuntimeError):
-    """The history store did not answer a query with a result."""
 
 
 # -- Times -----------------------------------------------------------------------------
@@ -274,7 +269,7 @@ def _seconds(at: dt.datetime) -> str:
 def _result(api: Api, path: str, query: Mapping[str, str]) -> list[Any]:
     answer = json.loads(api.get(history(f'{path}?{urllib.parse.urlencode({**query, "nocache": "1"})}')))
     if answer.get('status') != 'success':
-        raise QueryFailed(f'{path} answered {answer.get("errorType")}: {answer.get("error")}')
+        raise lib.Refused(f'{path} answered {answer.get("errorType")}: {answer.get("error")}')
     return answer['data']['result']
 
 

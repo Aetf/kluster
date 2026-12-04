@@ -27,6 +27,7 @@ from typing import NoReturn, cast
 from urllib import error as urllib_error
 from urllib import request as urllib_request
 
+from kluster.lib import Refused
 from kluster.lib.state_backend import committed, settings
 
 from ..credentials import workstation
@@ -35,7 +36,7 @@ from . import config
 log = logging.getLogger(__name__)
 
 
-class DocumentIncomplete(RuntimeError):
+class DocumentIncomplete(Refused):
     """A document another project publishes lacks a field this program reads.
 
     The FCOS stream metadata and the registry's token answer are both other
@@ -45,7 +46,7 @@ class DocumentIncomplete(RuntimeError):
     """
 
 
-class DigestMissing(RuntimeError):
+class DigestMissing(Refused):
     """The registry answered a manifest request without saying which digest it serves.
 
     An empty answer would otherwise be logged as a resolution, and the check

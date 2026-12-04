@@ -20,15 +20,19 @@ from __future__ import annotations
 from pathlib import Path
 from typing import cast
 
+from kluster.lib import Refused
+
 __all__ = ('ShapeRefused', 'lines', 'strings', 'text')
 
 
-class ShapeRefused(TypeError):
+class ShapeRefused(Refused, TypeError):
     """A configuration value refused for its shape, by name and never by value.
 
-    A `TypeError`, as every refusal of a shape here is. Its sentence names the
-    value as the caller gave it, what the value was instead, and, for a list,
-    the 1-based position of the entry at fault.
+    A `TypeError` as well, as every refusal of a shape here is, so that a
+    reader that turns a `TypeError` of a value's shape into a refusal of its
+    own receives it. Its sentence names the value as the caller gave it, what
+    the value was instead, and, for a list, the 1-based position of the entry
+    at fault.
     """
 
 

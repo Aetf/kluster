@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any, Protocol, cast
 
 from kluster import conventions
-from kluster.lib import bundle, pulumi_cli, stack_environment, state_only, workstation
+from kluster.lib import Refused, bundle, pulumi_cli, stack_environment, state_only, workstation
 from kluster.lib.state_backend import permission
 from kluster.scripts import manual_run
 from kluster.scripts.operator_stack import appliance, checkpoint, progress
@@ -77,10 +77,6 @@ BACKEND_SILENT = 4
 #: flag's own help names. The events are what carry the steps as they are
 #: planned, with the outputs a refresh or an import read.
 STREAMING_JSON_ENV = 'PULUMI_ENABLE_STREAMING_JSON_PREVIEW'
-
-
-class Refused(RuntimeError):
-    """The run would not start, or a preview did not say what it planned."""
 
 
 class Pulumi(Protocol):

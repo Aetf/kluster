@@ -50,7 +50,7 @@ from renovate_text import (
 )
 from tqdm import tqdm
 
-from kluster.lib import source_files
+from kluster.lib import Refused, source_files
 from kluster.lib.versions import CHART, MANIFEST, SOURCE, ChartPin, Floor, ProjectFile, Versions, read_project
 from kluster.scripts.update_crds import cli, pins, record, sources, values
 from kluster.scripts.update_crds.values import (
@@ -220,7 +220,7 @@ def test_select_crds_refuses_a_shared_python_name_with_no_one_camel_case_spellin
 """
     )
 
-    with pytest.raises(RuntimeError, match=r'widgets\.example\.com.*podIP, podIp.*pod_ip'):
+    with pytest.raises(Refused, match=r'widgets\.example\.com.*podIP, podIp.*pod_ip'):
         _ = sources.select_crds([document])
 
 
@@ -239,7 +239,7 @@ def test_select_crds_refuses_a_shared_python_name_with_no_one_camel_case_spellin
     ],
 )
 def test_select_crds_refuses_a_definition_without_a_name_or_a_group(document: str) -> None:
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.select_crds([document])
 
 
@@ -262,7 +262,7 @@ def test_yaml_file_urls_refuses_an_answer_that_is_not_a_listing() -> None:
     A rate-limited contents call answers an object. `{}`, read as a listing,
     would select no files from the directory and refuse nothing.
     """
-    with pytest.raises(RuntimeError) as refused:
+    with pytest.raises(Refused) as refused:
         _ = sources.yaml_file_urls({}, what='example/repo@v1:crds')
     assert 'example/repo@v1:crds' in str(refused.value)
 
@@ -279,13 +279,13 @@ def test_yaml_file_urls_skips_the_entries_that_are_not_files() -> None:
 
 def test_yaml_file_urls_names_the_yaml_entry_that_has_no_download_url() -> None:
     """Demanded of the files that survive the filter, and of nothing else."""
-    with pytest.raises(RuntimeError) as refused:
+    with pytest.raises(Refused) as refused:
         _ = sources.yaml_file_urls([{'name': 'widget.yaml', 'download_url': None}], what='example/repo@v1:crds')
     assert 'widget.yaml' in str(refused.value)
 
 
 def test_yaml_file_urls_names_the_directory_when_an_entry_has_no_name() -> None:
-    with pytest.raises(RuntimeError) as refused:
+    with pytest.raises(Refused) as refused:
         _ = sources.yaml_file_urls([{'download_url': 'https://example.com/widget.yaml'}], what='example/repo@v1:crds')
     assert 'example/repo@v1:crds' in str(refused.value)
 
@@ -610,7 +610,7 @@ def test_a_declared_pass_through_whose_definition_the_chart_does_not_ship_stops_
     (directory / 'crds').mkdir()
     _ = (directory / 'crds' / 'crd.yaml').write_text(PASSED_THROUGH_DEFINITION)
 
-    with pytest.raises(LookupError):
+    with pytest.raises(Refused):
         read_chart(directory)
 
 
@@ -653,7 +653,7 @@ def test_a_declared_template_read_below_a_key_the_chart_lacks_stops_the_read(
     """An entry a bump left behind is refused rather than opening a key the chart dropped."""
     monkeypatch.setattr(values, 'TEMPLATE_READ', {'stack': {('resource', 'limits'): True}})
 
-    with pytest.raises(LookupError):
+    with pytest.raises(Refused):
         read_chart(_commented_chart(tmp_path / 'stack'))
 
 
@@ -869,7 +869,7 @@ def test_a_chart_whose_operator_is_below_its_floor_is_refused_by_name(app_versio
     is the chart's `appVersion`, which the refusal names beside the document
     stating the floor.
     """
-    with pytest.raises(RuntimeError, match='versions:chart-cloudnative-pg') as refused:
+    with pytest.raises(Refused, match='versions:chart-cloudnative-pg') as refused:
         sources.check_floor(FLOORED, app_version)
     assert app_version in str(refused.value)
     assert 'cluster-infra.md §1 item 5' in str(refused.value)
@@ -1156,14 +1156,14 @@ _A_PIN = ChartPin(
 def test_a_chart_that_declares_no_app_version_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sources, '_helm', _helm_printing('name: widgets\nversion: 1.0.0\n'))
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.chart_app_version(tmp_path / 'helm', _A_PIN, workdir=tmp_path)
 
 
 def test_a_chart_that_unpacks_into_no_chart_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sources, '_helm', _helm_printing(''))
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.chart_value_paths(tmp_path / 'helm', _A_PIN, workdir=tmp_path)
 
 
@@ -1173,7 +1173,7 @@ def test_a_stack_file_with_no_config_block_overrides_nothing(tmp_path: Path) -> 
     _ = stack.write_text('encryptionsalt: v1:abc\n')
 
     assert sources.read_config(stack, required=False) == {}
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.read_config(stack)
 
 
@@ -1375,14 +1375,14 @@ def test_find_helm_refuses_another_release(tmp_path: Path, monkeypatch: pytest.M
     """A host's Helm 4, found on `PATH` by a run outside `mise x`, renders nothing."""
     _ = on_path(monkeypatch, tmp_path, reports='v4.0.0')
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.find_helm()
 
 
 def test_find_helm_refuses_a_path_without_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _ = on_path(monkeypatch, tmp_path, reports=None)
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.find_helm()
 
 
@@ -1403,7 +1403,7 @@ def test_a_pin_of_another_shape_is_refused(entry: str, tmp_path: Path, monkeypat
     monkeypatch.setattr(sources.workstation, 'repo_root', lambda: tmp_path)
     _ = (tmp_path / 'mise.toml').write_text(f'[tools]\nhelm = {entry}\n')
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.pinned_helm_version()
 
 
@@ -1564,7 +1564,7 @@ def test_a_chart_renders_for_the_release_the_pinned_talos_defaults_to(probe: Cha
 def test_a_listing_without_the_api_server_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     talosctl_naming(tmp_path / 'bin', monkeypatch, release=FLEET, images='registry.k8s.io/etcd:v3.6.0\n')
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.kube_version(talos=FLEET)
 
 
@@ -1577,14 +1577,14 @@ def test_kube_version_refuses_another_talos_release(tmp_path: Path, monkeypatch:
         images='registry.k8s.io/kube-apiserver:v1.35.0\n',
     )
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.kube_version(talos=FLEET)
 
 
 def test_a_path_without_talosctl_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('PATH', str(tmp_path))
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.kube_version(talos=FLEET)
 
 
@@ -1693,7 +1693,7 @@ def test_a_project_whose_entry_names_no_one_manifest_is_refused(tmp_path: Path, 
     project = tmp_path / 'Pulumi.yaml'
     _ = project.write_text(json.dumps({'name': 'p', 'packages': packages}))
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(Refused):
         _ = sources.bundle_path(project)
 
 
@@ -1867,15 +1867,21 @@ def test_a_failed_install_leaves_pyproject_as_it_was_and_locks_nothing(
     assert (project / 'pyproject.toml').read_text() == PYPROJECT
 
 
-def test_a_run_with_no_pulumi_on_path_is_refused_before_it_reads_anything(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_run_with_no_pulumi_on_path_is_refused_in_one_line_before_it_reads_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The render is minutes of network a missing CLI would throw away, so the CLI is asked for first."""
+    """The render is minutes of network a missing CLI would throw away, so the CLI is asked for first.
+
+    The refusal is the run's one line and exit 1, not a traceback; the project
+    file it names does not exist, so a run that read it first would fail on
+    that instead.
+    """
     monkeypatch.setenv('PATH', str(tmp_path))
     missing = tmp_path / 'no-such-project.yaml'
 
-    with pytest.raises(RuntimeError):
-        _ = cli.main(['--project', str(missing)])
+    assert cli.main(['--project', str(missing)]) == 1
+
+    assert 'no `pulumi` on PATH' in capsys.readouterr().out
 
 
 def test_a_run_from_a_bundle_writes_the_selection_where_the_entry_names_it_and_regenerates(

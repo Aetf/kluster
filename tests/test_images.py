@@ -46,6 +46,7 @@ from packaging.utils import canonicalize_name
 from renovate_text import Json5Object, allowed_versions, as_python_spells_it, custom_manager, renovate_config
 from workflow_files import Condition, mapping, read_workflow, workflow_on
 
+from kluster.lib import Refused
 from kluster.lib.state_backend import settings
 from kluster.scripts import images
 
@@ -479,7 +480,7 @@ def test_a_change_to_the_machinery_runs_the_workflow() -> None:
 
 
 def test_the_selection_run_by_path_writes_its_output(tmp_path: Path) -> None:
-    """The job has no environment of this project's: the script runs on the standard library alone.
+    """The job has no environment of this project's: the script runs on the standard library and `kluster.lib`.
 
     Run as the job runs it, by path under `python3 -I -S`, and its output is
     the JSON array the matrices read.
@@ -538,7 +539,7 @@ def test_a_tag_the_registry_does_not_know_reads_as_unpublished() -> None:
 
 def test_a_registry_that_does_not_answer_stops_the_job() -> None:
     """Fail closed: read as absent, an outage would push over whatever the tag serves."""
-    with pytest.raises(images.Refused, match='i/o timeout'):
+    with pytest.raises(Refused, match='i/o timeout'):
         _ = images.published(_registry('unreachable', []), 'ghcr.io/o/i:t-0')
 
 

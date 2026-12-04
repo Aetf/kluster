@@ -33,7 +33,7 @@ import requests
 from ruamel.yaml import YAML
 from tqdm import tqdm
 
-from kluster.lib import stack_environment, workstation
+from kluster.lib import Refused, stack_environment, workstation
 from kluster.lib.versions import ChartPin
 from kluster.scripts import manual_run
 from kluster.scripts.update_crds import pins, spellings
@@ -115,7 +115,7 @@ def pinned_helm_version() -> str:
     pinned: object = tomllib.loads(path.read_text())['tools'].get(HELM)
     version = cast('dict[str, object]', pinned).get('version') if isinstance(pinned, dict) else pinned
     if not isinstance(version, str) or not version:
-        raise RuntimeError(f'the `{HELM}` entry of {path} is {pinned!r}, neither a version nor a table carrying one')
+        raise Refused(f'the `{HELM}` entry of {path} is {pinned!r}, neither a version nor a table carrying one')
     return f'v{version}'
 
 
@@ -133,10 +133,10 @@ def find_helm() -> Path:
     pinned = pinned_helm_version()
     located = shutil.which(HELM)
     if located is None:
-        raise RuntimeError(f'no `{HELM}` on PATH; run under `mise x --`, which puts the {pinned} mise.toml pins there')
+        raise Refused(f'no `{HELM}` on PATH; run under `mise x --`, which puts the {pinned} mise.toml pins there')
     found = sp.check_output([located, 'version', '--template', '{{.Version}}'], text=True).strip()
     if found != pinned:
-        raise RuntimeError(
+        raise Refused(
             f'the `{HELM}` on PATH, {located}, is {found}, not the {pinned} mise.toml pins; run under `mise x --`'
         )
     log.info(f'{HELM} {found}: {located}')
@@ -171,7 +171,7 @@ def kube_version(*, talos: str) -> str:
     """
     located = shutil.which(TALOSCTL)
     if located is None:
-        raise RuntimeError(
+        raise Refused(
             f'no `{TALOSCTL}` on PATH to read the Kubernetes release from; run under `mise x --`, '
             f'which puts the {talos} mise.toml pins there'
         )
@@ -179,14 +179,14 @@ def kube_version(*, talos: str) -> str:
     reported = _TALOS_CLIENT.search(client)
     found = None if reported is None else reported[1]
     if found != talos:
-        raise RuntimeError(
+        raise Refused(
             f"the `{TALOSCTL}` on PATH, {located}, is {found or 'no Talos release'}, not the fleet's {talos} "
             f'(versions:talos); run under `mise x --`'
         )
     images = sp.check_output([located, 'images', 'default'], text=True)
     default = _KUBE_APISERVER.search(images)
     if default is None:
-        raise RuntimeError(f'`{located} images default` names no kube-apiserver image:\n{images}')
+        raise Refused(f'`{located} images default` names no kube-apiserver image:\n{images}')
     log.info(f'Rendering for Kubernetes {default[1]}, the release Talos {talos} defaults to')
     return default[1]
 
@@ -206,7 +206,7 @@ def read_config(path: Path, *, required: bool = True) -> dict[str, object]:
     if config is None and not required:
         return {}
     if not isinstance(config, dict):
-        raise RuntimeError(f'{path} has no `config:` block')
+        raise Refused(f'{path} has no `config:` block')
     return cast('dict[str, object]', config)
 
 
@@ -229,7 +229,7 @@ def bundle_path(path: Path) -> Path:
     entry = packages.get(EXTENSION) if isinstance(packages, dict) else None
     extensions = entry.get('extensions') if isinstance(entry, dict) else None
     if not isinstance(extensions, list):
-        raise RuntimeError(f'{path} has no `packages:` entry `{EXTENSION}` carrying `extensions:`')
+        raise Refused(f'{path} has no `packages:` entry `{EXTENSION}` carrying `extensions:`')
     manifests = [
         value
         for item in extensions
@@ -238,7 +238,7 @@ def bundle_path(path: Path) -> Path:
         if key == MANIFEST_PARAMETER and separator and value
     ]
     if len(manifests) != 1:
-        raise RuntimeError(
+        raise Refused(
             f'the `packages:` entry `{EXTENSION}` of {path} names {len(manifests)} `{MANIFEST_PARAMETER}=` paths, not one'
         )
     return path.parent / manifests[0]
@@ -303,7 +303,7 @@ def chart_app_version(helm: Path, pin: ChartPin, *, workdir: Path) -> str:
     metadata = _yaml().load(_helm(helm, ['show', 'chart', *_chart_location(pin)], workdir=workdir))
     app_version = metadata.get('appVersion') if isinstance(metadata, dict) else None
     if not isinstance(app_version, str) or not app_version:
-        raise RuntimeError(f'chart {pin.name} {pin.version} declares no appVersion')
+        raise Refused(f'chart {pin.name} {pin.version} declares no appVersion')
     return app_version
 
 
@@ -315,7 +315,7 @@ def chart_value_paths(helm: Path, pin: ChartPin, *, workdir: Path) -> ValuePaths
     _ = _helm(helm, ['pull', *_chart_location(pin), '--untar', '--untardir', str(destination)], workdir=workdir)
     unpacked = [path for path in destination.iterdir() if (path / 'Chart.yaml').is_file()]
     if len(unpacked) != 1:
-        raise RuntimeError(f'chart {pin.name} {pin.version} unpacked into {len(unpacked)} charts, not one')
+        raise Refused(f'chart {pin.name} {pin.version} unpacked into {len(unpacked)} charts, not one')
     return read_chart(unpacked[0])
 
 
@@ -348,7 +348,7 @@ def check_floor(pin: ChartPin, app_version: str) -> None:
     if floor is None:
         return
     if version_tuple(app_version) < version_tuple(floor.operator):
-        raise RuntimeError(
+        raise Refused(
             f'versions:chart-{pin.name} {pin.version} ships operator {app_version}, '
             f'below its floor {floor.operator}: {floor.document}'
         )
@@ -400,17 +400,17 @@ def yaml_file_urls(listing: object, *, what: str) -> list[str]:
     demanded only of the entries that survive the filter.
     """
     if not isinstance(listing, list):
-        raise RuntimeError(f'{what}: the contents API answered a {type(listing).__name__}, not a list of entries')
+        raise Refused(f'{what}: the contents API answered a {type(listing).__name__}, not a list of entries')
     urls: list[str] = []
     for entry in cast('list[Any]', listing):
         name = entry.get('name') if isinstance(entry, dict) else None
         if not isinstance(name, str) or not name:
-            raise RuntimeError(f'{what}: an entry carries no name, and is {entry!r}')
+            raise Refused(f'{what}: an entry carries no name, and is {entry!r}')
         if not name.endswith(YAML_SUFFIXES):
             continue
         url = entry.get('download_url')
         if not isinstance(url, str) or not url:
-            raise RuntimeError(f'{what}: the entry {name} carries no download_url, and is {entry!r}')
+            raise Refused(f'{what}: the entry {name} carries no download_url, and is {entry!r}')
         urls.append(url)
     return urls
 
@@ -431,9 +431,9 @@ def definition(document: dict[str, Any]) -> Definition:
     name = metadata.get('name') if isinstance(metadata, dict) else None
     group = spec.get('group') if isinstance(spec, dict) else None
     if not isinstance(name, str) or not name:
-        raise RuntimeError(f'a {CRD_KIND} document has no metadata.name, and holds {sorted(document)}')
+        raise Refused(f'a {CRD_KIND} document has no metadata.name, and holds {sorted(document)}')
     if not isinstance(group, str) or not group:
-        raise RuntimeError(f'{CRD_KIND} {name} has no spec.group')
+        raise Refused(f'{CRD_KIND} {name} has no spec.group')
     return Definition(name=name, group=group, document=document)
 
 

@@ -31,35 +31,15 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from kluster.lib import stack_environment
+from kluster.lib import Refused
 from kluster.lib.state_backend import state, table
 from kluster.scripts.credentials import escrow, oci_recovery, workstation
-from kluster.scripts.credentials.age import AgeError
-from kluster.scripts.credentials.escrow import EscrowError
-from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
-from kluster.scripts.credentials.masters import CredentialRejected
-from kluster.scripts.credentials.pulumi_config import SlotRefused
+from kluster.scripts.credentials.kdbx import KdbxStore
 from kluster.scripts.state_backend import config as appliance
 
 from . import fetch
 
 log = logging.getLogger(__name__)
-
-#: What `main` turns into one line and an exit status of 1, for the reason
-#: `state-backend`'s census of them gives: a refusal carries its repair, and a
-#: traceback buries it. A listing or a download B2 does not answer, or answers
-#: with an error, is a `fetch.SnapshotRefused`: the run is repeated, nothing
-#: having been written.
-REFUSALS = (
-    AgeError,
-    CredentialRejected,
-    EscrowError,
-    KdbxError,
-    SlotRefused,
-    fetch.SnapshotRefused,
-    stack_environment.EnvironmentRefused,
-    table.StateError,
-)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -148,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
                 return run_fetch(args)
             case _:  # pragma: no cover - argparse rejects everything else
                 raise ValueError(f'unhandled action {args.action}')
-    except REFUSALS as exc:
+    except (Refused, table.StateError) as exc:
         log.error('%s', exc)
         return 1
 

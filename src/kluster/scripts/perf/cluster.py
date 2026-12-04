@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Protocol
 
 from kluster import conventions
-from kluster.lib import pulumi_cli, stack_addresses, stack_environment
+from kluster.lib import Refused, pulumi_cli, stack_addresses, stack_environment
 from kluster.lib.monitoring.vmsingle import VMSINGLE_PORT, vmsingle_workload
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import oci_recovery
@@ -40,7 +40,6 @@ __all__ = (
     'Run',
     'Talos',
     'Talosctl',
-    'Unanswered',
     'control_planes',
     'etcd_metrics',
     'history',
@@ -59,10 +58,6 @@ TALOSCONFIG = Path('~/.talos/kluster')
 CALL_TIMEOUT = 10.0
 
 
-class Unanswered(RuntimeError):
-    """A call to the cluster failed, or did not finish within its bound."""
-
-
 class Run(Protocol):
     """How a client is run: its arguments and standard input, its standard output back. Substituted in tests."""
 
@@ -70,7 +65,7 @@ class Run(Protocol):
 
 
 def run_command(argv: Sequence[str], *, stdin: bytes | None, timeout: float) -> bytes:
-    """Run `argv`, returning its standard output; `Unanswered` with its last line of error where it fails or overruns.
+    """Run `argv`, returning its standard output; refused with its last line of error where it fails or overruns.
 
     In a session of its own, so the Ctrl-C that stops a recording reaches the
     recorder alone, and the reads under way answer before it stops.
@@ -78,10 +73,10 @@ def run_command(argv: Sequence[str], *, stdin: bytes | None, timeout: float) -> 
     try:
         done = sp.run(argv, input=stdin, capture_output=True, timeout=timeout, check=False, start_new_session=True)
     except sp.TimeoutExpired as exc:
-        raise Unanswered(f'`{argv[0]}` did not answer within {timeout:g}s and was stopped') from exc
+        raise Refused(f'`{argv[0]}` did not answer within {timeout:g}s and was stopped') from exc
     if done.returncode != 0:
         said = done.stderr.decode(errors='replace').strip().splitlines()
-        raise Unanswered(f'`{argv[0]}` exited {done.returncode}: {said[-1] if said else "with nothing on stderr"}')
+        raise Refused(f'`{argv[0]}` exited {done.returncode}: {said[-1] if said else "with nothing on stderr"}')
     return done.stdout
 
 

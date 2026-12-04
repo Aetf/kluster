@@ -22,7 +22,7 @@ from typing import Literal, cast
 
 import pulumi
 
-from kluster.lib import stack_outputs
+from kluster.lib import Refused, stack_outputs
 
 __all__ = (
     'Family',
@@ -37,7 +37,7 @@ __all__ = (
 type Family = Literal[4, 6]
 
 
-class UnusableAddressOutput(ValueError):
+class UnusableAddressOutput(Refused):
     """A stack output read for an address, or a mapping of them, holds something that is not one.
 
     Its message names the output, the family read from it, the entry at fault

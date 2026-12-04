@@ -35,6 +35,7 @@ from peer_listings import PEERS, addresses, peer, zerotier_stand_ins
 from workflow_files import GITHUB, github_name, mapping, read_workflow, workflow_jobs, workflows_and_actions
 
 from kluster import conventions
+from kluster.lib import Refused
 from kluster.scripts import zt_reading
 
 ACTION = GITHUB / 'actions' / 'zerotier' / 'action.yml'
@@ -191,7 +192,7 @@ class Host:
         return zt_reading.Runner(run=run, connects=connects, now=lambda: self.now, sleep=sleep)
 
 
-def _error(unmet: pytest.ExceptionInfo[zt_reading.Unmet]) -> str:
+def _error(unmet: pytest.ExceptionInfo[Refused]) -> str:
     return str(unmet.value)
 
 
@@ -281,7 +282,7 @@ def test_a_service_that_never_answers_fails_the_join_naming_it_and_is_never_join
     """The install having used the whole budget, the wait tries once and fails rather than starting over."""
     host = Host(answer=_service(answers_from=None))
 
-    with pytest.raises(zt_reading.Unmet) as unmet:
+    with pytest.raises(Refused) as unmet:
         zt_reading.join(host.runner(), NETWORK_ID, 'an identity', START)
 
     assert re.search(r'\bZeroTier service\b.*\bcontrol port\b', _error(unmet)), _error(unmet)
@@ -299,7 +300,7 @@ def test_a_failed_step_of_the_join_names_its_error_output_and_never_the_identity
         complaints={written: 'tee: read-only file system\n'},
     )
 
-    with pytest.raises(zt_reading.Unmet) as unmet:
+    with pytest.raises(Refused) as unmet:
         zt_reading.join(host.runner(), NETWORK_ID, secret, AHEAD)
 
     assert 'read-only file system' in _error(unmet), _error(unmet)
@@ -310,7 +311,7 @@ def test_a_join_the_service_refuses_fails_with_its_answer() -> None:
     refusal = '400 join invalid network id'
     host = Host(answer=_service(answers_from=1, join_answer=refusal))
 
-    with pytest.raises(zt_reading.Unmet) as unmet:
+    with pytest.raises(Refused) as unmet:
         zt_reading.join(host.runner(), NETWORK_ID, 'an identity', AHEAD)
 
     assert refusal in _error(unmet), _error(unmet)
@@ -413,7 +414,7 @@ def test_a_spent_deadline_ends_the_wait_in_an_error_naming_the_targets_and_the_s
     host = Host()
     targets = f'{FIRST} {SECOND}'
 
-    with pytest.raises(zt_reading.Unmet) as unmet:
+    with pytest.raises(Refused) as unmet:
         if variable == 'every':
             zt_reading.wait(host.runner(), targets, '', START)
         else:
@@ -438,7 +439,7 @@ def test_the_error_names_the_target_that_never_answered_and_not_the_one_that_did
     """
     host = Host(answers_from={FIRST: 1})
 
-    with pytest.raises(zt_reading.Unmet) as unmet:
+    with pytest.raises(Refused) as unmet:
         zt_reading.wait(host.runner(), f'{FIRST} {SECOND}', '', START)
 
     assert _reached(capsys.readouterr().out) == [f'{FIRST} reachable after 1 attempts, S s']
@@ -450,7 +451,7 @@ def test_the_waits_peer_listing_goes_through_the_filter(capsys: pytest.CaptureFi
     """The wait prints the listing every ten rounds while a target has not answered, and the log shows none of it raw."""
     host = Host(answer=lambda command: (0, PEERS) if command == 'sudo zerotier-cli peers' else SILENT)
 
-    with pytest.raises(zt_reading.Unmet):
+    with pytest.raises(Refused):
         zt_reading.wait(host.runner(), FIRST, '', START + 40)
 
     # The target's own address is the run's to print; the listing's are not.
@@ -532,7 +533,7 @@ def test_a_next_hop_on_no_link_by_the_deadline_fails_the_join_naming_it(off_link
     """The join fails at this step, before the stack runs, and installs nothing."""
     host = Host(answer=_kernel(off_link=off_link))
 
-    with pytest.raises(zt_reading.Unmet) as unmet:
+    with pytest.raises(Refused) as unmet:
         zt_reading.install_routes(host.runner(), ROUTES, START)
 
     assert '198.51.100.1' in _error(unmet), _error(unmet)
@@ -544,7 +545,7 @@ def test_a_line_that_is_not_a_route_is_refused_by_its_text_before_any_route_is_i
     """A malformed second line would otherwise leave the first installed and the second silently dropped."""
     host = Host(answer=_kernel(off_link=0))
 
-    with pytest.raises(zt_reading.Unmet) as unmet:
+    with pytest.raises(Refused) as unmet:
         zt_reading.install_routes(host.runner(), '192.0.2.3/32 via 198.51.100.1\n192.0.2.4/32 198.51.100.1\n', AHEAD)
 
     assert '192.0.2.4/32 198.51.100.1' in _error(unmet), _error(unmet)

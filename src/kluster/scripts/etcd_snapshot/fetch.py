@@ -61,6 +61,10 @@ directory of its own, created beside the destination and readable by the
 operator alone, and the file reaches the destination by a hard link only once
 every check has passed, so a destination that exists is never overwritten and
 a run that fails leaves no file there.
+
+**A fetch that cannot go on is refused** (`kluster.lib.Refused`) with what
+was found in place of what it needed, and never with a key or a byte of the
+snapshot.
 """
 
 from __future__ import annotations
@@ -79,7 +83,7 @@ from pathlib import Path
 from typing import cast
 
 from kluster import conventions
-from kluster.lib import bucket
+from kluster.lib import Refused, bucket
 from kluster.lib.state_backend import state
 from kluster.scripts.credentials import b2, derived
 
@@ -139,10 +143,6 @@ STATUS_PRINTED = re.compile(r'StatusCode: (\d{3}),')
 #: scope whose key this reads: the snapshots' read-only key.
 BACKUP_KEYS = conventions.PHYSICAL_OUTPUTS.backup_keys
 READER_SCOPE = conventions.ETCD_READER_SCOPE
-
-
-class SnapshotRefused(RuntimeError):
-    """A fetch that cannot go on, with what was found in its place; never a key or a byte of the snapshot."""
 
 
 @dataclass(frozen=True)
@@ -227,31 +227,31 @@ def _rclone(arguments: Sequence[str], environment: Mapping[str, str], *, what: s
     try:
         done = subprocess.run([RCLONE, *arguments], env=dict(environment), capture_output=True, text=True, check=False)
     except FileNotFoundError as exc:
-        raise SnapshotRefused(f'{RCLONE} is not on PATH: mise.toml pins it, so run this under `mise x`') from exc
+        raise Refused(f'{RCLONE} is not on PATH: mise.toml pins it, so run this under `mise x`') from exc
     if done.returncode == 0:
         return done.stdout
     said = [line for line in done.stderr.splitlines() if line.strip()]
     last = said[-1] if said else 'no output'
     if done.returncode == NOTHING_READ:
-        raise SnapshotRefused(f'the bucket no longer holds {what}: {RCLONE} read nothing')
+        raise Refused(f'the bucket no longer holds {what}: {RCLONE} read nothing')
     if {int(status) for status in STATUS_PRINTED.findall(done.stderr)} & REFUSED_STATUSES:
-        raise SnapshotRefused(f'{refused}: {last}')
-    raise SnapshotRefused(f'{what} failed with exit {done.returncode}: {last}')
+        raise Refused(f'{refused}: {last}')
+    raise Refused(f'{what} failed with exit {done.returncode}: {last}')
 
 
 def _listed(entry: object, *, versions: bool) -> Stored:
     """One entry of `rclone lsjson`: its path under the prefix and its modification time."""
     if not isinstance(entry, dict):
-        raise SnapshotRefused(f'`{RCLONE} lsjson` listed a {type(entry).__name__}, not an object')
+        raise Refused(f'`{RCLONE} lsjson` listed a {type(entry).__name__}, not an object')
     fields = cast('dict[str, object]', entry)
     listed, modified = fields.get('Path'), fields.get('ModTime')
     if not isinstance(listed, str) or not isinstance(modified, str):
-        raise SnapshotRefused(f'`{RCLONE} lsjson` listed an entry with no `Path` or no `ModTime`: {sorted(fields)}')
+        raise Refused(f'`{RCLONE} lsjson` listed an entry with no `Path` or no `ModTime`: {sorted(fields)}')
     current = VERSION_SUFFIX.sub('', listed, count=1) if versions else listed
     try:
         uploaded = dt.datetime.fromisoformat(modified)
     except ValueError as exc:
-        raise SnapshotRefused(f'`{RCLONE} lsjson` listed {listed} with the time {modified!r}') from exc
+        raise Refused(f'`{RCLONE} lsjson` listed {listed} with the time {modified!r}') from exc
     return Stored(name=f'{PREFIX}{current}', listed=listed, hidden=current != listed, uploaded=uploaded)
 
 
@@ -268,9 +268,9 @@ def _listing(environment: Mapping[str, str], *, versions: bool) -> tuple[Stored,
     try:
         parsed: object = json.loads(printed)
     except json.JSONDecodeError as exc:
-        raise SnapshotRefused(f'`{RCLONE} lsjson` printed no JSON for {what}') from exc
+        raise Refused(f'`{RCLONE} lsjson` printed no JSON for {what}') from exc
     if not isinstance(parsed, list):
-        raise SnapshotRefused(f'`{RCLONE} lsjson` printed a {type(parsed).__name__}, not a list, for {what}')
+        raise Refused(f'`{RCLONE} lsjson` printed a {type(parsed).__name__}, not a list, for {what}')
     return tuple(_listed(entry, versions=versions) for entry in cast('list[object]', parsed))
 
 
@@ -298,7 +298,7 @@ def choose(environment: Mapping[str, str], start: str = PREFIX) -> Stored:
     version where they hold none.
     """
     if not start.startswith(PREFIX):
-        raise SnapshotRefused(f'{start} is not under {PREFIX}, the one prefix the snapshots are written under')
+        raise Refused(f'{start} is not under {PREFIX}, the one prefix the snapshots are written under')
     what = f'the newest snapshot named {start}…'
 
     log.info('listing the current files under %s, for %s', PREFIX, what)
@@ -313,7 +313,7 @@ def choose(environment: Mapping[str, str], start: str = PREFIX) -> Stored:
         if found.hidden:
             log.info('%s is hidden: the version taken is the upload under its delete marker', found.name)
         return found
-    raise SnapshotRefused(f'no version of any file under {PREFIX} is {what}{_others(versions)}')
+    raise Refused(f'no version of any file under {PREFIX} is {what}{_others(versions)}')
 
 
 def download(environment: Mapping[str, str], stored: Stored, destination: Path) -> None:
@@ -342,12 +342,12 @@ def _tool(argv: Sequence[str], *, what: str) -> str:
     try:
         done = subprocess.run(list(argv), capture_output=True, text=True, timeout=TOOL_TIMEOUT, check=False)
     except FileNotFoundError as exc:
-        raise SnapshotRefused(f'{argv[0]} is not on PATH: mise.toml pins it, so run this under `mise x`') from exc
+        raise Refused(f'{argv[0]} is not on PATH: mise.toml pins it, so run this under `mise x`') from exc
     except subprocess.TimeoutExpired as exc:
-        raise SnapshotRefused(f'{what} did not finish within {TOOL_TIMEOUT} seconds') from exc
+        raise Refused(f'{what} did not finish within {TOOL_TIMEOUT} seconds') from exc
     if done.returncode != 0:
         said = [line for line in done.stderr.splitlines() if line.strip()]
-        raise SnapshotRefused(f'{what} failed with exit {done.returncode}: {said[-1] if said else "no output"}')
+        raise Refused(f'{what} failed with exit {done.returncode}: {said[-1] if said else "no output"}')
     return done.stdout
 
 
@@ -372,7 +372,7 @@ def check_hash(snapshot: Path, scratch: Path) -> None:
 def _whole(read: Mapping[str, object], field: str) -> int:
     value = read.get(field)
     if isinstance(value, bool) or not isinstance(value, int):
-        raise SnapshotRefused(f'`{ETCDUTL} snapshot status -w json` printed no whole number under {field!r}')
+        raise Refused(f'`{ETCDUTL} snapshot status -w json` printed no whole number under {field!r}')
     return value
 
 
@@ -382,9 +382,9 @@ def status(snapshot: Path) -> Status:
     try:
         parsed: object = json.loads(printed)
     except json.JSONDecodeError as exc:
-        raise SnapshotRefused(f'`{ETCDUTL} snapshot status -w json` printed no JSON') from exc
+        raise Refused(f'`{ETCDUTL} snapshot status -w json` printed no JSON') from exc
     if not isinstance(parsed, dict):
-        raise SnapshotRefused(f'`{ETCDUTL} snapshot status -w json` printed a {type(parsed).__name__}, not an object')
+        raise Refused(f'`{ETCDUTL} snapshot status -w json` printed a {type(parsed).__name__}, not an object')
     read = cast('dict[str, object]', parsed)
     return Status(
         hash=_whole(read, 'hash'),
@@ -411,12 +411,12 @@ def check_destination(destination: Path) -> Path:
     """
     target = destination.absolute()
     if target.exists() or target.is_symlink():
-        raise SnapshotRefused(f'{target} already exists; a fetch never overwrites a file')
+        raise Refused(f'{target} already exists; a fetch never overwrites a file')
     if not target.parent.is_dir():
-        raise SnapshotRefused(f'{target.parent} is no directory to write the snapshot into')
+        raise Refused(f'{target.parent} is no directory to write the snapshot into')
     checkout = working_copy(target.parent)
     if checkout is not None:
-        raise SnapshotRefused(
+        raise Refused(
             f'{target} lies in the working copy {checkout}, where version control would record the decrypted '
             'snapshot and every Secret in it; name a file outside any checkout, such as '
             '~/.talos/kluster-etcd-recover.snapshot'
@@ -436,7 +436,7 @@ def fetch(
     try:
         work = tempfile.mkdtemp(prefix='.etcd-snapshot-', dir=target.parent)
     except OSError as exc:
-        raise SnapshotRefused(f'no private directory could be made in {target.parent}: {exc.strerror}') from exc
+        raise Refused(f'no private directory could be made in {target.parent}: {exc.strerror}') from exc
     try:
         ciphertext = Path(work) / 'snapshot.age'
         plaintext = Path(work) / 'snapshot.db'
@@ -452,9 +452,9 @@ def fetch(
         try:
             os.link(plaintext, target)
         except FileExistsError as exc:
-            raise SnapshotRefused(f'{target} already exists; a fetch never overwrites a file') from exc
+            raise Refused(f'{target} already exists; a fetch never overwrites a file') from exc
         except OSError as exc:
-            raise SnapshotRefused(f'the snapshot could not be linked to {target}: {exc.strerror}') from exc
+            raise Refused(f'the snapshot could not be linked to {target}: {exc.strerror}') from exc
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return Fetched(stored=stored, status=read, path=target)

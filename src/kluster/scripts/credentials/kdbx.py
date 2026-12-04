@@ -45,7 +45,7 @@ from uuid import uuid4
 from pykeepass import PyKeePass, create_database
 from pykeepass.exceptions import CredentialsError
 
-from kluster.lib import acquisition
+from kluster.lib import Refused, acquisition
 from kluster.lib.acquisition import remembered
 from kluster.lib.secret import Secret
 
@@ -88,7 +88,7 @@ _NATIVE = ('Title', 'UserName', 'Password', 'URL', 'Notes')
 LINEAGE_PREFIX = 'kluster: successor of '
 
 
-class KdbxError(RuntimeError):
+class KdbxError(Refused):
     pass
 
 

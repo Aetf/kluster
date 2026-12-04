@@ -21,10 +21,8 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
-from kluster.lib import pulumi_cli, stack_addresses, workstation
+from kluster.lib import Refused, workstation
 from kluster.lib.monitoring.readings import READINGS
-from kluster.scripts import manual_run
-from kluster.scripts.credentials import pulumi_config
 from kluster.scripts.perf import cluster, exposition, gate, history, record
 
 log = logging.getLogger(__name__)
@@ -161,7 +159,7 @@ def _gate(arguments: gate.Arguments, api: cluster.Api, *, now: dt.datetime) -> i
     print(arguments, flush=True)
     try:
         judged = gate.judge(arguments, api, now=now)
-    except (gate.Refused, gate.QueryFailed, cluster.Unanswered) as exc:
+    except Refused as exc:
         log.error('nothing was judged: %s', exc)
         return REFUSED
     for line in judged.lines:
@@ -175,13 +173,8 @@ def _record(path: Path, talos: cluster.Talos, api: cluster.Api) -> int:
     log.info("reading the control planes from `physical`'s outputs")
     try:
         nodes = cluster.control_planes()
-    except (
-        pulumi_cli.PulumiRefused,
-        pulumi_config.MachineRefused,
-        manual_run.CheckRefused,
-        stack_addresses.UnusableAddressOutput,
-        ValueError,
-    ) as exc:
+    # A `ValueError` is the JSON decode of the output `physical` printed.
+    except (Refused, ValueError) as exc:
         log.error('no control planes to record: %s', exc)
         return REFUSED
     recorder = record.Recorder(nodes=nodes, talos=talos, api=api, keep=exposition.etcd_families(READINGS))
@@ -206,7 +199,10 @@ def _record(path: Path, talos: cluster.Talos, api: cluster.Api) -> int:
 def _import(path: Path, api: cluster.Api) -> int:
     try:
         imported = history.import_file(path, api)
-    except (exposition.NotRecorded, history.QueueNotDrained, cluster.Unanswered, OSError, ValueError) as exc:
+    # An `OSError` is the recording the operator named, unreadable; a
+    # `ValueError`, a number or a JSON answer the history store printed that
+    # does not decode.
+    except (Refused, OSError, ValueError) as exc:
         log.error('%s was not imported whole: %s', path, exc)
         return REFUSED
     for key in sorted(imported.written.keys() | imported.scraped.keys() | imported.imported.keys()):

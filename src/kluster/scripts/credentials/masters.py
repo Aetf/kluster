@@ -61,7 +61,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
-from kluster.lib import acquisition
+from kluster.lib import Refused, acquisition
 from kluster.lib.secret import Secret
 
 from . import kdbx, workstation
@@ -93,7 +93,7 @@ FILE = acquisition.FILE
 ENVIRONMENT = acquisition.ENVIRONMENT
 
 
-class CredentialRejected(RuntimeError):
+class CredentialRejected(Refused):
     """A provider refused a credential this code was handed.
 
     Distinct from a transport error: the call reached the API and the API said

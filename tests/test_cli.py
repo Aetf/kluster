@@ -16,13 +16,15 @@ where a leaf built without a handler would fail.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import inspect
 import io
+import logging
 import types
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pinned_tools
 import pytest
@@ -31,12 +33,16 @@ from keyring.backends import fail as fail_keyring
 from memory_keyring import MemoryKeyring, installed
 from memory_kit import MemoryKit
 
+from kluster import conventions
 from kluster.lib import acquisition, stack_environment
 from kluster.lib import workstation as lib_workstation
 from kluster.scripts.credentials import age, cli, devices, entries, escrow, kdbx, masters
 from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxStore
 
 PASSWORD = 'kit-password'
+
+#: The OCI metrics row's mint itself, which `Dispatch` replaces with a recorder.
+OCI_METRICS = cli.derived.oci_metrics
 
 
 @pytest.fixture
@@ -238,6 +244,40 @@ def dispatch(kit: KdbxStore, monkeypatch: pytest.MonkeyPatch) -> Iterator[Dispat
     recorder.install(monkeypatch, kit)
     with installed(recorder.store):
         yield recorder
+
+
+class _Declared:
+    """A stack the state backend holds, as a seal's check of it asks."""
+
+    def exists(self) -> bool:
+        return True
+
+
+def test_a_mint_into_a_compartment_conventions_records_no_ocid_for_is_one_line(
+    dispatch: Dispatch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The OCI metrics row's mint, before `physical` has created its compartment, is refused in one line.
+
+    The refusal is the `conventions` layer's, which cannot derive from
+    `kluster.lib.Refused`, so `main` names it beside the base.
+    """
+    tenancy = conventions.OCI_TENANCY
+    physical = dataclasses.replace(tenancy.compartments[conventions.PHYSICAL], ocid=None)
+    monkeypatch.setattr(
+        conventions,
+        'OCI_TENANCY',
+        dataclasses.replace(tenancy, compartments={**tenancy.compartments, conventions.PHYSICAL: physical}),
+    )
+    monkeypatch.setattr(cli.derived, 'oci_metrics', OCI_METRICS)
+    sealer = cli.sealing.Sealer(certificate='', open_stack=lambda _: cast('cli.pulumi_config.Stack', _Declared()))
+    monkeypatch.setattr(cli.sealing, 'cluster_sealer', dispatch.stub('sealing.cluster_sealer', sealer))
+    caplog.set_level(logging.ERROR)
+
+    assert cli.main(['derived', cli.derived.OCI_METRICS_ROW, 'mint']) == 1
+
+    [record] = caplog.records
+    assert 'compartment does not exist yet' in record.getMessage()
+    assert record.exc_info is None
 
 
 def test_a_seed_row_with_no_module_refuses_its_rotation_by_name(

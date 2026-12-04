@@ -69,6 +69,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from kluster import conventions
+from kluster.lib import Refused
 from kluster.lib.monitoring.jobs import ETCD_JOB, NODE_EXPORTER_JOB, SCRAPE_INTERVAL
 from kluster.lib.monitoring.readings import series
 from kluster.scripts.perf import exposition
@@ -82,7 +83,6 @@ __all__ = (
     'ROUND',
     'STRETCH_GAP',
     'Imported',
-    'QueueNotDrained',
     'import_file',
     'vmagent_pending',
 )
@@ -121,10 +121,6 @@ _VMAGENT = 'app.kubernetes.io/name=vmagent'
 _PENDING = 'vmagent_remotewrite_pending_data_bytes'
 
 
-class QueueNotDrained(RuntimeError):
-    """vmagent still holds data queued for the stores, so the history does not yet hold all the cluster scraped."""
-
-
 @dataclass
 class Imported:
     """What an import wrote and left out, per node and job."""
@@ -143,7 +139,7 @@ def vmagent_pending(api: Api) -> float:
     found = json.loads(api.get(f'/api/v1/namespaces/{namespace}/services?{query}'))
     services = found.get('items', [])
     if len(services) != 1:
-        raise QueueNotDrained(f'{len(services)} Services in {namespace} carry {_VMAGENT}, where vmagent has one')
+        raise Refused(f'{len(services)} Services in {namespace} carry {_VMAGENT}, where vmagent has one')
     (service,) = services
     ports = service['spec']['ports']
     port = next((port['port'] for port in ports if port.get('name') == 'http'), ports[0]['port'])
@@ -154,7 +150,7 @@ def vmagent_pending(api: Api) -> float:
         if line.startswith((f'{_PENDING}{{', f'{_PENDING} '))
     ]
     if not pending:
-        raise QueueNotDrained(f'vmagent reports no {_PENDING}, so whether its queue is drained is unknown')
+        raise Refused(f'vmagent reports no {_PENDING}, so whether its queue is drained is unknown')
     return sum(pending)
 
 
@@ -243,14 +239,14 @@ def import_file(path: Path, api: Api) -> Imported:
     log.info("reading vmagent's queue for the stores")
     pending = vmagent_pending(api)
     if pending > QUEUE_SLACK:
-        raise QueueNotDrained(
+        raise Refused(
             f'vmagent holds {pending:.0f} bytes queued for the stores, more than the {QUEUE_SLACK} it sends any '
             'moment; the history does not yet hold all the cluster scraped, so run the import again once it is drained'
         )
     spans = _spans(path)
     unknown = sorted({job for _, job in spans} - set(PROBES))
     if unknown:
-        raise exposition.NotRecorded(f'{path} records jobs `perf import` has no probe for: {", ".join(unknown)}')
+        raise Refused(f'{path} records jobs `perf import` has no probe for: {", ".join(unknown)}')
     judged: dict[tuple[str, str], _Judged] = {}
     for (node, job), span in sorted(spans.items()):
         log.info('reading where the history store already holds %s on %s', job, node)

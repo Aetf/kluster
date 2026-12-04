@@ -56,6 +56,8 @@ from pathlib import Path
 
 from ruamel.yaml import YAML
 
+from kluster.lib import Refused
+
 #: The separator a path's keys are joined with in the record.
 SEPARATOR = '.'
 
@@ -244,7 +246,7 @@ def _spec_schema(directory: Path, spec: CustomResourceSpec) -> Mapping[str, obje
                 found = schema.get('properties', {}).get('spec') if isinstance(schema, Mapping) else None
                 if isinstance(found, Mapping):
                     return found
-    raise LookupError(f'{directory.name} ships no definition of {spec.kind}.{spec.group} {spec.version} with a spec')
+    raise Refused(f'{directory.name} ships no definition of {spec.kind}.{spec.group} {spec.version} with a spec')
 
 
 def _read(directory: Path) -> dict[tuple[str, ...], bool]:
@@ -301,7 +303,7 @@ def _template_read(directory: Path, found: dict[tuple[str, ...], bool]) -> None:
     for path, free_form in TEMPLATE_READ.get(str(name), {}).items():
         parent = path[:-1]
         if parent and parent not in found:
-            raise LookupError(f'{directory.name} has no {SEPARATOR.join(parent)} to read {path[-1]} below')
+            raise Refused(f'{directory.name} has no {SEPARATOR.join(parent)} to read {path[-1]} below')
         found[path] = found.get(path, False) or free_form
 
 

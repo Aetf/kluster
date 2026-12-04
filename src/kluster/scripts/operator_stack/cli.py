@@ -25,9 +25,10 @@ import argparse
 import logging
 
 from kluster import conventions
-from kluster.lib import pulumi_cli, stack_environment, workstation
+from kluster.lib import Refused, workstation
+from kluster.lib.state_backend import table
 from kluster.scripts import manual_run
-from kluster.scripts.operator_stack import appliance, driver, preview
+from kluster.scripts.operator_stack import appliance, driver
 
 log = logging.getLogger(__name__)
 
@@ -86,14 +87,6 @@ def main(argv: list[str] | None = None) -> int:
                     return run.up(yes=bool(args.yes), force=bool(args.force), replace=bool(args.replace))
                 case _:
                     return run.passthrough(passed)
-    except (
-        driver.Refused,
-        appliance.Refused,
-        preview.Unreadable,
-        manual_run.CheckRefused,
-        pulumi_cli.PulumiRefused,
-        stack_environment.EnvironmentRefused,
-        workstation.WorkstationError,
-    ) as exc:
+    except (Refused, table.StateError) as exc:
         log.error('%s', exc)
         return driver.FAILED

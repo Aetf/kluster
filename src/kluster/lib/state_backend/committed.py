@@ -32,7 +32,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from kluster import conventions
+from kluster import conventions, lib
 from kluster.lib import config as lib_config
 
 from . import render, settings
@@ -74,7 +74,7 @@ _BACKUP_LABEL = re.compile(rf'{re.escape(BACKUP_LABEL_PREFIX)}/[1-9][0-9]*\Z')
 Check = Callable[[str, str], None]
 
 
-class Refused(ValueError):
+class Refused(lib.Refused):
     """A committed file is absent, or holds something its writer does not write."""
 
 

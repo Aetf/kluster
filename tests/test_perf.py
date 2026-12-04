@@ -53,7 +53,7 @@ import pytest
 
 from kluster import conventions
 from kluster.components.monitoring import stores
-from kluster.lib import pulumi_cli, stack_addresses, stack_environment
+from kluster.lib import Refused, pulumi_cli, stack_addresses, stack_environment
 from kluster.lib.monitoring.jobs import ETCD_JOB, KUBE_STATE_METRICS_JOB, NODE_EXPORTER_JOB, SCRAPE_INTERVAL
 from kluster.lib.monitoring.readings import (
     OCI_WINDOW,
@@ -250,7 +250,7 @@ class StandIns:
         (node,) = [node for node in NODES if node.address == address]
         self.reads.append((node.name, path))
         if self.refuses(node.name, path, self._seconds()):
-            raise cluster.Unanswered(f'{node.name} does not answer')
+            raise Refused(f'{node.name} does not answer')
         if path == record.HOSTNAME:
             return f'{self.answers_as(node.name, self._seconds()) or node.name}\n'
         return proc_file(path, self._seconds())
@@ -258,7 +258,7 @@ class StandIns:
     def get(self, path: str) -> bytes:
         (node,) = [node for node in NODES if cluster.etcd_metrics(node.name) == path]
         if self.refuses(node.name, record.ETCD, self._seconds()):
-            raise cluster.Unanswered('the API server does not answer')
+            raise Refused('the API server does not answer')
         return etcd_exposition(node, self._seconds()).encode()
 
     def post(self, path: str, body: bytes) -> None:
@@ -536,7 +536,7 @@ def _sessioned(argv: Sequence[str], *, stdin: bytes | None, timeout: float) -> b
     """`cluster.run_command`'s contract, its command leading a session of its own (framework/testing.md §1.2)."""
     done = process_sessions.run(argv, input=stdin, timeout=timeout)
     if done.returncode != 0:
-        raise cluster.Unanswered(f'`{argv[0]}` exited {done.returncode}: {done.stderr.decode().strip()}')
+        raise Refused(f'`{argv[0]}` exited {done.returncode}: {done.stderr.decode().strip()}')
     return done.stdout
 
 
@@ -971,7 +971,7 @@ def test_an_import_cut_off_partway_writes_the_rest_when_run_again_but_for_at_mos
     _ = recording(path, dt.timedelta(minutes=5), StandIns(Clock()))
     monkeypatch.setattr(history, 'CHUNK', 500)
     server.refuses_post = lambda n: n == 3
-    with pytest.raises(cluster.Unanswered):
+    with pytest.raises(Refused):
         _ = history.import_file(path, api)
     store.flushed()
     _ = history.import_file(path, api)
@@ -1010,7 +1010,7 @@ def test_an_import_refuses_while_vmagent_holds_data_queued_for_the_stores(
     path = tmp_path / 'recording'
     _ = recording(path, dt.timedelta(seconds=30), StandIns(Clock()))
     server.pending = (0.0, float(64 * history.QUEUE_SLACK))
-    with pytest.raises(history.QueueNotDrained):
+    with pytest.raises(Refused):
         _ = history.import_file(path, api)
     assert server.posts == 0
 
@@ -1282,7 +1282,7 @@ class Proxied:
         finally:
             connection.close()
         if response.status != 200:
-            raise cluster.Unanswered(f'{path}: {response.status} {answer[:300]!r}')
+            raise Refused(f'{path}: {response.status} {answer[:300]!r}')
         return answer
 
     def post(self, path: str, body: bytes) -> None:

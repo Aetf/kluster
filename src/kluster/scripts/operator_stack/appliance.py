@@ -46,7 +46,7 @@ import pulumi
 import pulumi_oci as oci
 
 from kluster import conventions
-from kluster.lib import stack_environment
+from kluster.lib import Refused, stack_environment
 from kluster.lib import workstation as lib_workstation
 from kluster.lib.state_backend import permission, settings, state, table
 from kluster.scripts import manual_run
@@ -94,16 +94,6 @@ IMPORTING = frozenset({'import', 'import-replacement'})
 #: whose declaration carries an import id: a warning in a preview, an error that
 #: fails the `up` (`step_generator.go` at 3.257.0, L1975–L1999).
 IMPORTED_REPLACEMENT = 'previously-imported resources that still specify an ID may not be replaced'
-
-
-class Refused(RuntimeError):
-    """A refusal of the state-backend stack's gate, or of a read it makes, that stops the run where it stands.
-
-    Raised today for a create of the box beside a held address and a
-    replacement of an adopted resource (`Gate.hold`), a `--replace` with no one
-    box to name (`instance_urn`), and a slot that holds no connection to the
-    estate's backend (`_connection`).
-    """
 
 
 class Silent(RuntimeError):
@@ -308,17 +298,9 @@ def renewal(preview: Preview, now: dt.datetime) -> str | None:
     )
 
 
-def _connection(bundle_dir: Path) -> table.Connection:
-    """The `operator` client bundle's connection, refused where the slot holds none."""
-    try:
-        return state.connection(bundle_dir)
-    except table.StateError as exc:
-        raise Refused(str(exc)) from exc
-
-
 def _served(bundle_dir: Path) -> list[str]:
     """The stacks the estate's backend serves, over the `operator` client bundle in `bundle_dir`."""
-    target = _connection(bundle_dir)
+    target = state.connection(bundle_dir)
     try:
         return state.stacks(target)
     except table.StateError as exc:
@@ -333,9 +315,9 @@ class Gate:
     #: not answer.
     served: Callable[[], list[str]]
     now: Callable[[], dt.datetime] = field(default=lambda: dt.datetime.now(dt.UTC))
-    #: Refuses, as `Refused`, a checkout with no way to ask the backend: the
-    #: run's hooks connect with the same bundle, so it is asked before the run
-    #: starts rather than after it has written.
+    #: Refuses, as `table.StateError`, a checkout with no way to ask the
+    #: backend: the run's hooks connect with the same bundle, so it is asked
+    #: before the run starts rather than after it has written.
     ready: Callable[[], None] = field(default=lambda: None)
 
     @classmethod
@@ -344,7 +326,7 @@ class Gate:
         bundle_dir = lib_workstation.slots(checkout) / stack_environment.BUNDLE_SLOT
 
         def ready() -> None:
-            _ = _connection(bundle_dir)
+            _ = state.connection(bundle_dir)
 
         return cls(served=lambda: _served(bundle_dir), ready=ready)
 

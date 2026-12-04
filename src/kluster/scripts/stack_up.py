@@ -40,6 +40,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from kluster.lib import Refused
 from kluster.lib.state_backend import state, table
 from kluster.scripts.credentials import workstation
 from kluster.scripts.state_backend import locks
@@ -81,12 +82,8 @@ def up(stack: str, options: Sequence[str]) -> tuple[locks.Start, int]:
 
 
 def release(stack: str, start: locks.Start, bundle: Path) -> bool:
-    """Delete the lock on `stack` that the process `start` names took on this machine; whether the backend answered."""
-    try:
-        target = state.connection(bundle)
-    except table.StateError as refusal:
-        log.error('%s', refusal)
-        return False
+    """Delete the lock on `stack` that the process `start` names took on this machine; whether the backend answered, refused where the slot holds no connection."""
+    target = state.connection(bundle)
     return locks.release(target, stack=stack, start=start, hostname=socket.gethostname()) == 0
 
 
@@ -110,10 +107,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             signal_name(-returncode),
         )
         return SIGNALLED - returncode
+    # Whatever stopped the release, the lock may be left, and the step says
+    # so and keeps `pulumi`'s status rather than ending there: a refusal in
+    # its one line, anything else with its traceback.
     try:
         released = release(stack, start, workstation.bundle_dir())
-    # Whatever stopped the release, the lock may be left, and the step says
-    # so and keeps `pulumi`'s status rather than ending on a traceback.
+    except (Refused, table.StateError) as refusal:
+        log.error('%s', refusal)
+        released = False
     except Exception:
         log.exception('the release of the lock on %s failed', stack)
         released = False

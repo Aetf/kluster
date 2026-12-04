@@ -25,6 +25,7 @@ import process_sessions
 import pytest
 
 from kluster import conventions
+from kluster.lib import Refused
 from kluster.scripts import ci_stack, manual_run
 
 #: What `mise x` starts `ci-stack` with, beside the caller's own: the stack
@@ -182,7 +183,7 @@ def test_the_stacks_it_runs_are_the_census_less_the_operator_stacks() -> None:
 def test_an_operator_stack_is_refused_naming_operator_stack(stand_in: StandIn, tmp_path: Path) -> None:
     stack = next(iter(conventions.OPERATOR_STACKS))
 
-    with pytest.raises(ci_stack.Refused, match=f'`operator-stack {stack}`'):
+    with pytest.raises(Refused, match=f'`operator-stack {stack}`'):
         _ = _run(stand_in, stack, 'preview', checkout=tmp_path)
 
     assert not stand_in.started
@@ -203,7 +204,7 @@ def test_the_command_line_exits_125_on_a_refusal_and_on_a_usage_error(capsys: py
 
 
 def test_a_run_that_names_no_pulumi_command_is_refused(stand_in: StandIn, tmp_path: Path) -> None:
-    with pytest.raises(ci_stack.Refused, match='name the pulumi command'):
+    with pytest.raises(Refused, match='name the pulumi command'):
         _ = _run(stand_in, 'dns', checkout=tmp_path)
 
     assert not stand_in.started

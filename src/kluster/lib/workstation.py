@@ -61,6 +61,8 @@ import stat
 import tempfile
 from pathlib import Path
 
+from kluster.lib import Refused
+
 log = logging.getLogger(__name__)
 
 #: The one git-ignored directory. Named for what it holds rather than hidden
@@ -78,7 +80,7 @@ KUBECONFIG = Path('kube', 'kluster')
 KUBECONFIG_NAME = f'$XDG_CONFIG_HOME/{KUBECONFIG.as_posix()}'
 
 
-class WorkstationError(RuntimeError):
+class WorkstationError(Refused):
     """The checkout this code is running from cannot be located."""
 
 
