@@ -291,8 +291,10 @@ EVALUATION_INTERVAL = dt.timedelta(seconds=20)
 #: the chart's defaults. `honorLabels` keeps the labels kube-state-metrics
 #: publishes over the target's, so a CronJob's series carries the CronJob's
 #: own namespace rather than the namespace kube-state-metrics runs in, which
-#: is the namespace a row's rules select it by. The interval is vmagent's,
-#: `SCRAPE_INTERVAL`, which `conventions.schedule.REPORT_LAG` leaves room for.
+#: is the namespace a row's rules select it by; the workload family's
+#: alerts name a pod's and a workload's namespace the same way. The interval
+#: is vmagent's, `SCRAPE_INTERVAL`, which `conventions.schedule.REPORT_LAG`
+#: leaves room for.
 KUBE_STATE_METRICS_ENDPOINT: Mapping[str, Any] = {
     'port': 'http',
     'interval': conventions.duration(SCRAPE_INTERVAL),

@@ -413,6 +413,20 @@ classes its objects fall into (§1.2):
     A CronJob a chart renders is not a stack program's and has no job:
     whether one a chart bump brings in needs watching is the bump's
     review to say (operations.md §1).
+    **Every container, Deployment and StatefulSet is watched by the
+    workload family** (operations.md §13), whatever program or chart
+    declares it, off the series kube-state-metrics publishes.
+    `ContainerRestarting` fires for a container that restarted
+    `RESTARTS` times within `RESTART_WINDOW`, naming its pod's
+    controller and the reason its last run ended, and resolves once the
+    pod is gone.
+    `WorkloadUnavailable` fires for a workload with fewer available
+    replicas than it asks for, held for one and a half of
+    `PROGRESS_DEADLINE`, the progress deadline Kubernetes gives each
+    step of a Deployment's rollout, so a step that is making progress
+    does not raise it. Both read across a restart of kube-state-metrics, and a
+    container's restarts are counted across a move of kube-state-metrics
+    to a new pod.
     **Every scrape job an alert reads is watched by the scrape-target
     family** (operations.md §6.4): a job that reports nothing leaves
     each alert that reads it evaluating over no series, silent rather
