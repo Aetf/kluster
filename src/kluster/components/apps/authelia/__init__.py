@@ -562,17 +562,34 @@ def _server(
         env=[
             # The configuration is a template Authelia renders as it reads it.
             k8s.core.v1.EnvVarArgs(name='X_AUTHELIA_CONFIG_FILTERS', value='template'),
+            # The Go runtime's soft limit on its own memory, which it collects
+            # harder to stay under; without one it lets the freed hash buffers
+            # lie as garbage until the heap doubles, past the container's limit.
+            # Four verifications in flight at 128 MiB each over the idle 90 MiB
+            # make 602 MiB of live heap. On the same hashes at the same CPU
+            # limit, the legacy server and its Redis peaked at 0.40 GiB over 30
+            # days (nodes.md §1.1), room for three.
+            k8s.core.v1.EnvVarArgs(name='GOMEMLIMIT', value='640MiB'),
             *(k8s.core.v1.EnvVarArgs(name=f'AUTHELIA_{key}_FILE', value=path) for key, path in sorted(files.items())),
         ],
         startup_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=5, failure_threshold=12),
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=5),
         liveness_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=30, failure_threshold=5),
         resources=k8s.core.v1.ResourceRequirementsArgs(
-            # Its working set with its Redis runs at 0.07 GiB and peaks at 0.40
-            # over 30 days (nodes.md §1.1): a gated application's every request
-            # is a round trip here, and a burst of them is what the peak is.
+            # Idle, the server's working set is 24 to 90 MiB, and its CPU with
+            # its Redis runs at a p99 of 0.050 cores over 30 days (nodes.md §1.1).
             requests={'cpu': '50m', 'memory': '96Mi'},
-            limits={'cpu': '200m', 'memory': '512Mi'},
+            # Every password verification is an argon2id at the stored hash's
+            # parameters: 128 MiB over 8 lanes (m=131072,t=1,p=8), or 64 MiB
+            # three times over 4 (m=65536,t=3,p=4). A basic gate verifies on
+            # every request, so verifications arrive at the pace of the gated
+            # application's requests. The CPU limit is the legacy server's 2,
+            # under which a verification finishes before the next piles on; a
+            # tighter one stretches each, and those in flight at once grow
+            # until their buffers pass the memory limit. The memory limit is
+            # `GOMEMLIMIT` plus one more verification's 128 MiB: a soft limit
+            # the runtime can overshoot while a burst's buffers are all live.
+            limits={'cpu': '2', 'memory': '768Mi'},
         ),
         security_context=restricted_container(),
         volume_mounts=[
