@@ -10,11 +10,11 @@ component that writes them.
 One directory holds all of it but the cluster's kubeconfig (below), for two
 reasons:
 
--   **A checkout carries everything local it needs.** The seed kit is not a
-    checkout's: a machine that opens it names it with `$KLUSTER_KDBX`
-    (credentials.md §2.1). Moving a workstation is `git clone` plus copying
-    one directory, and the kubeconfig is written again by the command that
-    wrote it.
+-   **A checkout carries everything local it needs.** The seed kit is one
+    file in the operator's synced folder, which a machine that opens it
+    names with `$KLUSTER_KDBX` (credentials.md §2.1). Moving a workstation
+    is `git clone` plus copying one directory, and the kubeconfig is written
+    again by the command that wrote it.
 -   **One thing to protect.** `.credentials/` is `0700`, and so is every
     level under it that a write passes through; `.gitignore` covers it in one
     line, and the answer to "what on this machine is secret" is that

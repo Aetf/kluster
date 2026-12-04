@@ -56,8 +56,9 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 #: The variable naming the seed kit's path (credentials.md §2.1) where
-#: `--kdbx` does not. The kit is one file in the operator's synced folder and
-#: no checkout holds a copy, so each workstation's environment says where it is.
+#: `--kdbx` does not. The kit is one file in the operator's synced folder, at a
+#: path that differs from one workstation to the next, so each workstation's
+#: environment says where it is.
 PATH_ENV = 'KLUSTER_KDBX'
 
 #: Secret Service collection entries are keyed by (service, account), under
@@ -109,10 +110,9 @@ def unstore(account: str) -> None:
 def locate(given: Path | None = None) -> Path:
     """The kit's path: `given` (`--kdbx`), else `$KLUSTER_KDBX`; refused where neither names one.
 
-    Nothing stands behind the two. The kit lives in the operator's synced
-    folder rather than in any checkout (credentials.md §2.1), so a path
-    guessed here would be one the kit is not at, and the refusal comes before
-    any file is looked for.
+    The kit is one file in the operator's synced folder (credentials.md
+    §2.1), and only these two say where, so the refusal comes before any
+    file is looked for.
     """
     if given is not None:
         return given
@@ -181,9 +181,8 @@ class KdbxStore:
 
         if path.exists():
             raise KdbxError(f'{path} already exists; rotation writes a new file rather than replacing one')
-        # A directory this makes is the operator's alone. One that already
-        # exists is left as the operator set it up, unless it is
-        # `.credentials/` or lies under it, which `secret_dir` narrows.
+        # A directory this makes is `0700`, the operator's alone; what is done
+        # to one that already exists is `secret_dir`'s rule.
         _ = workstation.secret_dir(path.parent)
         db = create_database(str(path), password=password)
         cast('Group', db.root_group).uuid = uuid4()
@@ -222,7 +221,7 @@ class KdbxStore:
 
         A kit's path is a fact of the machine rather than of the kit: one
         file is reached by a relative path, an absolute one and a symlinked
-        checkout, sits at a different path on each workstation that syncs it,
+        folder, sits at a different path on each workstation that syncs it,
         and moves with the folder that holds it. The name is the part of the
         path every one of those shares, so each is one entry, and `forget`
         names that entry whether or not the file is still there.

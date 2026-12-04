@@ -63,17 +63,13 @@ def test_created_database_round_trips_a_secret(store: KdbxStore) -> None:
     assert store.get('seeds/B2 seed key', attribute='UserName') == 'key-id'
 
 
-def test_a_kit_named_by_neither_is_refused_whatever_the_checkout_holds(
-    credential_files: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The kit lives in the operator's synced folder, so a database in the
-    # checkout's own directory is not one to fall back on: it is a stale copy
-    # at best, and a rotation run against it would leave the real kit behind.
+def test_a_kit_named_by_neither_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `locate` rather than `from_env`, which refuses a path where no file is:
+    # a path guessed here would pass unseen behind that second refusal.
     monkeypatch.delenv(PATH_ENV, raising=False)
-    _ = KdbxStore.create(credential_files / 'kit.kdbx', PASSWORD)
 
     with pytest.raises(KdbxError):
-        _ = KdbxStore.from_env()
+        _ = kdbx.locate()
 
 
 def test_the_environment_names_the_kit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -266,13 +262,13 @@ def test_no_secret_store_is_not_an_error(tmp_path: Path, monkeypatch: pytest.Mon
 def test_a_kit_in_another_directory_opens_with_the_stored_password(
     tmp_path: Path, secret_store: dict[tuple[str, str], str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The kit remembered in one checkout, then found in another directory: a
-    # sync folder on a second workstation, or the same folder after a move.
-    first = tmp_path / 'checkout' / '.credentials' / 'kit.kdbx'
-    first.parent.mkdir(parents=True)
+    # The kit remembered at one path, then found at another: the synced folder
+    # on a second workstation, or the same folder after a move.
+    first = tmp_path / 'sync' / 'kit.kdbx'
+    first.parent.mkdir()
     _ = KdbxStore.create(first, PASSWORD)
     KdbxStore(path=first).remember(PASSWORD)
-    moved = tmp_path / 'sync' / 'kit.kdbx'
+    moved = tmp_path / 'moved' / 'kit.kdbx'
     moved.parent.mkdir()
     _ = shutil.move(first, moved)
     monkeypatch.setattr('getpass.getpass', _refuse)
@@ -287,7 +283,7 @@ def test_a_kit_in_another_directory_opens_with_the_stored_password(
 def test_forget_removes_the_entry_from_another_directory(
     tmp_path: Path, secret_store: dict[tuple[str, str], str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    kit = tmp_path / 'checkout' / 'kit.kdbx'
+    kit = tmp_path / 'sync' / 'kit.kdbx'
     kit.parent.mkdir()
     _ = KdbxStore.create(kit, PASSWORD)
     KdbxStore(path=kit).remember(PASSWORD)

@@ -525,8 +525,8 @@ def build_parser() -> argparse.ArgumentParser:
             'reads, so none of those opens it. Every `credentials` command but `root`, `derived ls` and '
             '`derived check` looks for it, and one that mints from a seed or recovers an escrowed value '
             'unlocks it; so do the `state-backend` commands that reach the CA or the backup identities. '
-            '`--kdbx` or $KLUSTER_KDBX says where it is, since no checkout holds a copy, and a command that '
-            'looks for it with neither is refused. The verbs here act '
+            "It is one file in the operator's synced folder, which $KLUSTER_KDBX names; `--kdbx` names "
+            'another for one run, and a command that looks for it with neither is refused. The verbs here act '
             'on the whole of it: `bootstrap` fills one, `rotate` writes a successor, `rewrap` re-encrypts '
             'the escrow to the key it holds, and `ls`/`show` read it without disclosing a secret. The '
             'database is unlocked once per run, from the desktop secret store when `password remember` '

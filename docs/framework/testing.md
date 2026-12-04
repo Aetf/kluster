@@ -209,10 +209,9 @@ the operator passphrase are looked up in the desktop secret store, then in a
 file under the checkout's own `.credentials/`, and only then in the variable
 (`kluster.lib.acquisition`, credentials.md §2), and a `credentials` command
 writes the store as well as reading it: `generate` and `recover` of the
-operator passphrase, `root remember`, `kit password remember`. The kit sits
-outside the checkout, wherever `KLUSTER_KDBX` names it (credentials.md
-§2.1), so that variable is all that leads a case to it, and the closure
-below removes it.
+operator passphrase, `root remember`, `kit password remember`.
+`KLUSTER_KDBX` names the operator's real kit (credentials.md §2.1) and is
+all that leads a case to it, so the closure below removes it.
 
 -   **The store is closed for the whole session.** `tests/conftest.py`
     installs a `keyring` backend that refuses every call — what a machine
