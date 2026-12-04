@@ -9,12 +9,12 @@ the ops repository, that repository's own workflows. The receiving side is the
 ops repository's dispatch handler. Neither ops-repository side is built;
 operations.md §4 says what of the contract is.
 
-Both sides of the dispatch are workflows, which no import reaches, so for the
-dispatch the module lives here for the reason `conventions.forge`'s logins do
--- a workflow spells it as literals, and a test holding those literals to one
-spelling is the only thing that keeps them from drifting. This repository's
-side is held in `tests/test_conventions.py`; the handler's is the ops
-repository's to hold, since nothing here can read it.
+The ops repository's sides are workflows, which no import reaches, so for
+them the module lives here for the reason `conventions.forge`'s logins do:
+they spell it as literals, and the handler's spelling is the ops
+repository's to hold, since nothing here can read it. What reaches the
+producer's post -- the inputs a caller passes, and the variable each arrives
+in -- is held in `tests/test_conventions.py`.
 
 **The cluster's alerts read `Tier` and `Playbook` as definitions**, so that an
 alert alertmanager posts carries the fields a dispatch does, spelled the same
@@ -82,9 +82,8 @@ class Playbook:
 #: The keys of the client payload, every one of them sent on every alert.
 #:
 #: - `source`: the workflow that raised it, as `<repository>/<workflow>`, where
-#:   `<workflow>` is the workflow's `name:`, which is its file name without the
-#:   suffix -- `kluster/drift`, `kluster-ops/probes`. The producer reads the
-#:   name from the run, so a test holds every caller's `name:` to its file.
+#:   `<workflow>` is the workflow's file name without the suffix --
+#:   `kluster/drift`, `kluster-ops/probes`.
 #: - `tier`: a `Tier`.
 #: - `key`: the alert's identity for deduplication, which is the `source`
 #:   unless the workflow raises several distinct alerts and names each.

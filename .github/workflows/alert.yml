@@ -8,14 +8,14 @@ name: alert
 #
 # **Who calls it is framework/ci.md §3's rule**, not a list, and a test holds
 # every workflow the rule reaches to it and names the ones it still excuses;
-# the same test file holds this file's inputs, event type and payload keys to
-# the census.
+# the same test file holds this file's inputs, and what the post step is
+# handed, to the census.
 #
 # **A reusable workflow rather than a composite action** because the unit a
 # caller adds is a job -- `needs` on everything, one condition, no runner of
 # its own to repeat -- and a job-level `uses:` is exactly that. Inside a called
-# workflow the `github` context is the caller's, so `github.workflow` and
-# `github.run_id` below name the run that failed, not this one.
+# workflow the `github` context is the caller's, so the workflow reference
+# and the run the post reads name the run that failed, not this one.
 #
 # **The token is the dispatch App's**, minted per run from the
 # `DISPATCH_APP_PRIVATE_KEY` repository secret the caller hands in and the
@@ -27,9 +27,12 @@ name: alert
 # job ends. A missing key or client id fails the mint by name, and the job is
 # red: a producer that cannot reach the handler is a finding, not a warning.
 #
-# Every input reaches the shell through `env:` and the payload is built by
-# `jq`, never by `${{ }}` inside `run:`, so a summary or a commit subject
-# cannot break out into the shell.
+# **The post is `kluster.scripts.alert`**, which builds the payload from
+# `conventions.alert` and says where each field comes from. It is run by path
+# from a sparse checkout of `src/kluster`, under the runner's own `python3`:
+# the job has no environment of this project's. Every input reaches it
+# through `env:`, never by `${{ }}` inside `run:`, so a summary or a commit
+# subject cannot break out into the shell.
 
 on:
   workflow_call:
@@ -61,15 +64,20 @@ on:
         description: The dispatch App's private key.
         required: true
 
-# The workflow's own token is not used at all; the dispatch is the App
-# token's.
-permissions: {}
+# The workflow's own token reads the checkout and nothing else; the dispatch
+# is the App token's.
+permissions:
+  contents: read
 
 jobs:
   dispatch:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          sparse-checkout: src/kluster
+
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         id: app-token
         with:
@@ -82,37 +90,9 @@ jobs:
       - name: Post the alert to the ops repository
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          OWNER: ${{ github.repository_owner }}
-          WORKFLOW: ${{ github.workflow }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TIER: ${{ inputs.tier }}
           KEY: ${{ inputs.key }}
           SUMMARY: ${{ inputs.summary }}
           PLAYBOOK: ${{ inputs.playbook }}
           DETAILS: ${{ inputs.details }}
-        run: |
-          set -euo pipefail
-          source="${GITHUB_REPOSITORY#*/}/$WORKFLOW"
-          echo "Posting the $TIER alert from $source to $OWNER/kluster-ops: $SUMMARY"
-          jq -n \
-            --arg source "$source" \
-            --arg tier "$TIER" \
-            --arg key "${KEY:-$source}" \
-            --arg summary "$SUMMARY" \
-            --arg playbook "$PLAYBOOK" \
-            --arg run "$RUN_URL" \
-            --arg details "$DETAILS" \
-            '{
-               event_type: "kluster-alert",
-               client_payload: {
-                 source: $source,
-                 tier: $tier,
-                 key: $key,
-                 summary: $summary,
-                 playbook: $playbook,
-                 run: $run,
-                 details: $details,
-               },
-             }' > "$RUNNER_TEMP/alert.json"
-          gh api --method POST "repos/$OWNER/kluster-ops/dispatches" --input "$RUNNER_TEMP/alert.json"
-          echo "Posted; the ops repository's dispatch handler delivers it from here."
+        run: python3 -I -S src/kluster/scripts/alert.py

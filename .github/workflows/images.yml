@@ -33,6 +33,7 @@ on:
       - 'docker/**'
       - '.github/workflows/images.yml'
       - '.github/actions/image-conf/**'
+      - 'src/kluster/scripts/images.py'
   pull_request:
     branches: [main]
     paths: *images
@@ -77,54 +78,24 @@ jobs:
           # parent, which a shallow clone does not have.
           fetch-depth: 0
 
-      # A pull request builds the images whose own files it changes: a
-      # published tag is a function of the image's own `.conf` and
-      # `.Containerfile`, so an image it does not touch keeps the tag it has,
-      # and building it would cost vchord's build time to prove nothing.
+      # A pull request builds the images whose own files it changes; every
+      # other run selects every image, and the image-conf action's published
+      # check skips each one the registry already serves. Which, and why, is
+      # `kluster.scripts.images select`, run by path under the runner's own
+      # `python3`: this job has no environment of this project's.
       #
-      # Every other run -- a push to `main`, a dispatch -- selects every image,
-      # and the image-conf action's published check skips each one the
-      # registry already serves, at the cost of one registry read. A push
-      # cannot narrow by its diff: the concurrency group keeps one run waiting
-      # and a newer push cancels it, so an image changed only by the cancelled
-      # run would never be selected by anyone, and nothing would say so.
+      # On a pull request the checkout is GitHub's merge of the head into
+      # `main`, so its first parent is the `main` the change is being merged
+      # onto. Not `pull_request.base.sha`, which is `main` as of the pull
+      # request's creation and never moves, so the diff would carry every
+      # file `main` gained since -- an image `main` changed rebuilt on pull
+      # requests that never touched it.
       - name: Select the images to build
         timeout-minutes: 5
         id: select
         env:
           EVENT: ${{ github.event_name }}
-          # On a pull request the checkout is GitHub's merge of the head into
-          # `main`, so its first parent is the `main` the change is being
-          # merged onto. Not `pull_request.base.sha`, which is `main` as of the
-          # pull request's creation and never moves, so the diff below would
-          # carry every file `main` gained since -- an image `main` changed
-          # rebuilt on pull requests that never touched it.
-          BASE: HEAD^1
-        run: |
-          set -euo pipefail
-          all=$(find docker -maxdepth 1 -name '*.Containerfile' -printf '%f\n' 2>/dev/null \
-            | sed 's/\.Containerfile$//' | sort || true)
-
-          # Anything but a pull request builds everything, as does a pull
-          # request with no base to diff against or one changing the build
-          # machinery itself: that has to be proven against every image.
-          if [ "$EVENT" != pull_request ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            picked=$all
-          else
-            changed=$(git diff --name-only "$BASE" HEAD)
-            if grep -qE '^\.github/(workflows/images\.yml|actions/image-conf/)' <<<"$changed"; then
-              picked=$all
-            else
-              picked=
-              for image in $all; do
-                if grep -q "^docker/$image\." <<<"$changed"; then
-                  picked=$(printf '%s\n%s' "$picked" "$image")
-                fi
-              done
-            fi
-          fi
-
-          echo "images=$(jq -cRn '[inputs | select(length > 0)]' <<<"$picked")" >> "$GITHUB_OUTPUT"
+        run: python3 -I -S src/kluster/scripts/images.py select "$EVENT" 'HEAD^1'
 
   build:
     needs: select-images
