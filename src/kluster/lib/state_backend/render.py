@@ -4,7 +4,7 @@ The Butane template in `machine/` is the box; this module supplies the values
 it is rendered with and hands the result to `butane` for validation and
 conversion. The keys and recipients -- the certificates the escrowed CA
 signs, the box's SSH identity, the age recipients, the write-only B2
-credential -- are arguments: the `state-backend` stack reads them from its
+key -- are arguments: the `state-backend` stack reads them from its
 configuration, its state and the files committed beside the template, and
 `state-backend render` mints and recovers them for a scratch box
 (`kluster.scripts.state_backend`), so nothing here opens the escrow.
@@ -26,8 +26,9 @@ from typing import Annotated
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from kluster import conventions
+from kluster.lib import bucket, templates
 from kluster.lib import config as lib_config
-from kluster.lib import templates
 from kluster.lib.secret import Secret, marked
 
 from . import settings, state
@@ -109,8 +110,14 @@ class Machine:
     #: A credential. Its identity is `b2_dump_key_id`, which moves with it;
     #: hashing the secret into cloud metadata buys nothing.
     b2_dump_key: Annotated[str, Secret] = field(repr=False, compare=False)
-    b2_bucket_id: str
+    #: The bucket the dumps go to, by its name, which is how S3 addresses it.
+    b2_bucket: str
     b2_prefix: str
+    #: The environment that configures rclone's remote on the bucket's
+    #: account, every variable but the key's two halves (`kluster.lib.bucket`).
+    b2_remote: tuple[tuple[str, str], ...]
+    #: The image the dump is uploaded from, which the box pulls at boot.
+    rclone_image: str
     dump_script: str
     dump_schedule: str
     reboot_day: str
@@ -127,15 +134,14 @@ def machine(
     age_recipients: tuple[str, ...],
     dump_key_id: str,
     dump_key: str,
-    bucket_id: str,
 ) -> Machine:
     """The machine this commit describes, around the keys and recipients given.
 
     The certificates are PEM, the host key is OpenSSH's own private-key
     format, and the recipients are age's public halves. Every other value is
-    this commit's: the pins and the pool cap in `settings`, the client tools'
-    transfer bound in `state`, the operator keys and the dump script in
-    `machine/`.
+    this commit's: the pins, the pool cap and the dump bucket in `settings`,
+    the client tools' transfer bound in `state`, the bucket's account in
+    `conventions`, the operator keys and the dump script in `machine/`.
     """
     return Machine(
         operator_keys=operator_keys(),
@@ -165,8 +171,10 @@ def machine(
         age_sha256=settings.AGE_SHA256,
         b2_dump_key_id=dump_key_id,
         b2_dump_key=dump_key,
-        b2_bucket_id=bucket_id,
+        b2_bucket=settings.B2_BUCKET,
         b2_prefix=settings.B2_PREFIX,
+        b2_remote=tuple(bucket.remote(conventions.B2_ACCOUNT).items()),
+        rclone_image=settings.RCLONE_IMAGE,
         dump_script=machine_file(DUMP_SCRIPT).strip(),
         dump_schedule=settings.DUMP_SCHEDULE,
         reboot_day=settings.REBOOT_DAY,
@@ -185,10 +193,19 @@ def butane(values: Machine) -> str:
     carries as `ssh_host_key_pub` so that its fingerprint reaches the console
     banner. Derived rather than carried by `Machine`, because a second field
     could hold the public half of a different key than the private one beside
-    it.
+    it. It also reads the two variables rclone's remote takes the dump key's
+    halves under, `access_key_id` and `secret_access_key`, which are the
+    client's names (`kluster.lib.bucket`) rather than the machine's.
     """
     carried = {spec.name: getattr(values, spec.name) for spec in fields(values)}
-    return templates.render(PACKAGE, f'{MACHINE}/{TEMPLATE}', **carried, ssh_host_key_pub=host_public_key(values))
+    return templates.render(
+        PACKAGE,
+        f'{MACHINE}/{TEMPLATE}',
+        **carried,
+        ssh_host_key_pub=host_public_key(values),
+        access_key_id=bucket.ACCESS_KEY_ID,
+        secret_access_key=bucket.SECRET_ACCESS_KEY,
+    )
 
 
 def render_ignition(values: Machine) -> str:

@@ -76,11 +76,10 @@ postgres = { version = "17.11", channel = "conda-forge" }
 # source alone, so it comes from the `conda-forge` channel like the Postgres
 # client and gawk.
 "conda:libxslt" = { version = "1.1.45", channel = "conda-forge" }
-# jq is what the scripts under test run beside that awk -- the dump script on
-# the box, and the workflow steps the suite runs as they are written -- and
-# what the runbooks filter a JSON reading with, reaching it through mise as
-# the style rule has them reach a pinned tool (docs/style/README.md,
-# "Comments and docs").
+# jq is what the workflow steps the suite runs as they are written call
+# beside that awk, and what the runbooks filter a JSON reading with, reaching
+# it through mise as the style rule has them reach a pinned tool
+# (docs/style/README.md, "Comments and docs").
 # Its releases are static binaries.
 jq = "1.8.2"
 # The shell the gateway runs its `#!/bin/sh` scripts under, so the suite runs

@@ -196,6 +196,7 @@ APPLIANCE_UPDATES: dict[str, dict[str, tuple[str, ...]]] = {
         for name, repository in (
             ('Postgres image', settings.POSTGRES_REPOSITORY),
             ('PgBouncer image', settings.PGBOUNCER_REPOSITORY),
+            ('rclone image', settings.RCLONE_REPOSITORY),
         )
         for kind in ('digest', *_RELEASES)
     },

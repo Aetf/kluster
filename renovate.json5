@@ -149,7 +149,7 @@
       // why): the container images and the Helm charts. Matched by data
       // source, so an image is one whichever manager reads it -- a
       // Containerfile's `FROM`, a `.conf` pin, a `versions:image-` pin in
-      // `Pulumi.yaml`, the appliance's Postgres and PgBouncer. A self-built
+      // `Pulumi.yaml`, the appliance's images in its settings. A self-built
       // image's base is an image too, and exempt with the rest, though CI's
       // image build runs its layers. A test holds this rule to these two data
       // sources.
@@ -778,7 +778,7 @@
     },
     {
       // The appliance's pins change the box rather than a library: a release
-      // of the Postgres or PgBouncer image or of age replaces it, and a
+      // of one of its images or of age replaces it, and a
       // Fedora CoreOS release imports a new image that the next launch boots
       // from, so they travel apart from everything else and get read. No rule
       // gives a release a window, so one is offered the day renovate finds
@@ -792,23 +792,23 @@
       groupSlug: 'state-backend',
     },
     {
-      // The appliance's Postgres and PgBouncer images moving under their
-      // tags, which the pins name by digest (`settings.POSTGRES_IMAGE`,
-      // `settings.PGBOUNCER_IMAGE`). Docker Hub rebuilds the Postgres major
+      // The appliance's images moving under their tags, which the pins name
+      // by digest (`settings.POSTGRES_IMAGE`, `settings.PGBOUNCER_IMAGE`,
+      // `settings.RCLONE_IMAGE`). Docker Hub rebuilds the Postgres major
       // line's tag for every minor release and every new Debian base, and
       // the PgBouncer release's tag is rebuilt on every new base. Each move
       // replaces the box -- a dump, a new box, a restore -- so the moves are
       // offered on the first of the month, as the self-built image bases
       // are: a security fix reaches the box within a month, at one
-      // replacement a month for the two images together.
+      // replacement a month for the images together.
       //
       // The rule sets the group as well as the window, after the rule above
       // so that its group wins. Renovate opens a group's branch on the
       // schedule of the update it sorts first in the group, and so the window
       // holds only where every update that can reach the branch carries it:
-      // the digest moves here, and no release. A release of either image is
+      // the digest moves here, and no release. A release of any of them is
       // the rule above's. A PgBouncer minor or patch goes in that group's
-      // pull request on any day; a major of either goes in a pull request of
+      // pull request on any day; a major of any goes in a pull request of
       // its own behind dashboard approval, and a major is the only release
       // the Postgres tag, which names a major alone, has. So a month that
       // brings a release and a rebuild opens two pull requests, each of them
@@ -821,7 +821,7 @@
       // No release age: the images are ones the cluster only pulls, which
       // the first rule exempts, and CI runs them only in a check holding no
       // stack's secret (docs/threat-model.md §2.5). Matched by the settings
-      // as well as by name: a pin of either image in another file is not the
+      // as well as by name: a pin of one of them in another file is not the
       // box's, and on this branch it would bring a window of its own. A test
       // holds such a pin off both of the appliance's branches.
       matchFileNames: [
@@ -830,6 +830,7 @@
       matchDepNames: [
         'docker.io/library/postgres',
         'ghcr.io/cloudnative-pg/pgbouncer',
+        'docker.io/rclone/rclone',
       ],
       matchUpdateTypes: [
         'digest',
@@ -1412,6 +1413,22 @@
       ],
       matchStrings: [
         "PGBOUNCER_REPOSITORY = '(?<depName>[\\w./-]+)'\\nPGBOUNCER_TAG = '(?<currentValue>[\\w.-]+)'\\nPGBOUNCER_DIGEST = '(?<currentDigest>sha256:[0-9a-f]{64})'",
+      ],
+      datasourceTemplate: 'docker',
+      versioningTemplate: 'docker',
+    },
+    {
+      // The appliance's rclone image, which its dumps are uploaded with, read
+      // the way the Postgres image is: the repository, the release's tag and
+      // the digest it is pinned at, so a bump moves the tag and its digest as
+      // one. A digest update is the tag rebuilt, and a version update a new
+      // release.
+      customType: 'regex',
+      managerFilePatterns: [
+        '/^src/kluster/lib/state_backend/settings\\.py$/',
+      ],
+      matchStrings: [
+        "RCLONE_REPOSITORY = '(?<depName>[\\w./-]+)'\\nRCLONE_TAG = '(?<currentValue>[\\w.-]+)'\\nRCLONE_DIGEST = '(?<currentDigest>sha256:[0-9a-f]{64})'",
       ],
       datasourceTemplate: 'docker',
       versioningTemplate: 'docker',

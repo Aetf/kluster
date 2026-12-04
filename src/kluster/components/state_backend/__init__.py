@@ -159,8 +159,8 @@ RULES = frozenset(
             ingress=False,
             protocol='all',
             peer=ANYWHERE,
-            reason='all egress: the box pulls its Postgres and PgBouncer images and its OS updates and uploads its '
-            'dumps to B2, and none of those has a fixed address range',
+            reason='all egress: the box pulls its images and its OS updates and uploads its dumps to B2, and none '
+            'of those has a fixed address range',
         ),
     }
 )
@@ -496,7 +496,7 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
 
         self.register_outputs({})
 
-    def _machine(self, *, dump_key_id: str, dump_key: str, bucket_id: str) -> render.Machine:
+    def _machine(self, *, dump_key_id: str, dump_key: str) -> render.Machine:
         return render.machine(
             ca_cert=self.keys.ca_certificate,
             server_cert=self.keys.server_certificate,
@@ -505,22 +505,19 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
             age_recipients=self.replacement.recipients,
             dump_key_id=dump_key_id,
             dump_key=dump_key,
-            bucket_id=bucket_id,
         )
 
     async def _metadata(self) -> dict[str, str]:
-        dump_key_id, dump_key, bucket_id = await resolve(
-            self.dump_key.application_key_id, self.dump_key.application_key, self.dump_bucket.bucket_id
-        )
-        machine = self._machine(dump_key_id=dump_key_id, dump_key=dump_key, bucket_id=bucket_id)
+        dump_key_id, dump_key = await resolve(self.dump_key.application_key_id, self.dump_key.application_key)
+        machine = self._machine(dump_key_id=dump_key_id, dump_key=dump_key)
         ignition = await asyncio.to_thread(render.render_ignition, machine)
         return {'user_data': base64.b64encode(ignition.encode()).decode()}
 
     async def _bill_of_materials(self) -> dict[str, str]:
         # The dump key's secret is not resolved: the map reads it through its
         # id, and resolving a secret here would mark the whole map secret.
-        dump_key_id, bucket_id = await resolve(self.dump_key.application_key_id, self.dump_bucket.bucket_id)
-        return render.bill_of_materials(self._machine(dump_key_id=dump_key_id, dump_key='', bucket_id=bucket_id))
+        dump_key_id = await resolve(self.dump_key.application_key_id)
+        return render.bill_of_materials(self._machine(dump_key_id=dump_key_id, dump_key=''))
 
     async def _namespace(self) -> str:
         found = await resolve(

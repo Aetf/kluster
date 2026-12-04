@@ -307,7 +307,6 @@ def main(argv: list[str] | None = None) -> int:
                             address=args.address,
                             dump_key_id='rendered-without-a-key',
                             dump_key='rendered-without-a-key',
-                            bucket_id='rendered-without-a-bucket',
                         )
                     )
                 )

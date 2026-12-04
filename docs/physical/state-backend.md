@@ -262,9 +262,9 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     or a path another unit in the same template installs, which today
     is `/opt/bin/age` from `age-install.service`. The dump script is
     shell for that reason (§5), written against `bash`, `coreutils`,
-    `curl`, `jq`, `gawk`, `sed` and `podman`, all of which the
-    lock carries. A test in `tests/test_state_dump.py` reads the
-    template as text, extracts those targets and holds them to a
+    `gawk` and `podman`, all of which the lock carries, and it runs
+    `rclone` in the image `rclone-pull.service` pulls. A test in
+    `tests/test_state_dump.py` reads the template as text, extracts those targets and holds them to a
     committed allowlist that cites the lock. It exists because the rest
     of the suite cannot see this failure: a script runs on a
     workstation under whatever interpreter its shebang names, and on
@@ -305,7 +305,7 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     the containers carry no auto-update label, and no auto-update timer
     runs. A new digest — a tag rebuilt for a new base, or Postgres's for a
     minor release — reaches the box as a renovate pull request that opens
-    on the first of the month, the two images' in one, and the replacement
+    on the first of the month, the box's images' in one, and the replacement
     that carries it (§7.2); a new pooler release, as the appliance's
     release pull request, on any day.
 -   **Major upgrades take the rebuild path** (§7.2): pin bump → a
@@ -867,6 +867,20 @@ step 8).
     key is deleted at the end of that run. Pruning is not the box's job:
     RPO ≤ 24 h is fine — state is re-derivable from reality
     (`pulumi refresh`/import) at worst.
+-   **The upload is `rclone`'s, over B2's S3-compatible API**, run by
+    `podman` in the image `settings.RCLONE_IMAGE` pins.
+    `rclone-pull.service` pulls it at boot and the dump's unit
+    requires it, so the nightly reads nothing from a registry; a pull
+    that failed is tried again by the next dump, which fails if the
+    pull fails again. The copy sends no HEAD of the object before it or
+    after it (`--no-check-dest`, `--s3-no-head`), because B2 refuses a
+    HEAD to a key that cannot read. The unit's environment file holds
+    the remote's variables (`kluster.lib.bucket`) beside the key's two
+    halves, and `podman` hands that file to the container, so the key
+    is no argument of either. `rclone` tries a request that fails on the
+    network or on a 429, 500 or 503 again itself, under the bound the
+    remote carries, and a refused key is final at once: the run fails
+    with `rclone`'s own line, which names the code B2 answered.
 -   **Every object under the dump prefix holds at least one stack
     checkpoint, and the uploader refuses anything else.** A stack
     checkpoint is a key in the state table under
