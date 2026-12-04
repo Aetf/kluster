@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from pathlib import Path
 
 import process_sessions
@@ -20,8 +19,8 @@ import pytest
 from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch import brief, claim, prcheck
-from kluster.scripts.dispatch.forge import Milestone
-from kluster.scripts.dispatch.prcheck import Check, Git, PullRequest
+from kluster.scripts.dispatch.forge import Milestone, PullRequest
+from kluster.scripts.dispatch.prcheck import Check, Git
 
 #: Each git call's bound: a stop-loss, which nothing asserts on.
 GIT_TIMEOUT = 10
@@ -111,19 +110,9 @@ def _commit(repo: Path, files: Mapping[str, str | None]) -> str:
     return _git(repo, 'rev-parse', 'HEAD').strip()
 
 
-@dataclass
-class PullForge(MemoryForge):
-    """`memory_forge`'s forge, with each pull request read whole."""
-
-    requests: dict[int, PullRequest] = field(default_factory=dict[int, PullRequest])
-
-    def pull_request(self, number: int) -> PullRequest:
-        return self.requests[number]
-
-
-def _claimed(tmp_path: Path, owned: str) -> PullForge:
+def _claimed(tmp_path: Path, owned: str) -> MemoryForge:
     """A forge whose issue carries the live record of a builder owning `owned` on `BRANCH`."""
-    forge = PullForge()
+    forge = MemoryForge()
     forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
     forge.add(ISSUE, PARALLEL, 'area/docs', 'kind/task')
     path = tmp_path / 'brief.md'

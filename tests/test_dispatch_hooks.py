@@ -29,7 +29,7 @@ import pytest
 from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch import brief, claim, hooks, serialized
-from kluster.scripts.dispatch.forge import ForgeError, Milestone
+from kluster.scripts.dispatch.forge import ForgeError, Milestone, PullRequest
 
 PARALLEL = 'Parallel — non-blocking'
 LABELS = ('area/apps', 'kind/task')
@@ -126,7 +126,7 @@ def _stand_in(monkeypatch: pytest.MonkeyPatch, forge: MemoryForge, repository: R
     def jj(_root: Path) -> Repository:
         return repository
 
-    monkeypatch.setattr(hooks, 'HookGh', lambda: forge)
+    monkeypatch.setattr(hooks, 'Gh', lambda: forge)
     monkeypatch.setattr(hooks, 'Jj', jj)
 
 
@@ -349,21 +349,26 @@ def _report(message: str, *, cwd: Path) -> str:
     return _event('SubagentHandback', {'message': message}, agent_type=hooks.BUILDER, cwd=cwd)
 
 
+def _pull(head: str, *, changed_files: int) -> PullRequest:
+    """Pull request #940 on the brief's branch, at `head`, changing `changed_files` files against `main`."""
+    return PullRequest(940, 'rfc-008: the blog', '', 'OPEN', BRANCH, head, MAIN_TIP, (), changed_files=changed_files)
+
+
 @pytest.fixture
 def opened(tmp_path: Path, forge: MemoryForge) -> Path:
     """The slice claimed, and its pull request #940 open on the forge at `HEAD`; the brief's path."""
     path = _brief(tmp_path, SLICE)
     _claimed(forge, path)
-    forge.heads[940] = hooks.PullHead(number=940, branch=BRANCH, head=HEAD, changed_files=4)
+    forge.requests[940] = _pull(HEAD, changed_files=4)
     return path
 
 
 @pytest.mark.parametrize(
     ('head', 'pull', 'names'),
     [
-        pytest.param(HEAD[:12], hooks.PullHead(940, BRANCH, HEAD, 4), 'in full', id='abbreviated'),
-        pytest.param(MAIN_TIP, hooks.PullHead(940, BRANCH, HEAD, 4), MAIN_TIP, id='not the forge head'),
-        pytest.param(MAIN_TIP, hooks.PullHead(940, BRANCH, MAIN_TIP, 0), 'changes no file', id='work left in @'),
+        pytest.param(HEAD[:12], _pull(HEAD, changed_files=4), 'in full', id='abbreviated'),
+        pytest.param(MAIN_TIP, _pull(HEAD, changed_files=4), MAIN_TIP, id='not the forge head'),
+        pytest.param(MAIN_TIP, _pull(MAIN_TIP, changed_files=0), 'changes no file', id='work left in @'),
     ],
 )
 def test_a_report_whose_head_is_not_the_work_is_refused(
@@ -374,11 +379,11 @@ def test_a_report_whose_head_is_not_the_work_is_refused(
     repository: Repository,
     opened: Path,
     head: str,
-    pull: hooks.PullHead,
+    pull: PullRequest,
     names: str,
 ) -> None:
     """An abbreviated head, a head the forge does not hold, and a branch on `main`'s tip (D§5)."""
-    forge.heads[940] = pull
+    forge.requests[940] = pull
     message = f'Brief: {opened}\nPR: https://github.com/Aetf/kluster/pull/940\nHead: {head}\n'
     ran = _run(monkeypatch, capsys, 'handback', _report(message, cwd=tmp_path), forge, repository)
     assert ran.denied is not None

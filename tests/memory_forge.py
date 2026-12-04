@@ -3,9 +3,8 @@
 Its own named module because the cases of `dispatch` and of `dispatch-hook`
 both run against it, and a test module is not imported by another
 (`tests/test_suite_imports.py`). A record `dispatch claim` writes into it is
-read back through the same calls `dispatch` makes of GitHub. `heads` holds
-what `gh pr view` reports of a pull request's head, which only the hooks
-read.
+read back through the same calls `dispatch` makes of GitHub. `requests` holds
+each pull request as `gh pr view` reads it whole.
 """
 
 from __future__ import annotations
@@ -13,8 +12,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from kluster.scripts.dispatch.forge import Comment, Issue, Milestone, Pull
-from kluster.scripts.dispatch.hooks import PullHead
+from kluster.scripts.dispatch.forge import Comment, Issue, Milestone, Pull, PullRequest
 
 
 @dataclass
@@ -34,8 +32,8 @@ class MemoryForge:
     issues_: dict[int, _Issue] = field(default_factory=dict[int, _Issue])
     milestones_: dict[str, Milestone] = field(default_factory=dict[str, Milestone])
     pulls_: list[Pull] = field(default_factory=list[Pull])
-    #: Each open pull request's head, by number, as `gh pr view` reports it.
-    heads: dict[int, PullHead] = field(default_factory=dict[int, PullHead])
+    #: Each pull request, by number, as `gh pr view` reads it whole.
+    requests: dict[int, PullRequest] = field(default_factory=dict[int, PullRequest])
 
     def add(self, number: int, milestone: str | None, *labels: str, title: str = 'a task', open_: bool = True) -> None:
         self.issues_[number] = _Issue(number, title, milestone, set(labels), open_)
@@ -74,5 +72,5 @@ class MemoryForge:
     def pulls(self) -> list[Pull]:
         return list(self.pulls_)
 
-    def pull(self, number: int) -> PullHead:
-        return self.heads[number]
+    def pull_request(self, number: int) -> PullRequest:
+        return self.requests[number]
