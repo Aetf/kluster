@@ -243,60 +243,79 @@ declarative/physical.md §4.
     answers.
 
     **The images are Alpine with s6-overlay, not systemd**, which
-    decides what a settings file may say. It boots what the image ships at
-    `/sbin/init`; readiness is nspawn's own message rather than one
-    the guest never sends; a member is stopped with `SIGKILL`,
-    because s6 returns from anything gentler with supervisors still
-    holding the control group against the next start; and whatever a
-    member has to be told arrives as **environment variables in its
-    PID 1**, which is the only channel its startup scripts read. The
-    AdGuard pair take their address that way (address, router and the
-    SLAAC token, read by the image's own network setup before the
-    resolver it guards may start). Caddy takes its address the same
-    way: its image carries that same network setup, the proxy is
-    ordered after it, and that setup exits non-zero when the addressing
-    is not in its environment — so the address the census holds for the proxy
-    is the address it answers on, the one a rewrite has to name, rather
-    than one the design merely intends, and a machine that failed to
-    deliver it stops the proxy instead of starting it somewhere else.
-    The ZeroTier member
-    is told nothing through its environment: it is host-networked, and
-    what it needs of its machine is the tunnel device, the state
-    directory that is its identity on the overlay, its own settings, and
-    its settings on the network. Each is a file declared into that
-    directory. An initial state names the network it joins,
-    `networks.d/<network id>.conf`, placed before the daemon's first
-    start and the daemon's own from then on. Its settings on that network,
-    `networks.d/<network id>.local.conf` (§2.2), are a mounted file
-    bound read-only over the state directory, this program's on every
-    deployment. The daemon reads that file when the network comes up
-    and at no other time, and the content stamp restarts the machine
-    when the file changes (§1.1). The daemon writes the file only when
-    its control API is asked to change a setting, which is what
-    `zerotier-cli set` and a repeated `zerotier-cli join` send, and
-    deletes it only when it leaves the network. Against a read-only
-    bind both fail while the daemon carries on, so a setting changed by
-    hand lasts until the machine next starts, and the declaration is
-    what it starts with. Its own settings, `local.conf` at the root of
-    that directory (`container.OVERLAY_DAEMON_SETTINGS`), are a mounted
-    file on the same terms. They pin the daemon to one UDP port,
-    `conventions.overlay.UDM_PORT`, the port the census admits to the
-    device from the internet (§4.2 rule 7), with no UPnP or NAT-PMP
-    mapping and no
+    decides what a settings file may say. It boots what the image ships
+    at `/sbin/init`; readiness is nspawn's own message rather than one
+    the guest never sends; a member is stopped with `SIGKILL`, because
+    s6 returns from anything gentler with supervisors still holding the
+    control group against the next start; and whatever a member has to
+    be told arrives as **environment variables in its PID 1**, which is
+    the only channel its startup scripts read. The AdGuard pair take
+    their address that way (address, router and the SLAAC token, read by
+    the image's own network setup before the resolver it guards may
+    start). The address is configured rather than leased because the
+    resolvers are what the leases name as their servers, so a resolver
+    that waited for a lease would be waiting on itself, and the
+    controller manages no clients on the device's own bridge, so it
+    could not reserve the address either. The IPv6 half is a token, the
+    interface identifier spelled from the IPv4 address, so under
+    whatever prefix the router advertisements carry the resolver's
+    address is that prefix with `::<IPv4 address>`: only a prefix moving
+    moves it, and its two addresses read as one host. Caddy takes its
+    address the same way: its image carries that same network setup, the
+    proxy is ordered after it, and that setup exits non-zero when the
+    addressing is not in its environment — so the address the census
+    holds for the proxy is the address it answers on, the one a rewrite
+    has to name, rather than one the design merely intends, and a
+    machine that failed to deliver it stops the proxy instead of
+    starting it somewhere else. The ZeroTier member is told nothing
+    through its environment: it is host-networked, and what it needs of
+    its machine is the tunnel device, the state directory that is its
+    identity on the overlay, its own settings, and its settings on the
+    network. Each is a file declared into that directory. An initial
+    state names the network it joins, `networks.d/<network id>.conf`,
+    placed before the daemon's first start and the daemon's own from
+    then on. At start the daemon joins exactly the networks such files
+    name, and nothing else in the image joins one; the id is
+    `conventions.overlay.NETWORK_ID`, the one the `Overlay` component
+    adopts the network by. The file is empty: the daemon asks its
+    controller for the configuration when what it finds there does not
+    parse, and writes what it is sent into the same file, which is why
+    that file is an initial state rather than a mounted one. Its
+    settings on that network, `networks.d/<network id>.local.conf`
+    (§2.2), are a mounted file bound read-only over the state directory,
+    this program's on every deployment. The daemon reads that file when
+    the network comes up and at no other time, and the content stamp
+    restarts the machine when the file changes (§1.1). The daemon writes
+    the file only when its control API is asked to change a setting,
+    which is what `zerotier-cli set` and a repeated `zerotier-cli join`
+    send, and deletes it only when it leaves the network. Against a
+    read-only bind both fail while the daemon carries on, so a setting
+    changed by hand lasts until the machine next starts, and the
+    declaration is what it starts with. Its own settings, `local.conf`
+    at the root of that directory (`container.OVERLAY_DAEMON_SETTINGS`),
+    are a mounted file on the same terms. They pin the daemon to one UDP
+    port, `conventions.overlay.UDM_PORT`, the port the census admits to
+    the device from the internet (§4.2 rule 7). `primaryPort` is that
+    port, and the daemon exits rather than bind another when the bind
+    fails. There is no UPnP or NAT-PMP mapping, since the daemon holds
+    the WAN address itself, and with it no tertiary port, and no
     secondary port: `allowSecondaryPort` off binds none at start, and
     `secondaryPort`, set to that same port and never bound, is what
     keeps the daemon from binding a random one after an outage, a path
     that asks only whether `secondaryPort` is set. Setting it makes the
-    daemon log `WARNING: using manually-specified secondary and/or
-    tertiary ports. This can cause NAT issues.` whenever it reads the
-    file, which is expected and harmless: the gateway is behind no NAT.
-    The daemon binds its ports when it starts, so a change restarts
-    the machine through the same content stamp. Its one write of that
-    file, its control API's `POST /config`, fails against the read-only
-    bind, and nothing on the device sends it. Each bind lands inside the
-    state directory's own bind because nspawn mounts a machine's binds
-    in the order of their targets, a directory before what is under it
-    (`custom_mount_prepare_all` in systemd 257, the device's).
+    daemon log
+    `WARNING: using manually-specified secondary and/or tertiary ports. This can cause NAT issues.`
+    whenever it reads the file, which is expected and harmless: the
+    gateway is behind no NAT. The daemon binds its ports when it starts,
+    so a change restarts the machine through the same content stamp. Its
+    one write of that file, its control API's `POST /config`, fails
+    against the read-only bind, and nothing on the device sends it. Each
+    bind lands inside the state directory's own bind because nspawn
+    mounts a machine's binds in the order of their targets, a directory
+    before what is under it (`custom_mount_prepare_all` in systemd 257,
+    the device's). Mounting one leaves an empty file at its target in
+    the state directory, after the initial state is placed, and the
+    daemon reads an empty file as its defaults.
 
     **Host-networked is a requirement rather than an accident**, and it
     is written here because it is easy to lose in a refactor: the
@@ -397,7 +416,11 @@ declarative/physical.md §4.
     means. **The proxy logs at debug level permanently**, because that
     is the only level at which the issuance path names the servers a
     propagation check asked — which is what reading an issuance depends
-    on (gateway-cutover.md §5).
+    on (gateway-cutover.md §5). **Its admin endpoint is off**: nothing
+    reconfigures the proxy through it, since a change to its
+    configuration restarts the machine (§1.1), so the endpoint would be
+    a listener with no user, and the proxy takes no reconfiguration at
+    run time.
 
 ### 1.1 A machine, and what decides a restart
 
@@ -930,7 +953,12 @@ are compared against the device, so one removed there is a change the
 next preview reports, while nothing about its contents is ever declared
 — which is what lets the layer that fills it own everything inside, and
 why a directory this program stops declaring is removed only while it is
-empty.
+empty. The one directory no layer asks for is a drop-in's `<unit>.d`:
+its name is the amended unit's rather than a layer's choice, and two
+components amending one unit would otherwise have to agree on which of
+them declares it. The delivery of the first drop-in in it creates it,
+the delete of the last removes it, and nothing about it is compared
+against the device.
 
 **A declared path holds what the declaration names, or nothing is done
 to it.** The three resources — a file, a directory, a root filesystem
@@ -1108,22 +1136,24 @@ the tripwire.
 
 **The IPv6 routes go through the worker's link-local.** The one session
 runs over IPv4 and carries both families, so the worker sends its IPv6
-routes with its IPv4 address as an IPv4-mapped next hop, and the
-kernel refuses a route through that. The route-map on the IPv6 family
-sets the worker's link-local instead (`set ipv6 next-hop local`); the
-daemon installs each route through it on the interface the session
-runs over, the cluster VLAN's bridge, and the kernel needs nothing
-more of a link-local gateway than that interface. Whether the routes
-are valid still follows the session's IPv4 address, so a wrong
-link-local installs routes that reach nothing, with the session up and
-nothing reporting it. That is why the address is a constant derived
-from another one (`conventions.HOMELAB_NODE_LINK_LOCAL`, the EUI-64 of
+routes with its IPv4 address as an IPv4-mapped next hop, and the kernel
+refuses a route through that. The route-map on the IPv6 family sets the
+worker's link-local instead (`set ipv6 next-hop local`); the daemon
+installs each route through it on the interface the session runs over,
+the cluster VLAN's bridge, and the kernel needs nothing more of a
+link-local gateway than that interface. Whether the routes are valid
+still follows the session's IPv4 address, so a wrong link-local installs
+routes that reach nothing, with the session up and nothing reporting it.
+That is why the address is a constant derived from another one
+(`conventions.HOMELAB_NODE_LINK_LOCAL`, the EUI-64 of
 `HOMELAB_NODE_MAC`) and why the reading that proves it is the neighbor
-table rather than the route (gateway-cutover.md §5). The rule it
-follows is general: **a guest whose link-layer-derived address a
-declaration depends on declares its MAC, and a next hop on a shared
-link is the neighbor's link-local, derived from that MAC**
-(homelab-host.md §2).
+table rather than the route (gateway-cutover.md §5). The route-map, the
+line that applies it and the declared link-local go together: a peer
+that sent a usable next hop of its own would take all three away, and
+nothing else would change shape. The rule it follows is general: **a
+guest whose link-layer-derived address a declaration depends on declares
+its MAC, and a next hop on a shared link is the neighbor's link-local,
+derived from that MAC** (homelab-host.md §2).
 
 **How the firmware runs it** — read on the device 2026-11-14, on UniFi
 OS 6.0.17 with Network 10.6.109 and the image's
@@ -1177,18 +1207,21 @@ moved the suite again is what that reading notices first.
 
 ### 1.4 Authorized keys
 
-The device has one account, `root`, and it is reached by public key.
-The keys this program declares are one file each under
-`/data/custom/authorized_keys.d/`, and **`authorized-keys.sh`** —
-an executable in `bin/` run by **`authorized-keys.service`**, a
-`Type=oneshot` unit shaped like §1.3's — appends any that
+The device has one account, `root`, and it is reached by public key. The
+keys this program declares are one file each under
+`/data/custom/authorized_keys.d/`, and **`authorized-keys.sh`** — an
+executable in `bin/` run by **`authorized-keys.service`**, a
+`Type=oneshot` unit (§1.2) — appends any that
 `/root/.ssh/authorized_keys` does not already hold, then leaves the
-directory and the file with the modes the ssh daemon insists on. It
-ends the file's last line first where nothing else did: appending onto
-a line that never ended would run a hand-added key together with a
-declared one, and authorize neither. It is
-also each key file's post-apply hook, so a key declared during a push
-is usable when that push returns rather than at the next boot.
+directory and the file with the modes the ssh daemon insists on. It ends
+the file's last line first where nothing else did: appending onto a line
+that never ended would run a hand-added key together with a declared
+one, and authorize neither. It is also each key file's post-apply hook,
+so a key declared during a push is usable when that push returns rather
+than at the next boot. A key is a file of its own so that adding one
+edits nothing: two keys are independent, one moving while the other does
+not, and `authorized-keys.sh` is a loop over a directory rather than the
+renderer of a file it would then own.
 
 **Append-only, and that is the design.** The file also holds keys
 nobody declared: an operator's own, one pasted in during a recovery
@@ -3946,6 +3979,33 @@ machinery:
     thing that can police it is a destination address-group rule,
     which is exactly what rule 1 below is.
 
+**The cluster network object is a routed LAN the gateway holds an
+address on**, the controller's `corporate` purpose. `vlan-only`
+describes a VLAN the gateway does not terminate, which would leave the
+nodes without the default route, the BGP peer and the zone that are the
+reason for the VLAN. The network's addressing is the gateway's own
+address with the prefix, which is how the controller spells a network's
+subnet and gateway in one field. It serves no DHCP, since every node
+states its own address in its machine configuration and a lease would be
+a second opinion about a constant. Its IPv6 is the delegated prefix with
+router advertisements on and no DHCPv6, since the worker forms its GUA
+by SLAAC from what the network advertises; no prefix id is declared
+(§1). It states the range `::2` to `::7d1`, the bounds the controller
+gives every network on the site: the controller refuses a delegated
+network without a range (`api.err.InvalidIpv6Addr`), though nothing
+leases from it. Its multicast DNS field is declared on: the controller
+derives it from the site's reflector setting, which is on for every
+network, so off would be ignored and planned again on every run.
+
+**The zone's membership is stated from the network's end alone.** The
+controller accepts the association from either end, and two ends
+managing it fight. It also reports it from both, so a refresh reads the
+network back into the zone's `networks`, which the provider plans as an
+empty list wherever it is unset and sends whole on every write of the
+zone. So the zone ignores changes to `networks`: its diff leaves the
+list alone, and an update it does take sends the list its state holds,
+which is the membership once a refresh has read it.
+
 **"Open only what is served" is the pool's design already — but per
 source population, not globally.** The IoT VLAN gets enumeration; the
 trusted VLANs keep open access, because the pool VIPs are precisely
@@ -4251,7 +4311,12 @@ leg itself, and the controller stores the shape with the flag off (read
     `192.168.70.10`, on the same row's port and transports as the
     pinhole, and **the only port forward the census declares**. No
     management inbound is declared: cluster and Talos management ride
-    the NLB, home-side management rides the overlay.
+    the NLB, home-side management rides the overlay. The target is the
+    worker's node address because that is the address the application's
+    outbound peer traffic wears, masqueraded to its node
+    (cluster-infra.md §2), so a peer sees one endpoint rather than two;
+    the address plan states it, so the forward never waits on the worker
+    booting.
 
     **Declared only once qbittorrent runs on the worker**, which the
     optional `qbittorrentOnWorker` key says. Until qbittorrent's own

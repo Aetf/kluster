@@ -1,106 +1,37 @@
 """The device's persistence mechanism: what re-establishes customization at boot.
 
-`/data` is all a firmware update promises to keep — what else comes through one
-comes through by a migration nothing documents — so every customization of this
-machine is a file under `/data` plus something that puts it back into effect
-with no Pulumi reachable. That something is the boot chain, and this module
-owns it:
+Only `/data` is promised across a firmware update, so every customization is a
+file under it plus the boot chain that puts it back into effect with no Pulumi
+reachable (physical/gateway.md §1.2). This module owns the chain,
+`udm-boot.service`, `05-networkd.sh`, `10-packages.sh` and `20-units.sh`, and
+the custom root's skeleton.
 
--   **`udm-boot.service`**, vendored from upstream and pinned in its own
-    header. It is a oneshot that runs every file in `/data/on_boot.d` in
-    numeric order, and it is delivered as a *unit source* under the custom root
-    like any other unit, so a device whose `/etc` was wiped is recovered by one
-    manual copy of a file it already holds (physical/gateway.md §1.2).
--   **`10-packages.sh`**, which reinstalls the packages a firmware update took
-    away, in one transaction, and keeps an offline deb cache for the boot where
-    apt is unreachable, resolved against the firmware's own dpkg database,
-    which it saves, with the firmware's release, on the boot after an update. Which packages is data
-    (`packages=`); everything else about how they are installed is mechanism
-    and stays in the template.
--   **`05-networkd.sh`**, which delivers systemd-networkd's configuration
-    from its sources under the custom root into the two directories networkd
-    reads, and restarts networkd once when any of it changed. It runs first,
-    because each later script can create a link networkd would act on, or
-    restart networkd on its own.
--   **`20-units.sh`**, which converges the unit sources under the custom root
-    into `/etc/systemd/system`, enables them, and restarts the ones whose file
-    changed. It converges their drop-in directories too, where a statement lives
-    that belongs to one unit rather than to the file it is written in.
--   **The skeleton of the custom root** — `bin/`, `dpkg/`, `units/`, and the
-    two source directories of networkd's configuration, `network/` and
-    `networkd.conf.d/`.
-
-**The layers above reach the mechanism through methods here, and the resource
-they get back is theirs.** Each call is one device resource at a path this
-module decides, with the mode and the post-apply hook that path implies, parented
-to the component that asked for it and named for that component
-(style/pulumi.md): the path and hook discipline belong to this layer, the
-resource belongs to the layer that needs it. That is why they are methods
-returning a child rather than constructor parameters — a caller would otherwise
-have to re-learn the path rules, or hand its content down to a component that
-has no idea what it is. The name keeps nothing off a path: two components
-asking for one file are two resources at one place, and what refuses that is
-the path census the physical program is held to (`tests/test_physical_stack.py`),
-not the URN.
-
-**The package list is the exception, and is constructor data.**
-`10-packages.sh` is one rendered file whose content has to be complete when the
-resource is created, so accumulating it by method call would mean rendering a
-file before its callers exist. Each consumer publishes what it requires as a
-constant and `Gateway` passes the union.
-
-**A hook is one command that runs after a write and after a delete**, so where
-the two mean different things the command asks which happened by looking for
-the file. That is how a unit is retired by the same apply that stops declaring
-it: the source is gone, so the hook disables the unit and removes the live copy
-instead of converging it, and a drop-in comes off the unit it amended the same
-way. A delete that finds another write at the path than its own resource's last
-one leaves the file and runs no hook, and the run warns naming the path
-(`providers.device_files`). A replacement's write is the case this is for. A
-source edited or touched on the device since the apply that last wrote it gets
-the same answer, and a unit left that way is installed again by `20-units.sh` at
-every boot until its source is removed by hand.
-
-**`dpkg/` is `10-packages.sh`'s alone.** The cache is refreshed by moving the
-old directory aside and the new one into place, so any file Pulumi wrote in it
-would be deleted by the next refresh and reported as drift forever. This layer
-declares that the directory exists and never what is in it, and declares
-nothing about the `dpkg.*` paths beside it: the directories the script makes
-and removes as it runs, `dpkg.base`, the saved firmware database it rewrites
-on the boot after every firmware update, and `dpkg.history`, the record it adds
-to on every boot that installs. Declaring any of them would make the script's
-own writes drift.
-
-**A directory is a resource, not a file that stands for one.** `skeleton_dir`
-declares a `DeviceDirectory`, whose existence, mode and ownership are compared
-against the device like a file's content is — so a directory somebody removed by
-hand is drift the next preview sees. Nothing is declared about the contents,
-which is what `dpkg/` requires and what makes the method serve any directory a
-layer fills at runtime; the delete that stops declaring one takes it away only
-while it is empty.
-
-**One directory is the exception, and it is the one no layer chooses**: a
-`<unit>.d`. Its name is decided by the unit being amended rather than by a
-caller, it exists exactly while a drop-in in it does, and two components
-amending one unit would otherwise have to agree on who declares it. So it is
-created by the delivery of the first drop-in in it and removed by the delete of
-the last (`dropin_hook`), and nothing about it is ever compared against the
-device.
-
-**networkd's configuration is delivered and never judged here.** `05-networkd.sh`
-copies what it is given and knows nothing of what the files say; what they
-must say is the nspawn runtime's (`nspawn`), and whether the device holds it
-is `gateway-health`'s reading. Both live directories are shared with the
-firmware, so the script only adds to them, and a file is retired from the
-other side, by `networkd_hook`, which removes the live copy and leaves
-networkd running: a delete can only loosen, and a restart is the one act
-that can cost the firmware its policy routing (physical/gateway.md §1.2).
-
-**New device automation is a unit plus an executable unless it manipulates
-systemd's own configuration**, in which case it is an on_boot script; the rule
-and its reasons are physical/gateway.md §1.2. What that automation cannot state
-in a unit of its own — because the unit running it is systemd's, not this
-program's — it states in a drop-in.
+-   **A layer above asks through a method and gets back a resource of its
+    own**, at a path, mode and hook this module decides, parented to the
+    component that asked and named for it (`_asker`). The name keeps nothing
+    off a path: two components asking for one file are two resources at one
+    place, which the path census over the physical program refuses
+    (`tests/test_physical_stack.py`).
+-   **The package set is constructor data**: `10-packages.sh` is one file
+    rendered whole when its resource is created, so `Gateway` passes the
+    union of what each consumer requires.
+-   **A hook runs after a write and after a delete**, and tells them apart by
+    whether the source is there; that is how the apply that stops declaring
+    a unit, a drop-in or a file of networkd's configuration retires it. A
+    delete that finds a write at the path other than its own resource's last
+    one leaves the file and runs no hook (`providers.device_files`).
+-   **`dpkg/` and the `dpkg.*` paths beside it are `10-packages.sh`'s
+    alone**: this layer declares that the directory exists and nothing in or
+    beside it.
+-   **A directory is a resource** (`skeleton_dir`), compared against the
+    device and removed only while empty. A `<unit>.d` is the exception: its
+    name is the amended unit's, so the first drop-in in it creates it and the
+    last one's delete removes it (`dropin_hook`).
+-   **networkd's configuration is delivered and never judged here**, and no
+    delete restarts networkd (`networkd_hook`).
+-   **New device automation is a unit plus an executable** unless it
+    manipulates systemd's own configuration, which makes it a boot-chain
+    script; what the unit running it cannot state, a drop-in does.
 """
 
 from __future__ import annotations
@@ -186,36 +117,26 @@ TEMPLATE_PACKAGE = 'kluster.components.gateway'
 #: sources `20-units.sh` converges, and the sources of networkd's configuration
 #: `05-networkd.sh` delivers, one directory for each directory networkd reads
 #: (`NETWORKD_DIRECTORIES`). Every other directory under the custom root
-#: belongs to a layer above and arrives through `skeleton_dir`, except the
-#: `dpkg.*` siblings `10-packages.sh` writes itself — the directory apt
-#: downloads the set into, the two halves of the cache's swap, and
-#: `DPKG_BASE_DIR`.
+#: arrives through `skeleton_dir`, except the `dpkg.*` siblings
+#: `10-packages.sh` writes itself.
 #:
-#: The names and the three paths are unpacked from that same tuple rather than
-#: spelled again, so a directory added to the skeleton without a name to reach
-#: it by fails here instead of on the device. The names are what index
-#: `DevicePersistence.skeleton`, which is how a file declares that it waits on
+#: The names and the three paths are unpacked from that same tuple, so a
+#: directory added to the skeleton without a name to reach it by fails here.
+#: The names index `DevicePersistence.skeleton`, which is how a file waits on
 #: the directory it lands in.
 SKELETON = ('bin', 'dpkg', 'units', 'network', 'networkd.conf.d')
 BIN, DPKG, UNITS, NETWORK, NETWORKD_CONF_D = SKELETON
 BIN_DIR, DPKG_DIR, UNIT_SOURCE_DIR = (f'{conventions.gateway.CUSTOM_ROOT}/{name}' for name in (BIN, DPKG, UNITS))
 
-#: Where `10-packages.sh` keeps the firmware base: the dpkg database the running
-#: firmware shipped, saved as `status` in it — beside `release`, a copy of
-#: `FIRMWARE_RELEASE` naming the firmware it came from — on the boot that finds
-#: none of the set installed on another release, and what every refresh of the
-#: cache is resolved against. It is a directory rather than a file because apt
-#: takes its locks beside the status file it is pointed at. It sits on `/data`
-#: because it outlives the firmware update that wipes the live copy.
+#: Where `10-packages.sh` keeps the firmware base, the dpkg database the running
+#: firmware shipped, as `status`, beside `release`, a copy of
+#: `FIRMWARE_RELEASE`: what every refresh of the cache is resolved against
+#: (physical/gateway.md §1.2).
 DPKG_BASE_DIR = f'{DPKG_DIR}.base'
 
-#: Where `10-packages.sh` keeps a line for each thing a boot that installs
-#: found at dpkg's lock -- free, or held by which process and for how long --
-#: and for how its install ended. It sits on `/data` because what it is read for
-#: is a boot whose journal is gone: the first boot after a firmware update, the
-#: one on which the firmware's own package restore runs as well. It grows by a
-#: few lines on each boot that finds part of the set missing, and by nothing on
-#: any other.
+#: Where `10-packages.sh` keeps its record of each run that finds part of the
+#: set missing: what it found at dpkg's lock, and how its install ended
+#: (physical/gateway.md §1.2).
 DPKG_HISTORY = f'{DPKG_DIR}.history'
 
 #: dpkg's database on the running system, which the base is saved from. The
@@ -229,9 +150,7 @@ FILE_LOCKS = '/proc/locks'
 
 #: The firmware's release string, one line in the read-only image, of the form
 #: `UDMPROSE.al324.v5.1.33.44ce47b.260909.0025`. It is part of the image, so it
-#: changes with every firmware update and with nothing else, which is what a
-#: layer that keys a record to the firmware reads it for: `10-packages.sh`'s
-#: base.
+#: changes with every firmware update and with nothing else.
 FIRMWARE_RELEASE = '/usr/lib/version'
 
 #: Where systemd reads the units `20-units.sh` installs, which is off `/data`
@@ -239,21 +158,18 @@ FIRMWARE_RELEASE = '/usr/lib/version'
 LIVE_UNIT_DIR = '/etc/systemd/system'
 
 #: The files this layer is. The numbers are the boot order: networkd's
-#: configuration first, because it needs nothing the chain installs and every
-#: later script can restart networkd (a package upgrade) or create a link it
-#: would act on (`40-machines.sh`); packages next, because everything after
-#: them may need what they install; the unit store next, because a converger
-#: that installs units cannot be one.
+#: configuration first (physical/gateway.md §1.2); packages next, because
+#: everything after them may need what they install; the unit store next,
+#: because a converger that installs units cannot be one.
 NETWORKD_SCRIPT = '05-networkd.sh'
 PACKAGES_SCRIPT = '10-packages.sh'
 UNITS_SCRIPT = '20-units.sh'
 UDM_BOOT_UNIT = 'udm-boot.service'
 
 #: The firmware's package restore, which runs on the boot after a firmware
-#: update and kills whatever holds dpkg's locks when it is done, and the file
-#: whose presence is that boot's mark, which is the restore's own condition
-#: (`ConditionPathExists=`). `10-packages.sh` waits for the restore on that
-#: boot alone, before it touches dpkg (physical/gateway.md §1.2).
+#: update, and the file whose presence is that boot's mark, the restore's own
+#: condition. `10-packages.sh` waits for the restore on that boot alone, before
+#: it touches dpkg (physical/gateway.md §1.2).
 FIRMWARE_PACKAGE_RESTORE = 'ubnt-dpkg-restore.service'
 FIRMWARE_UPDATE_MARK = '/boot/.fwupdate'
 
@@ -377,13 +293,11 @@ def executable_hook(name: str) -> str:
 
 
 def unit_hook(name: str) -> str:
-    """Converge the unit, or retire it — whichever the delivery just meant.
+    """Converge the unit, or retire it, whichever the delivery just meant.
 
-    A unit's source landing means the store is out of date, which is
-    `20-units.sh`'s whole job. A unit's source *gone* means this program has
-    stopped declaring the unit, and the same session that removed the source
-    disables the unit and removes the live copy — otherwise a retired unit would
-    keep running until somebody noticed it on the device.
+    With the source there it runs `20-units.sh`; with it gone it disables the
+    unit and removes the live copy, in the same session that removed the
+    source (physical/gateway.md §1.2).
     """
     source = shlex.quote(unit_source(name))
     live = shlex.quote(f'{LIVE_UNIT_DIR}/{name}')
@@ -397,16 +311,11 @@ def unit_hook(name: str) -> str:
 def dropin_hook(unit: str, name: str) -> str:
     """Converge the drop-in, or take it back off the unit it amended.
 
-    The write branch is the unit's: `20-units.sh` is what installs a drop-in,
-    and it reloads systemd when one lands. The delete branch cannot be, because
-    the converger only ever walks sources — a drop-in this program has stopped
-    declaring has no source left to be noticed by. So the delete removes the
-    live copy itself, takes the directory with it once it is the last one there,
-    and reloads: what the unit loses is the statement, not the unit.
-
-    The source directory goes the same way, and for the same reason it was never
-    a resource: it is `mkdir -p`'d by the delivery of the first drop-in in it,
-    so nothing else would ever take it away.
+    With the source there it runs `20-units.sh`, which installs the drop-in
+    and reloads systemd. With it gone, since the converger walks only
+    sources, it removes the live copy itself, removes the live and the source
+    `<unit>.d` once the last drop-in in each is gone, and reloads: the unit
+    loses the statement, not the unit.
     """
     source = shlex.quote(dropin_source(unit, name))
     source_dir = shlex.quote(dropin_dir(unit))
@@ -423,10 +332,8 @@ def networkd_hook(directory: NetworkdDirectory, name: str) -> str:
 
     The write branch is `05-networkd.sh`, which restarts networkd when the
     file changed. The delete branch removes the live copy and restarts
-    nothing: a delete can only loosen what networkd is told, loosening is
-    never urgent, and the file takes effect at networkd's next start like any
-    other. A restart is the one act that can cost the firmware its policy
-    routing (physical/gateway.md §1.2), so no delete performs one.
+    nothing, so the removal takes effect at networkd's next start
+    (physical/gateway.md §1.2).
     """
     source = shlex.quote(networkd_source(directory, name))
     live = shlex.quote(f'{directory.live}/{name}')
@@ -454,16 +361,10 @@ def networkd_script() -> str:
     Every source in each of `NETWORKD_DIRECTORIES` is copied into the live
     directory when the copy there differs, and once every copy is done, a
     networkd that is running is restarted once if any of them changed and
-    none failed. A copy that failed means no restart and a non-zero exit: a
-    restart onto part of the delivery is the act this script exists to keep
-    from happening. A
-    restart rather than a reload, because `networkctl reload` reads the
-    `.network` files again and `networkd.conf` only at start. A networkd that
-    is not running reads the files when it next starts, so it is left alone.
-
-    It only adds: both live directories are shared with the firmware, so a
-    file with no source is somebody else's (`networkd_hook` retires this
-    program's own).
+    none failed. A copy that failed means no restart and a non-zero exit. It
+    only adds, since both live directories are shared with the firmware
+    (`networkd_hook` retires this program's own files). Why each of these is
+    so is physical/gateway.md §1.2.
     """
     return templates.render(
         TEMPLATE_PACKAGE,
@@ -494,32 +395,26 @@ def packages_script(
 ) -> str:
     """The boot-chain script that reinstalls what a firmware update wiped.
 
-    The set is data and everything else is mechanism: one transaction so that
-    version-locked packages resolve together, an offline cache refreshed on the
-    boot apt succeeded from what apt downloads for the set against the saved
-    firmware base, and that cache as the fallback for the boot where apt is
-    unreachable. On the boot after a firmware update it waits for the
-    firmware's package restore before it touches dpkg, and every dpkg it runs,
-    through apt or itself, first waits for dpkg's lock.
+    The set is data and everything else is mechanism (physical/gateway.md
+    §1.2): one transaction, an offline cache resolved against the saved
+    firmware base and refreshed on the boot apt succeeded, that cache as the
+    fallback for the boot where apt is unreachable, a wait for the firmware's
+    package restore on the boot after a firmware update, and a wait for
+    dpkg's lock before every dpkg it runs.
 
-    The set is sorted and deduplicated here, so the file the device holds is a
-    function of what the installation requires rather than of the order the
-    callers happened to state it in, and each name is quoted for the shell that
-    reads the array — a package name is a caller's string, and one carrying a
-    space would otherwise become two entries the device cannot install.
+    The set is sorted and deduplicated, so the file the device holds is a
+    function of what the installation requires rather than of the order it
+    was stated in, and each name is quoted for the shell that reads the
+    array, so a name carrying a space stays one entry.
 
-    `cache` is the offline cache, and the directory apt downloads the set into
-    sits beside it, so the debs the cache can ever hold are what apt fetched
-    for the set: never apt's shared archives, where any other apt run leaves
-    its debs. Beside them, a cache resolved against the base holds a copy of
-    the base's release, naming the base it was resolved against.
-    `base` is the directory the firmware base is saved in (`DPKG_BASE_DIR`),
-    `status` the live database it is saved from (`DPKG_STATUS`), and
-    `release` the running firmware's release it is saved under
-    (`FIRMWARE_RELEASE`). `locks` is the kernel's table of file locks
-    (`FILE_LOCKS`), read for what holds dpkg's lock, and `history` the file
-    the script keeps what it found there in (`DPKG_HISTORY`), and `fwupdate`
-    the mark of the boot after a firmware update (`FIRMWARE_UPDATE_MARK`). Each
+    `cache` is the offline cache; the directory apt downloads the set into
+    sits beside it. `base` is the directory the firmware base is saved in
+    (`DPKG_BASE_DIR`), `status` the live database it is saved from
+    (`DPKG_STATUS`), and `release` the running firmware's release it is saved
+    under (`FIRMWARE_RELEASE`). `locks` is the kernel's table of file locks
+    (`FILE_LOCKS`), read for what holds dpkg's lock, `history` the file the
+    script keeps what it found there in (`DPKG_HISTORY`), and `fwupdate` the
+    mark of the boot after a firmware update (`FIRMWARE_UPDATE_MARK`). Each
     defaults to the device's own, and is a parameter so the script can be run
     against a tree that is not a device.
     """
@@ -542,15 +437,11 @@ def packages_script(
 def units_script() -> str:
     """The boot-chain script that installs, enables and restarts the units.
 
-    It never restarts `udm-boot.service`, which is the oneshot running it.
-
-    The drop-in directories are converged before the unit files, so that a unit
-    it then restarts starts with the statements its drop-ins carry. Which of
-    the directories it mirrors deletions into and which it only adds to is one
-    rule for the whole boot chain, stated in physical/gateway.md §1.2: the unit
-    store is shared with the firmware and a unit is therefore retired from the
-    other side, by `unit_hook`, while a `<unit>.d` directory this layer has a
-    source for is wholly its own.
+    It never restarts `udm-boot.service`, which is the oneshot running it, and
+    it converges the drop-in directories before the unit files. It only adds
+    to the unit store, from which `unit_hook` retires a unit, and mirrors
+    deletions into a `<unit>.d` it has a source for (physical/gateway.md
+    §1.2).
     """
     return templates.render(
         TEMPLATE_PACKAGE,
@@ -672,12 +563,9 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
     def executable(self, name: str, content: pulumi.Input[str], *, opts: pulumi.ResourceOptions) -> DeviceFile:
         """One executable under `bin/`, delivered and nothing else.
 
-        No hook: installing a program is not an event anything on the device
-        has to be told about. Whatever runs it finds it at its path when it
-        runs — a unit at its next start, the hook of another file
-        (`executable_hook`), or a caller off the device, an operator or the
-        homelab host (physical/gateway.md §1.2). Only the file named is
-        managed, so an executable placed by hand beside it is left alone.
+        No hook: whatever runs it finds it at its path when it runs
+        (physical/gateway.md §1.2). Only the file named is managed, so an
+        executable placed by hand beside it is left alone.
 
         It waits on the directory it lands in, which is the edge a destroy
         needs: Pulumi deletes in reverse dependency order, and a directory
@@ -704,15 +592,11 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
         in the same session (`unit_hook`).
 
         Only a `.service` is accepted, because that is the one glob the
-        converger walks: a timer or a mount delivered here would sit on the
-        device installed by nothing, which is the one failure this mechanism
-        cannot report. Extending the kinds is a change to `20-units.sh` and to
-        `UNIT_SUFFIX` together.
+        converger walks: another kind would sit on the device installed by
+        nothing, which this mechanism cannot report.
 
-        It waits on the converger for the reason above and on the directory it
-        lands in for the reason `executable` does: a destroy deletes in reverse
-        dependency order, and the directory refuses to go while a unit source is
-        still in it.
+        It waits on the converger, which its hook runs, and on the directory it
+        lands in for the reason `executable` does.
         """
         if not name.endswith(UNIT_SUFFIX):
             raise ValueError(
@@ -731,31 +615,19 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
         )
 
     def dropin(self, unit: str, name: str, content: pulumi.Input[str], *, opts: pulumi.ResourceOptions) -> DeviceFile:
-        """One drop-in on a unit, converged into the live store — and taken back off it.
+        """One drop-in on a unit, converged into the live store, and taken back off it.
 
-        **A drop-in amends a unit; it does not declare one.** That is what makes
-        it the answer where `unit` is not: the unit being amended may be one this
-        program never writes, and `systemd-nspawn@<machine>.service` — systemd's
-        own template, instanced per machine — is exactly such a unit. What a
-        machine cannot say for itself in a settings file is said here instead.
-
-        The source lands in `<unit>.d` under the unit sources, where a firmware
-        update leaves it, and the hook is `20-units.sh`: installed, and systemd
-        reloaded so that the statement applies to the unit as it stands. Nothing
-        is enabled or started from a drop-in, because a drop-in directory is not
-        a unit; a statement that only takes effect at the next start is picked up
-        by whatever restarts that unit. The delete of this resource is what takes
+        A drop-in amends a unit, which may be one this program never writes,
+        such as an instance of systemd's own `systemd-nspawn@.service`. The
+        source lands in `<unit>.d` under the unit sources, and the hook is
+        `20-units.sh`: installed, and systemd reloaded, with nothing enabled or
+        started (physical/gateway.md §1.2). The delete of this resource takes
         the statement off again, in the same session (`dropin_hook`).
 
         Both suffixes are held to what systemd reads, and to what the converger
-        therefore walks: a drop-in directory for a unit of another kind, or a
-        file inside one that is not a `.conf`, would land on the device and be
-        read by nobody.
-
-        It waits on the converger and on the unit source directory for the
-        reasons `unit` does. The `<unit>.d` directory itself is no resource,
-        which is this module's one exception to declaring a directory and is
-        stated with the rule above.
+        therefore walks: anything else would land on the device and be read by
+        nobody. It waits on the converger and on the unit source directory for
+        the reasons `unit` does.
         """
         if not unit.endswith(UNIT_SUFFIX):
             raise ValueError(
@@ -820,15 +692,9 @@ class DevicePersistence(Component, pulumi_type='kluster:gateway:DevicePersistenc
     def skeleton_dir(self, name: str, *, opts: pulumi.ResourceOptions) -> DeviceDirectory:
         """One directory under the custom root, whose contents are the caller's.
 
-        What is declared is the directory itself and nothing inside it. That is
-        what a layer needs for a directory it fills at runtime — the offline deb
-        cache, a machine's state — rather than one whose every file is a
-        resource, and it is why a directory this program stops declaring is
-        removed only while it is empty.
-
-        No hook: a directory appearing is not an event anything on the device has
-        to be told about, and the layer that fills it is the one that knows
-        otherwise.
+        What is declared is the directory itself and nothing inside it, so a
+        directory this program stops declaring is removed only while it is
+        empty. No hook.
         """
         return DeviceDirectory(
             f'{_asker(opts)}-skeleton-{name}',

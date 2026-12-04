@@ -1165,8 +1165,11 @@ deliberately no network object and therefore in no zone, so the rules
 naming it are address-group rules on the internal→external pair, not
 zone policies about a pool zone. Auth: a dedicated local admin with an
 **API key** — never the SSH credential — and failure retries are
-throttled: the UniFi global login rate-limit is not per-IP and has
-locked out real users before (the HA-integration incident).
+throttled, to two re-attempts of a request: the UniFi login rate limit
+is account-wide rather than per address, so a retry storm from a runner
+locks out the people using the console. Two cover the transient
+responses the controller returns under parallel load, and a failure past
+them is a fault to report.
 
 ## 5. B2 (bridged provider)
 

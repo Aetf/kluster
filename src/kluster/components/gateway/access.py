@@ -1,27 +1,12 @@
-"""Who may open a shell on the device, and what keeps that true after an update.
+"""Who may open a shell on the device, and what keeps that true after a firmware update.
 
-The device has one account and it is reached by public key. The keys this
-program declares are files under the custom root — where a firmware update
-leaves them — and a converger appends any that root's `authorized_keys` does
-not already hold.
-
-**Append-only, and that is the design rather than a shortcut.** The file also
-holds keys nobody declared: an operator's own, one pasted in during a recovery
-where this program was not reachable. Mirroring the declaration onto it would
-delete those, which on this machine means locking out the person holding the
-only other way in. So a key is added when it is absent and nothing is ever
-removed; retiring one is an act on the device, not a delete of a resource here.
-
-**A key is a file so that adding one is not editing one.** Every declared key
-is its own resource under `authorized_keys.d/`, which is what makes two keys
-independent — one can move while the other does not — and what lets the
-converger be a loop over a directory instead of a renderer of a file it would
-then have to own.
-
-Like the routing configuration, the pieces are a unit plus an executable rather
-than a script in the boot chain (physical/gateway.md §1.2), and the executable
-is also each key file's post-apply hook: a key declared during an apply is
-usable when that apply returns, not at the next boot.
+Each declared key is a file of its own under the custom root, where a firmware
+update leaves it, and a converger appends to root's `authorized_keys` every
+key the file does not already hold. It removes nothing: retiring a key is an
+act on the device, not a delete of a resource here (physical/gateway.md §1.4).
+The converger is a unit and an executable (§1.2), and the executable is also
+each key file's post-apply hook, so a key declared during an apply is usable
+when that apply returns.
 """
 
 from __future__ import annotations
@@ -74,10 +59,8 @@ KEY_SUFFIX = '.pub'
 #: accident would be wrong for the next account.
 ACCOUNT_HOME = '/root'
 
-#: The file the device's ssh daemon actually reads. It is off `/data`: the
-#: firmware updates observed so far carry `/root` across, but a major-version
-#: jump or a factory reset can take it away, and the converger is what puts the
-#: installation's key back then (physical/gateway.md §1.4).
+#: The file the device's ssh daemon reads, off `/data` and so not promised
+#: across a firmware update (physical/gateway.md §1.4).
 AUTHORIZED_KEYS = f'{ACCOUNT_HOME}/.ssh/authorized_keys'
 
 #: The converger, and the unit that runs it at boot.
@@ -109,15 +92,10 @@ def key_path(name: str) -> str:
 def converger_script() -> str:
     """The executable that appends the declared keys, and removes nothing.
 
-    Written in POSIX shell, for a device whose interpreters are whatever its
-    firmware ships. It is idempotent by comparing whole lines: a key already in
-    the file — declared here or added by hand — is left where it is.
-
-    **A line is only whole if the one before it ended.** A file whose last line
-    has no newline would otherwise take the appended key onto the end of it,
-    making two keys into one string the daemon accepts as neither — including,
-    since the file holds keys nobody here declared, somebody's only other way
-    in. So the newline is ensured before anything is appended.
+    POSIX shell, for a device whose interpreters are whatever its firmware
+    ships. It is idempotent by comparing whole lines, so a key already in the
+    file, declared here or added by hand, is left where it is, and it ends the
+    file's last line before it appends to it (physical/gateway.md §1.4).
     """
     return templates.render(
         TEMPLATE_PACKAGE,
@@ -130,10 +108,9 @@ def converger_script() -> str:
 
 
 def converger_unit() -> str:
-    """The oneshot that runs the converger at boot.
+    """The oneshot that runs the converger at boot, with `RemainAfterExit`.
 
-    `RemainAfterExit` for the reason every oneshot delivered through the
-    persistence layer carries it: the unit converger starts what it finds
+    `RemainAfterExit` because the unit converger starts what it finds
     inactive, and a oneshot without it is inactive as soon as it succeeds.
     """
     return templates.render(
@@ -148,9 +125,8 @@ def converger_unit() -> str:
 def converger_hook() -> str:
     """Append whatever key just landed, without waiting for a boot.
 
-    Guarded as layer 1 guards a hook that runs an executable. A key file's
-    delete is not a revocation — the converger removes nothing — so what this
-    does after one is exactly nothing.
+    Guarded as `executable_hook` is. After a key file's delete it appends
+    nothing and removes nothing: a delete is not a revocation.
     """
     return executable_hook(CONVERGER)
 
@@ -174,13 +150,12 @@ class AuthorizedKeys(Component, pulumi_type='kluster:gateway:AuthorizedKeys'):
         to blame the next resource on (framework/pulumi.md §1.3):
 
         -   **No key at all is refused.** The converger removes nothing, so an
-            empty set would deliver a component that cannot fail and cannot
-            help — while the machine it configures is one whose door this
-            program is otherwise the only thing holding open.
+            empty set would declare nothing that holds the door open after a
+            firmware update.
         -   **A key that is not one line is refused.** The converger decides
-            "already present" by matching whole lines, and a file holding two
-            of them would be reported present as soon as either was, so the
-            other would never be appended.
+            "already present" by matching whole lines, so a file holding two
+            would be reported present as soon as either was, and the other
+            never appended.
         -   **Two keys under one name are refused**, because the name is the
             file: the second would silently replace the first on the device.
         """

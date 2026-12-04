@@ -1,80 +1,26 @@
-"""The cluster's network on the gateway, and the firewall census around it
-(physical/gateway.md §4.2).
+"""The cluster's network on the gateway, and the firewall census around it (physical/gateway.md §4.2).
 
-Two kinds of thing are declared here, and the first is why the second can be
-written at all.
+-   **The cluster VLAN is a network object in a zone of its own**, so a
+    policy can name its population apart from everything else the internal
+    zone holds.
+-   **`CENSUS` is the rule census, and a pair it orders is its whole**: a
+    custom policy there that it does not declare is drift. Each row is a zone
+    pair with its policies, a port forward, the gateway's UPnP and NAT-PMP
+    service, or a fixed-IP reservation, and `SiteFirewall` declares what the
+    rows say and nothing else, the address groups a row names included.
+-   **Every pair carries a `ZonePolicyOrder`**, the row's order, through
+    `kluster.providers.unifi_zone_policy_order` (`policy_order`).
+-   **A row that adopts a controller object owns the fields it states**, and
+    every other input of the resource stays the console's (`adopt`).
+-   **A subnet a policy names is an address group of one family, and a
+    single host a literal**; the `lan` pool, being no network object, is
+    named on the internal → external pair, where its traffic is classified
+    (physical/gateway.md §4.1).
 
-**The cluster VLAN, as a network object and a zone of its own.** Cluster nodes
-do not share the untagged server LAN: they sit on the subnet and VLAN id
-`conventions.CLUSTER_VLAN` declares, which the controller serves with
-no DHCP server — every node states its own address in machine configuration
-(`components/talos/`), so a lease would be a second opinion about an address
-three other places already treat as constant. Being a network object is what
-makes the population nameable in a policy; being alone in a firewall zone is
-what makes it *separately* nameable from everything else the internal zone
-holds.
-
-**The rule census**, which is exactly the design's and nothing more: a pair
-the census orders belongs to it whole, so a custom policy there that is not
-declared here is drift. It is `CENSUS`, one row per zone pair carrying policies,
-one per port forward, one for the gateway's UPnP and NAT-PMP service and one
-per fixed-IP reservation, each with the reason it exists beside it, and
-`SiteFirewall` declares what the rows say and nothing else. So a rule added or
-removed is a line in that structure's diff, and so are the address groups a
-rule names, which exist because a row names them.
-
-One of the objects the rows render is the controller's own, which the census
-adopts rather than creates: the site's gateway settings (`PortMapping`). The
-bridged resources are wholes, each write a PUT of the whole document, so an
-adopting declaration states the fields the census owns and ignores every other
-input of the resource, the console's (`adopt`).
-
-Every zone pair that carries a policy also carries a `ZonePolicyOrder`, and
-the order is the row's: a policy declared without one takes whatever position
-creation happened to produce, and on a pair with both a drop and an allow that
-is the difference between the design and its opposite. Deriving the order from
-the row is what keeps a policy from being declared without a place. It is that
-resource rather than the bridged `FirewallZonePolicyOrder` because the
-controller takes a pair's rank only as a batch naming every custom policy of
-the pair, which a declared list alone cannot be while the census's own edits
-are in transit (`kluster.providers.unifi_zone_policy_order`, which also says
-what removes it).
-
-Three facts about the device shape the whole module (physical/gateway.md
-§4.1, measured, and §4.2):
-
--   **The zone firewall classifies forwarded traffic by destination ipset.**
-    The home VLANs sit in the internal zone, so IoT → server-LAN is an
-    intra-zone pair; but the `lan` pool is deliberately not a network object
-    (it would fight the host routes the cluster advertises), so it lands in
-    no zone ipset at all and pool-bound traffic falls through to the
-    internal → external pair. That is why rules about the pool are declared
-    on that pair. The cluster VLAN is the deliberate opposite: it *is* an
-    object, and alone in its zone, so a policy names it by naming the zone.
--   **A zone policy's `ips` holds single addresses, never a subnet.** The
-    pinned provider validates every entry as one IPv4 or IPv6 address and
-    refuses a CIDR at preview, and the controller's field specification,
-    which the provider's client library is generated from, defines each
-    entry as one address. A subnet a policy names is therefore an **address
-    group**, through `ip_group_id`: the pool, because the controller has no
-    object for it, and the IoT VLAN as a source, because this program holds
-    the VLAN's addresses and not its controller-side identity — it neither
-    declares that network nor records the name it could be looked up by, so
-    a `network_ids` match would rest on a value nothing here states. A
-    single host is a literal in `ips`, on either side: the media VIP as a
-    destination, Home Assistant as a source.
--   **Address groups are single-family.** One group cannot hold both an IPv4
-    CIDR and its unique-local IPv6 prefix, so every rule naming a subnet
-    comes as a pair, and each subnet's two groups are two resources.
-
-Authentication is an API key belonging to a dedicated local administrator,
-carried by a provider instance that exists only for these resources and read
-by the order's provider and the BGP configuration's for their own sessions. It is never the SSH credential
-the device's own desired state travels on, and it never reaches the environment that deploys applications — that separation is
-the reason these resources live in the `physical` stack rather than beside
-the applications whose traffic they admit. The connection is told not to
-verify the controller's certificate, and `ALLOW_INSECURE` is why and what
-that costs.
+The controller's API key belongs to a dedicated local administrator, is never
+the SSH credential, and never reaches the environment that deploys
+applications (declarative/physical.md §4). The connection does not verify the
+controller's certificate (`ALLOW_INSECURE`).
 """
 
 from __future__ import annotations
@@ -97,35 +43,22 @@ from putils import Component, own_provider_opts, with_provider
 __all__ = ('CENSUS', 'SiteFirewall', 'controller_provider', 'policy_order', 'return_flag', 'site_bgp')
 
 #: The predefined zones of a UniFi OS 9 controller, looked up by name rather
-#: than by id: an id is per-site state, a name is stock. `Internal` holds
-#: every LAN network object; `External` is the uplink — and, because the
-#: `lan` pool is no network object, also where pool-bound traffic is
-#: classified; `Gateway` is the device itself, the destination of what
-#: arrives at its own addresses, the WAN's among them.
+#: than by id: an id is per-site state, a name is stock. What each holds is
+#: physical/gateway.md §4.1.
 ZONE_INTERNAL = 'Internal'
 ZONE_EXTERNAL = 'External'
 ZONE_GATEWAY = 'Gateway'
 
-#: The port the media Gateway serves. The one thing the IoT VLAN may reach in
-#: the pool, and it is HTTPS because everything behind that Gateway is.
+#: The port the media Gateway serves, the one thing the IoT VLAN may reach in
+#: the pool (physical/gateway.md §4.2 rule 1).
 MEDIA_PORT = 443
 
-#: What the controller calls a routed LAN whose gateway holds an address on
-#: it. `vlan-only` is the other candidate and the wrong one: it describes a
-#: VLAN the gateway does not terminate, which would leave the nodes without
-#: the default route, the BGP peer and the firewall zone that are the entire
-#: reason for putting them on a VLAN.
+#: The cluster network object's purpose, addressing and IPv6 range, each the
+#: controller's spelling (physical/gateway.md §4.2, "The cluster network
+#: object"): a routed LAN the gateway holds an address on; that address with
+#: the prefix; and the range the controller requires of a delegated network.
 NETWORK_PURPOSE = 'corporate'
-
-#: The controller spells a network's addressing as its *own* interface
-#: address plus the prefix — `10.0.0.1/24`, not `10.0.0.0/24` — so the subnet
-#: and the gateway are one field.
 CLUSTER_SUBNET = f'{conventions.CLUSTER_VLAN.require_gateway()}/{conventions.CLUSTER_VLAN.v4.prefixlen}'
-
-#: The address range a network on a delegated prefix states. The controller
-#: refuses a delegated network without one (`api.err.InvalidIpv6Addr`), though
-#: nothing here leases from it: the cluster VLAN has no DHCPv6 server, and
-#: these are the bounds the controller gives every network on the site.
 DELEGATED_RANGE = ('::2', '::7d1')
 
 #: The WAN the gateway's UPnP and NAT-PMP service maps ports on, by the
@@ -135,53 +68,21 @@ DELEGATED_RANGE = ('::2', '::7d1')
 UPNP_WAN = 'WAN'
 
 #: How many times the provider may re-attempt a request the controller failed
-#: transiently: three at most, and two is enough. The bound is there for the
-#: console rather than for this program: the controller's login rate limit is
-#: account-wide rather than per-address, so a retry storm from a runner does
-#: not merely fail the run — it locks out the people using the console. Two
-#: covers the transient responses the controller returns under parallel load;
-#: anything past that is a fault to report, not to grind against, and raising
-#: the number past three trades the console's availability for a run's.
+#: transiently, held low because the controller's login rate limit is
+#: account-wide (declarative/physical.md §4).
 HTTP_MAX_RETRIES = 2
 
-#: Where the controller's API key is read. A key belonging to a dedicated local
-#: administrator on the device, never the SSH credential. It has two readers,
-#: each opening one session with it and handing it to nothing: the line in
-#: `controller_provider` that builds the bridged provider, and the `configure`
-#: of the order's provider, under its own `API_KEY_CONFIG`.
+#: Where the controller's API key is read: a dedicated local administrator's
+#: key, never the SSH credential, read at the line that opens a session with
+#: it and handed to nothing (style/pulumi.md, "Layering").
 API_KEY = 'unifiApiKey'
 
-#: Whether the provider skips verifying the controller's certificate, passed
-#: explicitly because the provider reads `UNIFI_INSECURE` from the environment
-#: of whoever runs the program whenever the input is omitted.
-#:
-#: It skips it because nothing narrower exists. The controller presents a
-#: self-signed certificate of the device's own, naming `unifi.local`,
-#: `localhost`, and loopback and link-local addresses — none of the literal
-#: addresses this program dials, the bootstrap address during the ceremony and
-#: the gateway's overlay address otherwise. And
-#: at the pinned filipowm/unifi release the provider's one TLS input is this
-#: flag: it takes no CA bundle, no fingerprint, no server name and no resolver,
-#: so it can neither pin that certificate nor verify it under another name.
-#:
-#: What it trades is the API key, sent as a header on every request to
-#: whatever completes the handshake at the dialed address; the key is the
-#: dedicated administrator's, enough to rewrite the site's firewall. A
-#: continuous-integration run is out of reach: the overlay's flow rules let no
-#: member but the gateway answer a run at the gateway's address
-#: (`components/overlay/flow_rules.py`). Every other run is the residual — one
-#: dialing the bootstrap address, which any host on the dialing workstation's
-#: segment can answer, and one made from a personal overlay member, which any
-#: member without the `ci` role can. Both answerers are trusted at the network
-#: layer (docs/threat-model.md §2.9), so architecture.md §4.1 accepts the
-#: residual as it stands for a dial over the server LAN or from a personal
-#: overlay member; a dial over the cluster VLAN is not covered by that
-#: acceptance.
-#:
-#: The order's session and the BGP configuration's take the same posture
-#: (`policy_order`, `site_bgp`). Their transport could pin the certificate, and
-#: that would change nothing: the same key crosses the same connection on the
-#: bridged provider's every request.
+#: Whether the provider skips verifying the controller's certificate: it does,
+#: since nothing narrower exists, and the input is passed explicitly because
+#: the provider reads `UNIFI_INSECURE` from the environment of whoever runs the
+#: program whenever it is omitted. Why, and the residual it leaves, is
+#: cluster/architecture.md §5.1 and §4.1. The order's session and the BGP
+#: configuration's take the same posture (`policy_order`, `site_bgp`).
 ALLOW_INSECURE = True
 
 
@@ -194,14 +95,11 @@ def controller_provider(
 ) -> unifi.Provider:
     """The provider every call to the controller is made through.
 
-    One function because the construction is a security posture, not a list of
-    arguments: `SiteFirewall` builds its provider here, and so does the
-    pre-window probe (physical/gateway-cutover.md §3), so what the probe proves
-    is the construction the window will use.
-
-    The key is read here, at the line that builds the provider (rfc-002 §8.1):
-    a provider and the secret that opens it are one thing, and no caller
-    handles the key.
+    One construction, because it is a security posture rather than a list of
+    arguments: whatever builds a provider here builds the one the stack runs,
+    a probe of the construction included (physical/gateway-cutover.md §3). The
+    key is read here, at the line that builds the provider, and no caller
+    handles it (style/pulumi.md, "Layering").
     """
     return unifi.Provider(
         name,
@@ -226,9 +124,7 @@ def policy_order(
 ) -> ZonePolicyOrder:
     """The rank of one zone pair: `policies` first, in this order, and nothing else custom on the pair.
 
-    One function for the reason `controller_provider` is one: `SiteFirewall`
-    builds every order here, and so does the pre-window probe, so what the
-    probe proves is the construction the window will use. It is also the one
+    One construction for the reason `controller_provider` is one, and the one
     line the order's layer touches here.
     """
     return ZonePolicyOrder(
@@ -255,9 +151,8 @@ def site_bgp(
 ) -> BgpConfiguration:
     """The site's BGP configuration: `config`, switched on, written through the controller's API key.
 
-    One function for the reason `policy_order` is one: the posture is
-    `ALLOW_INSECURE`, stated once, and this is the one line the
-    configuration's layer touches here (`kluster.providers.unifi_bgp`).
+    One construction for the reason `policy_order` is one, and the one line
+    the configuration's layer touches here (`kluster.providers.unifi_bgp`).
     """
     return BgpConfiguration(
         name,
@@ -283,28 +178,17 @@ def adopt[R: pulumi.CustomResource](
 ) -> R:
     """`resource`, adopted from the controller's object `import_id`: the inputs in `owned` declared, every other input of `args` ignored.
 
-    The bridged resources are wholes. Each write is a PUT of the whole
-    document, so an input left undeclared is not left alone: it is sent at
-    whatever the plan holds. So an adopting declaration states the fields the
-    census owns, and every other input goes into `ignore_changes`, where the
-    engine takes it from the inputs the stack last recorded, the console's
-    values. The ignored list is the inputs of `args`, the resource's own
-    input type in the SDK, less `owned`, and is never written out: a field a
-    regenerated SDK adds is the console's from the start rather than a field
-    the next write zeroes. `owned` holds what the resource requires stated as
-    well, at the value the controller holds.
+    The ignored list is the keyword inputs of `args`, the resource's own input
+    type in the SDK, less `owned` and `refused`, and is never written out, so a
+    field a regenerated SDK adds is the console's from the start. `owned`
+    holds what the resource requires stated as well, at the value the
+    controller holds. `refused` is the inputs the provider refuses to be
+    handed on this controller, each with its reason: neither owned nor
+    ignored. A `refused` input the SDK does not have, and one also owned, are
+    refused here.
 
-    `refused` is the inputs the provider refuses to be handed on this
-    controller, each with its reason, and they are neither owned nor
-    ignored. An ignored input reaches the provider as configuration, at the
-    value the import recorded, and the provider fails the plan of a resource
-    configured with an input it gates on a controller version the site is
-    past. So the other half of a regenerated SDK's new field: one the
-    provider gates that way fails the plan by name until it is listed here.
-
-    One function because the construction is the rule: every adopting row of
-    the census goes through it, so no adoption owns a field it does not state
-    (physical/gateway.md §4.2).
+    Every adopting row of the census goes through this one construction, so
+    no adoption owns a field it does not state (physical/gateway.md §4.2).
     """
     inputs = [
         parameter.name
@@ -345,43 +229,14 @@ def return_flag(
     """A zone policy's `auto_allow_return_traffic`: how an allow admits its return leg.
 
     Set, the controller creates a `<name> (Return)` allow on the reverse pair
-    beside the policy. That is how an allow gets its return leg. The exceptions
-    are allows whose reverse pair already admits the return leg. An allow to
-    `External` is one: the controller gives every other zone, `Internal` and
-    the one `SiteFirewall` creates alike, a predefined `External → <zone>`
-    policy named `Allow Return Traffic`, which admits related and established
-    traffic only (`RESPOND_ONLY`), and it refuses to create a second one — `400
-    … Firewall policy create respond traffic not allowed`, on every pair whose
-    destination is `External` — while it accepts the flag on every other pair
-    the census declares (read off the controller 2026-11-05,
-    Aetf/kluster-ops#709). So an allow to `External` sets no flag, and its
-    return leg is that predefined policy.
-
-    An allow to `Gateway` is the other, and sets no flag either. Its reply is
-    the device's own traffic, and the census's allows to `Gateway` come from
-    `External`, so the reply is the device's traffic toward the WAN: the
-    chain `UBIOS_LOCAL_WAN_USER`, which ends in an unconditional accept in
-    both families (read off the device 2026-11-22, Aetf/kluster-ops#881). So
-    its return leg is the controller's predefined accept on `Gateway →
-    External`. An allow to `Gateway` from another zone would rest on a
-    reading of its own reverse pair, which nothing has taken.
-
-    Both are dependencies on policies this program neither declares nor
-    reads, and nothing in it would notice one going away: a refresh compares
-    only what is declared. Their absence would surface as dropped replies —
-    to the allows toward `External`, the cluster's egress and the IoT VLAN's
-    reach to the media VIP, and to the gateway's overlay member — not as a
-    diff. physical/gateway.md §4.2 records the same dependencies.
-
-    A drop has no return leg to admit, so it sets nothing.
+    beside the policy. It is set on an allow, except one to `External` or to
+    `Gateway`, whose return leg is a predefined policy of the controller's, and
+    one of `RESPOND_ONLY`, which is a return leg itself. A drop sets nothing.
+    Why each exception holds, and what rests on the predefined policies, is
+    physical/gateway.md §4.2, "An allow admits its return leg".
     """
     if action != 'ALLOW' or destination in (Zone.EXTERNAL, Zone.GATEWAY):
         return None
-    # An allow of `RESPOND_ONLY` is itself a return leg: every packet it
-    # matches answers a connection opened from the other side, whose own allow
-    # admits that side's packets, so no third policy has anything to admit.
-    # The controller stores the shape with the flag off (read 2026-11-05,
-    # Aetf/kluster-ops#714).
     if connection_state == 'RESPOND_ONLY':
         return None
     return True
@@ -411,11 +266,9 @@ class AddressGroup:
 POOL_V4 = AddressGroup('pool-v4', conventions.LAN_POOL.group_v4, conventions.LAN_POOL.v4)
 POOL_V6 = AddressGroup('pool-v6', conventions.LAN_POOL.group_v6, conventions.LAN_POOL.v6)
 
-#: The IoT VLAN, as the source of every rule that carves it out: a network
-#: object on the controller, but not one this program declares or holds the
-#: identity of, so it is named by the addresses the site's plan gives it.
-#: Only this component reads these names, so they are spelled here, in the
-#: same form as the pool's beside them on the console.
+#: The IoT VLAN, as the source of every rule that carves it out, named by the
+#: addresses the site's plan gives it (physical/gateway.md §4.2). The names are
+#: in the same form as the pool's beside them on the console.
 IOT_V4 = AddressGroup('iot-v4', f'{conventions.CLUSTER_NAME}-iot-v4', conventions.IOT_VLAN.v4)
 IOT_V6 = AddressGroup('iot-v6', f'{conventions.CLUSTER_NAME}-iot-v6', conventions.IOT_VLAN.v6)
 
@@ -423,10 +276,10 @@ IOT_V6 = AddressGroup('iot-v6', f'{conventions.CLUSTER_NAME}-iot-v6', convention
 def _site_forwarded() -> conventions.routes.Port:
     """The raw port the site's forward and pinhole open: the census's one row through the site's forward.
 
-    The forward lands on one address, the worker's, and the rows below wait
-    on one application, the bulk-transfer one (`needs_peer_on_worker`), so
-    they are written for one such row. A second is a second forward, pinhole
-    and condition, which this census grows rows for before it is admitted.
+    Any other number of such rows is refused: the rows below are written for
+    one, landing on the worker and waiting on the bulk-transfer application
+    (`needs_peer_on_worker`), and another would take a forward, a pinhole and
+    a condition of its own.
     """
     rows = [row for row in conventions.routes.ports() if isinstance(row.internet, conventions.routes.SiteForward)]
     if len(rows) != 1:
@@ -452,12 +305,8 @@ PROTOCOL: Mapping[conventions.Transports, Literal['tcp', 'udp', 'tcp_udp']] = {
 class Policy:
     """One zone policy, on the pair whose row holds it.
 
-    An allow also admits its return leg: an allow whose return leg is not
-    allowed is not an allow, and the reverse zone pair is where the return leg
-    is classified. Toward `External` and toward `Gateway` that leg is a policy
-    the controller keeps on its own; on every other pair it is the one the
-    allow asks for (`return_flag`). A drop admits nothing there, and an allow
-    of `RESPOND_ONLY` is a return leg already.
+    An allow also admits its return leg, on the reverse zone pair
+    (`return_flag`).
 
     `key` is the resource's name after the component's, and so part of its
     URN: changing it replaces the policy on the controller.
@@ -488,9 +337,9 @@ class Policy:
     connection_state: Literal['ALL', 'RESPOND_ONLY'] = 'ALL'
 
     def __post_init__(self) -> None:
-        # A group or a literal holds one family, so a policy naming one is a
-        # policy of that family alone: of the other, or of both, it would
-        # match nothing on that side while reading as if it narrowed it.
+        # A group or a literal holds one family, so a policy naming one is of
+        # that family alone: of another, it would match nothing on that side
+        # while reading as if it narrowed it.
         for side in (self.source, self.destination):
             if isinstance(side, AddressGroup | IPv4Address | IPv6Address):
                 version = side.subnet.version if isinstance(side, AddressGroup) else side.version
@@ -503,9 +352,8 @@ class Pair:
     """A zone pair's policies, in the order the pair evaluates them, all ahead of its predefined ones.
 
     The pair's `ZonePolicyOrder` is this tuple, so a policy cannot be declared
-    without a place, and the place is its position here. The pair holds no
-    other custom policy: one that has to answer on it is a row of this tuple,
-    whatever traffic it is about. `order` is that resource's name after the
+    without a place, and the pair holds no other custom policy
+    (physical/gateway.md §4.2). `order` is that resource's name after the
     component's, part of its URN as a policy's key is.
     """
 
@@ -513,9 +361,8 @@ class Pair:
     source: Zone
     destination: Zone
     policies: tuple[Policy, ...]
-    #: Whether the row waits for the bulk-transfer application to run on the
-    #: worker rather than on the legacy host, which holds the WAN port until
-    #: then, before it is declared at all.
+    #: Whether the row is declared only once the bulk-transfer application
+    #: runs on the worker (physical/gateway.md §4.2 rule 6).
     needs_peer_on_worker: bool = False
 
 
@@ -534,11 +381,11 @@ class Forward:
 
 
 #: The site networks whose UPnP opt-in is held in the console rather than
-#: declared: the pinned provider's update of a network writes the fields it
-#: does not model at zero, so the census takes none of these network objects
-#: over, and `gateway-health` reads their opt-in instead. Part of the layer
-#: physical/gateway.md §4.2 rule 8 lists, and replaced by the networks the
-#: census adopts once that layer comes out.
+#: declared, since the pinned provider's update of a network writes the fields
+#: it does not model at zero; `gateway-health` reads their opt-in instead. Part
+#: of the layer physical/gateway.md §4.2 rule 8 lists, and replaced by the
+#: networks the census adopts once the pinned provider's network update keeps
+#: the fields it does not model.
 CONSOLE_HELD: frozenset[conventions.SiteNetwork] = frozenset({conventions.SERVER_LAN})
 
 
@@ -570,24 +417,18 @@ class PortMapping:
     block: on, in secure mode, NAT-PMP beside UPnP, toward `UPNP_WAN`, while
     `networks` names any network, and declared absent, which turns the
     service off, while it names none. The settings have no delete, so a
-    dropped row writes nothing and leaves the service as it was; the row
-    emptied, and applied, is what turns it off.
+    dropped row writes nothing; the row emptied, and applied, is what turns
+    the service off (physical/gateway.md §4.2 rule 8).
 
-    Which networks the service answers is each network's own opt-in, and
-    `networks` names only networks whose opt-in something holds: the
-    network the census declares, the cluster VLAN, whose opt-in it declares
-    on exactly when `networks` names it, and the networks of
-    `CONSOLE_HELD`, whose opt-in is set in the console and read by
-    `gateway-health` against `networks` (physical/gateway.md §4.2 rule 8).
-    A row naming any other network is refused here, since nothing would
-    render or read its opt-in.
+    `networks` names only networks whose opt-in something holds: the cluster
+    VLAN, whose opt-in the census declares, and the networks of
+    `CONSOLE_HELD`. A row naming any other network is refused.
 
-    `requested` is the mappings this repository's own hosts ask for. A
-    mapping is run-time state of the device's port-mapping daemon rather
-    than a controller object, so nothing declares one; they are named here
-    because they hold ports at the WAN address beside the census's forwards.
-    `key` is the settings resource's name after the component's, part of its
-    URN.
+    `requested` is the mappings this repository's own hosts ask for, which
+    are run-time state of the device's port-mapping daemon rather than
+    controller objects; a mapping on a network the row does not opt in is
+    refused. `key` is the settings resource's name after the component's,
+    part of its URN.
     """
 
     key: str
@@ -616,13 +457,11 @@ class Reservation:
 
     Keyed on the host's MAC, on the controller's network object for the
     host's network (`CONTROLLER_NETWORKS`); a reservation on a network whose
-    object's id is not recorded is refused here. The controller already
-    knows a client that has taken a lease, so the reservation takes the
-    client over rather than creating it. A destroy calls nothing on the controller: the client keeps
-    its name, note and fixed IP. So removing the row, or a MAC change that
-    replaces it, leaves the reservation in force until it is cleared in the
-    console, which is the step that goes with the row's removal. `key` is the
-    resource's name after the component's, part of its URN.
+    object's id is not recorded is refused here. It takes over the client the
+    controller already knows, and a destroy calls nothing on the controller,
+    so removing the row leaves the reservation in force until it is cleared
+    in the console (physical/gateway.md §4.2 rule 8). `key` is the resource's
+    name after the component's, part of its URN.
     """
 
     key: str
@@ -641,30 +480,13 @@ class Reservation:
 
 
 #: Everything this program declares on the controller's firewall, row by row,
-#: each with its reason. The pairs come first, then the forward, then the
-#: gateway's port-mapping service with the reservation that holds its one
-#: requested mapping's address; within a pair, the order is the rule.
+#: each citing the rule of physical/gateway.md §4.2 that holds its reason.
+#: Within a pair, the order is the rule.
 CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
-    # IoT → the `lan` pool: one enumerated allow for the VLAN, then a drop. The
-    # allow is the media Gateway's VIP on 443, which is what the IoT VLAN's clients
-    # consume, the televisions and streamers among them; the drop is the rest
-    # of the pool, where the cluster's administrative interfaces live. The
-    # firewall names only the media VIP, so deciding which applications the
-    # IoT VLAN may reach is a Gateway-layer edit and never a firewall edit:
-    # the rows of the exposure census on `media`. On the uplink pair, because
-    # that is where pool-bound traffic is classified (module docstring).
-    #
-    # Home Assistant, on that VLAN, reaches the whole pool on every protocol:
-    # its integrations are how the home automates what the cluster's
-    # applications do, so its reach is a requirement and not a cost of a row,
-    # and every VIP a row lands on is reachable from it on the day it lands.
-    # Its source is its own address in each family, a literal, so the rest of
-    # the VLAN still meets the drop.
-    #
-    # Every allow precedes both drops, and all of them precede the pair's
-    # predefined policies: otherwise the predefined accept on the uplink pair
-    # would answer first and the drop would never be reached. Family by
-    # family, because each source is a group or an address of one family.
+    # Rule 1: IoT → the `lan` pool, on the uplink pair, where pool-bound
+    # traffic is classified. The IoT VLAN may reach the media VIP on HTTPS,
+    # Home Assistant the whole pool, and the rest of the VLAN nothing; every
+    # allow ahead of both drops, family by family.
     Pair(
         order='iot-pool-order',
         source=Zone.INTERNAL,
@@ -734,14 +556,8 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
             ),
         ),
     ),
-    # The cluster zone's way out. A zone the controller has only just been
-    # told about is blocked to and from `Internal` and to new connections
-    # from `External`, but its way to `External` is a predefined `Allow All
-    # Traffic`. So this policy opens nothing the default has not: it declares
-    # the egress the cluster relies on — a node whose control plane is in a
-    # cloud region has to be able to leave the site — rather than leaving it
-    # to a default the program does not own. Both families in one policy,
-    # because the zone is dual-stack and nothing here distinguishes them.
+    # Rule 2: the cluster zone's way out, declared rather than left to the
+    # default it matches.
     Pair(
         order='cluster-egress-order',
         source=Zone.CLUSTER,
@@ -757,11 +573,8 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
             ),
         ),
     ),
-    # The cluster zone into the home's. Workloads on the nodes initiate toward
-    # home services — the home-automation API on the IoT VLAN among them —
-    # and that direction is where the recorded dependencies run. What a node's
-    # own workloads may call is decided where those workloads are declared,
-    # not here, so every protocol and both families, as for the egress.
+    # Rule 3: the cluster zone into the home's, every protocol and both
+    # families: what a workload may call is decided where it is declared.
     Pair(
         order='cluster-internal-order',
         source=Zone.CLUSTER,
@@ -777,28 +590,10 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
             ),
         ),
     ),
-    # The way back in, minus the IoT VLAN, and on this pair the drops come
-    # ahead of the allow. The trusted home VLANs reach the nodes directly —
-    # debugging straight at a node, a ping, a host path that hairpins. The IoT
-    # VLAN does not: the node subnet is where apid, the kubelet and the BGP
-    # session live, and every recorded IoT-originated dependency — a
-    # television reaching the media VIP, Home Assistant reaching the pool —
-    # targets the pool instead, so the drops sever nothing known. An allow for the whole internal zone ahead of
-    # them would answer for the IoT VLAN too, and the carve-out would match
-    # nothing. The same shape as the first row one zone over: the zone stays
-    # open, the untrusted subpopulation is carved out.
-    #
-    # What does rank ahead of the drops is the return-only allow. The drops
-    # carry no state match and the controller keeps `cluster-internal
-    # (Return)` where the pair's predefined policies start, behind them, so
-    # without this row they take the reply to every connection a node opens
-    # toward the IoT VLAN — and that is the direction the recorded
-    # dependencies run. It admits related and established traffic alone, so
-    # the IoT VLAN still opens nothing, and whatever is neither meets the
-    # drops, `INVALID` packets included. A `CUSTOM` state list on the drops
-    # is no way to say the same thing: at the pinned provider the list reads
-    # back null, and `physical` plans an update on every run
-    # (filipowm/terraform-provider-unifi#205).
+    # Rule 4: the way back in, the IoT VLAN carved out. The return-only allow
+    # ranks first, so the stateless drops do not take the replies to what a
+    # node opens; the drops rank ahead of the broad allow, or they would
+    # match nothing.
     Pair(
         order='internal-cluster-order',
         source=Zone.INTERNAL,
@@ -841,14 +636,9 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
             ),
         ),
     ),
-    # The inbound IPv6 pinhole for the bulk-transfer application's peer port,
-    # into the cluster zone because the worker sits on the cluster VLAN. A
-    # literal address rather than anything prefix-relative — the zone-policy
-    # API matches literal addresses only, and the site's delegated prefix
-    # rotates — so the address is the one this run derives from the prefix it
-    # reads, and the run that reads a new prefix re-declares the row. Until
-    # that run is applied the rule is stale, which degrades to outbound-only
-    # IPv6, the accepted first stage, rather than to anything unsafe.
+    # Rule 5: the inbound IPv6 pinhole for the bulk-transfer application's
+    # peer port, to the worker's GUA as this run derives it from the prefix it
+    # reads.
     Pair(
         order='peer-order',
         source=Zone.EXTERNAL,
@@ -866,20 +656,9 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
             ),
         ),
     ),
-    # ZeroTier's own UDP to the gateway's overlay member, from anyone on the
-    # internet, at the device's own WAN addresses in both families. The
-    # member runs in the device's network namespace and holds those
-    # addresses itself, and the WAN-local chain drops every new packet, so
-    # without this row a peer reaches it directly only by hole punching from
-    # both ends and is relayed until then (physical/gateway.md §2.6, §4.1).
-    # The port is the one the daemon pins in its `local.conf`
-    # (`conventions.overlay.UDM_PORT`), and it binds no other.
-    #
-    # UDP alone, never `tcp_udp`: TCP on the same number is the daemon's
-    # control API, which stays behind the drop. No address on either side,
-    # since the device's WAN addresses are the zone and a ZeroTier peer may
-    # be anywhere. ZeroTier authenticates every packet against its sender's
-    # identity before it acts on it (threat-model.md §2.8).
+    # Rule 7: ZeroTier's UDP to the gateway's overlay member, on the one port
+    # its daemon binds. UDP alone: TCP on that number is the daemon's control
+    # API.
     Pair(
         order='overlay-member-order',
         source=Zone.EXTERNAL,
@@ -896,28 +675,10 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
             ),
         ),
     ),
-    # The IPv4 half of the bulk-transfer flow, and the only port forward the
-    # census declares. No management inbound is declared: cluster and node
-    # management arrive over the cloud load balancer, home-side management
-    # over ZeroTier. Both halves take the port and its transports from the
-    # census row they open (`PEER`), because two rules that disagree on it
-    # admit nothing.
-    #
-    # It lands on the worker VM's node address because that is the address
-    # the application's outbound peer traffic already wears: the cluster
-    # masquerades it to the node, so inbound has to arrive there for a peer to
-    # see one endpoint rather than two. The address is stated by the address
-    # plan rather than observed off a booted machine, so it never waits for
-    # the worker.
-    #
-    # What it waits for is the application. A WAN port forwards to one host at
-    # a time, and until the application moves onto the worker its legacy copy
-    # on the host holds this one by the UPnP lease it asks for (the
-    # port-mapping row below). The gateway's port-mapping daemon does not see
-    # the controller's forwards, so a forward declared then stands beside
-    # the lease, and which of the two answers the port is the order of their
-    # chains, with nothing reporting it. Moving the port is a step of the
-    # application's own migration (cluster/migration.md, Wave D).
+    # Rule 6: the IPv4 half of the bulk-transfer flow, and the only port
+    # forward, to the worker's node address, declared once the application
+    # runs on the worker. Both halves take the port and its transports from
+    # the census row they open (`PEER`).
     Forward(
         key='peer-v4',
         title='inbound peer port (v4)',
@@ -926,23 +687,8 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
         to=conventions.HOMELAB_NODE_IPV4,
         needs_peer_on_worker=True,
     ),
-    # UPnP and NAT-PMP, for the server LAN alone. The homelab host's overlay
-    # member sits behind the gateway's masquerade, so without a mapping a peer
-    # reaches it directly only by hole punching from both ends, relayed until
-    # then (physical/gateway.md §2.6). Its daemon asks the gateway for a
-    # mapping of its third port, the same number outside
-    # (`conventions.overlay.HOMELAB_PORT`), NAT-PMP first and UPnP second, and
-    # pushes the mapped address to its peers, so a runner's first packet
-    # reaches it. The mapping renews itself, and the address translation is
-    # what the port-mapping daemon renders for it.
-    #
-    # Every device on the server LAN may map ports for itself: that network is
-    # trusted at the network layer, and what such a device opens is its own
-    # (threat-model.md §2.8, §2.9). Secure mode holds each UPnP request to
-    # the requester's own address, as NAT-PMP always is. The IoT VLAN, the
-    # container VLAN and the cluster VLAN stay out: the cluster network is the
-    # census's and declares its opt-in off, and the other two are the
-    # console's objects, opted in nowhere.
+    # Rule 8: UPnP and NAT-PMP for the server LAN alone, where the homelab
+    # host's overlay member asks for its mapping.
     PortMapping(
         key='port-mapping',
         networks=(conventions.SERVER_LAN,),
@@ -955,14 +701,8 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
             ),
         ),
     ),
-    # The homelab member's mapping's address, held. The host's address on the
-    # server LAN is otherwise a lease, which the DHCP server may move. A
-    # secure-mode mapping goes to whatever address the host holds, and after a
-    # move the old mapping holds the port until it lapses, so the host's
-    # daemon would take the next port up: an endpoint no reader names.
-    #
-    # The console shows the client by the name the device plane answers for
-    # the host, so the reservation renames nothing a resolver could answer by.
+    # Rule 8: the homelab member's mapping's address, held, under the name the
+    # device plane answers for the host.
     Reservation(
         key='homelab-host',
         name=conventions.HOMELAB_HOST_NAME.partition('.')[0],
@@ -975,21 +715,19 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
 class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
     """The cluster's network and zone, and the rows of `CENSUS` that apply.
 
-    A row with `needs_peer_on_worker` is declared only on `peer_on_worker` —
-    today the peer's IPv4 forward — and every other row
-    unconditionally. `worker_gua` is the address the pinhole names, which
-    derives from the delegated prefix as the run reads it. A row's
-    address groups are declared because a policy present names them, once
-    each, and each pair's policies are followed by the one `ZonePolicyOrder`
-    that ranks them.
+    A row with `needs_peer_on_worker` is declared only on `peer_on_worker`,
+    and every other row unconditionally. `worker_gua` is the address the
+    pinhole names, which derives from the delegated prefix as the run reads
+    it. A row's address groups are declared because a policy present names
+    them, once each, and each pair's policies are followed by the one
+    `ZonePolicyOrder` that ranks them.
 
     `policies`, `orders`, `groups`, `forwards` and `reservations` hold what
-    was declared, by the key the row gives it, and `settings` the
-    site's gateway settings.
+    was declared, by the key the row gives it, and `settings` the site's
+    gateway settings.
 
     `static_hosts` is the roll of names the device's own resolver answers for
-    literally, and it arrives from the caller: which names have no lease behind
-    them is a fact about the site rather than about the firewall.
+    literally, a fact about the site the caller holds.
     """
 
     def __init__(
@@ -1003,11 +741,9 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
         static_hosts: Mapping[str, IPv4Address | IPv6Address],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
-        # A provider of its own, rather than ambient configuration: its key
-        # authorizes changes to the home's firewall, and the resources it may
-        # reach are exactly the ones below. It is built before the component
-        # registers, because a provider reaches a subtree through the options
-        # the component is registered with.
+        # A provider of its own, whose key reaches exactly the resources below,
+        # built before the component registers, since a provider reaches a
+        # subtree through the options the component is registered with.
         provider = controller_provider(f'{name}-unifi', api_url=api_url, site=site, opts=own_provider_opts(opts))
         super().__init__(name, opts=with_provider(opts, provider))
         self.provider = provider
@@ -1018,19 +754,9 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
         # takes that parent's, and given neither it takes the default.
         invoke = pulumi.InvokeOptions(parent=self)
 
-        # A zone of its own, and a zone this program creates rather than one
-        # it looks up: the other two are stock, this one exists because the
-        # cluster is a population the gateway should be able to police
-        # separately from everything else on the internal side. Its membership
-        # is stated from the network below rather than here — the controller
-        # accepts the association from either end and two ends managing it
-        # fight over it. It holds the association from either end as well, so
-        # a refresh reads the network back into the zone's `networks`, which
-        # the provider plans as an empty list wherever it is left unset and
-        # sends whole on every write of the zone. `ignore_changes` is what
-        # keeps the single owner single: the zone's diff leaves the list
-        # alone, and an update the zone does take sends the list its state
-        # holds, which is the membership once a refresh has read it.
+        # The cluster's zone, which this program creates. Its membership is
+        # stated from the network's end alone, and the zone ignores changes to
+        # its `networks` (physical/gateway.md §4.2, "The zone's membership").
         self.zone = unifi.FirewallZone(
             f'{name}-zone',
             name=conventions.gateway.UNIFI_ZONE_CLUSTER,
@@ -1044,23 +770,10 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
             Zone.CLUSTER: self.zone.id,
         }
 
-        # The cluster VLAN itself. Static-only: `dhcp_enabled` is off because
-        # every node states its own address in machine configuration, and a
-        # server offering leases beside that is a second opinion nothing
-        # needs. IPv6 is a delegated prefix with router advertisements on,
-        # because the design's worker GUA is a SLAAC address formed from what
-        # this network advertises. Which /64 of the prefix it advertises is
-        # the firmware's to assign, and the run reads it off the device
-        # (`Gateway.worker_gua`). The multicast reflector is the site's
-        # setting, on for every network, and the controller derives this field
-        # from it, so the declaration states what it holds: `False` here would
-        # be ignored and planned again on every run.
-        #
-        # No prefix id, `ipv6_pd_prefixid`, is declared: UniFi OS 6.0.17 does
-        # not carry it to the device. The network configuration the device
-        # applies, `/data/udapi-config/udapi-net-cfg.json`, holds no prefix-id
-        # field for any bridge, and the gateway allocates each bridge's /64
-        # itself (physical/gateway.md §1).
+        # The cluster VLAN itself: no DHCP server, the delegated prefix with
+        # router advertisements on, the multicast DNS field at the site's
+        # value, and no prefix id (physical/gateway.md §4.2, "The cluster
+        # network object").
         # The site has one gateway settings object, so one row renders it.
         mapping = port_mapping()
         self.network = unifi.Network(
@@ -1201,11 +914,9 @@ class SiteFirewall(Component, pulumi_type='kluster:gateway:SiteFirewall'):
 
         # Each network a reservation is keyed on, looked up once by the id of
         # its controller object. `allow_existing` takes over the client the
-        # controller already knows by the MAC, which it does once the host has
-        # taken a lease; `skip_forget_on_destroy` makes a destroy call
-        # nothing, since the provider otherwise has the controller forget the
-        # client, its history with it, and so the reservation outlives its
-        # row.
+        # controller already knows by the MAC; `skip_forget_on_destroy` makes a
+        # destroy call nothing, rather than have the controller forget the
+        # client and its history (physical/gateway.md §4.2 rule 8).
         reservations = [row for row in rows if isinstance(row, Reservation)]
         networks = {
             network: unifi.get_network_output(id=CONTROLLER_NETWORKS[network], site=site, opts=invoke).id

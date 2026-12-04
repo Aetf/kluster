@@ -1,16 +1,13 @@
 """The site's delegated prefix, as `Gateway` reads it: the one construction of the PD lease read.
 
-The ISP decides the prefix and moves it when it likes, and the firmware numbers
-each network's /64 of it itself, so the program reads both on every run
-instead of holding them (style/pulumi.md, "Data"). The controller reports
-nothing that carries the prefix's length, so what is read is the device's PD
-lease (`kluster.providers.pd_lease`), and this module is the one place that
-builds that read. What leaves it is the shape a controller field would give:
-the delegated prefix with its length, the /64s the site's networks hold, and
-the /64 each declared network holds. The lease's own shape, a line per bridge,
-stays inside the layer, which comes out whole once a controller field carries
-the held prefix (the provider package says how): the construction below then
-reads that field instead.
+The program reads the prefix, and the /64 the firmware gives each declared
+network on it, on every run rather than holding them (physical/gateway.md
+§4.2). What leaves this module is the shape a controller field would give: the
+delegated prefix with its length, the /64s the site's networks hold, and the
+/64 each declared network holds. The lease's own shape, a line per bridge,
+stays inside the PD lease read's layer, which comes out whole once a
+controller field carries the held prefix (the provider package says how); the
+construction below then reads that field instead.
 """
 
 from __future__ import annotations
