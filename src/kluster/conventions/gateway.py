@@ -69,10 +69,10 @@ CUSTOM_ROOT = f'{DATA_ROOT}/custom'
 
 #: The port a resolver's interface and API answer on. Every declaration naming
 #: that interface meets here: the caddy vhost that proxies each instance's
-#: interface, the three legacy names the census below transcribes, the
-#: first-run setup the `dns` stack configures an instance with, the overlay
-#: flow rule that admits a continuous-integration member to exactly that port,
-#: and `resolver_api_url`,
+#: interface, the legacy names in the census below that proxy to an
+#: instance's interface, the first-run setup the `dns` stack configures an
+#: instance with, the overlay flow rule that admits a continuous-integration
+#: member to exactly that port, and `resolver_api_url`,
 #: which is the address the `dns` stack configures each instance at through
 #: that rule. It is a convention rather than a constant each of them keeps,
 #: because they are free to disagree and the failure is a resolver that answers
@@ -347,11 +347,9 @@ class RetirementWave(Enum):
 class LegacyVhost:
     """One name under the retiring LAN zone that the proxy answers for meanwhile.
 
-    A row is here because what answers behind the name has not moved yet. The
-    declaration replaces the device's live configuration whole in one window,
-    weeks before the first application migrates, so a name that is not in this
-    census is a name that stops being served on the day the device is taken
-    over.
+    A row is here because what answers behind the name has not moved yet. Under
+    the retiring zone the proxy serves the names this census holds and refuses
+    every other, so a name missing from it stops answering at the next apply.
 
     Every row carries the wave that deletes it, and the census is empty from
     Wave D on — the same statement as the zone retiring (dns.md §4.3,
@@ -373,11 +371,11 @@ class LegacyVhost:
         return f'{self.label}.{ZONE_LEGACY}'
 
 
-#: What the proxy still answers for under the retiring zone, in the order the
-#: device's own configuration lists it. The wave against each row is the wave
-#: that deletes the row: for the six that are applications, the wave that
-#: migrates the application, and for the five whose upstream is not migrating
-#: at all, the wave by which the name has to be gone anyway.
+#: What the proxy still answers for under the retiring zone. The wave against
+#: each row is the wave that deletes the row: for a row whose upstream is an
+#: application, the wave that migrates the application, and for one whose
+#: upstream is not migrating at all — today a resolver, the controller console
+#: or the UPS card — the wave by which the name has to be gone anyway.
 LEGACY_VHOSTS: tuple[LegacyVhost, ...] = (
     # Jellyfin, on the homelab host.
     LegacyVhost(
@@ -393,7 +391,7 @@ LEGACY_VHOSTS: tuple[LegacyVhost, ...] = (
         wave=RetirementWave.D,
         bare_name=True,
     ),
-    # The three resolver names. Nothing migrates them — the instances stay on
+    # The resolver names. Nothing migrates them — the instances stay on
     # this device (migration.md §2) — and what retires them is the naming move
     # onto the public names the declared block already serves, which the `dns`
     # stack's first up publishes rewrites for. They are carried across the
@@ -415,10 +413,9 @@ LEGACY_VHOSTS: tuple[LegacyVhost, ...] = (
         upstream=PlainUpstream(host=str(ADGUARD_BOB.address), port=ADGUARD_API_PORT),
         wave=RetirementWave.B,
     ),
-    # The controller console, which `VHOST_CONTROLLER` also serves. It keeps the
-    # LAN name the device's live configuration dials it at, because this row is
-    # a transcription of that file; `CONTROLLER_UPSTREAM` is where the console
-    # is dialed from the network's own address instead.
+    # The controller console, which `VHOST_CONTROLLER` also serves. This row
+    # dials it at the device's LAN name, whose address moves with the delegated
+    # prefix; `CONTROLLER_UPSTREAM` dials the console at an address that does not.
     LegacyVhost(
         label='gw',
         upstream=SelfSignedUpstream(host='dmse.home.arpa', pass_host_header=True),
@@ -437,12 +434,12 @@ LEGACY_VHOSTS: tuple[LegacyVhost, ...] = (
         wave=RetirementWave.B,
         bare_name=True,
     ),
-    # The UPS network management card: a LAN appliance, and the one row no wave
-    # moves. Its interface only accepts certificates in the card's own
-    # proprietary format and its TLS stack is stuck on TLSv1.2, so a real
-    # certificate is terminated at the proxy and the hop to the card is not
-    # verified. Retiring it means serving it under a public name instead, which
-    # is what the last wave the zone survives has to have done.
+    # The UPS network management card: a LAN appliance that no wave moves. Its
+    # interface only accepts certificates in the card's own proprietary format
+    # and its TLS stack is stuck on TLSv1.2, so a real certificate is terminated
+    # at the proxy and the hop to the card is not verified. Retiring it means
+    # serving it under a public name instead, which is what the last wave the
+    # zone survives has to have done.
     LegacyVhost(label='ups', upstream=SelfSignedUpstream(host='ups.home.arpa'), wave=RetirementWave.D),
 )
 
