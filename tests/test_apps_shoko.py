@@ -28,7 +28,8 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_shoko import FRONTS, IMAGE, LIBRARY, SPOT_RESTORE, WRITER_KEY, ZONE_IDS
+from apps_shoko import IMAGE, LIBRARY, SPOT_RESTORE, WRITER_KEY
+from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
@@ -88,7 +89,6 @@ async def _declared(exposure: Exposure) -> Recorder:
             writer_key=WRITER_KEY,
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
     return monitor
 
@@ -348,7 +348,6 @@ def test_an_exposure_other_than_one_route_is_refused(exposure: Exposure) -> None
             writer_key=WRITER_KEY,
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
 
 
@@ -368,7 +367,6 @@ def test_an_ungated_internet_side_is_refused(internet: Proxied | Direct) -> None
             writer_key=WRITER_KEY,
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
 
 
@@ -389,5 +387,4 @@ def test_a_row_that_is_no_route_of_its_own_is_refused(exposure: Exposure) -> Non
             writer_key=WRITER_KEY,
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )

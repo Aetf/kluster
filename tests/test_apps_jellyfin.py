@@ -48,7 +48,8 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_jellyfin import DISCOVERY, FRONTS, IMAGE, ROUTE, SPOT_RESTORE, ZONE_IDS, writer_key
+from apps_jellyfin import DISCOVERY, IMAGE, ROUTE, SPOT_RESTORE, writer_key
+from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import (
     COMMAND_TIMEOUT,
@@ -149,7 +150,6 @@ async def declared() -> Recorder:
             writer_key=writer_key(jellyfin_app.NAME),
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
     return monitor
 
@@ -918,7 +918,6 @@ def declare_jellyfin(**changed: Any) -> None:
         'writer_key': writer_key(jellyfin_app.NAME),
         'spot_restore': SPOT_RESTORE,
         'fronts': FRONTS,
-        'zone_ids': ZONE_IDS,
     } | changed
     _ = Jellyfin('jellyfin', **arguments)
 

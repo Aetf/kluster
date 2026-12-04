@@ -56,7 +56,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
 from kluster.conventions.routes import Exposure, Port
@@ -164,7 +164,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
     runs; `config` the ciphertext of each key of `PORTED`, as the program read
     it with `kluster.lib.k8s.sealed_ciphertext`; `writer_key` the namespace's
     sealed writer key as the program read it; `spot_restore` the images its
-    claim's weekly drill runs; and `fronts` and `zone_ids` what
+    claim's weekly drill runs; and `fronts` what
     the program read for `expose`. The providers arrive in `opts`: the
     Kubernetes provider for the cluster's objects and the Cloudflare one for
     its records.
@@ -176,7 +176,6 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
     certificate: crds.cert_manager.v1.Certificate
     cache: Claim
     deployment: k8s.apps.v1.Deployment
-    exposed: Exposed
 
     def __init__(
         self,
@@ -188,7 +187,6 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
         writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
@@ -272,14 +270,13 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
             ),
             opts=self.child_opts(),
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=None,
             selector=LABELS,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

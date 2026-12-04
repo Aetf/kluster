@@ -23,7 +23,8 @@ from urllib.parse import urlsplit
 
 import pytest
 import pytest_asyncio
-from apps_blog import CLIENT, EXPOSURE, ZONE_IDS, ZONES, declare
+from apps_blog import CLIENT, EXPOSURE, ZONES, declare
+from exposure_fronts import zone_id
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import NODES, schedulable
 
@@ -242,7 +243,7 @@ def test_www_is_published_in_each_zone_once_its_row_is_the_blogs(declared: Recor
     """The cut's rows publish `www` in each zone; the land's publish none while the legacy VPS holds the name; the apex is `dns`'s in both."""
     published = {(it.inputs['zoneId'], it.inputs['name']) for it in declared.of_type(RECORD)}
 
-    assert published == {(ZONE_IDS[zone], f'www.{zone}') for zone in ZONES}
+    assert published == {(zone_id(zone), f'www.{zone}') for zone in ZONES}
     assert not held.of_type(RECORD)
 
 

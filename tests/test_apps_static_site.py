@@ -39,7 +39,6 @@ from apps_static_site import (
     REPOSITORY,
     SERVER,
     SYNC,
-    ZONE_IDS,
 )
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
@@ -79,7 +78,6 @@ def declare_blog(**overrides: Any) -> StaticSite:
         'source': GitSource(REPOSITORY, BRANCH, SYNC),
         'image': SERVER,
         'fronts': FRONTS,
-        'zone_ids': ZONE_IDS,
         'directories': {},
         'documents': DOCUMENTS,
     }
@@ -92,7 +90,6 @@ def declare_doors(**overrides: Any) -> StaticSite:
         'source': NasSource(NAS_PATH),
         'image': SERVER,
         'fronts': FRONTS,
-        'zone_ids': ZONE_IDS,
         'directories': DIRECTORIES,
         'documents': {},
     }

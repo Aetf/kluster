@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from exposure_fronts import fronts
+
 from kluster import conventions
-from kluster.components.apps import Fronts
 from kluster.components.apps.blog import blog
 from kluster.components.apps.static_site import StaticSite
-from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import PROXIED, Apex, Exposure, Route
 from kluster.conventions.sso import Client, Factor, Grant, Scope, TokenEndpointAuth
 from kluster.lib.versions import ImagePin
@@ -36,17 +36,7 @@ CLIENT = Client(
 SERVER = ImagePin('registry.example.invalid/static', 'v9.9.9', f'sha256:{"a" * 64}')
 SYNC = ImagePin('registry.example.invalid/git-sync', 'v9.9.9', f'sha256:{"b" * 64}')
 
-FRONTS = Fronts(
-    internet=InternetPoolMembers(
-        node_private_ips={'cp-1': '10.0.1.11'},
-        node_guas={'cp-1': '2001:db8:1::11'},
-        dedicated_vip='10.0.1.99',
-        balancer_v4='203.0.113.10',
-        balancer_v6='2001:db8::10',
-    ),
-    worker_gua='2001:db8:70::10',
-)
-ZONE_IDS = {zone: f'{zone}-id' for zone in ZONES}
+FRONTS = fronts(*ZONES)
 
 
 def declare(exposure: Exposure = EXPOSURE) -> StaticSite:
@@ -56,7 +46,6 @@ def declare(exposure: Exposure = EXPOSURE) -> StaticSite:
         image=SERVER,
         sync=SYNC,
         fronts=FRONTS,
-        zone_ids=ZONE_IDS,
     )
 
 

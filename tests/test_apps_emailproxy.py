@@ -24,18 +24,8 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from apps_emailproxy import (
-    CIPHERTEXT,
-    CIPHERTEXT_DATA,
-    FRONTS,
-    IMAGE,
-    MAIL,
-    PROXY,
-    SPOT_RESTORE,
-    WRITER_KEY,
-    WRITER_KEY_DATA,
-    ZONE_IDS,
-)
+from apps_emailproxy import CIPHERTEXT, CIPHERTEXT_DATA, IMAGE, MAIL, PROXY, SPOT_RESTORE, WRITER_KEY, WRITER_KEY_DATA
+from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
@@ -69,7 +59,6 @@ def declare(**changed: Any) -> None:
         'writer_key': WRITER_KEY,
         'spot_restore': SPOT_RESTORE,
         'fronts': FRONTS,
-        'zone_ids': ZONE_IDS,
     } | changed
     _ = EmailProxy('emailproxy', **arguments)
 

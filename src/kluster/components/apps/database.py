@@ -118,10 +118,8 @@ __all__ = (
     'PLUGIN',
     'SIDECAR_RESOURCES',
     'STATUS_PORT',
-    'Database',
     'DatabaseRefused',
     'Drill',
-    'DrillAdmission',
     'Recovery',
     'Refusal',
     'Resources',
@@ -367,32 +365,6 @@ class Drill:
     """The extensions the application needs, each present once recovered."""
 
 
-@dataclass(frozen=True)
-class Database:
-    """What `database` emitted.
-
-    `name` is the `Cluster`'s, which its Services are named after: the
-    application reaches its database at `<name>-rw`.
-    """
-
-    name: str
-    cluster: crds.postgresql.v1.Cluster
-    credential: crds.bitnami.v1alpha1.SealedSecret
-    """The writer key the archive is written with, and the account's region."""
-    store: crds.barmancloud.v1.ObjectStore
-    """The archive in the backup bucket, which the drill recovers from too."""
-    backup: crds.postgresql.v1.ScheduledBackup
-    recovery: tuple[crds.bitnami.v1alpha1.SealedSecret, crds.barmancloud.v1.ObjectStore] | None
-    """The ported credential and the store a migrated database recovers from."""
-    operator_reach: crds.cilium.v2.CiliumNetworkPolicy
-    drill: k8s.batch.v1.CronJob
-    drill_role: k8s.rbac.v1.Role
-    drill_parameters: k8s.core.v1.ConfigMap
-    """What `DRILL_POLICY` holds the drill's account to, derived from its manifest."""
-    drill_rules: k8s.apiextensions.CustomResource
-    """The scheduled-job family's two rules over the drill."""
-
-
 def database(
     resource_name: str,
     name: str,
@@ -413,7 +385,7 @@ def database(
     parameters: Mapping[str, str] | None = None,
     post_init_application_sql: Sequence[str] = (),
     opts: pulumi.ResourceOptions | None = None,
-) -> Database:
+) -> None:
     """One database instance, archived to the backup bucket by its class, recovered once where it migrates, and drilled.
 
     :param resource_name: The logical name, which carries the declaring
@@ -539,7 +511,7 @@ def database(
             pulumi.ResourceOptions(protect=True, depends_on=[credential, store, *(recovered or ())]),
         ),
     )
-    backup = crds.postgresql.v1.ScheduledBackup(
+    _ = crds.postgresql.v1.ScheduledBackup(
         resource_name,
         metadata=k8s.meta.v1.ObjectMetaArgs(
             name=name, namespace=namespace, labels={conventions.RETENTION_LABEL: retention.name}
@@ -556,8 +528,8 @@ def database(
         ),
         opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(depends_on=[cluster])),
     )
-    reach = _operator_reach(resource_name, name, namespace=namespace, opts=opts)
-    role, cronjob, drill_parameters = _drill(
+    _ = _operator_reach(resource_name, name, namespace=namespace, opts=opts)
+    _drill(
         resource_name,
         name,
         job,
@@ -570,25 +542,12 @@ def database(
         constraints=constraints,
         opts=opts,
     )
-    rules = operator_object(
+    _ = operator_object(
         f'{resource_name}-restore-drill',
         kind='VMRule',
         metadata=k8s.meta.v1.ObjectMetaArgs(name=job.cronjob, namespace=namespace),
         spec={'groups': [rule_group_spec(RuleGroup(job.cronjob, scheduled_job_rules(job)))]},
         opts=opts,
-    )
-    return Database(
-        name=name,
-        cluster=cluster,
-        credential=credential,
-        store=store,
-        backup=backup,
-        recovery=recovered,
-        operator_reach=reach,
-        drill=cronjob,
-        drill_role=role,
-        drill_parameters=drill_parameters,
-        drill_rules=rules,
     )
 
 
@@ -968,15 +927,7 @@ def _drill_parameters(resource_name: str, manifest: Mapping[str, Any], *, accoun
     }
 
 
-@dataclass(frozen=True)
-class DrillAdmission:
-    """What `drill_admission` emitted: the policy every database's drill is judged by, and its one binding."""
-
-    policy: k8s.admissionregistration.v1.ValidatingAdmissionPolicy
-    binding: k8s.admissionregistration.v1.ValidatingAdmissionPolicyBinding
-
-
-def drill_admission(resource_name: str, *, opts: pulumi.ResourceOptions | None = None) -> DrillAdmission:
+def drill_admission(resource_name: str, *, opts: pulumi.ResourceOptions | None = None) -> None:
     """The policy that holds a drill's cluster's name, labels, annotations and `inheritedMetadata` to its manifest, and its binding.
 
     A drill's account creates `Cluster`s under any name, since `create`
@@ -1079,7 +1030,7 @@ def drill_admission(resource_name: str, *, opts: pulumi.ResourceOptions | None =
         ),
         opts=opts,
     )
-    binding = a.ValidatingAdmissionPolicyBinding(
+    _ = a.ValidatingAdmissionPolicyBinding(
         resource_name,
         metadata=k8s.meta.v1.ObjectMetaArgs(name=DRILL_POLICY),
         spec=a.ValidatingAdmissionPolicyBindingSpecArgs(
@@ -1107,7 +1058,6 @@ def drill_admission(resource_name: str, *, opts: pulumi.ResourceOptions | None =
         ),
         opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(depends_on=[policy])),
     )
-    return DrillAdmission(policy=policy, binding=binding)
 
 
 def _drill(
@@ -1123,7 +1073,7 @@ def _drill(
     server: str,
     constraints: Constraints,
     opts: pulumi.ResourceOptions | None,
-) -> tuple[k8s.rbac.v1.Role, k8s.batch.v1.CronJob, k8s.core.v1.ConfigMap]:
+) -> None:
     """The drill's CronJob, the ConfigMap holding its script and its cluster, the role it runs as, and its admission's parameters."""
     namespace = job.namespace
     resource = f'{resource_name}-restore-drill'
@@ -1196,7 +1146,7 @@ def _drill(
         ],
     )
     starting = job.starting_deadline
-    cronjob = k8s.batch.v1.CronJob(
+    _ = k8s.batch.v1.CronJob(
         resource,
         metadata=metadata,
         spec=k8s.batch.v1.CronJobSpecArgs(
@@ -1221,4 +1171,3 @@ def _drill(
             opts, pulumi.ResourceOptions(depends_on=[files, account, role, binding, parameters])
         ),
     )
-    return role, cronjob, parameters

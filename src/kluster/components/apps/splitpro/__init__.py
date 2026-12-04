@@ -49,8 +49,8 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose, issuer_aliases
-from kluster.components.apps.database import API_CLIENTS, Database, Drill, Recovery, Resources, database
+from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
+from kluster.components.apps.database import API_CLIENTS, Drill, Recovery, Resources, database
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
 from kluster.conventions.routes import Exposure
@@ -373,30 +373,26 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
 
     `exposure` is its row of the route census and `client` its row of the
     single sign-on census; `issuer` is the portal's issuer, whose URL the
-    server discovers the portal's endpoints from and whose name its pod
-    reaches at the issuer's addresses (`issuer_aliases`). `image` is the pin the
-    server runs, `database_image` the `pg_cron` operand its database runs and
+    server discovers the portal's endpoints from and whose name its pod reaches
+    at the issuer's addresses (`issuer_aliases`). `image` is the pin the server
+    runs, `database_image` the `pg_cron` operand its database runs and
     `drill_image` the restore drill's. `auth` is the ciphertext
     `kluster.lib.k8s.sealed_ciphertext` reads for the ported Secret, `AUTH`;
     `recovery_key` the one it reads for `RECOVERY_KEY`, which the recovery
-    layer reads (above). `database_writer_key`
-    and `receipts_writer_key` are the ciphertexts of the namespace's sealed
-    writer keys of the barman family, which the database's archive is written
-    with, and of the VolSync family, which the receipts' backups are;
-    `spot_restore` is the images those backups' weekly drill runs.
-    `fronts` and `zone_ids` are
-    what the program read for `expose`. The providers arrive in `opts`: the
-    Kubernetes provider for the cluster's objects and the Cloudflare one for
-    its record.
+    layer reads (above). `database_writer_key` and `receipts_writer_key` are
+    the ciphertexts of the namespace's sealed writer keys of the barman family,
+    which the database's archive is written with, and of the VolSync family,
+    which the receipts' backups are; `spot_restore` is the images those
+    backups' weekly drill runs. `fronts` is what the program read for `expose`.
+    The providers arrive in `opts`: the Kubernetes provider for the cluster's
+    objects and the Cloudflare one for its record.
     """
 
     namespace: ApplicationNamespace
     auth: crds.bitnami.v1alpha1.SealedSecret
-    database: Database
     receipts: Claim
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
-    exposed: Exposed
 
     def __init__(
         self,
@@ -414,7 +410,6 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
         receipts_writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         refuse_sign_in(client, _SIGN_IN)
@@ -431,7 +426,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
         behind = self.child_opts(depends_on=[self.namespace.namespace])
 
         self.auth = sealed_value(f'{name}-auth', AUTH, ciphertext=auth, opts=behind)
-        self.database = database(
+        database(
             f'{name}-database',
             DATABASE,
             _DATABASE_GIB,
@@ -491,7 +486,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
                         auth_secret=self.auth.metadata.name,
                         # CloudNativePG names the owner's Secret after the
                         # cluster: `<cluster>-app`.
-                        database_secret=f'{self.database.name}-app',
+                        database_secret=f'{DATABASE}-app',
                         receipts=self.receipts,
                     ),
                 ),
@@ -507,14 +502,13 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             ),
             opts=self.child_opts(),
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=Backend(service=self.service.metadata.name, port=PORT),
             selector=None,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

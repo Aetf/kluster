@@ -43,9 +43,8 @@ naming what to delete, which is the in-cluster report of the same fact.
 that names the watchdog, and operations.md §10 with its row of §5's index.**
 Today that is this module and `templates/watchdog.mjs`; in `__init__.py`,
 the module docstring's paragraph on the queue watchdog, the import of
-`watchdog`, the `watchdog` attribute of `Immich` with its mention in the
-class's docstring, the server's `SERVER_ENV` entries, the
-`job_slot_watchdog` call, the watchdog's clause of the namespace's API
+`watchdog`, the watchdog's mention in the class's docstring, the server's
+`SERVER_ENV` entries, the `job_slot_watchdog` call, the watchdog's clause of the namespace's API
 clients, and the comments on `USER` and `REDIS` that name it; and in the
 tests, the import of `watchdog_layer`, `SCRIPT`, `KUBELET_SET`, `CONFIG_MAP`,
 `ROLE`, `ROLE_BINDING` and `VMRULE`, `watchdog_pod` and `every_pod`'s use of
@@ -58,7 +57,6 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 import pulumi
 import pulumi_kubernetes as k8s
@@ -82,7 +80,6 @@ __all__ = (
     'SCHEDULE',
     'SCRIPT',
     'SERVER_ENV',
-    'Watchdog',
     'job_slot_watchdog',
     'watchdog_job',
 )
@@ -136,19 +133,6 @@ _RESOURCES = k8s.core.v1.ResourceRequirementsArgs(
 )
 
 
-@dataclass(frozen=True)
-class Watchdog:
-    """What `job_slot_watchdog` emitted."""
-
-    script: k8s.core.v1.ConfigMap
-    account: k8s.core.v1.ServiceAccount
-    role: k8s.rbac.v1.Role
-    binding: k8s.rbac.v1.RoleBinding
-    cronjob: k8s.batch.v1.CronJob
-    rules: k8s.apiextensions.CustomResource
-    """The scheduled-job family's rules over the CronJob."""
-
-
 def watchdog_job(namespace: str) -> ScheduledJob:
     """The watchdog as the scheduled-job family reads it: its CronJob, its cadence, its deadlines and its playbook."""
     return ScheduledJob(
@@ -174,7 +158,7 @@ def job_slot_watchdog(
     user: int,
     constraints: Constraints,
     opts: pulumi.ResourceOptions | None = None,
-) -> Watchdog:
+) -> None:
     """The CronJob that restarts the server whose worker holds a slot it will never release, its role, and the rules over it.
 
     :param resource_name: The logical name, which carries the declaring
@@ -258,7 +242,7 @@ def job_slot_watchdog(
     )
     job = watchdog_job(namespace)
     starting = job.starting_deadline
-    cronjob = k8s.batch.v1.CronJob(
+    _ = k8s.batch.v1.CronJob(
         resource_name,
         metadata=k8s.meta.v1.ObjectMetaArgs(name=job.cronjob, namespace=namespace),
         spec=k8s.batch.v1.CronJobSpecArgs(
@@ -281,11 +265,10 @@ def job_slot_watchdog(
         ),
         opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(depends_on=[script, binding])),
     )
-    rules = operator_object(
+    _ = operator_object(
         f'{resource_name}-rules',
         kind='VMRule',
         metadata=k8s.meta.v1.ObjectMetaArgs(name=job.cronjob, namespace=namespace),
         spec={'groups': [rule_group_spec(RuleGroup(job.cronjob, scheduled_job_rules(job)))]},
         opts=opts,
     )
-    return Watchdog(script=script, account=account, role=role, binding=binding, cronjob=cronjob, rules=rules)

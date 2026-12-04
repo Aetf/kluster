@@ -77,7 +77,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.storage import Claim, NasClaim, Seeding, claim, nas_claim, off
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib.k8s import (
@@ -207,7 +207,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
     `PORTED`, as the program read it with
     `kluster.lib.k8s.sealed_ciphertext`; `stage` the seed's pass, the
     migration's layer, and whether the client runs behind it; and `fronts`
-    and `zone_ids` what the program read for `expose`. The providers arrive in
+    what the program read for `expose`. The providers arrive in
     `opts`: the Kubernetes provider for the cluster's objects and the
     Cloudflare one for its records.
     """
@@ -217,7 +217,6 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
     legacy: NasClaim
     cache: Claim
     deployment: k8s.apps.v1.Deployment
-    exposed: Exposed
 
     def __init__(
         self,
@@ -228,7 +227,6 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         login: Ciphertext,
         stage: Stage,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
@@ -291,14 +289,13 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
             # leaves the client where it was.
             opts=self.child_opts(depends_on=[seed.source] if seed is not None else None),
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=None,
             selector=LABELS,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

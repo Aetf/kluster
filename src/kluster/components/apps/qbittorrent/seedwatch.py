@@ -52,7 +52,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, Fronts, declared_constraints, expose
 from kluster.components.apps.storage import Claim, NasClaim, SpotRestoreImages, backed, claim, nas_claim
 from kluster.conventions.routes import Exposure, Proxied, Route
 from kluster.lib.k8s import ApplicationNamespace, Ciphertext, restricted_container, restricted_pod
@@ -198,7 +198,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
     reports its files under. `exposure` is its row of the census, one route;
     `policy` the operator's; `image` its pin; `writer_key` the namespace's
     sealed writer key as the program read it; `spot_restore` the images its
-    claim's weekly drill runs; and `fronts` and `zone_ids` what
+    claim's weekly drill runs; and `fronts` what
     the program read for `expose`.
     """
 
@@ -207,7 +207,6 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
     policy: k8s.core.v1.ConfigMap
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
-    exposed: Exposed
 
     def __init__(
         self,
@@ -224,7 +223,6 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
         writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         # Refused before anything is registered.
@@ -298,14 +296,13 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
             ),
             opts=self.child_opts(),
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=in_namespace_name,
             backend=Backend(service=self.service.metadata.name, port=PORT),
             selector=None,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

@@ -47,7 +47,6 @@ import pytest
 import pytest_asyncio
 from apps_qbittorrent import (
     API_KEY_CIPHERTEXT,
-    FRONTS,
     IMAGE,
     PEER,
     POLICY,
@@ -55,9 +54,9 @@ from apps_qbittorrent import (
     SPOT_RESTORE,
     WATCH,
     WATCH_IMAGE,
-    ZONE_IDS,
     writer_key,
 )
+from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
@@ -182,7 +181,6 @@ async def _declared(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> tup
             writer_key=WRITER_KEY,
             spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
-            zone_ids=ZONE_IDS,
         )
     return monitor, component
 
@@ -931,7 +929,6 @@ def _refused(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> None:
         writer_key=WRITER_KEY,
         spot_restore=SPOT_RESTORE,
         fronts=FRONTS,
-        zone_ids=ZONE_IDS,
     )
 
 

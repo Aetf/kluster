@@ -49,7 +49,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import identity_stripped
 from kluster.components.apps.storage import NasClaim, nas_claim
 from kluster.components.cilium.gateways import apex_listener
@@ -461,10 +461,9 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
     the content it reads from, the content's root where it names none.
     `documents` are the apex's own, by path, each a JSON body. Both are
     required: a site whose names all read the content's root, or whose apex
-    serves no document, is handed an empty mapping. `fronts` and
-    `zone_ids` are what the program read for `expose`. The providers arrive in
-    `opts`: the Kubernetes provider for the cluster's objects and the
-    Cloudflare one for its records.
+    serves no document, is handed an empty mapping. `fronts` is what the
+    program read for `expose`. The providers arrive in `opts`: the Kubernetes
+    provider for the cluster's objects and the Cloudflare one for its records.
     """
 
     namespace: ApplicationNamespace
@@ -473,7 +472,6 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
     nas: NasClaim | None
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
-    exposed: Exposed
     documents_route: crds.gateway.v1.HTTPRoute | None
 
     def __init__(
@@ -484,7 +482,6 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
         source: Source,
         image: ImagePin,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         directories: Mapping[str, str],
         documents: Mapping[str, str],
         opts: pulumi.ResourceOptions | None = None,
@@ -579,14 +576,13 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
             opts=self.child_opts(),
         )
         backend = Backend(service=self.service.metadata.name, port=PORT)
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=backend,
             selector=None,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
         apex = _apex(exposure)

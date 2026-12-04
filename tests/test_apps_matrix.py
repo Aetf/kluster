@@ -34,18 +34,8 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_matrix import (
-    CIPHERTEXT,
-    CIPHERTEXT_DATA,
-    CLIENT,
-    EXPOSURE,
-    FRONTS,
-    IMAGE,
-    SPOT_RESTORE,
-    WRITER_KEY,
-    WRITER_KEY_DATA,
-    ZONE_IDS,
-)
+from apps_matrix import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, EXPOSURE, IMAGE, SPOT_RESTORE, WRITER_KEY, WRITER_KEY_DATA
+from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 from pulumi import runtime
@@ -98,7 +88,6 @@ def declare(
         writer_key=WRITER_KEY,
         spot_restore=SPOT_RESTORE,
         fronts=FRONTS,
-        zone_ids=ZONE_IDS,
         receiver=receiver,
     )
 

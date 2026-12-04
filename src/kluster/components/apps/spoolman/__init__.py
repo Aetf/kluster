@@ -28,7 +28,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose
+from kluster.components.apps import Backend, Fronts, declared_constraints, expose
 from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
@@ -78,16 +78,16 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
 
     `exposure` is its row of the census; `image` is the pin it runs,
     `writer_key` the namespace's sealed writer key as the program read it,
-    `spot_restore` the images its claim's weekly drill runs, and `fronts` and `zone_ids` what the program read for `expose`. The providers
-    arrive in `opts`: the Kubernetes provider for the cluster's objects and the
-    Cloudflare one for its records.
+    `spot_restore` the images its claim's weekly drill runs, and `fronts` what
+    the program read for `expose`. The providers arrive in `opts`: the
+    Kubernetes provider for the cluster's objects and the Cloudflare one for
+    its records.
     """
 
     namespace: ApplicationNamespace
     data: Claim
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
-    exposed: Exposed
 
     def __init__(
         self,
@@ -98,7 +98,6 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
         writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
@@ -190,14 +189,13 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
             ),
             opts=self.child_opts(),
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=Backend(service=self.service.metadata.name, port=PORT),
             selector=None,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

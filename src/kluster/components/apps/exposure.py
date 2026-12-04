@@ -67,7 +67,6 @@ from dataclasses import dataclass
 from typing import Literal
 
 import pulumi
-import pulumi_cloudflare as cloudflare
 import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
@@ -81,6 +80,7 @@ from kluster.components.cilium.gateways import (
     sharing_annotations,
 )
 from kluster.components.dns.record import cname
+from kluster.components.dns.zone import dns_record
 from kluster.conventions.routes import (
     Apex,
     Balancer,
@@ -93,7 +93,6 @@ from kluster.conventions.routes import (
     Port,
     PortRedirect,
     Proxied,
-    PublicName,
     Route,
     SiteForward,
     Vip,
@@ -109,9 +108,7 @@ __all__ = (
     'PORTAL',
     'WORLD_ENTITY',
     'Backend',
-    'Exposed',
     'Fronts',
-    'PortResources',
     'Portal',
     'check_allow',
     'dialed_names',
@@ -358,7 +355,7 @@ def redirect_routes(
     *,
     namespace: pulumi.Input[str],
     opts: pulumi.ResourceOptions | None = None,
-) -> list[crds.gateway.v1.HTTPRoute]:
+) -> None:
     """The `HTTPRoute`s of one `PortRedirect` row: one per Gateway it sets, each a `308` to the row's port.
 
     Each attaches to its Gateway by hostname, on the primary zone's wildcard
@@ -381,9 +378,8 @@ def redirect_routes(
     :param namespace: The namespace the routes are declared in, which
         carries the route label.
     """
-    return [
-        _redirect_route(resource_name, row, gateway, namespace=namespace, opts=opts) for gateway in row_gateways(row)
-    ]
+    for gateway in row_gateways(row):
+        _redirect_route(resource_name, row, gateway, namespace=namespace, opts=opts)
 
 
 def _redirect_route(
@@ -393,8 +389,8 @@ def _redirect_route(
     *,
     namespace: pulumi.Input[str],
     opts: pulumi.ResourceOptions | None,
-) -> crds.gateway.v1.HTTPRoute:
-    return crds.gateway.v1.HTTPRoute(
+) -> None:
+    _ = crds.gateway.v1.HTTPRoute(
         f'{resource_name}-{gateway}',
         metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-{gateway}', namespace=namespace),
         spec=crds.gateway.v1.HTTPRouteSpecArgs(
@@ -426,7 +422,7 @@ def route(
     namespace: pulumi.Input[str],
     backend: Backend,
     opts: pulumi.ResourceOptions | None = None,
-) -> list[crds.gateway.v1.HTTPRoute]:
+) -> None:
     """The `HTTPRoute`s of one route row: one per Gateway the row sets, and the redirect of a bare name.
 
     Each route names the row's host in each of its zones and attaches to its
@@ -453,68 +449,58 @@ def route(
         the route label and holds the backend.
     :param backend: The Service the row's requests are forwarded to.
     """
-    routes: list[crds.gateway.v1.HTTPRoute] = []
     hostnames = [f'{row.host}.{zone}' for zone in row.zones]
     for gateway in row_gateways(row):
         gate = (
             row.internet.gate if gateway == conventions.GATEWAY_INTERNET and isinstance(row.internet, Proxied) else None
         )
-        routes.append(
-            crds.gateway.v1.HTTPRoute(
-                f'{resource_name}-{gateway}',
-                metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-{gateway}', namespace=namespace),
-                spec=crds.gateway.v1.HTTPRouteSpecArgs(
-                    parent_refs=[
-                        crds.gateway.v1.HTTPRouteSpecParentRefsArgs(
-                            name=gateway, namespace=conventions.GATEWAY_NAMESPACE
-                        )
-                    ],
-                    hostnames=hostnames,
-                    rules=[
-                        crds.gateway.v1.HTTPRouteSpecRulesArgs(
-                            filters=[identity_stripped() if gate is None else gate_filter(gate)],
-                            backend_refs=[
-                                crds.gateway.v1.HTTPRouteSpecRulesBackendRefsArgs(
-                                    name=backend.service, port=backend.port
-                                )
-                            ],
-                        )
-                    ],
-                ),
-                opts=opts,
-            )
+        _ = crds.gateway.v1.HTTPRoute(
+            f'{resource_name}-{gateway}',
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-{gateway}', namespace=namespace),
+            spec=crds.gateway.v1.HTTPRouteSpecArgs(
+                parent_refs=[
+                    crds.gateway.v1.HTTPRouteSpecParentRefsArgs(name=gateway, namespace=conventions.GATEWAY_NAMESPACE)
+                ],
+                hostnames=hostnames,
+                rules=[
+                    crds.gateway.v1.HTTPRouteSpecRulesArgs(
+                        filters=[identity_stripped() if gate is None else gate_filter(gate)],
+                        backend_refs=[
+                            crds.gateway.v1.HTTPRouteSpecRulesBackendRefsArgs(name=backend.service, port=backend.port)
+                        ],
+                    )
+                ],
+            ),
+            opts=opts,
         )
     if isinstance(row.lan, Bare):
-        routes.append(
-            crds.gateway.v1.HTTPRoute(
-                f'{resource_name}-bare',
-                metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-bare', namespace=namespace),
-                spec=crds.gateway.v1.HTTPRouteSpecArgs(
-                    parent_refs=[
-                        crds.gateway.v1.HTTPRouteSpecParentRefsArgs(
-                            name=conventions.GATEWAY_LAN,
-                            namespace=conventions.GATEWAY_NAMESPACE,
-                            section_name=bare_listener(row.host),
-                        )
-                    ],
-                    hostnames=[row.host],
-                    rules=[
-                        crds.gateway.v1.HTTPRouteSpecRulesArgs(
-                            filters=[
-                                crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs(
-                                    type='RequestRedirect',
-                                    request_redirect=crds.gateway.v1.HTTPRouteSpecRulesFiltersRequestRedirectArgs(
-                                        hostname=hostnames[0], scheme='https', status_code=301
-                                    ),
-                                )
-                            ]
-                        )
-                    ],
-                ),
-                opts=opts,
-            )
+        _ = crds.gateway.v1.HTTPRoute(
+            f'{resource_name}-bare',
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-bare', namespace=namespace),
+            spec=crds.gateway.v1.HTTPRouteSpecArgs(
+                parent_refs=[
+                    crds.gateway.v1.HTTPRouteSpecParentRefsArgs(
+                        name=conventions.GATEWAY_LAN,
+                        namespace=conventions.GATEWAY_NAMESPACE,
+                        section_name=bare_listener(row.host),
+                    )
+                ],
+                hostnames=[row.host],
+                rules=[
+                    crds.gateway.v1.HTTPRouteSpecRulesArgs(
+                        filters=[
+                            crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs(
+                                type='RequestRedirect',
+                                request_redirect=crds.gateway.v1.HTTPRouteSpecRulesFiltersRequestRedirectArgs(
+                                    hostname=hostnames[0], scheme='https', status_code=301
+                                ),
+                            )
+                        ]
+                    )
+                ],
+            ),
+            opts=opts,
         )
-    return routes
 
 
 type _Families = tuple[Literal['IPv4'], Literal['IPv6']] | tuple[Literal['IPv4']]
@@ -524,11 +510,11 @@ _IPV4: _Families = ('IPv4',)
 
 @dataclass(frozen=True, kw_only=True)
 class Fronts:
-    """The addresses of a raw port's `internet` fronts, which are machine facts `physical` publishes.
+    """What an exposure needs from other stacks: the addresses of a raw port's `internet` fronts, and each zone's identifier.
 
-    The `apps` program reads them across a StackReference, each refused unless
-    it is an address, and hands them to every component it wires; the home
-    fronts' VIPs are conventions and are not among them.
+    The addresses are machine facts `physical` publishes, and the identifiers
+    the `dns` stack's; the home fronts' VIPs are conventions and are not
+    among them.
     """
 
     internet: InternetPoolMembers
@@ -536,6 +522,8 @@ class Fronts:
     two for a `Balancer` front, the dedicated VIP's for a `Dedicated` one."""
     worker_gua: pulumi.Input[str]
     """The worker's GUA, beside its IPv4, for a `SiteForward` front."""
+    zone_ids: pulumi.Input[Mapping[str, str]]
+    """Each zone's Cloudflare identifier, by the zone's name."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -603,14 +591,6 @@ def dialed_names(row: Port) -> tuple[str, ...]:
     return tuple(f'{label}.{conventions.ZONE_PRIMARY}' for label in dict.fromkeys(labels))
 
 
-@dataclass(frozen=True)
-class PortResources:
-    """What one raw port emits: a Service per Gateway it sets, by Gateway, and its allow."""
-
-    services: Mapping[str, k8s.core.v1.Service]
-    allow: crds.cilium.v2.CiliumNetworkPolicy
-
-
 def port(
     resource_name: str,
     row: Port,
@@ -619,7 +599,7 @@ def port(
     selector: Mapping[str, str],
     fronts: Fronts,
     opts: pulumi.ResourceOptions | None = None,
-) -> PortResources:
+) -> None:
     """A raw port: one LoadBalancer Service for each Gateway the row sets, and one allow for the world.
 
     Each Service sits at its front's addresses, asked for by name, in its
@@ -658,7 +638,6 @@ def port(
             f'{resource_name}: the raw port {row.name!r} needs the pods that serve it, named by a label at least: '
             'an empty selector would open every pod in the namespace to the world'
         )
-    services: dict[str, k8s.core.v1.Service] = {}
     for gateway in row_gateways(row):
         front = _front(row, gateway, fronts)
         side = _SIDE[gateway]
@@ -666,7 +645,7 @@ def port(
             LB_IPAM_IPS: pulumi.Output.from_input(front.addresses).apply(','.join),
             **(front.sharing or {}),
         }
-        services[gateway] = k8s.core.v1.Service(
+        _ = k8s.core.v1.Service(
             f'{resource_name}-{side}',
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=f'{row.name}-{side}',
@@ -690,7 +669,7 @@ def port(
             ),
             opts=opts,
         )
-    allow = crds.cilium.v2.CiliumNetworkPolicy(
+    _ = crds.cilium.v2.CiliumNetworkPolicy(
         f'{resource_name}-world',
         metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.name}-world', namespace=namespace),
         spec=crds.cilium.v2.CiliumNetworkPolicySpecArgs(
@@ -714,7 +693,6 @@ def port(
         ),
         opts=opts,
     )
-    return PortResources(services=services, allow=allow)
 
 
 def _apex(
@@ -724,9 +702,9 @@ def _apex(
     namespace: pulumi.Input[str],
     backend: Backend,
     opts: pulumi.ResourceOptions | None,
-) -> crds.gateway.v1.HTTPRoute:
+) -> None:
     """The `HTTPRoute` of a website's apex, at `internet-gw`'s apex listener of each of its zones."""
-    return crds.gateway.v1.HTTPRoute(
+    _ = crds.gateway.v1.HTTPRoute(
         f'{resource_name}-apex',
         metadata=k8s.meta.v1.ObjectMetaArgs(name='apex', namespace=namespace),
         spec=crds.gateway.v1.HTTPRouteSpecArgs(
@@ -768,7 +746,7 @@ def public_records(
     *,
     zone_ids: pulumi.Input[Mapping[str, str]],
     opts: pulumi.ResourceOptions | None = None,
-) -> tuple[cloudflare.DnsRecord, ...]:
+) -> None:
     """One CNAME to the cluster anchor for each name the exposure publishes, in that name's zone.
 
     The names are `conventions.routes.public_names` over this exposure alone:
@@ -788,38 +766,21 @@ def public_records(
         through.
     """
     ids = pulumi.Output.from_input(zone_ids)
-    return tuple(
-        _public_record(
-            resource_name, name, zone_id=ids.apply(lambda found, zone=name.zone: _zone_id(found, zone)), opts=opts
+    for name in public_names((exposure,)):
+        record = cname(name.host, CLUSTER_ANCHOR, unproxied=name.unproxied, comment=_RECORD_COMMENT)
+        _ = dns_record(
+            f'{resource_name}-record-{record.fqdn(name.zone)}',
+            record,
+            zone=name.zone,
+            zone_id=ids.apply(lambda found, zone=name.zone: _zone_id(found, zone)),
+            opts=opts,
         )
-        for name in public_names((exposure,))
-    )
 
 
 def _zone_id(found: Mapping[str, str], zone: str) -> str:
     if zone not in found:
         raise ValueError(f'the zone identifiers the program read hold none for {zone!r}, which a public name is in')
     return found[zone]
-
-
-def _public_record(
-    resource_name: str, name: PublicName, *, zone_id: pulumi.Input[str], opts: pulumi.ResourceOptions | None
-) -> cloudflare.DnsRecord:
-    record = cname(name.host, CLUSTER_ANCHOR, unproxied=name.unproxied, comment=_RECORD_COMMENT)
-    fqdn = record.fqdn(name.zone)
-    return cloudflare.DnsRecord(
-        f'{resource_name}-record-{fqdn}',
-        zone_id=zone_id,
-        name=fqdn,
-        type=record.type,
-        content=record.content,
-        ttl=record.ttl,
-        proxied=record.proxied,
-        comment=record.comment,
-        # Cloudflare refuses a record identical to one the zone holds, so a
-        # replacement created before the delete would fail.
-        opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(delete_before_replace=True)),
-    )
 
 
 def published_once(exposures: Iterable[Exposure]) -> None:
@@ -846,15 +807,6 @@ def published_once(exposures: Iterable[Exposure]) -> None:
         )
 
 
-@dataclass(frozen=True)
-class Exposed:
-    """What `expose` emitted, by kind."""
-
-    http_routes: tuple[crds.gateway.v1.HTTPRoute, ...]
-    ports: tuple[PortResources, ...]
-    records: tuple[cloudflare.DnsRecord, ...]
-
-
 def expose(
     resource_name: str,
     exposure: Exposure,
@@ -863,9 +815,8 @@ def expose(
     backend: Backend | None,
     selector: Mapping[str, str] | None,
     fronts: Fronts,
-    zone_ids: pulumi.Input[Mapping[str, str]],
     opts: pulumi.ResourceOptions | None = None,
-) -> Exposed:
+) -> None:
     """Everything an application's `Exposure` derives, in its namespace and its zones, from the rows and nothing else.
 
     :param resource_name: The logical name, which carries the declaring
@@ -878,22 +829,17 @@ def expose(
         exposure names one. Required where the exposure has such a row.
     :param selector: The labels of the pods that serve the raw ports, at
         least one where the exposure has a port (`port`).
-    :param fronts: The addresses of the `internet` fronts, as the program
-        read them.
-    :param zone_ids: Each zone's Cloudflare identifier, as the program read
-        them from the `dns` stack (`public_records`).
+    :param fronts: The addresses of the `internet` fronts and each zone's
+        identifier, as the program read them.
     :param opts: Carries the Kubernetes provider the cluster's objects are
         declared through and the Cloudflare provider the records are.
     """
     rows = [unwrapped(row) for row in exposure.routes]
     # A port redirect forwards to nothing, so it is the one row that needs no
     # backend (the `PortRedirect` layer).
-    http_routes = [
-        it
-        for row in rows
-        if isinstance(row, PortRedirect)
-        for it in redirect_routes(f'{resource_name}-{row.host}', row, namespace=namespace, opts=opts)
-    ]
+    for row in rows:
+        if isinstance(row, PortRedirect):
+            redirect_routes(f'{resource_name}-{row.host}', row, namespace=namespace, opts=opts)
     forwarded = [row for row in rows if not isinstance(row, PortRedirect)]
     if forwarded:
         if backend is None:
@@ -903,20 +849,11 @@ def expose(
         for row in forwarded:
             match row:
                 case Route():
-                    http_routes += route(
-                        f'{resource_name}-{row.host}',
-                        row,
-                        namespace=namespace,
-                        backend=backend,
-                        opts=opts,
-                    )
+                    route(f'{resource_name}-{row.host}', row, namespace=namespace, backend=backend, opts=opts)
                 case Passthrough():
                     refuse_passthrough(row.host)
                 case Apex():
-                    http_routes.append(_apex(resource_name, row, namespace=namespace, backend=backend, opts=opts))
-    ports = tuple(
+                    _apex(resource_name, row, namespace=namespace, backend=backend, opts=opts)
+    for row in exposure.ports:
         port(f'{resource_name}-{row.name}', row, namespace=namespace, selector=selector or {}, fronts=fronts, opts=opts)
-        for row in exposure.ports
-    )
-    records = public_records(resource_name, exposure, zone_ids=zone_ids, opts=opts)
-    return Exposed(http_routes=tuple(http_routes), ports=ports, records=records)
+    public_records(resource_name, exposure, zone_ids=fronts.zone_ids, opts=opts)

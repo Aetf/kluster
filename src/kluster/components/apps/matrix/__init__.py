@@ -54,7 +54,7 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.components.apps import Backend, Exposed, Fronts, declared_constraints, expose, issuer_aliases
+from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.conventions.routes import Exposure
@@ -375,7 +375,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
     ported client Secret, `OIDC`, and `writer_key` the ciphertext of the
     namespace's sealed writer key, which the claim's backups carry, and
     `spot_restore` the images their weekly drill runs. `fronts`
-    and `zone_ids` are what the program read for `expose`. `receiver`, while
+    is what the program read for `expose`. `receiver`, while
     the land streams the claim in, is the pin of an image with `tar` that runs
     in the server's place (the receiving layer, above). The providers arrive
     in `opts`: the Kubernetes provider for the cluster's objects and the
@@ -388,7 +388,6 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
     data: Claim
     deployment: k8s.apps.v1.Deployment
     service: k8s.core.v1.Service
-    exposed: Exposed
 
     def __init__(
         self,
@@ -402,7 +401,6 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
         writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
-        zone_ids: pulumi.Input[Mapping[str, str]],
         receiver: ImagePin | None = None,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -475,14 +473,13 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
             ),
             opts=self.child_opts(),
         )
-        self.exposed = expose(
+        expose(
             name,
             exposure,
             namespace=namespace,
             backend=Backend(service=self.service.metadata.name, port=PORT),
             selector=None,
             fronts=fronts,
-            zone_ids=zone_ids,
             opts=self.child_opts(),
         )
 

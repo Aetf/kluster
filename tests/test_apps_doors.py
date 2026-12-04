@@ -25,7 +25,7 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_doors import APEX, COHOST, FRONTS, LAND, SERVER, ZONE_IDS
+from apps_doors import APEX, COHOST, FRONTS, LAND, SERVER
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
@@ -62,7 +62,7 @@ async def declared() -> Recorder:
     """The doors as their land declares them."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
-        _ = doors(exposure=LAND, image=SERVER, fronts=FRONTS, zone_ids=ZONE_IDS)
+        _ = doors(exposure=LAND, image=SERVER, fronts=FRONTS)
     return monitor
 
 
@@ -103,7 +103,7 @@ def test_a_row_the_doors_hold_no_directory_for_is_refused_before_anything_regist
     stray = Exposure(routes=(*CUT.routes, Route('www', internet=PROXIED, zones=(APEX,))))
 
     with pytest.raises(ValueError, match="'www'"):
-        _ = doors(exposure=stray, image=SERVER, fronts=FRONTS, zone_ids=ZONE_IDS)
+        _ = doors(exposure=stray, image=SERVER, fronts=FRONTS)
 
 
 # -- the content -------------------------------------------------------------------
