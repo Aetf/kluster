@@ -43,6 +43,21 @@ the server's pods carry, `conventions.MAIL_SENDER_LABEL`.
 -   No rule and no grant names a network, and regulation counts failed
     sign-ins by user alone: the first element of `X-Forwarded-For` the gate
     hands the portal is the client's own word.
+-   A Basic credential the portal verified passes again without a
+    verification for `BASIC_CACHE` after it (`scheme_basic_cache_lifespan`),
+    on the Basic form of the gate and its forward-auth twin, each endpoint
+    with a cache of its own in the server's memory. So a password changed
+    keeps passing the Basic gate until its entry expires, a request with
+    the new password replaces the entry, or the server restarts, which
+    empties every cache; a password changed because it leaked is dead at
+    that restart (operations.md §10.3). Nothing else waits on the cache: the
+    ban check comes before it, a wrong password is never cached and is
+    verified and counted by regulation in full, and the users file, the
+    user's groups and the access rules are read on every request, so a
+    disabled or deleted user, a ban, and a change of groups or rules take
+    effect on the next request (`internal/handlers/handler_authz_authn.go`
+    L179-218 and L311-351, and `internal/authentication/cached.go`, at
+    Authelia v4.39.4).
 
 **The users and the second factors live on one claim**, the users file and the
 SQLite database, `PRECIOUS` and protected: the database's second factors and
@@ -50,6 +65,37 @@ OpenID Connect data are encrypted with the storage key, which the escrow
 holds. One server owns the database at a time. **The sessions live in a Redis
 with no claim**: a restart of it signs everyone in again, which is all it
 costs (rfc-008 §4.2).
+
+**The server's own metrics** are served on a listener of their own,
+`telemetry.metrics` at `METRICS`' port, plain HTTP with no authentication
+(`internal/configuration/schema/telemetry.go` L24-25 at v4.39.4), which
+the server's container declares and its Service does not publish, and they
+are scraped through `scraped` (`kluster.components.apps.metrics`) for three
+alerts, each read in operations.md §10.3. Each counts what happened within
+its own window, with no hold, so one event fires it and it resolves a window
+after the last:
+
+-   `PortalServerErrors` reads `authelia_request`, which every request the
+    server answers counts, by its `code`. Authelia answers most internal
+    failures with a `200` or a `401`, so a server error is a panic its
+    recovery turns into a `500`, or a `server_error` of the OpenID Connect
+    provider, which is a native client's sign-in failing: neither the canary
+    nor the gate sees that, since those clients do not ride the gate.
+-   `PortalSignInFailures` reads `authelia_authn`, which counts each first
+    factor the portal verified or refused, the gate's Basic checks among
+    them except those its cache answered, which record no attempt: more
+    failed in one `FIND_TIME` than the `MAX_RETRIES` regulation lets one
+    user fail before it bans, which is several accounts failing at once, or
+    one hammered through its ban, since an attempt made while banned counts
+    as a failure. The configuration's `regulation` states both, so the alert
+    and the ban read one pair of numbers.
+-   `PortalSecondFactorFailed` reads `authelia_authn_second_factor`: a
+    second factor is asked only of a session whose password was accepted, so
+    a failure is a correct password followed by a wrong second factor.
+
+The sessions' Redis is not scraped: its process stopping or restarting is
+a fact about its pod, which the workload family reads off every pod
+(operations.md §13).
 
 **The canary** is the standing check that the gate fails closed
 (declarative/cluster-infra.md §2), in a namespace of its own,
@@ -105,10 +151,11 @@ from kluster.components.apps import Backend, Fronts, declared_constraints, expos
 from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, check_allow, gate_filter
+from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.components.monitoring.operator_objects import operator_object
-from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
-from kluster.conventions.alert import Playbook
+from kluster.components.monitoring.rules import AlertRule, RuleGroup, rule_group_spec, scheduled_job_rules
+from kluster.conventions.alert import Playbook, Tier
 from kluster.conventions.routes import Exposure, Gate
 from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sso import Factor
@@ -130,13 +177,18 @@ __all__ = (
     'ACCESS_RULES',
     'AUTHELIA_USER',
     'AUTH_CANARY',
+    'BASIC_CACHE',
     'CANARY_NAMESPACE',
     'CANARY_PATH',
     'CANARY_USER',
     'CONFIGURATION',
     'CONFIG_SECRETS',
     'DATA',
+    'EVENT_WINDOW',
+    'FIND_TIME',
     'LABELS',
+    'MAX_RETRIES',
+    'METRICS',
     'NAME',
     'NAMESPACE',
     'REDIS_USER',
@@ -296,6 +348,67 @@ ACCESS_RULES: tuple[AccessRule, ...] = (
     AccessRule(('spool',), Group('users'), Factor.ONE),
 )
 
+#: Regulation: a user who fails `MAX_RETRIES` sign-ins within `FIND_TIME` is
+#: banned for `_BAN_TIME`. These are Authelia's own defaults
+#: (`internal/configuration/schema/regulation.go` L16-21 at v4.39.4), stated
+#: in the configuration so that `PortalSignInFailures` reads the numbers the
+#: ban does.
+MAX_RETRIES = 3
+FIND_TIME = dt.timedelta(minutes=2)
+_BAN_TIME = dt.timedelta(minutes=5)
+
+#: How long a Basic credential the portal verified passes again without a
+#: verification: what is not guarded while it lasts is the module's
+#: docstring, under what the gate does not guard. A Basic client's requests
+#: come in bursts, and each verification is an argon2id of the stored hash.
+BASIC_CACHE = dt.timedelta(minutes=5)
+
+#: The window an alert on single events counts over: one event fires it, and
+#: it resolves one window after the last.
+EVENT_WINDOW = dt.timedelta(minutes=15)
+
+#: The port the server serves its metrics on, Authelia's default, apart from
+#: the port its Service publishes.
+_METRICS_PORT = 9959
+
+_METRICS_PLAYBOOK = Playbook('docs/operations.md', '10.3')
+
+_EVENTS = conventions.duration(EVENT_WINDOW)
+
+#: The server's metrics, the scrape of them and the alerts that read them
+#: (the module's docstring, under the server's own metrics).
+METRICS = Metrics(
+    job=NAME,
+    pods=LABELS,
+    port=_METRICS_PORT,
+    alerts=(
+        AlertRule(
+            alert='PortalServerErrors',
+            expr=f'sum(increase(authelia_request{{job="{NAME}", code=~"5.."}}[{_EVENTS}])) > 0',
+            tier=Tier.ACTIONABLE,
+            summary='The portal answered a server error: a panic, or an OpenID Connect sign-in that failed',
+            playbook=_METRICS_PLAYBOOK,
+        ),
+        AlertRule(
+            alert='PortalSignInFailures',
+            expr=(
+                f'sum(increase(authelia_authn{{job="{NAME}", success="false"}}[{conventions.duration(FIND_TIME)}]))'
+                f' > {MAX_RETRIES}'
+            ),
+            tier=Tier.NOTIFY,
+            summary='More sign-ins failed in one window than regulation lets one user fail',
+            playbook=_METRICS_PLAYBOOK,
+        ),
+        AlertRule(
+            alert='PortalSecondFactorFailed',
+            expr=f'sum(increase(authelia_authn_second_factor{{job="{NAME}", success="false"}}[{_EVENTS}])) > 0',
+            tier=Tier.NOTIFY,
+            summary='A correct password was followed by a wrong second factor',
+            playbook=_METRICS_PLAYBOOK,
+        ),
+    ),
+)
+
 #: The canary's namespace, which holds its target, its route, its CronJob and
 #: its rules, and which the grant names beside every gated namespace.
 CANARY_NAMESPACE = 'auth-canary'
@@ -341,10 +454,19 @@ _TARGET_PORT = 8080
 
 @dataclass(frozen=True)
 class _Strategy:
-    """How an authorization endpoint reads the subject: Authelia's strategy name, and the schemes it is held to."""
+    """How an authorization endpoint reads the subject: Authelia's strategy name, the schemes it is held to, and its cache."""
 
     name: str
     schemes: tuple[str, ...] = ()
+    basic_cache: dt.timedelta | None = None
+    """How long a Basic credential the strategy verified passes again without a verification; never where `None`.
+    Authelia refuses it on a strategy not held to the Basic scheme
+    (`internal/configuration/validator/server.go` L386-388 at v4.39.4)."""
+
+    @property
+    def basic_cache_lifespan(self) -> str | None:
+        """`basic_cache` as the configuration's `scheme_basic_cache_lifespan` spells it."""
+        return None if self.basic_cache is None else conventions.duration(self.basic_cache)
 
 
 @dataclass(frozen=True)
@@ -357,10 +479,11 @@ class _Endpoint:
 
 
 #: The strategy each form of the gate asks the portal by: the session cookie,
-#: or the `Authorization` header with the Basic scheme alone.
+#: or the `Authorization` header with the Basic scheme alone, which trusts a
+#: credential it verified for `BASIC_CACHE`.
 _GATE_STRATEGIES: Mapping[Gate, _Strategy] = {
     Gate.SESSION: _Strategy('CookieSession'),
-    Gate.BASIC: _Strategy('HeaderAuthorization', ('Basic',)),
+    Gate.BASIC: _Strategy('HeaderAuthorization', ('Basic',), basic_cache=BASIC_CACHE),
 }
 
 #: The prefix Authelia serves its authorization endpoints under, each at its
@@ -519,6 +642,10 @@ def portal_configuration(exposure: Exposure) -> str:
         smtp=f'smtp://{SMTP_HOST}:{SMTP_PORT}',
         identifier=_portal_host(exposure),
         sender=f'auth@{conventions.ZONE_PRIMARY}',
+        max_retries=MAX_RETRIES,
+        find_time=conventions.duration(FIND_TIME),
+        ban_time=conventions.duration(_BAN_TIME),
+        metrics=f'tcp://:{METRICS.port}{METRICS.path}',
         rules=tuple(_rule(rule) for rule in (*ACCESS_RULES, canary)),
         jwks_key=_secret(_JWKS_KEY),
         clients=clients,
@@ -558,7 +685,10 @@ def _server(
         image=str(image),
         command=['authelia'],
         args=['--config', CONFIGURATION],
-        ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORTAL.port, protocol='TCP')],
+        ports=[
+            k8s.core.v1.ContainerPortArgs(name='http', container_port=PORTAL.port, protocol='TCP'),
+            METRICS.container_port(),
+        ],
         env=[
             # The configuration is a template Authelia renders as it reads it.
             k8s.core.v1.EnvVarArgs(name='X_AUTHELIA_CONFIG_FILTERS', value='template'),
@@ -581,9 +711,11 @@ def _server(
             requests={'cpu': '50m', 'memory': '96Mi'},
             # Every password verification is an argon2id at the stored hash's
             # parameters: 128 MiB over 8 lanes (m=131072,t=1,p=8), or 64 MiB
-            # three times over 4 (m=65536,t=3,p=4). A basic gate verifies on
-            # every request, so verifications arrive at the pace of the gated
-            # application's requests. The CPU limit is the legacy server's 2,
+            # three times over 4 (m=65536,t=3,p=4). A basic gate verifies
+            # every request its cache cannot answer (`BASIC_CACHE`): each wrong
+            # password, and each of a client's burst that arrives before the
+            # first verification has filled the entry, so verifications still
+            # come at the pace of a burst. The CPU limit is the legacy server's 2,
             # under which a verification finishes before the next piles on; a
             # tighter one stretches each, and those in flight at once grow
             # until their buffers pass the memory limit. The memory limit is
@@ -892,6 +1024,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             opts=self.child_opts(),
         )
         self.checks = check_allow(f'{name}-checks', PORTAL, selector=LABELS, opts=behind)
+        scraped(f'{name}-metrics', METRICS, namespace=namespace, opts=self.child_opts())
 
         self.redis = k8s.apps.v1.Deployment(
             f'{name}-redis',

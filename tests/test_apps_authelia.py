@@ -315,6 +315,21 @@ def test_a_portal_path_the_server_serves_no_gate_endpoint_at_is_refused(paths: M
         _ = gate_endpoints(foreign)
 
 
+def test_every_basic_strategy_caches_for_the_basic_forms_lifespan(portal: Recorder) -> None:
+    """The Basic form's cache rides each endpoint that checks Basic credentials, its forward-auth twin's included."""
+    (basic,) = [it for endpoint in gate_endpoints(PORTAL) for it in endpoint.strategies if 'Basic' in it.schemes]
+    held = [
+        strategy
+        for endpoint in configuration(portal)['server']['endpoints']['authz'].values()
+        for strategy in endpoint['authn_strategies']
+        if 'Basic' in strategy.get('schemes', [])
+    ]
+
+    assert held
+    for strategy in held:
+        assert strategy['scheme_basic_cache_lifespan'] == basic.basic_cache_lifespan
+
+
 # -- the pods --------------------------------------------------------------------
 
 
