@@ -84,7 +84,7 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     no SSH mutation: any change = PR → `operator-stack state-backend
     plan`, a refreshed preview, which names every difference between
     the commit and what OCI and B2 hold → `operator-stack state-backend
-    up`. A difference that does not touch the box — a security rule
+    up --issue N`. A difference that does not touch the box — a security rule
     added by hand, a retention changed — is repaired in place by the
     next `up`, and the box keeps serving. A difference that replaces
     the box — a changed Ignition, any input the provider replaces the
@@ -1022,7 +1022,7 @@ step 8).
         --rotate`, which overwrites the one Environment secret — with
         one slot, that *is* deleting the old key — and the recipient
         on file, then commit → `operator-stack state-backend up
-        --force`, which dumps the box, replaces it and restores into the
+        --force --issue N`, which dumps the box, replaces it and restores into the
         new one → a fresh dump the drill opens: no N−1 bookkeeping,
         and between the overwrite and that dump the drill cannot open
         the newest object, a gap bounded by one nightly.
@@ -1356,7 +1356,7 @@ is the moment nobody can afford to find out later:
     happened since the margin opened; or key compromise. Outline:
     `credentials derived state-backend-server issue`, which reissues the
     server key and certificate under the same CA into the stack's
-    configuration → commit → `operator-stack state-backend up --force`,
+    configuration → commit → `operator-stack state-backend up --force --issue N`,
     which dumps the running box, replaces it with one carrying the new
     certificate and restores into it. The replacement is not optional:
     the server certificate rides in Ignition, so delivering it replaces
@@ -1368,7 +1368,7 @@ is the moment nobody can afford to find out later:
     `credentials derived state-backend-upkeep seal` and commit it →
     `verify-full` check.
 -   **§7.2 Postgres major upgrade.** Trigger: renovate major pin PR.
-    Outline: merge → `operator-stack state-backend up --force` (the run
+    Outline: merge → `operator-stack state-backend up --force --issue N` (the run
     dumps the old box before deleting it, the new major initdb's a fresh
     data directory, and the run restores into it) → `operator-stack
     state-backend plan` answering 0. The dump is the run's own step
@@ -1399,7 +1399,7 @@ is the moment nobody can afford to find out later:
     `backup-age-<N+1>` into the register and swaps the Butane recipients
     `[N, N−1] → [N+1, N]` →
     `credentials derived backup-age-<N+1> generate` → commit the
-    recipients file it wrote → `operator-stack state-backend up --force`,
+    recipients file it wrote → `operator-stack state-backend up --force --issue N`,
     which dumps the box, replaces it and restores into the new one, and
     the `k8s-base` apply the merge carries, from which the etcd
     snapshots are encrypted to the new pair → note the rotation date and
@@ -1644,9 +1644,10 @@ checkout, whose working copy holds the forge's `main`
 ([framework/pulumi.md](../framework/pulumi.md) §3.3):
 
 ```sh
-operator-stack state-backend plan          # a refreshed preview; writes nothing
-operator-stack state-backend up            # applies what is planned, once asked
-operator-stack state-backend up --force    # and a create, replacement or delete of the box
+operator-stack state-backend plan                   # a refreshed preview; writes nothing
+operator-stack state-backend up --issue N           # applies what is planned, once asked
+operator-stack state-backend up --force --issue N   # and a create, replacement or delete of the box
+operator-stack state-backend land --issue N         # finishes a landing a run did not
 ```
 
 `plan` names every difference between the commit and what OCI and B2
@@ -1654,28 +1655,38 @@ hold, the refresh reading what a hand changed. `up` applies a repair in
 place with the box left serving; one that would create, replace or delete
 the box writes nothing, names what moved and `--force`, and exits 1.
 `up --force` dumps the box before it goes, replaces it and restores
-into the new one; `up --replace` does the same when nothing moved. A
-run that wrote leaves the checkpoint under `checkpoints/` changed in the
-working copy, to land like any change.
+into the new one; `up --replace` does the same when nothing moved.
+Every command that can write is given `--issue N`, the ledger issue it
+is made under, and lands the checkpoint it wrote: a commit of it on the
+forge's `main`, the branch `checkpoint-state-backend` pushed, and its
+pull request opened, all before the run reports
+([framework/pulumi.md](../framework/pulumi.md) §3.3). The run's last
+lines name that pull request, which merges through review like any
+other; until it merges, every run that can write refuses and `plan`
+names the landing.
 
 The statuses are an interface, so a script can branch on them
 (`operator-stack --help` says the same):
 
 | Exit | What happened | What to do |
 | --- | --- | --- |
-| `0` | Nothing planned, or what was planned applied, and the backend serves its stacks. | Land the checkpoint, where the run wrote one. |
-| other | `pulumi up` itself failed, and the backend serves its stacks: the status is `pulumi`'s own. | Read its output; land the checkpoint it wrote, which records every step that finished. |
+| `0` | Nothing planned, or what was planned applied, and the backend serves its stacks. | Where the run wrote a checkpoint, review and merge the pull request it names. |
+| other | `pulumi up` itself failed, and the backend serves its stacks: the status is `pulumi`'s own. | Read its output; the checkpoint it wrote, which records every step that finished, is landing: review and merge its pull request. |
 | `1` | Something is planned and nothing was applied: a plain `plan`, an `up` not confirmed, or one holding a replacement of the box for `--force`. | Read the plan; run `up`, or `up --force` for the box. |
-| `2` | A refusal or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, no `operator` bundle in its slot, a create beside a held address or a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. |
+| `2` | A refusal or a failed check: the working copy behind the forge's `main`, a conflicted checkpoint, a landing that stands, no `--issue` or a checkpoint that could not land, no `operator` bundle in its slot, a create beside a held address or a replacement of a resource its declaration imports (§7.5, "Losing it"), or a checkpoint carrying a secret in the clear. | Read the refusal; it names the repair. |
 | `3` | The estate's backend answers and serves no stack: a box owed a restore, or a site before its first `pulumi stack init`. | `state-backend restore <file>` of the dump the replacement took, or the newest nightly one; a new site needs only its first `stack init`. |
 | `4` | The estate's backend does not answer at the address the run names. | `state-backend ssh` reaches the box for diagnosis (§6). |
+| `5` | The run wrote its checkpoint and the checks passed, and the checkpoint did not land: the commit, the push or the pull request failed. | Read the refusal: `operator-stack state-backend land --issue N` where it names it; a branch another run holds takes the reconcile it names. |
 
 `3` reads the backend itself rather than a record on one workstation,
 so every workstation reads it the same way, and over a backend that
 serves no stack it is the answer whatever else the run did, a failed
 `pulumi up` included: only `2` keeps its own answer, a checkpoint that
 must not be pushed. `4` likewise stands in for `0` and `1`, while a
-failed `up` keeps `pulumi`'s status. The backend is asked over a
+failed `up` keeps `pulumi`'s status. `5` stands in for every status but
+`3`, `pulumi`'s own included; a failed check lands nothing, so it keeps
+its `2`, and under `3` the landing's remedy is still the run's last
+line. The backend is asked over a
 connection that must open within a few seconds
 (`table.CONNECT_TIMEOUT`), so an address whose traffic is dropped is `4`
 in seconds rather than when TCP gives up.
@@ -1780,7 +1791,7 @@ dump timer reach it, and which the pooler's container reaches too (§2).
 **A run of the stack is the apply path.** Nothing on the box is mutated in
 place: a change is a PR against `butane.yaml.j2`, the pins in
 `src/kluster/lib/state_backend/settings.py` or the stack's configuration,
-then `operator-stack state-backend up --force` for a change the box is
+then `operator-stack state-backend up --force --issue N` for a change the box is
 rendered from — minutes of downtime on 5432, which CI retries through,
 and which local runs re-run — and a plain `up` for anything else. SSH exists for
 diagnosis only.

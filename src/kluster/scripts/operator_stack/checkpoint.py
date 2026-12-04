@@ -103,17 +103,17 @@ class Finding:
 # --------------------------------------------------------------------------
 
 
-def require_current(checkout: Path, checkpoint: Path | None) -> None:
-    """Refuse a run from a working copy behind the forge's `main`, or over a conflicted checkpoint.
+def require_current(checkout: Path, checkpoint: Path | None) -> str:
+    """Refuse a run from a working copy behind the forge's `main`, or over a conflicted checkpoint; that `main`'s commit.
 
-    **The ancestry comes first** (`manual_run.require_main`), because of what
+    **The ancestry comes first** (`manual_run.forge_main`), because of what
     the conflict's remedy does. After a checkpoint lands, the fetch that
     abandons the landed change can leave a second, unlanded run's checkpoint
     conflicted in the working copy until the rebase resolves it; checked
     first, the conflict's remedy would throw that unlanded run away, where the
     ancestry's refusal sends the operator to the rebase that resolves it.
     """
-    manual_run.require_main(checkout)
+    main = manual_run.forge_main(checkout)
     if checkpoint is not None and conflicted(checkpoint):
         restore = ('jj', 'restore', '--from', 'main', str(checkpoint.relative_to(checkout)))
         raise manual_run.CheckRefused(
@@ -122,6 +122,7 @@ def require_current(checkout: Path, checkpoint: Path | None) -> None:
             "through the program's `import_` what the other run created, or delete it by hand. An instance "
             'the other run created is terminated by hand, never imported.'
         )
+    return main
 
 
 def conflicted(checkpoint: Path) -> bool:

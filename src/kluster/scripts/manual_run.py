@@ -12,9 +12,10 @@ them from here:
     through to `pulumi` that names a stack (`stack_word`) or points it
     elsewhere (`elsewhere_word`). Every temporary directory a tool makes
     after it is a plain one.
--   **`require_main`**: the working copy holds the forge's current `main`.
-    A run from an older one plans against older code, and for a stack whose
-    state is committed, against an older checkpoint too.
+-   **`require_main`**: the working copy holds the forge's current `main`;
+    `forge_main` also answers that `main`'s commit. A run from an older one
+    plans against older code, and for a stack whose state is committed,
+    against an older checkpoint too.
 -   **`ci_helm`**: the environment a child is started with carries none of
     the caller's Helm settings, and Helm's homes are under a directory of
     the run's own (`helm_homes`), empty when the run starts. Left to the
@@ -135,7 +136,12 @@ def preflight(checkout: Path, *, passthrough: tuple[str, Sequence[str]] | None =
 
 
 def require_main(checkout: Path) -> None:
-    """The forge's `main`, read without writing a ref, must be an ancestor of the working copy.
+    """The forge's `main`, read without writing a ref, must be an ancestor of the working copy (`forge_main`)."""
+    _ = forge_main(checkout)
+
+
+def forge_main(checkout: Path) -> str:
+    """The commit of the forge's `main`, read without writing a ref, refused unless it is an ancestor of the working copy.
 
     `git merge-base --is-ancestor` answers 0 when it is, 1 when it is not, and
     128 when the commit is not in this repository at all — the forge's `main`
@@ -171,6 +177,7 @@ def require_main(checkout: Path) -> None:
             f"the forge's main ({forge_main[:12]}) is not in this repository: "
             f'{spelled(("jj", "git", "fetch"), rebase)}, then run again'
         )
+    return forge_main
 
 
 def working_copy(checkout: Path) -> str:

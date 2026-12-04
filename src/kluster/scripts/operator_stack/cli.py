@@ -2,7 +2,8 @@
 
     operator-stack github plan
     operator-stack github up
-    operator-stack state-backend up --force
+    operator-stack state-backend up --force --issue 1020
+    operator-stack state-backend land --issue 1020
     operator-stack github pulumi config get githubAdminToken
 
 The stack is the first argument and one of the operator-stack census
@@ -17,6 +18,11 @@ and 1 when something is, and 2 is a refusal or a failed check. The
 `state-backend` stack's `plan` and `up` answer 3 while the estate's backend
 serves no stack and 4 while it does not answer, and its `up` holds a
 replacement of the box for `--force` (`appliance`).
+
+A stack whose state is committed is given `--issue N`, the ledger issue the
+run is made under, on every command that can write, and that command lands
+the checkpoint it wrote, answering 5 where it does not land; `land` finishes
+such a landing (`landing`).
 """
 
 from __future__ import annotations
@@ -45,7 +51,10 @@ def build_parser() -> argparse.ArgumentParser:
             f'exit status: {driver.NOTHING_PLANNED} nothing planned, or applied; {driver.PLANNED} something '
             f'planned and not applied; {driver.FAILED} a refusal or a failed check. The {appliance.STACK} stack '
             f"answers {driver.RESTORE_OWED} while the estate's backend serves no stack -- a restore owed, or a "
-            f'site before its first stack init -- and {driver.BACKEND_SILENT} while it does not answer.'
+            f'site before its first stack init -- and {driver.BACKEND_SILENT} while it does not answer. A stack '
+            f'whose state is committed answers {driver.NOT_LANDED} where a command wrote its checkpoint and the '
+            f'checkpoint did not land, in place of any status but {driver.RESTORE_OWED} (a failed check lands '
+            'nothing): `land` finishes the landing.'
         ),
     )
     _ = parser.add_argument('stack', choices=sorted(conventions.OPERATOR_STACKS), help='the operator stack to run')
@@ -53,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     _ = commands.add_parser('plan', help='preview with a refresh: exit 0 when nothing is planned, 1 when something is')
     up = commands.add_parser('up', help='preview with a refresh, then apply what it plans once confirmed')
     _ = up.add_argument('--yes', '-y', action='store_true', help='apply without asking')
+    _issue(up)
     _ = up.add_argument(
         '--force',
         action='store_true',
@@ -66,8 +76,30 @@ def build_parser() -> argparse.ArgumentParser:
     passthrough = commands.add_parser(
         'pulumi', help='any other pulumi command against the stack, as in `pulumi config get <key>`'
     )
+    _issue(passthrough)
     _ = passthrough.add_argument('args', nargs=argparse.REMAINDER, help='the pulumi command and its arguments')
+    land = commands.add_parser(
+        'land',
+        help='a stack whose state is committed: push the checkpoint a run wrote and did not land, and open its '
+        'pull request, or name the open one',
+    )
+    _issue(land, required=True)
     return parser
+
+
+def _ahead_of_double_dash(words: list[str]) -> list[str]:
+    return words[: words.index('--')] if '--' in words else words
+
+
+def _issue(command: argparse.ArgumentParser, *, required: bool = False) -> None:
+    _ = command.add_argument(
+        '--issue',
+        type=int,
+        required=required,
+        metavar='N',
+        help='the ledger issue the run is made under, which a stack whose state is committed lands its checkpoint '
+        'for; required there on every command that can write',
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -75,16 +107,26 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     stack: str = args.stack
     passed = list[str](args.args) if args.command == 'pulumi' else []
+    if any(word == '--issue' or word.startswith('--issue=') for word in _ahead_of_double_dash(passed)):
+        log.error(
+            "--issue is the driver's, and goes ahead of the words passed to pulumi: "
+            '`operator-stack %s pulumi --issue N <command>`',
+            stack,
+        )
+        return driver.FAILED
     try:
         checkout = workstation.repo_root()
         manual_run.preflight(checkout, passthrough=(stack, passed))
         with manual_run.helm_homes(prefix='operator-stack-helm-') as helm:
-            run = driver.Run.open(stack, checkout, helm_homes=helm)
+            issue: int | None = getattr(args, 'issue', None)
+            run = driver.Run.open(stack, checkout, helm_homes=helm, issue=issue)
             match args.command:
                 case 'plan':
                     return run.plan()
                 case 'up':
                     return run.up(yes=bool(args.yes), force=bool(args.force), replace=bool(args.replace))
+                case 'land':
+                    return run.land()
                 case _:
                     return run.passthrough(passed)
     except (Refused, table.StateError) as exc:

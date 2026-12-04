@@ -28,7 +28,10 @@ What every run shares (framework/pulumi.md §3.3):
 -   **A ^C is `pulumi`'s to answer** (`Cli`).
 -   **A stack whose state is committed** is checked for a conflicted
     checkpoint before every command, and after every command that can write
-    (`checkpoint`).
+    (`checkpoint`). Every command that can write is given the ledger issue
+    it is made under, refuses while a landing stands or where its
+    checkpoint could not land, and lands what it wrote (`landing`); `plan`
+    names a landing that stands.
 -   **A stack with a gate of its own** has it applied around `plan` and `up`:
     the `state-backend` stack's, which holds a replacement of the box for
     `--force` and reads the estate's backend after every run (`appliance`).
@@ -42,6 +45,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shlex
 import subprocess as sp
 import tempfile
 import time
@@ -54,7 +58,7 @@ from kluster import conventions
 from kluster.lib import Refused, bundle, pulumi_cli, stack_environment, state_only, workstation
 from kluster.lib.state_backend import permission
 from kluster.scripts import manual_run
-from kluster.scripts.operator_stack import appliance, checkpoint, progress
+from kluster.scripts.operator_stack import appliance, checkpoint, landing, progress
 from kluster.scripts.operator_stack.preview import Preview, read_preview, show
 
 log = logging.getLogger(__name__)
@@ -71,6 +75,12 @@ FAILED = 2
 #: (`appliance.Gate.backend`).
 RESTORE_OWED = 3
 BACKEND_SILENT = 4
+#: A committed stack's answer, in place of any status but 3, when a command
+#: wrote and checked its checkpoint and the checkpoint did not land: the
+#: refusal names what stands and `operator-stack <stack> land --issue N`. A failed
+#: check lands nothing, so the driver's own 2 never meets it; a `pulumi`
+#: that answered 2 after a write that passed its checks does.
+NOT_LANDED = 5
 
 #: What makes `pulumi preview --json` print the engine's events, one JSON
 #: object per line, rather than one document at the end: the variable the
@@ -231,6 +241,13 @@ class Run:
     #: (`manual_run.ci_helm`): the command line's, empty when the run opens
     #: and removed with it (`manual_run.helm_homes`).
     helm_homes: Path = field(repr=False)
+    #: The checkout's repository and the forge a committed checkpoint lands
+    #: through (`landing`).
+    vcs: landing.Vcs = field(repr=False)
+    forge: landing.Forge = field(default_factory=landing.Gh, repr=False)
+    #: The ledger issue the run is made under, which every command that can
+    #: write against a committed stack is given and lands its checkpoint for.
+    issue: int | None = None
     pulumi: Pulumi = field(default_factory=Cli)
     confirm: Callable[[str], bool] = ask
     #: The environment the driver itself was started in, which every run
@@ -238,6 +255,11 @@ class Run:
     base: Mapping[str, str] = field(default_factory=lambda: dict(os.environ), repr=False)
     #: The stack's own gate, where it has one (`appliance`).
     gate: appliance.Gate | None = None
+    #: The forge's `main` the run started from, read before a committed
+    #: stack's command.
+    _main: str | None = field(default=None, init=False, repr=False)
+    #: What became of the landing of the checkpoint the run wrote.
+    _outcome: landing.Landed | landing.NotLanded | None = field(default=None, init=False, repr=False)
 
     @classmethod
     def open(cls, stack: str, checkout: Path, *, helm_homes: Path, **overrides: Any) -> Run:
@@ -254,6 +276,7 @@ class Run:
             checkout=checkout,
             variables=operator_variables(stack, checkout),
             helm_homes=helm_homes,
+            vcs=overrides.pop('vcs', None) or landing.Jj(checkout),
             **overrides,
         )
         if run.committed:
@@ -285,21 +308,27 @@ class Run:
     def committed(self) -> bool:
         return stack_environment.home(self.stack) is conventions.StateHome.COMMITTED
 
+    @property
+    def _landing(self) -> landing.Landing:
+        return landing.Landing(self.stack, self.checkout, self.vcs, self.forge)
+
     def plan(self) -> int:
         """Preview with a refresh, and without one where that plans no step; 0 when nothing is planned, 1 when something is.
 
         A gated stack answers 3 or 4 instead where the estate's backend serves
-        no stack or does not answer (`_settle`).
+        no stack or does not answer (`_settle`). A committed stack's landing
+        that stands is named, and refuses nothing: `plan` writes nothing.
         """
-        self._require_current()
+        self._require_current(writes=False)
         if self.gate is not None:
             self.gate.ready()
         if (recorded := self._recorded()) is not None:
             log.warning(
                 '%s stands: the checkpoint failed its checks, or a write was never checked. '
-                '`operator-stack %s up` runs the checks again: %s',
+                '`operator-stack %s up --issue %s` runs the checks again: %s',
                 recorded.relative_to(self.checkout),
                 self.stack,
+                self.issue if self.issue is not None else 'N',
                 recorded.read_text().strip(),
             )
         preview = self._preview()
@@ -327,7 +356,7 @@ class Run:
             raise Refused(
                 f'--force and --replace hold a replacement of the state-backend box; the {self.stack} stack has none'
             )
-        self._require_current()
+        self._require_current(writes=True)
         if self.gate is not None:
             self.gate.ready()
         preview = self._preview()
@@ -356,8 +385,16 @@ class Run:
         log.info('%s', doing)
         granted = {permission.ENV: permission.GRANTED} if force or replace else {}
         replacing = ['--replace', urn] if urn is not None else []
-        return self._settle(
-            self._write(['up', '--refresh', '--yes', '--skip-preview', *replacing], granted=granted, doing=doing)
+        command = ' '.join(['up', *(['--force'] if force else []), *(['--replace'] if replace else [])])
+        return self._finish(
+            self._settle(
+                self._write(
+                    ['up', '--refresh', '--yes', '--skip-preview', *replacing],
+                    command=command,
+                    granted=granted,
+                    doing=doing,
+                )
+            )
         )
 
     def passthrough(self, args: Sequence[str]) -> int:
@@ -367,8 +404,9 @@ class Run:
         command line's preflight's to refuse (`manual_run.preflight`).
         """
         if not args or args[0].startswith('-'):
+            issue = f'--issue {self.issue if self.issue is not None else "N"} ' if self.committed else ''
             raise Refused(
-                f'name the pulumi command first, as in `operator-stack {self.stack} pulumi stack --show-urns`'
+                f'name the pulumi command first, as in `operator-stack {self.stack} pulumi {issue}stack --show-urns`'
             )
         # `import` among the words wherever it stands, `stack import` and a
         # global flag's value ahead of it included (`manual_run.command_words`).
@@ -379,22 +417,105 @@ class Run:
                 "would record what it brings in without the program's secret markings: import through the "
                 "program's `import_` option"
             )
-        self._require_current()
+        self._require_current(writes=True)
         # A `pulumi` killed by signal N answers 128+N, as `ci-stack`'s does.
-        return manual_run.exit_status(self._write(list(args)))
+        return self._finish(manual_run.exit_status(self._write(list(args), command=shlex.join(['pulumi', *args]))))
+
+    def land(self) -> int:
+        """Land the checkpoint a run wrote and did not land: 0 once it is landing, or with nothing to land; 5 where it does not land.
+
+        It pushes the commit on the landing's bookmark where the forge lacks
+        it, and commits what the working copy holds first where no commit is
+        made; it opens the pull request where none is open, and names the
+        open one. Before anything is published it runs the post-write checks
+        again over the working copy's checkpoint, against a fresh export and
+        the configuration's secrets, and it refuses while a failed or
+        unfinished check is recorded (`_recorded`), as it refuses a working
+        copy behind the forge's `main` and a conflicted checkpoint.
+        """
+        if not self.committed:
+            raise Refused(
+                f"the {self.stack} stack keeps its state in the estate's backend: it has no checkpoint to land"
+            )
+        issue = self._issue()
+        log.info("checking the working copy against the forge's main")
+        main = checkpoint.require_current(self.checkout, stack_environment.checkpoint(self.checkout, self.stack))
+        if (recorded := self._recorded()) is not None:
+            raise Refused(
+                f'{recorded.relative_to(self.checkout)} stands, so the checkpoint is not to be published: '
+                f'`operator-stack {self.stack} up --issue {issue}` checks it again and lands what passes'
+            )
+        try:
+            landed = self._landing.land(main, issue, check=self._check_again)
+        except landing.VcsError as exc:
+            raise manual_run.CheckRefused(f'the landing of {self.stack} cannot be read: {exc}') from exc
+        except landing.NotLanded as exc:
+            log.error('%s', exc)
+            return NOT_LANDED
+        if landed is not None:
+            print(landed, flush=True)
+        return NOTHING_PLANNED
 
     # ----------------------------------------------------------------------
 
     def _with_stack(self, args: Sequence[str]) -> list[str]:
         return manual_run.with_stack(args, self.stack)
 
-    def _require_current(self) -> None:
-        """Refuse, as `manual_run.CheckRefused`, a working copy behind the forge's `main`, for every stack, and a conflicted checkpoint after it."""
+    def _issue(self) -> int:
+        """The ledger issue a committed stack's command that can write is made under, refused where none was given."""
+        if self.issue is None:
+            raise Refused(
+                f'the {self.stack} stack keeps its state in this repository, and a command that can write lands its '
+                f'checkpoint under the ledger issue it is made under: give it as `operator-stack {self.stack} up '
+                f'--issue N`, or ahead of the words passed to pulumi, `operator-stack {self.stack} pulumi --issue N '
+                '<command>`'
+            )
+        return self.issue
+
+    def _require_current(self, *, writes: bool) -> None:
+        """Refuse, as `manual_run.CheckRefused`, a run that may not start from this working copy.
+
+        For every stack, a working copy behind the forge's `main`. For a
+        committed stack, then a conflicted checkpoint; and for a command that
+        can write, which is refused first where it names no issue, a landing
+        that stands and a checkpoint that could not land (`landing`). `plan`
+        names a landing that stands and goes on.
+        """
+        if not self.committed:
+            log.info("checking the working copy against the forge's main")
+            _ = manual_run.require_main(self.checkout)
+            return
+        issue = self._issue() if writes else self.issue
         log.info("checking the working copy against the forge's main")
-        if self.committed:
-            checkpoint.require_current(self.checkout, stack_environment.checkpoint(self.checkout, self.stack))
-        else:
-            manual_run.require_main(self.checkout)
+        self._main = checkpoint.require_current(self.checkout, stack_environment.checkpoint(self.checkout, self.stack))
+        log.info('checking for a landing of the %s checkpoint that stands', self.stack)
+        try:
+            stands = self._landing.standing(self._main, issue, unchecked=self._recorded() is not None)
+        except landing.VcsError as exc:
+            if writes:
+                raise manual_run.CheckRefused(
+                    f'whether a landing of {self.stack} stands cannot be read: {exc}'
+                ) from exc
+            log.warning('whether a landing of %s stands cannot be read: %s', self.stack, exc)
+            return
+        if stands is not None and not writes:
+            log.warning('%s', stands)
+        elif stands is not None:
+            raise manual_run.CheckRefused(stands)
+        if issue is not None and writes:
+            self._landing.require_ready(self._main, issue)
+
+    def _finish(self, code: int) -> int:
+        """`code`, with what became of the landing as the run's last lines; 5 where it did not land, for any `code` but 3."""
+        match self._outcome:
+            case None:
+                return code
+            case landing.Landed() as landed:
+                print(landed, flush=True)
+                return code
+            case landing.NotLanded() as refusal:
+                log.error('%s', refusal)
+                return code if code == RESTORE_OWED else NOT_LANDED
 
     def _settle(self, code: int) -> int:
         """`code`, unless the gate reads the estate's backend as owed a restore or not answering.
@@ -523,14 +644,26 @@ class Run:
     def _query(self, *args: str) -> str:
         return self.pulumi.capture(self._with_stack(args), cwd=self.checkout, env=self.env)
 
-    def _write(self, args: Sequence[str], *, granted: Mapping[str, str] | None = None, doing: str | None = None) -> int:
-        """Run a command that can write, and hold a committed checkpoint to what it may publish.
+    def _write(
+        self,
+        args: Sequence[str],
+        *,
+        command: str,
+        granted: Mapping[str, str] | None = None,
+        doing: str | None = None,
+    ) -> int:
+        """Run a command that can write, hold a committed checkpoint to what it may publish, and land it.
 
         **The record goes down before the command and comes off only when the
         checks pass.** Whatever stops the run between the write and the checks
         — a ^C, a query that fails or times out — then leaves the record
         standing, and the next `up` checks the file again rather than finding
         nothing to do.
+
+        **A checkpoint that passed lands**, whatever `pulumi` answered, since
+        the file records every step that finished (`landing.Landing.publish`);
+        `command` is the driver's command, as the landing names it. What
+        became of the landing is kept for the run's last lines (`_finish`).
         """
         env = self.env | dict(granted or {})
         if not self.committed:
@@ -557,21 +690,48 @@ class Run:
                 _ = path.write_bytes(before)
                 log.info('the deployment is unchanged; %s keeps the bytes it had', path.relative_to(self.checkout))
             findings += self._findings(path, started, ended)
-        if findings:
-            _ = record.write_text(''.join(f'{finding}\n' for finding in findings))
-            for finding in findings:
-                log.error('%s', finding)
-            log.error(
-                'the %s checkpoint must not be pushed as it stands. Mark each property above secret in the program, '
-                'remove each stray file, and run `operator-stack %s up`: it checks again even with nothing planned '
-                'while %s stands.',
-                self.stack,
-                self.stack,
-                record.relative_to(self.checkout),
-            )
+        if self._refused(findings):
             return FAILED
-        record.unlink(missing_ok=True)
+        if path is not None:
+            assert self._main is not None and self.issue is not None, 'a committed write starts after its checks'
+            try:
+                self._outcome = self._landing.publish(self._main, self.issue, command=command, status=code)
+            except landing.NotLanded as refusal:
+                self._outcome = refusal
         return code
+
+    def _refused(self, findings: Sequence[checkpoint.Finding]) -> bool:
+        """Whether the checkpoint is refused: each finding logged and recorded; the record taken off where there is none."""
+        record = checkpoint.record(self.checkout, self.stack)
+        if not findings:
+            record.unlink(missing_ok=True)
+            return False
+        _ = record.write_text(''.join(f'{finding}\n' for finding in findings))
+        for finding in findings:
+            log.error('%s', finding)
+        log.error(
+            'the %s checkpoint must not be pushed as it stands. Mark each property above secret in the program, '
+            'remove each stray file, and run `operator-stack %s up --issue %s`: it checks again even with nothing '
+            'planned while %s stands.',
+            self.stack,
+            self.stack,
+            self.issue if self.issue is not None else 'N',
+            record.relative_to(self.checkout),
+        )
+        return True
+
+    def _check_again(self) -> None:
+        """Run the post-write checks over the checkpoint as it stands, against a fresh export; refused where they find anything."""
+        log.info('checking the %s checkpoint again, against a fresh export of its state', self.stack)
+        path = stack_environment.checkpoint(self.checkout, self.stack)
+        findings = [
+            checkpoint.Finding(str(stray.relative_to(self.checkout)), checkpoint.Kind.STRAY)
+            for stray in checkpoint.strays(self.checkout, self.stack)
+        ]
+        if path is not None:
+            findings += self._findings(path, None, self._export())
+        if self._refused(findings):
+            raise Refused(f'the {self.stack} checkpoint failed its checks, and is not landed')
 
     def _findings(
         self, path: Path, started: Mapping[str, Any] | None, ended: Mapping[str, Any]

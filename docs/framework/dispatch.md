@@ -492,6 +492,27 @@ on is deliberately absent: that lives in the agent definitions under
 
 A dispatcher that finds itself designing has skipped a dispatch.
 
+**A checkpoint's landing is dispatched as a builder dispatch whose
+builder is the run** ([pulumi.md](pulumi.md) §3.3): the run of a stack
+whose state is committed opens the pull request that lands its
+checkpoint, and the merge takes it like any other, through review and
+`dispatch merge`. Its brief names:
+
+-   `branch: checkpoint-<stack>`;
+-   `owned: [<the checkpoint path>]`;
+-   `closes: false`, the landing being part of the run's issue, and what
+    remains the merge's comment;
+-   no `workspace`.
+
+The head it reports is the full SHA the run printed. A dispatcher that
+runs the stack claims this dispatch before the run; a landing the
+operator ran alone is taken up after the fact by the dispatcher that
+claims its issue. Its review reads what [pulumi.md](pulumi.md) §3.3
+lists, and it is never closed for a defect: the checkpoint records what
+is live, so `main` holds it whatever the review finds in the change that
+produced it. The landing merges, and the fix is a program change and a
+later run from the merged `main`.
+
 ## 2. Concurrent dispatchers
 
 Any number of dispatcher sessions may run at a time (typically: one
@@ -549,20 +570,24 @@ milestone). The rules that keep them out of each other's way:
     carries it onto `main` rather than replacing it.** After every
     fetch it is rebased, `jj rebase -b @ -d main`, whatever it holds,
     and it is never replaced with `jj new main`. What it holds is most
-    often nothing, and otherwise most often a checkpoint a run of a
-    stack whose state is committed left there for the operator to land
+    often nothing, and otherwise most often the checkpoint a run of a
+    stack whose state is committed wrote there
     ([pulumi.md](pulumi.md) §3.3): the primary checkout is the one that
     holds `.credentials/`, so it is where such a run starts, and `jj`
-    snapshots the file into `@` like any edit. An `@` that holds nothing
-    rebases the same way, so there is nothing to check first. The
+    snapshots the file into `@` like any edit. The run lands that
+    checkpoint from a commit beside `@`, so once the landing merges the
+    rebase empties the diff `@` holds of it, both sides holding the same
+    bytes.
+    An `@` that holds nothing rebases the same way, so there is nothing
+    to check first. The
     rebase is also how "on `main`" is kept where there is no current
     branch to be on: the working copy is a commit, and a bookmark moves
     only when someone moves it (§1.2). When the forge deletes a merged
     branch before the fetch, which the merge does by default, the fetch
-    itself abandons the landed change; when the fetch runs first, or
-    the branch is kept, the rebase leaves the landed change behind as an
-    empty described commit between `main` and `@`, which is abandoned by
-    hand before it rides into the next pushed branch. Builders work in
+    itself abandons the landing's commit and deletes its bookmark; where
+    the fetch runs first, or the forge kept the branch, both stay beside
+    `@`, and the next writing run refuses on the forge's branch until the
+    branch is deleted and fetched. Builders work in
     workspaces of their own already, and a dispatcher's direct edits go
     through a workspace of its own too.
 6.  **Cards follow claims**: a dispatcher moves only the board cards
