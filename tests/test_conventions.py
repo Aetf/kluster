@@ -31,6 +31,8 @@ import datetime as dt
 import ipaddress
 import json
 import re
+import shutil
+import sys
 import tokenize
 import tomllib
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -38,6 +40,7 @@ from ipaddress import IPv6Network
 from pathlib import Path
 from typing import Any, NamedTuple, cast
 
+import process_sessions
 import pytest
 import yaml
 from credentials_command_tree import tree
@@ -2168,13 +2171,14 @@ def test_no_workflow_points_a_command_at_an_operator_stack() -> None:
 # --------------------------------------------------------------------------
 # `conventions.alert` is the payload every alert travels as. The cluster's
 # rules read `Tier` and `Playbook` from it at run time
-# (`components.monitoring.rules`), and no import reaches the dispatch itself:
-# the writer is `alert.yml`, a workflow, and the reader is the ops
-# repository's dispatch handler, which nothing here can see. So what holds the
-# dispatch's convention on this side is the cases below -- the producer's
-# event type, inputs and payload keys against the census, every workflow that
-# runs on `main` against the rule for calling it, and the credential it mints
-# with against the register's map and the forge.
+# (`components.monitoring.rules`), and the producer's post builds the dispatch
+# from it (`kluster.scripts.alert`). What no import reaches is the workflow
+# around that post and the reader, the ops repository's dispatch handler,
+# which nothing here can see. So what holds the dispatch's convention on this
+# side is the cases below -- the producer's inputs and what its post step is
+# handed against the census, the post's own source and payload, every
+# workflow that runs on `main` against the rule for calling it, and the
+# credential it mints with against the register's map and the forge.
 
 #: The reusable workflow every alert in CI goes through, as a caller's
 #: `uses:` names it.
@@ -2222,19 +2226,8 @@ NOTIFY_FAILURE_CONDITION = "always() && contains(needs.*.result, 'failure')"
 #: §3).
 RUNNER_PHASES_MINUTES = 5
 
-#: How the producer names the event it posts, and how it names the target of
-#: the post: `event_type:` inside the payload `jq` builds, and the
-#: `repos/<owner>/<name>/dispatches` endpoint.
-EVENT_TYPE_IN_A_PAYLOAD = re.compile(r'\bevent_type:\s*["\']?([A-Za-z0-9_.-]+)')
-DISPATCH_TARGET = re.compile(r'repos/\$\w+/([A-Za-z0-9_.-]+)/dispatches')
-#: The payload object `jq` builds, and each entry of it as a key and the
-#: `jq` variable it takes its value from.
-CLIENT_PAYLOAD = re.compile(r'client_payload:\s*\{(.*?)\}', re.DOTALL)
-PAYLOAD_ENTRY = re.compile(r'\b(\w+):\s*\$(\w+)')
-#: How the producer's step binds a `jq` variable to a shell variable
-#: (`--arg tier "$TIER"`, `--arg key "${KEY:-$source}"`), and how its `env:`
-#: fills a shell variable from an input (`TIER: ${{ inputs.tier }}`).
-JQ_ARGUMENT = re.compile(r'--arg (\w+) "\$\{?(\w+)')
+#: How the post step's `env:` fills a variable from an input
+#: (`TIER: ${{ inputs.tier }}`).
 INPUT_IN_ENV = re.compile(r'^\$\{\{\s*inputs\.(\w+)\s*\}\}$')
 #: GitHub's cap on the top-level properties of a dispatch's client payload
 #: (REST API, "Create a repository dispatch event": `client_payload` takes at
@@ -2518,63 +2511,129 @@ def test_the_excused_deploy_alert_fires_on_a_failure_and_on_nothing_else() -> No
     assert condition == NOTIFY_FAILURE_CONDITION, f'notify-failure is conditioned {condition!r}'
 
 
-def test_the_event_type_is_spelled_once() -> None:
-    """The producer posts the census's event type, and nothing else under `.github/` posts one.
+def test_no_workflow_posts_a_dispatch_but_through_the_producer() -> None:
+    """Nothing under `.github/` spells a dispatch: the producer's post is the one place one is made.
 
-    A dispatch whose event type the handler does not filter for is accepted
-    with a `204` and starts nothing, so a producer that drifted from the
-    census is silent at exactly the moment it was meant to speak. The second
-    half keeps the producer the one place a dispatch is made: a second caller
-    of the endpoint would be a second spelling nothing here holds.
+    The post builds its dispatch from the census (`kluster.scripts.alert`),
+    so a workflow that posted for itself would be a second spelling of the
+    event type and the payload that nothing here holds, and a dispatch whose
+    event type the handler does not filter for is accepted with a `204` and
+    starts nothing.
     """
-    from kluster.conventions import alert
-
-    assert EVENT_TYPE_IN_A_PAYLOAD.findall(PRODUCER.read_text()) == [alert.EVENT]
-    elsewhere = sorted(
+    spelled = sorted(
         str(path.relative_to(GITHUB))
         for path in GITHUB.rglob('*')
-        if path.is_file() and path != PRODUCER and re.search(r'dispatches|event_type', path.read_text())
+        if path.is_file() and re.search(r'dispatches|event_type', path.read_text())
     )
-    assert elsewhere == [], f'a dispatch is spelled outside the producer: {elsewhere}'
+    assert spelled == [], f'a dispatch is spelled outside the producer: {spelled}'
 
 
-def test_the_producer_takes_every_field_but_the_computed_ones_and_sends_them_all() -> None:
-    """The payload the producer builds carries exactly the census's fields, each from its own input.
+def test_the_producer_takes_every_field_but_the_computed_ones_and_hands_each_to_its_post() -> None:
+    """The producer's inputs are the census's fields a caller passes, each handed to the post under its own name.
 
     A caller passes what only it knows -- the tier, the summary, the
-    playbook, a key, details -- and the producer fills in the rest from the
-    run. An input the census does not carry is a field the handler never
-    reads; a field the payload drops is one the handler reads as missing,
-    and for `tier`, `key` or `summary` that is a malformed alert. The keys
-    alone are not enough: a payload whose `tier` carries the summary has the
-    right keys and is malformed all the same, so each field is followed from
-    the input through `env:` and `jq`'s `--arg` to the payload entry.
+    playbook, a key, details -- and the post fills in the rest from the run.
+    An input the census does not carry is a field the handler never reads.
+    The post reads each field from the variable named for it upper-cased
+    (`kluster.scripts.alert`), so a field the step hands under another name,
+    or fills from another input, reaches the payload empty or as another
+    field's value.
     """
-    from kluster.conventions import alert
-
-    assert set(alert.COMPUTED) <= set(alert.FIELDS)
-    assert len(alert.FIELDS) <= CLIENT_PAYLOAD_PROPERTIES_LIMIT
+    census = conventions.alert
+    assert set(census.COMPUTED) <= set(census.FIELDS)
+    assert len(census.FIELDS) <= CLIENT_PAYLOAD_PROPERTIES_LIMIT
     inputs = mapping(_producer_call().get('inputs'), 'workflow_call inputs')
-    assert set(inputs) == set(alert.FIELDS) - set(alert.COMPUTED)
+    assert set(inputs) == set(census.FIELDS) - set(census.COMPUTED)
 
-    step = _producer_step(None)
-    script = str(step['run'])
-    payload = CLIENT_PAYLOAD.search(script)
-    assert payload is not None, 'the producer builds no client_payload'
-    entries = PAYLOAD_ENTRY.findall(payload.group(1))
-    assert sorted(key for key, _ in entries) == sorted(alert.FIELDS), entries
-    crossed = [f'{key}: ${variable}' for key, variable in entries if key != variable]
-    assert crossed == [], f"a payload entry takes another field's value: {crossed}"
-
-    arguments = dict(JQ_ARGUMENT.findall(script))
-    env = mapping(step.get('env'), 'the step env:')
+    env = mapping(_producer_step(None).get('env'), 'the step env:')
     unbound: list[str] = []
     for field in sorted(inputs):
-        shell = arguments.get(field)
         filled = INPUT_IN_ENV.match(str(env.get(field.upper(), '')))
-        if shell != field.upper() or filled is None or filled.group(1) != field:
-            unbound.append(f'{field}: --arg from ${shell}, env {field.upper()} from {env.get(field.upper())!r}')
+        if filled is None or filled.group(1) != field:
+            unbound.append(f'{field}: env {field.upper()} from {env.get(field.upper())!r}')
     assert unbound == [], unbound
+
+
+#: The variables GitHub sets on a step of a run raising an alert, as the
+#: post reads them.
+RUN_ENVIRONMENT = {
+    'GITHUB_WORKFLOW_REF': 'Aetf/kluster/.github/workflows/drift.yml@refs/heads/main',
+    'GITHUB_SERVER_URL': 'https://github.com',
+    'GITHUB_REPOSITORY': 'Aetf/kluster',
+    'GITHUB_RUN_ID': '42',
+}
+
+
+def test_the_alert_names_the_workflow_file_that_raised_it() -> None:
+    """The source is the caller's workflow file, so it names a file anybody can find, whatever the `name:` says.
+
+    And it is the default deduplication key: a key the caller passes is the
+    key, and none is the source.
+    """
+    from kluster.scripts import alert
+
+    passed = {'TIER': 'actionable', 'SUMMARY': 'drift found', 'PLAYBOOK': 'docs/framework/ci.md §3.2'}
+
+    keyed_by_source = alert.fields({**RUN_ENVIRONMENT, **passed})
+    keyed = alert.fields({**RUN_ENVIRONMENT, **passed, 'KEY': 'drift-physical'})
+
+    assert keyed_by_source['source'] == keyed_by_source['key'] == 'kluster/drift'
+    assert (keyed['source'], keyed['key']) == ('kluster/drift', 'drift-physical')
+    assert keyed['run'] == 'https://github.com/Aetf/kluster/actions/runs/42'
+
+
+def test_the_post_sends_the_census_dispatch_to_the_ops_repository() -> None:
+    """One dispatch of the census's event type, into the ops repository, carrying every field."""
+    from kluster.scripts import alert
+
+    posted: list[tuple[str, bytes]] = []
+
+    def post(endpoint: str, body: bytes) -> int:
+        posted.append((endpoint, body))
+        return 0
+
+    assert alert.main({**RUN_ENVIRONMENT, 'TIER': 'notify', 'DETAILS': 'a commit subject'}, post) == 0
+
+    ((endpoint, body),) = posted
+    dispatch = json.loads(body)
+    assert endpoint == f'repos/{conventions.forge.OPS.full_name}/dispatches'
+    assert dispatch['event_type'] == conventions.alert.EVENT
+    assert list(dispatch['client_payload']) == list(conventions.alert.FIELDS)
+    assert (dispatch['client_payload']['tier'], dispatch['client_payload']['details']) == ('notify', 'a commit subject')
+
+
+def test_a_run_whose_workflow_cannot_be_read_posts_nothing(tmp_path: Path) -> None:
+    """A reference the post cannot read is refused by name before anything is posted.
+
+    The alert job runs on no pull request, so this case is what runs the
+    producer's post step before a failure on `main` does: its own `run:` line
+    under `bash`, from a tree holding only the paths its checkout fetches, with
+    a `PATH` holding only a `python3`. So it holds the path the step names, the
+    paths the checkout fetches, and that the post needs nothing past the
+    standard library and `kluster.conventions`. No `gh` is on the `PATH`, so a
+    post reached would fail on that rather than on the reference.
+    """
+    checkout = tmp_path / 'checkout'
+    fetched = str(mapping(_producer_step('actions/checkout@').get('with'), 'the checkout').get('sparse-checkout'))
+    for path in fetched.split():
+        shutil.copytree(ROOT / path, checkout / path, ignore=shutil.ignore_patterns('__pycache__'))
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    (bin_dir / 'python3').symlink_to(sys.executable)
+    bash = shutil.which('bash')
+    assert bash is not None, 'no bash to run the step under'
+    environment = {name: value for name, value in RUN_ENVIRONMENT.items() if name != 'GITHUB_WORKFLOW_REF'}
+
+    done = process_sessions.run(
+        [bash, '--noprofile', '--norc', '-eo', 'pipefail', '-c', str(_producer_step(None)['run'])],
+        cwd=checkout,
+        env={**environment, 'PATH': str(bin_dir), 'GITHUB_WORKFLOW_REF': 'kluster'},
+        text=True,
+        timeout=30,
+    )
+
+    assert done.returncode == 1, done.stderr
+    assert "::error::GITHUB_WORKFLOW_REF 'kluster' is not of the form" in done.stdout, done.stdout + done.stderr
 
 
 def test_every_tier_a_caller_passes_is_one_the_census_names() -> None:
@@ -2663,8 +2722,8 @@ def test_the_producer_mints_for_the_ops_repository_with_an_app_installed_there()
     matters is the ops repository's (the dispatch lands there): two rows of
     the forge, which `test_every_mint_here_names_an_app_installed_on_each_repository_it_mints_for`
     holds for every mint here. What this adds is the producer's own: the
-    endpoint the dispatch goes to is the same repository, spelled in the
-    workflow, and held to the forge too, and the permission the mint asks for.
+    repository the mint asks for is the one the post sends to, which is the
+    forge's (`kluster.scripts.alert`), and the permission the mint asks for.
     """
     mint = mapping(_producer_step('actions/create-github-app-token@').get('with'), 'the mint')
 
@@ -2680,34 +2739,12 @@ def test_the_producer_mints_for_the_ops_repository_with_an_app_installed_there()
     )
 
     assert mint.get('repositories') == conventions.forge.OPS.name
-    assert DISPATCH_TARGET.findall(PRODUCER.read_text()) == [conventions.forge.OPS.name]
 
     # What a `repository_dispatch` costs, and nothing else. An absent
     # permission input is not a narrower token but the widest one: the mint
     # then asks for every permission the installation has.
     permissions = {str(key): value for key, value in mint.items() if str(key).startswith(PERMISSION_INPUT)}
     assert permissions == {f'{PERMISSION_INPUT}contents': 'write'}, permissions
-
-
-def test_every_caller_is_named_for_its_file() -> None:
-    """A caller's `name:` is its file name without the suffix, because that is what the alert's source says.
-
-    The producer reads the workflow's name from the run, not its file, so the
-    `source` -- and with it the default deduplication key -- is whatever the
-    caller's `name:` says (`conventions.alert`). One that drifts from the file
-    is an alert whose source names no workflow anybody can find, and a rename
-    of the `name:` alone is a new key: the open issue for the old one is never
-    commented again.
-    """
-    callers = {name.split(': ')[0] for name in _producer_callers()}
-
-    assert 'drift.yml' in callers
-    misnamed = sorted(
-        f'{file} is named {read_workflow(GITHUB / "workflows" / file).get("name")!r}'
-        for file in callers
-        if read_workflow(GITHUB / 'workflows' / file).get('name') != Path(file).stem
-    )
-    assert misnamed == [], misnamed
 
 
 def test_the_alert_label_is_declared_and_on_no_public_repository() -> None:

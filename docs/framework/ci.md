@@ -1094,7 +1094,11 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     from the `DISPATCH_APP_PRIVATE_KEY` repository secret each caller
     hands it and the client id in the `DISPATCH_APP_CLIENT_ID`
     repository variable, and posts one dispatch of the payload
-    `conventions/alert.py` spells (operations.md §4). A missing
+    `conventions/alert.py` spells (operations.md §4), through
+    `kluster.scripts.alert`, run by path from a sparse checkout of
+    `src/kluster` under the runner's own `python3`. The alert's
+    source is the caller's workflow file, read off `GITHUB_WORKFLOW_REF`,
+    which inside a called workflow names the caller. A missing
     key fails the mint by name, and the alert job goes red rather
     than passing with a warning. **As of 2026-09-25 the receiver is not
     built**: until the ops repo's dispatch handler exists, a dispatch is
@@ -1654,12 +1658,17 @@ As built, `images.yml` is three jobs and the `alert` job (§3).
 images whose own files moved — safe in a way the preview path-filter is
 not, because a published tag is a function of the image's own `.conf`
 and `.Containerfile` (below), so an image the change does not touch
-keeps the tag it has; a change to the workflow or its action selects
+keeps the tag it has; a change to the machinery — the workflow, the
+`image-conf` action, or the script the two of them run — selects
 everything instead. Every other run — a push to `main`, a dispatch —
 selects every image, and the published check (below) skips each one
 the registry already serves. A push cannot narrow by its diff: the
 concurrency group keeps one run waiting, a newer push cancels it, and
 an image changed only by the cancelled run would never be selected.
+The selection, and the `image-conf` action's whole step, are
+`kluster.scripts.images` (`select` and `conf`), run by path from the
+checkout under the runner's own `python3` and its standard library,
+since none of these jobs has an environment of this project's.
 Its name is distinct from `preview.yml`'s `changes` on purpose: a job
 name is a check-run name, and `changes` is a required context (§5) that
 this workflow's filtered trigger would otherwise fill a second time on
@@ -1717,8 +1726,8 @@ both:
     pushes nothing for that image. Only the registry's answer that the
     manifest is unknown counts as unpublished; any other failure stops
     the job rather than risk a push over what the tag serves. The
-    workflow and the action are not in the fingerprint, so an edit to
-    the machinery alone republishes nothing — a machinery change that
+    workflow, the action and the script are not in the fingerprint, so
+    an edit to the machinery alone republishes nothing — a machinery change that
     should change the images needs an edit the fingerprint reads — an
     instruction or a build argument (a `LABEL`, a conf key) — in each
     image it should rebuild. The per-architecture

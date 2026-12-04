@@ -24,35 +24,16 @@ inputs:
 runs:
   using: composite
   steps:
+    # `kluster.scripts.ci_bundle`, which says what it refuses and where each
+    # file lands. It runs under the project's environment, so a job runs the
+    # stack-tools action ahead of this one.
     - name: Write the bundle into the checkout's slot
       shell: bash
       # Via env rather than `${{ }}` inline: a certificate is multi-line, and
       # interpolating one into a shell script would end the command.
       env:
-        URL: ${{ inputs.url }}
-        CA: ${{ inputs.ca }}
-        CERT: ${{ inputs.certificate }}
-        KEY: ${{ inputs.key }}
-      run: |
-        set -euo pipefail
-        missing=()
-        for name in URL CA CERT KEY; do
-          [ -n "${!name}" ] || missing+=("$name")
-        done
-        # Failing here rather than three steps later: a bundle with a hole in
-        # it reaches the box's pooler as a TLS handshake it rejects, which reads
-        # like an outage rather than like an unfilled Environment secret.
-        if [ ${#missing[@]} -ne 0 ]; then
-          echo "::error::the ci client bundle is incomplete (${missing[*]} empty): this Environment needs" \
-               "PULUMI_BACKEND_URL, PULUMI_BACKEND_CA, PULUMI_BACKEND_CERT and PULUMI_BACKEND_KEY"
-          exit 1
-        fi
-        slot="${GITHUB_WORKSPACE}/.credentials/state-backend"
-        mkdir -p "$slot"
-        chmod 700 "$slot"
-        printf '%s\n' "$URL" >"$slot/backend-url"
-        printf '%s\n' "$CA" >"$slot/ca.crt"
-        printf '%s\n' "$CERT" >"$slot/client.crt"
-        # libpq refuses a client key that anyone but its owner can read.
-        install -m 600 /dev/null "$slot/client.key"
-        printf '%s\n' "$KEY" >"$slot/client.key"
+        BUNDLE_URL: ${{ inputs.url }}
+        BUNDLE_CA: ${{ inputs.ca }}
+        BUNDLE_CERT: ${{ inputs.certificate }}
+        BUNDLE_KEY: ${{ inputs.key }}
+      run: mise x uv -- uv run ci-bundle

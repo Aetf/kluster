@@ -19,19 +19,20 @@ renovate to offering it nothing past them; and the image a cluster job reaches
 the state backend with, to a client of the server's major: the last sections
 below.
 
-The action's step is bash in YAML, and the cases run it as it is written, with
-the one command that reaches the network -- `skopeo` -- replaced by a fake that
-answers the way the registry does.
+The action's step and the selection are `kluster.scripts.images`, and the
+cases run its functions with the commands it starts -- `git`, and the `bash`
+that sources a conf -- running for real, and the one that reaches the network,
+`skopeo`, answered the way the registry answers.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
+import sys
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
@@ -43,9 +44,10 @@ import yaml
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from renovate_text import Json5Object, allowed_versions, as_python_spells_it, custom_manager, renovate_config
-from workflow_files import Condition
+from workflow_files import Condition, mapping, read_workflow, workflow_on
 
 from kluster.lib.state_backend import settings
+from kluster.scripts import images
 
 ROOT = Path(__file__).parent.parent
 DOCKER = ROOT / 'docker'
@@ -72,103 +74,58 @@ def _architectures() -> list[str]:
     return [platform['arch'] for platform in platforms]
 
 
-def _conf_step() -> dict[str, Any]:
-    steps = cast(list[dict[str, Any]], _load(ACTION)['runs']['steps'])
-    (step,) = [step for step in steps if step.get('id') == 'conf']
-    return step
-
-
 # --------------------------------------------------------------------------
-# Running the action's step.
+# Running the module.
 
-#: A stand-in for `skopeo inspect`, answering as the registry does in each of
-#: the three cases the step tells apart. The absent case is worded as the
-#: skopeo on the runners words it: that one exits 1 for an unknown manifest,
-#: where later releases exit 2, so the words are what the step can rely on.
-FAKE_SKOPEO = r"""#!/bin/bash
-printf '%s\n' "$*" >> "$FAKE_SKOPEO_LOG"
-case $FAKE_REGISTRY in
-  serves) exit 0 ;;
-  unknown)
-    echo "level=fatal msg=\"Error parsing image name $3: reading manifest x in y: manifest unknown\"" >&2
-    exit 1 ;;
-  unreachable)
-    echo 'level=fatal msg="pinging container registry ghcr.io: dial tcp: i/o timeout"' >&2
-    exit 1 ;;
-esac
-exit 99
-"""
+#: Each command's bound, the `git` and `bash` the module starts.
+COMMAND_TIMEOUT = 30
+
+
+def _git_environment(home: Path) -> dict[str, str]:
+    """git as the case built it: the caller's `PATH` and none of their git.
+
+    No `GIT_*` variable of the caller's reaches it -- an inherited `GIT_DIR`
+    would point it at another repository -- and neither does their global or
+    system configuration, where a signing helper or an excludes file would
+    decide what the selection sees.
+    """
+    return {
+        'PATH': os.environ['PATH'],
+        'HOME': str(home),
+        'GIT_CONFIG_GLOBAL': os.devnull,
+        'GIT_CONFIG_NOSYSTEM': '1',
+    }
+
+
+def _runner(tree: Path) -> images.Runner:
+    """The module's commands run in `tree` as a runner does, each in a session of its own."""
+
+    def run(command: Sequence[str]) -> images.Ran:
+        done = process_sessions.run(
+            command, cwd=tree, env=_git_environment(tree.parent), text=True, timeout=COMMAND_TIMEOUT
+        )
+        return images.Ran(done.returncode, cast(str, done.stdout), cast(str, done.stderr))
+
+    return run
 
 
 @dataclass(frozen=True)
 class Conf:
-    returncode: int
-    outputs: dict[str, str]
+    ref: str
     args: dict[str, str]
-    inspected: list[str]
-    stderr: str
-
-    @property
-    def ref(self) -> str:
-        return self.outputs['ref']
 
 
-def _run_conf(tree: Path, scratch: Path, image: str, *, arch: str = '', registry: str = 'unknown') -> Conf:
-    """Run the conf step from `tree`, the way the runner does from a checkout."""
-    scratch.mkdir(parents=True, exist_ok=True)
-    fake = scratch / 'bin' / 'skopeo'
-    fake.parent.mkdir(exist_ok=True)
-    fake.write_text(FAKE_SKOPEO)
-    fake.chmod(0o755)
-    output = scratch / 'output'
-    output.write_text('')
-    log = scratch / 'skopeo.log'
-    log.write_text('')
-    temp = scratch / 'runner-temp'
-    temp.mkdir(exist_ok=True)
-    env = {
-        'PATH': f'{fake.parent}{os.pathsep}{os.environ["PATH"]}',
-        'IMAGE_NAME': image,
-        'ARCH': arch,
-        'RUNNER_TEMP': str(temp),
-        'GITHUB_OUTPUT': str(output),
-        'GITHUB_REPOSITORY_OWNER': OWNER,
-        'FAKE_REGISTRY': registry,
-        'FAKE_SKOPEO_LOG': str(log),
-    }
-    done = process_sessions.run(
-        ['bash', '-c', cast(str, _conf_step()['run'])],
-        cwd=tree,
-        env=env,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
-    args: dict[str, str] = {}
-    if 'args-file' in outputs:
-        for line in Path(outputs['args-file']).read_text().splitlines():
-            key, value = line.split('=', 1)
-            args[key] = value
-    return Conf(done.returncode, outputs, args, log.read_text().splitlines(), done.stderr)
+def _run_conf(tree: Path, image: str, *, arch: str = '') -> Conf:
+    """`image`'s reference and build arguments, as the conf step resolves them from `tree`."""
+    found = images.conf(tree, _runner(tree), image, arch, OWNER)
+    args = dict(line.split('=', 1) for line in found.args.splitlines())
+    return Conf(found.ref, args)
 
 
 def _copy_docker(tmp_path: Path) -> Path:
     tree = tmp_path / 'tree'
     shutil.copytree(DOCKER, tree / 'docker')
     return tree
-
-
-def test_the_step_the_cases_run_is_the_one_the_runner_runs() -> None:
-    """The inputs arrive through the environment, so the script above is the whole step.
-
-    An `${{ inputs.* }}` expression written into the script would be
-    substituted by the runner and not by these cases, which would then be
-    running a different script from the one that publishes.
-    """
-    step = _conf_step()
-    assert step['env'] == {'IMAGE_NAME': '${{ inputs.image }}', 'ARCH': '${{ inputs.arch }}'}
-    assert '${{' not in step['run']
 
 
 # --------------------------------------------------------------------------
@@ -225,7 +182,7 @@ def _bases(recipe: str, args: dict[str, str]) -> list[str]:
 
 
 @pytest.mark.parametrize('image', _images())
-def test_every_base_is_pinned_by_digest(image: str, tmp_path: Path) -> None:
+def test_every_base_is_pinned_by_digest(image: str) -> None:
     """Every `FROM` resolves, for every architecture built, to a tag with its digest.
 
     Resolved the way the build resolves it -- with the build args the conf
@@ -236,8 +193,7 @@ def test_every_base_is_pinned_by_digest(image: str, tmp_path: Path) -> None:
     """
     recipe = (DOCKER / f'{image}.Containerfile').read_text()
     for arch in _architectures():
-        conf = _run_conf(ROOT, tmp_path / arch, image, arch=arch)
-        assert conf.returncode == 0, conf.stderr
+        conf = _run_conf(ROOT, image, arch=arch)
         bases = _bases(recipe, {**conf.args, 'TARGETARCH': arch})
         assert bases, f'{image} names no base'
         unpinned = [base for base in bases if not PINNED.match(base)]
@@ -333,10 +289,10 @@ def _conf_tag(tree: Path, image: str) -> tuple[str, str]:
 
 
 @pytest.mark.parametrize('image', _images())
-def test_the_tag_is_the_conf_tag_and_a_fingerprint(image: str, tmp_path: Path) -> None:
+def test_the_tag_is_the_conf_tag_and_a_fingerprint(image: str) -> None:
     """One reference per image, whatever the architecture: the manifest stitches the two under it."""
     name, tag = _conf_tag(ROOT, image)
-    refs = {_run_conf(ROOT, tmp_path / (arch or 'none'), image, arch=arch).ref for arch in ['', *_architectures()]}
+    refs = {_run_conf(ROOT, image, arch=arch).ref for arch in ['', *_architectures()]}
     (ref,) = refs
     found = FINGERPRINTED.match(ref)
     assert found is not None, ref
@@ -354,10 +310,10 @@ def _edit(path: Path, old: str, new: str) -> None:
 def test_a_comment_edit_keeps_the_tag(image: str, tmp_path: Path) -> None:
     """A comment or a blank line, in either file, is not something the image is built from."""
     tree = _copy_docker(tmp_path)
-    before = _run_conf(tree, tmp_path / 'before', image).ref
+    before = _run_conf(tree, image).ref
     for path in (tree / 'docker' / f'{image}.Containerfile', tree / 'docker' / f'{image}.conf'):
         path.write_text('# a comment\n\n' + path.read_text().replace('\n#', '\n# reworded\n#', 1) + '\n  # trailing\n')
-    assert _run_conf(tree, tmp_path / 'after', image).ref == before
+    assert _run_conf(tree, image).ref == before
 
 
 def _flip_hex_after(anchor: str) -> Callable[[Path], None]:
@@ -403,25 +359,25 @@ def test_what_an_image_is_built_from_moves_its_tag(edit: str, tmp_path: Path) ->
     """Otherwise the change would be built under a tag already published, and never published at all."""
     image, suffix, change = BUILT_FROM_EDITS[edit]
     tree = _copy_docker(tmp_path)
-    before = _run_conf(tree, tmp_path / 'before', image).ref
+    before = _run_conf(tree, image).ref
     change(tree / 'docker' / f'{image}.{suffix}')
-    assert _run_conf(tree, tmp_path / 'after', image).ref != before
+    assert _run_conf(tree, image).ref != before
 
 
-def test_a_per_architecture_key_reaches_only_its_own_build(tmp_path: Path) -> None:
+def test_a_per_architecture_key_reaches_only_its_own_build() -> None:
     """`<KEY>_<ARCH>` reaches the build for that architecture as `<KEY>`, and the other's does not."""
     for arch in _architectures():
-        conf = _run_conf(ROOT, tmp_path / arch, 'vchord-cnpg', arch=arch)
+        conf = _run_conf(ROOT, 'vchord-cnpg', arch=arch)
         assert conf.args['PGVECTO_RS'] == conf.args[f'PGVECTO_RS_{arch.upper()}']
         # The relation the conf states, not today's release: the tag names
         # the server major the base carries, and this architecture.
         pattern = rf'pg{conf.args["PG_MAJOR"]}-v[\w.]+-{arch}@sha256:[0-9a-f]{{64}}'
         assert re.fullmatch(pattern, conf.args['PGVECTO_RS']), conf.args['PGVECTO_RS']
-    assert 'PGVECTO_RS' not in _run_conf(ROOT, tmp_path / 'none', 'vchord-cnpg').args
+    assert 'PGVECTO_RS' not in _run_conf(ROOT, 'vchord-cnpg').args
 
 
 @pytest.mark.parametrize('image', _images())
-def test_per_architecture_pins_name_one_release(image: str, tmp_path: Path) -> None:
+def test_per_architecture_pins_name_one_release(image: str) -> None:
     """The architectures' references to one upstream differ by the architecture alone.
 
     Upstream has published releases for one architecture only, so a grouped
@@ -430,7 +386,7 @@ def test_per_architecture_pins_name_one_release(image: str, tmp_path: Path) -> N
     image would ship each architecture a different release under one tag.
     """
     arches = _architectures()
-    conf = _run_conf(ROOT, tmp_path, image)
+    conf = _run_conf(ROOT, image)
     stems: dict[str, dict[str, str]] = {}
     for key, value in conf.args.items():
         for arch in arches:
@@ -446,47 +402,11 @@ def test_per_architecture_pins_name_one_release(image: str, tmp_path: Path) -> N
         assert len(releases) == 1, f'{stem} names more than one release: {sorted(releases)}'
 
 
-def test_a_conf_key_cannot_replace_the_architecture_being_built(tmp_path: Path) -> None:
-    """The conf is sourced with every key exported, and it does not get to say which build this is."""
-    tree = _copy_docker(tmp_path)
-    conf_file = tree / 'docker' / 'vchord-cnpg.conf'
-    conf_file.write_text(conf_file.read_text() + '\nARCH=arm64\n')
-    conf = _run_conf(tree, tmp_path / 'run', 'vchord-cnpg', arch='amd64')
-    assert conf.returncode == 0, conf.stderr
-    assert conf.args['PGVECTO_RS'] == conf.args['PGVECTO_RS_AMD64']
-
-
 # --------------------------------------------------------------------------
 # The selection.
 
-
-def _select_step() -> dict[str, Any]:
-    steps = cast(list[dict[str, Any]], _load(WORKFLOW)['jobs']['select-images']['steps'])
-    (step,) = [step for step in steps if step.get('id') == 'select']
-    return step
-
-
-#: Each git call's bound, and the selection step's. A case makes one
-#: selection, so summed they stay below its 60 s bound, and whichever hangs is
-#: named by its own timeout.
-GIT_TIMEOUT = 5
-STEP_TIMEOUT = 10
-
-
-def _git_environment(home: Path) -> dict[str, str]:
-    """git as the case built it: the caller's `PATH` and none of their git.
-
-    No `GIT_*` variable of the caller's reaches it -- an inherited `GIT_DIR`
-    would point it at another repository -- and neither does their global or
-    system configuration, where a signing helper or an excludes file would
-    decide what the selection sees.
-    """
-    return {
-        'PATH': os.environ['PATH'],
-        'HOME': str(home),
-        'GIT_CONFIG_GLOBAL': os.devnull,
-        'GIT_CONFIG_NOSYSTEM': '1',
-    }
+#: A file of each machinery entry: the entry itself, or one under it.
+MACHINE_FILES = [entry + 'action.yml' if entry.endswith('/') else entry for entry in images.MACHINERY]
 
 
 def _git(tree: Path, *args: str) -> None:
@@ -494,45 +414,29 @@ def _git(tree: Path, *args: str) -> None:
         ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args],
         cwd=tree,
         env=_git_environment(tree.parent),
-        timeout=GIT_TIMEOUT,
+        timeout=COMMAND_TIMEOUT,
         check=True,
     )
 
 
-def _select(tmp_path: Path, event: str, changed: str) -> list[str]:
-    """What the selection picks when the last commit changed `changed`, as a run of `event` sees it."""
-    tree = tmp_path / event
-    for name in ('alpha', 'beta'):
-        (tree / 'docker').mkdir(parents=True, exist_ok=True)
-        (tree / 'docker' / f'{name}.Containerfile').write_text('FROM scratch\n')
-    (tree / '.github' / 'workflows').mkdir(parents=True)
-    (tree / '.github' / 'workflows' / 'images.yml').write_text('name: images\n')
+def _changed(tmp_path: Path, changed: str) -> Path:
+    """A repository of two images whose last commit changed `changed`, its parent the base."""
+    tree = tmp_path / 'tree'
+    for path in ['docker/alpha.Containerfile', 'docker/beta.Containerfile', *MACHINE_FILES]:
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_text('FROM scratch\n')
     _git(tree, 'init', '-q')
     _git(tree, 'add', '-A')
     _git(tree, 'commit', '-qm', 'base')
     (tree / changed).write_text((tree / changed).read_text() + '# changed\n')
     _git(tree, 'commit', '-qam', 'change')
-    output = tree.parent / f'{event}.output'
-    output.write_text('')
-    step = _select_step()
-    env = {
-        **_git_environment(tree.parent),
-        'EVENT': event,
-        'BASE': cast(str, step['env']['BASE']),
-        'GITHUB_OUTPUT': str(output),
-    }
-    process_sessions.run(['bash', '-c', cast(str, step['run'])], cwd=tree, env=env, timeout=STEP_TIMEOUT, check=True)
-    (line,) = output.read_text().splitlines()
-    return cast(list[str], json.loads(line.removeprefix('images=')))
+    return tree
 
 
-def test_the_selection_step_the_cases_run_is_the_one_the_runner_runs() -> None:
-    step = _select_step()
-    # The cases set `EVENT` themselves and take `BASE` from the step as it
-    # stands, so `BASE` has to be a value the runner passes through unchanged.
-    assert set(step['env']) == {'EVENT', 'BASE'}
-    assert '${{' not in step['env']['BASE']
-    assert '${{' not in step['run']
+def _select(tmp_path: Path, event: str, changed: str) -> list[str]:
+    """What the selection picks when the last commit changed `changed`, as a run of `event` sees it."""
+    tree = _changed(tmp_path, changed)
+    return images.selected(tree, _runner(tree), event, 'HEAD^1')
 
 
 @pytest.mark.parametrize('event', ['push', 'workflow_dispatch'])
@@ -550,32 +454,129 @@ def test_a_pull_request_selects_the_images_it_changes(tmp_path: Path) -> None:
     assert _select(tmp_path, 'pull_request', 'docker/alpha.Containerfile') == ['alpha']
 
 
-def test_a_pull_request_changing_the_machinery_selects_every_image(tmp_path: Path) -> None:
-    assert _select(tmp_path, 'pull_request', '.github/workflows/images.yml') == ['alpha', 'beta']
+@pytest.mark.parametrize('machine', MACHINE_FILES)
+def test_a_pull_request_changing_the_machinery_selects_every_image(machine: str, tmp_path: Path) -> None:
+    assert _select(tmp_path, 'pull_request', machine) == ['alpha', 'beta']
+
+
+def test_a_pull_request_with_no_base_selects_every_image(tmp_path: Path) -> None:
+    tree = _changed(tmp_path, 'docker/alpha.Containerfile')
+    assert images.selected(tree, _runner(tree), 'pull_request', 'a0' * 20) == ['alpha', 'beta']
+
+
+def test_a_change_to_the_machinery_runs_the_workflow() -> None:
+    """A pull request changing the machinery is the one that proves it against every image, so it has to run.
+
+    The workflow's trigger is filtered by path, and a machinery file outside
+    the filter would be merged with no run at all. Each entry is in the filter
+    as written, a directory as everything under it.
+    """
+    triggers = mapping(workflow_on(read_workflow(WORKFLOW)), 'on:')
+    wanted = {entry + '**' if entry.endswith('/') else entry for entry in images.MACHINERY}
+    for event in ('push', 'pull_request'):
+        paths = set(cast('list[str]', mapping(triggers[event], event)['paths']))
+        assert wanted <= paths, f'{event} runs on no change to {sorted(wanted - paths)}'
+
+
+def test_the_selection_run_by_path_writes_its_output(tmp_path: Path) -> None:
+    """The job has no environment of this project's: the script runs on the standard library alone.
+
+    Run as the job runs it, by path under `python3 -I -S`, and its output is
+    the JSON array the matrices read.
+    """
+    tree = _changed(tmp_path, 'docker/beta.Containerfile')
+    output = tmp_path / 'output'
+    output.write_text('')
+    process_sessions.run(
+        [sys.executable, '-I', '-S', str(Path(images.__file__)), 'select', 'pull_request', 'HEAD^1'],
+        cwd=tree,
+        env={**_git_environment(tmp_path), 'GITHUB_OUTPUT': str(output)},
+        timeout=COMMAND_TIMEOUT,
+        check=True,
+    )
+    assert output.read_text() == 'images=["beta"]\n'
 
 
 # --------------------------------------------------------------------------
 # The publish.
 
+#: What `skopeo inspect` answers in each of the three cases the conf step
+#: tells apart. The absent case is worded as the skopeo on the runners words
+#: it: that one exits 1 for an unknown manifest, where later releases exit 2,
+#: so the words are what the step can rely on.
+REGISTRY = {
+    'serves': images.Ran(0, '{}', ''),
+    'unknown': images.Ran(
+        1, '', 'level=fatal msg="Error parsing image name: reading manifest x in y: manifest unknown"\n'
+    ),
+    'unreachable': images.Ran(1, '', 'level=fatal msg="pinging container registry ghcr.io: dial tcp: i/o timeout"\n'),
+}
 
-def test_a_tag_the_registry_serves_reads_as_published(tmp_path: Path) -> None:
-    conf = _run_conf(ROOT, tmp_path, 'emailproxy', registry='serves')
-    assert conf.returncode == 0, conf.stderr
-    assert conf.outputs['published'] == 'true'
-    assert conf.inspected == [f'inspect --raw docker://{conf.ref}']
+
+def _registry(answer: str, asked: list[list[str]]) -> images.Runner:
+    """The registry answering `answer` to every `skopeo` command, each recorded in `asked`; any other runs."""
+    real = _runner(ROOT)
+
+    def run(command: Sequence[str]) -> images.Ran:
+        if command[0] != 'skopeo':
+            return real(command)
+        asked.append(list(command))
+        return REGISTRY[answer]
+
+    return run
 
 
-def test_a_tag_the_registry_does_not_know_reads_as_unpublished(tmp_path: Path) -> None:
-    conf = _run_conf(ROOT, tmp_path, 'emailproxy', registry='unknown')
-    assert conf.returncode == 0, conf.stderr
-    assert conf.outputs['published'] == 'false'
+def test_a_tag_the_registry_serves_reads_as_published() -> None:
+    asked: list[list[str]] = []
+    assert images.published(_registry('serves', asked), 'ghcr.io/o/i:t-0') is True
+    assert asked == [['skopeo', 'inspect', '--raw', 'docker://ghcr.io/o/i:t-0']]
 
 
-def test_a_registry_that_does_not_answer_stops_the_job(tmp_path: Path) -> None:
+def test_a_tag_the_registry_does_not_know_reads_as_unpublished() -> None:
+    assert images.published(_registry('unknown', []), 'ghcr.io/o/i:t-0') is False
+
+
+def test_a_registry_that_does_not_answer_stops_the_job() -> None:
     """Fail closed: read as absent, an outage would push over whatever the tag serves."""
-    conf = _run_conf(ROOT, tmp_path, 'emailproxy', registry='unreachable')
-    assert conf.returncode != 0
-    assert 'published' not in conf.outputs
+    with pytest.raises(images.Refused, match='i/o timeout'):
+        _ = images.published(_registry('unreachable', []), 'ghcr.io/o/i:t-0')
+
+
+#: An output of the action, as it passes on one the conf step writes.
+STEP_OUTPUT = re.compile(r'^\$\{\{ steps\.conf\.outputs\.([\w-]+) \}\}$')
+
+
+@pytest.mark.parametrize('answer', REGISTRY)
+def test_the_conf_step_writes_what_the_action_reads(
+    answer: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each output the action passes on is one the step writes, and `published` only on the registry's answer.
+
+    An output the action names that the step never writes is an empty string
+    at every reader -- and an empty `published` reads as unpublished, which
+    is a push over the tag.
+    """
+    named: set[str] = set()
+    for name, output in mapping(_load(ACTION)['outputs'], 'outputs').items():
+        found = STEP_OUTPUT.match(str(mapping(output, name)['value']))
+        assert found is not None, f'{name} passes on no output of the conf step'
+        named.add(found.group(1))
+    output_file = tmp_path / 'output'
+    output_file.write_text('')
+    environ = {'GITHUB_OUTPUT': str(output_file), 'RUNNER_TEMP': str(tmp_path), 'GITHUB_REPOSITORY_OWNER': OWNER}
+    monkeypatch.chdir(ROOT)
+
+    code = images.main(['conf', 'emailproxy', '--arch', 'amd64'], runner=_registry(answer, []), environ=environ)
+
+    written = dict(line.split('=', 1) for line in output_file.read_text().splitlines())
+    expected = images.conf(ROOT, _runner(ROOT), 'emailproxy', 'amd64', OWNER)
+    assert written['ref'] == expected.ref
+    assert Path(written['args-file']).read_text() == expected.args
+    if answer == 'unreachable':
+        assert (code, set(written)) == (1, named - {'published'})
+    else:
+        assert (code, set(written)) == (0, named)
+        assert written['published'] == ('true' if answer == 'serves' else 'false')
 
 
 #: What pushes a tag, in a step of the workflow.
@@ -836,12 +837,11 @@ def test_the_line_census_holds_an_image_of_the_standard_library_alone() -> None:
 
 
 @pytest.mark.parametrize('image', _line_images())
-def test_an_image_running_this_repositorys_python_is_on_its_line(image: str, tmp_path: Path) -> None:
+def test_an_image_running_this_repositorys_python_is_on_its_line(image: str) -> None:
     """The base carries the line the gate type-checks and tests at, on every architecture built."""
     recipe = (DOCKER / f'{image}.Containerfile').read_text()
     for arch in _architectures():
-        conf = _run_conf(ROOT, tmp_path / arch, image, arch=arch)
-        assert conf.returncode == 0, conf.stderr
+        conf = _run_conf(ROOT, image, arch=arch)
         assert _off_the_line(_bases(recipe, {**conf.args, 'TARGETARCH': arch}), _python_line()) == []
 
 
@@ -918,14 +918,13 @@ def _bound(path: str) -> re.Pattern[str]:
 
 
 @pytest.mark.parametrize('image', _line_images())
-def test_renovate_bounds_the_base_to_its_line(image: str, tmp_path: Path) -> None:
+def test_renovate_bounds_the_base_to_its_line(image: str) -> None:
     """The bound admits the base's tag and not the next line's, so renovate offers the base no move off its line.
 
     The tag is held to `.python-version` by the line test above, so the bound
     is held to the line through it.
     """
-    conf = _run_conf(ROOT, tmp_path, image)
-    assert conf.returncode == 0, conf.stderr
+    conf = _run_conf(ROOT, image)
     tag = _python_tag(_bases((DOCKER / f'{image}.Containerfile').read_text(), conf.args))
     line = _bound(f'docker/{image}.Containerfile')
     assert line.search(tag), f'{image}: the bound {line.pattern} refuses the base {tag}'
@@ -988,7 +987,7 @@ def test_the_majors_a_recipe_names_are_read(case: str) -> None:
     assert _majors(recipe) == majors
 
 
-def test_the_state_client_is_on_the_servers_major(tmp_path: Path) -> None:
+def test_the_state_client_is_on_the_servers_major() -> None:
     """The package the recipe installs and the directory it reaches are each of the server's major, on every architecture.
 
     Resolved the way the build resolves the recipe, with the build args the
@@ -997,8 +996,7 @@ def test_the_state_client_is_on_the_servers_major(tmp_path: Path) -> None:
     recipe = (DOCKER / f'{STATE_CLIENT}.Containerfile').read_text()
     instructions = '\n'.join(line for line in recipe.splitlines() if not line.lstrip().startswith('#'))
     for arch in _architectures():
-        conf = _run_conf(ROOT, tmp_path / arch, STATE_CLIENT, arch=arch)
-        assert conf.returncode == 0, conf.stderr
+        conf = _run_conf(ROOT, STATE_CLIENT, arch=arch)
         packages, directories = _majors(_substituted(instructions, conf.args))
         assert packages == {_server_major()}, f'{arch}: the client packages installed are of {packages}'
         assert directories == {_server_major()}, f'{arch}: the client directories reached are of {directories}'
