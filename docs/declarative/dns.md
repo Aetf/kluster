@@ -27,9 +27,8 @@ DNS controller (architecture.md §6.4); the standalone DNSControl repo
 > that the declaration leaves out. Aetf/dns, the DNSControl program it
 > replaces, is retired and archived. Row R1 of
 > [sources-of-truth.md](../sources-of-truth.md) holds the readings and
-> how a change is applied until the deploy chain applies it on merge,
-> and its note N1 holds the records the cutover deleted and the
-> emergency way back. The resolvers' configuration is applied by the
+> how a change is applied, and its note N1 holds the records the
+> cutover deleted. The resolvers' configuration is applied by the
 > deploy chain: its first write was the merge of Aetf/kluster#454, row
 > R2's flip.
 

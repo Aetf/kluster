@@ -38,13 +38,13 @@ this file.
 ## 2. The table
 
 "Here" is this repository, and "unapplied" is merged and never `up`'d.
-B1, C1 and the like are the commands of §4, and every reading below was
+B1, C2 and the like are the commands of §4, and every reading below was
 taken on 2026-10-04 unless its cell gives another date. N1 to N4 are the notes that follow the table.
 Column 5 names issues in the ops repository, where the drift is tracked.
 
 | Row | Domain | (1) Live source of truth today | (2) Stack · apply state | (3) Tracker until the flip · what "take" means | (4) Flip → retirement | (5) Known drift |
 |---|---|---|---|---|---|---|
-| R1 | `dns` · the Cloudflare zones: base records, mail with DKIM, the `*.zt` block, `legacy.py`'s application records, anchors, CAA, DNSSEC | the `dns` stack, applied as column 3 gives it. Aetf/dns is archived and declares nothing: its pointer commit `fe7cc03` removed `dnsconfig.js` and every workflow, and it holds no secret (G5; note N1) | `dns` · **applied by the deploy chain.** Its first `up` ran on 2026-11-15 from the operator's checkout (physical/gateway-cutover.md §8.2) and reported 57 created, 67 updated and 55 deleted, the deletes being the records note N1 lists, the set B6 printed before it. A second `up`, from `main` once Aetf/kluster#708 declared a TXT over 255 characters and an SRV's priority as Cloudflare reads them back, followed it, and every merge applies the stack since physical/gateway-cutover.md §8.3 armed the chain (§3). On 2026-11-15, once physical/gateway-cutover.md §8.4 had published the last DS record, the stack against the zones (`pulumi preview --stack dns --refresh --expect-no-changes`) exited 0 with `139 unchanged`: Cloudflare reads every `ZoneDnssec` back `active` (`kluster-ops#75`). B1 and B3 have not been taken since | none: flipped. A change is a pull request to `components/dns/` or the conventions it reads, and the merge applies it (§3) | flipped by `kluster-ops#75`'s `dns` first `up` (physical/gateway-cutover.md §8.2) → `kluster-ops#7`: Aetf/dns's pointer commit and its archive, and the revocation at Cloudflare of the token its workflow held (note N1) | none known |
+| R1 | `dns` · the Cloudflare zones: base records, mail with DKIM, the `*.zt` block, `legacy.py`'s application records, anchors, CAA, DNSSEC | the `dns` stack, applied as column 3 gives it. Aetf/dns is archived and declares nothing: its pointer commit `fe7cc03` removed `dnsconfig.js` and every workflow, and it holds no secret (note N1) | `dns` · **applied by the deploy chain.** Its first `up` ran on 2026-11-15 from the operator's checkout (physical/gateway-cutover.md §8.2) and reported 57 created, 67 updated and 55 deleted, the deletes being the records note N1 lists, the set B6 printed before it. A second `up`, from `main` once Aetf/kluster#708 declared a TXT over 255 characters and an SRV's priority as Cloudflare reads them back, followed it, and every merge applies the stack since physical/gateway-cutover.md §8.3 armed the chain (§3). On 2026-11-15, once physical/gateway-cutover.md §8.4 had published the last DS record, the stack against the zones (`pulumi preview --stack dns --refresh --expect-no-changes`) exited 0 with `139 unchanged`: Cloudflare reads every `ZoneDnssec` back `active` (`kluster-ops#75`). B1 and B3 have not been taken since | none: flipped. A change is a pull request to `components/dns/` or the conventions it reads, and the merge applies it (§3) | flipped by `kluster-ops#75`'s `dns` first `up` (physical/gateway-cutover.md §8.2) → `kluster-ops#7`: Aetf/dns's pointer commit and its archive, and the revocation at Cloudflare of the token its workflow held (note N1). The zones' soak is over, and the way back to DNSControl ended with it: a record the stack gets wrong is corrected forward, by the pull request column 3 gives | none known |
 | R2 | `dns` · the AdGuard pair's whole configuration: the rule list each instance answers from, the DNS server's settings, the filter lists, the persistent clients, the filtering, query-log and statistics settings, and each instance's account | the `dns` stack, applied as column 2 gives it. Nothing else writes either instance (note N2), and `gateway-backup-pull` copies the controller's autobackups alone (physical/gateway.md §1.6, Aetf/homelab-ops@ccd8fe8) | `dns` · **applied by the deploy chain**, one `ResolverConfiguration` per instance (declarative/dns.md §3). Its first write is the `up-dns` of deploy run 44966812013, on the merge of Aetf/kluster#454 on 2026-11-22, with U6 taken again just before it as the record of what that write replaced: on both instances 92 user rules, 6 filter lists, 1 client and 0 rewrites. `kluster-ops#223`'s drill followed it, and after its last step `ci-stack dns preview --refresh --diff` reported 153 unchanged with no `[diff: …]` (2026-11-22). B3 has not been taken since | none: flipped. A change is a pull request to `components/dns/` — a rule as a row of a derivation the list is rendered from, a setting in `resolver_settings.py` — and the merge applies it (§3). Every rule the instances answer from is declared, the `lan.ucw.phd` names among them until their application migrates (rule 4). The Bilibili steering is paused and declared nowhere (`kluster-ops#513`) | flipped by the merge of Aetf/kluster#454, with adguardhome-sync stopped (note N2), and drilled by `kluster-ops#223` → adguardhome-sync's unit, env file and image removed from the homelab host, and the pull's AdGuard transfer removed (Aetf/homelab-ops@ccd8fe8) | `kluster-ops#507`; `kluster-ops#513`; `kluster-ops#514` |
 | R3 | `physical` · the cloud fleet in compartment `kluster-physical` (network, nodes, load balancer, addresses, volumes, guardrails) and the Talos day-1 chain | the `physical` stack | `physical` · **applied**, by hand at bring-up and by the deploy chain on every merge since 2026-11-15 (§3). Step 5's first form passed on 2026-11-14: its last `up` reported `212 unchanged` and wrote every output, with the three control planes on Talos v1.13.9 and etcd at three members (`kluster-ops#75`). After the ceremony's last apply, on 2026-11-15, a preview reported `211 unchanged` (`kluster-ops#75`). B1, B2 and the console read of OCI (O1) were not taken | none: flipped. A change is a pull request to the `physical` program or the conventions it reads, and the merge applies it once the `physical` Environment's reviewer approves (§3) | flipped by step 5's first form (physical/gateway-cutover.md §5, `kluster-ops#75`) → none | none known |
 | R4 | `physical` · the homelab's libvirt objects: the pool on the `nodatacow` subvolume, and the worker's volume, seed and domain | the `physical` stack. The host preparation under them is aconfmgr's, and applied (physical/homelab-host.md, status) | as R3: step 5's first form created the pool and the worker's volume, seed and domain, and the worker runs Talos v1.13.9 at `192.168.70.10`. Its disk was grown to 60 GB by hand on the host (`kluster-ops#751`). Beside them the host holds the domain `haos` and the pool `images` (H3) | none: flipped. The host preparation stays aconfmgr's for good, and a pool defined there would fail an apply (physical/homelab-host.md §4) | flipped by the same run as R3 → none. Growth of the worker's disk to the end state is the host-side procedure of physical/homelab-host.md §1 | none known |
@@ -73,24 +73,18 @@ the operator's checkout on 2026-11-15 as physical/gateway-cutover.md
 what writes every zone. Aetf/dns is retired. Its pointer commit,
 `fe7cc03`, removed `dnsconfig.js`, `creds.json`, `spfcache.json` and
 every workflow and left a README pointing here; its
-`CLOUDFLARE_API_TOKEN` secret is deleted, and the repository is
-archived (G5). The token that secret held is revoked at Cloudflare, so the way back needs a token minted for it (`kluster-ops#7`).
-
-**DNSControl's last declaration is the emergency way back**:
-`dnsconfig.js` at `47ab103`, the parent of `fe7cc03`. Reading C1
-previews what it would change in the live zones, and
-physical/gateway-cutover.md §8.2, under "The way back is forward",
-gives how it is applied, which starts with lifting Aetf/dns's archive,
-and what it costs.
+`CLOUDFLARE_API_TOKEN` secret is deleted, the token that secret held
+is revoked at Cloudflare (`kluster-ops#7`), and the repository stays
+archived as the zones' history before the cutover.
 
 **The first `up` deleted the `DnsRecord`s in the `dns` state that the
 program does not declare.** The import took the live records, so the
 state held what DNSControl published, and what of that the declaration
 leaves out the first `up` deleted at Cloudflare, but for the last class
 below, which Cloudflare no longer held. Each falls in one of these
-classes, and each class has its ruling. The members are C1's live set
-of 2026-10-04, Aetf/dns at `e865032`, less the declaration, listed by
-zone and label:
+classes, and each class has its ruling. The members are the live records
+of 2026-10-04, which matched Aetf/dns at `e865032`, less the
+declaration, listed by zone and label:
 
 -   **Every record of a parked zone but its apex and `www`**, the copies
     DNSControl published there: rfc-003 §5.3 and §5.4. In each of
@@ -192,11 +186,10 @@ stack, on something other than the merge:
 
 ## 4. Taking the readings again
 
-The script reads only. Nothing below runs `pulumi up`, `pulumi refresh`,
-`pulumi import` or `dnscontrol push`, or sends an HTTP request other
-than a GET, and each group says how its commands are known to read
-only. It is pasted from the primary checkout, which holds
-`.credentials/`.
+The script reads only. Nothing below runs `pulumi up`, `pulumi refresh`
+or `pulumi import`, or sends an HTTP request other than a GET, and each
+group says how its commands are known to read only. It is pasted from
+the primary checkout, which holds `.credentials/`.
 
 The readings of 2026-10-04 departed from it in two places:
 
@@ -358,19 +351,9 @@ pq stack export --stack dns | mise x uv -- uv run python -c 'import json, sys; f
     the readings of 2026-10-04; it was taken before the `dns` first up
     (note N1).
 
-#### C — Cloudflare through DNSControl
+#### C — CAA and DS, as DNS serves them
 
 ```sh
-# C0 the token, DNSControl's last declaration, and the binary the Aetf/dns push workflow ran
-h="$(sha256sum Pulumi.dns.yaml)"; T="$(mise x -- pulumi config get cloudflareApiToken --stack dns)"; [ "$h" = "$(sha256sum Pulumi.dns.yaml)" ] && echo "stack file unchanged"
-D=~/.cache/ops505-dnscontrol; mkdir -p "$D"
-[ -d "$D/dns" ] || git clone --quiet https://github.com/Aetf/dns "$D/dns"; git -C "$D/dns" fetch --quiet && git -C "$D/dns" checkout --quiet --detach 47ab103
-curl -sSLo "$D/dnscontrol" https://github.com/StackExchange/dnscontrol/releases/download/v3.31.4/dnscontrol-Linux
-echo "054d236531df2674c9286279596f88f02c1cf7b1448dc5f643f1a1dbe705fe8d  $D/dnscontrol" | sha256sum -c - && chmod +x "$D/dnscontrol"
-
-# C1 DNSControl's last declaration against the live zones: what the way back would change
-(cd "$D/dns" && CLOUDFLARE_API_TOKEN="$T" "$D/dnscontrol" preview --expect-no-changes); echo "exit=$?"
-
 # C2 CAA at each authoritative server, DS at each parent
 for z in $(mise x uv -- uv run python -c 'from kluster import conventions as c; print(*c.ALL_ZONES)'); do
   ns="$(drill NS "$z" | awk '/^;/ {next} $4 == "NS" {print $5; exit}')"
@@ -380,23 +363,6 @@ for z in $(mise x uv -- uv run python -c 'from kluster import conventions as c; 
 done
 ```
 
--   **C0** decrypts, with the real stack passphrase, which `mise`
-    supplies here, and so does U6; nothing else in the script does. `config get` reads one
-    secret and rewrites the stack file only when the secrets manager's
-    state changes (`pkg/cmd/pulumi/config/config.go`, `getConfig`),
-    which the surrounding checksum would show. `47ab103` is the commit
-    before Aetf/dns's pointer commit, the last that holds `dnsconfig.js`
-    (note N1). The release and its digest are the ones
-    `koenrh/dnscontrol-action@v3` installed for the Aetf/dns push
-    workflow.
--   **C1:** in that release both of `preview`'s writes, the zone create
-    and each correction, run only under `push`
-    (`commands/previewPush.go`). `--expect-no-changes` makes any
-    correction a non-zero exit, and `--notify` stays off. It writes one
-    local file, `spfcache.updated.json`, in the clone. On 2026-10-04, at
-    `e865032`, it reported no correction on any zone. Since the `dns`
-    first `up`, its corrections are what the way back of note N1 would
-    apply.
 -   **C2** is DNS queries, through `drill`.
 
 #### X — the DKIM key, in all three places
@@ -446,7 +412,12 @@ done
 -   **U6** is a GET to every endpoint the `dns` stack's resources read,
     and to the rewrite list, TLS and DHCP besides, then a `cat` of each
     instance's file in the machine's state directory. The login is read
-    out of the stack's configuration as C0 reads the zones token, goes
+    out of the stack's configuration, which decrypts with the real stack
+    passphrase that `mise` supplies here; nothing else in the script
+    does. Each `config get` reads one secret and rewrites the stack file
+    only when the secrets manager's state changes
+    (`pkg/cmd/pulumi/config/config.go`, `getConfig`), which the
+    surrounding checksum would show. The login goes
     to `curl` on standard input rather than on its command line, and is
     tried once per instance before anything else: an instance blocks an
     address for fifteen minutes after five refused logins, a correct one
@@ -488,8 +459,6 @@ mise x -- gh api repos/Aetf/kluster/environments --jq '.environments[] | "\(.nam
 for e in dns physical physical-plan; do printf '%s: ' "$e"; mise x -- gh api "repos/Aetf/kluster/environments/$e/secrets" --jq '[.secrets[].name] | join(" ")'; done
 # G4
 R="$(mise x -- gh run list --repo Aetf/kluster --workflow deploy.yml --limit 1 --json databaseId --jq '.[0].databaseId')"; mise x -- gh run view "$R" --repo Aetf/kluster --json jobs --jq '.jobs[] | "\(.name)\t\(.conclusion)"'
-# G5
-mise x -- gh api repos/Aetf/dns --jq .archived; mise x -- gh api repos/Aetf/dns/commits/master --jq '.sha[0:12] + " " + (.commit.message | split("\n")[0])'; mise x -- gh api repos/Aetf/dns/actions/secrets --jq '[.secrets[].name] | join(" ")'
 # G6
 mise x -- gh run list --repo Aetf/kluster-code --workflow pulumi-deploy.yml --limit 3
 ```
@@ -501,9 +470,9 @@ mise x -- gh run list --repo Aetf/kluster-code --workflow pulumi-deploy.yml --li
     persists only when the run is not a dry run. The refresh is reads at
     GitHub. It decrypts `githubAdminToken` under the operator
     passphrase, which the driver acquires.
--   **G2–G6** are GET requests (`gh api` sends one unless given a field) and
+-   **G2–G4 and G6** are GET requests (`gh api` sends one unless given a field) and
     `gh run` reads.
--   **G3**, and **G5**'s last command, list secret names, never values.
+-   **G3** lists secret names, never values.
     A `ZEROTIER_IDENTITY` on `dns` and on `physical-plan` means the next
     push to `main` applies `dns` (§3).
 
@@ -554,7 +523,7 @@ mise x uv -- uv run python -c 'from kluster.conventions import overlay; [print(m
 -   **Z1** is the homelab member's own view, through a list verb.
 -   `physical()` is physical/gateway-cutover.md's function. Its
     `config get` decrypts one value under `physical`'s passphrase,
-    guarded the way C0 is.
+    guarded the way U6's are.
 -   **Z2 and Z3** are GET requests to Central's v1 API, at the host and
     with the `token` header that ZeroTier's documentation of that API
     gives, the form the runbooks of physical/gateway.md and
