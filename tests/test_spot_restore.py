@@ -58,7 +58,7 @@ from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinne
 from kluster import conventions
 from kluster.components.apps.storage import Database, Engine, SpotRestoreImages, backed, claim
 from kluster.components.monitoring.operator_objects import type_token
-from kluster.lib.k8s import UNCONSTRAINED
+from kluster.lib.k8s import UNCONSTRAINED, Ciphertext
 from kluster.lib.versions import Versions, read_project
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -113,7 +113,6 @@ async def declared_fixture() -> Recorder:
     """The three claims, under `STANDARD`, with the drill's images `Pulumi.yaml` pins."""
     monitor = await run_with(Recorder(), stack='apps')
     images = SpotRestoreImages(mover=pinned(MOVER), judge=pinned(JUDGE))
-    key = dict.fromkeys(conventions.WRITER_KEY_FIELDS, 'AgB-sealed')
     declarations = {
         SQLITE_CLAIM: (Database(Engine.SQLITE, DATABASE), Database(Engine.SQLITE, INDEX)),
         PLAIN_CLAIM: (),
@@ -125,7 +124,15 @@ async def declared_fixture() -> Recorder:
                 name,
                 'data',
                 1,
-                backed(conventions.STANDARD, key, databases=databases, images=images),
+                backed(
+                    conventions.STANDARD,
+                    Ciphertext(
+                        conventions.sealed.writer_key(name, conventions.BackupFamily.VOLSYNC),
+                        dict.fromkeys(conventions.WRITER_KEY_FIELDS, 'AgB-sealed'),
+                    ),
+                    databases=databases,
+                    images=images,
+                ),
                 namespace=name,
                 uid=1234,
                 constraints=UNCONSTRAINED,

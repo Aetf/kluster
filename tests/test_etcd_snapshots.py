@@ -33,7 +33,7 @@ from kluster.components.backup.etcd import (
 )
 from kluster.conventions.schedule import ETCD_SNAPSHOT
 from kluster.lib import etcd_backup
-from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
+from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, Ciphertext, PodSecurity
 from kluster.lib.state_backend import committed
 from kluster.lib.versions import ImagePin
 from kluster.scripts.credentials import age, derived
@@ -302,7 +302,9 @@ def test_an_empty_recipient_list_is_refused() -> None:
         _ = EtcdSnapshots(
             'etcd-snapshots',
             image=ImagePin('registry.example.invalid/talos-backup', 'v1', f'sha256:{"0" * 64}'),
-            writer_key=dict.fromkeys(conventions.sealed.ETCD_WRITER_KEY.keys, 'AgB-sealed'),
+            writer_key=Ciphertext(
+                conventions.sealed.ETCD_WRITER_KEY, dict.fromkeys(conventions.sealed.ETCD_WRITER_KEY.keys, 'AgB-sealed')
+            ),
             recipients=(),
             after=[],
             opts=pulumi.ResourceOptions(),

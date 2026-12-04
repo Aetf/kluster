@@ -49,7 +49,7 @@ place on a cloud node does (declarative/workloads.md §1).
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 
 import pulumi
 import pulumi_kubernetes as k8s
@@ -57,7 +57,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.conventions.schedule import STATE_UPKEEP
 from kluster.lib import templates
-from kluster.lib.k8s import UNCONSTRAINED, namespace, restricted_container, restricted_pod, sealed_value
+from kluster.lib.k8s import UNCONSTRAINED, Ciphertext, namespace, restricted_container, restricted_pod, sealed_value
 from kluster.lib.state_backend import state
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -224,7 +224,7 @@ class StateUpkeep(Component, pulumi_type='kluster:state_upkeep:StateUpkeep'):
         name: str,
         *,
         image: ImagePin,
-        bundle: Mapping[str, str],
+        bundle: Ciphertext,
         after: Sequence[pulumi.Resource],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:

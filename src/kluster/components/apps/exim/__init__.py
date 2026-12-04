@@ -46,6 +46,7 @@ from kluster import conventions
 from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
+    Ciphertext,
     Constraints,
     PortedSecret,
     application_namespace,
@@ -214,8 +215,8 @@ class Exim(Component, pulumi_type='kluster:apps:Exim'):
         name: str,
         *,
         image: ImagePin,
-        smtp: Mapping[str, pulumi.Input[str]],
-        dkim: Mapping[str, pulumi.Input[str]],
+        smtp: Ciphertext,
+        dkim: Ciphertext,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)

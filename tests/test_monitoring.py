@@ -79,7 +79,7 @@ from kluster.components.monitoring.rules import (
 )
 from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
-from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED
+from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
 from kluster.lib.state_backend import settings as backend_settings
@@ -2949,7 +2949,10 @@ class _WiredDatabase(Component, pulumi_type='kluster:test:WiredDatabase'):
             dbname='app',
             resources=Resources(requests={'cpu': '100m', 'memory': '256Mi'}, limits={'cpu': '1', 'memory': '512Mi'}),
             constraints=UNCONSTRAINED,
-            writer_key=dict.fromkeys(conventions.WRITER_KEY_FIELDS, 'AgB-sealed'),
+            writer_key=Ciphertext(
+                conventions.sealed.writer_key(WIRED_NAMESPACE, conventions.BackupFamily.BARMAN),
+                dict.fromkeys(conventions.WRITER_KEY_FIELDS, 'AgB-sealed'),
+            ),
             drill=Drill(table='a_table'),
             drill_image=image,
             opts=self.child_opts(),

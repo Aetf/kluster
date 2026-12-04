@@ -209,6 +209,7 @@ from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
 from kluster.lib.k8s import (
     UNCONSTRAINED,
+    Ciphertext,
     Keeper,
     LooserLevel,
     PodSecurity,
@@ -713,7 +714,7 @@ CILIUM_SCRAPES: tuple[CiliumScrape, ...] = (
 class OciPull:
     """What the pull of OCI's block-volume series is declared from."""
 
-    ciphertext: Mapping[str, str]
+    ciphertext: Ciphertext
     """The ciphertext the stack's configuration holds for `conventions.sealed.OCI_METRICS`."""
     volume_ids: pulumi.Output[dict[str, dict[str, str]]]
     """`physical`'s `volume_ids` output, read through `kluster.lib.stack_volumes`."""
@@ -758,9 +759,9 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         stack_chart: ChartPin,
         metrics_server_chart: ChartPin,
         after: Sequence[pulumi.Resource],
-        alert_webhook: Mapping[str, str],
+        alert_webhook: Ciphertext,
         kubeconfig_expiry: pulumi.Output[dt.datetime],
-        writer_key: Mapping[str, str],
+        writer_key: Ciphertext,
         history_image: ImagePin,
         backup_image: ImagePin,
         restore_image: ImagePin,
@@ -768,7 +769,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         oci_pull: OciPull,
         oci_sdk_image: ImagePin,
         dumps_image: ImagePin,
-        freshness_key: Mapping[str, str],
+        freshness_key: Ciphertext,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)

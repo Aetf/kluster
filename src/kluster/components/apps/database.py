@@ -98,6 +98,7 @@ from kluster.conventions.sealed import SealingScope
 from kluster.lib import templates
 from kluster.lib.k8s import (
     ApiClients,
+    Ciphertext,
     Constraints,
     SecretTemplate,
     restricted_container,
@@ -266,8 +267,6 @@ class Refusal(StrEnum):
     """A claim smaller than a GiB."""
     GENERATION = 'generation'
     """A generation below the first, 0."""
-    WRITER_KEY = 'writer-key'
-    """A writer key whose fields are not the two the archive reads."""
     IDENTIFIER = 'identifier'
     """A table or an extension for the drill that is no plain SQL name, which its queries would quote wrongly."""
     STORE = 'store'
@@ -405,7 +404,7 @@ def database(
     dbname: str,
     resources: Resources,
     constraints: Constraints,
-    writer_key: Mapping[str, pulumi.Input[str]],
+    writer_key: Ciphertext,
     drill: Drill,
     drill_image: ImagePin,
     generation: int = 0,
@@ -439,7 +438,8 @@ def database(
     :param writer_key: The ciphertext of the namespace's sealed writer key of
         the barman family, as the program read it
         (`kluster.lib.k8s.sealed_ciphertext` over
-        `conventions.sealed.writer_key(namespace, BackupFamily.BARMAN)`).
+        `conventions.sealed.writer_key(namespace, BackupFamily.BARMAN)`),
+        refused unless it was read for that row.
     :param drill: What the restore drill checks once the database recovered.
     :param drill_image: The image the drill runs in, whose `python3` runs its
         script and whose `kubectl` it calls.
@@ -460,12 +460,6 @@ def database(
     if generation < 0:
         raise DatabaseRefused(
             Refusal.GENERATION, f'{resource_name}: a generation counts from 0, and {name!r} is at {generation}'
-        )
-    if frozenset(writer_key) != conventions.WRITER_KEY_FIELDS:
-        raise DatabaseRefused(
-            Refusal.WRITER_KEY,
-            f'{resource_name}: the writer key of {namespace!r} holds {sorted(writer_key)}, '
-            f'and the archive reads {sorted(conventions.WRITER_KEY_FIELDS)}',
         )
     if recovery is not None:
         _check_recovery(resource_name, name, recovery)
@@ -678,15 +672,21 @@ def _credential(
     name: str,
     *,
     namespace: str,
-    writer_key: Mapping[str, pulumi.Input[str]],
+    writer_key: Ciphertext,
     opts: pulumi.ResourceOptions | None,
 ) -> crds.bitnami.v1alpha1.SealedSecret:
-    """The namespace's writer key, sealed namespace-wide, under the store's name, with the account's region beside it."""
+    """The namespace's writer key, sealed namespace-wide, under the store's name, with the account's region beside it.
+
+    Named for the store rather than for the value's row, so it is declared
+    here rather than through `kluster.lib.k8s.sealed_value`; `writer_key` is
+    refused unless it was read for the namespace's barman row
+    (`Ciphertext.of`).
+    """
     return sealed_secret(
         f'{resource_name}-credential',
         name=_store_name(name),
         namespace=namespace,
-        encrypted_data=writer_key,
+        encrypted_data=writer_key.of(conventions.sealed.writer_key(namespace, conventions.BackupFamily.BARMAN)),
         template=SecretTemplate(data={_REGION_KEY: conventions.B2_ACCOUNT.region}),
         scope=SealingScope.NAMESPACE_WIDE,
         opts=opts,

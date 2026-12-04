@@ -95,7 +95,7 @@ from kluster import conventions
 from kluster.components.backup import bucket_environment
 from kluster.conventions.schedule import ETCD_RESTORE_VERIFY, ETCD_SNAPSHOT
 from kluster.lib import bucket, templates
-from kluster.lib.k8s import UNCONSTRAINED, namespace, restricted_container, restricted_pod, sealed_value
+from kluster.lib.k8s import UNCONSTRAINED, Ciphertext, namespace, restricted_container, restricted_pod, sealed_value
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -430,7 +430,7 @@ class EtcdSnapshots(Component, pulumi_type='kluster:backup:EtcdSnapshots'):
         name: str,
         *,
         image: ImagePin,
-        writer_key: Mapping[str, str],
+        writer_key: Ciphertext,
         recipients: Sequence[str],
         after: Sequence[pulumi.Resource],
         opts: pulumi.ResourceOptions | None = None,
@@ -637,8 +637,8 @@ class EtcdRestoreVerify(Component, pulumi_type='kluster:backup:EtcdRestoreVerify
         namespace: k8s.core.v1.Namespace,
         image: ImagePin,
         bucket_image: ImagePin,
-        reader_key: Mapping[str, str],
-        identity: Mapping[str, str],
+        reader_key: Ciphertext,
+        identity: Ciphertext,
         after: Sequence[pulumi.Resource],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:

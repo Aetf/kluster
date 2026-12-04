@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from kluster import conventions
 from kluster.components.apps import Fronts
-from kluster.components.apps.golinks import Golinks
+from kluster.components.apps.golinks import NAME, Golinks
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import (
@@ -14,6 +14,7 @@ from kluster.conventions.routes import (
     Exposure,
     Route,
 )
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -33,7 +34,10 @@ ZONE_IDS = {conventions.ZONE_PRIMARY: 'the-primary-zones-id'}
 LINKS = Exposure(routes=(Route('gl-links', lan=BARE),))
 
 IMAGE = ImagePin('registry.example.invalid/golinks', 'v9.9.9', f'sha256:{"3" * 64}')
-WRITER_KEY = {'AWS_ACCESS_KEY_ID': 'golinks-id', 'AWS_SECRET_ACCESS_KEY': 'golinks-secret'}
+WRITER_KEY = Ciphertext(
+    conventions.sealed.writer_key(NAME, conventions.BackupFamily.VOLSYNC),
+    {'AWS_ACCESS_KEY_ID': 'golinks-id', 'AWS_SECRET_ACCESS_KEY': 'golinks-secret'},
+)
 
 
 #: The images the spot-restore of each backed claim runs, of the test's own.

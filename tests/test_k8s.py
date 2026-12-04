@@ -55,6 +55,7 @@ from kluster.lib.k8s import (
     KUBECONFIG_KEY,
     UNCONSTRAINED,
     BackedVolumeBesideNodeVolume,
+    Ciphertext,
     Constraints,
     Keeper,
     MovingVolumeBesideVolume,
@@ -1106,7 +1107,9 @@ def test_a_sealed_value_is_read_back_from_where_its_path_writes_it(value: conven
 
     writes = {value.path(key): f'AgB-sealed-{key}' for key in value.keys}
 
-    assert sealed_ciphertext(value, _as_the_cli_stores(writes)) == {key: f'AgB-sealed-{key}' for key in value.keys}
+    assert sealed_ciphertext(value, _as_the_cli_stores(writes)) == Ciphertext(
+        value, {key: f'AgB-sealed-{key}' for key in value.keys}
+    )
 
 
 @pytest.mark.parametrize('held', ['every other value', 'no sealed value'])
@@ -1181,7 +1184,9 @@ def test_a_ported_secret_is_read_back_from_where_its_path_says_it_is_held() -> N
     """A ported ciphertext is held as a row's is, by its name and then each data key, and read back from there."""
     writes = {PORTED.path(key): f'AgB-ported-{key}' for key in PORTED.keys}
 
-    assert sealed_ciphertext(PORTED, _as_the_cli_stores(writes)) == {key: f'AgB-ported-{key}' for key in PORTED.keys}
+    assert sealed_ciphertext(PORTED, _as_the_cli_stores(writes)) == Ciphertext(
+        PORTED, {key: f'AgB-ported-{key}' for key in PORTED.keys}
+    )
 
 
 @pytest.mark.parametrize(
@@ -1220,7 +1225,11 @@ async def test_a_ported_secret_is_declared_namespace_wide_in_the_namespace_it_wa
     """The legacy key sealed it namespace-wide, so the object carries that scope, under the Secret's name."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
-        _ = sealed_value('declaring-component-ported', PORTED, ciphertext=dict.fromkeys(PORTED.keys, 'AgB-ported'))
+        _ = sealed_value(
+            'declaring-component-ported',
+            PORTED,
+            ciphertext=Ciphertext(PORTED, dict.fromkeys(PORTED.keys, 'AgB-ported')),
+        )
 
     secret = monitor.inputs_of('declaring-component-ported', SEALED_SECRET)
     assert (secret['metadata']['name'], secret['metadata']['namespace']) == (PORTED.name, PORTED.namespace)
@@ -1240,7 +1249,9 @@ async def test_a_sealed_value_is_declared_as_its_row_says_under_its_callers_name
     value = conventions.sealed.DNS01_TOKEN
     monitor = await run_with(Recorder(), stack='k8s-base')
     async with declaring():
-        _ = sealed_value('declaring-component-token', value, ciphertext=dict.fromkeys(value.keys, 'AgB-sealed'))
+        _ = sealed_value(
+            'declaring-component-token', value, ciphertext=Ciphertext(value, dict.fromkeys(value.keys, 'AgB-sealed'))
+        )
 
     secret = monitor.inputs_of('declaring-component-token', SEALED_SECRET)
     assert (secret['metadata']['name'], secret['metadata']['namespace']) == (value.name, value.namespace)
@@ -1248,6 +1259,20 @@ async def test_a_sealed_value_is_declared_as_its_row_says_under_its_callers_name
     assert secret['spec']['template']['metadata']['annotations'] == {
         f'sealedsecrets.bitnami.com/{value.scope.value}': 'true'
     }
+
+
+@pytest.mark.asyncio
+async def test_a_sealed_value_handed_the_ciphertext_read_for_another_value_is_refused_naming_both() -> None:
+    """Sealed to the other value's name and namespace, it would not open under this one's, whatever keys it holds."""
+    value, other = conventions.sealed.DNS01_TOKEN, conventions.sealed.BGP_PASSWORD
+    handed = Ciphertext(other, dict.fromkeys(value.keys, 'AgB-sealed'))
+    _ = await run_with(Recorder(), stack='k8s-base')
+    with pytest.raises(ValueError) as refused:
+        async with declaring():
+            _ = sealed_value('declaring-component-token', value, ciphertext=handed)
+
+    assert value.name in str(refused.value)
+    assert other.name in str(refused.value)
 
 
 #: A row of one sealed key, for the forms a rendered key may and may not take.

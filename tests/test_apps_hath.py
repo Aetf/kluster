@@ -30,7 +30,7 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_hath import CIPHERTEXT, CLIENT, FINAL, FRONTS, IMAGE, SERVE, ZONE_IDS
+from apps_hath import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, FINAL, FRONTS, IMAGE, SERVE, ZONE_IDS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
@@ -267,7 +267,7 @@ def test_the_login_is_the_ported_ciphertext_opened_in_the_namespace_it_was_seale
     (sealed,) = in_namespace(declared, SEALED)
 
     assert sealed['metadata']['name'] == hath_app.PORTED.name
-    assert sealed['spec']['encryptedData'] == CIPHERTEXT
+    assert sealed['spec']['encryptedData'] == CIPHERTEXT_DATA
     assert sealed['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
 
 
@@ -282,18 +282,6 @@ def test_the_login_is_the_one_file_the_client_reads_and_the_pod_can_read_it(decl
     assert mount['subPath'] in sealed['spec']['encryptedData']
     assert mount['readOnly'] is True
     assert mode & OTHER_READ or (mode & GROUP_READ and context.get('fsGroup') is not None), oct(mode)
-
-
-@pytest.mark.parametrize(
-    'login',
-    [
-        pytest.param({}, id='the-key-missing'),
-        pytest.param({**CIPHERTEXT, 'client_key': 'sealed-client_key'}, id='a-key-extra'),
-    ],
-)
-def test_a_ciphertext_of_other_keys_is_refused(login: dict[str, str]) -> None:
-    with pytest.raises(ValueError, match='the ciphertext handed holds'):
-        declare(login=login)
 
 
 # -- the raw port --------------------------------------------------------------

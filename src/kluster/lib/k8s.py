@@ -66,6 +66,7 @@ __all__ = (
     'ApplicationNamespace',
     'Architecture',
     'BackedVolumeBesideNodeVolume',
+    'Ciphertext',
     'Constraint',
     'Constraints',
     'HomeSite',
@@ -1101,7 +1102,34 @@ def sealed_secret(
     )
 
 
-def sealed_ciphertext(value: SealedValue | PortedSecret, configured: object) -> dict[str, str]:
+@dataclass(frozen=True)
+class Ciphertext:
+    """The ciphertext the declaring stack holds for one census row or ported Secret: the value it was read for, and each key's.
+
+    `sealed_ciphertext` makes one, holding each of `value.keys` and no other
+    key. `of` is the only read of the ciphertext, and it names the value it
+    declares, so the ciphertext of one value cannot reach another's Secret:
+    sealed to the first's name or namespace, it would not open under the
+    second's, and the controller would say so only once the object is in the
+    cluster. The ciphertext is private and does not print: a read that skips
+    `of` is a private use the type check refuses, and ciphertext does not
+    belong in a run log.
+    """
+
+    value: SealedValue | PortedSecret
+    _data: Mapping[str, str] = field(repr=False)
+
+    def of(self, value: SealedValue | PortedSecret) -> Mapping[str, str]:
+        """The ciphertext, refused as a `ValueError` naming both values unless it was read for `value`."""
+        if self.value != value:
+            raise ValueError(
+                f'{value.name!r} ({value.namespace}) is declared from the ciphertext read for '
+                f'{self.value.name!r} ({self.value.namespace})'
+            )
+        return self._data
+
+
+def sealed_ciphertext(value: SealedValue | PortedSecret, configured: object) -> Ciphertext:
     """The ciphertext of each key of a census row or a ported Secret, out of what the declaring stack holds under its sealed key.
 
     `configured` is that whole object as the program read it, `None` when the
@@ -1131,7 +1159,7 @@ def sealed_ciphertext(value: SealedValue | PortedSecret, configured: object) -> 
     if not isinstance(held, Mapping):
         raise _not_a_mapping(f'{conventions.sealed.CONFIG_KEY}["{value.name}"]', held, 'its data keys')
     data = cast('Mapping[str, object]', held)
-    return {key: text(data.get(key), value.path(key)) for key in value.keys}
+    return Ciphertext(value, {key: text(data.get(key), value.path(key)) for key in value.keys})
 
 
 def _absent(value: SealedValue | PortedSecret) -> ValueError:
@@ -1157,7 +1185,7 @@ def sealed_value(
     resource_name: str,
     value: SealedValue | PortedSecret,
     *,
-    ciphertext: Mapping[str, pulumi.Input[str]],
+    ciphertext: Ciphertext,
     rendered: Mapping[str, str] | None = None,
     opts: pulumi.ResourceOptions | None = None,
 ) -> crds.bitnami.v1alpha1.SealedSecret:
@@ -1167,7 +1195,8 @@ def sealed_value(
     scope (`conventions.sealed`), and a ported Secret's to its namespace,
     namespace-wide, so the object is declared from the value rather than from
     arguments a caller could get wrong. `ciphertext` is what the program read
-    for the value with `sealed_ciphertext`. The row names the
+    for the value with `sealed_ciphertext`, refused unless it was read for
+    this one (`Ciphertext.of`). The row names the
     object and not the resource: `resource_name`, the logical name, is the
     caller's, and carries the declaring component's name as every child's
     does (style/pulumi.md), whichever row the component declares.
@@ -1184,7 +1213,7 @@ def sealed_value(
         resource_name,
         name=value.name,
         namespace=value.namespace,
-        encrypted_data=ciphertext,
+        encrypted_data=ciphertext.of(value),
         template=SecretTemplate(data=rendered_template(value, rendered)) if rendered else None,
         scope=value.scope,
         opts=opts,

@@ -12,6 +12,7 @@ from kluster.components.apps.qbittorrent.seedwatch import Policy, Tracker
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import REWRITE, Exposure, Gate, Port, Proxied, Route, SiteForward
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -38,7 +39,10 @@ WATCH_IMAGE = ImagePin('registry.example.invalid/seedwatch', 'v9.9.9', f'sha256:
 
 
 #: The API key's ciphertext, as the program reads it for the census row.
-API_KEY_CIPHERTEXT = {key: f'sealed-{key}' for key in conventions.sealed.QBITTORRENT_API_KEY.keys}
+API_KEY_CIPHERTEXT = Ciphertext(
+    conventions.sealed.QBITTORRENT_API_KEY,
+    {key: f'sealed-{key}' for key in conventions.sealed.QBITTORRENT_API_KEY.keys},
+)
 
 
 #: The images the spot-restore of each backed claim runs, of the test's own.
@@ -48,9 +52,12 @@ SPOT_RESTORE = SpotRestoreImages(
 )
 
 
-def writer_key(namespace: str) -> dict[str, str]:
-    """A namespace's sealed writer key, its ciphertext naming the namespace."""
-    return {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'}
+def writer_key(namespace: str) -> Ciphertext:
+    """A namespace's sealed writer key of the VolSync family, its ciphertext naming the namespace."""
+    return Ciphertext(
+        conventions.sealed.writer_key(namespace, conventions.BackupFamily.VOLSYNC),
+        {'AWS_ACCESS_KEY_ID': f'{namespace}-id', 'AWS_SECRET_ACCESS_KEY': f'{namespace}-secret'},
+    )
 
 
 #: A policy with a string each of TOML's quoting has to carry: a category

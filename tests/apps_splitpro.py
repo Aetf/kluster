@@ -9,11 +9,15 @@ import sso_portal
 from kluster import conventions
 from kluster.components.apps import Fronts
 from kluster.components.apps.splitpro import (
+    AUTH,
+    NAMESPACE,
+    RECOVERY_KEY,
     SplitPro,
 )
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import PROXIED, Exposure, Held, Route
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -31,14 +35,22 @@ DATABASE_IMAGE = ImagePin('registry.example.invalid/pgcron', '17.9', f'sha256:{"
 DRILL_IMAGE = ImagePin('registry.example.invalid/drill', '1.0', f'sha256:{"c" * 64}')
 
 #: The ciphertexts it is handed, each naming what it stands for.
-CIPHERTEXT = {
+CIPHERTEXT_DATA = {
     'nextauth_secret': 'sealed-session-secret',
     'oidc_client_id': 'sealed-client-id',
     'oidc_client_secret': 'sealed-client-secret',
 }
-RECOVERY_CIPHERTEXT = {'gcs_credentials': 'sealed-service-account-key'}
-DATABASE_WRITER_KEY = {'AWS_ACCESS_KEY_ID': 'sealed-barman-id', 'AWS_SECRET_ACCESS_KEY': 'sealed-barman-secret'}
-RECEIPTS_WRITER_KEY = {'AWS_ACCESS_KEY_ID': 'sealed-volsync-id', 'AWS_SECRET_ACCESS_KEY': 'sealed-volsync-secret'}
+CIPHERTEXT = Ciphertext(AUTH, CIPHERTEXT_DATA)
+RECOVERY_DATA = {'gcs_credentials': 'sealed-service-account-key'}
+RECOVERY_CIPHERTEXT = Ciphertext(RECOVERY_KEY, RECOVERY_DATA)
+DATABASE_WRITER_KEY_DATA = {'AWS_ACCESS_KEY_ID': 'sealed-barman-id', 'AWS_SECRET_ACCESS_KEY': 'sealed-barman-secret'}
+DATABASE_WRITER_KEY = Ciphertext(
+    conventions.sealed.writer_key(NAMESPACE, conventions.BackupFamily.BARMAN), DATABASE_WRITER_KEY_DATA
+)
+RECEIPTS_WRITER_KEY_DATA = {'AWS_ACCESS_KEY_ID': 'sealed-volsync-id', 'AWS_SECRET_ACCESS_KEY': 'sealed-volsync-secret'}
+RECEIPTS_WRITER_KEY = Ciphertext(
+    conventions.sealed.writer_key(NAMESPACE, conventions.BackupFamily.VOLSYNC), RECEIPTS_WRITER_KEY_DATA
+)
 
 FRONTS = Fronts(
     internet=InternetPoolMembers(

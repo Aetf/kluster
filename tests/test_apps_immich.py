@@ -34,14 +34,14 @@ import pytest
 import pytest_asyncio
 from apps_immich import (
     CLIENT,
-    CONFIG_CIPHERTEXT,
+    CONFIG_DATA,
     DATABASE_IMAGE,
     DRILL_IMAGE,
     EXPORTER_IMAGE,
     ISSUER,
     ML_IMAGE,
-    RECOVERY_CIPHERTEXT,
-    REDIS_CIPHERTEXT,
+    RECOVERY_DATA,
+    REDIS_DATA,
     REDIS_IMAGE,
     ROUTE,
     SERVER_IMAGE,
@@ -333,7 +333,7 @@ def test_the_server_reaches_redis_with_the_password_redis_requires(declared: Rec
     assert int(env['REDIS_PORT']) == served_by(service, redis_pod)
     assert environment(redis)['REDIS_PASSWORD'] == env['REDIS_PASSWORD']
     assert redis['args'][redis['args'].index('--requirepass') + 1] == '$(REDIS_PASSWORD)'
-    assert sealed['spec']['encryptedData'] == {secret['key']: REDIS_CIPHERTEXT[secret['key']]}
+    assert sealed['spec']['encryptedData'] == {secret['key']: REDIS_DATA[secret['key']]}
 
 
 def test_redis_keeps_nothing_across_a_restart(declared: Recorder) -> None:
@@ -417,7 +417,7 @@ def test_the_server_reads_the_rendered_file_of_the_secret_alone(declared: Record
 
     assert [it['path'] for it in secret['items']] == [path.name]
     assert set(sealed['spec']['template']['data']) == {it['key'] for it in secret['items']}
-    assert sealed['spec']['encryptedData'] == CONFIG_CIPHERTEXT
+    assert sealed['spec']['encryptedData'] == CONFIG_DATA
 
 
 def test_the_configuration_holds_the_decrypted_client_secret_and_parses(declared: Recorder) -> None:
@@ -754,21 +754,6 @@ def test_a_client_that_does_not_register_where_the_mobile_app_comes_back_is_refu
     refuse(client=dataclasses.replace(CLIENT, native=()))
 
 
-@pytest.mark.parametrize(
-    ('argument', 'ciphertext'),
-    [
-        pytest.param('redis', {}, id='redis-short'),
-        pytest.param('redis', {**REDIS_CIPHERTEXT, 'another_key': 'AgB-another'}, id='redis-another-key'),
-        pytest.param('config', {'client_secret': 'AgB-misnamed'}, id='config-misnamed'),
-    ],
-)
-def test_a_ported_ciphertext_whose_keys_are_not_its_secrets_is_refused(
-    argument: str, ciphertext: dict[str, str]
-) -> None:
-    """A pod reading a key the ported Secret lacks would never start, which is found only live."""
-    refuse(**{argument: ciphertext})
-
-
 # -- the recovery layer ----------------------------------------------------------
 #
 # What `kluster.components.apps.immich`'s recovery layer declares, which goes
@@ -790,13 +775,5 @@ def test_the_database_recovers_from_the_legacy_server_with_the_ported_credential
     assert spec['bootstrap']['recovery']['source'] == source['name']
     assert parameters['serverName'] != archiver['parameters']['serverName']
     assert store['destinationPath'].startswith('gs://')
-    assert credential['spec']['encryptedData'] == {reference['key']: RECOVERY_CIPHERTEXT[reference['key']]}
+    assert credential['spec']['encryptedData'] == {reference['key']: RECOVERY_DATA[reference['key']]}
     assert credential['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
-
-
-@pytest.mark.parametrize(
-    'ciphertext',
-    [pytest.param({}, id='short'), pytest.param({'gcs_key': 'AgB-misnamed'}, id='misnamed')],
-)
-def test_a_recovery_ciphertext_whose_keys_are_not_its_secrets_is_refused(ciphertext: dict[str, str]) -> None:
-    refuse(recovery=ciphertext)

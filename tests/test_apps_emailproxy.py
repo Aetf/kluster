@@ -24,7 +24,18 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from apps_emailproxy import CIPHERTEXT, FRONTS, IMAGE, MAIL, PROXY, SPOT_RESTORE, WRITER_KEY, ZONE_IDS
+from apps_emailproxy import (
+    CIPHERTEXT,
+    CIPHERTEXT_DATA,
+    FRONTS,
+    IMAGE,
+    MAIL,
+    PROXY,
+    SPOT_RESTORE,
+    WRITER_KEY,
+    WRITER_KEY_DATA,
+    ZONE_IDS,
+)
 from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
@@ -115,7 +126,7 @@ def entrypoint_flag(name: str) -> str:
 
 def sealed_config(monitor: Recorder) -> dict[str, Any]:
     """The SealedSecret of the ported configuration: the namespace's other one is the claim's repository's."""
-    (sealed,) = [it for it in in_namespace(monitor, SEALED) if set(it['spec']['encryptedData']) != set(WRITER_KEY)]
+    (sealed,) = [it for it in in_namespace(monitor, SEALED) if set(it['spec']['encryptedData']) != set(WRITER_KEY_DATA)]
     return sealed
 
 
@@ -213,7 +224,7 @@ def test_the_configuration_is_the_ported_ciphertext_opened_in_the_namespace_it_w
 
     assert sealed['metadata']['name'] == emailproxy_app.PORTED.name
     assert sealed['metadata']['namespace'] == emailproxy_app.NAMESPACE
-    assert sealed['spec']['encryptedData'] == CIPHERTEXT
+    assert sealed['spec']['encryptedData'] == CIPHERTEXT_DATA
     assert sealed['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
 
 
@@ -288,19 +299,6 @@ def test_the_cache_is_backed_up_and_read_by_a_mover_as_the_pod(declared: Recorde
 
 
 # -- refusals --------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    'config',
-    [
-        pytest.param({key: CIPHERTEXT[key] for key in emailproxy_app.PORTED.keys[1:]}, id='a-key-missing'),
-        pytest.param({**CIPHERTEXT, 'password': 'sealed-password'}, id='a-key-extra'),
-    ],
-)
-def test_a_ciphertext_of_other_keys_is_refused(config: dict[str, str]) -> None:
-    """The rendered file indexes the ported keys, and one the ciphertext lacks would render empty."""
-    with pytest.raises(ValueError, match='the ciphertext handed holds'):
-        declare(config=config)
 
 
 @pytest.mark.parametrize(

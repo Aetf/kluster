@@ -37,7 +37,7 @@ from typing import Any, cast
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_exim import DKIM, IMAGE, SMTP_CIPHERTEXT
+from apps_exim import DKIM, DKIM_DATA, IMAGE, SMTP_CIPHERTEXT, SMTP_DATA
 from committed_stack_files import StackFiles
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
@@ -144,7 +144,7 @@ def test_the_relay_signs_with_the_sealed_key_at_the_path_its_configuration_reads
     key, volume = dkim_volume(relay)
 
     assert secret['metadata']['namespace'] == row.namespace
-    assert secret['spec']['encryptedData'] == DKIM
+    assert secret['spec']['encryptedData'] == DKIM_DATA
     assert secret['metadata']['annotations'] == {f'sealedsecrets.bitnami.com/{row.scope.value}': 'true'}
     assert volume['secret']['secretName'] == row.name
     assert (key.name,) == row.keys
@@ -203,7 +203,7 @@ def test_the_ported_credential_is_read_from_the_stack_configuration(committed_st
     """Each data key the relay reads is one the `apps` stack holds the ported ciphertext under."""
     held = cast('dict[str, dict[str, str]]', stack_sealed_values(committed_stack_files))
 
-    assert sealed_ciphertext(SMTP, held) == {key: held[SMTP.name][key] for key in SMTP.keys}
+    assert sealed_ciphertext(SMTP, held).of(SMTP) == {key: held[SMTP.name][key] for key in SMTP.keys}
 
 
 def test_the_credential_is_sealed_to_the_relays_namespace_and_reaches_exim(relay: Recorder) -> None:
@@ -214,7 +214,7 @@ def test_the_credential_is_sealed_to_the_relays_namespace_and_reaches_exim(relay
 
     assert namespace == conventions.sealed.DKIM_EXIM.namespace == secret['metadata']['namespace']
     assert secret['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
-    assert secret['spec']['encryptedData'] == SMTP_CIPHERTEXT
+    assert secret['spec']['encryptedData'] == SMTP_DATA
     assert {ref['name'] for ref in refs} == {SMTP.name}
     assert sorted(ref['key'] for ref in refs) == sorted(SMTP.keys)
 

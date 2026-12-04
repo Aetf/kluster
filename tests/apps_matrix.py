@@ -8,10 +8,11 @@ import sso_portal
 
 from kluster import conventions
 from kluster.components.apps import Fronts
-from kluster.components.apps.matrix import Matrix
+from kluster.components.apps.matrix import NAMESPACE, OIDC, Matrix
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import PROXIED, Exposure, Held, Route
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -27,8 +28,10 @@ EXPOSURE = Exposure(routes=(Held(Route(CLIENT.host, internet=PROXIED)),))
 IMAGE = ImagePin('registry.example.invalid/continuwuity', 'v9.9.9', f'sha256:{"e" * 64}')
 
 #: The ciphertexts it is handed, each naming what it stands for.
-CIPHERTEXT = {'oidc_client_id': 'sealed-client-id', 'oidc_client_secret': 'sealed-client-secret'}
-WRITER_KEY = {'AWS_ACCESS_KEY_ID': 'sealed-key-id', 'AWS_SECRET_ACCESS_KEY': 'sealed-key-secret'}
+CIPHERTEXT_DATA = {'oidc_client_id': 'sealed-client-id', 'oidc_client_secret': 'sealed-client-secret'}
+CIPHERTEXT = Ciphertext(OIDC, CIPHERTEXT_DATA)
+WRITER_KEY_DATA = {'AWS_ACCESS_KEY_ID': 'sealed-key-id', 'AWS_SECRET_ACCESS_KEY': 'sealed-key-secret'}
+WRITER_KEY = Ciphertext(conventions.sealed.writer_key(NAMESPACE, conventions.BackupFamily.VOLSYNC), WRITER_KEY_DATA)
 
 FRONTS = Fronts(
     internet=InternetPoolMembers(

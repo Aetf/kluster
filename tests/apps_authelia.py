@@ -10,12 +10,14 @@ from kluster import conventions
 from kluster.components.apps import Fronts
 from kluster.components.apps.authelia import (
     CONFIG_SECRETS,
+    NAMESPACE,
     SECRETS,
     Authelia,
 )
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.cilium import InternetPoolMembers
 from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Route
+from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -30,10 +32,16 @@ CANARY_IMAGE = ImagePin('registry.example.invalid/curl', 'v9.9.9', f'sha256:{"c"
 TARGET_IMAGE = ImagePin('registry.example.invalid/nginx', 'v9.9.9', f'sha256:{"d" * 64}')
 
 #: The ciphertexts it is handed, each naming what it stands for.
-SECRETS_CIPHERTEXT = {key: f'sealed-{key}' for key in SECRETS.keys}
-CONFIG_CIPHERTEXT = {key: f'sealed-{key}' for key in CONFIG_SECRETS.keys}
-STORAGE_KEY = {key: f'sealed-{key}' for key in conventions.sealed.AUTHELIA_STORAGE_KEY.keys}
-WRITER_KEY = {'AWS_ACCESS_KEY_ID': 'sealed-key-id', 'AWS_SECRET_ACCESS_KEY': 'sealed-key-secret'}
+#: Each beside the plain mapping it holds, which a SealedSecret's data is
+#: compared with.
+SECRETS_DATA = {key: f'sealed-{key}' for key in SECRETS.keys}
+SECRETS_CIPHERTEXT = Ciphertext(SECRETS, SECRETS_DATA)
+CONFIG_DATA = {key: f'sealed-{key}' for key in CONFIG_SECRETS.keys}
+CONFIG_CIPHERTEXT = Ciphertext(CONFIG_SECRETS, CONFIG_DATA)
+STORAGE_KEY_DATA = {key: f'sealed-{key}' for key in conventions.sealed.AUTHELIA_STORAGE_KEY.keys}
+STORAGE_KEY = Ciphertext(conventions.sealed.AUTHELIA_STORAGE_KEY, STORAGE_KEY_DATA)
+WRITER_KEY_DATA = {'AWS_ACCESS_KEY_ID': 'sealed-key-id', 'AWS_SECRET_ACCESS_KEY': 'sealed-key-secret'}
+WRITER_KEY = Ciphertext(conventions.sealed.writer_key(NAMESPACE, conventions.BackupFamily.VOLSYNC), WRITER_KEY_DATA)
 
 #: A namespace whose routes the gate guards.
 GATED = 'some-application'
