@@ -158,6 +158,16 @@ def checkpoint(checkout: Path, stack: str) -> Path | None:
     return found[0] if found else None
 
 
+def landing_branch(stack: str) -> str:
+    """The forge branch a committed checkpoint of `stack` lands on (framework/pulumi.md §3.3).
+
+    Named for the stack rather than for the run, so the forge holds at most
+    one landing of a stack at a time: a second run's push of another commit
+    to it is a rejected non-fast-forward.
+    """
+    return f'checkpoint-{stack}'
+
+
 def state_switches() -> dict[str, str]:
     """How every run `mise.toml` starts writes a stack's state: the `PULUMI_` variables its `[env]` sets to a literal value.
 

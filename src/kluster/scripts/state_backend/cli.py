@@ -1,7 +1,7 @@
 """`state-backend` -- inspect, dump and restore the appliance.
 
 The appliance itself is the `state-backend` stack's, created, converged and
-replaced by `operator-stack state-backend up` (physical/state-backend.md §1);
+replaced by `operator-stack state-backend up --issue N` (physical/state-backend.md §1);
 this command keeps what declares nothing (rfc-006 §4.5). `dump` and `restore`
 are the standalone moves of the playbooks (physical/state-backend.md §7), each
 of which verifies rather than reports, and the restore a run of the stack

@@ -959,16 +959,15 @@ def _require_initialized(stack: pulumi_config.Stack) -> None:
     The stack keeps its state committed, so its existence is a file of the
     checkout rather than an answer from a backend, and it is created by a
     `stack init` through the driver, which checks the working copy first and
-    leaves the checkpoint for the operator to land (framework/pulumi.md
-    §3.3). A `pulumi config set` here would otherwise meet no stack, or,
+    lands the checkpoint it writes (framework/pulumi.md §3.3). A `pulumi config set` here would otherwise meet no stack, or,
     through `Stack.fill`, create one past the driver's checks. Before anything
     is minted, so a refusal leaves nothing live at a provider.
     """
     if stack_environment.checkpoint(stack.directory, stack.name) is None:
         raise pulumi_config.SlotRefused(
             f'the {stack.name} stack has no checkpoint in {stack.directory / stack_environment.CHECKPOINTS}, so '
-            f'there is no stack to fill: `operator-stack {stack.name} pulumi stack init` creates it, and its '
-            'checkpoint is landed like any change before its configuration is'
+            f'there is no stack to fill: `operator-stack {stack.name} pulumi --issue N stack init` creates it and '
+            'lands its checkpoint'
         )
 
 
@@ -1336,7 +1335,7 @@ def drill_age_identity(forge: Forge, *, recipient_file: Path, rotate: bool) -> s
     with the file untouched.
 
     What follows the write is the operator's: commit the file, then
-    `operator-stack state-backend up --force` -- the recipient list is part
+    `operator-stack state-backend up --force --issue N` -- the recipient list is part
     of the box's bill of materials, so the plain run names the replacement
     and stops -- which dumps the box, replaces it and restores into the new
     one. The first object the drill can open is the first dump written after
@@ -1361,7 +1360,7 @@ def drill_age_identity(forge: Forge, *, recipient_file: Path, rotate: bool) -> s
             raise pulumi_config.SlotRefused(
                 f'{recipient_file} already names a drill recipient, so a drill key is in service; '
                 '`--rotate` draws its successor, and the sequence it starts is: commit the file, '
-                '`operator-stack state-backend up --force`, then a fresh dump for the drill to open'
+                '`operator-stack state-backend up --force --issue N`, then a fresh dump for the drill to open'
             )
     slot = DRILL_AGE_IDENTITY_SLOT
     log.info('drawing the drill age identity with %s', age.KEYGEN)
@@ -1380,7 +1379,9 @@ def drill_age_identity(forge: Forge, *, recipient_file: Path, rotate: bool) -> s
         f'{identity.public}\n'
     )
     log.info('commit %s; the appliance encrypts to it from the replacement that carries it:', recipient_file)
-    log.info('    operator-stack state-backend up --force    # dumps the box, replaces it, restores into the new one')
+    log.info(
+        '    operator-stack state-backend up --force --issue N    # dumps the box, replaces it, restores into the new one'
+    )
     return identity.public
 
 

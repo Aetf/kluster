@@ -642,7 +642,8 @@ through `mise.toml`'s `[env]`, and no `mise` task runs one
     step — in practice an output the stack or a component registers —
     whose value alone changed, which the second preview prints as the
     same placeholder before and after;
-    `operator-stack <stack> pulumi up` applies it. The reading fails
+    `operator-stack <stack> pulumi up` applies it, given `--issue N`
+    where the stack's state is committed (below). The reading fails
     closed: events that are not events, no summary, a summary that
     counts no step at all, or one that counts no change while a step
     names one are each a refusal rather than an empty plan, and so is a
@@ -698,7 +699,10 @@ through `mise.toml`'s `[env]`, and no `mise` task runs one
     for it, rather than killing it partway through that cancel.
 -   **Anything else is passed to `pulumi`**, as
     `operator-stack <stack> pulumi <arguments>`, with the stack added
-    ahead of any `--`. An `up` passed through this way skips the
+    ahead of any `--`. For a stack whose state is committed it is
+    `operator-stack <stack> pulumi --issue N <arguments>`: the issue is
+    the driver's, given ahead of the words passed to `pulumi`, and an
+    `--issue` among those words is refused. An `up` passed through this way skips the
     driver's question, not the engine's own refusals. A `--dest` or `-d`
     in a `config` command is refused like a `--stack`, since
     `config copy` (alias `cp`) names the stack it writes with it, and so
@@ -711,8 +715,10 @@ through `mise.toml`'s `[env]`, and no `mise` task runs one
     wherever it stands, since `pulumi` takes a flag between a command's
     words: `stack --color=never import` is a `stack import`.
 -   Exit 2 is a refusal, a failed preview, or a committed checkpoint that
-    failed its checks. A passed-through `pulumi` killed by signal N exits
-    128+N, as a shell reports it (`manual_run.exit_status`).
+    failed its checks. Exit 5 is a committed checkpoint that was written
+    and checked and did not land (below). A passed-through `pulumi`
+    killed by signal N exits 128+N, as a shell reports it
+    (`manual_run.exit_status`).
 -   **A stack with a gate of its own has it applied around `plan` and
     `up`.** The `state-backend` stack's is the one today
     ([physical/state-backend.md](../physical/state-backend.md) §1): an
@@ -741,13 +747,140 @@ and against which alternatives, is
 [rfc-006](../rfc/rfc-006-state-backend-stack.md) §3.
 
 **A stack whose state is committed keeps its checkpoint as a tracked
-file, a run of it starts from a working copy that holds the forge's
-current `main`, and a run that wrote the checkpoint leaves it for the
-operator to land like any change.** The run leaves the file changed in
-the primary checkout's `@`, since that is the checkout holding
-`.credentials/`; the operator describes the change and pushes it as a
-pull request, and [dispatch.md](dispatch.md) §2, rule 5 is what keeps
-that `@` across a fetch.
+file, and a run that can write lands its own.** The rule:
+
+> *A run that can write starts only from a working copy whose checkpoint
+> is byte-identical to the forge's `main`, with no landing standing,
+> unless the record of an unchecked write stands, which only a write
+> clears. It ends with its checkpoint landing or with a refusal that
+> names how to land it.*
+
+So the latest state is `main`'s by construction, and no other copy of it
+exists when a run starts. The rule covers every stack whose state is
+committed, by that definition rather than by a list
+(`stack_environment.home`); a stack whose state is in the estate's
+backend has no checkpoint to land. Every command that can write is
+given `--issue N`, the ledger issue the run is made under, and is
+refused at the start without it: `up`, `up --force` and `--replace`, and
+every command passed through to `pulumi`. `plan` writes nothing and is
+exempt:
+
+    operator-stack state-backend up --force --issue 1020
+    operator-stack state-backend land --issue 1020
+
+**The landing runs once the checks below pass**, before the driver reads
+the estate's backend, so it never waits on a backend slow to answer
+(`operator_stack.landing`). A run whose checkpoint is byte for byte
+`main`'s lands nothing: one that wrote nothing, and one whose rewrite
+the driver put back. A failed `pulumi up` whose checks pass lands too,
+since the file records every step that finished. From `M`, the forge's
+`main` the run started from, the landing is four steps:
+
+1.  **A commit whose parent is `M`**, carrying the checkpoint with the
+    working copy's bytes, and `checkpoints/.pulumi/meta.yaml` where `M`
+    lacks it or holds other bytes, and nothing else. The pinned `jj`
+    makes it in the primary repository beside `@` rather than out of it
+    (`jj new M --no-edit`, the files restored into it from `@`), so the
+    operator's `@` and its files are untouched. `@` keeps its own diff
+    of the checkpoint against `M` until the landing merges, and the
+    rebase after the fetch ([dispatch.md](dispatch.md) §2, rule 5)
+    empties it, both sides holding the same bytes. The commit is
+    parented on `M` rather than split off `@`, because `@-` may hold
+    work of the operator's own that is not yet pushed, which a split
+    would carry onto a public branch.
+2.  **The bookmark `checkpoint-<stack>`** on it, so it is a visible `jj`
+    commit that survives every `jj` command.
+3.  **The push**, `jj git push --bookmark checkpoint-<stack>`, not
+    forced, and the forge's head read back with `git ls-remote`, which
+    must equal the commit. The branch is named for the stack rather
+    than for the run, so the forge holds at most one landing of a stack:
+    a second push of another commit is a rejected non-fast-forward.
+4.  **The pull request**, `gh pr create` from that branch into `main`,
+    its description held to the form [dispatch.md](dispatch.md) §1.1
+    gives one (`prbody.lint`) before it is sent. No auto-merge is set: no
+    pull request merges reviewed by nobody but its author
+    ([dispatch.md](dispatch.md) §3), and a run queueing its own merge is
+    an author's own switch letting its merge through
+    ([ci.md](ci.md) §3).
+
+The run's last lines name the branch, the commit's full SHA, the pull
+request and the ledger issue. Its title, the commit's subject, is
+`checkpoints: <stack> records <command> of <UTC date>`, and the rest is
+built from `M`'s checkpoint, the new one, the issue and the command
+alone, so `land` writes what the run would have: the ledger line
+`Refs Aetf/kluster-ops#N`; under `## Live` the command, its exit, each
+resource created, deleted or changed by URN with its id where the id
+moved, the resource count and the operations the file holds pending;
+under `## Sweep` each resource id that left the state, searched for
+literally in `M`'s tracked tree outside `checkpoints/`, with the number
+of files read and `M`'s checkpoint, which holds the id, as the control
+(where no id left, each id the change names instead); and under
+`## Fails without` and `## Gate`, that a checkpoint is data the
+driver's checks ran over.
+
+**Before `pulumi` starts, a write whose checkpoint could not land is
+refused**, so nearly every way a landing can fail refuses before
+anything is applied: the issue is open on the ledger, which also proves
+`gh` reaches it; the account `gh` runs as may push to the code
+repository; `git push --dry-run origin M:refs/heads/checkpoint-<stack>`
+passes, which proves the push's credentials on the remote as its URL
+names it; and no landing stands.
+
+**A run that wrote and did not land exits 5**, and its refusal names
+what exists: the commit, by its change id and its commit id, on the
+bookmark, when the push or the pull request failed; the working copy's
+`@`, when no commit was made; or the other run's commit and its pull
+request, when the forge already held the branch, two runs having started
+from one base, whose reconcile is the one a conflicted checkpoint takes
+(below). 5 stands in for every status but 3, the restore owed, which
+is the outage to answer first, and the landing's remedy is still the
+run's last line there; a status of `pulumi`'s own is among those it
+stands in for, and a failed check, which lands nothing, keeps its 2.
+`operator-stack <stack> land --issue N` is the landing on its own, and
+is idempotent: it pushes the bookmark where the forge lacks it, commits
+what the working copy holds where no commit is made, opens the pull
+request where none is open, and otherwise names the open one. Before it
+publishes anything it runs the checks below again over the file,
+against a fresh export and the configuration's secrets, and it refuses
+while a failed check is recorded, so the publication is the push for
+`land` exactly as for a run.
+
+**A second run while a landing stands is refused** before `pulumi`
+starts, after the ancestry and conflict checks, naming:
+
+-   a local bookmark `checkpoint-<stack>` the forge does not hold at the
+    same commit — an earlier run's landing not on the forge, which
+    `land` finishes;
+-   the forge's `checkpoint-<stack>`, read with `git ls-remote`, which
+    writes no ref — an earlier run's landing awaiting its merge, from
+    this workstation or any other, whose pull request the refusal names;
+    once it merges, the fetch and the rebase of `@` let the next run
+    start;
+-   a working copy whose checkpoint differs from `main`'s with neither —
+    a run stopped between its write and its landing, which `land`
+    finishes. While the record of an unchecked write stands this one is
+    not refused: the record's remedy is the next write, which checks the
+    file again and lands what passes.
+
+`plan` names whichever stands and refuses nothing.
+
+**A landing is dispatched as a builder dispatch whose builder is the
+run** ([dispatch.md](dispatch.md) §1.3), and goes through review and
+`dispatch merge` like any other. **A landing's review reads that:**
+
+-   *the commit changes the checkpoint alone (and `meta.yaml` on a first
+    landing);*
+-   *its parent's checkpoint is `main`'s;*
+-   *the body's resource difference matches the file, and its pending
+    operations are named;*
+-   *the change is what the issue's run was for.*
+
+The secret checks are the driver's, and are not repeated: a small diff
+gets a small review ([dispatch.md](dispatch.md) §3). **A landing is
+never closed for a defect.** The checkpoint records what is live, so
+`main` holds it whatever the review finds in the change that produced
+it: the landing merges, and the fix is a program change and a later run
+from the merged `main`.
 
 **The publication is the push.** This repository is public, so a branch
 carrying a checkpoint is public from the moment it reaches the forge,
@@ -841,7 +974,7 @@ checks — a ^C, a query that fails — leaves it standing, and `plan` names
 a record that stands. The file then holds the value in the working copy
 and in `jj`'s local snapshots, and nowhere public. The fix is a program
 change that marks the property secret, or the stray file removed, and
-`operator-stack <stack> up`: while the record stands, `up` runs even
+`operator-stack <stack> up --issue N`: while the record stands, `up` runs even
 with nothing planned, since marking an output or an input secret on a
 resource already in the state rewrites it as ciphertext at the next
 write, and it checks the file again. The fix is squashed into the change that carries

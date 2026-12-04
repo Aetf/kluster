@@ -36,6 +36,13 @@ Three levels, because they answer different questions:
 The cases that need a committed stack add `probe` to the census for their own
 duration, so they run no program of the census's own and hold no stack's real
 configuration.
+
+A committed checkpoint lands through `FakeVcs` and `FakeForge` wherever the
+landing is not the case's subject, and its own cases drive the driver's
+decisions through them: what a run lands, what it refuses before `pulumi`
+starts, what it exits with when the landing fails, and what `land` does a
+second time. The repository half of the landing, the pinned `jj` and `git`,
+runs for real against the scratch repository; the forge's `gh` is never run.
 """
 
 from __future__ import annotations
@@ -86,7 +93,9 @@ from kluster.lib.state_backend import permission, settings, state, table
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import derived, escrow
 from kluster.scripts.credentials import workstation as credential_slots
-from kluster.scripts.operator_stack import appliance, checkpoint, cli, driver, preview
+from kluster.scripts.dispatch import forge as dispatch_forge
+from kluster.scripts.dispatch import prbody, prcheck
+from kluster.scripts.operator_stack import appliance, checkpoint, cli, driver, landing, preview
 from kluster.scripts.state_backend import cli as state_backend_cli
 
 #: The stack a committed-state case adds to the census.
@@ -279,6 +288,125 @@ class FakePulumi:
         return [args for args in self.streamed if args[0] == 'up']
 
 
+#: The ledger issue a case's run is made under.
+ISSUE = 4242
+#: The commit a case's fake landing makes, by its `jj` change id and its commit id.
+LANDED = landing.Commit(change='zzzzlandedchange', commit='c0' * 20)
+LANDED_URL = 'https://github.com/Aetf/kluster/pull/4243'
+
+
+@dataclass
+class FakeVcs:
+    """The checkout's repository as the landing reaches it: records what it is asked, and answers from its fields.
+
+    `main` holds what the working copy held under `checkpoints/` when the
+    fake was made, which is when the run opens, unless a case sets it: a
+    run starts from a working copy whose checkpoint is `main`'s, and what it
+    writes then differs from it. Where `merges`, every landing is merged by
+    the time the next run asks for one: `main` holds what it committed, and
+    no branch stands.
+    """
+
+    checkout: Path
+    merges: bool = False
+    main: dict[str, bytes | None] = field(default_factory=dict[str, bytes | None])
+    #: The local landing bookmark, and the commit the forge's branch holds.
+    local: landing.Commit | None = None
+    forge: str | None = None
+    #: Each step that fails, by its method's name.
+    failing: set[str] = field(default_factory=set[str])
+    #: What the forge's branch holds once a push of it fails: another run's commit.
+    raced: str | None = None
+    committed: list[tuple[str, list[str], str]] = field(default_factory=list[tuple[str, list[str], str]])
+    messages: dict[str, str] = field(default_factory=dict[str, str])
+    files: dict[str, bytes] = field(default_factory=dict[str, bytes])
+    pushes: int = 0
+    dry_runs: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+
+    def __post_init__(self) -> None:
+        held = self.checkout / stack_environment.CHECKPOINTS
+        found = held.rglob('*') if held.is_dir() else iter(())
+        self.main = {
+            path.relative_to(self.checkout).as_posix(): path.read_bytes() for path in found if path.is_file()
+        } | self.main
+
+    def _fail(self, step: str) -> None:
+        if step in self.failing:
+            raise landing.VcsError(f'`{step}` failed: the case says so')
+
+    def read(self, commit: str, path: str) -> bytes | None:
+        self._fail('read')
+        if self.local is not None and commit == self.local.commit:
+            return self.files.get(path)
+        return self.main.get(path)
+
+    def bookmark(self, name: str) -> landing.Commit | None:
+        self._fail('bookmark')
+        if self.merges:
+            self.local = self.forge = None
+        return self.local
+
+    def on_forge(self, branch: str) -> str | None:
+        return self.forge
+
+    def push_allowed(self, commit: str, branch: str) -> None:
+        self.dry_runs.append((commit, branch))
+        self._fail('push_allowed')
+
+    def commit(self, parent: str, paths: Sequence[str], message: str, *, bookmark: str) -> landing.Commit:
+        self._fail('commit')
+        self.committed.append((parent, list(paths), message))
+        self.local = LANDED
+        self.messages[LANDED.commit] = message
+        self.files = {path: (self.checkout / path).read_bytes() for path in paths}
+        if self.merges:
+            self.main |= self.files
+        return LANDED
+
+    def message(self, commit: str) -> str:
+        return self.messages[commit]
+
+    def push(self, bookmark: str) -> None:
+        if 'push' in self.failing:
+            self.forge = self.raced
+        self._fail('push')
+        assert self.local is not None
+        self.pushes += 1
+        self.forge = self.local.commit
+
+    def grep(self, commit: str, needle: str, *, outside: str) -> tuple[int, int]:
+        return 0, 7
+
+
+@dataclass
+class FakeForge:
+    """GitHub as the landing reaches it: records the pull requests it opens, and answers from its fields."""
+
+    open_issues: set[int] = field(default_factory=lambda: {ISSUE})
+    pushes: bool = True
+    #: The open pull request from each branch.
+    pulls: dict[str, str] = field(default_factory=dict[str, str])
+    failing: bool = False
+    #: Each pull request opened: its branch, its title and its description.
+    opened: list[tuple[str, str, str]] = field(default_factory=list[tuple[str, str, str]])
+
+    def issue_open(self, number: int) -> bool:
+        return number in self.open_issues
+
+    def can_push(self) -> bool:
+        return self.pushes
+
+    def pull_request_from(self, branch: str) -> str | None:
+        return self.pulls.get(branch)
+
+    def open_pull_request(self, *, branch: str, title: str, body: Path) -> str:
+        if self.failing:
+            raise dispatch_forge.ForgeError('`gh pr create` failed: the case says so')
+        self.opened.append((branch, title, body.read_text()))
+        self.pulls[branch] = LANDED_URL
+        return LANDED_URL
+
+
 def _git(*args: str, cwd: Path) -> str:
     # Through a POSIX session of its own: a push, a fetch or a clone starts
     # processes of its own (`git-receive-pack`, `git-upload-pack`).
@@ -323,8 +451,13 @@ def repository(tmp_path: Path) -> Repository:
 
 
 def _open(stack: str, checkout: Path, **overrides: Any) -> driver.Run:
-    """The run of `stack` the command line opens, its Helm homes under a directory beside the checkout."""
-    return driver.Run.open(stack, checkout, helm_homes=checkout.parent / 'helm', **overrides)
+    """The run of `stack` the command line opens, its Helm homes under a directory beside the checkout.
+
+    Made under `ISSUE`, and landing through a fake repository and forge,
+    unless a case gives its own.
+    """
+    landing_through = {'issue': ISSUE, 'vcs': FakeVcs(checkout), 'forge': FakeForge()}
+    return driver.Run.open(stack, checkout, helm_homes=checkout.parent / 'helm', **(landing_through | overrides))
 
 
 def _fill_slots(checkout: Path) -> None:
@@ -1777,7 +1910,10 @@ def _initialized(repository: Repository, stack: str, tmp_path: Path, program: st
             'UV_CACHE_DIR': uv_env['UV_CACHE_DIR'],
         }
     )
-    made = Scratch(run=_open(stack, checkout, base=base, pulumi=Bounded()), checkout=checkout, base=base)
+    # Each run's landing merges before the next run, so each case's runs
+    # follow one another as runs a day apart do.
+    run = _open(stack, checkout, base=base, pulumi=Bounded(), vcs=FakeVcs(checkout, merges=True))
+    made = Scratch(run=run, checkout=checkout, base=base)
     assert made.run.passthrough(['stack', 'init']) == 0
     return made
 
@@ -2087,8 +2223,9 @@ def test_a_real_up_over_nothing_planned_runs_while_a_failed_check_is_recorded_an
 
 #: The driver's `up`, run from a process of its own whose standard streams
 #: the case chooses: the stack in the census as the fixture `committed` puts
-#: it there, an empty secret store as the fixture `secret_store` installs, and
-#: the driver's log on standard error as `operator-stack` configures it.
+#: it there, an empty secret store as the fixture `secret_store` installs,
+#: the driver's log on standard error as `operator-stack` configures it, and
+#: the landing through the cases' fakes.
 UP_IN_A_PROCESS = """\
 import json, logging, sys
 from pathlib import Path
@@ -2097,10 +2234,14 @@ from memory_keyring import MemoryKeyring, installed
 from scratch_projects import cli_directories
 from kluster import conventions
 from kluster.scripts.operator_stack import driver
+from test_operator_stack import ISSUE, FakeForge, FakeVcs
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 conventions.OPERATOR_STACKS = {{**conventions.OPERATOR_STACKS, {stack!r}: conventions.StateHome.COMMITTED}}
 with installed(MemoryKeyring()):
-    run = driver.Run.open({stack!r}, Path({checkout!r}), helm_homes=Path({checkout!r}).parent / 'helm', base=json.loads({base!r}))
+    run = driver.Run.open(
+        {stack!r}, Path({checkout!r}), helm_homes=Path({checkout!r}).parent / 'helm', base=json.loads({base!r}),
+        issue=ISSUE, vcs=FakeVcs(Path({checkout!r})), forge=FakeForge(),
+    )
     sys.exit(run.up(yes=True))
 """
 
@@ -2211,11 +2352,15 @@ sys.path.insert(0, {tests!r})
 from memory_keyring import MemoryKeyring, installed
 from kluster import conventions
 from kluster.scripts.operator_stack import driver, progress
+from test_operator_stack import ISSUE, FakeForge, FakeVcs
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 progress.INTERVAL = {interval!r}
 conventions.OPERATOR_STACKS = {{**conventions.OPERATOR_STACKS, {stack!r}: conventions.StateHome.COMMITTED}}
 with installed(MemoryKeyring()):
-    run = driver.Run.open({stack!r}, Path({checkout!r}), helm_homes=Path({checkout!r}).parent / 'helm', base=json.loads({base!r}))
+    run = driver.Run.open(
+        {stack!r}, Path({checkout!r}), helm_homes=Path({checkout!r}).parent / 'helm', base=json.loads({base!r}),
+        issue=ISSUE, vcs=FakeVcs(Path({checkout!r})), forge=FakeForge(),
+    )
     sys.exit(run.up(yes=True) if {how!r} == 'up' else run.plan())
 """
 
@@ -2952,7 +3097,9 @@ def _served(stacks: list[str]) -> Callable[[table.Connection], list[str]]:
     return answer
 
 
-def test_the_command_line_carries_force_and_replace_to_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_command_line_carries_its_flags_and_the_issue_to_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     seen: dict[str, object] = {}
 
     class Recorded:
@@ -2960,16 +3107,38 @@ def test_the_command_line_carries_force_and_replace_to_the_run(tmp_path: Path, m
             seen.update(yes=yes, force=force, replace=replace)
             return 0
 
-    def opened(_cls: type[driver.Run], *_args: object, **_kwargs: object) -> Recorded:
+        def passthrough(self, args: Sequence[str]) -> int:
+            seen.update(args=list(args))
+            return 0
+
+        def land(self) -> int:
+            seen.update(landed=True)
+            return 0
+
+    def opened(_cls: type[driver.Run], *_args: object, **kwargs: object) -> Recorded:
+        seen.clear()
+        seen.update(issue=kwargs.get('issue'))
         return Recorded()
 
     monkeypatch.setattr(workstation, 'repo_root', lambda: tmp_path)
     monkeypatch.setattr(driver.Run, 'open', classmethod(opened))
 
     assert cli.main([STATE_BACKEND, 'up', '--force']) == 0
-    assert seen == {'yes': False, 'force': True, 'replace': False}
-    assert cli.main([STATE_BACKEND, 'up', '--replace', '--yes']) == 0
-    assert seen == {'yes': True, 'force': False, 'replace': True}
+    assert seen == {'issue': None, 'yes': False, 'force': True, 'replace': False}
+    assert cli.main([STATE_BACKEND, 'up', '--replace', '--yes', '--issue', str(ISSUE)]) == 0
+    assert seen == {'issue': ISSUE, 'yes': True, 'force': False, 'replace': True}
+    assert cli.main([STATE_BACKEND, 'pulumi', '--issue', str(ISSUE), 'state', 'unprotect', 'urn:box']) == 0
+    assert seen == {'issue': ISSUE, 'args': ['state', 'unprotect', 'urn:box']}
+    assert cli.main([STATE_BACKEND, 'land', '--issue', str(ISSUE)]) == 0
+    assert seen == {'issue': ISSUE, 'landed': True}
+    # An `--issue` among the words passed to `pulumi` would reach `pulumi`,
+    # and the run would be refused for the issue it was given: no run opens.
+    seen.clear()
+    for misplaced in (['--issue', str(ISSUE)], [f'--issue={ISSUE}']):
+        assert cli.main([STATE_BACKEND, 'pulumi', 'stack', 'export', *misplaced]) == driver.FAILED
+    assert seen == {}
+    assert cli.main([STATE_BACKEND, 'pulumi', '--issue', str(ISSUE), 'stack', 'export', '--', '--issue']) == 0
+    assert seen == {'issue': ISSUE, 'args': ['stack', 'export', '--', '--issue']}
 
 
 #: A program whose one resource stands in for the appliance's box: a dynamic
@@ -3230,3 +3399,426 @@ def test_a_replacement_that_names_nothing_moved_says_so_rather_than_inventing_a_
 
     assert fake.ups() == []
     assert _moved(printed) == [appliance.Moved.UNNAMED]
+
+
+# --------------------------------------------------------------------------
+# A committed checkpoint lands.
+# --------------------------------------------------------------------------
+
+#: The box a case's `main` records, and the box its write records instead: a
+#: replacement, whose id moved.
+BOX_ID = 'box-1'
+BOX = {'urn': 'urn:box', 'id': BOX_ID, 'inputs': {}, 'outputs': {'plain': 'an identifier'}}
+NEW_BOX = {**BOX, 'id': 'box-2'}
+#: A passed-through command that writes, as a case runs it.
+WRITE = ['up', '--yes', '--skip-preview']
+
+
+def _writing(repository: Repository, committed: str) -> tuple[driver.Run, FakePulumi, FakeVcs, FakeForge]:
+    """A run of `committed` whose write replaces the box `main` records, landing through fakes a case adjusts."""
+    _ = _checkpoint(repository.checkout, [BOX])
+    fake = FakePulumi(exports=[_export([BOX]), _export([NEW_BOX])])
+    fake.effect = _write_run(repository.checkout, fake, [NEW_BOX])
+    vcs = FakeVcs(repository.checkout)
+    forge = FakeForge()
+    run = _open(committed, repository.checkout, pulumi=fake, base=AMBIENT, vcs=vcs, forge=forge)
+    return run, fake, vcs, forge
+
+
+def _land_named(refusal: str, stack: str) -> bool:
+    """Whether a refusal names, as a command the command line runs as written, the landing of `stack` under `ISSUE`."""
+    for command in _named_commands(Exception(refusal)):
+        if command[:1] == ['operator-stack']:
+            parsed = cli.build_parser().parse_args(command[1:])
+            if (parsed.stack, parsed.command, parsed.issue) == (stack, 'land', ISSUE):
+                return True
+    return False
+
+
+def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+def test_a_write_lands_its_checkpoint_on_main_and_prints_the_pull_request(
+    repository: Repository, committed: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run, _, vcs, forge = _writing(repository, committed)
+
+    assert run.passthrough(WRITE) == driver.NOTHING_PLANNED
+
+    # A commit on the forge's main, of the checkpoint alone, as the working
+    # copy holds it.
+    path = stack_environment.checkpoint(repository.checkout, committed)
+    assert path is not None
+    relative = path.relative_to(repository.checkout).as_posix()
+    ((parent, paths, _),) = vcs.committed
+    assert parent == _git('ls-remote', 'origin', 'refs/heads/main', cwd=repository.checkout).split()[0]
+    assert paths == [relative]
+    assert vcs.files[relative] == path.read_bytes()
+    assert vcs.pushes == 1
+    # Its pull request, from the stack's branch, in the form a pull request's
+    # description takes, sweeping for the id that left the state.
+    ((branch, _, body),) = forge.opened
+    assert branch == stack_environment.landing_branch(committed)
+    assert prbody.lint(body, issue=ISSUE, closes=False) == []
+    (swept,) = prcheck.patterns(body)
+    assert swept.control == BOX_ID
+    assert swept.control is not None and re.search(swept.text, swept.control)
+    printed = capsys.readouterr().out
+    assert LANDED.commit in printed
+    assert LANDED_URL in printed
+
+
+@pytest.mark.parametrize('cannot', ['no issue', 'the issue is closed', 'no push rights', 'the dry run is refused'])
+def test_a_write_whose_checkpoint_could_not_land_is_refused_before_pulumi_starts(
+    repository: Repository, committed: str, cannot: str
+) -> None:
+    run, fake, vcs, forge = _writing(repository, committed)
+    match cannot:
+        case 'no issue':
+            run.issue = None
+        case 'the issue is closed':
+            forge.open_issues = set()
+        case 'no push rights':
+            forge.pushes = False
+        case _:
+            vcs.failing.add('push_allowed')
+
+    for write in (lambda: run.up(yes=True), lambda: run.passthrough(WRITE)):
+        with pytest.raises(Refused):
+            _ = write()
+    assert fake.envs == [], 'pulumi started for a checkpoint that could not land'
+    assert vcs.committed == []
+    # `plan` writes nothing, and asks none of it.
+    assert run.plan() == driver.NOTHING_PLANNED
+
+
+@pytest.mark.parametrize('status', [0, 2, 255], ids=['applied', 'pulumi answered 2', 'failed'])
+@pytest.mark.parametrize(('failing', 'made'), [('commit', False), ('push', True), ('pull request', True)])
+def test_a_write_whose_checkpoint_does_not_land_exits_5_naming_how_it_lands(
+    repository: Repository, committed: str, caplog: pytest.LogCaptureFixture, status: int, failing: str, made: bool
+) -> None:
+    run, fake, vcs, forge = _writing(repository, committed)
+    fake.code = status
+    if failing == 'pull request':
+        forge.failing = True
+    else:
+        vcs.failing.add(failing)
+
+    assert run.passthrough(WRITE) == driver.NOT_LANDED
+
+    refusal = _errors(caplog)[-1]
+    assert _land_named(refusal, committed), refusal
+    # The commit, where it was made, by both its ids.
+    assert (LANDED.change in refusal and LANDED.commit in refusal) is made
+    assert not checkpoint.record(repository.checkout, committed).exists()
+
+
+def test_a_restore_owed_is_the_answer_over_a_checkpoint_that_did_not_land(
+    repository: Repository, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = repository.checkout / stack_environment.CHECKPOINTS / '.pulumi' / 'stacks' / 'p' / f'{STATE_BACKEND}.json'
+    path.parent.mkdir(parents=True)
+
+    def recorded(resources: list[dict[str, Any]]) -> None:
+        latest = {'manifest': {'time': 't0'}, 'resources': resources}
+        _ = path.write_text(json.dumps({'version': 3, 'checkpoint': {'stack': STATE_BACKEND, 'latest': latest}}))
+
+    recorded([])
+    fake = FakePulumi(
+        printed=_planned(*_replacement(), *_address('ocid1.privateip.box')), exports=[_export([]), _export([BOX])]
+    )
+    fake.effect = lambda _args: recorded([BOX])
+    gate = appliance.Gate(served=Backend(stacks=[]).served, now=lambda: NOW)
+    run = _open(STATE_BACKEND, repository.checkout, pulumi=fake, base=AMBIENT, gate=gate, forge=FakeForge(failing=True))
+
+    assert run.up(yes=True, force=True) == driver.RESTORE_OWED
+    # The landing's remedy is still the run's last line.
+    assert _land_named(_errors(caplog)[-1], STATE_BACKEND)
+
+
+@pytest.mark.parametrize('failing', ['commit', 'push', 'pull request'])
+def test_land_finishes_a_landing_once_however_often_it_runs(
+    repository: Repository, committed: str, capsys: pytest.CaptureFixture[str], failing: str
+) -> None:
+    run, _, vcs, forge = _writing(repository, committed)
+    if failing == 'pull request':
+        forge.failing = True
+    else:
+        vcs.failing.add(failing)
+    assert run.passthrough(WRITE) == driver.NOT_LANDED
+    vcs.failing.clear()
+    forge.failing = False
+
+    assert run.land() == driver.NOTHING_PLANNED
+    assert run.land() == driver.NOTHING_PLANNED
+
+    assert len(vcs.committed) == 1
+    assert vcs.pushes == 1
+    ((_, _, body),) = forge.opened
+    assert prbody.lint(body, issue=ISSUE, closes=False) == []
+    assert capsys.readouterr().out.count(LANDED_URL) == 2
+
+
+@pytest.mark.parametrize('found', ['a failed check stands', 'the checks find a secret'])
+def test_land_publishes_nothing_the_checks_would_refuse(repository: Repository, committed: str, found: str) -> None:
+    run, fake, vcs, forge = _writing(repository, committed)
+    # main holds the box, and the working copy a checkpoint no run of this
+    # case wrote.
+    leaked = {**NEW_BOX, 'outputs': {'plain': TOKEN}}
+    _ = _checkpoint(repository.checkout, [leaked])
+    fake.exports = [_export([leaked])]
+    if found == 'a failed check stands':
+        _ = checkpoint.record(repository.checkout, committed).write_text('urn:box outputs.plain: in the clear\n')
+    else:
+        fake.config = {'probe:token': {'value': TOKEN, 'secret': True}}
+
+    with pytest.raises(Refused):
+        _ = run.land()
+
+    assert vcs.committed == []
+    assert vcs.pushes == 0
+    assert forge.opened == []
+
+
+@pytest.mark.parametrize('stands', ['a bookmark the forge lacks', 'a branch on the forge', 'a checkpoint main lacks'])
+def test_a_write_while_a_landing_stands_is_refused_and_plan_names_it(
+    repository: Repository, committed: str, caplog: pytest.LogCaptureFixture, stands: str
+) -> None:
+    run, fake, vcs, forge = _writing(repository, committed)
+    match stands:
+        case 'a bookmark the forge lacks':
+            vcs.local = LANDED
+        case 'a branch on the forge':
+            vcs.forge = LANDED.commit
+            forge.pulls[stack_environment.landing_branch(committed)] = LANDED_URL
+        case _:
+            _ = _checkpoint(repository.checkout, [NEW_BOX])
+
+    for write in (lambda: run.up(yes=True), lambda: run.passthrough(WRITE)):
+        with pytest.raises(manual_run.CheckRefused) as refused:
+            _ = write()
+        if stands == 'a branch on the forge':
+            assert LANDED_URL in str(refused.value)
+        else:
+            assert _land_named(str(refused.value), committed), str(refused.value)
+    assert fake.envs == [], 'pulumi started while a landing stood'
+
+    caplog.clear()
+    assert run.plan() == driver.NOTHING_PLANNED
+    assert [record for record in caplog.records if record.levelno == logging.WARNING]
+
+
+@needs_jj
+@pytest.mark.parametrize('first', [False, True], ids=['main holds a checkpoint', 'the first landing'])
+def test_the_real_landing_is_a_commit_on_main_beside_the_working_copy(
+    repository: Repository, committed: str, monkeypatch: pytest.MonkeyPatch, first: bool
+) -> None:
+    monkeypatch.setenv('JJ_USER', 'probe')
+    monkeypatch.setenv('JJ_EMAIL', 'probe@example.invalid')
+    checkout = repository.checkout
+    meta = checkout / landing.META
+    if not first:
+        _ = _checkpoint(checkout, [BOX])
+        meta.parent.mkdir(parents=True, exist_ok=True)
+        _ = meta.write_text('version: 1\n')
+        _ = _git('add', stack_environment.CHECKPOINTS, cwd=checkout)
+        _ = _git('commit', '-q', '-m', 'a checkpoint on main', cwd=checkout)
+        _ = _git('push', '-q', 'origin', 'main', cwd=checkout)
+    _ = _jj('git', 'init', '--colocate', cwd=checkout)
+    main = _git('ls-remote', 'origin', 'refs/heads/main', cwd=checkout).split()[0]
+    # The operator's own work, described in `@-`, and the run's checkpoint in `@`.
+    _ = (checkout / 'work.txt').write_text("the operator's own work\n")
+    _ = _jj('describe', '-m', 'work of the operator', cwd=checkout)
+    _ = _jj('new', cwd=checkout)
+    path = _checkpoint(checkout, [NEW_BOX])
+    meta.parent.mkdir(parents=True, exist_ok=True)
+    _ = meta.write_text('version: 1\n')
+    written = path.read_bytes()
+    relative = path.relative_to(checkout).as_posix()
+    forge = FakeForge()
+    lands = landing.Landing(committed, checkout, landing.Jj(checkout), forge)
+
+    landed = lands.publish(main, ISSUE, command='up', status=0)
+
+    assert landed is not None
+    branch = stack_environment.landing_branch(committed)
+    assert _git('ls-remote', 'origin', f'refs/heads/{branch}', cwd=checkout).split()[0] == landed.commit
+    assert _git('rev-parse', f'{landed.commit}^', cwd=checkout).strip() == main
+    changed = _git('diff', '--name-only', main, landed.commit, cwd=checkout).split()
+    assert sorted(changed) == sorted([relative, *([landing.META] if first else [])])
+    assert _git('show', f'{landed.commit}:{relative}', cwd=checkout).encode() == written
+    # The working copy keeps its files, and the operator's work stays off the branch.
+    assert path.read_bytes() == written
+    assert (checkout / 'work.txt').is_file()
+    ((_, _, body),) = forge.opened
+    assert prbody.lint(body, issue=ISSUE, closes=False) == []
+
+    # Landing again finds the landing there: no second commit, push or pull request.
+    assert lands.land(main, ISSUE, check=lambda: None) == landed
+    assert lands.vcs.bookmark(branch) == landing.Commit(
+        change=_jj('log', '--no-graph', '-r', landed.commit, '-T', 'change_id', cwd=checkout), commit=landed.commit
+    )
+    assert len(forge.opened) == 1
+
+
+@needs_jj
+def test_the_real_push_of_a_branch_the_forge_holds_is_refused_naming_the_other_commit(
+    repository: Repository, committed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv('JJ_USER', 'probe')
+    monkeypatch.setenv('JJ_EMAIL', 'probe@example.invalid')
+    checkout = repository.checkout
+    branch = stack_environment.landing_branch(committed)
+    # Another run's landing reached the forge first, from the other clone.
+    _ = (repository.other / 'theirs.txt').write_text('another run\n')
+    _ = _git('add', 'theirs.txt', cwd=repository.other)
+    _ = _git('commit', '-q', '-m', 'another run', cwd=repository.other)
+    _ = _git('push', '-q', 'origin', f'HEAD:refs/heads/{branch}', cwd=repository.other)
+    theirs = _git('rev-parse', 'HEAD', cwd=repository.other).strip()
+    _ = _jj('git', 'init', '--colocate', cwd=checkout)
+    main = _git('ls-remote', 'origin', 'refs/heads/main', cwd=checkout).split()[0]
+    _ = _checkpoint(checkout, [NEW_BOX])
+
+    with pytest.raises(landing.NotLanded) as refused:
+        _ = landing.Landing(committed, checkout, landing.Jj(checkout), FakeForge()).publish(
+            main, ISSUE, command='up', status=0
+        )
+
+    assert theirs in str(refused.value)
+    assert _git('ls-remote', 'origin', f'refs/heads/{branch}', cwd=checkout).split()[0] == theirs
+
+
+def test_a_forge_the_real_dry_run_cannot_push_to_is_refused(repository: Repository) -> None:
+    checkout = repository.checkout
+    main = _git('rev-parse', 'HEAD', cwd=checkout).strip()
+    vcs = landing.Jj(checkout)
+    vcs.push_allowed(main, 'checkpoint-probe')
+
+    _ = _git('remote', 'set-url', 'origin', str(checkout.parent / 'no-such-forge.git'), cwd=checkout)
+    with pytest.raises(landing.VcsError):
+        vcs.push_allowed(main, 'checkpoint-probe')
+
+
+@pytest.mark.parametrize('path', ['the checks failed', 'the run stopped before its checks'])
+def test_a_write_over_an_unchecked_write_runs_checks_again_and_lands(
+    repository: Repository, committed: str, path: str
+) -> None:
+    run, fake, vcs, _ = _writing(repository, committed)
+    written = stack_environment.checkpoint(repository.checkout, committed)
+    assert written is not None
+    if path == 'the checks failed':
+        leaked = {**NEW_BOX, 'outputs': {'plain': TOKEN}}
+        fake.effect = _write_run(repository.checkout, fake, [leaked])
+        fake.config = {'probe:token': {'value': TOKEN, 'secret': True}}
+        assert run.passthrough(WRITE) == driver.FAILED
+        fake.config = {}
+        fake.effect = _write_run(repository.checkout, fake, [NEW_BOX])
+    else:
+        fake.failing_export = 2
+        with pytest.raises(pulumi_cli.PulumiRefused):
+            _ = run.passthrough(WRITE)
+        fake.failing_export = None
+    record = checkpoint.record(repository.checkout, committed)
+    assert record.is_file()
+    assert written.read_bytes() != vcs.main[written.relative_to(repository.checkout).as_posix()]
+    fake.exports = [_export([NEW_BOX])]
+
+    assert run.up(yes=True) == driver.NOTHING_PLANNED
+
+    assert not record.exists()
+    assert len(vcs.committed) == 1
+
+
+@dataclass(frozen=True)
+class Interleaved(landing.Jj):
+    """The real repository, with another run's step made once, right after this run's `jj new` returns."""
+
+    between: Callable[[list[str]], None] = field(default=lambda _command: None)
+    fired: list[bool] = field(default_factory=list[bool])
+
+    def _run(self, command: Sequence[str], *, text: bool = True) -> sp.CompletedProcess[Any]:
+        done = super()._run(command, text=text)
+        if 'new' in command and '--no-edit' in command and not self.fired:
+            self.fired.append(True)
+            self.between(list(command))
+        return done
+
+
+def _jj_landing(repository: Repository, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
+    """A colocated checkout whose working copy holds a checkpoint main does not, and the forge's main."""
+    monkeypatch.setenv('JJ_USER', 'probe')
+    monkeypatch.setenv('JJ_EMAIL', 'probe@example.invalid')
+    checkout = repository.checkout
+    _ = _jj('git', 'init', '--colocate', cwd=checkout)
+    _ = _checkpoint(checkout, [NEW_BOX])
+    return checkout, _git('ls-remote', 'origin', 'refs/heads/main', cwd=checkout).split()[0]
+
+
+def _empty_children(checkout: Path, main: str) -> list[str]:
+    return _jj(
+        'log', '--no-graph', '-r', f'children({main}) & empty()', '-T', 'change_id ++ "\\n"', cwd=checkout
+    ).split()
+
+
+@needs_jj
+def test_a_real_landing_takes_the_change_its_own_jj_new_made(
+    repository: Repository, committed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Another run of the same stack, on the same day, with the same
+    # difference, makes a change with the same message between this run's
+    # `jj new` and its restore.
+    checkout, main = _jj_landing(repository, monkeypatch)
+    theirs: list[str] = []
+
+    def another_jj_new(command: list[str]) -> None:
+        message = command[command.index('-m') + 1]
+        before = set(_empty_children(checkout, main))
+        _ = _jj('new', main, '--no-edit', '-m', message, cwd=checkout)
+        theirs.extend(set(_empty_children(checkout, main)) - before)
+
+    vcs = Interleaved(checkout, between=another_jj_new)
+
+    landed = landing.Landing(committed, checkout, vcs, FakeForge()).publish(main, ISSUE, command='up', status=0)
+
+    assert landed is not None
+    (other,) = theirs
+    # The other run's change is still its own: empty, and not the one landed.
+    assert other in _empty_children(checkout, main)
+    assert _jj('log', '--no-graph', '-r', other, '-T', 'commit_id', cwd=checkout) != landed.commit
+
+
+@needs_jj
+def test_a_real_landing_that_loses_the_bookmark_to_another_run_is_not_landed_and_abandons_its_change(
+    repository: Repository, committed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two runs that passed their checks together: the second lands, with the
+    # same message, between the first run's `jj new` and its bookmark.
+    checkout, main = _jj_landing(repository, monkeypatch)
+    branch = stack_environment.landing_branch(committed)
+    second: list[landing.Landed | None] = []
+
+    def the_second_run(_command: list[str]) -> None:
+        second.append(
+            landing.Landing(committed, checkout, landing.Jj(checkout), FakeForge()).publish(
+                main, ISSUE, command='up', status=0
+            )
+        )
+
+    first = landing.Landing(committed, checkout, Interleaved(checkout, between=the_second_run), FakeForge())
+
+    with pytest.raises(landing.NotLanded):
+        _ = first.publish(main, ISSUE, command='up', status=0)
+
+    (landed,) = second
+    assert landed is not None
+    # The bookmark and the forge's branch are the second run's. The first
+    # run's change, which its restore had already filled, is abandoned: main
+    # has no child but the landed commit and `@`.
+    assert _git('ls-remote', 'origin', f'refs/heads/{branch}', cwd=checkout).split()[0] == landed.commit
+    assert landing.Jj(checkout).bookmark(branch) == landing.Commit(
+        change=_jj('log', '--no-graph', '-r', landed.commit, '-T', 'change_id', cwd=checkout), commit=landed.commit
+    )
+    assert (
+        _jj('log', '--no-graph', '-r', f'children({main}) ~ {landed.commit} ~ @', '-T', 'change_id', cwd=checkout) == ''
+    )

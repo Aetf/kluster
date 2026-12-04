@@ -3,7 +3,7 @@
 Values a human chose once and renovate maintains afterwards. The appliance has
 no configuration surface beyond this file, the Butane template it feeds and
 the `state-backend` stack's configuration: a change here is a change to that
-stack, applied by `operator-stack state-backend up`. One that moves what the
+stack, applied by `operator-stack state-backend up --issue N`. One that moves what the
 box is rendered from replaces the box, which waits for `--force`; a bump of
 the image imports a new image and replaces nothing (physical/state-backend.md
 §1).

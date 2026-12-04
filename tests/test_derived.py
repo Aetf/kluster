@@ -1205,8 +1205,8 @@ def test_the_state_backend_rows_refuse_a_stack_with_no_checkpoint_before_anythin
     tmp_path: Path,
 ) -> None:
     # The stack's first `stack init` is the driver's, which checks the working
-    # copy and leaves the checkpoint for the operator to land; a delivery that
-    # created it would skip both.
+    # copy and lands the checkpoint it writes; a delivery that created it
+    # would skip both.
     slot, runner = _state_backend_stack(tmp_path, initialized=False)
     _ = escrow.generate(vault_in_hand, escrow.CA)
     public_file = tmp_path / 'host-key.txt'
@@ -1220,11 +1220,17 @@ def test_the_state_backend_rows_refuse_a_stack_with_no_checkpoint_before_anythin
     ):
         with pytest.raises(pulumi_config.SlotRefused) as refused:
             deliver()
-        # The remedy is a command the operator can run as written: one
-        # `operator-stack` invocation, creating this stack.
+        # The remedy is a command the operator can run as written once the
+        # issue is filled in: one `operator-stack` invocation, creating this
+        # stack under that issue.
         (remedy,) = re.findall(r'`operator-stack ([^`]*)`', str(refused.value))
-        parsed = operator_stack_cli.build_parser().parse_args(shlex.split(remedy))
-        assert (parsed.stack, parsed.command, parsed.args[:2]) == (slot.name, 'pulumi', ['stack', 'init'])
+        parsed = operator_stack_cli.build_parser().parse_args(shlex.split(remedy.replace('--issue N', '--issue 7')))
+        assert (parsed.stack, parsed.command, parsed.issue, parsed.args[:2]) == (
+            slot.name,
+            'pulumi',
+            7,
+            ['stack', 'init'],
+        )
 
     assert b2_api_fake.named(b2.STATE_BACKEND_MANAGEMENT.name) == []
     assert tenancy.identity.users == users

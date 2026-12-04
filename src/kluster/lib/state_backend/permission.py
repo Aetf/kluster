@@ -18,8 +18,9 @@ from collections.abc import Mapping
 ENV = 'KLUSTER_STATE_BACKEND_REPLACE'
 GRANTED = '1'
 
-#: What a refusal tells the operator to run instead.
-REMEDY = 'operator-stack state-backend up --force'
+#: What a refusal tells the operator to run instead, under the ledger issue
+#: the run is made under (framework/pulumi.md §3.3).
+REMEDY = 'operator-stack state-backend up --force --issue N'
 
 
 def granted(environ: Mapping[str, str] | None = None) -> bool:
