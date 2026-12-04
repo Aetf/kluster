@@ -382,7 +382,9 @@ def test_rotate_carries_its_only_and_its_destination_through(dispatch: Dispatch,
     assert rotate_calls[0][0][1].path == successor
 
 
-def test_rotate_hands_the_walk_an_opener_and_a_creator_for_its_destination(dispatch: Dispatch, tmp_path: Path) -> None:
+def test_rotate_hands_the_walk_an_opener_and_a_creator_for_its_destination(
+    dispatch: Dispatch, kit: KdbxStore, tmp_path: Path
+) -> None:
     # An existing `--into` is opened the way every other command opens the
     # kit, and an absent one is created with a password asked for it; neither
     # happens until the walk asks, and the walk is what decides which.
@@ -393,8 +395,8 @@ def test_rotate_hands_the_walk_an_opener_and_a_creator_for_its_destination(dispa
     _ = destination.open(successor)
     _ = destination.create(successor)
 
-    # The one open before the walk's is the kit's own (`_Context.kit`, by `--kdbx`).
-    assert [args[0] for name, args, _ in dispatch.calls if name == 'store.from_env'] == [None, successor]
+    # The one open before the walk's is the kit's own (`_Context.kit`, at `_Context.kit_path`).
+    assert [args[0] for name, args, _ in dispatch.calls if name == 'store.from_env'] == [kit.path, successor]
     assert [args[0] for name, args, _ in dispatch.calls if name == 'store.create'] == [successor]
 
 
@@ -858,6 +860,7 @@ def _kit_in_hand(monkeypatch: pytest.MonkeyPatch, registry: escrow.Registry) -> 
         return kit
 
     monkeypatch.setattr(KdbxStore, 'from_env', from_env)
+    monkeypatch.setenv(PATH_ENV, str(kit.path))
     return kit
 
 
@@ -977,6 +980,7 @@ class _Prompts:
             return KdbxStore(path=made.path)
 
         monkeypatch.setattr(KdbxStore, 'from_env', from_env)
+        monkeypatch.setenv(PATH_ENV, str(made.path))
 
     def main(self, *argv: str, bundle: Path) -> int:
         return cli.main(['--escrow', str(self.registry.root), *argv, '--bundle-dir', str(bundle)])

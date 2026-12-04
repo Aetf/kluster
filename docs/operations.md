@@ -295,8 +295,8 @@ preview with `denydefaultprovider not registered`.
     drift run's `physical` entry fails on it. Both are the renewal
     window, not drift.
 
-    Act, from the checkout that holds the kit: `credentials derived sync
-    --only kubeconfig`. If it writes `Pulumi.k8s-base.yaml` and
+    Act, on a workstation that opens the kit (credentials.md §2.1):
+    `credentials derived sync --only kubeconfig`. If it writes `Pulumi.k8s-base.yaml` and
     `Pulumi.apps.yaml`, merge a pull request that commits both. The merge
     is the `up` of both stacks, whose Environments take no reviewer, and
     `up-k8s-base` moves the rule's threshold a year on, which resolves

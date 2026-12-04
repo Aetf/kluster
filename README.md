@@ -60,7 +60,7 @@ carries. Each passphrase is a random secret whose only recoverable
 copy is a ciphertext committed under `escrow/`, which the offline kit's recovery
 key alone opens (docs/credentials.md §2.2). The rest is read from
 `.credentials/`, a git-ignored directory in the checkout holding everything
-local this repository needs — the seed kit, the cached stack passphrase
+local this repository needs — the cached stack passphrase
 (`pulumi.passphrase`), `physical`'s passphrase (`physical.passphrase`), the state backend's client bundle, the operator passphrase (`operator.passphrase`) on a
 machine whose desktop secret store does not hold it, and the account roots'
 token files on one with no store (docs/credentials.md §4.4). `mise.toml` reads the stack passphrase and the
@@ -71,15 +71,17 @@ the operator passphrase in the desktop secret store, then that slot, then
 from one that already has it:
 
 ```sh
-# on the workstation that holds the kit; leave kit.kdbx behind unless the
-# other machine is meant to hold the offline kit too
-rsync -a --exclude kit.kdbx .credentials/ <host>:<checkout>/.credentials/
+rsync -a .credentials/ <host>:<checkout>/.credentials/
 ```
 
 The two checkouts need not sit at the same path: the connection string names no
 file, and the bundle's three certificates travel beside it as `PGSSLROOTCERT`,
 `PGSSLCERT` and `PGSSLKEY`, which `mise.toml` derives from the slot of whichever
 checkout it runs in (docs/physical/state-backend.md §3).
+
+The seed kit is not in that directory: the kit is one file in the operator's synced
+folder, and a machine that opens it sets `$KLUSTER_KDBX` to its path there
+(docs/credentials.md §2.1).
 
 On a machine that holds the kit, `credentials derived pulumi-passphrase recover`
 writes the stack passphrase's slot, `credentials derived physical-passphrase

@@ -1034,7 +1034,15 @@ def _recover_the_operator_passphrase(
         return kit
 
     monkeypatch.setattr(KdbxStore, 'from_env', classmethod(opened))
-    argv = ['--escrow', str(vault.registry.root), 'derived', escrow.row_name(escrow.OPERATOR_PASSPHRASE), 'recover']
+    argv = [
+        '--kdbx',
+        str(kit.path),
+        '--escrow',
+        str(vault.registry.root),
+        'derived',
+        escrow.row_name(escrow.OPERATOR_PASSPHRASE),
+        'recover',
+    ]
 
     assert cli.main(argv) == 0
 

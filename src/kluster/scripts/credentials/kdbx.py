@@ -55,10 +55,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-#: The seed kit (credentials.md §2.1). The default is a workstation slot in
-#: the checkout (`workstation.py`), so a machine needs no environment wiring to
-#: have one; this variable overrides it, which is how a kit kept on removable
-#: media or shared between checkouts is used.
+#: The variable naming the seed kit's path (credentials.md §2.1) where
+#: `--kdbx` does not. The kit is one file in the operator's synced folder and
+#: no checkout holds a copy, so each workstation's environment says where it is.
 PATH_ENV = 'KLUSTER_KDBX'
 
 #: Secret Service collection entries are keyed by (service, account), under
@@ -107,17 +106,20 @@ def unstore(account: str) -> None:
         raise KdbxError(f'nothing stored for {account}')
 
 
-def default_path() -> Path:
-    """Where the kit is when nobody says otherwise: `$KLUSTER_KDBX`, or the slot.
+def locate(given: Path | None = None) -> Path:
+    """The kit's path: `given` (`--kdbx`), else `$KLUSTER_KDBX`; refused where neither names one.
 
-    `workstation` is imported here rather than at module scope because it
-    raises this module's error type; the cycle is one import deep and this is
-    the only place that needs it.
+    Nothing stands behind the two. The kit lives in the operator's synced
+    folder rather than in any checkout (credentials.md §2.1), so a path
+    guessed here would be one the kit is not at, and the refusal comes before
+    any file is looked for.
     """
-    from . import workstation
-
+    if given is not None:
+        return given
     raw = os.environ.get(PATH_ENV)
-    return Path(raw).expanduser() if raw else workstation.kit_path()
+    if not raw:
+        raise KdbxError(f'no kit named: set {PATH_ENV} to its path, or pass --kdbx')
+    return Path(raw).expanduser()
 
 
 def _path(entry: str) -> list[str]:
@@ -154,10 +156,9 @@ class KdbxStore:
 
     @classmethod
     def from_env(cls, path: Path | None = None) -> KdbxStore:
-        if path is None:
-            path = default_path()
+        path = locate(path)
         if not path.is_file():
-            raise KdbxError(f'no database at {path} (pass --kdbx or set {PATH_ENV} for one held elsewhere)')
+            raise KdbxError(f'no database at {path}')
         return cls(path=path)
 
     @classmethod

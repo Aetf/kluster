@@ -209,8 +209,10 @@ the operator passphrase are looked up in the desktop secret store, then in a
 file under the checkout's own `.credentials/`, and only then in the variable
 (`kluster.lib.acquisition`, credentials.md §2), and a `credentials` command
 writes the store as well as reading it: `generate` and `recover` of the
-operator passphrase, `root remember`, `kit password remember`. The kit is a
-file in that directory too, unless `KLUSTER_KDBX` names one elsewhere.
+operator passphrase, `root remember`, `kit password remember`. The kit sits
+outside the checkout, wherever `KLUSTER_KDBX` names it (credentials.md
+§2.1), so that variable is all that leads a case to it, and the closure
+below removes it.
 
 -   **The store is closed for the whole session.** `tests/conftest.py`
     installs a `keyring` backend that refuses every call — what a machine
@@ -253,8 +255,8 @@ file in that directory too, unless `KLUSTER_KDBX` names one elsewhere.
     one.** For reads, that is what every workspace and every CI run already
     is: each slot is absent, and each reader takes the branch it takes on
     such a machine. The chain passes over the file to the variable and the
-    prompt, `KdbxStore.from_env` refuses naming the kit's path under
-    `/dev/null`, and the operator passphrase is refused as
+    prompt, `KdbxStore.from_env` refuses because no variable names the
+    kit, and the operator passphrase is refused as
     `EnvironmentRefused`, naming its slot. A write is refused by the
     operating system, which makes nothing below a device file, for root as
     for anyone: it fails as an `OSError` naming a path at or under
@@ -278,11 +280,12 @@ file in that directory too, unless `KLUSTER_KDBX` names one elsewhere.
     `physical` stack's libvirt transport does (`tests/test_homelab.py`,
     `tests/physical_installation.py`).
 -   **The live tier is the exception, declared where its opt-in lives.** A
-    drill opens and rotates the operator's kit, which is a file in the layer
-    or wherever `KLUSTER_KDBX` names it, so `tests/live/conftest.py` holds
-    every drill inside `file_layer.live()`: the running checkout's own
-    `.credentials/`, and the path variables as the process received them.
-    The kubeconfig stays closed there, since no drill reads it. Nothing is
+    drill opens and rotates the operator's kit, which is wherever
+    `KLUSTER_KDBX` names it, so `tests/live/conftest.py` holds every drill
+    inside `file_layer.live()`, which hands that variable back as the
+    process received it. The kit is the one credential a drill reads, so
+    the running checkout's `.credentials/`, the other path variables and the
+    kubeconfig stay closed there. Nothing is
     collected from there without `RUN_LIVE_DRILLS=1` (§5).
 -   **What it does not reach** is a resolution outside the test process's
     own code: a process a case starts that imports `kluster` finds its own
@@ -299,7 +302,8 @@ collected, reads the layer from a module's fixture and from cases, writes to
 it, and starts a process that follows the environment toward it, and no decoy
 comes back from any of those or is changed by them. A case in it that asks for
 `credential_files` writes and reads a layer of its own, the layer is closed
-again after that case, and inside `file_layer.live()` the decoys answer.
+again after that case, and inside `file_layer.live()` the decoy kit's path
+comes back while the layer stays closed.
 
 **Each channel is closed where it is first reached.** A variable can be read
 while a module is being *imported*, before any hook or fixture has run, so the
@@ -977,12 +981,12 @@ in sync. The command's `-n 0` overrides the workers `addopts` starts
 output and its live log reach no terminal.
 
 A drill reads its credentials from the same store the command-line entry point
-uses — for the credential drills, `KdbxStore.from_env`, on `$KLUSTER_KDBX` or
-the kit's slot in the checkout. It cannot read them from the ambient
-environment, nor take the kit's master password from the desktop secret store:
-§1.1 masks the one and closes the other for the whole process, the live tier
-included. The file layer is the one channel §1.1 opens for the drills, from
-`tests/live/conftest.py`, because the kit is read through it. Pass `-s`, so the
+uses — for the credential drills, `KdbxStore.from_env`, on `$KLUSTER_KDBX`. It
+cannot read them from the ambient environment, nor take the kit's master
+password from the desktop secret store: §1.1 masks the one and closes the other
+for the whole process, the live tier included. `KLUSTER_KDBX` is the one
+channel §1.1 opens for the drills, from `tests/live/conftest.py`, because
+the kit is found through it. Pass `-s`, so the
 password prompt reaches a terminal.
 `--log-cli-level=INFO` is what makes the run a transcript worth pasting.
 
