@@ -7,7 +7,8 @@
 # and active, the BGP daemon holding the declared peer, every network on the
 # site's delegated prefix on the /64 the last run read for it, the PD
 # lease naming that /64, the controller's UPnP answering the networks the
-# census names and no other, the overlay member online, an offline
+# census names and no other, the WAN port holding its carrier through the last
+# day, the overlay member online, an offline
 # package cache that would carry an offline boot, the base under the firmware
 # being the one the program is written for, and systemd-networkd kept from the
 # firmware's policy routing. Nothing on the device
@@ -21,12 +22,18 @@
 # BGP daemon with `vtysh -c 'show bgp neighbors <peer> json'`, a bridge's
 # addresses with `ip -6 -o addr show`, the PD lease with `awk`, the networks
 # that opt in to UPnP with a `find` through the controller's own database
-# client, the dash package with `dpkg-query -W`, and networkd's state with
+# client, the WAN port's carrier with `awk` through the kernel's log, the dash
+# package with `dpkg-query -W`, and networkd's state with
 # `ip rule show`, `networkctl list` and `systemd-analyze cat-config`.
 #
 # A healthy device gives no output and exit status 0. Otherwise it prints one
 # line per finding, each naming its playbook in physical/gateway.md §3, and
 # exits 1.
+#
+# With --state it reads the device's state alone, and leaves out the readings
+# of what the device recorded over the last day, today the WAN port's carrier:
+# a reading to hold the device to its declaration, which a past event on the
+# device is no departure from.
 #
 # With --certificates it reads nothing, and prints one line per certificate the
 # declared proxy obtains instead: the proxy's address and one name that
@@ -34,13 +41,17 @@
 set -u
 
 usage() {
-    echo "usage: $0 [--certificates]" >&2
+    echo "usage: $0 [--state | --certificates]" >&2
     exit 2
 }
+
+# Whether the readings of the device's record over the last day are made.
+record=1
 
 [ $# -le 1 ] || usage
 case ${1:-} in
 '') ;;
+--state) record= ;;
 --certificates)
     printf '%s\n'{% for line in certificates %} {{ line }}{% endfor %}
     exit 0
@@ -273,9 +284,9 @@ delegation() {
         finding "$bridge" {{ pd_leases }}" is missing" {{ playbooks.lease }}
         return 0
     fi
-    line=$(awk -v wan={{ pd_wan }} -v bridge="$bridge" '$1 == wan && $2 == bridge { print; exit }' {{ pd_leases }} | oneline)
+    line=$(awk -v wan={{ wan }} -v bridge="$bridge" '$1 == wan && $2 == bridge { print; exit }' {{ pd_leases }} | oneline)
     if [ -z "$line" ]; then
-        finding "$bridge" {{ pd_leases }}" holds no line for it on "{{ pd_wan }} {{ playbooks.lease }}
+        finding "$bridge" {{ pd_leases }}" holds no line for it on "{{ wan }} {{ playbooks.lease }}
     elif ! printf '%s\n' "$line" | awk -v want="$subnet" '
         NF == 6 && $4 == want && $5 ~ /^[0-9]+$/ && $6 ~ /^[0-9]+$/ { found = 1 }
         END { exit !found }'; then
@@ -323,6 +334,39 @@ else
     done <<EOF
 $others
 EOF
+fi
+
+# The WAN port's carrier over the last 24 hours, the period of the daily run:
+# each `link down` the kernel logged for the port in that time is a loss of
+# carrier, and every loss in it is one finding that gives each one's time in
+# UTC. The kernel's log is read with the file rotated out of it, since the day
+# can straddle a rotation; a rotated file last written before the day holds
+# nothing of it, and is not read. Each line starts with its time in RFC 3339,
+# which `date` takes to seconds since the epoch. A loss whose time `date`
+# cannot read has no place in the day or outside it, so such losses are counted
+# whatever their age, with what `date` said of the first. A kernel's log that
+# is missing is a finding too: the reading would otherwise pass on a device it
+# read nothing of. --state leaves it out.
+if [ -z "$record" ]; then
+    :
+elif [ ! -f {{ kernel_log }} ]; then
+    finding {{ wan }} {{ kernel_log }}" is missing" {{ playbooks.carrier }}
+else
+    since=$(($(date +%s) - 86400))
+    rotated=
+    [ "$(stat -c %Y {{ kernel_log }}.1 2>/dev/null || echo 0)" -lt "$since" ] || rotated={{ kernel_log }}.1
+    lost=$(cat ${rotated:+"$rotated"} {{ kernel_log }} 2>/dev/null |
+        awk -v port={{ wan }}: 'NF >= 4 && $(NF - 2) == port && $(NF - 1) == "link" && $NF == "down" { print $1 }' |
+        date -u -f - '+%s %Y-%m-%dT%H:%M:%SZ' 2>&1 |
+        awk -v since="$since" '
+            NF == 2 && $1 ~ /^[0-9]+$/ { if ($1 >= since) at = at (at == "" ? "" : ", ") $2; next }
+            NF { if (!unread++) first = $0 }
+            END {
+                if (at != "") printf "lost carrier in the last 24 hours at %s", at
+                if (unread) printf "%s%d link%s down at times date cannot read, the first: %s", (at != "" ? "; " : ""),
+                    unread, (unread == 1 ? "" : "s"), first
+            }')
+    [ -z "$lost" ] || finding {{ wan }} "$lost" {{ playbooks.carrier }}
 fi
 
 # networkd and the firmware's policy routing, read three ways. networkd under

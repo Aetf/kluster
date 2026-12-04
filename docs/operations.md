@@ -1045,8 +1045,8 @@ replacement: §3.6, and §3.7 where no member is left.
     `deploy.yml`, previews `physical` refreshed with its program run and
     `dns`, `k8s-base` and `apps` refreshed, each expecting no change,
     takes the baselines and shows each one, backs the history up once
-    more, reads `gateway-health`, takes the capacity reading and asks
-    for the go.
+    more, reads `gateway-health --state`, takes the capacity reading and
+    asks for the go.
 
     The history is backed up once more after its baseline is read, so
     the backup a rebuild restores holds at least the baseline's rows.
@@ -1084,15 +1084,17 @@ replacement: §3.6, and §3.7 where no member is left.
 
     Disabling `deploy.yml` stops the chain and undoes no write already
     made, which makes it a freeze: a merge, a Renovate automerge among
-    them, would otherwise run the chain against a half-built cluster. Every preview exits 0,
-    and a diff stops the run: it starts converged, so that every later
-    diff is its own. `gateway-health` is clean (physical/gateway.md
-    §1.6). A deliberate run then takes §3.4's capacity reading, which
-    the operator pastes at the drill's prompt, and goes only if every AD
-    passes and the reading holds a line for the AD of every instance in
-    state; otherwise it waits for another day, with nothing changed but
-    the workflow and the two backup schedules, which are enabled and
-    resumed again.
+    them, would otherwise run the chain against a half-built cluster.
+    Every preview exits 0, and a diff stops the run: it starts
+    converged, so that every later diff is its own.
+    `gateway-health --state` is clean (physical/gateway.md §1.6): the
+    device holds what is declared, whatever it recorded over the last
+    day, since nothing the drill changes reaches it. A deliberate run
+    then takes §3.4's capacity reading, which the operator pastes at the
+    drill's prompt, and goes only if every AD passes and the reading
+    holds a line for the AD of every instance in state; otherwise it
+    waits for another day, with nothing changed but the workflow and the
+    two backup schedules, which are enabled and resumed again.
 
     **On the go, the peak recorder starts** (§8.5), in a terminal of its
     own at the root of the checkout, which outlives the sitting, and
@@ -1140,7 +1142,8 @@ replacement: §3.6, and §3.7 where no member is left.
     their boot volumes print `TERMINATED`; `credentials derived
     oci-physical read` reads `kluster-vip1` as `lifetime=RESERVED
     assigned=-` and `kluster-hath-cache` as `AVAILABLE attached-to=-`;
-    `gateway-health` is still clean. From here the way is forward only.
+    `gateway-health --state` is still clean. From here the way is
+    forward only.
 
     **Step 4: the state records the loss.** `drill rebuild 4` refreshes,
     running the program, the three instances, the secondary private IP,
@@ -1373,8 +1376,8 @@ replacement: §3.6, and §3.7 where no member is left.
         one run each; and no node reports `DiskPressure` through any of
         them.
     4.  **Nothing outside changed:**
-        -   `gateway-health` is clean at step 0, after step 3 and after
-            step 9;
+        -   `gateway-health --state` is clean at step 0, after step 3
+            and after step 9;
         -   `physical`'s refreshed preview is clean, the gateway, the
             overlay's members, routes, rules and DNS, and the backup
             bucket included, and `outside` equals the baseline;
