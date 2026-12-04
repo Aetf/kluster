@@ -1,10 +1,10 @@
 name: noop-automerge
 
 # Merges a pull request with nobody reading it, and only one of a single
-# shape: every path it changes is on the **allow-list** in `classify`, and a
-# preview of every stack a pull request can preview comes back empty. Every
-# other pull request waits for a human -- a path the list does not name, a
-# fork's, one labeled `expect-changes`.
+# shape: every path it changes is on the **allow-list** `classify` holds it
+# to, and a preview of every stack a pull request can preview comes back
+# empty. Every other pull request waits for a human -- a path the list does
+# not name, a fork's, one labeled `expect-changes`.
 #
 # Its own workflow rather than a step in preview.yml, which runs for every PR
 # and only reports: "this may merge without a human" deserves its own trigger,
@@ -95,15 +95,15 @@ name: noop-automerge
 # regeneration of anything. `uv.lock` is on the list in its own right, and the
 # pull request merges behind the same zero-diff preview as any other.
 #
-# **That equality is of parsed documents, not of the diff**, and the step
-# below decides it from three inputs and nothing else: the author, the base
-# SHA and the head SHA. A hunk test would answer for the lines around the
-# block as readily as for the block. So both revisions are read through the
-# API -- `classify` has no checkout -- parsed, stripped of `packages`, and
-# compared with their keys sorted. A comment does not count, and neither does
-# a reordering of keys; an edit to any other key does. `versions:` is the key
-# that matters: a pin there is what a stack program reads, so a bump that
-# moved one is a change to what gets deployed, and it keeps the human route.
+# **That equality is of parsed documents, not of the diff**, and `classify`
+# decides it from three inputs and nothing else: the author, the base SHA and
+# the head SHA. A hunk test would answer for the lines around the block as
+# readily as for the block. So both revisions are read through the API rather
+# than from the checkout, parsed, stripped of `packages`, and compared as
+# documents. A comment does not count, and neither does a reordering of keys;
+# an edit to any other key does. `versions:` is the key that matters: a pin
+# there is what a stack program reads, so a bump that moved one is a change to
+# what gets deployed, and it keeps the human route.
 #
 # **A person's edit to the recipe keeps the human route as well**, even when
 # it is packages-only: an added entry is a new provider, and a pin moved by
@@ -125,13 +125,12 @@ name: noop-automerge
 # `expect-changes` is safe against the same hole only because it runs the other
 # way -- it can stand the merge down and can never let one through.
 #
-# **The login is in the census `conventions/forge.py` carries, and a test holds
-# this file to it.** A login a workflow branches on and nothing declares makes
-# the condition silently dead: the comparison is never true, the route is never
-# taken, and nothing anywhere reports that. The same census carries every label
-# a workflow reads, for the same reason. The literal is written once -- in
-# `env` below -- because two spellings are two things to get wrong, and the
-# same test holds it to that one place.
+# **The login is the census's, `conventions.forge.RENOVATE`, which `classify`
+# compares against by import.** A login a workflow branches on and nothing
+# declares makes the condition silently dead: the comparison is never true, the
+# route is never taken, and nothing anywhere reports that. The same census
+# carries every label a workflow reads, for the same reason, and a test holds
+# this file's to it.
 #
 # **The verdict is about one head, and the merge is of that head.** The run
 # was started for the event's head, `prove` checks out that event's merge
@@ -177,11 +176,9 @@ env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   GH_REPO: ${{ github.repository }}
   PR: ${{ github.event.pull_request.number }}
-  # Who opened the pull request, and the one login the admission admits. The
-  # literal is written here and nowhere else in this file (see the header);
-  # `conventions.forge.RENOVATE` is the census that holds it.
+  # Who opened the pull request, which the admission holds to
+  # `conventions.forge.RENOVATE` (see the header).
   AUTHOR: ${{ github.event.pull_request.user.login }}
-  RENOVATE: renovate[bot]
   # The head this run was started for: what `classify` holds the pull request
   # to, and the only head the merge may land (see the header).
   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -193,169 +190,28 @@ jobs:
     outputs:
       noop: ${{ steps.classify.outputs.noop }}
     steps:
-      # No checkout: every input is read through the API, and a job whose
-      # entire output is a verdict has no reason to put an untrusted head on
-      # disk.
-      #
-      # The admission the header describes, decided from the author and the two
-      # revisions and nothing else -- which is what lets the same script be run
-      # against a pair of real commits from a workstation. `yq` is on the
-      # runner image; the JSON it writes carries no comments, and
-      # `sort_keys(..)` makes two documents that differ only in the order of
-      # their keys compare equal.
-      #
-      # Every read is guarded rather than assumed: the author test comes first,
-      # so a pull request that is not renovate's costs no API call and a fork's
-      # head is never fetched; and each revision is read into a variable of its
-      # own, because a `gh api` that failed inside a `[ "$(...)" = "$(...)" ]`
-      # would compare two empty strings and admit the pull request. Under
-      # `set -euo pipefail` an assignment that fails ends the step, the job's
-      # outputs are never written, and the merge job's `if` is false.
-      - name: Is this a renovate bump of the packages block
-        id: recipe
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          recipe() {
-            gh api "repos/$GH_REPO/contents/Pulumi.yaml?ref=$1" \
-              --header 'Accept: application/vnd.github.raw' \
-            | yq --output-format=json --indent=0 'del(.packages) | sort_keys(..)'
-          }
-          if [ "$AUTHOR" != "$RENOVATE" ]; then
-            echo 'admit=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          base=$(recipe "$BASE_SHA")
-          head=$(recipe "$HEAD_SHA")
-          admit=false
-          if [ "$base" = "$head" ]; then
-            admit=true
-          fi
-          echo "admit=$admit" >> "$GITHUB_OUTPUT"
+      # `kluster.scripts.noop_automerge` decides, and says why in its log; the
+      # allow-list and the admission are written there and nowhere else (the
+      # header says why each entry is on the list and nothing else is). The
+      # job carries no environment of this project's, so the script runs by
+      # path under the runner's own `python3`, from a sparse checkout of
+      # `src/kluster`: the script and the conventions it imports. It is
+      # the event's merge commit, as `prove`'s is: the pull request already
+      # supplies this workflow, so running its script too trusts it with
+      # nothing more. Every other input is read through the API.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          sparse-checkout: src/kluster
 
       - name: Classify the PR
         id: classify
         env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           # Escape hatch: label a PR `expect-changes` when a bump is *supposed*
           # to move resources. Such a PR wants human eyes on the diff.
           OVERRIDE: ${{ contains(github.event.pull_request.labels.*.name, 'expect-changes') }}
           FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
-          ADMIT: ${{ steps.recipe.outputs.admit }}
-          # The allow-list, and the only place it is written (the header says
-          # why each entry is here and why nothing else is). One bash pattern
-          # per line, matched against the whole path, where `*` crosses `/`:
-          # `sdks/**` is every file under `sdks/`. `ALLOWED` is the list for
-          # every pull request; `WITH_THE_BUMP` joins it only when the step
-          # above admitted the pull request and `Pulumi.yaml` is among the
-          # paths it changes -- renovate's packages-only bump, beside the
-          # regeneration it carries.
-          ALLOWED: |
-            uv.lock
-          WITH_THE_BUMP: |
-            Pulumi.yaml
-            sdks/**
-          # Which of the two a path off the list was refused for, written as
-          # the step's `reason` output beside `noop=false`: on neither list,
-          # or on `WITH_THE_BUMP` in a pull request that is not the bump.
-          NOT_LISTED: not-listed
-          BUMP_ONLY: bump-only
-        run: |
-          set -euo pipefail
-          if [ "$FORK" = 'true' ] || [ "$OVERRIDE" = 'true' ]; then
-            echo 'noop=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # The complete list, which `gh pr view --json files` is not: it
-          # answers with the API's first page, at most a hundred paths, and
-          # says nothing about the rest, so a pull request carrying a hundred
-          # early-sorting paths hides every path after them from the test
-          # below. `--paginate` walks the pages, and the `--jq` filter runs on
-          # each of them, so the output is one line per entry however many
-          # pages there were; `per_page` decides only how many requests that
-          # is.
-          #
-          # **An entry is a change, and a rename is one entry with two paths.**
-          # The API reports a rename once, with the new path in `filename` and
-          # the old one in `previous_filename`, and `changedFiles` counts it
-          # once. A test that read `filename` alone would never see the old
-          # path, so a rename from anywhere into `sdks/` would delete a file
-          # off the list unread. So each line carries both paths, tab-separated
-          # -- `@tsv` escapes a tab or a newline inside a name, which keeps an
-          # entry on one line and the count a count of entries -- and each is
-          # held to the list below.
-          #
-          # Each read lands in a variable of its own and the list is counted,
-          # because every way this can go wrong goes wrong the same way: a
-          # short list still passes the test below. So a read that failed
-          # refuses, an empty list refuses, and a count that does not match the
-          # number the pull request itself reports refuses -- naming both
-          # numbers, a log being the only reader there is.
-          if ! files=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files?per_page=100" \
-              --jq '.[] | [.filename, (.previous_filename // "")] | @tsv') \
-            || ! reported=$(gh pr view "$PR" --json changedFiles,headRefOid --jq '.changedFiles, .headRefOid'); then
-            echo 'The changed paths could not be read; not a candidate.'
-            echo 'noop=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          changed=
-          head=
-          { read -r changed; read -r head; } <<<"$reported" || true
-          # Read after the list, so a head that still matches is the head the
-          # list describes.
-          if [ "$head" != "$HEAD_SHA" ]; then
-            echo "The pull request's head is '$head', not $HEAD_SHA, which this run is for; not a candidate."
-            echo 'noop=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Compared as strings: `-ne` on a count that is not a number is a
-          # test error, which an `if` reads as false and walks past, where a
-          # string that differs refuses by construction.
-          seen=$(grep -c . <<<"$files" || true)
-          if [ "$seen" = 0 ] || [ "$seen" != "$changed" ]; then
-            echo "Read $seen of the $changed changed paths; not a candidate."
-            echo 'noop=false' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Whether a path matches a pattern of a list. The pattern is unquoted
-          # on purpose: quoted, `[[ == ]]` compares it as a literal string and
-          # `sdks/**` matches nothing.
-          matches() {
-            local pattern
-            while IFS= read -r pattern; do
-              if [ -n "$pattern" ] && [[ $1 == $pattern ]]; then
-                return 0
-              fi
-            done <<<"$2"
-            return 1
-          }
-          # The pull request is renovate's packages-only bump when the step
-          # above admitted it and it changes `Pulumi.yaml` itself. `@tsv`
-          # writes a path that has no previous one as the path and a tab.
-          allowed=$ALLOWED
-          if [ "$ADMIT" = 'true' ] && grep -q $'^Pulumi\\.yaml\t' <<<"$files"; then
-            allowed+=$'\n'$WITH_THE_BUMP
-          fi
-          # Every path is on the list -- both of a rename's -- or the pull
-          # request is the human route, and the log says which path and why.
-          while IFS=$'\t' read -r path previous; do
-            for candidate in "$path" ${previous:+"$previous"}; do
-              if matches "$candidate" "$allowed"; then
-                continue
-              fi
-              if matches "$candidate" "$WITH_THE_BUMP"; then
-                echo "$candidate is on the allow-list only in renovate's packages-only bump of Pulumi.yaml, which this pull request is not; not a candidate."
-                echo "reason=$BUMP_ONLY" >> "$GITHUB_OUTPUT"
-              else
-                echo "$candidate is not on the allow-list; not a candidate."
-                echo "reason=$NOT_LISTED" >> "$GITHUB_OUTPUT"
-              fi
-              echo 'noop=false' >> "$GITHUB_OUTPUT"
-              exit 0
-            done
-          done <<<"$files"
-          # Last, and the only line that writes it: see the merge job's `if`.
-          echo 'noop=true' >> "$GITHUB_OUTPUT"
+        run: python3 -I -S src/kluster/scripts/noop_automerge.py
 
   prove:
     needs: classify
@@ -390,12 +246,12 @@ jobs:
   merge:
     needs: [classify, prove]
     # `prove` ran, and every entry of its matrix proved an empty preview.
-    # `classify` writes `noop=true` as the last line of a `set -euo pipefail`
-    # script, so no path through it that ends early writes that value; a
-    # `classify` that failed outright skips `prove`, and a skipped `prove` is
-    # not a success. A draft is excluded because `pull_request`/`opened` fires
-    # for one while `gh pr merge` refuses it -- without this the route would
-    # produce a red job rather than a merge.
+    # `classify` writes `noop=true` only once its verdict is a candidate, and
+    # a run of it that fails writes no `noop` at all; a `classify` that failed
+    # outright skips `prove`, and a skipped `prove` is not a success. A draft
+    # is excluded because `pull_request`/`opened` fires for one while `gh pr
+    # merge` refuses it -- without this the route would produce a red job
+    # rather than a merge.
     if: >-
       github.event.pull_request.draft == false
       && needs.classify.outputs.noop == 'true'

@@ -971,8 +971,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     compared **parsed**, not by hunk, so a comment and a reordering of
     keys do not count while an edit to any other key does, `versions:`
     above all. A person's edit to the recipe is a new provider, a design
-    change, and keeps the human route. `classify` has no checkout and
-    reads both revisions through the API. The admission rests on
+    change, and keeps the human route. `classify` reads both revisions
+    through the API rather than from its checkout. The admission rests on
     `checks` rather than on a second judgment of its own: `checks`
     already holds each `sdks/<name>` to the block and `uv.lock` to the
     tree, so "regenerated cleanly" is a required check. The bump then
@@ -1418,7 +1418,10 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     is the generator's recipe rather than stack configuration (the
     bridged-SDK bullet above), together with the `sdks/` that bump
     regenerates. The list is written
-    once, in the workflow's `classify` step. A candidate merges only
+    once, in `kluster.scripts.noop_automerge`, which `classify` runs by
+    path from a sparse checkout of `src/kluster` under the runner's own
+    `python3`, since the job has no environment of this project's. A
+    candidate merges only
     behind the zero-diff proof, and an `expect-changes` label opts a
     pull request out of the whole path. **Every other path waits for a
     human, and the list is short because of what a deny-list misses**:
