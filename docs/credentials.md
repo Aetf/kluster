@@ -1121,8 +1121,8 @@ delivers it into the `dns` stack's configuration, and the stack's
 `AdGuardConfiguration` makes it the account of an instance started with no
 configuration file, through that instance's own first-run setup, which
 computes the hash itself (declarative/dns.md §3). Both instances
-answer to the same login, because the stack configures alice and bob
-directly rather than through a synchronizer. The account then lives in
+answer to the same login, because the stack configures each of them
+with it. The account then lives in
 each instance's own `AdGuardHome.yaml`, state the device keeps, and in
 no second store: `physical` gives a resolver machine no configuration
 file (physical/gateway.md §1). So a rotation is the command and then a

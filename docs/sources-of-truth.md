@@ -45,7 +45,7 @@ Column 5 names issues in the ops repository, where the drift is tracked.
 | Row | Domain | (1) Live source of truth today | (2) Stack · apply state | (3) Tracker until the flip · what "take" means | (4) Flip → retirement | (5) Known drift |
 |---|---|---|---|---|---|---|
 | R1 | `dns` · the Cloudflare zones: base records, mail with DKIM, the `*.zt` block, `legacy.py`'s application records, anchors, CAA, DNSSEC | the `dns` stack, applied as column 3 gives it. Aetf/dns is archived and declares nothing: its pointer commit `fe7cc03` removed `dnsconfig.js` and every workflow, and it holds no secret (G5; note N1) | `dns` · **applied by the deploy chain.** Its first `up` ran on 2026-11-15 from the operator's checkout (physical/gateway-cutover.md §8.2) and reported 57 created, 67 updated and 55 deleted, the deletes being the records note N1 lists, the set B6 printed before it. A second `up`, from `main` once Aetf/kluster#708 declared a TXT over 255 characters and an SRV's priority as Cloudflare reads them back, followed it, and every merge applies the stack since physical/gateway-cutover.md §8.3 armed the chain (§3). On 2026-11-15, once physical/gateway-cutover.md §8.4 had published the last DS record, the stack against the zones (`pulumi preview --stack dns --refresh --expect-no-changes`) exited 0 with `139 unchanged`: Cloudflare reads every `ZoneDnssec` back `active` (`kluster-ops#75`). B1 and B3 have not been taken since | none: flipped. A change is a pull request to `components/dns/` or the conventions it reads, and the merge applies it (§3) | flipped by `kluster-ops#75`'s `dns` first `up` (physical/gateway-cutover.md §8.2) → `kluster-ops#7`: Aetf/dns's pointer commit and its archive, and the revocation at Cloudflare of the token its workflow held (note N1) | none known |
-| R2 | `dns` · the AdGuard pair's whole configuration: the rule list each instance answers from, the DNS server's settings, the filter lists, the persistent clients, the filtering, query-log and statistics settings, and each instance's account | the `dns` stack, applied as column 2 gives it. Nothing else writes either instance: adguardhome-sync is removed from the homelab host (note N2), and `gateway-backup-pull` copies the controller's autobackups alone (physical/gateway.md §1.6, Aetf/homelab-ops@ccd8fe8) | `dns` · **applied by the deploy chain**, one `ResolverConfiguration` per instance (declarative/dns.md §3). Its first write is the `up-dns` of deploy run 44966812013, on the merge of Aetf/kluster#454 on 2026-11-22, with U6 taken again just before it as the record of what that write replaced: on both instances 92 user rules, 6 filter lists, 1 client and 0 rewrites. `kluster-ops#223`'s drill followed it, and after its last step `ci-stack dns preview --refresh --diff` reported 153 unchanged with no `[diff: …]` (2026-11-22). B3 has not been taken since | none: flipped. A change is a pull request to `components/dns/` — a rule as a row of a derivation the list is rendered from, a setting in `resolver_settings.py` — and the merge applies it (§3). Every rule the instances answer from is declared, the `lan.ucw.phd` names among them until their application migrates (rule 4). The Bilibili steering is paused and declared nowhere (`kluster-ops#513`) | flipped by the merge of Aetf/kluster#454, with adguardhome-sync stopped (note N2), and drilled by `kluster-ops#223` → adguardhome-sync's unit, env file and image removed from the homelab host, and the pull's AdGuard transfer removed (Aetf/homelab-ops@ccd8fe8) | `kluster-ops#507`; `kluster-ops#513`; `kluster-ops#514` |
+| R2 | `dns` · the AdGuard pair's whole configuration: the rule list each instance answers from, the DNS server's settings, the filter lists, the persistent clients, the filtering, query-log and statistics settings, and each instance's account | the `dns` stack, applied as column 2 gives it. Nothing else writes either instance (note N2), and `gateway-backup-pull` copies the controller's autobackups alone (physical/gateway.md §1.6, Aetf/homelab-ops@ccd8fe8) | `dns` · **applied by the deploy chain**, one `ResolverConfiguration` per instance (declarative/dns.md §3). Its first write is the `up-dns` of deploy run 44966812013, on the merge of Aetf/kluster#454 on 2026-11-22, with U6 taken again just before it as the record of what that write replaced: on both instances 92 user rules, 6 filter lists, 1 client and 0 rewrites. `kluster-ops#223`'s drill followed it, and after its last step `ci-stack dns preview --refresh --diff` reported 153 unchanged with no `[diff: …]` (2026-11-22). B3 has not been taken since | none: flipped. A change is a pull request to `components/dns/` — a rule as a row of a derivation the list is rendered from, a setting in `resolver_settings.py` — and the merge applies it (§3). Every rule the instances answer from is declared, the `lan.ucw.phd` names among them until their application migrates (rule 4). The Bilibili steering is paused and declared nowhere (`kluster-ops#513`) | flipped by the merge of Aetf/kluster#454, with adguardhome-sync stopped (note N2), and drilled by `kluster-ops#223` → adguardhome-sync's unit, env file and image removed from the homelab host, and the pull's AdGuard transfer removed (Aetf/homelab-ops@ccd8fe8) | `kluster-ops#507`; `kluster-ops#513`; `kluster-ops#514` |
 | R3 | `physical` · the cloud fleet in compartment `kluster-physical` (network, nodes, load balancer, addresses, volumes, guardrails) and the Talos day-1 chain | the `physical` stack | `physical` · **applied**, by hand at bring-up and by the deploy chain on every merge since 2026-11-15 (§3). Step 5's first form passed on 2026-11-14: its last `up` reported `212 unchanged` and wrote every output, with the three control planes on Talos v1.13.9 and etcd at three members (`kluster-ops#75`). After the ceremony's last apply, on 2026-11-15, a preview reported `211 unchanged` (`kluster-ops#75`). B1, B2 and the console read of OCI (O1) were not taken | none: flipped. A change is a pull request to the `physical` program or the conventions it reads, and the merge applies it once the `physical` Environment's reviewer approves (§3) | flipped by step 5's first form (physical/gateway-cutover.md §5, `kluster-ops#75`) → none | none known |
 | R4 | `physical` · the homelab's libvirt objects: the pool on the `nodatacow` subvolume, and the worker's volume, seed and domain | the `physical` stack. The host preparation under them is aconfmgr's, and applied (physical/homelab-host.md, status) | as R3: step 5's first form created the pool and the worker's volume, seed and domain, and the worker runs Talos v1.13.9 at `192.168.70.10`. Its disk was grown to 60 GB by hand on the host (`kluster-ops#751`). Beside them the host holds the domain `haos` and the pool `images` (H3) | none: flipped. The host preparation stays aconfmgr's for good, and a pool defined there would fail an apply (physical/homelab-host.md §4) | flipped by the same run as R3 → none. Growth of the worker's disk to the end state is the host-side procedure of physical/homelab-host.md §1 | none known |
 | R5 | `physical` · the gateway's device state: boot chain, units, `nspawn` settings and machines, `caddy`, authorized keys, device secrets, root filesystems. The ZeroTier machine is new | the `physical` stack, since the cutover window of 2026-11-05: it writes the device's boot chain, units, machines and their settings, and names each machine's root filesystem by the digest the device pulls (physical/gateway.md §1). gw-config is frozen (note N3) | `physical` · **applied**: the window's targeted run moved the live container state under the declared paths on 2026-11-05, after which four machines ran with their links and settings files as declared and `check-gateway` reported healthy (`kluster-ops#75`). R3's later runs include the device, and the deploy chain applies it on every merge since 2026-11-15 (§3) | none: flipped. A change is a pull request to `components/gateway/` or `conventions.gateway`, and the merge applies it once the `physical` Environment's reviewer approves (§3) | flipped by the window of physical/gateway-cutover.md (`kluster-ops#75`), after which gw-config is frozen (note N3) → `kluster-ops#79` (physical/gateway-cutover.md §7's removal commits) | none known. The Bilibili steering left the live `Caddyfile` with the window (`kluster-ops#508`), and `kluster-ops#513` decides whether it returns as a declaration |
@@ -133,19 +133,15 @@ program no longer declares, which the next `up` deletes.
 **N2. Nothing but the `dns` stack writes either resolver.** The
 synchronizer that copied alice's configuration to bob is removed from
 the homelab host, with its unit, env file and image (`kluster-ops#223`),
-and `bili-cdn-probe`'s timer is disabled, its login gone with that env
-file (`kluster-ops#513`).
+and `bili-cdn-probe` writes neither resolver
+(Aetf/homelab-ops@d8d0166).
 
 **N3. After the cutover window nothing runs `deploy.sh`.** Its
 `rsync` calls carry `--delete` into `/data/on_boot.d/`,
 `/data/custom/units/` and both `nspawn` directories, which would
-overwrite the declared files. Nor does anything run `check-gw`, whose
-`deploy.sh --check` would report the declared layout as drift and tell
-its reader to push the old one back: the window's step 0 disabled its
-daily timer (physical/gateway-cutover.md §4), and `check-gateway` has
-run the daily check in its place since the last check of
-physical/gateway-cutover.md §5. Removing `check-gw` from homelab-ops
-and yadm is part of `kluster-ops#79`.
+overwrite the declared files. The daily check of the device is
+`check-gateway`, which holds it to the declared layout and has run since
+the last check of physical/gateway-cutover.md §5.
 
 **N4. An application flips in two merges, its land and its cut**
 (declarative/dns.md §6, migration.md §0 rule 1). The land wires its
@@ -441,15 +437,13 @@ for r in $(mise x uv -- uv run python -c 'from kluster import conventions as c; 
   for e in status dns_info access/list filtering/status safebrowsing/status parental/status safesearch/status blocked_services/get clients querylog/config stats/config rewrite/list rewrite/settings tls/status dhcp/status; do
     ag "$a" "$e" > "$R/$n-${e//\//_}.json" || echo "$n $e failed"
   done
-  ssh gw "cat /data/custom/machines/$n/state/AdGuardHome.yaml 2>/dev/null || cat /data/$n/AdGuardHome.yaml" > "$R/$n-AdGuardHome.yaml"
+  ssh gw "cat /data/custom/machines/$n/state/AdGuardHome.yaml" > "$R/$n-AdGuardHome.yaml"
 done
 ```
 
 -   **U6** is a GET to every endpoint the `dns` stack's resources read,
     and to the rewrite list, TLS and DHCP besides, then a `cat` of each
-    instance's file, at the machine's state directory or, on the layout
-    before the cutover window and after a rollback, at the path gw-config
-    deploys. The login is read
+    instance's file in the machine's state directory. The login is read
     out of the stack's configuration as C0 reads the zones token, goes
     to `curl` on standard input rather than on its command line, and is
     tried once per instance before anything else: an instance blocks an
@@ -517,7 +511,7 @@ mise x -- gh run list --repo Aetf/kluster-code --workflow pulumi-deploy.yml --li
 # H1
 (cd ~ && GIT_OPTIONAL_LOCKS=0 yadm status --porcelain -- .config/gw-config .config/aconfmgr .config/containers/systemd .config/systemd/user)
 # H2
-systemctl list-units --all --no-pager 'qbittorrent-nox@*' 'k3s*'; systemctl --user list-units --all --no-pager 'adguardhome-sync*' 'seedwatch*' 'thread-dashboard*' 'kluster-state-backend*' 'check-gw*' 'gw-backup*' 'check-gateway*' 'gateway-backup*' 'dmarc-check*'
+systemctl list-units --all --no-pager 'qbittorrent-nox@*' 'k3s*'; systemctl --user list-units --all --no-pager 'seedwatch*' 'thread-dashboard*' 'kluster-state-backend*' 'gw-backup*' 'check-gateway*' 'gateway-backup*' 'dmarc-check*'
 # H3
 virsh -r -c qemu:///system list --all; virsh -r -c qemu:///system pool-list --all --details
 # H4

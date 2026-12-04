@@ -2090,9 +2090,12 @@ what holds it now:
 
 Nothing reads or writes `~/.config/gw-config` once the old check is
 gone, so the directory is deleted whole then, and its `backups/` stays
-in yadm's history. **The UniFi autobackup relocated before the window**
-(§3): it is the recovery path for everything the controller holds that
-no declaration covers — device adoption, system settings, admin
+in yadm's history. **Done on 2026-12-04** for its AdGuard part: the
+resolvers' settings files and `backups/adguard-*` are deleted
+(`kluster-ops#1116`).
+**The UniFi autobackup relocated before the window** (§3): it is the
+recovery path for everything the controller holds that no declaration
+covers — device adoption, system settings, admin
 accounts — so it outlives the repository that happened to store it, and
 `gateway-backup-pull` keeps it in `~/.config/gw-backups`.
 
@@ -2105,17 +2108,19 @@ each tree go with it.
 **The reconciler that calls that recipe retires with it, and the old
 check with them.** `bin/check-gw` and `bin/autodeploy-containers` live in homelab-ops
 and their timers in yadm, so their removal is made of edits outside
-this repository, under `kluster-ops#79`:
+this repository:
 
--   homelab-ops drops `bin/check-gw`, and drops the three gateway
-    targets, `adguard-alice`, `adguard-bob` and `caddy`, from
-    `bin/autodeploy-containers`, retiring that script once no target is
-    left;
+-   homelab-ops drops `bin/check-gw` and `bin/autodeploy-containers`;
 -   the yadm `##h` alternates of `check-gw.timer`,
     `autodeploy-containers.timer` and their services go with the
     scripts;
 -   the homelab-ops pin in yadm's mise configuration moves to the commit
-    that carries the change.
+    that carries the change, in the same sitting.
+
+**Done on 2026-12-04**: homelab-ops drops both scripts
+(Aetf/homelab-ops@d8d0166), the pin in yadm's mise configuration names
+that commit, and the units and timers are gone from yadm
+(`kluster-ops#1116`).
 
 **This document retires with the old trackers' removal commits.** It
 describes a move that happens once and the bring-up steps that follow
