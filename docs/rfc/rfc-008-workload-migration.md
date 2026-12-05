@@ -314,6 +314,12 @@
     workload bounds are readings that `perf gate` judges and the
     `k8s-base` alerts read at the same bounds, so §5.9's standing
     signals alert between soaks too.
+*   **Updated:** 2026-12-05. §3.6's rollback after the land releases
+    in state each resource the land declared protected before the
+    revert, and a backed claim's restic repository takes a land
+    generation, raised by a land retried after a revert as a database's
+    server name is (§4.2, `conventions.volsync_repo_path`). The
+    database's generation is its land generation (§3.6, §4.3).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -747,7 +753,7 @@ slices of §10 carry them.
 | Where it fails | The rollback |
 | --- | --- |
 | Before the land merges | Revert the stop in kluster-code; nothing here changed |
-| After the land, before the cut | Revert the land: `apps` deletes the workload, and no record or rewrite was ever published. Then revert the stop |
+| After the land, before the cut | Release in state every resource the land declared protected, which a revert's `up-apps` cannot delete: a protected claim, a backed claim's restic password and a database's CNPG `Cluster`, each with `mise x -- pulumi state unprotect --stack apps --yes '<urn>'`, its URN read from `mise x -- pulumi stack --stack apps --show-urns`, as the last step before the revert's apply, since an apply of `apps` in between sets the protection again. Then revert the land: `apps` deletes the workload and those resources, and no record or rewrite was ever published. Then revert the stop |
 | After the cut | Revert the cut in one merge, so that the row is held again, and its legacy records are back in the same commit, as §3.3's relation requires. Its first run fails in `up-dns`, on Cloudflare's refusal to recreate a record beside the application's, while `up-k8s-base` and `up-apps`, which run whatever that result, delete the application's record. A re-run of the chain then recreates the legacy record. Then revert the stop |
 | After a growth of the worker | The window reversed (§6.4), before the legacy application can start |
 
@@ -765,12 +771,16 @@ back.** Rule 1's rollback restarts the legacy application on its own
 data, which the stop left intact, and that is the rollback's cost for
 each application with state; each wave names its own.
 
-**A database whose land is reverted is landed again under a new server
-name.** Its first land archived to the bucket, and barman refuses to
-archive into a server's path that already holds an archive; emptying it
-would hide the first attempt's archive (a delete is a hide here,
-storage.md §4), so the retry's cluster takes the next generation of its
-server name instead (§4.3).
+**A database or a backed claim whose land is reverted is landed again
+under a new generation.** Its first land archived to the bucket, and
+barman refuses to archive into a server's path that already holds an
+archive; emptying it would hide the first attempt's archive (a delete is
+a hide here, storage.md §4), so the retry's cluster takes the next
+land generation of its server name instead (§4.3). A backed claim's first
+land initialized its restic repository under the password the revert
+deleted, and restic opens a repository under that password alone, so
+the retry's claim takes the next land generation of its repository's
+path (§4.2).
 
 --------------------------------------------------------------------------------
 
@@ -1649,7 +1659,8 @@ canary cluster-infra.md §2 requires lands with Authelia's component
 *   **A class** emits, beside the claim, a VolSync `ReplicationSource`
     with the restic mover and `copyMethod: Direct`, since `local-path`
     has no snapshots, scheduled by the class, to the repository at
-    `conventions.volsync_repo_path`. It generates the repository's
+    `conventions.volsync_repo_path`, whose land generation a land
+    retried after a revert raises (§3.6). It generates the repository's
     password into state, as credentials.md §3 says it does, and its
     repository Secret is a SealedSecret under the claim's base name that
     carries the namespace's sealed writer key (§4.6) with the password
@@ -1687,8 +1698,8 @@ bucket leaves a snapshot behind it. The `rsync-tls` mover needs no bucket,
 repository or credential: a source and a destination copy claim to claim
 over a Service on port 8000.
 
-So a claim's name and its restic source's carry a generation, as §4.3's
-server name does, while the repository Secret, path and password stay
+So a claim's name and its restic source's carry a generation, the move
+generation, while the repository Secret, path and password stay
 keyed by the base name, and `claim` takes `moving_to=<node label>`,
 under any retention. A move is three steps:
 
@@ -1833,8 +1844,8 @@ barman plugin, with the legacy credential ported as a namespace-wide
 ciphertext (§4.6) — migration.md §3's "barman restore, not dump/restore
 reinvention", against the store the legacy cluster actually writes. The
 recovery runs once, at the land; the cluster then archives to the
-backup bucket under the new layout, with its server name carrying a
-generation, so that a land retried after a revert archives to a path of
+backup bucket under the new layout, with its server name carrying its
+land generation, so that a land retried after a revert archives to a path of
 its own (§3.6). The legacy store is read by nothing after the cut.
 Whether the plugin recovers a backup that the legacy in-tree archiver
 wrote is a live reading (immich's, §5.6).

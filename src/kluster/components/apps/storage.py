@@ -18,11 +18,15 @@ Two calls, and a class for a node volume that is not a call at all
 
 **A backed claim** carries a VolSync `ReplicationSource` with the restic mover,
 `copyMethod: Direct` since `local-path` has no snapshots, to the repository at
-`conventions.volsync_repo_path` of its namespace and its base name. The
-repository's password is generated into state, and its Secret is a SealedSecret
-under the base name that carries the namespace's sealed writer key, with the
-password and the repository in its template: in state, and in clear in the
-SealedSecret object, which is the residual the security audit records.
+`conventions.volsync_repo_path` of its namespace, its base name and its land
+generation. The repository's password is generated into state, and its Secret
+is a SealedSecret under the base name that carries the namespace's sealed
+writer key, with the password and the repository in its template: in state,
+and in clear in the SealedSecret object, which is the residual the security
+audit records. The password is protected, since restic opens a repository
+under no other password, and a land retried after a revert, whose password is
+a new one, raises the land generation and starts a repository of its own
+beside the first land's (storage.md §3.3, §5).
 
 **A backed claim declares its embedded databases, and is drilled weekly.**
 `backed` takes the databases the claim holds (`Database`, an `Engine` and a
@@ -76,8 +80,9 @@ class. A mover carries no class: VolSync gives it labels alone. Nor
 does a spot-restore, which writes to no claim.
 
 **A move is asked for, and it backs nothing up.** A claim's name and its restic
-source's carry a generation, while its repository, its password and its Secret
-are keyed by the base name and survive every move. Raising the generation with
+source's carry a generation, the move generation, while its repository, its
+password and its Secret are keyed by the base name and the land generation,
+and survive every move. Raising the generation with
 `moving_to` set is the copy: the claim of the generation before stays where it
 is, the claim of the new one is added, and an `rsync-tls` source and
 destination copy the one into the other over a Service in the namespace,
@@ -485,6 +490,7 @@ def claim(
     uid: int,
     constraints: Constraints,
     generation: int = 0,
+    land_generation: int = 0,
     moving_to: Mapping[str, str] | None = None,
     stopped: Mapping[str, str] | None = None,
     seeded_from: Seeding | None = None,
@@ -506,7 +512,8 @@ def claim(
     :param resource_name: The logical name, which carries the declaring
         component's name.
     :param name: The base name, which the claim's of each generation, the
-        repository's path and its Secret are derived from.
+        repository's path, with the land generation, and its Secret are
+        derived from.
     :param size: The claim's size, in GiB.
     :param retention: `backed(<class>, <key>, databases=…, images=…)` or
         `off('<reason>')`. Under
@@ -550,6 +557,11 @@ def claim(
         leave out is refused, and so is a claim moved beside a second claim
         on a node of its pod, whichever of the two is made first.
     :param generation: The claim's generation, raised by one for each move.
+        The repository is the same across moves.
+    :param land_generation: The repository's land generation, raised by one
+        for each land retried after a revert, which starts a repository of
+        its own under the new land's password
+        (`conventions.volsync_repo_path`). A move leaves it as it is.
     :param moving_to: The node labels the new generation's claim is made on,
         which the destination's mover selects beside the binder requirements
         of `constraints`; set for the copy alone. A label those requirements
@@ -580,6 +592,8 @@ def claim(
     """
     if size < 1:
         raise ValueError(f'{resource_name}: a claim is at least 1 GiB, and {name!r} asks for {size}')
+    if land_generation < 0:
+        raise ValueError(f'{resource_name}: a land generation counts from 0, and {name!r} is at {land_generation}')
     _seed(resource_name, name, generation, storage_class, retention, moving_to, seeded_from)
     copy = _copy(resource_name, name, generation, moving_to, stopped, constraints.binder_requirements)
     backing = retention if isinstance(retention, Backed) else None
@@ -620,7 +634,13 @@ def claim(
             opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(protect=True)),
         )
         repository = _repository(
-            resource_name, name, namespace=namespace, password=password, writer_key=backing.writer_key, opts=opts
+            resource_name,
+            name,
+            land_generation,
+            namespace=namespace,
+            password=password,
+            writer_key=backing.writer_key,
+            opts=opts,
         )
 
     if copy is not None:
@@ -911,15 +931,17 @@ def _claim(
     )
 
 
-def _repository_url(namespace: str, name: str) -> str:
-    """The repository of a claim's base name: the bucket's S3 endpoint, the bucket, and the path of the one layout."""
+def _repository_url(namespace: str, name: str, land_generation: int) -> str:
+    """The repository of a claim's base name in a land generation: the bucket's S3 endpoint, the bucket and the path."""
     endpoint = conventions.B2_ACCOUNT.s3_endpoint
-    return f's3:{endpoint}/{conventions.BUCKET_BACKUP}/{conventions.volsync_repo_path(namespace, name)}'
+    path = conventions.volsync_repo_path(namespace, name, land_generation)
+    return f's3:{endpoint}/{conventions.BUCKET_BACKUP}/{path}'
 
 
 def _repository(
     resource_name: str,
     name: str,
+    land_generation: int,
     *,
     namespace: str,
     password: random.RandomPassword,
@@ -939,7 +961,10 @@ def _repository(
         namespace=namespace,
         encrypted_data=writer_key.of(conventions.sealed.writer_key(namespace, conventions.BackupFamily.VOLSYNC)),
         template=SecretTemplate(
-            data={'RESTIC_REPOSITORY': _repository_url(namespace, name), 'RESTIC_PASSWORD': password.result}
+            data={
+                'RESTIC_REPOSITORY': _repository_url(namespace, name, land_generation),
+                'RESTIC_PASSWORD': password.result,
+            }
         ),
         scope=SealingScope.NAMESPACE_WIDE,
         opts=opts,
