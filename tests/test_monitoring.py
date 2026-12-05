@@ -82,7 +82,7 @@ from kluster.components.monitoring.rules import (
 )
 from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
-from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext
+from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext, Memory
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
 from kluster.lib.state_backend import settings as backend_settings
@@ -879,15 +879,6 @@ def test_every_memory_limit_is_at_least_its_request(applied: Run) -> None:
         assert _mib(resources['limits']['memory']) >= _mib(resources['requests']['memory']), name
 
 
-def test_a_cpu_request_above_its_limit_is_refused() -> None:
-    """Kubernetes refuses such a container where its workload is created: at apply for a chart's own, later, in the operator, for a custom resource's.
-
-    The declaration refuses it at preview.
-    """
-    with pytest.raises(ValueError, match='CPU'):
-        _ = memory.Cpu(request=60, limit=50)
-
-
 def test_grafana_reads_the_stacks_datasources_from_a_mount_rather_than_a_sidecar(
     applied: Run,
 ) -> None:
@@ -953,7 +944,7 @@ def test_grafanas_pod_changes_when_what_renders_its_datasources_changes(monkeypa
     grown = dataclasses.replace(
         head,
         resources=dataclasses.replace(
-            head.resources, memory=memory.Memory(head.resources.memory.request + 1, head.resources.memory.limit)
+            head.resources, memory=Memory(head.resources.memory.request + 1, head.resources.memory.limit)
         ),
     )
     monkeypatch.setattr(memory, 'CONTAINERS', (grown, *rest))

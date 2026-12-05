@@ -174,7 +174,6 @@ def cronjob_spec(*, image: ImagePin, constraints: Constraints) -> k8s.batch.v1.C
 
 
 def _pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
-    resources = memory.OCI_PULL.rendered()
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
         **constraints.pod_fields(),
@@ -193,9 +192,7 @@ def _pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpecArgs:
                     f'{PROGRAM_DIR}/{SETTINGS_FILE}',
                     CREDENTIALS_DIR,
                 ],
-                resources=k8s.core.v1.ResourceRequirementsArgs(
-                    requests=resources['requests'], limits=resources.get('limits')
-                ),
+                resources=memory.OCI_PULL.requirements(),
                 security_context=restricted_container(),
                 volume_mounts=[
                     k8s.core.v1.VolumeMountArgs(name='program', mount_path=PROGRAM_DIR, read_only=True),

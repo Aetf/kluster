@@ -964,9 +964,10 @@ kernel throttled (`container_cpu_cfs_throttled_periods_total` over
 which averages away the bursts a limit cuts: at a 200m limit the
 portal's five-minute rate peaked at 0.046 cores while 9 % of its
 periods were throttled (2026-12-03). A memory peak within 5 % of its
-limit is censored by it. A figure no reading covers, a job's CPU among
-them and the memory of metrics-server and of the stores' backup and
-restore steps, is an estimate, and the declaration says so beside it. A job's container — a
+limit is censored by it. A figure no reading covers, such as the CPU of
+a job whose run spans fewer than two of the 30-second scrapes, which a
+rate needs, or the memory of the stores' restore steps, is an estimate,
+and the declaration says so beside it. A job's container — a
 store's backup, the pull of OCI's series, the state backend's checks —
 runs for minutes of each hour and is in no row; its memory request is
 what a run peaks at where it was read in the image, so the scheduler

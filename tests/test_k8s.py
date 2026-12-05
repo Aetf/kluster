@@ -1819,3 +1819,12 @@ def test_a_limit_gives_a_reason_exactly_where_it_is_under_its_measured_peak(fiel
         _ = replace(over, **{field: replace(getattr(over, field), lower=reason)})
     with pytest.raises(ValueError, match='argues nothing'):
         _ = replace(over, basis=Estimate('no reading yet'), **{field: replace(under, lower=reason)})
+
+
+def test_a_cpu_request_above_its_limit_is_refused() -> None:
+    """Kubernetes refuses such a container where its workload is created: at apply for a chart's own, later, in the operator, for a custom resource's.
+
+    The declaration refuses it at preview.
+    """
+    with pytest.raises(ValueError, match='CPU'):
+        _ = Cpu(request=60, limit=50)
