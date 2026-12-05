@@ -195,15 +195,15 @@ memory as working set in GiB, network on the pod's interface.
 
 -   **The authelia row is read over its own window**, the 30 days to
     Wave A1's cut on 2026-12-03, after which the legacy server served
-    nothing, at the table's 5-minute resolution. Two of its peaks are
-    censored by their limits, each having run into its limit
-    (declarative/workloads.md §1). One is the server's memory: its
+    nothing, at the table's 5-minute resolution. Two of its peaks ran
+    into their limits (declarative/workloads.md §1). One is the
+    server's memory: its
     working set peaked at 477 Mi at 5-minute resolution and reached
     509 Mi at full scrape resolution, against its 512 Mi limit (§4.4).
     The other is the CPU of its Redis, which ran at its 36m limit with
     76 % of its CFS periods throttled (§4.4). The row's CPU maximum,
-    0.572, is the server's bursts under its 2-core limit, and is not
-    censored.
+    0.572, is the server's bursts under its 2-core limit, which they
+    did not run into.
 -   **Every one of them writes a few kilobytes a second in the steady
     state**, so their claims, wherever they bind, are negligible
     beside the boot volume's 24 MB/s (§1.2). What the disk has to
@@ -963,8 +963,16 @@ kernel throttled (`container_cpu_cfs_throttled_periods_total` over
 `container_cpu_cfs_periods_total`), not against its five-minute rate,
 which averages away the bursts a limit cuts: at a 200m limit the
 portal's five-minute rate peaked at 0.046 cores while 9 % of its
-periods were throttled (2026-12-03). A memory peak within 5 % of its
-limit is censored by it. A figure no reading covers, such as the CPU of
+periods were throttled (2026-12-03). A reading is taken under the
+limits in force across its whole window, as
+`kube_pod_container_resource_limits` reads them, and states them; a
+window across which a limit changed is cut at the change. A reading ran
+into its memory limit where its working set peaked within 5 % of it or
+the container was killed for memory, and into its CPU limit where its
+five-minute rate peaked within 5 % of it or the kernel throttled 5 % or
+more of its CFS periods: such a peak shows where the limit was, not
+what the container needed (declarative/workloads.md §1). A figure no
+reading covers, such as the CPU of
 a job whose run spans fewer than two of the 30-second scrapes, which a
 rate needs, or the memory of the stores' restore steps, is an estimate,
 and the declaration says so beside it. A job's container — a
