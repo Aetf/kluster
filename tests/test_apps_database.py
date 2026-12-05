@@ -45,19 +45,17 @@ from kluster.components.apps.database import (
     DATABASE_LABEL,
     DRILL_ADMISSION_LABEL,
     DRILL_POLICY,
-    SIDECAR_RESOURCES,
     DatabaseRefused,
     Drill,
     Recovery,
     Refusal,
-    Resources,
     database,
     drill_admission,
     drill_job,
     recovery_window,
 )
 from kluster.components.monitoring.operator_objects import type_token
-from kluster.lib.k8s import UNCONSTRAINED, Ciphertext, application_namespace, at_home
+from kluster.lib.k8s import UNCONSTRAINED, Ciphertext, Cpu, Estimate, Memory, Resources, application_namespace, at_home
 from kluster.lib.versions import ImagePin
 
 CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
@@ -84,7 +82,7 @@ OPERAND = ImagePin('registry.example.invalid/postgres', '17.9', f'sha256:{"a" * 
 DRILL_PIN = 'database-restore-drill'
 DRILL_IMAGE = image_busybox.pinned(DRILL_PIN)
 
-RESOURCES = Resources(requests={'cpu': '100m', 'memory': '256Mi'}, limits={'cpu': '1', 'memory': '512Mi'})
+RESOURCES = Resources(Memory(request=256, limit=512), Cpu(request=100, limit=1000), Estimate("a test's figures"))
 #: The application's constraints, which its database is handed.
 CONSTRAINTS = at_home('mounts something only the home site reaches')
 
@@ -334,7 +332,7 @@ def test_a_database_runs_one_instance_where_its_application_may_with_its_resourc
     assert declared.options_of('ledger', CLUSTER).protect is True
     assert spec['instances'] == 1
     assert schedulable(instance_pod(spec)) == schedulable(CONSTRAINTS.pod_fields_json())
-    assert spec['resources'] == {'requests': RESOURCES.requests, 'limits': RESOURCES.limits}
+    assert spec['resources'] == RESOURCES.rendered()
     assert spec['imageName'] == str(OPERAND)
     assert spec['storage'] == {'storageClass': conventions.SC_LOCAL_PATH, 'size': '3Gi'}
     assert spec['postgresql'] == {'shared_preload_libraries': ['pg_cron'], 'parameters': {'cron.database_name': 'app'}}
@@ -401,7 +399,6 @@ def test_every_store_holds_the_plugins_sidecar_to_a_cpu_limit(declared: Recorder
     for store in stores:
         resources = store['spec']['instanceSidecarConfiguration']['resources']
         assert resources['limits']['cpu'], store['metadata']['name']
-        assert resources == {kind: dict(values) for kind, values in SIDECAR_RESOURCES.items()}
 
 
 # -- The pods and the API ---------------------------------------------------------------

@@ -100,6 +100,12 @@ from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Estimate,
+    Legacy,
+    LegacyNode,
+    Memory,
+    Resources,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -258,6 +264,48 @@ def _retired(devices: Sequence[str]) -> tuple[str, ...]:
     return tuple(devices)
 
 
+#: The Go runtime's soft memory limit. The heap idles at tens of MiB, and
+#: this leaves a full index exchange room before the collector works harder:
+#: that exchange, held to too little memory and CPU, starves the health
+#: endpoint until the liveness probe kills the pod.
+_GOMEMLIMIT = '256MiB'
+
+#: What the instance asks for and is held to. These figures, `_GOMEMLIMIT`
+#: with them, hold for an image whose SQLite allocates from an allocator that
+#: returns memory: a build of syncthing in this repository's image workflow,
+#: which `versions:image-syncthing` names before syncthing lands. The
+#: upstream image's SQLite allocates from Zig's libc `malloc`, which never
+#: unmaps a small slab (syncthing#10913), so its memory outside the Go heap
+#: grows with SQLite's work and no limit holds it.
+#:
+#: On that image, the memory outside the Go heap is SQLite's page caches: a
+#: main database and one per folder, each with up to six idle connections at
+#: SQLite's default 2000 KiB, about 12 MiB a folder. The limit has room for the Go
+#: heap at `_GOMEMLIMIT`, those caches and the runtime, about 400 to 450 MiB
+#: at worst, and keeps the rest for the index's own pages, so they are not
+#: refaulted from disk. The request is what the legacy instance ran at once
+#: warm, with room. The CPU limit is the burst of each restart's index
+#: exchange, which the legacy instance was throttled through at one core, and
+#: the runtime sizes `GOMAXPROCS` from it.
+_RESOURCES = Resources(
+    Memory(request=256, limit=768),
+    Cpu(request=100, limit=1000),
+    Legacy(
+        declared=(
+            '`syncthing-nas/syncthing-nas`: requests cpu 10m, memory 96Mi; limits cpu 1, memory 512Mi, and memory '
+            '256Mi before 2026-11-26; `GOMEMLIMIT` 400MiB since 2026-11-26'
+        ),
+        working_set=252.5,
+        cpu=0.299,
+        throttled=5.4,
+        kills=2,
+        node=LegacyNode.HOMELAB,
+        window='the 30 days to 2026-12-05 11:03Z',
+        source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+    ),
+)
+
+
 class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
     """The NAS's syncthing instance: its namespace, its claims, its configuration, its Deployment, and its exposure.
 
@@ -388,10 +436,15 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                     image=str(config_image),
                     command=['/bin/sh', f'{RENDERED_MOUNT}/{_MERGE}', CONFIG_FILE, f'{RENDERED_MOUNT}/config.xml'],
                     env=[k8s.core.v1.EnvVarArgs(name='RETIRED_DEVICES', value=' '.join(retired))],
-                    resources=k8s.core.v1.ResourceRequirementsArgs(
-                        requests={'cpu': '10m', 'memory': '16Mi'},
-                        limits={'cpu': '100m', 'memory': '64Mi'},
-                    ),
+                    resources=Resources(
+                        Memory(request=16, limit=64),
+                        Cpu(request=10, limit=100),
+                        Estimate(
+                            'yq merging one configuration file. A run is shorter than a scrape, so no store reads '
+                            "it, and the legacy init container was never scraped; a run is read from its pod's "
+                            'events and its kills'
+                        ),
+                    ).requirements(),
                     security_context=restricted_container(read_only=False),
                     volume_mounts=[
                         home,
@@ -426,10 +479,8 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                     liveness_probe=k8s.core.v1.ProbeArgs(
                         http_get=health, initial_delay_seconds=300, period_seconds=60, timeout_seconds=10
                     ),
-                    resources=k8s.core.v1.ResourceRequirementsArgs(
-                        requests={'cpu': '10m', 'memory': '96Mi'},
-                        limits={'cpu': '300m', 'memory': '256Mi'},
-                    ),
+                    env=[k8s.core.v1.EnvVarArgs(name='GOMEMLIMIT', value=_GOMEMLIMIT)],
+                    resources=_RESOURCES.requirements(),
                     security_context=restricted_container(read_only=False),
                     volume_mounts=[home, k8s.core.v1.VolumeMountArgs(name='sync', mount_path=FOLDER_ROOT)],
                 )

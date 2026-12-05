@@ -102,6 +102,12 @@ from kluster.lib.k8s import (
     ApiClients,
     Ciphertext,
     Constraints,
+    Cpu,
+    Estimate,
+    Legacy,
+    LegacyNode,
+    Memory,
+    Resources,
     SecretTemplate,
     restricted_container,
     restricted_pod,
@@ -124,7 +130,6 @@ __all__ = (
     'Drill',
     'Recovery',
     'Refusal',
-    'Resources',
     'barman_schedule',
     'database',
     'drill_admission',
@@ -186,11 +191,16 @@ DRILL_PLAYBOOK = Playbook('docs/operations.md', '9.1')
 #: the wait for the recovered cluster.
 _DRILL_CHECKS = dt.timedelta(minutes=10)
 
-#: What the drill's pod asks for and is held to: one `kubectl` at a time.
-_DRILL_RESOURCES: Mapping[str, Mapping[str, str]] = {
-    'requests': {'cpu': '50m', 'memory': '64Mi'},
-    'limits': {'cpu': '500m', 'memory': '256Mi'},
-}
+#: What the drill's pod asks for and is held to: one `kubectl` at a time,
+#: under the interpreter that runs the drill.
+_DRILL_RESOURCES = Resources(
+    Memory(request=64, limit=256),
+    Cpu(request=50, limit=500),
+    Estimate(
+        'no drill has run on either cluster: the figures bound one `kubectl` and the interpreter, and the first '
+        "drill's run is their reading"
+    ),
+)
 
 #: Where the drill's ConfigMap is mounted, and its scratch directory, which
 #: is also its `HOME`, where `kubectl` keeps its cache.
@@ -250,14 +260,24 @@ _IDENTIFIER = re.compile(r'[a-z_][a-z0-9_]*', re.IGNORECASE)
 _DRILL_PY = templates.load('kluster.components.apps', 'restore_drill.py')
 
 #: What the Barman Cloud plugin's sidecar asks for and is held to, in every
-#: instance and every recovery: its CPU is limited because an instance may
-#: run on a cloud node beside etcd (declarative/workloads.md §1). A bound
-#: rather than a measurement: the first base backup reads what an upload
-#: takes.
-SIDECAR_RESOURCES: Mapping[str, Mapping[str, str]] = {
-    'requests': {'cpu': '25m', 'memory': '64Mi'},
-    'limits': {'cpu': '250m', 'memory': '256Mi'},
-}
+#: instance and every recovery. It runs at about 64 MiB, and a base backup
+#: raises its resident memory to about 142 MiB, under the limit. Its CPU is
+#: light between uploads; the limit bounds an upload, which the first base
+#: backup on this cluster reads.
+SIDECAR_RESOURCES = Resources(
+    Memory(request=64, limit=256),
+    Cpu(request=10, limit=250),
+    Legacy(
+        declared='`splitpro/plugin-barman-cloud`, declared with no requests and no limits',
+        working_set=209.7,
+        cpu=0.0178,
+        throttled=None,
+        kills=0,
+        node=LegacyNode.HOMELAB,
+        window='the 30 days to 2026-12-05 11:03Z',
+        source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+    ),
+)
 
 
 class Refusal(StrEnum):
@@ -351,14 +371,6 @@ class Recovery:
     """The data key the legacy Secret holds the service account's key under."""
     ciphertext: pulumi.Input[str]
     """The ported ciphertext of that key."""
-
-
-@dataclass(frozen=True, kw_only=True)
-class Resources:
-    """What an instance asks for and is held to: its CPU limit is required, since it may be placed on a cloud node (declarative/workloads.md §1)."""
-
-    requests: Mapping[str, str]
-    limits: Mapping[str, str]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -472,6 +484,7 @@ def database(
     # The instance's claim keeps it to the node it is bound on; the drill's
     # recovered instance has a fresh claim each run, which keeps it nowhere.
     held = constraints & claim_hold(f"the instance's claim of {name!r}", conventions.SC_LOCAL_PATH, backed=False)
+    rendered = resources.rendered()
     cluster = crds.postgresql.v1.Cluster(
         resource_name,
         metadata=k8s.meta.v1.ObjectMetaArgs(name=name, namespace=namespace),
@@ -486,7 +499,7 @@ def database(
                 storage_class=conventions.SC_LOCAL_PATH, size=f'{size}Gi'
             ),
             resources=crds.postgresql.v1.ClusterSpecResourcesArgs(
-                requests=dict(resources.requests), limits=dict(resources.limits)
+                requests=rendered['requests'], limits=rendered['limits']
             ),
             affinity=_as_given(_affinity(held)),
             priority_class_name=held.priority_class_name,
@@ -667,9 +680,10 @@ def _secret_ref(cls: Any, secret: str, key: str) -> Any:
 def _sidecar() -> crds.barmancloud.v1.ObjectStoreSpecInstanceSidecarConfigurationArgs:
     """The plugin's sidecar in every pod that reads or writes a store: held to `SIDECAR_RESOURCES`."""
     b = crds.barmancloud.v1
+    rendered = SIDECAR_RESOURCES.rendered()
     return b.ObjectStoreSpecInstanceSidecarConfigurationArgs(
         resources=b.ObjectStoreSpecInstanceSidecarConfigurationResourcesArgs(
-            requests=dict(SIDECAR_RESOURCES['requests']), limits=dict(SIDECAR_RESOURCES['limits'])
+            requests=rendered['requests'], limits=rendered['limits']
         )
     )
 
@@ -845,7 +859,7 @@ def _drill_manifest(name: str, instance: _Instance, *, dbname: str, server: str,
             'enablePDB': False,
             'imageName': instance.image,
             'storage': {'storageClass': conventions.SC_LOCAL_PATH, 'size': f'{instance.size}Gi'},
-            'resources': {'requests': dict(instance.resources.requests), 'limits': dict(instance.resources.limits)},
+            'resources': instance.resources.rendered(),
             **({'affinity': affinity} if (affinity := _affinity(instance.constraints)) is not None else {}),
             **(
                 {'priorityClassName': instance.constraints.priority_class_name}
@@ -1136,9 +1150,7 @@ def _drill(
                 image=str(image),
                 command=[_PYTHON, f'{_DRILL_DIR}/{_DRILL_SCRIPT}'],
                 env=[k8s.core.v1.EnvVarArgs(name=key, value=value) for key, value in environment.items()],
-                resources=k8s.core.v1.ResourceRequirementsArgs(
-                    requests=dict(_DRILL_RESOURCES['requests']), limits=dict(_DRILL_RESOURCES['limits'])
-                ),
+                resources=_DRILL_RESOURCES.requirements(),
                 security_context=restricted_container(),
                 volume_mounts=[
                     k8s.core.v1.VolumeMountArgs(name='drill', mount_path=_DRILL_DIR, read_only=True),

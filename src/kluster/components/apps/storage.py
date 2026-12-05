@@ -138,7 +138,7 @@ import datetime as dt
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Any
@@ -162,9 +162,13 @@ from kluster.lib.k8s import (
     BackedVolumeBesideNodeVolume,
     Ciphertext,
     Constraints,
+    Cpu,
+    Estimate,
     Keeper,
+    Memory,
     MovingVolumeBesideVolume,
     NodeRequirement,
+    Resources,
     SecretTemplate,
     TwoBackedVolumes,
     at_home,
@@ -209,16 +213,19 @@ __all__ = (
 MOVER_LABEL = f'{conventions.LABEL_DOMAIN}/volsync-mover'
 
 
-#: A mover's memory limit, in MiB, which a spot-restore's restore containers
-#: raise by the directories they fill in memory.
-_MOVER_MEMORY_LIMIT_MIB = 1024
-
-#: What every mover asks for and is held to. Its CPU is limited because a mover
-#: may run on a cloud node beside etcd (declarative/workloads.md §1).
-MOVER_RESOURCES: Mapping[str, Mapping[str, str]] = {
-    'requests': {'cpu': '100m', 'memory': '256Mi'},
-    'limits': {'cpu': '500m', 'memory': f'{_MOVER_MEMORY_LIMIT_MIB}Mi'},
-}
+#: What every mover asks for and is held to, restic's and rsync-tls's alike;
+#: a spot-restore's restore containers raise its memory limit by the
+#: directories they fill in memory.
+MOVER_RESOURCES = Resources(
+    Memory(request=256, limit=1024),
+    Cpu(request=100, limit=500),
+    Estimate(
+        "no mover's run has been read: a restic run lasts about 11 s, shorter than two scrapes, and no rsync-tls "
+        "move has run on either cluster. restic's memory grows with the repository's index and the claim's files, "
+        'and the claims still to land are larger than the ones backed today, so their first backups and moves, '
+        'longer than a scrape, are the reading'
+    ),
+)
 
 #: How long a copy is waited for per GiB of its claim, beside `_COPY_FLOOR`,
 #: which admits a copy as slow as about 8.5 MiB/s. A bound rather than a
@@ -266,10 +273,11 @@ _CACHE_SIZE_MIB = 256
 _TMP_SIZE_MIB = 64
 #: What the judge asks for and is held to: SQLite's check runs in its page
 #: cache.
-_JUDGE_RESOURCES: Mapping[str, Mapping[str, str]] = {
-    'requests': {'cpu': '50m', 'memory': '64Mi'},
-    'limits': {'cpu': '500m', 'memory': '256Mi'},
-}
+_JUDGE_RESOURCES = Resources(
+    Memory(request=64, limit=256),
+    Cpu(request=50, limit=500),
+    Estimate("no spot-restore has run yet, and the first weekly run's judge is the reading"),
+)
 #: Where VolSync's restic mover reads and writes the claim, its cache and its
 #: temporary files (`mountPath`, `resticCacheMountPath` and the `tempdir`
 #: volume in `internal/controller/mover/restic/mover.go`, VolSync 0.16.0).
@@ -987,7 +995,7 @@ def _security_context(cls: Any, seccomp: Any, uid: int) -> Any:
 
 
 def _resources(cls: Any) -> Any:
-    return cls(requests=dict(MOVER_RESOURCES['requests']), limits=dict(MOVER_RESOURCES['limits']))
+    return cls(**MOVER_RESOURCES.rendered())
 
 
 def _restic(
@@ -1118,10 +1126,9 @@ def _spot_restore(
         ),
     ]
     raised = sum(mib for mib, _ in bounds.values()) if in_memory else 0
-    restore_resources = k8s.core.v1.ResourceRequirementsArgs(
-        requests=dict(MOVER_RESOURCES['requests']),
-        limits={'cpu': MOVER_RESOURCES['limits']['cpu'], 'memory': f'{_MOVER_MEMORY_LIMIT_MIB + raised}Mi'},
-    )
+    restore_resources = replace(
+        MOVER_RESOURCES, memory=replace(MOVER_RESOURCES.memory, limit=MOVER_RESOURCES.memory.limit + raised)
+    ).requirements()
     # The container context VolSync gives its restic mover, `privileged=False`
     # included, which `restricted_container` does not set: the restores run as
     # that mover does, and the judge, in the same pod, as the restores do.
@@ -1177,9 +1184,7 @@ def _spot_restore(
             k8s.core.v1.EnvVarArgs(name='BEFORE', value=_JUDGE_BEFORE if databases else ''),
             k8s.core.v1.EnvVarArgs(name='DATABASES', value='\n'.join(f'{it.engine} {it.path}' for it in databases)),
         ],
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            requests=dict(_JUDGE_RESOURCES['requests']), limits=dict(_JUDGE_RESOURCES['limits'])
-        ),
+        resources=_JUDGE_RESOURCES.requirements(),
         security_context=hardened,
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='latest', mount_path=_JUDGE_LATEST),

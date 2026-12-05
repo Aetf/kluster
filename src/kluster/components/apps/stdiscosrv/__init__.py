@@ -60,7 +60,17 @@ from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.certificates import ISSUER
 from kluster.conventions.routes import Exposure, Port, PortRedirect, unwrapped
-from kluster.lib.k8s import ApplicationNamespace, application_namespace, restricted_container, restricted_pod
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    Cpu,
+    Legacy,
+    LegacyNode,
+    Memory,
+    Resources,
+    application_namespace,
+    restricted_container,
+    restricted_pod,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -124,13 +134,24 @@ def _container(image: ImagePin, row: Port) -> k8s.core.v1.ContainerArgs:
         ports=[k8s.core.v1.ContainerPortArgs(name='https', container_port=row.port, protocol='TCP')],
         readiness_probe=probe,
         liveness_probe=probe,
-        # The legacy server's 30-day peak is 0.003 core and 0.03 GiB of working
-        # set (nodes.md §1.1); every pod carries a limit of each, since it may
-        # be placed on a cloud node (declarative/workloads.md §1).
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            requests={'cpu': '10m', 'memory': '32Mi'},
-            limits={'cpu': '20m', 'memory': '64Mi'},
-        ),
+        # Its TLS handshakes and its garbage collection come in bursts that a
+        # five-minute rate averages away, and the legacy server's 20m limit
+        # throttled more than a quarter of its periods. Its working set above
+        # its resident memory is its database's page cache, under the limit.
+        resources=Resources(
+            Memory(request=16, limit=64),
+            Cpu(request=10, limit=100),
+            Legacy(
+                declared='`syncthing/stdiscosrv`: requests cpu 10m, memory 32Mi; limits cpu 20m, memory 64Mi',
+                working_set=38.0,
+                cpu=0.0018,
+                throttled=28.2,
+                kills=0,
+                node=LegacyNode.VPS,
+                window='the 30 days to 2026-12-05 11:03Z',
+                source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+            ),
+        ).requirements(),
         security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='tls', mount_path=TLS_MOUNT, read_only=True),
