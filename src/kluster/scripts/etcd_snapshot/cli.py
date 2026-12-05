@@ -33,6 +33,7 @@ from pathlib import Path
 
 from kluster.lib import Refused
 from kluster.lib.state_backend import state, table
+from kluster.scripts.backup_bucket import rclone
 from kluster.scripts.credentials import escrow, oci_recovery, workstation
 from kluster.scripts.credentials.kdbx import KdbxStore
 from kluster.scripts.state_backend import config as appliance
@@ -111,8 +112,8 @@ def run_fetch(args: argparse.Namespace) -> int:
     opening = identities(args)
     stack = physical(args.bundle)
     log.info("reading the etcd snapshots' read-only key out of the %s stack's state", stack.name)
-    key = fetch.reader_key(stack.outputs(), stack=stack.name)
-    fetched = fetch.fetch(fetch.rclone_environment(key), start=args.name, destination=destination, identities=opening)
+    key = rclone.scope_key(stack.outputs(), fetch.READER_SCOPE, stack=stack.name)
+    fetched = fetch.fetch(rclone.environment(key), start=args.name, destination=destination, identities=opening)
     hidden = ', a version the bucket hides' if fetched.stored.hidden else ''
     print(f'fetched {fetched.stored.name}, uploaded {fetched.stored.when()}{hidden}, to {fetched.path}')
     print(f'snapshot info: {fetched.status.line()}')

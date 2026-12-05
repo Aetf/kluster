@@ -41,6 +41,7 @@ from talos_images import default_images
 
 from kluster import conventions
 from kluster.lib import Refused, bucket
+from kluster.scripts.backup_bucket import rclone
 from kluster.scripts.credentials import age, b2
 from kluster.scripts.etcd_snapshot import cli, fetch
 
@@ -81,7 +82,7 @@ class Bucket:
 
     def environment(self) -> dict[str, str]:
         """rclone's environment for the fetch, as the command builds it, with the server's key."""
-        return fetch.rclone_environment(self.key)
+        return rclone.environment(self.key)
 
 
 @pytest.fixture(name='bucket')
@@ -341,7 +342,7 @@ class _Physical:
         self.key = key
 
     def outputs(self) -> dict[str, Any]:
-        return {fetch.BACKUP_KEYS: {fetch.READER_SCOPE: {'id': self.key.key_id, 'secret': self.key.key}}}
+        return {rclone.BACKUP_KEYS: {fetch.READER_SCOPE: {'id': self.key.key_id, 'secret': self.key.key}}}
 
 
 def test_the_command_prints_the_object_when_it_was_uploaded_and_the_snapshots_revision(

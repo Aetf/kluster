@@ -1,0 +1,173 @@
+"""A claim's restic repository or a database's barman archive hidden in the backup bucket, by name.
+
+**What is hidden** is every name under one prefix: a claim's
+`conventions.volsync_repo_path` or a database's
+`conventions.barman_repo_path` in its namespace, each addressed with its
+trailing `/` (`kluster.lib.bucket`), so a name that is the prefix without
+its `/` is never taken for it; rclone lists the prefix as a directory, which
+leaves out a name that extends its last part. Claims and databases are taken by name, never a whole namespace's
+prefix.
+
+**The key** is the namespace's writer key of the family that wrote the
+prefix, `conventions.writer_scope` of the namespace and the family: it
+lists, reads and writes that family's prefix of the namespace and reaches no
+other (cluster/storage.md §4).
+
+**The hide is rclone's `delete`**, of the current names a listing finds,
+each removed by its name and with no version id. B2 answers that with a
+delete marker, a hide, which the writer key's `writeFiles` allows: every
+version stays stored until the bucket's lifecycle rule removes it,
+`BACKUP_VERSION_RETENTION_DAYS` later. Never `purge`, which on a versioned
+bucket lists every version and deletes each by its id, and never
+`--s3-versions`, which sends the version id a plain listing leaves out and
+turns the removal into the deletion of that version. The bucket is always
+versioned, and the writer key holds no `deleteFiles`, so B2 would refuse
+either; the hide still asks for the one operation it means.
+
+**The guard: the namespace is gone.** A source that still runs writes to
+its repository, and a repository hidden under it is lost with no sign: its
+next sync finds no repository, initializes the path again and succeeds, and
+the history leaves the bucket with the lifecycle rule. So the hide is
+refused while `kubectl` reads the namespace in the cluster, and refused when
+`kubectl` cannot read it, since an unread cluster says nothing about what
+runs in it. `--live` skips the guard alone, for a namespace whose source
+cannot open what its prefix holds and so writes nothing there.
+
+**After the hide the prefix is listed again**, and a name it still lists
+refuses the run: something writes there.
+"""
+
+from __future__ import annotations
+
+import logging
+import subprocess
+import tempfile
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from kluster import conventions
+from kluster.lib import Refused, bucket
+
+from . import rclone
+
+log = logging.getLogger(__name__)
+
+#: The pinned client the guard reads the cluster with (`mise.toml`, the
+#: `kubectl` pin).
+KUBECTL = 'kubectl'
+
+#: Long enough for a read across the internet to the cluster's endpoint,
+#: short enough that a cluster that does not answer refuses the run rather
+#: than holding it.
+KUBECTL_TIMEOUT = 60
+
+
+@dataclass(frozen=True)
+class Prefix:
+    """One prefix to hide: what it holds, its path with the trailing `/`, and the scope of the key that wrote it."""
+
+    what: str
+    path: str
+    scope: str
+
+    @property
+    def source(self) -> str:
+        """The prefix as rclone addresses it: the bucket under the remote, and the trailing `/`."""
+        return f'{bucket.REMOTE}:{conventions.BUCKET_BACKUP}/{self.path}'
+
+
+def prefixes(namespace: str, *, claims: Sequence[str], databases: Sequence[str]) -> tuple[Prefix, ...]:
+    """The repository of each claim, by its base name, and the archive of each database, by its name, in `namespace`."""
+    volsync = conventions.writer_scope(namespace, conventions.BackupFamily.VOLSYNC)
+    barman = conventions.writer_scope(namespace, conventions.BackupFamily.BARMAN)
+    return (
+        *(
+            Prefix(f'the repository of the claim {name}', f'{conventions.volsync_repo_path(namespace, name)}/', volsync)
+            for name in claims
+        ),
+        *(
+            Prefix(f'the archive of the database {name}', f'{conventions.barman_repo_path(namespace, name)}/', barman)
+            for name in databases
+        ),
+    )
+
+
+def read_namespace(namespace: str, kubeconfig: str) -> subprocess.CompletedProcess[str]:
+    """`kubectl get namespace` of `namespace` under `kubeconfig`, its not being found no error; refused where it does not run.
+
+    The kubeconfig is a credential, so it is written to a file of its own in
+    a directory only this user can enter, for the length of the one call.
+    """
+    with tempfile.TemporaryDirectory(prefix='kluster-hide-') as directory:
+        path = Path(directory) / 'kubeconfig'
+        _ = path.write_text(kubeconfig)
+        path.chmod(0o600)
+        argv = [KUBECTL, '--kubeconfig', str(path), 'get', 'namespace', namespace, '--ignore-not-found', '-o', 'name']
+        try:
+            return subprocess.run(argv, capture_output=True, text=True, timeout=KUBECTL_TIMEOUT, check=False)
+        except FileNotFoundError as exc:
+            raise Refused(f'{KUBECTL} is not on PATH: mise.toml pins it, so run this under `mise x`') from exc
+        except subprocess.TimeoutExpired as exc:
+            raise Refused(
+                f'{KUBECTL} did not read the namespace {namespace} within {KUBECTL_TIMEOUT} seconds, '
+                'so nothing says it is gone'
+            ) from exc
+
+
+def refuse_while_present(namespace: str, read: subprocess.CompletedProcess[str]) -> None:
+    """Refused unless `read`, `read_namespace`'s run, found no namespace `namespace`.
+
+    A run that failed is refused as well as one that found it: an unread
+    cluster says nothing about what still writes to the bucket.
+    """
+    if read.returncode != 0:
+        said = [line for line in read.stderr.splitlines() if line.strip()]
+        raise Refused(
+            f'{KUBECTL} could not read the namespace {namespace}, so nothing says it is gone: '
+            f'exit {read.returncode}: {said[-1] if said else "no output"}'
+        )
+    found = read.stdout.strip()
+    if found == f'namespace/{namespace}':
+        raise Refused(
+            f'the namespace {namespace} still exists, and what runs in it writes to the prefixes this would hide; '
+            'hide once the apply that removes the application has deleted it, or pass --live for a source that '
+            'cannot open what its prefix holds'
+        )
+    if found:
+        raise Refused(f'{KUBECTL} read the namespace {namespace} as {found!r}, so nothing says it is gone')
+
+
+def _names(prefix: Prefix, environment: Mapping[str, str], *, what: str) -> tuple[str, ...]:
+    """Every current name under `prefix`, relative to it."""
+    printed = rclone.run(
+        ['lsf', '-R', '--files-only', '--fast-list', prefix.source], environment, scope=prefix.scope, what=what
+    )
+    return tuple(line for line in printed.splitlines() if line)
+
+
+def hide(prefix: Prefix, environment: Mapping[str, str]) -> int:
+    """Hide every current name under `prefix`, and how many it hid; refused where a name is still listed after.
+
+    `environment` is rclone's, with the key of `prefix.scope` in it
+    (`rclone.environment`).
+    """
+    log.info('listing the names under %s, %s', prefix.path, prefix.what)
+    held = _names(prefix, environment, what=f'the listing of {prefix.path}')
+    log.info('%s lists %d name(s)', prefix.path, len(held))
+    if held:
+        log.info('hiding the %d name(s) under %s', len(held), prefix.path)
+        _ = rclone.run(
+            ['delete', '--fast-list', prefix.source],
+            environment,
+            scope=prefix.scope,
+            what=f'the hide of {prefix.path}',
+        )
+    log.info('listing %s again, which the hide leaves listing nothing', prefix.path)
+    left = _names(prefix, environment, what=f'the listing of {prefix.path} after the hide')
+    if left:
+        shown = ', '.join(left[:5]) + (', …' if len(left) > 5 else '')
+        raise Refused(
+            f'{prefix.path} still lists {len(left)} name(s) after the hide, so something writes there: {shown}'
+        )
+    return len(held)
