@@ -11,7 +11,8 @@ Service into a Cilium load-balancer pool, and stating the constraints on the
 nodes a pod may run on, typed or as JSON (`Constraints`), which every
 component that runs a pod states, the platform's as well as the applications',
 with the home site's node selector (`HOME_NODE_SELECTOR`) for a volume that
-only the home site reaches. Anything specific to one component
+only the home site reaches, and building a container's memory and CPU on the
+evidence they rest on (`Resources`). Anything specific to one component
 belongs with that component, not here. A pinned release manifest is fetched
 by `kluster.lib.release_assets`, which imports no bindings, so `update_crds`
 can run it while it regenerates them.
@@ -66,19 +67,28 @@ __all__ = (
     'ApplicationNamespace',
     'Architecture',
     'BackedVolumeBesideNodeVolume',
+    'Basis',
     'Ciphertext',
     'Constraint',
     'Constraints',
+    'Cpu',
+    'Estimate',
     'HomeSite',
     'Keeper',
     'Kept',
+    'Legacy',
+    'LegacyNode',
     'LooserLevel',
+    'Measured',
+    'Memory',
     'MovingVolumeBesideVolume',
+    'NodeClass',
     'NodeRequirement',
     'PodFields',
     'PodSecurity',
     'PortedSecret',
     'Reach',
+    'Resources',
     'SealingScope',
     'SecretTemplate',
     'TwoBackedVolumes',
@@ -1715,3 +1725,197 @@ def on_architecture(architecture: Architecture, declaration: str) -> Constraints
 #: it on any node it fits. It is stated where the pod is declared, so that a
 #: free pod reads as a decision.
 UNCONSTRAINED = Constraints()
+
+
+# -- A container's resources ---------------------------------------------------
+
+
+class NodeClass(StrEnum):
+    """A class of this cluster's nodes, whose cores do the same work (cluster/nodes.md §4.4).
+
+    A CPU figure is the work of one core of the node it was read on, so a
+    reading holds a CPU limit on the classes it covers alone.
+    """
+
+    CONTROL_PLANE = 'control plane'
+    """The control planes (cluster/nodes.md §4.4)."""
+    WORKER = 'worker'
+    """The worker (cluster/nodes.md §4.4)."""
+
+
+class LegacyNode(StrEnum):
+    """A node of the legacy cluster, which a legacy CPU peak names: its cores are neither of this cluster's classes (cluster/nodes.md §4.4)."""
+
+    HOMELAB = 'aetf-arch-homelab'
+    VPS = 'aetf-arch-vps'
+
+
+def _reason(what: str, reason: str | None) -> None:
+    if reason is not None and not reason.strip():
+        raise ValueError(f'{what} is given a blank reason: a reason says why')
+
+
+@dataclass(frozen=True)
+class Memory:
+    """A container's memory in MiB: what the scheduler reserves for it, and where the kernel stops it.
+
+    `lower` is why the limit is under the working-set peak of its `Measured`
+    basis: `Resources` refuses such a limit without it, and refuses it on any
+    other limit.
+    """
+
+    request: int
+    limit: int
+    lower: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.request > self.limit:
+            raise ValueError(f'a memory request of {self.request} MiB is above its limit of {self.limit} MiB')
+        _reason(f'a memory limit of {self.limit} MiB', self.lower)
+
+
+@dataclass(frozen=True)
+class Cpu:
+    """A container's CPU in millicores: what the scheduler reserves for it, and where the kernel throttles it.
+
+    `lower` is why the limit is under the CPU peak of its `Measured` basis:
+    `Resources` refuses such a limit without it, and refuses it on any other
+    limit.
+    """
+
+    request: int
+    limit: int
+    lower: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.request > self.limit:
+            raise ValueError(f'a CPU request of {self.request}m is above its limit of {self.limit}m')
+        _reason(f'a CPU limit of {self.limit}m', self.lower)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Legacy:
+    """The legacy cluster's declaration and peaks of the same container, cited for the shape of its need.
+
+    It holds no figure and refuses none: the legacy nodes are another CPU
+    architecture and the workload is not the same one, so its numbers are not
+    carried over (cluster/migration.md §0 rule 7). The peaks are read as a
+    `Measured` basis reads them, over `window` in `source`.
+    """
+
+    declared: str
+    """The legacy requests and limits, as `kubectl get` reads them."""
+    working_set: float
+    """The working set's peak, in MiB."""
+    cpu: float
+    """The five-minute CPU rate's peak, in cores of `node`."""
+    throttled: float | None
+    """The percentage of its CFS periods the kernel throttled; `None` where it has no CPU limit, and so no periods."""
+    kills: int
+    """Its kills for memory over the window."""
+    node: LegacyNode
+    window: str
+    source: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class Measured:
+    """The container's own peaks on this cluster, over a window, and the node classes the reading covers.
+
+    The one basis that holds a limit: `Resources` refuses a memory limit
+    under `working_set`, and a CPU limit under `cpu`, unless the value gives
+    the reason (`lower`). The CPU peak and `throttled` hold on the classes in
+    `nodes` alone; a class it leaves out is one no reading covers.
+    """
+
+    working_set: float
+    """The peak of `container_memory_working_set_bytes`, in MiB."""
+    cpu: float
+    """The peak of the five-minute rate of `container_cpu_usage_seconds_total`, in cores."""
+    throttled: float
+    """The percentage of its CFS periods the kernel throttled over the window."""
+    kills: int
+    """Its kills for memory over the window."""
+    nodes: tuple[NodeClass, ...]
+    window: str
+    source: str
+    note: str = ''
+    """What the peaks are read beside, such as an earlier peak its limit censored."""
+
+    def __post_init__(self) -> None:
+        if not self.nodes:
+            raise ValueError(f'a reading over {self.window} names no node class it covers')
+
+
+@dataclass(frozen=True)
+class Estimate:
+    """Figures no reading on this cluster covers, and why; a reading replaces it (cluster/migration.md §0 rule 7)."""
+
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not self.reason.strip():
+            raise ValueError('an estimate says why it is one')
+
+
+#: The evidence a container's figures rest on.
+type Basis = Legacy | Measured | Estimate
+
+
+def _cores(millicores: int) -> str:
+    """A CPU quantity in the canonical form the API server keeps: whole cores bare, any other figure in millicores."""
+    return str(millicores // 1000) if millicores % 1000 == 0 else f'{millicores}m'
+
+
+@dataclass(frozen=True)
+class Resources:
+    """A container's memory and CPU, on the basis they rest on (declarative/workloads.md §1).
+
+    Only a reading on this cluster holds a limit: under a `Measured` basis, a
+    memory limit under its working-set peak, or a CPU limit under its CPU
+    peak, is refused unless the value gives the reason (`lower`). A `Legacy`
+    or `Estimate` basis refuses no figure, neither being a reading of this
+    container here. A reason is refused wherever its limit is under no
+    measured peak, so that one a later reading has made false cannot stand.
+
+    It renders as a pod spec's `resources` (`requirements`) and as the map a
+    chart's values or an operator object take (`rendered`).
+    """
+
+    memory: Memory
+    cpu: Cpu
+    basis: Basis
+
+    def __post_init__(self) -> None:
+        measured = self.basis if isinstance(self.basis, Measured) else None
+        read = '' if measured is None else f' read over {measured.window}'
+        for limit, peak, under, lower in (
+            (
+                f'a memory limit of {self.memory.limit} MiB',
+                f'the {measured.working_set} MiB working set' if measured else 'a measured peak',
+                measured is not None and self.memory.limit < measured.working_set,
+                self.memory.lower,
+            ),
+            (
+                f'a CPU limit of {self.cpu.limit}m',
+                f'the {measured.cpu} cores' if measured else 'a measured peak',
+                measured is not None and self.cpu.limit < measured.cpu * 1000,
+                self.cpu.lower,
+            ),
+        ):
+            if under and lower is None:
+                raise ValueError(f'{limit} is under {peak}{read}, and gives no reason')
+            if lower is not None and not under:
+                raise ValueError(f'{limit} is not under {peak}{read}, so its reason argues nothing: {lower}')
+
+    def rendered(self) -> dict[str, dict[str, str]]:
+        """The `resources` map a chart's values, an operator object or a container as JSON take: each request and each limit."""
+        return {
+            'requests': {'cpu': _cores(self.cpu.request), 'memory': f'{self.memory.request}Mi'},
+            'limits': {'cpu': _cores(self.cpu.limit), 'memory': f'{self.memory.limit}Mi'},
+        }
+
+    def requirements(self) -> k8s.core.v1.ResourceRequirementsArgs:
+        """The `resources` of a container in a typed pod spec."""
+        rendered = self.rendered()
+        return k8s.core.v1.ResourceRequirementsArgs(requests=rendered['requests'], limits=rendered['limits'])
