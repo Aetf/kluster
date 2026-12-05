@@ -2040,6 +2040,24 @@ recovery would take as the newest. It runs in the claim's own
 namespace, reading the Secret the claim's restic source reads, so it
 adds no credential and seals no writer key anywhere a second time.
 
+**Rule: every spot-restore runs at home, on the worker's disk, whatever
+its claim's placement.** A run restores a whole copy, which can be as
+large as its claim's declared size, and a cloud node has no room for
+one. Its disk is the boot volume etcd writes to, where a write of that
+size either runs past the volume's throttle or, held to the `blockio`
+class's rate, past the run's hour, and adds to the containers the
+class's figures fit ([cluster/nodes.md](cluster/nodes.md) §1.2). Its
+memory is the allocatable a control plane leaves its pods
+([cluster/nodes.md](cluster/nodes.md) §1.1). So the drill is held at the
+home site by that fact, and each directory it restores into is an
+`emptyDir` on the worker's disk, bounded by the claim's declared size.
+The hold is the drill's alone: the drill reads the bucket and mounts no
+claim, so it says nothing about where the claim binds, and its
+application stays where the scheduler places it
+([declarative/workloads.md](declarative/workloads.md) §1). It runs at no
+held priority, since a held drill would preempt a serving pod for a
+weekly check.
+
 **Rule: each backed claim's spot-restore runs weekly, and judges two
 consecutive copies where the claim declares a database.** A run
 restores the newest copy whole, and the copy before's declared databases
@@ -2163,7 +2181,7 @@ reads it from outside.
 | The other credential expiry tripwires | Each placed by the same rule. Two are checked in the cluster: the state backend's server certificate, by the CronJob above, and the kubeconfig copies' client certificate, by the rule above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates stay with the offline day | — | — |
 | etcd restore-verify, daily | The cluster: the CronJob `etcd-restore-verify` in `etcd-backup`, a free pod (storage.md §5) | The snapshots' read-only key, `reader-etcd`, which lists and downloads and writes nothing, and an age identity of its own, `etcd-drill`, both sealed | The family's rules (§7.2), then the cluster's check-in |
 | CNPG restore, monthly, one per database | The cluster: the CronJob `<database>-restore-drill`, which each database's component declares with the family's rules over it, in the database's namespace; it recovers a throwaway cluster from the database's archive, checks it and removes it (§9.1) | The namespace's writer key, which reads the archive it was written with, sealed; a role in the namespace that drives the throwaway cluster | The family's rules (§9.1), then the cluster's check-in |
-| VolSync spot-restore, weekly, one per backed claim | The cluster: the CronJob `<claim>-spot-restore`, which `claim` declares with the family's rules over it, in the claim's namespace; it restores the claim's copies with VolSync's own mover and opens its databases (§12.1) | Each claim's repository Secret, which its restic source reads; the judge holds none | The family's rules (§12.1), then the cluster's check-in |
+| VolSync spot-restore, weekly, one per backed claim | The cluster: the CronJob `<claim>-spot-restore`, which `claim` declares with the family's rules over it, in the claim's namespace, held at home (the rule above); it restores the claim's copies with VolSync's own mover and opens its databases (§12.1) | Each claim's repository Secret, which its restic source reads; the judge holds none | The family's rules (§12.1), then the cluster's check-in |
 | Orphan-volume audit | The cluster (the drills above) | None | The family's rules, then the cluster's check-in |
 | The state-backend appliance's dump, nightly (`state-dump.timer`) | The appliance itself: the job dumps the box's own database (state-backend.md §5) | The dump key, `writeFiles` alone, in the box's Ignition | The dump-age check above; the box's own failed-run notice reaches only a shell on it (state-backend.md §6) |
 | The state-backend appliance's OS updates, a weekly window (Zincati) | The appliance itself: they update the box's own OS (state-backend.md §1) | None beyond the box's own | None, deliberately (state-backend.md §6) |
@@ -4011,8 +4029,8 @@ success, has not succeeded within the hour a run is cut off at.
 `VolumeSpotRestoreStale`: it has not succeeded for one and a half
 weeks, or has never succeeded since it was created that long ago.
 
-A run is one pod, which reads the bucket and nothing of the claim
-itself, so it proves a restore onto any node:
+A run is one pod on the worker, which reads the bucket and nothing of
+the claim itself, so what it proves does not rest on the claim's node:
 
 -   the newest copy, restored whole with `--verify` by VolSync's own
     restic mover, in the container `restore-latest`;
@@ -4023,9 +4041,8 @@ itself, so it proves a restore onto any node:
     and prints the run's outcome as its last line, exiting 0 only on
     `passed`.
 
-A run that is not held at home works in memory, each directory bounded
-at `512Mi`; one held at home works on the worker's disk, bounded by the
-claim's size.
+Each directory a run restores into is on the worker's disk, bounded by
+the claim's declared size (§4's rule).
 
 **Gist**:
 
@@ -4049,6 +4066,12 @@ claim's size.
    line. Each restore container's log,
    `mise x -- kubectl -n <namespace> logs job/<run> -c restore-latest`
    and `-c restore-before`, names the snapshot VolSync selected.
+   A Job that reports `DeadlineExceeded`
+   (`mise x -- kubectl -n <namespace> describe job <run>`) was cut off
+   at its hour mid-restore. The log of `restore-latest` shows how far it
+   got. A copy that takes longer than the hour to come across the
+   uplink is a deadline to raise (`_SPOT_RESTORE_DEADLINE` in
+   `kluster.components.apps.storage`), and no fault of the copy.
 3. **A restore container failed.** Its log is VolSync's and restic's.
    Every copy of the claim shares what it finds, so it is a `blocker`.
    -   `failure connecting to repository, incorrect password`: the
@@ -4063,12 +4086,18 @@ claim's size.
    -   A pack, a blob or an index that does not read is a damaged
        repository: `restic check` with the same Secret, from a pod of
        the mover's image, reads all of it.
-   -   `no space left on device` in a run that works in memory is a copy,
-       or the copy before's databases, grown past the bound of its
-       directory, `512Mi` (`WORK_SIZE_MIB`), on a node class whose disk
-       is etcd's. The answer is to raise the bound, whose memory the
-       restore containers' limit carries; the work directory never moves
-       onto a control plane's disk.
+   -   A pod evicted for its directory:
+       `mise x -- kubectl -n <namespace> describe pod -l job-name=<run>`
+       reads `Evicted`, with `Usage of EmptyDir volume "<directory>"
+       exceeds the limit`, which no container's log shows. For
+       `"latest"` or `"before"`, the run restored a copy larger than its
+       claim's declared size, which `local-path` does not enforce
+       ([cluster/storage.md](cluster/storage.md) §3.1). The claim has
+       outgrown its declaration. A larger claim is a new one, which a
+       move makes. For `"cache"`, the repository's index and the trees
+       the run reads outgrew `_CACHE_SIZE_MIB` in
+       `kluster.components.apps.storage`, which is raised. Either way
+       the run judged nothing.
 4. **`failed: no copy`.** The newest copy restored nothing: VolSync
    never backs up an empty claim, so the repository holds no snapshot.
    Read the source's last sync,
