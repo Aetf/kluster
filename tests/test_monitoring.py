@@ -1025,11 +1025,13 @@ def _vector_selectors(expr: str) -> list[Any]:
 
 
 def _ranges(expr: str) -> set[dt.timedelta]:
-    """The range of every range selector of a PromQL expression."""
+    """The range of every range selector and every subquery of a PromQL expression."""
     found: set[dt.timedelta] = set()
 
     def visit(node: promql_parser.Expr) -> bool:
         if isinstance(node, promql_parser.MatrixSelector):
+            found.add(node.range)
+        if isinstance(node, promql_parser.SubqueryExpr) and node.range is not None:
             found.add(node.range)
         return True
 
@@ -1059,7 +1061,7 @@ def test_the_node_exporters_series_are_labeled_with_the_node_they_are_read_on(ap
 def test_each_reading_is_recorded_once_under_its_name_and_the_window_it_computes_over(
     applied: Run,
 ) -> None:
-    """The window a record's name carries is the range of every range selector of its expression."""
+    """The window a record's name carries is the range of every range selector and subquery of its expression."""
     records = _declared_records(applied)
 
     assert records == {reading.record: reading.expr for reading in readings.READINGS}
@@ -1176,11 +1178,14 @@ def _limit(stated: str, bound: readings.Bound) -> float:
     """The number a budget's phrase states, in its reading's unit.
 
     Where the phrase states an absence, the reading's value where all is
-    well: none of what it counts, under `AT_MOST`; and under `AT_LEAST`, 1,
-    the value of a reading that holds a path up or a peer connected.
+    well: none of what it counts, under `AT_MOST`, or one where what is
+    absent is a second (`twice`); and under `AT_LEAST`, 1, the value of a
+    reading that holds a path up or a peer connected.
     """
-    if stated.startswith('no ') or stated.endswith('not increasing'):
-        return 0.0 if bound is readings.Bound.AT_MOST else 1.0
+    if stated.startswith(('no ', 'none ')) or stated.endswith('not increasing'):
+        if bound is readings.Bound.AT_LEAST:
+            return 1.0
+        return 1.0 if re.search(r'\btwice\b', stated) else 0.0
     match = _STATED.search(stated)
     assert match, stated
     return float(match['number']) * _BUDGET_UNITS[match['unit'] or 's']

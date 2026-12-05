@@ -310,7 +310,10 @@
     whose soak has ended rather than the removals. §6.1's legacy peaks
     are the reference for each limit rather than the limit (rule 7),
     and authelia's peak there is nodes.md §1.1's re-read, 0.47 GiB,
-    which moves the total of every peak at once to about 15.2 GiB.
+    which moves the total of every peak at once to about 15.2 GiB. The
+    workload bounds are readings that `perf gate` judges and the
+    `k8s-base` alerts read at the same bounds, so §5.9's standing
+    signals alert between soaks too.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -2625,8 +2628,9 @@ wave cannot show on its first day:
 **Every soak also holds the standing signals**: migration.md §0 rule
 6's workload bounds, which are no restart loop, no kill for memory, no
 workload short of its replicas and no run of the gate's ExternalAuth
-errors. They are judged with the rest of the gate at the soak's end.
-The table lists what each wave watches beyond them.
+errors. They are judged with the rest of the gate at the soak's end
+and alert between soaks. The table lists what each wave watches beyond
+them.
 
 **The schedule these give**, with the operator present on the marked
 days:
