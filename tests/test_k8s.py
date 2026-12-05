@@ -1796,29 +1796,55 @@ def test_the_home_sites_selector_selects_the_home_nodes_alone_in_both_forms() ->
 
 # -- A container's resources -----------------------------------------------------
 
-#: A container's reading on this cluster: 100 MiB of working set and half a core.
+#: A container's reading on this cluster: 100 MiB of working set under a
+#: 128 MiB limit and half a core under a one-core limit, which it did not run
+#: into.
 READING = Measured(
-    working_set=100, cpu=0.5, throttled=0, kills=0, nodes=(NodeClass.WORKER,), window='a day', source='a store'
+    working_set=100,
+    memory_limit=128,
+    cpu=0.5,
+    cpu_limit=1000,
+    throttled=0,
+    kills=0,
+    nodes=(NodeClass.WORKER,),
+    window='a day',
+    source='a store',
 )
 
+#: The limits `READING` was taken under, which it holds.
+HELD = Resources(Memory(64, 128), Cpu(100, 1000), READING)
 
-@pytest.mark.parametrize(('field', 'under'), [('memory', Memory(64, 64)), ('cpu', Cpu(100, 250))])
-def test_a_limit_gives_a_reason_exactly_where_it_is_under_its_measured_peak(field: str, under: Memory | Cpu) -> None:
-    """Only a reading on this cluster holds a limit, and a limit under its peak says why (declarative/workloads.md §1).
 
-    A reason on a limit its peak is not over says something false, and so does
-    one under a basis that is no reading here.
+@pytest.mark.parametrize(
+    ('field', 'reading', 'unheld'),
+    [
+        pytest.param('memory', READING, Memory(64, 256), id='memory-moved'),
+        pytest.param('memory', READING, Memory(64, 64), id='memory-under-its-peak'),
+        pytest.param('memory', replace(READING, working_set=125), Memory(64, 128), id='memory-near-its-limit'),
+        pytest.param('memory', replace(READING, kills=1), Memory(64, 128), id='memory-killed'),
+        pytest.param('cpu', READING, Cpu(100, 2000), id='cpu-moved'),
+        pytest.param('cpu', READING, Cpu(100, 250), id='cpu-under-its-peak'),
+        pytest.param('cpu', replace(READING, cpu=0.96), Cpu(100, 1000), id='cpu-near-its-limit'),
+        pytest.param('cpu', replace(READING, throttled=5), Cpu(100, 1000), id='cpu-throttled'),
+    ],
+)
+def test_a_limit_gives_a_reason_exactly_where_its_reading_does_not_hold_it(
+    field: str, reading: Measured, unheld: Memory | Cpu
+) -> None:
+    """A reading holds a limit it was read under and did not run into, and every other limit says why it stands (declarative/workloads.md §1).
+
+    A reason on a limit its reading holds says something no longer true, and
+    so does one under a basis that is no reading here.
     """
     reason = 'the peak is a batch this container no longer runs'
-    over = Resources(Memory(64, 128), Cpu(100, 1000), READING)
 
-    with pytest.raises(ValueError, match=r'is under .* gives no reason'):
-        _ = replace(over, **{field: under})
-    _ = replace(over, **{field: replace(under, lower=reason)})
+    with pytest.raises(ValueError, match='gives no reason'):
+        _ = replace(HELD, basis=reading, **{field: unheld})
+    _ = replace(HELD, basis=reading, **{field: replace(unheld, reason=reason)})
     with pytest.raises(ValueError, match='argues nothing'):
-        _ = replace(over, **{field: replace(getattr(over, field), lower=reason)})
+        _ = replace(HELD, **{field: replace(getattr(HELD, field), reason=reason)})
     with pytest.raises(ValueError, match='argues nothing'):
-        _ = replace(over, basis=Estimate('no reading yet'), **{field: replace(under, lower=reason)})
+        _ = replace(HELD, basis=Estimate('no reading yet'), **{field: replace(unheld, reason=reason)})
 
 
 def test_a_cpu_request_above_its_limit_is_refused() -> None:

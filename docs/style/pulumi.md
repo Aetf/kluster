@@ -645,9 +645,15 @@ The architecture reviewer's standing questions, for the review stage
     declaration as `kubectl get` reads it, each peak as its query reads
     it over the window it names? Is a `Legacy` basis read for the shape
     of the need (CPU in bursts, memory spiking per request, a peak
-    censored at its limit) rather than for its numbers, and does every
-    reason a limit falls under its measured peak say why that peak is
-    not this container's need? Does the reading cover each node class
+    that ran into its limit) rather than for its numbers? Does each
+    measured basis name the limits in force across its window, one
+    value of each, as `kube_pod_container_resource_limits` reads them?
+    Does every reason a limit carries say why it stands where its
+    reading does not hold it — why a peak above it is not this
+    container's need, why what the limit cut is not, or what a limit no
+    reading was taken under rests on until one is — and does a reason
+    kept across a re-reading argue from that reading's figures? Does
+    the reading cover each node class
     the container can be scheduled onto, or does the declaration say
     which it does not cover and why that is acceptable
     ([cluster/nodes.md](../cluster/nodes.md) §4.4)?

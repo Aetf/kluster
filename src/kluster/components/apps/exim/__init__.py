@@ -183,7 +183,9 @@ def _container(image: ImagePin, smtp_secret: pulumi.Input[str]) -> k8s.core.v1.C
             Cpu(request=5, limit=500),
             Measured(
                 working_set=1.7,
+                memory_limit=64,
                 cpu=0.0003,
+                cpu_limit=500,
                 throttled=0,
                 kills=0,
                 nodes=(NodeClass.WORKER,),

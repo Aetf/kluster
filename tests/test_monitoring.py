@@ -82,7 +82,7 @@ from kluster.components.monitoring.rules import (
 )
 from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
-from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext, Memory
+from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
 from kluster.lib.state_backend import settings as backend_settings
@@ -944,7 +944,8 @@ def test_grafanas_pod_changes_when_what_renders_its_datasources_changes(monkeypa
     grown = dataclasses.replace(
         head,
         resources=dataclasses.replace(
-            head.resources, memory=Memory(head.resources.memory.request + 1, head.resources.memory.limit)
+            head.resources,
+            memory=dataclasses.replace(head.resources.memory, request=head.resources.memory.request + 1),
         ),
     )
     monkeypatch.setattr(memory, 'CONTAINERS', (grown, *rest))

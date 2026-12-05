@@ -57,9 +57,9 @@ GRAFANA_GOGC = 50
 
 #: Where and over what the readings below were taken: each container's raw
 #: working-set peak, the peak of its five-minute CPU rate, the share of its
-#: CFS periods the kernel throttled and its kills for memory, with the node
-#: classes its pods ran on. A row that several containers share states the
-#: highest of their readings.
+#: CFS periods the kernel throttled and its kills for memory, the limits it
+#: was read under, with the node classes its pods ran on. A row that several
+#: containers share states the highest of their readings.
 _READ_IN = "this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`"
 _READ_OVER = '2026-11-28 01:15Z to 2026-12-05 01:15Z'
 
@@ -97,22 +97,27 @@ GRAFANA = Container(
     STACK_CHART,
     ('grafana', 'resources'),
     Resources(
-        Memory(request=128, limit=512),
+        Memory(
+            request=128,
+            limit=512,
+            reason=(
+                'its reading was taken under a 384Mi limit and peaked at 94.5 % of it. That limit was also its '
+                "runtime's soft one, which collects harder as the heap nears it, so a peak this close to it cannot "
+                'tell what Grafana needs from what its runtime held it to. 512Mi is a third above that one, an '
+                'estimate until it is read again'
+            ),
+        ),
         Cpu(request=80, limit=750),
         Measured(
             working_set=363.0,
+            memory_limit=384,
             cpu=0.0537,
+            cpu_limit=750,
             throttled=0,
             kills=0,
             nodes=_BOTH,
             window=_READ_OVER,
             source=_READ_IN,
-            note=(
-                "read under a 384Mi limit, at 95 % of it. That limit was also its runtime's soft one, which "
-                'collects harder as the heap nears it, so a peak this close to it cannot tell what Grafana needs '
-                'from what its runtime held it to. Its limit, 512Mi, is a third above that one, an estimate until it '
-                'is read again'
-            ),
         ),
     ),
 )
@@ -141,7 +146,9 @@ HISTORY_STORE = Container(
         _STORE_CPU,
         Measured(
             working_set=273.1,
+            memory_limit=512,
             cpu=0.0132,
+            cpu_limit=500,
             throttled=0.02,
             kills=0,
             nodes=(NodeClass.WORKER,),
@@ -160,23 +167,28 @@ _RECENT_STORE = Container(
     STACK_CHART,
     ('vmsingle', 'spec', 'resources'),
     Resources(
-        Memory(256, 768),
+        Memory(
+            256,
+            768,
+            reason=(
+                'its working set ran into the 512Mi limit its reading was taken under. Its caches are sized from '
+                'the limit, so its working set follows the limit up, and what it needs is the room beside them '
+                'that a merge or a long query takes. 768Mi is half as much again as that one, and so is that room, '
+                'an estimate until it is read again'
+            ),
+        ),
         _STORE_CPU,
         Measured(
             working_set=501.0,
+            memory_limit=512,
             cpu=0.1172,
+            cpu_limit=500,
             throttled=1.07,
             kills=0,
             nodes=(NodeClass.WORKER,),
             window=_READ_OVER,
             source=_READ_IN,
-            note=(
-                'its memory was read under a 512Mi limit, and its working set peaked within 5 % of it, a peak '
-                'the limit censored. Its caches are sized from the limit, so its working set follows the limit '
-                'up, and what it needs is the room beside them that a merge or a long query takes. Its limit, '
-                '768Mi, is half as much again as that one, and so is that room, an estimate until it is read '
-                f'again; {_STORE_NODES}'
-            ),
+            note=_STORE_NODES,
         ),
     ),
 )
@@ -231,10 +243,20 @@ STATE_BACKEND_CHECKPOINT = Resources(Memory(request=72, limit=256), _JOB_CPU, _J
 #: enough scrapes to be read.
 VMBACKUP = Resources(
     Memory(request=64, limit=512),
-    Cpu(request=15, limit=250),
+    Cpu(
+        request=15,
+        limit=250,
+        reason=(
+            "a run's busiest five minutes averaged 0.0389 cores, under 12 CPU-seconds, which at the 250m limit take "
+            'at most 47 of those 300 seconds, so throttling adds at most that to each five minutes of an hourly run '
+            'cut off at 25 minutes (`conventions.schedule.METRICS_BACKUPS`), and is no reason for a higher limit'
+        ),
+    ),
     Measured(
         working_set=49.9,
+        memory_limit=512,
         cpu=0.0389,
+        cpu_limit=250,
         throttled=30.30,
         kills=0,
         nodes=(NodeClass.WORKER,),
@@ -242,12 +264,11 @@ VMBACKUP = Resources(
         source=_READ_IN,
         note=(
             "the peaks are the recent store's run's, and the throttled share the history store's, 30.30 % against "
-            "the recent's 13.09 %; the history's run peaked at 20.1 MiB and 0.0120 cores. A run's busiest five "
-            'minutes averaged 0.0389 cores, under 12 CPU-seconds, which at the 250m limit take at most 47 of those '
-            '300 seconds, so throttling adds at most that to each five minutes of an hourly run cut off at 25 '
-            'minutes (`conventions.schedule.METRICS_BACKUPS`), and is no reason for a higher limit. A run mounts '
-            "its store's claim, so it runs where the store does: on the worker, where it was read, or on a control "
-            'plane, where a claim made afresh may bind and no reading covers its CPU'
+            "the recent's 13.09 %; the history's run peaked at 20.1 MiB and 0.0120 cores. A run mounts its store's "
+            'claim, so it runs where the store does: on the worker, where it was read, or on a control plane, where '
+            "a claim made afresh may bind and no reading covers its CPU. Its limits are cAdvisor's "
+            '`container_spec_memory_limit_bytes` and `container_spec_cpu_quota`, a run living shorter than a '
+            'scrape of `kube_pod_container_resource_limits`'
         ),
     ),
 )
@@ -295,7 +316,9 @@ _RELOADER = Resources(
     Cpu(request=10, limit=50),
     Measured(
         working_set=13.9,
+        memory_limit=32,
         cpu=0.0007,
+        cpu_limit=50,
         throttled=1.54,
         kills=0,
         nodes=_BOTH,
@@ -318,22 +341,27 @@ CONTAINERS: tuple[Container, ...] = (
         ('grafana', 'sidecar', 'resources'),
         Resources(
             Memory(72, 128),
-            Cpu(request=10, limit=200),
+            Cpu(
+                request=10,
+                limit=200,
+                reason=(
+                    'its reading was taken under a 100m limit, and its five-minute rate peaked at 94 % of it, which '
+                    'it reaches only by running at that limit for most of those five minutes. Its CPU comes in '
+                    'bursts of work of a given size, the dashboards it lists and writes, so a higher limit shortens '
+                    'a burst rather than adding to it: 200m is twice that one, which halves a burst that ran at the '
+                    'old limit, an estimate until it is read again'
+                ),
+            ),
             Measured(
                 working_set=109.6,
+                memory_limit=128,
                 cpu=0.0941,
+                cpu_limit=100,
                 throttled=4.36,
                 kills=0,
                 nodes=_BOTH,
                 window=_READ_OVER,
                 source=_READ_IN,
-                note=(
-                    'its CPU was read under a 100m limit, and its five-minute rate peaked at 94 % of it, which it '
-                    'reaches only by running at the limit for most of those five minutes, a peak the limit censored. '
-                    'Its CPU comes in bursts of work of a given size, the dashboards it lists and writes, so a higher '
-                    'limit shortens a burst rather than adding to it: its limit, 200m, is twice that one, which halves '
-                    'a burst that ran at the old limit, an estimate until it is read again'
-                ),
             ),
         ),
     ),
@@ -344,21 +372,26 @@ CONTAINERS: tuple[Container, ...] = (
         ('vmagent', 'spec', 'resources'),
         Resources(
             Memory(64, 256),
-            Cpu(request=55, limit=200),
-            Measured(
-                working_set=134.7,
-                cpu=0.0437,
-                throttled=10.88,
-                kills=0,
-                nodes=_BOTH,
-                window=_READ_OVER,
-                source=_READ_IN,
-                note=(
+            Cpu(
+                request=55,
+                limit=200,
+                reason=(
                     'its throttled periods are the bursts in which it parses a scrape. Its busiest five minutes '
                     'averaged 0.0437 cores, 13 CPU-seconds, which at the 200m limit take at most 66 of those 300 '
                     'seconds, so a burst is stretched by seconds within the 30-second interval its scrapes repeat '
                     'at, and the throttling is no reason for a higher limit'
                 ),
+            ),
+            Measured(
+                working_set=134.7,
+                memory_limit=256,
+                cpu=0.0437,
+                cpu_limit=200,
+                throttled=10.88,
+                kills=0,
+                nodes=_BOTH,
+                window=_READ_OVER,
+                source=_READ_IN,
             ),
         ),
     ),
@@ -372,7 +405,9 @@ CONTAINERS: tuple[Container, ...] = (
             Cpu(request=10, limit=200),
             Measured(
                 working_set=49.7,
+                memory_limit=64,
                 cpu=0.0042,
+                cpu_limit=200,
                 throttled=0.01,
                 kills=0,
                 nodes=_BOTH,
@@ -392,7 +427,9 @@ CONTAINERS: tuple[Container, ...] = (
             Cpu(request=10, limit=100),
             Measured(
                 working_set=52.1,
+                memory_limit=128,
                 cpu=0.0011,
+                cpu_limit=100,
                 throttled=1.57,
                 kills=0,
                 nodes=(NodeClass.WORKER,),
@@ -414,7 +451,9 @@ CONTAINERS: tuple[Container, ...] = (
             Cpu(request=20, limit=100),
             Measured(
                 working_set=65.1,
+                memory_limit=128,
                 cpu=0.0096,
+                cpu_limit=100,
                 throttled=2.77,
                 kills=0,
                 nodes=(NodeClass.CONTROL_PLANE,),
@@ -440,7 +479,9 @@ CONTAINERS: tuple[Container, ...] = (
             Cpu(request=270, limit=400),
             Measured(
                 working_set=59.9,
+                memory_limit=160,
                 cpu=0.0042,
+                cpu_limit=400,
                 throttled=0.02,
                 kills=0,
                 nodes=(NodeClass.WORKER,),
@@ -448,7 +489,7 @@ CONTAINERS: tuple[Container, ...] = (
                 source=_READ_IN,
                 note=(
                     'the window opens at the rollout of the 160Mi limit; under the 64Mi limit before it, its working '
-                    'set reached 62.9 MiB and it was killed for memory there, a peak its limit censored. Its pod is '
+                    'set reached 62.9 MiB and it was killed for memory there, having run into that limit. Its pod is '
                     'held to no node class, so it may run on the control planes, and the reading covers the worker '
                     'alone, which holds there too: its working set is the cluster objects it keeps, which do not '
                     'depend on the node it runs on, and its CPU peak is about a hundredth of its limit'
@@ -464,21 +505,26 @@ CONTAINERS: tuple[Container, ...] = (
         ('prometheus-node-exporter', 'resources'),
         Resources(
             Memory(12, 48),
-            Cpu(request=10, limit=200),
+            Cpu(
+                request=10,
+                limit=200,
+                reason=(
+                    "its reading was taken under a 50m limit, which throttled 57 % of its periods: a scrape's burst, "
+                    "about a tenth of a CPU-second at its five-minute rate's peak, was cut into some twenty periods "
+                    'at that limit, a need the limit cut. 200m takes a burst in five periods and is a tenth of a '
+                    "control plane's two cores, an estimate until it is read again"
+                ),
+            ),
             Measured(
                 working_set=35.3,
+                memory_limit=48,
                 cpu=0.0034,
+                cpu_limit=50,
                 throttled=57.01,
                 kills=0,
                 nodes=_BOTH,
                 window=_READ_OVER,
                 source=_READ_IN,
-                note=(
-                    "read on every node, under a 50m limit, which throttled 57 % of its periods: a scrape's burst, "
-                    "about a tenth of a CPU-second at its five-minute rate's peak, was cut into some twenty periods "
-                    'at that limit, a need the limit censored. Its limit, 200m, takes a burst in five '
-                    "periods and is a tenth of a control plane's two cores, an estimate until it is read again"
-                ),
             ),
         ),
     ),
@@ -488,20 +534,28 @@ CONTAINERS: tuple[Container, ...] = (
         ('resources',),
         Resources(
             Memory(32, 64),
-            Cpu(request=10, limit=50),
+            Cpu(
+                request=10,
+                limit=50,
+                reason=(
+                    'its throttled periods are the bursts in which it reads every kubelet. Its busiest five minutes '
+                    'averaged 0.0114 cores, under 3.5 CPU-seconds, which at the 50m limit take at most 69 of those '
+                    '300 seconds, so a burst is stretched by seconds, and the throttling is no reason for a higher '
+                    'limit'
+                ),
+            ),
             Measured(
                 working_set=29.1,
+                memory_limit=64,
                 cpu=0.0114,
+                cpu_limit=50,
                 throttled=9.37,
                 kills=0,
                 nodes=(NodeClass.CONTROL_PLANE,),
                 window=_READ_OVER,
                 source=_READ_IN,
                 note=(
-                    'its throttled periods are the bursts in which it reads every kubelet. Its busiest five minutes '
-                    'averaged 0.0114 cores, under 3.5 CPU-seconds, which at the 50m limit take at most 69 of those '
-                    '300 seconds, so a burst is stretched by seconds, and the throttling is no reason for a higher '
-                    'limit. Its pod is held to no node class, and the reading covers the control planes alone. On '
+                    'its pod is held to no node class, and the reading covers the control planes alone. On '
                     'the worker its memory is unread too: what it holds is the latest metrics of each node and pod, '
                     "which do not depend on its node, beside what its Go runtime adds for the worker's sixteen CPUs "
                     'where a control plane has two (cluster/nodes.md §4.4), and its limit leaves that room at twice '

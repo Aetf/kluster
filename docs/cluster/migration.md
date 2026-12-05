@@ -261,9 +261,11 @@ owns sequencing, data movement, and teardown.
 7.  **Every workload is sized from evidence**, stated at its
     declaration ([declarative/workloads.md](../declarative/workloads.md)
     §1). Only a reading on this cluster holds a limit: once a container
-    has run here, its declaration states its measured peaks and the
-    node classes they were read on ([nodes.md](nodes.md) §4.4), and none
-    of its limits is under them unless the declaration argues why. Until
+    has run here, its declaration states its measured peaks, the limits
+    they were read under and the node classes they were read on
+    ([nodes.md](nodes.md) §4.4); a reading holds a limit it was read
+    under and did not run into, and every other limit carries the
+    declaration's reason it stands. Until
     then, it states an estimate, said to be one. A container the legacy
     cluster also runs, platform or application, cites the legacy
     declaration's requests and limits and its peaks over 30 days in the
@@ -273,9 +275,10 @@ owns sequencing, data movement, and teardown.
     carried over, since the two clusters differ in node CPU architecture
     and in the workloads themselves. At the end of each wave's soak,
     each estimate and each legacy reference among the wave's workloads
-    is replaced by what the soak measured, and each limit argued under
-    its measured peak is read against the soak's throttling and kills,
-    in a pull request of the wave's own, before the next wave's head.
+    is replaced by what the soak measured, and each limit no reading was
+    taken under, the platform's among them, is read under the soak and
+    its reason dropped where that reading holds it, in a pull request of
+    the wave's own, before the next wave's head.
 
 ## 1. Phase 0 — foundations (before any app moves)
 

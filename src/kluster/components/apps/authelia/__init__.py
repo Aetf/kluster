@@ -732,7 +732,9 @@ def _server(
             Cpu(request=50, limit=2000),
             Measured(
                 working_set=214.5,
+                memory_limit=768,
                 cpu=0.020,
+                cpu_limit=2000,
                 throttled=0.02,
                 kills=0,
                 nodes=(NodeClass.WORKER,),
@@ -740,7 +742,7 @@ def _server(
                 source=_READ_IN,
                 note=(
                     'the window opens at the rollout of the 768Mi limit; under the 512Mi limit before it, '
-                    'the server was killed for memory at a working set of 483.6 MiB, a peak its limit censored'
+                    'the server was killed for memory at a working set of 483.6 MiB, having run into that limit'
                 ),
             ),
         ).requirements(),
@@ -812,7 +814,9 @@ def _redis(image: ImagePin, secrets: pulumi.Input[str], constraints: Constraints
             Cpu(request=10, limit=100),
             Measured(
                 working_set=5.1,
+                memory_limit=64,
                 cpu=0.0067,
+                cpu_limit=100,
                 throttled=0.001,
                 kills=0,
                 nodes=(NodeClass.WORKER,),
@@ -850,7 +854,9 @@ def _target(image: ImagePin) -> k8s.core.v1.ContainerArgs:
             Cpu(request=5, limit=50),
             Measured(
                 working_set=12.7,
+                memory_limit=32,
                 cpu=0.000012,
+                cpu_limit=50,
                 throttled=0,
                 kills=0,
                 nodes=(NodeClass.WORKER,),
