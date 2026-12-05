@@ -48,7 +48,12 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Constraints,
+    Cpu,
+    Measured,
+    Memory,
+    NodeClass,
     PortedSecret,
+    Resources,
     application_namespace,
     on_architecture,
     restricted_container,
@@ -169,14 +174,23 @@ def _container(image: ImagePin, smtp_secret: pulumi.Input[str]) -> k8s.core.v1.C
             for key, variable in _SMTP_VARIABLES.items()
         ],
         readiness_probe=probe,
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            # exim forks a process per connection, and the spool's page cache
-            # counts against the memory limit, so the limit is sized for a
-            # handful of concurrent deliveries; a cap of a few millicores
-            # delays its greeting past a client's connect timeout.
-            requests={'cpu': '5m', 'memory': '32Mi'},
-            limits={'cpu': '500m', 'memory': '64Mi'},
-        ),
+        # exim forks a process per connection, and the spool's page cache
+        # counts against the memory limit, so the limit is sized for a handful
+        # of concurrent deliveries; a cap of a few millicores delays its
+        # greeting past a client's connect timeout.
+        resources=Resources(
+            Memory(request=32, limit=64),
+            Cpu(request=5, limit=500),
+            Measured(
+                working_set=1.7,
+                cpu=0.0003,
+                throttled=0,
+                kills=0,
+                nodes=(NodeClass.WORKER,),
+                window='2026-12-03 21:42Z to 2026-12-05 00:59Z',
+                source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+            ),
+        ).requirements(),
         security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='config', mount_path=CONFIGURATION, sub_path=_CONFIG_FILE, read_only=True),

@@ -28,7 +28,7 @@ import json
 import re
 import traceback
 from collections.abc import Awaitable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_network
 from types import MappingProxyType
@@ -57,10 +57,16 @@ from kluster.lib.k8s import (
     BackedVolumeBesideNodeVolume,
     Ciphertext,
     Constraints,
+    Cpu,
+    Estimate,
     Keeper,
+    Measured,
+    Memory,
     MovingVolumeBesideVolume,
+    NodeClass,
     NodeRequirement,
     PortedSecret,
+    Resources,
     TwoBackedVolumes,
     at_home,
     client_certificate_expiry,
@@ -1786,3 +1792,30 @@ def test_the_home_sites_selector_selects_the_home_nodes_alone_in_both_forms() ->
     assert {'key': requirement.key, 'operator': requirement.operator, 'values': requirement.values} == term[
         'matchExpressions'
     ][0]
+
+
+# -- A container's resources -----------------------------------------------------
+
+#: A container's reading on this cluster: 100 MiB of working set and half a core.
+READING = Measured(
+    working_set=100, cpu=0.5, throttled=0, kills=0, nodes=(NodeClass.WORKER,), window='a day', source='a store'
+)
+
+
+@pytest.mark.parametrize(('field', 'under'), [('memory', Memory(64, 64)), ('cpu', Cpu(100, 250))])
+def test_a_limit_gives_a_reason_exactly_where_it_is_under_its_measured_peak(field: str, under: Memory | Cpu) -> None:
+    """Only a reading on this cluster holds a limit, and a limit under its peak says why (declarative/workloads.md §1).
+
+    A reason on a limit its peak is not over says something false, and so does
+    one under a basis that is no reading here.
+    """
+    reason = 'the peak is a batch this container no longer runs'
+    over = Resources(Memory(64, 128), Cpu(100, 1000), READING)
+
+    with pytest.raises(ValueError, match=r'is under .* gives no reason'):
+        _ = replace(over, **{field: under})
+    _ = replace(over, **{field: replace(under, lower=reason)})
+    with pytest.raises(ValueError, match='argues nothing'):
+        _ = replace(over, **{field: replace(getattr(over, field), lower=reason)})
+    with pytest.raises(ValueError, match='argues nothing'):
+        _ = replace(over, basis=Estimate('no reading yet'), **{field: replace(under, lower=reason)})

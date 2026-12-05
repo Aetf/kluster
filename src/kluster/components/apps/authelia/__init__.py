@@ -164,7 +164,13 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Constraints,
+    Cpu,
+    Estimate,
+    Measured,
+    Memory,
+    NodeClass,
     PortedSecret,
+    Resources,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -337,9 +343,10 @@ class AccessRule:
             raise ValueError('an access rule names no host')
 
 
-#: The access-control rules of the names behind the gate, ported from the
-#: legacy portal. A name a legacy forward-auth check guards is here too: it
-#: reaches this portal from the cut on.
+#: The access-control rules of the names behind the gate: which subject may
+#: pass the gate on each name, and with how many factors. A name a legacy
+#: forward-auth check guards is here too: it reaches this portal from the cut
+#: on.
 ACCESS_RULES: tuple[AccessRule, ...] = (
     AccessRule(('k8s', 'mon'), Group('admins'), Factor.TWO),
     AccessRule(('bt',), Group('users'), Factor.TWO),
@@ -653,6 +660,12 @@ def portal_configuration(exposure: Exposure) -> str:
     )
 
 
+#: Where the peaks of the portal's containers were read, and the window that
+#: holds every one of them but the server's.
+_READ_IN = "this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`"
+_READ_OVER = '2026-12-03 21:42Z to 2026-12-05 00:59Z'
+
+
 # -- the server ------------------------------------------------------------------
 
 
@@ -696,33 +709,41 @@ def _server(
             # harder to stay under; without one it lets the freed hash buffers
             # lie as garbage until the heap doubles, past the container's limit.
             # Four verifications in flight at 128 MiB each over the idle 90 MiB
-            # make 602 MiB of live heap. On the same hashes at the same CPU
-            # limit, the legacy server and its Redis peaked at 0.40 GiB over 30
-            # days (nodes.md §1.1), room for three.
+            # make 602 MiB of live heap.
             k8s.core.v1.EnvVarArgs(name='GOMEMLIMIT', value='640MiB'),
             *(k8s.core.v1.EnvVarArgs(name=f'AUTHELIA_{key}_FILE', value=path) for key, path in sorted(files.items())),
         ],
         startup_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=5, failure_threshold=12),
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=5),
         liveness_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=30, failure_threshold=5),
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            # Idle, the server's working set is 24 to 90 MiB, and its CPU with
-            # its Redis runs at a p99 of 0.050 cores over 30 days (nodes.md §1.1).
-            requests={'cpu': '50m', 'memory': '96Mi'},
-            # Every password verification is an argon2id at the stored hash's
-            # parameters: 128 MiB over 8 lanes (m=131072,t=1,p=8), or 64 MiB
-            # three times over 4 (m=65536,t=3,p=4). A basic gate verifies
-            # every request its cache cannot answer (`BASIC_CACHE`): each wrong
-            # password, and each of a client's burst that arrives before the
-            # first verification has filled the entry, so verifications still
-            # come at the pace of a burst. The CPU limit is the legacy server's 2,
-            # under which a verification finishes before the next piles on; a
-            # tighter one stretches each, and those in flight at once grow
-            # until their buffers pass the memory limit. The memory limit is
-            # `GOMEMLIMIT` plus one more verification's 128 MiB: a soft limit
-            # the runtime can overshoot while a burst's buffers are all live.
-            limits={'cpu': '2', 'memory': '768Mi'},
-        ),
+        # Every password verification is an argon2id at the stored hash's
+        # parameters: 128 MiB over 8 lanes (m=131072,t=1,p=8), or 64 MiB three
+        # times over 4 (m=65536,t=3,p=4). A basic gate verifies every request
+        # its cache cannot answer (`BASIC_CACHE`): each wrong password, and each
+        # of a client's burst that arrives before the first verification has
+        # filled the entry, so verifications still come at the pace of a burst.
+        # The CPU limit is 2 cores, under which a verification finishes before
+        # the next piles on; a tighter one stretches each, and those in flight
+        # at once grow until their buffers pass the memory limit. The memory
+        # limit is `GOMEMLIMIT` plus one more verification's 128 MiB: a soft
+        # limit the runtime can overshoot while a burst's buffers are all live.
+        resources=Resources(
+            Memory(request=96, limit=768),
+            Cpu(request=50, limit=2000),
+            Measured(
+                working_set=214.5,
+                cpu=0.020,
+                throttled=0.02,
+                kills=0,
+                nodes=(NodeClass.WORKER,),
+                window='2026-12-04 05:05Z to 2026-12-05 00:59Z',
+                source=_READ_IN,
+                note=(
+                    'the window opens at the rollout of the 768Mi limit; under the 512Mi limit before it, '
+                    'the server was killed for memory at a working set of 483.6 MiB, a peak its limit censored'
+                ),
+            ),
+        ).requirements(),
         security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='config', mount_path=CONFIGURATION, sub_path=_CONFIG_FILE, read_only=True),
@@ -786,10 +807,19 @@ def _redis(image: ImagePin, secrets: pulumi.Input[str], constraints: Constraints
         readiness_probe=k8s.core.v1.ProbeArgs(
             tcp_socket=k8s.core.v1.TCPSocketActionArgs(port='redis'), period_seconds=10
         ),
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            requests={'cpu': '10m', 'memory': '16Mi'},
-            limits={'cpu': '100m', 'memory': '64Mi'},
-        ),
+        resources=Resources(
+            Memory(request=16, limit=64),
+            Cpu(request=10, limit=100),
+            Measured(
+                working_set=5.1,
+                cpu=0.0067,
+                throttled=0.001,
+                kills=0,
+                nodes=(NodeClass.WORKER,),
+                window=_READ_OVER,
+                source=_READ_IN,
+            ),
+        ).requirements(),
         security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path='/data')],
     )
@@ -815,10 +845,19 @@ def _target(image: ImagePin) -> k8s.core.v1.ContainerArgs:
         readiness_probe=k8s.core.v1.ProbeArgs(
             tcp_socket=k8s.core.v1.TCPSocketActionArgs(port='http'), period_seconds=30
         ),
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            requests={'cpu': '5m', 'memory': '8Mi'},
-            limits={'cpu': '50m', 'memory': '32Mi'},
-        ),
+        resources=Resources(
+            Memory(request=16, limit=32),
+            Cpu(request=5, limit=50),
+            Measured(
+                working_set=12.7,
+                cpu=0.000012,
+                throttled=0,
+                kills=0,
+                nodes=(NodeClass.WORKER,),
+                window=_READ_OVER,
+                source=_READ_IN,
+            ),
+        ).requirements(),
         security_context=restricted_container(),
         # The server writes its pid file and its caches under `/tmp`.
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='tmp', mount_path='/tmp')],
@@ -838,10 +877,11 @@ def _canary_job(
             k8s.core.v1.EnvVarArgs(name='CANARY_PATH', value=CANARY_PATH),
             k8s.core.v1.EnvVarArgs(name='CANARY_PORTAL', value=portal),
         ],
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            requests={'cpu': '5m', 'memory': '8Mi'},
-            limits={'cpu': '100m', 'memory': '32Mi'},
-        ),
+        resources=Resources(
+            Memory(request=8, limit=32),
+            Cpu(request=5, limit=100),
+            Estimate('a run lasts seconds, shorter than the five-minute rate a scrape reads, so no reading covers it'),
+        ).requirements(),
         security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='run', mount_path=_CANARY_DIRECTORY, read_only=True)],
     )

@@ -9,15 +9,18 @@ container is no row: its resources are declared here beside the rows
 `STATE_BACKEND_CHECKPOINT`, `VMBACKUP`, `BUCKET_STEP`, `SNAPSHOT_STEP`, and
 `VMRESTORE` for the restore that runs ahead of each store).
 Every container carries a request and a limit of both, since the scheduler
-may place any of these pods on a cloud node (workloads.md §1), and no
-request is above its limit. How the figures are sized, and the memory
-monitoring is planned to take at the home site, are nodes.md §4.4.
+may place any of these pods on a cloud node (workloads.md §1), each built as
+`kluster.lib.k8s.Resources` on the basis it rests on. How the figures are
+sized, and the memory monitoring is planned to take at the home site, are
+nodes.md §4.4.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+
+from kluster.lib.k8s import Cpu, Estimate, Measured, Memory, NodeClass, Resources
 
 __all__ = (
     'BUCKET_STEP',
@@ -35,9 +38,6 @@ __all__ = (
     'VMBACKUP',
     'VMRESTORE',
     'Container',
-    'Cpu',
-    'Memory',
-    'Resources',
     'chart_values',
     'merged',
 )
@@ -55,43 +55,17 @@ METRICS_SERVER_CHART = 'metrics-server'
 GRAFANA_GOGC = 50
 
 
-@dataclass(frozen=True)
-class Memory:
-    """A container's memory in MiB: what the scheduler reserves for it, and where the kernel stops it."""
+#: The basis of a container that runs for as long as the stack does, read on
+#: this cluster with no record of its peaks.
+_UNRECORDED = Estimate(
+    'its requests are what it ran at on this cluster (cluster/nodes.md §4.4), and no peak of it is recorded '
+    'with its window and the node classes it ran on, so its limits are an estimate'
+)
 
-    request: int
-    limit: int
-
-    def __post_init__(self) -> None:
-        if self.request > self.limit:
-            raise ValueError(f'a memory request of {self.request} MiB is above its limit of {self.limit} MiB')
-
-
-@dataclass(frozen=True)
-class Cpu:
-    """A container's CPU in millicores: what the scheduler reserves for it, and where the kernel throttles it."""
-
-    request: int
-    limit: int
-
-    def __post_init__(self) -> None:
-        if self.request > self.limit:
-            raise ValueError(f'a CPU request of {self.request}m is above its limit of {self.limit}m')
-
-
-@dataclass(frozen=True)
-class Resources:
-    """A container's memory and CPU."""
-
-    memory: Memory
-    cpu: Cpu
-
-    def rendered(self) -> dict[str, dict[str, str]]:
-        """The `resources` map a chart, an operator object or a container takes: each request and each limit."""
-        return {
-            'requests': {'cpu': f'{self.cpu.request}m', 'memory': f'{self.memory.request}Mi'},
-            'limits': {'cpu': f'{self.cpu.limit}m', 'memory': f'{self.memory.limit}Mi'},
-        }
+#: The basis of a job's container.
+_JOB = Estimate(
+    'a run is shorter than the five-minute rate a scrape reads, so no reading on this cluster covers its peaks'
+)
 
 
 @dataclass(frozen=True)
@@ -117,7 +91,7 @@ GRAFANA = Container(
     'grafana',
     STACK_CHART,
     ('grafana', 'resources'),
-    Resources(Memory(request=128, limit=384), Cpu(request=80, limit=750)),
+    Resources(Memory(request=128, limit=384), Cpu(request=80, limit=750), _UNRECORDED),
 )
 
 #: The CPU of each vmsingle, the same process in both stores. The limit leaves
@@ -132,7 +106,14 @@ HISTORY_STORE = Container(
     'vmsingle-history',
     None,
     ('spec', 'resources'),
-    Resources(Memory(150, 512), _STORE_CPU),
+    Resources(
+        Memory(150, 512),
+        _STORE_CPU,
+        Estimate(
+            "its memory request is the process's floor, derived from the recent store's reading "
+            "(cluster/nodes.md §4.4), and its limits are the recent store's; no reading of its own is recorded"
+        ),
+    ),
 )
 
 #: The CPU of a job's container that no reading covers: a run is shorter than
@@ -145,7 +126,7 @@ _JOB_CPU = Cpu(request=50, limit=250)
 #: interpreter with the `oci` SDK imported and a request made is about 55 MiB,
 #: read in the image, and a run holds one day of one series at a time, which
 #: for four volumes is a few MiB of the SDK's objects on a workstation.
-OCI_PULL = Resources(Memory(request=96, limit=256), _JOB_CPU)
+OCI_PULL = Resources(Memory(request=96, limit=256), _JOB_CPU, _JOB)
 
 #: The state backend's dump-age check, a job's one container: rclone's
 #: recursive listing of the dump prefix peaks at about 24 MiB of anonymous
@@ -154,12 +135,12 @@ OCI_PULL = Resources(Memory(request=96, limit=256), _JOB_CPU)
 #: resident peak, about 77 MiB with the pages of its binary, sits under the
 #: limit. The shell around it, and the listing it writes to a directory in
 #: memory, add a few KiB.
-STATE_BACKEND_DUMPS = Resources(Memory(request=32, limit=128), _JOB_CPU)
+STATE_BACKEND_DUMPS = Resources(Memory(request=32, limit=128), _JOB_CPU, _JOB)
 
 #: The state backend's certificate check, a job's one container: the
 #: interpreter, about 25 MiB resident, and the `openssl` it waits on beside it,
 #: about 11 MiB, read in the image.
-STATE_BACKEND_CERTIFICATE = Resources(Memory(request=40, limit=128), _JOB_CPU)
+STATE_BACKEND_CERTIFICATE = Resources(Memory(request=40, limit=128), _JOB_CPU, _JOB)
 
 #: The state backend's checkpoint reading, a job's one container: the
 #: interpreter with the `oci` SDK imported and a request made, about 55 MiB as
@@ -167,12 +148,12 @@ STATE_BACKEND_CERTIFICATE = Resources(Memory(request=40, limit=128), _JOB_CPU)
 #: a document of a few hundred KiB. Its own memory is unread: the request is
 #: that reading with room for the parse, and the limit `OCI_PULL`'s, an
 #: estimate.
-STATE_BACKEND_CHECKPOINT = Resources(Memory(request=72, limit=256), _JOB_CPU)
+STATE_BACKEND_CHECKPOINT = Resources(Memory(request=72, limit=256), _JOB_CPU, _JOB)
 
 #: `vmbackup`, in a store's backup job: it streams the snapshot's parts to the
 #: bucket over TLS. Its memory is unread, an estimate: the request is
 #: VictoriaMetrics' tools' floor and the limit leaves its upload buffers room.
-VMBACKUP = Resources(Memory(request=64, limit=512), Cpu(request=15, limit=250))
+VMBACKUP = Resources(Memory(request=64, limit=512), Cpu(request=15, limit=250), _JOB)
 
 #: A step in the bucket client's image, busybox's shell and one `rclone` at a
 #: time: the check ahead of a store's restore, and the history store's check
@@ -183,27 +164,27 @@ VMBACKUP = Resources(Memory(request=64, limit=512), Cpu(request=15, limit=250))
 #: binary, sits under the limit. The shell, `wget` and the few files the step
 #: writes to the work volume in memory add under a MiB. Its CPU is unread, a
 #: run being shorter than a scrape's rate: an estimate.
-BUCKET_STEP = Resources(Memory(request=24, limit=128), Cpu(request=10, limit=100))
+BUCKET_STEP = Resources(Memory(request=24, limit=128), Cpu(request=10, limit=100), _JOB)
 
 #: A step that takes or deletes a store's snapshot, in curl's image: busybox's
 #: shell and one `curl`. Neither its CPU nor its memory is read, a run being
 #: shorter than a scrape's rate: both are a shell's and a client's few MiB
 #: with room, estimates.
-SNAPSHOT_STEP = Resources(Memory(request=16, limit=64), Cpu(request=10, limit=100))
+SNAPSHOT_STEP = Resources(Memory(request=16, limit=64), Cpu(request=10, limit=100), _JOB)
 
 #: `vmrestore`, ahead of each store: it runs before the store, on the node the
 #: store is then given, so its limit is the store's own, which whatever node
 #: can hold the store at its peak can hold, and which can fail no start the
 #: store itself would pass. Its request is `VMBACKUP`'s, the other
 #: VictoriaMetrics tool. Unread, estimates.
-VMRESTORE = Resources(Memory(request=64, limit=512), Cpu(request=25, limit=_STORE_CPU.limit))
+VMRESTORE = Resources(Memory(request=64, limit=512), Cpu(request=25, limit=_STORE_CPU.limit), _JOB)
 
 #: Every container the component runs for as long as the stack runs. The
 #: node exporter runs on every node, and its row is each copy's. The stack's
 #: operator also runs an init container beside each config reloader, from the
 #: reloader's resources, which counts toward its pod only while it runs.
 #: Every config reloader takes the same resources.
-_RELOADER = Resources(Memory(12, 32), Cpu(request=10, limit=50))
+_RELOADER = Resources(Memory(12, 32), Cpu(request=10, limit=50), _UNRECORDED)
 
 CONTAINERS: tuple[Container, ...] = (
     GRAFANA,
@@ -213,24 +194,26 @@ CONTAINERS: tuple[Container, ...] = (
         'grafana-sc-dashboard',
         STACK_CHART,
         ('grafana', 'sidecar', 'resources'),
-        Resources(Memory(72, 128), Cpu(request=10, limit=100)),
+        Resources(Memory(72, 128), Cpu(request=10, limit=100), _UNRECORDED),
     ),
     # Its caches, about half of its memory, may take up to 60 % of its limit
     # (the `-memory.allowedPercent` default), so its request is met through its
     # limit.
-    Container('vmsingle', STACK_CHART, ('vmsingle', 'spec', 'resources'), Resources(Memory(256, 512), _STORE_CPU)),
+    Container(
+        'vmsingle', STACK_CHART, ('vmsingle', 'spec', 'resources'), Resources(Memory(256, 512), _STORE_CPU, _UNRECORDED)
+    ),
     Container(
         'vmagent',
         STACK_CHART,
         ('vmagent', 'spec', 'resources'),
-        Resources(Memory(64, 256), Cpu(request=55, limit=200)),
+        Resources(Memory(64, 256), Cpu(request=55, limit=200), _UNRECORDED),
     ),
     Container('vmagent config-reloader', STACK_CHART, ('vmagent', 'spec', 'configReloaderResources'), _RELOADER),
     Container(
         'vmalert',
         STACK_CHART,
         ('vmalert', 'spec', 'resources'),
-        Resources(Memory(12, 64), Cpu(request=10, limit=200)),
+        Resources(Memory(12, 64), Cpu(request=10, limit=200), _UNRECORDED),
     ),
     Container('vmalert config-reloader', STACK_CHART, ('vmalert', 'spec', 'configReloaderResources'), _RELOADER),
     # The alerting spine (cluster-infra.md §1 item 6), given room for a storm.
@@ -238,7 +221,7 @@ CONTAINERS: tuple[Container, ...] = (
         'alertmanager',
         STACK_CHART,
         ('alertmanager', 'spec', 'resources'),
-        Resources(Memory(16, 128), Cpu(request=10, limit=100)),
+        Resources(Memory(16, 128), Cpu(request=10, limit=100), _UNRECORDED),
     ),
     Container(
         'alertmanager config-reloader', STACK_CHART, ('alertmanager', 'spec', 'configReloaderResources'), _RELOADER
@@ -247,31 +230,49 @@ CONTAINERS: tuple[Container, ...] = (
         'operator',
         STACK_CHART,
         ('victoria-metrics-operator', 'resources'),
-        Resources(Memory(48, 128), Cpu(request=20, limit=100)),
+        Resources(Memory(48, 128), Cpu(request=20, limit=100), _UNRECORDED),
     ),
-    # Its CPU is a relist of every object it reports on. Its memory is unread
-    # at the load it now carries, the custom resources included: its working
-    # set reached a 64 MiB limit at its peaks and it was stopped there, so the
-    # peak it needs is unknown above that. The limit is two and a half times
-    # that floor, and the request three quarters of it; estimates.
+    # Its CPU is a relist of every object it reports on.
     Container(
         'kube-state-metrics',
         STACK_CHART,
         ('kube-state-metrics', 'resources'),
-        Resources(Memory(48, 160), Cpu(request=270, limit=400)),
+        Resources(
+            Memory(48, 160),
+            Cpu(request=270, limit=400),
+            Measured(
+                working_set=59.9,
+                cpu=0.0042,
+                throttled=0.02,
+                kills=0,
+                nodes=(NodeClass.WORKER,),
+                window='2026-12-04 04:47Z to 2026-12-05 01:26Z',
+                source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+                note=(
+                    'the window opens at the rollout of the 160Mi limit; under the 64Mi limit before it, its working '
+                    'set reached 62.9 MiB and it was killed for memory there, a peak its limit censored. Its pod is '
+                    'held to no node class, so it may run on the control planes, and the reading covers the worker '
+                    'alone, which holds there too: its working set is the cluster objects it keeps, which do not '
+                    'depend on the node it runs on, and its CPU peak is about a hundredth of its limit'
+                ),
+            ),
+        ),
     ),
     Container(
         'node-exporter',
         STACK_CHART,
         ('prometheus-node-exporter', 'resources'),
-        Resources(Memory(12, 48), Cpu(request=10, limit=50)),
+        Resources(Memory(12, 48), Cpu(request=10, limit=50), _UNRECORDED),
     ),
-    # Its memory is unread; the limit is twice its request, an estimate.
     Container(
         'metrics-server',
         METRICS_SERVER_CHART,
         ('resources',),
-        Resources(Memory(32, 64), Cpu(request=10, limit=50)),
+        Resources(
+            Memory(32, 64),
+            Cpu(request=10, limit=50),
+            Estimate('its memory is unread, and its memory limit is twice its request'),
+        ),
     ),
     HISTORY_STORE,
 )
