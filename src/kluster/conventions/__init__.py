@@ -224,11 +224,11 @@ held pod
     keep to one node, a volume bound there or a device it offers
     (`kluster.lib.k8s.Constraints`, `kluster.lib.k8s.kept`,
     `kluster.lib.k8s.Keeper`; declarative/workloads.md §1): it runs at
-    `cluster.HELD_PRIORITY_CLASS`, and one held at home tolerates its node's
-    unreachable taint. "Held" as a pod's state is this sense alone; a held
-    row is the other, a row whose name the legacy VPS still holds
-    (`routes.Held`), and the prose's "held in memory" or "a test holds it"
-    is no term. Its opposite is a free pod.
+    `cluster.HELD_PRIORITY_CLASS`, a spot-restore aside (operations.md §4),
+    and one held at home tolerates its node's unreachable taint. "Held" as
+    a pod's state is this sense alone; a held row is the other, a row
+    whose name the legacy VPS still holds (`routes.Held`), and the prose's
+    "held in memory" or "a test holds it" is no term. Its opposite is a free pod.
 
 free pod
     A pod its constraints hold to no nodes and keep to none, which the

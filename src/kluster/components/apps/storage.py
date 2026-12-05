@@ -40,9 +40,9 @@ restic source: a CronJob, `<name>-spot-restore`, on the class's weekly line
 action and environment, into directories of its own rather than a claim: the
 newest copy whole with `--verify`, and the copy before's declared databases.
 The judge, handed no Secret, opens each declared database. The pod carries
-`MOVER_LABEL`, so the claim's allow is all it reaches, and the restic mover's
-node affinity, so it runs where the claim's movers do; held at home it works
-on the node's disk, anywhere else in memory (operations.md §4).
+`MOVER_LABEL`, so the claim's allow is all it reaches, and is held at home,
+where it restores onto the worker's disk, whatever the claim's placement
+(operations.md §4).
 
 **A restic mover runs where the workload may.** A `local-path` claim binds
 on the node its first consumer is scheduled to, and VolSync places a `Direct`
@@ -138,7 +138,7 @@ import datetime as dt
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Any
@@ -186,7 +186,6 @@ __all__ = (
     'RSYNC_TLS_PORT',
     'SPOT_RESTORE_PLAYBOOK',
     'SPOT_RESTORE_SUFFIX',
-    'WORK_SIZE_MIB',
     'Backed',
     'Claim',
     'Database',
@@ -213,9 +212,7 @@ __all__ = (
 MOVER_LABEL = f'{conventions.LABEL_DOMAIN}/volsync-mover'
 
 
-#: What every mover asks for and is held to, restic's and rsync-tls's alike;
-#: a spot-restore's restore containers raise its memory limit by the
-#: directories they fill in memory.
+#: What every mover asks for and is held to, restic's and rsync-tls's alike.
 MOVER_RESOURCES = Resources(
     Memory(request=256, limit=1024),
     Cpu(request=100, limit=500),
@@ -260,11 +257,13 @@ SPOT_RESTORE_PLAYBOOK = Playbook('docs/operations.md', '12.1')
 #: could not start within the hour is left to the next week's.
 _SPOT_RESTORE_DEADLINE = dt.timedelta(hours=1)
 _SPOT_RESTORE_STARTING_DEADLINE = dt.timedelta(hours=1)
-#: The bound on each directory a spot-restore that is not held at home fills in
-#: memory, in MiB: such a drill may be placed on a control plane, whose disk is
-#: etcd's (cluster/nodes.md §1.2). A copy larger than it fails the run with
-#: `no space left on device`.
-WORK_SIZE_MIB = 512
+#: Where every spot-restore runs, whatever its claim's placement: at home, on
+#: the worker's disk. The drill mounts no claim, so the hold says nothing
+#: about where the claim binds.
+_SPOT_RESTORE_HOLD = at_home(
+    "restores a whole copy, as large as its claim's declared size, which a cloud node has no room for: its disk "
+    "is the boot volume etcd writes to, and its memory a control plane's allocatable (operations.md §4)"
+)
 #: The bound on a spot-restore's restic cache, in MiB: the repository's index
 #: and the trees of the snapshots it reads, never the data.
 _CACHE_SIZE_MIB = 256
@@ -738,8 +737,6 @@ def claim(
             backing,
             namespace=namespace,
             uid=uid,
-            requirements=mover,
-            tolerations=constraints.tolerations,
             repository=repository,
             opts=opts,
         )
@@ -1075,8 +1072,6 @@ def _spot_restore(
     *,
     namespace: str,
     uid: int,
-    requirements: tuple[NodeRequirement, ...],
-    tolerations: list[k8s.core.v1.TolerationArgs] | None,
     repository: crds.bitnami.v1alpha1.SealedSecret,
     opts: pulumi.ResourceOptions | None,
 ) -> SpotRestore:
@@ -1088,35 +1083,31 @@ def _spot_restore(
     where the claim declares a database, the declared databases of the copy
     before. Then the judge, which is handed no Secret, opens each declared
     database (`spot_restore`). The pod is the claim's mover by its label, so
-    the claim's allow is its egress, and it is held where the claim's movers
-    are, by `requirements`, tolerating what the workload tolerates,
-    `tolerations`, so a run at home outlasts an uplink that drops. Held at
-    home, it works on the node's disk, bounded by the claim's size; anywhere
-    else, in memory, bounded at `WORK_SIZE_MIB`.
+    the claim's allow is its egress, and it is held at home, where it
+    restores onto the worker's disk, whatever the claim's placement
+    (`_SPOT_RESTORE_HOLD`, operations.md §4): each directory it restores
+    into is an `emptyDir` on that disk, bounded by the claim's declared
+    size, and the cache by its own bound. The hold's toleration keeps a run
+    on the worker through an uplink that drops; its priority is not taken,
+    since a held drill would preempt a serving pod for a weekly check.
     """
     job = spot_restore_job(namespace, name)
     resource = f'{resource_name}-spot-restore'
     metadata = k8s.meta.v1.ObjectMetaArgs(name=job.cronjob, namespace=namespace)
     judge = k8s.core.v1.ConfigMap(resource, metadata=metadata, data={_JUDGE_SCRIPT: _JUDGE_PY}, opts=opts)
 
-    in_memory = NodeRequirement(conventions.SITE_LABEL, conventions.Site.HOME) not in requirements
     databases = backing.databases
 
-    # Each directory the restores fill, and its bound in memory and on disk.
+    # Each directory the restores fill, on the node's disk, and its bound.
     bounds = {
-        'latest': (WORK_SIZE_MIB, f'{size}Gi'),
-        'cache': (_CACHE_SIZE_MIB, f'{_CACHE_SIZE_MIB}Mi'),
-        **({'before': (WORK_SIZE_MIB, f'{size}Gi')} if databases else {}),
+        'latest': f'{size}Gi',
+        'cache': f'{_CACHE_SIZE_MIB}Mi',
+        **({'before': f'{size}Gi'} if databases else {}),
     }
     volumes = [
         *(
-            k8s.core.v1.VolumeArgs(
-                name=volume,
-                empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(medium='Memory', size_limit=f'{mib}Mi')
-                if in_memory
-                else k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit=disk),
-            )
-            for volume, (mib, disk) in bounds.items()
+            k8s.core.v1.VolumeArgs(name=volume, empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit=bound))
+            for volume, bound in bounds.items()
         ),
         k8s.core.v1.VolumeArgs(
             name='tmp', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(medium='Memory', size_limit=f'{_TMP_SIZE_MIB}Mi')
@@ -1125,10 +1116,6 @@ def _spot_restore(
             name='judge', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=job.cronjob, default_mode=0o444)
         ),
     ]
-    raised = sum(mib for mib, _ in bounds.values()) if in_memory else 0
-    restore_resources = replace(
-        MOVER_RESOURCES, memory=replace(MOVER_RESOURCES.memory, limit=MOVER_RESOURCES.memory.limit + raised)
-    ).requirements()
     # The container context VolSync gives its restic mover, `privileged=False`
     # included, which `restricted_container` does not set: the restores run as
     # that mover does, and the judge, in the same pod, as the restores do.
@@ -1163,7 +1150,7 @@ def _spot_restore(
             command=[_MOVER_SCRIPT],
             args=['restore'],
             env=[*(k8s.core.v1.EnvVarArgs(name=key, value=value) for key, value in environment.items()), *secret],
-            resources=restore_resources,
+            resources=MOVER_RESOURCES.requirements(),
             security_context=hardened,
             volume_mounts=[
                 k8s.core.v1.VolumeMountArgs(name=volume, mount_path=_MOVER_DATA),
@@ -1197,8 +1184,8 @@ def _spot_restore(
         restart_policy='Never',
         # It reads the bucket and its own directories, and never Kubernetes.
         automount_service_account_token=False,
-        affinity=_node_affinity(requirements),
-        tolerations=tolerations,
+        affinity=_SPOT_RESTORE_HOLD.affinity,
+        tolerations=_SPOT_RESTORE_HOLD.tolerations,
         security_context=restricted_pod(uid, fs_group=uid),
         init_containers=restores,
         containers=[judged],
@@ -1257,26 +1244,6 @@ def _includes(databases: tuple[Database, ...]) -> str:
     )
     excluded = [f'--exclude /{path}' for it in databases for path in it.excluding]
     return ' '.join((*included, *excluded))
-
-
-def _node_affinity(requirements: tuple[NodeRequirement, ...]) -> k8s.core.v1.AffinityArgs | None:
-    """The requirements of a binder in the workload's stead, as one required term of a pod's own; none where there are none."""
-    if not requirements:
-        return None
-    return k8s.core.v1.AffinityArgs(
-        node_affinity=k8s.core.v1.NodeAffinityArgs(
-            required_during_scheduling_ignored_during_execution=k8s.core.v1.NodeSelectorArgs(
-                node_selector_terms=[
-                    k8s.core.v1.NodeSelectorTermArgs(
-                        match_expressions=[
-                            k8s.core.v1.NodeSelectorRequirementArgs(key=it.key, operator='In', values=[it.value])
-                            for it in requirements
-                        ]
-                    )
-                ]
-            )
-        )
-    )
 
 
 def copy_timeout(size: int) -> int:
