@@ -82,7 +82,8 @@ owns sequencing, data movement, and teardown.
         gated fronts, at Wave B's cut.
     -   **The legacy application is removed by a second kluster-code
         change, after its cut has soaked**, as part of the next window's
-        head: the component goes, and its claims' directories are mapped
+        head, which is one piece of the wave's retirement (rule 3): the
+        component goes, and its claims' directories are mapped
         or deleted in the retained-volume census (§3).
 2.  **The DNS cut is per application, and the name changes hands in one
     run of the deploy chain.** `dns` deletes the legacy record and
@@ -100,14 +101,39 @@ owns sequencing, data movement, and teardown.
     legacy record beside the application's, while `up-k8s-base` and
     `up-apps` delete the application's record; the re-run recreates the
     legacy record. No big-bang DNS day.
-3.  **Every absorbed resource updates its old tracker**: the step that
-    moves a domain onto a stack ends with that tracker's
-    removal/pointer commit — nothing tracked twice or by nothing.
+3.  **The old architecture retires with each move: stopped at the cut,
+    removed after the soak.** The old architecture of a moved
+    application or domain is everything that served, wrote, deployed,
+    checked, built or described it before its new owner did and that
+    its new owner does not use. Today it is found in kluster-code, on
+    the homelab host (units, timers, containers, scripts and their
+    state), in yadm and the aconfmgr configuration yadm holds, in
+    homelab-ops and homelab-containers, on the gateway, and in this
+    repository's prose and word lists.
+    -   **At the cut, or the flip, nothing but the new owner acts on
+        what moved.** A path that writes, deploys or checks it outside
+        the new owner is stopped, its unit disabled rather than
+        removed, and the cut's pull request carries the sweep
+        AGENTS.md's gate asks for, with the old paths' names among its
+        patterns. What the way back uses stays until the soak ends
+        (rule 1).
+    -   **At the end of the soak, the rest is removed**, before the
+        next wave's head, or on its own for a move no wave follows: a
+        removal commit in each place that holds a piece of it, the
+        legacy application's kluster-code removal among them (rule 1).
+        A sweep finds the pieces, with patterns for the moved thing's
+        names and the old paths' verbs run in every place, each with a
+        positive control ([sources-of-truth.md](../sources-of-truth.md)
+        §4, group S). The retirement is recorded on the wave's issue,
+        place by place, with the commit or the sweep that found
+        nothing, and in column 4 of the domain's row; the next head
+        starts once it is recorded.
+
     Which tracker holds each domain until then, what a change there
     takes, the step that flips it, and the interim rule for a change
     made before the flip: [sources-of-truth.md](../sources-of-truth.md).
-    What the gw-config commit covers, piece by piece, and what holds
-    each piece instead: physical/gateway-cutover.md §7.
+    What the gateway's retirement covered, piece by piece:
+    physical/gateway-cutover.md §7.
 4.  **The worker is at its end-state size before the waves, and no
     wave changes it** (nodes.md §4.2). It runs at 16 vCPU and 32 GiB,
     `HOMELAB_VCPUS` and `HOMELAB_MEMORY_GIB` in
@@ -126,8 +152,9 @@ owns sequencing, data movement, and teardown.
     is ported (§1 item 5); it is regenerated, and the legacy key
     deleted at decommission (§4, Wave F) — carry-for-continuity,
     rotate-for-hygiene.
-6.  **Rule: every wave passes a gate on the control planes before the
-    next one starts**, judged against the budget of nodes.md §1.1–1.2.
+6.  **Rule: every wave passes a gate on the control planes and the
+    workloads before the next one starts**, judged against the budget
+    of nodes.md §1.1–1.2 and the bounds below.
     -   **The window** runs from the wave's cut to the end of its soak
         (rfc-008 §5.9), less the peak windows the wave's issue records:
         another land's image pulls, a claim streamed through the API
@@ -160,6 +187,22 @@ owns sequencing, data movement, and teardown.
             is `kube_pod_status_scheduled` from kube-state-metrics, which
             says that a pod is unscheduled and not why, so the cause is
             read off the pod it names.
+        7.  **Workloads**, across the cluster: no container restarted
+            twice within 2 hours, and none killed for exceeding its
+            memory limit; no Deployment, StatefulSet or DaemonSet short
+            of its ready replicas for 10 minutes; and no error of the
+            gate's ExternalAuth check, but for a spell of at most 10
+            minutes, at most once in any 2 hours. The 2 hours are this
+            rule's repeat. The 10 minutes on the replicas are a
+            Deployment's default progress deadline, the controller's own
+            bound on a rollout that has stopped progressing, and a spell
+            of check errors that short is the portal's own rollout,
+            which replaces its one server and waits at most a minute for
+            the next to start. An OOM kill is a limit under what its
+            container needed, which rule 7 does not allow. The soak's
+            end reads these bounds from kube-state-metrics' restart,
+            termination and replica series and from the ExternalAuth
+            errors Envoy counts.
     -   **A glitch passes, and a sustained or repeated one does
         not.** A bound that passes a burst or a loss is judged by its
         spells: each run of its 5-minute windows outside it, from the
@@ -203,7 +246,28 @@ owns sequencing, data movement, and teardown.
         `kluster.lib.monitoring.readings`. How it runs, and what the
         wave's issue records for it — the first land, the window, each
         excluded peak and the run's output — is
-        [operations.md](../operations.md) §8.6.
+        [operations.md](../operations.md) §8.6. The workload bounds of
+        item 7 are not among its readings: the soak's end reads each from
+        the series item 7 names, with a query of its own, and records it
+        on the wave's issue beside the gate's output.
+7.  **Every workload is sized from evidence**, stated at its
+    declaration ([declarative/workloads.md](../declarative/workloads.md)
+    §1). Only a reading on this cluster holds a limit: once a container
+    has run here, its declaration states its measured peaks and the
+    node classes they were read on ([nodes.md](nodes.md) §4.4), and none
+    of its limits is under them unless the declaration argues why. Until
+    then, it states an estimate, said to be one. A container the legacy
+    cluster also runs, platform or application, cites the legacy
+    declaration's requests and limits and its peaks over 30 days in the
+    legacy cluster's Prometheus as a reference, each CPU peak naming its
+    node, homelab or VPS: they show the shape of the need, such as CPU
+    in bursts or memory spiking per request, and their numbers are not
+    carried over, since the two clusters differ in node CPU architecture
+    and in the workloads themselves. At the end of each wave's soak,
+    each estimate and each legacy reference among the wave's workloads
+    is replaced by what the soak measured, and each limit argued under
+    its measured peak is read against the soak's throttling and kills,
+    in a pull request of the wave's own, before the next wave's head.
 
 ## 1. Phase 0 — foundations (before any app moves)
 
@@ -675,10 +739,9 @@ waves leave it:
     the uninstall.** The worker keeps its size, and what the legacy
     cluster releases stays with the host (nodes.md §4.2); JuiceFS
     redis/mount residue gone with k3s; `lan.ucw.phd` entries emptied (dns.md §4).
-3.  Trackers: gw-config repo retired (provider owns the device);
-    qbittorrent/quadlet units removed
-    from yadm/aconfmgr; the legacy state backend's Postgres stops last,
-    once kluster-code needs no further `pulumi` operations. The legacy
+3.  Trackers: what each wave's retirement leaves (rule 3) — the
+    legacy state backend's Postgres stops last, once kluster-code needs
+    no further `pulumi` operations. The legacy
     Google Cloud Storage buckets and their ported credentials, read by
     nothing since the cuts, go too.
 4.  **Sealing-key rotation**: with every app migrated, all

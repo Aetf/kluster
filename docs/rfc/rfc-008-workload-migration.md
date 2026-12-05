@@ -302,6 +302,15 @@
     cluster's DNS forwards to public resolvers from A1's head, so the
     legacy front on the VPS reaches the portal through Cloudflare after
     the cut (§3.5, §11.4 item 20).
+*   **Updated:** 2026-12-04. cluster/migration.md §0 states each
+    wave's retirement (rule 3), its gate on the workloads (rule 6, item
+    7 of its bounds) and its sizing from evidence (rule 7). §5.9's soaks
+    hold the workload bounds beside what its table lists, §10.3's
+    done-means gain a soak's end, and a head carries the retirements
+    whose soak has ended rather than the removals. §6.1's legacy peaks
+    are the reference for each limit rather than the limit (rule 7),
+    and authelia's peak there is nodes.md §1.1's re-read, 0.47 GiB,
+    which moves the total of every peak at once to about 15.2 GiB.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -2613,6 +2622,12 @@ wave cannot show on its first day:
 | C | 3 days | The first base backup of immich's database and a by-hand restore drill; the machine-learning queues; the A380 under real transcodes; the worker's memory at its peaks | The memory peak, which comes with a backlog of jobs and not at the cut; the VPS's way back goes when this ends |
 | D | 2 days | Peers on both families; seedwatch's first full cycle, which has a day of grace built in | A reap that goes wrong after its grace period |
 
+**Every soak also holds the standing signals**: migration.md §0 rule
+6's workload bounds, which are no restart loop, no kill for memory, no
+workload short of its replicas and no run of the gate's ExternalAuth
+errors. They are judged with the rest of the gate at the soak's end.
+The table lists what each wave watches beyond them.
+
 **The schedule these give**, with the operator present on the marked
 days:
 
@@ -2691,14 +2706,15 @@ legacy releases, less a margin of 1 GiB.
     written against the August measurement.
 
 **The applications fit under the transitional ceiling.** Requests are
-sized from what each runs at, and limits from its 30-day peak, as
-workloads.md §1 asks; the legacy requests, immich's 4 GiB among them,
-were not. The database of immich is on the VPS today, so its move adds to the
-host, where the rest of the table replaces what legacy releases.
+sized from what each runs at, as workloads.md §1 asks, and the peaks
+below are the legacy reference for each limit (cluster/migration.md §0
+rule 7); the legacy requests, immich's 4 GiB among them, were not. The
+database of immich is on the VPS today, so its move adds to the host,
+where the rest of the table replaces what legacy releases.
 
 | At the home site, assumed | Today, peak | Request | Limit |
 | --- | --- | --- | --- |
-| authelia and its Redis | 0.40 GiB | about 0.14 GiB | |
+| authelia and its Redis | 0.47 GiB | about 0.14 GiB | |
 | Monitoring, from M2 | | 0.7 GiB | |
 | Monitoring's history store | | 0.15 GiB | |
 | exim, and Wave B's applications | | 0.3 GiB | |
@@ -2708,10 +2724,10 @@ host, where the rest of the table replaces what legacy releases.
 | jellyfin | 0.4, 3.3 GiB | 0.5 GiB | 4 GiB |
 | syncthing, the WebDAV server, qbittorrent, seedwatch | 0.4 GiB | 0.4 GiB | |
 | shoko | 0.7 GiB | 0.3 GiB | 1 GiB |
-| **Total** | **every peak at once: about 15.1 GiB** | **about 6.6 GiB** | |
+| **Total** | **every peak at once: about 15.2 GiB** | **about 6.6 GiB** | |
 
 The requests take less than half of the allocatable, and every peak at
-once comes to about the allocatable itself, about 15.1 against 14.5 GiB,
+once comes to about the allocatable itself, about 15.2 against 14.5 GiB,
 with shoko staying. Those peaks are 30-day maxima that do not fall
 together, and the limits bound each. The table is an estimate by an
 assumed placement (nodes.md §1.1): a pod a fact or a declaration holds
@@ -3558,8 +3574,8 @@ its own slice, save authelia's two in slice 28 and matrix's two in slice
 none. The kluster-code change of authelia's forward-auth checks is
 written at the head, slice 27, and merged at the cut, slice 29, since
 it waits for the cut's run. A removal waits for its
-wave's soak (§3.5), so a head carries only the removals whose soak has
-ended, and slice 45 carries the rest.
+wave's soak (§3.5), so a head carries only the retirements whose soak
+has ended, and slice 45 carries the rest.
 
 | Slice | Window | What | Owned paths |
 | --- | --- | --- | --- |
@@ -3591,7 +3607,10 @@ list, where it names a moved name (sources-of-truth.md, row R2).
 recorded on the slice's issue; **a land's** is its verification of §5
 transcribed there; **a cut's** is its names answering from the cluster,
 the chain re-run to success where §3.4 asks for it, and the checks §5
-runs after the cut passing. Each land and cut
+runs after the cut passing. **A soak's end's** is the gate of
+migration.md §0 rule 6 recorded, the retirement of rule 3 recorded
+place by place, and rule 7's measured sizes merged; the next head
+starts after it. Each land and cut
 edits the rows of sources-of-truth.md its applications' flips change.
 
 --------------------------------------------------------------------------------

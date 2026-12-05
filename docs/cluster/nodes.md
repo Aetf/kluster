@@ -191,16 +191,27 @@ memory as working set in GiB, network on the pod's interface.
 | matrix | 0.000 / 0.000 / 0.003 | 0.13 / 0.19 | 0.26 / 0.23 GB | 0.01 MB/s | 0.04 GB of writes |
 | legacy nginx (the blog; an upper bound, since it also serves other sites) | 0.000 / 0.001 / 0.050 | 0.01 / 0.01 | 3.4 / 0.4 GB | 0.45 MB/s | none |
 | stdiscosrv | 0.001 / 0.001 / 0.003 | 0.02 / 0.03 | 1.4 / 1.1 GB | 0.01 MB/s | 0.7 GB of writes |
-| authelia and its Redis | 0.031 / 0.050 / 0.108 | 0.07 / 0.40 | 1.9 / 1.5 GB | 0.02 MB/s | none |
+| authelia and its Redis, on `aetf-arch-homelab`, over the 30 days to 2026-12-03 | 0.030 / 0.051 / 0.572 | 0.08 / 0.47 | 2.1 / 1.6 GB | 0.06 MB/s | none |
 
+-   **The authelia row is read over its own window**, the 30 days to
+    Wave A1's cut on 2026-12-03, after which the legacy server served
+    nothing, at the table's 5-minute resolution. Two of its peaks are
+    censored by their limits, each having run into its limit
+    (declarative/workloads.md §1). One is the server's memory: its
+    working set peaked at 477 Mi at 5-minute resolution and reached
+    509 Mi at full scrape resolution, against its 512 Mi limit (§4.4).
+    The other is the CPU of its Redis, which ran at its 36m limit with
+    76 % of its CFS periods throttled (§4.4). The row's CPU maximum,
+    0.572, is the server's bursts under its 2-core limit, and is not
+    censored.
 -   **Every one of them writes a few kilobytes a second in the steady
     state**, so their claims, wherever they bind, are negligible
     beside the boot volume's 24 MB/s (§1.2). What the disk has to
     answer for is the peaks.
--   **hath's 30-day peak is 0.50 GiB**, against a mean of 0.31. Limits
-    come from the 30-day peak (rfc-008 §6.1), so hath's memory limit is
-    at least 0.5 GiB, which the allocatable a control plane leaves
-    holds.
+-   **hath's 30-day peak is 0.50 GiB**, against a mean of 0.31. It is
+    a reference for the shape of hath's need and not its limit, which a
+    reading on this cluster sets (migration.md §0 rule 7); a limit of
+    that order fits the allocatable a control plane leaves.
 
 ### 1.2 The boot volume's disk budget
 
@@ -837,11 +848,12 @@ migration.md Wave C the window).
     The 32 GiB is twice what the workload set the waves bring home comes
     to with every peak at once, about 15 GiB, against requests of about
     6.6 GiB (rfc-008 §6.1): requests are sized from what each
-    application runs at and limits from its 30-day peak, so the margin
-    beyond them is room for applications the migration has not yet
-    sized. The 16 vCPU are two thirds of the host's 24 hardware threads,
-    and unpinned: they are host threads like any other, so what the
-    worker leaves idle the host's own work uses.
+    application runs at, and the peaks are the legacy 30-day maxima, a
+    reference for each limit rather than the limit (migration.md
+    §0 rule 7), so the margin beyond them is room for applications the
+    migration has not yet sized. The 16 vCPU are two thirds of the
+    host's 24 hardware threads, and unpinned: they are host threads like
+    any other, so what the worker leaves idle the host's own work uses.
 
     **The host keeps about 90 GiB beside it**, for Home Assistant's
     machine, the legacy cluster until the decommission, the host's own
@@ -932,7 +944,7 @@ answered with `kubectl top` on the legacy cluster (2026-08-22), of
 | CNPG operator + traefik | ~0.3 GiB | CNPG stays; traefik → the two Envoy gateways (similar) |
 | **Total** | **~5 GiB (~30%)** | **projected ~3.65 GiB** |
 
-**How monitoring's figures are sized.** A memory request is what the
+**How a container's figures are sized.** A memory request is what the
 container runs at: its anonymous memory as the kubelet reports it,
 rounded up (workloads.md §1), and for vmsingle and Grafana, which shape
 their own memory, what they run at once shaped. The working set
@@ -944,15 +956,40 @@ reclaims it as a container nears its limit. The limits are not planned
 against the rows above: a limit bounds a peak, the peaks do not fall
 together, and the home site's ceiling is rfc-008 §6.1's. A CPU request
 is the container's p99 five-minute rate over 24 hours, the highest of
-its pods, read on 2026-11-20, rounded up to a multiple of 5m and at no
-less than 10m; its limit is above that day's peak, so such a peak is not
-throttled. A figure no reading covers, a job's CPU among them and the
-memory of metrics-server and of the stores' backup and restore steps,
-is an estimate, and the declaration says so beside it. A job's container — a
+its pods (monitoring's read on 2026-11-20), rounded up to a multiple of
+5m and at no less than 10m; its limit is above that reading's peak. A
+CPU limit is read against the share of the container's CFS periods the
+kernel throttled (`container_cpu_cfs_throttled_periods_total` over
+`container_cpu_cfs_periods_total`), not against its five-minute rate,
+which averages away the bursts a limit cuts: at a 200m limit the
+portal's five-minute rate peaked at 0.046 cores while 9 % of its
+periods were throttled (2026-12-03). A memory peak within 5 % of its
+limit is censored by it. A figure no reading covers, a job's CPU among
+them and the memory of metrics-server and of the stores' backup and
+restore steps, is an estimate, and the declaration says so beside it. A job's container — a
 store's backup, the pull of OCI's series, the state backend's checks —
 runs for minutes of each hour and is in no row; its memory request is
 what a run peaks at where it was read in the image, so the scheduler
 places it where that fits.
+
+**A CPU figure is the work of one core of the node it was read on**,
+and the node classes differ:
+
+| Node class | Cluster | CPU |
+| --- | --- | --- |
+| The homelab node, `aetf-arch-homelab` | legacy | the i9-12900KS on bare metal (§4.1), whose P-cores and E-cores differ |
+| The VPS, `aetf-arch-vps` | legacy | 4 CPUs, two threads per core, the model `Intel Core Processor (Broadwell, no TSX, IBRS)`, under Microsoft's hypervisor (measured 2026-12-04 with `lscpu` on `aetf-arch-vps`) |
+| The control planes, `cp1`–`cp3` | new | OCI A1, arm64, one thread per core |
+| The worker, `worker` | new | an amd64 VM on the same i9 host |
+
+So a CPU reading names its node class, the throttled share is read per
+class, and a CPU limit holds for the classes it was read on: a reading
+taken while a pod ran only on the worker says nothing of a core of A1,
+and a figure read on the VPS is a core the new cluster has none of.
+Memory carries across classes with fewer caveats, not none: each
+architecture runs its own build of the image, and a runtime that sizes
+itself from the CPUs it sees (Go's `GOMAXPROCS`, thread pools, a JVM's
+heap ergonomics) changes its memory with them.
 
 The projection *includes* what the new design adds (Cilium agents are
 heavier than flannel+kube-proxy, two gateways, VolSync controller) and
