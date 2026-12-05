@@ -95,19 +95,26 @@ from kluster import conventions
 from kluster.components.backup import bucket_environment
 from kluster.conventions.schedule import ETCD_RESTORE_VERIFY, ETCD_SNAPSHOT
 from kluster.lib import bucket, templates
-from kluster.lib.k8s import UNCONSTRAINED, Ciphertext, namespace, restricted_container, restricted_pod, sealed_value
+from kluster.lib.k8s import (
+    UNCONSTRAINED,
+    Ciphertext,
+    Cpu,
+    Estimate,
+    Memory,
+    Resources,
+    namespace,
+    restricted_container,
+    restricted_pod,
+    sealed_value,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
 __all__ = (
-    'CPU',
-    'CPU_REQUEST',
     'FETCH_CONTAINER',
     'FETCH_MEMORY',
-    'FETCH_MEMORY_REQUEST',
     'FETCH_PROCESS_MEMORY_MIB',
     'MEMORY',
-    'MEMORY_REQUEST',
     'PROCESS_MEMORY_MIB',
     'SERVICE_ACCOUNT',
     'TALOS_SECRET_DIR',
@@ -116,11 +123,9 @@ __all__ = (
     'UPLOAD_ATTEMPTS',
     'VERIFY_CLIENT_PORT',
     'VERIFY_CPU',
-    'VERIFY_CPU_REQUEST',
     'VERIFY_IDENTITY_DIR',
     'VERIFY_KEY',
     'VERIFY_MEMORY',
-    'VERIFY_MEMORY_REQUEST',
     'VERIFY_PEER_PORT',
     'VERIFY_PROCESS_MEMORY_MIB',
     'VERIFY_SHELL',
@@ -179,18 +184,17 @@ WORK_SIZE = f'{_WORK_SIZE_MIB}Mi'
 #: at v0.1.0). The upload buffers its parts: up to 16 MiB read ahead, then six
 #: parts of 8 MiB (`feature/s3/transfermanager` v0.5.2, `UploadObject`), so
 #: the processes' memory is bounded whatever the database's size. The
-#: container's working set peaked at 112.6 MiB over the seven days to
-#: 2026-11-19, and that peak counts the directory's two copies as well, since
-#: the directory is charged to the container that writes it; the term holds
-#: the buffers and the runtime with room above them.
+#: container's working set peaked at 134.7 MiB over the seven days to
+#: 2026-12-05 11:02Z, and that peak counts the directory's two copies as well,
+#: since the directory is charged to the container that writes it; the term
+#: holds the buffers and the runtime with room above them.
 PROCESS_MEMORY_MIB = 128
 
-#: The pod's memory. The request is the working set's peak with room above
-#: it. The limit is the working directory's bound and the processes' term, so
-#: a database that outgrows the directory fails on the directory, with an
-#: error that names it, rather than on the limit.
-MEMORY_REQUEST = '128Mi'
-MEMORY = f'{_WORK_SIZE_MIB + PROCESS_MEMORY_MIB}Mi'
+#: The pod's memory. The request is the working set's peak, which grows with
+#: etcd's database. The limit is the working directory's bound and the
+#: processes' term, so a database that outgrows the directory fails on the
+#: directory, with an error that names it, rather than on the limit.
+MEMORY = Memory(request=144, limit=_WORK_SIZE_MIB + PROCESS_MEMORY_MIB)
 
 #: How many times `talos-backup`'s S3 client tries each call of the upload,
 #: the first among them, which its SDK reads from `AWS_MAX_ATTEMPTS`
@@ -205,15 +209,21 @@ MEMORY = f'{_WORK_SIZE_MIB + PROCESS_MEMORY_MIB}Mi'
 #: with its last error.
 UPLOAD_ATTEMPTS = 10
 
-#: The pod's CPU. A run is shorter than the metrics' scrape interval, so no
-#: rate of it has been read; the most CPU time a scrape saw a run hold is
-#: 0.59 s, a lower bound on a run's. What it does is copy a database of tens
-#: of MB three times, through TLS, `age` and TLS again. At the limit, a quarter
-#: of a core, ten times that CPU time takes under half a minute against the
-#: run's deadline of 15 minutes (`conventions.schedule.ETCD_SNAPSHOT`), and on
-#: a control plane the run leaves the rest of its cores to etcd.
-CPU_REQUEST = '50m'
-CPU = '250m'
+#: The pod's resources. What a run does is copy a database of tens of MB
+#: three times, through TLS, `age` and TLS again; at the CPU limit, a quarter
+#: of a core, on a control plane the run leaves the rest of its cores to etcd.
+_RESOURCES = Resources(
+    MEMORY,
+    Cpu(request=50, limit=250),
+    Estimate(
+        'a run lasts 9 to 114 s, 12 at the median, so few span two of the 30-second scrapes and no rate of its '
+        'CPU is read: a scrape caught about 40 of its 171 runs over the seven days to 2026-12-05 11:02Z, all on '
+        'the worker, at most 1.46 CPU-seconds in a scrape. 38.3 % of its CFS periods were throttled at the 250m '
+        'limit, which stretches a run that still ends within 114 s of its 15-minute deadline '
+        '(`conventions.schedule.ETCD_SNAPSHOT`), so the throttling is no reason for a higher limit. No reading '
+        'covers a control plane'
+    ),
+)
 
 
 #: The restore-verify's scripts, every file under `shell/` by its name, as its
@@ -270,7 +280,7 @@ VERIFY_WORK_SIZE = f'{_VERIFY_WORK_SIZE_MIB}Mi'
 #: database up to the largest the directory fits.
 VERIFY_PROCESS_MEMORY_MIB = 256
 
-#: The pod's memory. The tmpfs is charged to the pod, so its peak is the
+#: The run's memory. The tmpfs is charged to the pod, so its peak is the
 #: working directory's plus the processes'. The request is the peak at the
 #: database etcd holds today, a 30 MB snapshot and about 200 MiB in all, with
 #: room above it. On a 41 MB snapshot, larger than today's, the steps after
@@ -279,8 +289,7 @@ VERIFY_PROCESS_MEMORY_MIB = 256
 #: limit. The limit is the working directory's bound and the processes'
 #: term, so a database that outgrows the bound fails on the directory first,
 #: with an error that names it, rather than on the limit.
-VERIFY_MEMORY_REQUEST = '256Mi'
-VERIFY_MEMORY = f'{_VERIFY_WORK_SIZE_MIB + VERIFY_PROCESS_MEMORY_MIB}Mi'
+VERIFY_MEMORY = Memory(request=256, limit=_VERIFY_WORK_SIZE_MIB + VERIFY_PROCESS_MEMORY_MIB)
 
 #: The fetch's processes' memory beside the working directory, in MiB:
 #: rclone's own. Downloading an object of 40 and of 200 MiB from a local S3
@@ -293,8 +302,7 @@ FETCH_PROCESS_MEMORY_MIB = 128
 #: of about 30 MB, and the limit is the directory's bound and the processes'
 #: term, so that a snapshot that outgrows the directory fails on the
 #: directory, as the run's does.
-FETCH_MEMORY_REQUEST = '128Mi'
-FETCH_MEMORY = f'{_VERIFY_WORK_SIZE_MIB + FETCH_PROCESS_MEMORY_MIB}Mi'
+FETCH_MEMORY = Memory(request=128, limit=_VERIFY_WORK_SIZE_MIB + FETCH_PROCESS_MEMORY_MIB)
 
 #: The CPU of each container, which run in turn. The steps after the
 #: download, the decrypt, the restore and the scratch etcd's start and read,
@@ -304,8 +312,26 @@ FETCH_MEMORY = f'{_VERIFY_WORK_SIZE_MIB + FETCH_PROCESS_MEMORY_MIB}Mi'
 #: times that CPU time, for about the largest database the working directory
 #: fits, takes 6 s against the two minutes of `VERIFY_START_BOUND`. The fetch
 #: takes the same bound for one copy of the ciphertext, through TLS.
-VERIFY_CPU_REQUEST = '50m'
-VERIFY_CPU = '500m'
+VERIFY_CPU = Cpu(request=50, limit=500)
+
+#: The fetch's resources and the run's.
+_FETCH_RESOURCES = Resources(
+    FETCH_MEMORY,
+    VERIFY_CPU,
+    Estimate(
+        'none of its ten runs over the seven days to 2026-12-05 11:02Z was caught by a scrape, so the figures '
+        "rest on rclone's resident peak read in its image and today's ciphertext"
+    ),
+)
+_VERIFY_RESOURCES = Resources(
+    VERIFY_MEMORY,
+    VERIFY_CPU,
+    Estimate(
+        'a run lasts 11 to 14 s, so no rate of its CPU is read; one scrape over the seven days to 2026-12-05 11:02Z '
+        'caught one of its ten runs, on the worker, at a working set of 178.8 MiB and 0.69 CPU-seconds, one moment '
+        'under the request, which was read under podman on a larger snapshot'
+    ),
+)
 
 #: The user and group it runs as: the base images' unprivileged one. Nothing in
 #: either image is written; each container writes only the working directory.
@@ -385,10 +411,7 @@ def _pod(image: ImagePin, recipients: Sequence[str]) -> k8s.core.v1.PodSpecArgs:
                 command=['/talos-backup'],
                 working_dir=_WORK_DIR,
                 env=_environment(recipients),
-                resources=k8s.core.v1.ResourceRequirementsArgs(
-                    requests={'cpu': CPU_REQUEST, 'memory': MEMORY_REQUEST},
-                    limits={'cpu': CPU, 'memory': MEMORY},
-                ),
+                resources=_RESOURCES.requirements(),
                 security_context=restricted_container(),
                 volume_mounts=[
                     k8s.core.v1.VolumeMountArgs(name='work', mount_path=_WORK_DIR),
@@ -542,8 +565,7 @@ def _verify_container(
     image: ImagePin,
     script: str,
     env: list[k8s.core.v1.EnvVarArgs],
-    request: str,
-    limit: str,
+    resources: Resources,
     mounts: Sequence[k8s.core.v1.VolumeMountArgs] = (),
 ) -> k8s.core.v1.ContainerArgs:
     """One of the pod's containers: `script` from the ConfigMap, run over the working directory, with `mounts` beside them."""
@@ -552,10 +574,7 @@ def _verify_container(
         image=str(image),
         command=['/bin/sh', f'{VERIFY_SHELL_DIR}/{script}'],
         env=env,
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            requests={'cpu': VERIFY_CPU_REQUEST, 'memory': request},
-            limits={'cpu': VERIFY_CPU, 'memory': limit},
-        ),
+        resources=resources.requirements(),
         security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='shell', mount_path=VERIFY_SHELL_DIR, read_only=True),
@@ -579,8 +598,7 @@ def _verify_pod(image: ImagePin, bucket_image: ImagePin) -> k8s.core.v1.PodSpecA
                 image=bucket_image,
                 script=_FETCH_SCRIPT,
                 env=_fetch_environment(),
-                request=FETCH_MEMORY_REQUEST,
-                limit=FETCH_MEMORY,
+                resources=_FETCH_RESOURCES,
             )
         ],
         containers=[
@@ -589,8 +607,7 @@ def _verify_pod(image: ImagePin, bucket_image: ImagePin) -> k8s.core.v1.PodSpecA
                 image=image,
                 script=_VERIFY_SCRIPT,
                 env=_verify_environment(),
-                request=VERIFY_MEMORY_REQUEST,
-                limit=VERIFY_MEMORY,
+                resources=_VERIFY_RESOURCES,
                 mounts=[k8s.core.v1.VolumeMountArgs(name='identity', mount_path=VERIFY_IDENTITY_DIR, read_only=True)],
             )
         ],

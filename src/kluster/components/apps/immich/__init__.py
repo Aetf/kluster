@@ -126,7 +126,7 @@ from kluster.components.apps import (
     expose,
     issuer_aliases,
 )
-from kluster.components.apps.database import Drill, Recovery, Resources, database
+from kluster.components.apps.database import Drill, Recovery, database
 from kluster.components.apps.immich import watchdog
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
@@ -138,7 +138,11 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Constraints,
+    Cpu,
+    Estimate,
+    Memory,
     PortedSecret,
+    Resources,
     SecretTemplate,
     application_namespace,
     restricted_container,
@@ -286,8 +290,12 @@ _SERVER_LIMITS = {'cpu': '8', 'memory': '5Gi'}
 _ML_REQUESTS = {'cpu': '500m', 'memory': '1Gi'}
 _ML_LIMITS = {'cpu': '6', 'memory': '5Gi'}
 _DATABASE_RESOURCES = Resources(
-    requests={'cpu': '250m', 'memory': '1Gi'},
-    limits={'cpu': '2', 'memory': '1792Mi'},
+    Memory(request=1024, limit=1792),
+    Cpu(request=250, limit=2000),
+    Estimate(
+        "the figures stand as declared until immich's wave sizes them from its readings "
+        '(cluster/migration.md §0 rule 7)'
+    ),
 )
 # A CPU limit of a tenth of a core throttled the legacy Redis into failed
 # probes whenever the queues got busy.

@@ -50,14 +50,19 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
-from kluster.components.apps.database import API_CLIENTS, Drill, Recovery, Resources, database
+from kluster.components.apps.database import API_CLIENTS, Drill, Recovery, database
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Legacy,
+    LegacyNode,
+    Memory,
     PortedSecret,
+    Resources,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -183,13 +188,30 @@ _UPLOADS = f'{_WORKDIR}/uploads'
 _NEXT_CACHE = f'{_WORKDIR}/.next/cache'
 _TMP = '/tmp'
 
-#: What the database's instance asks for and is held to. With the server it
-#: runs at 0.37 GiB and peaks at 0.82 over 30 days, under 0.04 core
-#: (nodes.md §1.1), the server the larger part: the two requests sum to the
-#: first, and the two limits clear the second.
+#: Where the legacy readings the bases below cite were taken.
+_LEGACY_OVER = 'the 30 days to 2026-12-05 11:03Z'
+_LEGACY_IN = "the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`"
+
+#: What the database's instance asks for and is held to, in the instance,
+#: the drill's recovered one and the recovery at the land alike. Its working
+#: set is PostgreSQL's default 128 MB of `shared_buffers`, shared memory the
+#: kernel does not reclaim, and about 60 MiB of backends above it, so the
+#: request is the working set rather than the resident memory. Its CPU is a
+#: few millicores; the limit is for the replay of WAL, in the recovery from
+#: the legacy store at the land and in a crash recovery.
 _DATABASE_RESOURCES = Resources(
-    requests={'cpu': '25m', 'memory': '128Mi'},
-    limits={'cpu': '100m', 'memory': '384Mi'},
+    Memory(request=192, limit=384),
+    Cpu(request=10, limit=500),
+    Legacy(
+        declared='`splitpro/postgres`: requests cpu 100m, memory 256Mi; limits memory 512Mi; no CPU limit',
+        working_set=188.0,
+        cpu=0.1014,
+        throttled=None,
+        kills=0,
+        node=LegacyNode.HOMELAB,
+        window=_LEGACY_OVER,
+        source=_LEGACY_IN,
+    ),
 )
 
 
@@ -219,9 +241,8 @@ _EMPTY_DIRECTORIES: Sequence[tuple[str, str, str]] = (
 def _probe(*, period_seconds: int, failure_threshold: int | None = None) -> k8s.core.v1.ProbeArgs:
     """A probe of the server's root.
 
-    The first minute after a start runs the jobs the server schedules beside
-    its answers, under the CPU limit, and an answer then takes up to half a
-    minute, so the timeout clears it.
+    A start runs the jobs the server schedules beside its answers, and an
+    answer waits on them; the timeout clears that wait with room.
     """
     return k8s.core.v1.ProbeArgs(
         http_get=k8s.core.v1.HTTPGetActionArgs(path='/', port='http'),
@@ -284,16 +305,26 @@ def _server(
         # first start after an upgrade can take minutes before it answers.
         startup_probe=_probe(period_seconds=5, failure_threshold=60),
         readiness_probe=_probe(period_seconds=10),
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            # Sized with the database's (`_DATABASE_RESOURCES`). Its CPU is a
-            # few millicores at rest. Resizing a receipt is what the limit
-            # slows: one of a few megapixels takes over a minute at it, past
-            # the 15 s Envoy gives a route that sets no timeout, so such an
-            # upload fails through the Gateway. Whether the limit grows for
-            # receipts is Aetf/kluster-ops#882.
-            requests={'cpu': '25m', 'memory': '256Mi'},
-            limits={'cpu': '100m', 'memory': '640Mi'},
-        ),
+        # It runs at its resident memory, and its working set rises above
+        # that while a receipt is resized. Its CPU is a few millicores at
+        # rest, and resizing is its burst: a 12-megapixel receipt takes over
+        # a minute at a tenth of a core, past the 15 s Envoy gives a route
+        # that sets no timeout, and under ten seconds at one core, which
+        # also brings a start's work down to a few seconds.
+        resources=Resources(
+            Memory(request=192, limit=640),
+            Cpu(request=10, limit=1000),
+            Legacy(
+                declared='`splitpro/splitpro`: requests cpu 50m, memory 384Mi; limits memory 768Mi; no CPU limit',
+                working_set=269.9,
+                cpu=0.0328,
+                throttled=None,
+                kills=0,
+                node=LegacyNode.HOMELAB,
+                window=_LEGACY_OVER,
+                source=_LEGACY_IN,
+            ),
+        ).requirements(),
         security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='receipts', mount_path=_UPLOADS),

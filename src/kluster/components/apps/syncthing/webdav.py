@@ -37,6 +37,11 @@ from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Legacy,
+    LegacyNode,
+    Memory,
+    Resources,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -45,6 +50,24 @@ from kluster.lib.versions import ImagePin
 from putils import Component
 
 __all__ = ('FILES', 'LABELS', 'NAME', 'PORT', 'STUFF_MOUNT', 'USER', 'WebDav')
+
+#: What the server asks for and is held to. Its anonymous memory is a few
+#: MiB; serving a file from the NAS fills the page cache, which the memory
+#: limit counts.
+_RESOURCES = Resources(
+    Memory(request=16, limit=128),
+    Cpu(request=10, limit=500),
+    Legacy(
+        declared='`dav/dav`: requests cpu 10m, memory 32Mi; limits cpu 500m, memory 128Mi',
+        working_set=7.1,
+        cpu=0.0100,
+        throttled=0.8,
+        kills=0,
+        node=LegacyNode.VPS,
+        window='the 30 days to 2026-12-05 11:03Z',
+        source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+    ),
+)
 
 #: The application's name: its namespace, its Deployment and its Service. The
 #: namespace is a backed one of `conventions.backup`, whose writer key is
@@ -148,12 +171,7 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
                                 ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
                                 readiness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10),
                                 liveness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=60),
-                                # Serving a file fills the page cache, which
-                                # the memory limit counts.
-                                resources=k8s.core.v1.ResourceRequirementsArgs(
-                                    requests={'cpu': '10m', 'memory': '32Mi'},
-                                    limits={'cpu': '500m', 'memory': '128Mi'},
-                                ),
+                                resources=_RESOURCES.requirements(),
                                 security_context=restricted_container(read_only=False),
                                 volume_mounts=[
                                     k8s.core.v1.VolumeMountArgs(name='files', mount_path=FILES),

@@ -58,7 +58,7 @@ from node_selection import NODES, schedulable
 from renovate_text import effective, renovate_config
 
 from kluster import conventions
-from kluster.components.apps.database import Drill, Resources, database, drill_job
+from kluster.components.apps.database import Drill, database, drill_job
 from kluster.components.monitoring import (
     DATASOURCES_DIGEST_ENV,
     RECEIVER,
@@ -82,7 +82,7 @@ from kluster.components.monitoring.rules import (
 )
 from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
-from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext
+from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext, Cpu, Estimate, Memory, Resources
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
 from kluster.lib.state_backend import settings as backend_settings
@@ -2950,7 +2950,9 @@ class _WiredDatabase(Component, pulumi_type='kluster:test:WiredDatabase'):
             namespace=WIRED_NAMESPACE,
             image=image,
             dbname='app',
-            resources=Resources(requests={'cpu': '100m', 'memory': '256Mi'}, limits={'cpu': '1', 'memory': '512Mi'}),
+            resources=Resources(
+                Memory(request=256, limit=512), Cpu(request=100, limit=1000), Estimate("a test's figures")
+            ),
             constraints=UNCONSTRAINED,
             writer_key=Ciphertext(
                 conventions.sealed.writer_key(WIRED_NAMESPACE, conventions.BackupFamily.BARMAN),

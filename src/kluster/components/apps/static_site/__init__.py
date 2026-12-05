@@ -58,6 +58,12 @@ from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Constraints,
+    Cpu,
+    Estimate,
+    Legacy,
+    LegacyNode,
+    Memory,
+    Resources,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -327,6 +333,22 @@ def documents_route(
     )
 
 
+#: What git-sync asks for and is held to, once before the server starts and
+#: as the sidecar alike. The request covers a clone's anonymous memory, since
+#: the first sync's request sets the pod's at its start. The limit covers a
+#: larger checkout, whose page cache is charged to the container that writes
+#: it and is reclaimable.
+_SYNC_RESOURCES = Resources(
+    Memory(request=64, limit=192),
+    Cpu(request=5, limit=250),
+    Estimate(
+        'the legacy sites were deployed by rsync, so no legacy container reads it, and the branch it will check out '
+        "is not built yet. A depth-1 checkout of the blog repository's `develop` in the pinned image peaked at "
+        '93 MiB in its cgroup, at least 51 MiB of it anonymous; its CPU was not read. A clone at 50m stretches '
+        'the first start, and the pods may run on a control plane'
+    ),
+)
+
 #: The node label the git source's pods are spread over, one per node.
 _NODE_TOPOLOGY = 'kubernetes.io/hostname'
 
@@ -351,10 +373,7 @@ def _sync(source: GitSource, *, name: str, once: bool) -> k8s.core.v1.ContainerA
         name=name,
         image=str(source.image),
         args=[*_sync_args(source), *(['--one-time'] if once else [])],
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            requests={'cpu': '5m', 'memory': '32Mi'},
-            limits={'cpu': '50m', 'memory': '128Mi'},
-        ),
+        resources=_SYNC_RESOURCES.requirements(),
         security_context=restricted_container(user=SYNC_USER),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='content', mount_path=CONTENT),
@@ -402,12 +421,29 @@ def _pod(
         image=str(image),
         ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=10),
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            # The legacy server's working set, serving these sites and more,
-            # stays near 10 MiB, and its CPU at a few millicores (nodes.md §1.1).
-            requests={'cpu': '5m', 'memory': '16Mi'},
-            limits={'cpu': '50m', 'memory': '64Mi'},
-        ),
+        # The legacy server, serving these sites and more, ran into both of
+        # its limits. The image's `worker_processes auto` forks one worker
+        # per CPU of the node, whatever the CPU limit: at rest on 24 CPUs the
+        # master and its workers held 14.8 MiB of anonymous memory, about
+        # 10 MiB on the worker node's 16 CPUs and 2 on a control plane's 2.
+        # The CPU limit is
+        # twice the one the legacy server was throttled at.
+        resources=Resources(
+            Memory(request=16, limit=64),
+            # Raising this adds no worker, since the workers count the
+            # node's CPUs: it only lets their bursts through sooner.
+            Cpu(request=5, limit=100),
+            Legacy(
+                declared=('`nginx/nginx`, bitnami nginx: requests cpu 10m, memory 8Mi; limits cpu 50m, memory 16Mi'),
+                working_set=15.2,
+                cpu=0.0195,
+                throttled=8.4,
+                kills=0,
+                node=LegacyNode.VPS,
+                window='the 30 days to 2026-12-05 11:03Z',
+                source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+            ),
+        ).requirements(),
         security_context=restricted_container(user=SERVER_USER),
         volume_mounts=mounts,
     )

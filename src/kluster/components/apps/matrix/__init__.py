@@ -62,7 +62,13 @@ from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Estimate,
+    Legacy,
+    LegacyNode,
+    Memory,
     PortedSecret,
+    Resources,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -262,14 +268,31 @@ def _server(
         # for minutes before the server answers.
         startup_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=5, failure_threshold=120),
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=10),
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            # Its working set runs at 0.13 GiB and peaks at 0.19 over 30 days
-            # (nodes.md §1.1); the limit leaves the database's caches room to
-            # grow with it. Its CPU is a few millicores, and a start that
-            # migrates the database is what the limit slows.
-            requests={'cpu': '10m', 'memory': '160Mi'},
-            limits={'cpu': '100m', 'memory': '512Mi'},
-        ),
+        # continuwuity sizes its caches from the CPUs in its affinity mask,
+        # read once at start, which is every CPU of the node whatever the CPU
+        # limit: the database's cache is 128 MiB and 64 more per CPU, 1152 MiB
+        # on the worker and 256 on a control plane, and its other caches scale
+        # by CPUs too. A cache fills only with what the server reads, and the
+        # database is tens of MB, so the legacy working set, read under a larger
+        # ceiling, is the shape of its need; the memory limit leaves the caches
+        # room to grow with the database. Its CPU is a few millicores, and the
+        # limit is for a start that migrates or compacts the database within the
+        # startup probe's ten minutes.
+        resources=Resources(
+            Memory(request=160, limit=512),
+            # Raising this changes no cache: they follow the node's CPUs.
+            Cpu(request=10, limit=1000),
+            Legacy(
+                declared='`matrix/matrix`: requests cpu 100m, memory 512Mi; limits memory 2Gi; no CPU limit',
+                working_set=205.1,
+                cpu=0.1034,
+                throttled=None,
+                kills=0,
+                node=LegacyNode.HOMELAB,
+                window='the 30 days to 2026-12-05 11:03Z',
+                source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+            ),
+        ).requirements(),
         security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='config', mount_path=CONFIGURATION, sub_path=_CONFIG_FILE, read_only=True),
@@ -344,10 +367,16 @@ def _receiver(image: ImagePin, data: Claim) -> k8s.core.v1.PodSpecArgs:
         name='receiver',
         image=str(image),
         command=list(_RECEIVER_COMMAND),
-        resources=k8s.core.v1.ResourceRequirementsArgs(
-            requests={'cpu': '10m', 'memory': '32Mi'},
-            limits={'cpu': '100m', 'memory': '128Mi'},
-        ),
+        resources=Resources(
+            Memory(request=32, limit=128),
+            Cpu(request=10, limit=1000),
+            Estimate(
+                "no reading covers it; authelia's receiver, the nearest reading, was throttled for 75 % "
+                'of its CFS periods at 100m while `tar -x` wrote. The stream runs while the legacy server is '
+                "stopped, so a throttled receiver lengthens the outage. Its memory is `tar`'s own, with the pages "
+                'it writes, which are reclaimable, under the limit'
+            ),
+        ).requirements(),
         security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA)],
     )
