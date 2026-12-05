@@ -9,9 +9,9 @@ what it found instead. An object is named by the start of its name: the whole
 name takes that object, and a stamp cut short the newest snapshot of that
 hour, day or month.
 
-**The bucket is read through rclone**, over B2's S3-compatible API, with the
-remote `kluster.lib.bucket` configures in the environment of each run and the
-snapshots' read-only key in the same environment, never in an argument.
+**The bucket is read through rclone**, over B2's S3-compatible API, under
+the snapshots' read-only key, `etcd-reader`, with the environment and the
+refusals by B2's status a run of `kluster.scripts.backup_bucket.rclone` has.
 Every listing sends one request a page and no HEAD per object: rclone would
 otherwise read each object's modification time and MIME type off its
 metadata, so it is told to take the time the bucket stored the object at
@@ -19,14 +19,12 @@ metadata, so it is told to take the time the bucket stored the object at
 prefix is addressed with its trailing `/` (`kluster.lib.bucket`), and a
 download carries `--error-on-no-transfer`, so a hidden version the bucket no
 longer holds, which rclone looks up in a listing, exits 9 and is refused
-naming it rather than ending in success and no file. A listing B2 answered
-with 401 or 403, the statuses its S3-compatible API refuses a key with, is
-refused as the key refused, whichever S3 code came with the status. A
-download answered so has a refusal of its own naming both causes the status
-covers: B2 answers the HEAD of a current name it no longer holds with 403
-to a key without `listBuckets`, which this one is, as it answers a key that
-may not read, and the same key listed the name moments before. Either way a
-new run lists again. Each run is bounded by the remote's own retry bound
+naming it rather than ending in success and no file. A download B2 answered
+with a refusal status has a refusal of its own naming both causes the status
+covers: B2 answers the HEAD of a current name it no longer holds with 403 to
+a key without `listBuckets`, which this one is, as it answers a key that may
+not read, and the same key listed the name moments before. Either way a new
+run lists again. Each run is bounded by the remote's own retry bound
 (`kluster.lib.bucket`); a download that keeps receiving bytes runs to its
 end.
 
@@ -85,7 +83,7 @@ from typing import cast
 from kluster import conventions
 from kluster.lib import Refused, bucket
 from kluster.lib.state_backend import state
-from kluster.scripts.credentials import b2, derived
+from kluster.scripts.backup_bucket import rclone
 
 log = logging.getLogger(__name__)
 
@@ -119,29 +117,13 @@ WORKING_COPY_MARKERS = ('.jj', '.git')
 #: pin), at the etcd release the cluster runs.
 ETCDUTL = 'etcdutl'
 
-#: The pinned client that lists the bucket and downloads out of it
-#: (`mise.toml`, the `rclone` pin).
-RCLONE = 'rclone'
-
 #: The bound on each local tool this runs: a decryption, a restore into a
 #: scratch directory and a status read of a snapshot of tens of megabytes, each
 #: done in seconds.
 TOOL_TIMEOUT = 300
 
-#: rclone's exit status for a run that read nothing under
-#: `--error-on-no-transfer` ("List of exit codes" in rclone's documentation).
-NOTHING_READ = 9
-
-#: The HTTP statuses B2's S3-compatible API refuses a key with: 401 for a
-#: credential it does not accept, 403 for a call the key may not make, which
-#: covers a signature made with another secret. rclone prints each failed
-#: request's status (`StatusCode: 403,`) beside the S3 code.
-REFUSED_STATUSES = frozenset({401, 403})
-STATUS_PRINTED = re.compile(r'StatusCode: (\d{3}),')
-
-#: The output `physical` exports the backup bucket's keys under, and the
-#: scope whose key this reads: the snapshots' read-only key.
-BACKUP_KEYS = conventions.PHYSICAL_OUTPUTS.backup_keys
+#: The scope whose key this reads, out of `physical`'s state: the snapshots'
+#: read-only key.
 READER_SCOPE = conventions.ETCD_READER_SCOPE
 
 
@@ -195,63 +177,19 @@ class Fetched:
     path: Path
 
 
-def reader_key(outputs: Mapping[str, object], *, stack: str) -> b2.AppKey:
-    """The snapshots' read-only key out of `physical`'s outputs (`derived.bucket_key`), never refused by its content."""
-    fields = derived.bucket_key(outputs.get(BACKUP_KEYS), READER_SCOPE, physical=stack)
-    field_of = {half: name for name, half in derived.WRITER_KEY_HALVES.items()}
-    return b2.AppKey(key_id=fields[field_of['id']], key=fields[field_of['secret']])
-
-
-def rclone_environment(key: b2.AppKey) -> dict[str, str]:
-    """The environment rclone runs in: this process's, with the remote on the account and `key`, and no other rclone setting.
-
-    A setting of rclone's own the caller's environment carries is left out,
-    since one such as `RCLONE_DUMP` would print the signed requests.
-    """
-    inherited = {name: value for name, value in os.environ.items() if not name.startswith('RCLONE_')}
-    halves = {bucket.ACCESS_KEY_ID: key.key_id, bucket.SECRET_ACCESS_KEY: key.key}
-    return inherited | bucket.remote(conventions.B2_ACCOUNT) | halves
-
-
-def _key_refused(what: str) -> str:
-    """The refusal of a run B2 answered with a refusal status: the reader key refused for `what`."""
-    return f"B2 refused the snapshots' read-only key, `{READER_SCOPE}` in `physical`'s `{BACKUP_KEYS}`, for {what}"
-
-
-def _rclone(arguments: Sequence[str], environment: Mapping[str, str], *, what: str, refused: str) -> str:
-    """One rclone run; its standard output, or a refusal naming `what` and the last line rclone wrote.
-
-    A run that read nothing is refused as the bucket not holding `what`, and
-    one B2 answered with a refusal status (`REFUSED_STATUSES`) with `refused`.
-    """
-    try:
-        done = subprocess.run([RCLONE, *arguments], env=dict(environment), capture_output=True, text=True, check=False)
-    except FileNotFoundError as exc:
-        raise Refused(f'{RCLONE} is not on PATH: mise.toml pins it, so run this under `mise x`') from exc
-    if done.returncode == 0:
-        return done.stdout
-    said = [line for line in done.stderr.splitlines() if line.strip()]
-    last = said[-1] if said else 'no output'
-    if done.returncode == NOTHING_READ:
-        raise Refused(f'the bucket no longer holds {what}: {RCLONE} read nothing')
-    if {int(status) for status in STATUS_PRINTED.findall(done.stderr)} & REFUSED_STATUSES:
-        raise Refused(f'{refused}: {last}')
-    raise Refused(f'{what} failed with exit {done.returncode}: {last}')
-
-
 def _listed(entry: object, *, versions: bool) -> Stored:
     """One entry of `rclone lsjson`: its path under the prefix and its modification time."""
     if not isinstance(entry, dict):
-        raise Refused(f'`{RCLONE} lsjson` listed a {type(entry).__name__}, not an object')
+        raise Refused(f'`{rclone.RCLONE} lsjson` listed a {type(entry).__name__}, not an object')
     fields = cast('dict[str, object]', entry)
     listed, modified = fields.get('Path'), fields.get('ModTime')
     if not isinstance(listed, str) or not isinstance(modified, str):
-        raise Refused(f'`{RCLONE} lsjson` listed an entry with no `Path` or no `ModTime`: {sorted(fields)}')
+        raise Refused(f'`{rclone.RCLONE} lsjson` listed an entry with no `Path` or no `ModTime`: {sorted(fields)}')
     current = VERSION_SUFFIX.sub('', listed, count=1) if versions else listed
     try:
         uploaded = dt.datetime.fromisoformat(modified)
     except ValueError as exc:
-        raise Refused(f'`{RCLONE} lsjson` listed {listed} with the time {modified!r}') from exc
+        raise Refused(f'`{rclone.RCLONE} lsjson` listed {listed} with the time {modified!r}') from exc
     return Stored(name=f'{PREFIX}{current}', listed=listed, hidden=current != listed, uploaded=uploaded)
 
 
@@ -259,18 +197,18 @@ def _listing(environment: Mapping[str, str], *, versions: bool) -> tuple[Stored,
     """Every current file under the prefix, or every version of every file with `versions`, hidden ones included."""
     flags = ['--s3-versions'] if versions else []
     what = f'the listing of {"every version under " if versions else ""}{PREFIX}'
-    printed = _rclone(
+    printed = rclone.run(
         ['lsjson', '--files-only', '--use-server-modtime', '--no-mimetype', *flags, SOURCE],
         environment,
+        scope=READER_SCOPE,
         what=what,
-        refused=_key_refused(what),
     )
     try:
         parsed: object = json.loads(printed)
     except json.JSONDecodeError as exc:
-        raise Refused(f'`{RCLONE} lsjson` printed no JSON for {what}') from exc
+        raise Refused(f'`{rclone.RCLONE} lsjson` printed no JSON for {what}') from exc
     if not isinstance(parsed, list):
-        raise Refused(f'`{RCLONE} lsjson` printed a {type(parsed).__name__}, not a list, for {what}')
+        raise Refused(f'`{rclone.RCLONE} lsjson` printed a {type(parsed).__name__}, not a list, for {what}')
     return tuple(_listed(entry, versions=versions) for entry in cast('list[object]', parsed))
 
 
@@ -329,9 +267,10 @@ def download(environment: Mapping[str, str], stored: Stored, destination: Path) 
         f'B2 refused the download of {what}, which the same key listed: B2 answers 403 to a name it no longer '
         'holds for a key without `listBuckets`, as it does to a key that may not read; a new run lists again'
     )
-    _ = _rclone(
+    _ = rclone.run(
         ['copyto', '--error-on-no-transfer', *version, f'{SOURCE}{stored.listed}', str(destination)],
         environment,
+        scope=READER_SCOPE,
         what=what,
         refused=refused,
     )
@@ -429,7 +368,7 @@ def fetch(
 ) -> Fetched:
     """Choose (`choose`), download, open and check one snapshot, and link it to `destination` (`check_destination`).
 
-    `environment` is rclone's, with the reader key in it (`rclone_environment`).
+    `environment` is rclone's, with the reader key in it (`rclone.environment`).
     """
     target = check_destination(destination)
     stored = choose(environment, start)

@@ -889,6 +889,23 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     quarter is assumed broken. Each drill's schedule, and how to read
     whether it runs, is operations.md §4.
 
+**A claim's repository or a database's archive is hidden with
+`backup-bucket hide`.** It reads the namespace's writer key of each family
+out of `physical`'s state, as `etcd-snapshot fetch` reads the snapshots'
+reader key. It hides every name under each claim's
+`conventions.volsync_repo_path` and each database's
+`conventions.barman_repo_path` with `rclone delete`: a deletion by name,
+which B2 makes a hide and which the key's `writeFiles` allows (§4). A
+hidden name is missing from the listings restic's `init` and barman's
+emptiness check read, and a read of its current version answers 404, so
+each store takes the prefix as empty. The hidden versions stay stored for
+`BACKUP_VERSION_RETENTION_DAYS`. It refuses while the namespace exists,
+read with the kubeconfig in `physical`'s state. A repository hidden under a
+source that still runs is lost without a sign: its next sync initializes
+the path again and succeeds, and the history leaves the bucket with the
+lifecycle rule. A prefix that still lists a name after the hide is refused
+too.
+
 RPO: ≤1 h for etcd, ~0 for CNPG (WAL), ≤1 h for the metrics history,
 and for a volume the period of its retention class's schedule
 (`conventions.backup.RETENTION_CLASSES`): ≤24 h under the daily

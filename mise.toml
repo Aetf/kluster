@@ -165,9 +165,9 @@ talosctl = "1.13.9"
 # cluster's. mise's registry resolves the name to `aqua:etcd-io/etcd`. Its
 # releases are static binaries.
 etcd = "3.6.12"
-# rclone is the client `etcd-snapshot fetch` lists the backup bucket and
-# downloads a snapshot out of it with, over B2's S3-compatible API, configured
-# from its environment (`kluster.lib.bucket`). It is the client the cluster's
+# rclone is the client a workstation command lists, reads and hides names of
+# the backup bucket with, over B2's S3-compatible API, configured from its
+# environment (`kluster.lib.bucket`). It is the client the cluster's
 # bucket steps run, from the image their pins name in Pulumi.yaml; nothing
 # holds this pin equal to theirs, since a workstation a release apart from
 # the cluster reads the same bucket. Its releases are static binaries.
