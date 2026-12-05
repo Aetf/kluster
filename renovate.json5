@@ -654,17 +654,28 @@
       versioning: 'regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
     },
     {
-      // The patches of emailproxy, golinks, seedwatch and the OCI SDK
-      // runtime, re-enabled: a release on emailproxy's calendar within a
-      // month, a golinks or seedwatch commit within a month, an `oci` patch
-      // release. Each is a new version, published once its conf's bump
-      // merges, and a pin that waited for the next minor would leave that
-      // image unrun. The operands' versionings read no patch.
+      // syncthing, tagged with the upstream release it is built from
+      // (`docker/syncthing.conf`), a semantic version. A move of a base is a
+      // rebuild under that version, which compares equal and is moved to by
+      // hand.
+      matchDepNames: [
+        'ghcr.io/aetf/syncthing',
+      ],
+      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
+    },
+    {
+      // The patches of emailproxy, golinks, seedwatch, the OCI SDK runtime
+      // and syncthing, re-enabled: a release on emailproxy's calendar within
+      // a month, a golinks or seedwatch commit within a month, an `oci` or a
+      // syncthing patch release. Each is a new version, published once its
+      // conf's bump merges, and a pin that waited for the next minor would
+      // leave that image unrun. The operands' versionings read no patch.
       matchDepNames: [
         'ghcr.io/aetf/emailproxy',
         'ghcr.io/aetf/golinks',
         'ghcr.io/aetf/seedwatch',
         'ghcr.io/aetf/oci-sdk',
+        'ghcr.io/aetf/syncthing',
       ],
       matchUpdateTypes: [
         'patch',
@@ -1153,6 +1164,37 @@
         'docker.io/library/python',
       ],
       allowedVersions: '/^3\\.12[.-]/',
+    },
+    {
+      // syncthing's Go, the `golang` base of its build stage, held to the
+      // line upstream builds the release with (`GO_VERSION` in its
+      // `.github/workflows/build-syncthing.yaml`), as the `python` bound above
+      // holds a base to its line. Within the bound what reaches it is the
+      // digest refreshes of the monthly group. A release that moves upstream
+      // to another line moves the base and this bound by hand, in the pull
+      // request of the rule below.
+      matchFileNames: [
+        'docker/syncthing.Containerfile',
+      ],
+      matchDepNames: [
+        'docker.io/library/golang',
+      ],
+      allowedVersions: '/^1\\.26[.-]/',
+    },
+    {
+      // The syncthing release `docker/syncthing.conf` builds, read off
+      // upstream's releases. The build reproduces upstream's at the release,
+      // and only the conf's version moves on its own, so the pull request
+      // says what else to read at the new release.
+      matchFileNames: [
+        'docker/syncthing.conf',
+      ],
+      matchDepNames: [
+        'syncthing/syncthing',
+      ],
+      prBodyNotes: [
+        'This moves the syncthing release `docker/syncthing.Containerfile` builds. Re-read upstream\'s `.github/workflows/build-syncthing.yaml` at the new tag: another `GO_VERSION` line moves the `golang` base of the build stage and its `allowedVersions` bound in `renovate.json5`, and another `TAGS_LINUX`, or another build of the binary in the `docker-ghcr` job, moves the build\'s. Re-read its `Dockerfile` too: the runtime stage copies its packages, environment, ports and volume, so a change there moves the runtime stage\'s. Read too whether that job still builds with Zig 0.16 or later and its own `malloc` (syncthing/syncthing#10913): once an upstream release is built with an allocator that returns memory, `versions:image-syncthing` in `Pulumi.yaml` returns to upstream\'s image, and `docker/syncthing.Containerfile`, its conf, and every rule and line that names this image are removed with it.',
+      ],
     },
     {
       // The OCI SDK the runtime image installs, which releases about weekly:
