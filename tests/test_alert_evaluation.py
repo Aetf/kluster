@@ -74,9 +74,6 @@ from kluster.components.monitoring.rules import (
     HEARTBEAT,
     KIND_LABEL,
     KUBECONFIG_COPY,
-    PROGRESS_DEADLINE,
-    RESTART_WINDOW,
-    RESTARTS,
     SCRAPER_DOWN,
     SERVER_LABEL,
     TARGET_DOWN_PENDING,
@@ -93,6 +90,7 @@ from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import (
     APISERVER_JOB,
     CILIUM_AGENT_JOB,
+    CILIUM_ENVOY_JOB,
     ETCD_JOB,
     KUBE_STATE_METRICS_JOB,
     KUBELET_JOB,
@@ -500,354 +498,231 @@ def nodes(group: Group) -> Iterator[Case]:
 
 # -- workloads ----------------------------------------------------------------------
 
-#: The step of the series, and of the evaluation, of the workload family's
-#: cases that run past `RESTART_WINDOW` (`DAY`). `ContainerRestarting` holds no
-#: `for`, so evaluating it less often delays it by at most a step, and each of
-#: those checks lies two steps from the step at which its alert changes.
-RESTART_CLOCK = dt.timedelta(minutes=5)
-
-#: The run of the workload family that holds the cases on `RESTART_CLOCK`.
-DAY = 'a day'
-
 #: The target kube-state-metrics' series carry once it has moved to a new pod.
 MOVED = {**KSM, 'instance': '10.0.0.2:8080'}
 
 #: The container every pod of the workload family's cases runs.
 CONTAINER = 'server'
 
-#: A Deployment's pod's controller, a ReplicaSet.
-REPLICA_SET = ('ReplicaSet', 'server-5d4f8')
+#: The labels Envoy's series of the gate's check carry beside their own, as its scrape writes them.
+ENVOY = {JOB_LABEL: CILIUM_ENVOY_JOB, 'instance': '10.0.0.1:9964', 'envoy_http_conn_manager_prefix': 'ingress'}
 
 
-def _container(
-    pod: str,
-    restarts: Sequence[dt.timedelta],
-    until: dt.timedelta,
-    interval: dt.timedelta = SCRAPE_INTERVAL,
-    *,
-    before: int = 0,
-    owner: tuple[str, str] = REPLICA_SET,
-    reason: str = 'OOMKilled',
-    start: dt.timedelta = dt.timedelta(0),
-    end: dt.timedelta | None = None,
-    target: Labels = KSM,
-    gaps: Sequence[dt.timedelta] = (),
-) -> list[Series]:
-    """kube-state-metrics' series for the container of `pod`, in the namespace `app`, from `start`.
+#: The series Envoy counts the gate's check errors in, which `gate_check_errors` reads.
+GATE_ERRORS = 'envoy_http_ext_authz_error'
 
-    Its restart count is `before` at `start` and grows by one at each of
-    `restarts`; its last termination carries `reason` from its first restart
-    on, or from `start` where it restarted before; its pod's controller is
-    `owner`. Each series ends at `end` with a stale marker, and is published
-    by `target`. kube-state-metrics restarts at each of `gaps`, for `RESTART`:
-    each series that has a sample by then gets a stale marker there, and from
-    that end on the value it holds then.
+
+def _window(name: str) -> dt.timedelta:
+    """The window of the one reading named `name`."""
+    (found,) = (reading.window for reading in readings.READINGS if reading.name == name)
+    return found
+
+
+def _held(pod: str) -> dict[str, str]:
+    """The labels a reading of the container of `pod`, in the namespace `app`, keeps."""
+    return {'namespace': 'app', 'pod': pod, 'container': CONTAINER}
+
+
+def _restarts(pod: str, counts: Mapping[dt.timedelta, Point], until: dt.timedelta, target: Labels = KSM) -> Series:
+    """kube-state-metrics' restart count of the container of `pod`: each of `counts` from its time on."""
+    return series('kube_pod_container_status_restarts_total', {**_held(pod), **target}, counts, until)
+
+
+def _terminations(pod: str, ended: Sequence[tuple[dt.timedelta, str]], until: dt.timedelta) -> list[Series]:
+    """kube-state-metrics' last termination of the container of `pod`, ending at each of `ended` for its reason.
+
+    Its reason is one series, under the reason, which ends at the next
+    termination; its time is one series, the termination's.
     """
-    labels = {'namespace': 'app', 'pod': pod}
-    count: dict[dt.timedelta, Point] = {start: float(before)}
-    count.update({at: float(before + k) for k, at in enumerate(restarts, start=1)})
-    terminated: dict[dt.timedelta, Point] = {}
-    if before or restarts:
-        terminated[start if before else restarts[0]] = 1.0
-
-    def published(points: dict[dt.timedelta, Point]) -> dict[dt.timedelta, Point]:
-        out = dict(points)
-        for gap in gaps:
-            held: list[Point] = [value for at, value in sorted(points.items()) if at <= gap]
-            if held:
-                assert not [at for at in points if gap < at < gap + RESTART], f'{pod}: a value inside a restart'
-                out[gap] = STALE
-                out[gap + RESTART] = held[-1]
-        if end is not None:
-            out[end] = STALE
-        return out
-
-    kind, name = owner
+    reasons: dict[str, dict[dt.timedelta, Point]] = {}
+    for k, (at, reason) in enumerate(ended):
+        reasons.setdefault(reason, {})[at] = 1.0
+        if k + 1 < len(ended) and ended[k + 1][1] != reason:
+            reasons[reason][ended[k + 1][0]] = STALE
+    labels = {**_held(pod), **KSM}
     return [
-        series(
-            'kube_pod_container_status_restarts_total',
-            {**labels, 'container': CONTAINER, **target},
-            published(count),
-            until,
-            interval,
-        ),
-        series(
-            'kube_pod_owner',
-            {**labels, 'owner_kind': kind, 'owner_name': name, 'owner_is_controller': 'true', **target},
-            published({start: 1.0}),
-            until,
-            interval,
-        ),
         *(
-            [
-                series(
-                    'kube_pod_container_status_last_terminated_reason',
-                    {**labels, 'container': CONTAINER, 'reason': reason, **target},
-                    published(terminated),
-                    until,
-                    interval,
-                )
-            ]
-            if terminated
-            else []
+            series('kube_pod_container_status_last_terminated_reason', {**labels, 'reason': reason}, points, until)
+            for reason, points in reasons.items()
+        ),
+        series(
+            'kube_pod_container_status_last_terminated_timestamp',
+            labels,
+            {at: timestamp(at) for at, _ in ended},
+            until,
         ),
     ]
-
-
-def _restarting(pod: str, owner: tuple[str, str] = REPLICA_SET, reason: str = 'OOMKilled') -> dict[str, str]:
-    """The labels `ContainerRestarting` keeps for the container of `pod`: its own, its pod's controller and its reason."""
-    kind, name = owner
-    return {
-        'namespace': 'app',
-        'pod': pod,
-        'container': CONTAINER,
-        'owner_kind': kind,
-        'owner_name': name,
-        'reason': reason,
-    }
 
 
 def _replicas(
     kind: str,
-    spec: float,
-    available: Mapping[dt.timedelta, Point],
+    name: str,
+    asked: float,
+    ready: Mapping[dt.timedelta, Point],
     until: dt.timedelta,
-    gaps: Sequence[dt.timedelta] = (),
+    created: dt.timedelta = dt.timedelta(0),
 ) -> list[Series]:
-    """kube-state-metrics' spec and available replicas for the workload `web` of `kind`, in the namespace `app`.
-
-    kube-state-metrics restarts at each of `gaps`, for `RESTART`, as it does
-    in `_container`.
-    """
-    names = {
-        'deployment': ('kube_deployment_spec_replicas', 'kube_deployment_status_replicas_available'),
-        'statefulset': ('kube_statefulset_replicas', 'kube_statefulset_status_replicas_available'),
+    """kube-state-metrics' replicas of the workload `name` of `kind`, in the namespace `app`: those it asks for from `created`, and those ready."""
+    metrics = {
+        'deployment': ('kube_deployment_spec_replicas', 'kube_deployment_status_replicas_ready'),
+        'statefulset': ('kube_statefulset_replicas', 'kube_statefulset_status_replicas_ready'),
+        'daemonset': ('kube_daemonset_status_desired_number_scheduled', 'kube_daemonset_status_number_ready'),
     }
-
-    def published(points: Mapping[dt.timedelta, Point]) -> dict[dt.timedelta, Point]:
-        out = dict(points)
-        for gap in gaps:
-            out[gap] = STALE
-            held: list[Point] = [value for at, value in sorted(points.items()) if at <= gap]
-            out[gap + RESTART] = held[-1]
-        return out
-
-    labels = {'namespace': 'app', kind: 'web', **KSM}
-    spec_metric, available_metric = names[kind]
-    return [
-        series(spec_metric, labels, published({dt.timedelta(0): spec}), until),
-        series(available_metric, labels, published(available), until),
-    ]
+    labels = {'namespace': 'app', kind: name, **KSM}
+    wanted, held = metrics[kind]
+    return [series(wanted, labels, {created: asked}, until), series(held, labels, ready, until)]
 
 
 def workloads(group: Group) -> Iterator[Case]:
-    """Containers restarting under, at and across the family's count and window; workloads short for a rollout and longer.
+    """Each reading of the workloads crossing its budget and staying inside it, and the legacy cluster's alone.
 
-    The restart cases name their times after the readings the count is
-    argued from: the portal's server's three restarts within eighty minutes.
-    kube-state-metrics moving to a new pod, and restarting in place, is
-    read through by each rule.
+    Where an expression reads more than one series, the case holds what the
+    join or the difference decides: a pod recreated under its name and a
+    move of kube-state-metrics for the restarts, and an OOM kill followed by
+    a termination of another reason for the kills.
     """
-    yield from _restart_cases(group.rule('ContainerRestarting'))
-    yield from _availability_cases(group.rule('WorkloadUnavailable'))
-
-
-def _restart_cases(rule: Rule) -> Iterator[Case]:
-    alert = rule['alert']
-    clock = RESTART_CLOCK
-    near = 2 * clock
+    start = dt.timedelta(0)
     hour = dt.timedelta(hours=1)
-    once = [2 * hour]
-    short = [3 * hour + 6 * hour * k for k in range(RESTARTS - 1)]
-    until = RESTART_WINDOW + 4 * hour
-    yield Case(
-        'one container restarts once within the window, another one time short of the count',
-        [*_container('once-7c9f2', once, until, clock), *_container('short-7c9f2', short, until, clock)],
-        [Check(at, alert) for at in (once[0] + near, short[-1] + near, until)],
-        clock,
-        part=DAY,
-        evaluation=clock,
-    )
-    # The portal's server's restarts, at 21:50, 22:20 and 23:10.
-    portal = [2 * hour, 2 * hour + _minutes(30), 2 * hour + _minutes(80)]
-    first, last = portal[0], portal[-1]
-    until = first + RESTART_WINDOW + 4 * clock
-    firing = [Alert(rule, _restarting('portal-7c9f2'))]
-    yield Case(
-        "a container restarts as the portal's server did, three times within eighty minutes",
-        _container('portal-7c9f2', portal, until, clock),
-        [
-            Check(last - near, alert),
-            Check(last + near, alert, firing),
-            Check(first + RESTART_WINDOW - near, alert, firing),
-            Check(first + RESTART_WINDOW + near, alert),
-        ],
-        clock,
-        part=DAY,
-        evaluation=clock,
-    )
-    spread = [2 * hour + (RESTART_WINDOW / 2 + hour) * k for k in range(RESTARTS)]
-    until = spread[-1] + 4 * clock
-    yield Case(
-        'a container restarts the count of times, never all within one window',
-        _container('spread-7c9f2', spread, until, clock),
-        [Check(at + near, alert) for at in spread],
-        clock,
-        part=DAY,
-        evaluation=clock,
-    )
-    loop = [hour + _minutes(30) * k for k in range(RESTARTS)]
-    gone = loop[-1] + hour
-    until = gone + hour
-    yield Case(
-        "a restarting container's pod is replaced by one of another name",
-        [
-            *_container('loop-7c9f2', loop, until, clock, end=gone),
-            *_container('loop-a81b4', [], until, clock, start=gone),
-        ],
-        [
-            Check(loop[-1] + near, alert, [Alert(rule, _restarting('loop-7c9f2'))]),
-            Check(gone - near, alert, [Alert(rule, _restarting('loop-7c9f2'))]),
-            Check(gone + near, alert),
-        ],
-        clock,
-        part=DAY,
-        evaluation=clock,
-    )
-    # A StatefulSet's pod is recreated under its name, which carries its
-    # series on from the old pod's count down to 0, and restarts once.
-    statefulset = ('StatefulSet', 'redis')
-    pod = 'redis-0'
-    labels = {'namespace': 'app', 'pod': pod}
-    again = gone + clock
-    once_more = again + hour
-    until = once_more + hour
-    count: dict[dt.timedelta, Point] = {dt.timedelta(0): 0.0, **{at: float(k) for k, at in enumerate(loop, 1)}}
-    count |= {gone: STALE, again: 0.0, once_more: 1.0}
-    kind, name = statefulset
-    yield Case(
-        "a StatefulSet's restarting pod is recreated under its name, and restarts once",
-        [
-            series(
-                'kube_pod_container_status_restarts_total',
-                {**labels, 'container': CONTAINER, **KSM},
-                count,
-                until,
-                clock,
-            ),
-            series(
-                'kube_pod_owner',
-                {**labels, 'owner_kind': kind, 'owner_name': name, 'owner_is_controller': 'true', **KSM},
-                {dt.timedelta(0): 1.0, gone: STALE, again: 1.0},
-                until,
-                clock,
-            ),
-            series(
-                'kube_pod_container_status_last_terminated_reason',
-                {**labels, 'container': CONTAINER, 'reason': 'OOMKilled', **KSM},
-                {loop[0]: 1.0, gone: STALE},
-                until,
-                clock,
-            ),
-            series(
-                'kube_pod_container_status_last_terminated_reason',
-                {**labels, 'container': CONTAINER, 'reason': 'Error', **KSM},
-                {once_more: 1.0},
-                until,
-                clock,
-            ),
-        ],
-        [
-            Check(gone - near, alert, [Alert(rule, _restarting(pod, statefulset))]),
-            Check(again + near, alert),
-            Check(once_more + near, alert),
-        ],
-        clock,
-        part=DAY,
-        evaluation=clock,
-    )
-    # kube-state-metrics moves to a new pod: a container that restarted
-    # before the window, at no point inside it, is read under the new target
-    # from its whole count; one restarting across the move is counted whole;
-    # and one whose alert fires at the move keeps firing while the old
-    # target's series and the new are read side by side, each join reading
-    # one owner and one reason for it.
-    move = _minutes(20)
-    old = [_minutes(5) * k for k in range(1, RESTARTS)]
-    new = [move + _minutes(10)]
-    fired = [_minutes(4) * k for k in range(1, RESTARTS + 1)]
-    until = _minutes(60)
-    at_move = Alert(rule, _restarting('firing-7c9f2'))
-    across = Alert(rule, _restarting('looping-7c9f2'))
-    yield Case(
-        'kube-state-metrics moves to a new pod',
-        [
-            *_container('steady-7c9f2', [], until, before=RESTARTS + 2, end=move),
-            *_container('steady-7c9f2', [], until, before=RESTARTS + 2, start=move, target=MOVED),
-            *_container('looping-7c9f2', old, until, end=move),
-            *_container('looping-7c9f2', new, until, before=len(old), start=move, target=MOVED),
-            *_container('firing-7c9f2', fired, until, end=move),
-            *_container('firing-7c9f2', [], until, before=RESTARTS, start=move, target=MOVED),
-        ],
-        [
-            Check(move - MARGIN, alert, [at_move]),
-            Check(move + MARGIN, alert, [at_move]),
-            Check(new[-1] + MARGIN, alert, [at_move, across]),
-            Check(until, alert, [at_move, across]),
-        ],
-    )
-    # kube-state-metrics restarts in place while a container's alert fires.
-    looping = [_minutes(5) * k for k in range(1, RESTARTS + 1)]
-    gap = looping[-1] + _minutes(5)
-    until = gap + RESTART + _minutes(10)
-    firing = [Alert(rule, _restarting('looping-7c9f2'))]
-    yield Case(
-        "kube-state-metrics restarts while a container's alert fires",
-        _container('looping-7c9f2', looping, until, gaps=[gap]),
-        [
-            Check(looping[-1] - MARGIN, alert),
-            Check(gap + RESTART / 2, alert, firing),
-            Check(gap + RESTART + MARGIN, alert, firing),
-        ],
-    )
-
-
-def _availability_cases(rule: Rule) -> Iterator[Case]:
-    alert = rule['alert']
-    pending = _pending(rule)
-    short = _minutes(5)
-    full = {dt.timedelta(0): 2.0}
-    until = short + pending + _minutes(15)
-    # A rollout that is making progress, which is back to full inside the
-    # progress deadline.
-    back = short + PROGRESS_DEADLINE
-    yield Case(
-        'a Deployment and a StatefulSet each roll out',
-        [
-            *_replicas('deployment', 2, {**full, short: 1, back: 2}, until),
-            *_replicas('statefulset', 2, {**full, short: 1, back: 2}, until),
-        ],
-        [Check(at, alert) for at in (back - MARGIN, short + pending + MARGIN, until)],
-    )
-    both = [
-        Alert(rule, {'namespace': 'app', 'deployment': 'web'}),
-        Alert(rule, {'namespace': 'app', 'statefulset': 'web'}),
+    restart = group.rule('ContainerRestartLoop')
+    window = _window('container_restarts')
+    first = _minutes(30)
+    second = first + window / 2
+    until = first + window + _minutes(10)
+    looping = [
+        _restarts('once-7c9f2', {start: 0, first: 1}, until),
+        _restarts('twice-7c9f2', {start: 0, first: 1, second: 2}, until),
+        _restarts('steady-7c9f2', {start: 0}, until),
     ]
     yield Case(
-        'a Deployment and a StatefulSet each stay short',
+        'one container restarts once within two hours, another twice, and a third never',
+        looping,
         [
-            *_replicas('deployment', 2, {**full, short: 1}, until),
-            *_replicas('statefulset', 2, {**full, short: 0}, until),
+            Check(second - MARGIN, restart['alert']),
+            Check(second + MARGIN, restart['alert'], [Alert(restart, _held('twice-7c9f2'))]),
+            Check(first + window + MARGIN, restart['alert']),
         ],
-        [Check(short + pending - MARGIN, alert), Check(short + pending + MARGIN, alert, both)],
+        samples=[
+            Sample(
+                second + MARGIN,
+                group.record('container_restarts'),
+                [(_held('once-7c9f2'), 1), (_held('twice-7c9f2'), 2), ({}, 0)],
+            ),
+        ],
+    )
+    # A StatefulSet's pod is recreated under its name, which carries its
+    # series on from the old pod's count down to 0, and restarts once; and
+    # kube-state-metrics moves to a new pod, under which a container that
+    # restarted long before is read again from its whole count.
+    gone, again, once_more, move = _minutes(20), _minutes(22), _minutes(60), _minutes(40)
+    until = hour + _minutes(30)
+    yield Case(
+        'a pod is recreated under its name and restarts once, and kube-state-metrics moves',
+        [
+            _restarts('redis-0', {start: 5, gone: STALE, again: 0, once_more: 1}, until),
+            _restarts('steady-7c9f2', {start: 7, move: STALE}, until),
+            _restarts('steady-7c9f2', {move + SCRAPE_INTERVAL: 7}, until, MOVED),
+        ],
+        [Check(at, restart['alert']) for at in (once_more + MARGIN, move + MARGIN, until)],
+    )
+    killed = group.rule('ContainerOomKilled')
+    kill, earlier, error = _minutes(10), _minutes(2), _minutes(20)
+    until = _minutes(30)
+    yield Case(
+        'a container killed for its memory, and one killed for it before it ends in an error',
+        [
+            _restarts('killed-7c9f2', {start: 0, kill: 1}, until),
+            *_terminations('killed-7c9f2', [(kill, 'OOMKilled')], until),
+            _restarts('error-7c9f2', {start: 0, earlier: 1, error: 2}, until),
+            *_terminations('error-7c9f2', [(earlier, 'OOMKilled'), (error, 'Error')], until),
+        ],
+        [
+            Check(kill - MARGIN, killed['alert']),
+            Check(kill + MARGIN, killed['alert'], [Alert(killed, _held('killed-7c9f2'))]),
+            Check(error + MARGIN, killed['alert']),
+        ],
+        samples=[
+            Sample(kill + MARGIN, group.record('containers_oom_killed'), [(_held('killed-7c9f2'), 1), ({}, 0)]),
+            Sample(error + MARGIN, group.record('containers_oom_killed'), [({}, 0)]),
+        ],
+    )
+    short = group.rule('WorkloadShort')
+    held = _window('workloads_short')
+    down = _minutes(5)
+    until = down + held + _minutes(10)
+    both = [
+        Alert(short, {'namespace': 'app', 'statefulset': 'db'}),
+        Alert(short, {'namespace': 'app', 'daemonset': 'agent'}),
+    ]
+    yield Case(
+        'a Deployment rolls out inside the window, a StatefulSet and a DaemonSet stay short',
+        [
+            *_replicas('deployment', 'web', 2, {start: 2, down: 1, down + held - 2 * MARGIN: 2}, until),
+            *_replicas('statefulset', 'db', 1, {start: 1, down: 0}, until),
+            *_replicas('daemonset', 'agent', 3, {start: 3, down: 2}, until),
+        ],
+        [Check(down + held - MARGIN, short['alert']), Check(down + held + MARGIN, short['alert'], both)],
+        samples=[
+            Sample(
+                down + held + MARGIN,
+                group.record('workloads_short'),
+                [
+                    ({'namespace': 'app', 'statefulset': 'db'}, 1),
+                    ({'namespace': 'app', 'daemonset': 'agent'}, 1),
+                    ({}, 0),
+                ],
+            ),
+        ],
+    )
+    # A Deployment created inside the window, short from its first sample as
+    # its image pulls: it is read once a whole window of it has passed.
+    created = _minutes(5)
+    until = created + held + _minutes(5)
+    yield Case(
+        'a Deployment is created short of its replicas',
+        _replicas('deployment', 'new', 1, {created: 0}, until, created),
+        [
+            Check(created + held - MARGIN, short['alert']),
+            Check(created + held + MARGIN, short['alert'], [Alert(short, {'namespace': 'app', 'deployment': 'new'})]),
+        ],
+    )
+    errors = group.rule('GateCheckErrors')
+    pending = _pending(errors)
+    begins = _minutes(5)
+    until = begins + pending + _minutes(10)
+    yield Case(
+        "the gate's check fails for a rollout of the portal",
+        [counter(GATE_ERRORS, ENVOY, {begins: 1, begins + _minutes(2): 0}, until)],
+        [Check(at, errors['alert']) for at in (begins + pending + MARGIN, until)],
     )
     yield Case(
-        'kube-state-metrics restarts while a Deployment and a StatefulSet are short',
+        "the gate's check fails on",
+        [counter(GATE_ERRORS, ENVOY, {begins: 1}, until)],
         [
-            *_replicas('deployment', 2, {**full, short: 1}, until, gaps=[short + _minutes(5)]),
-            *_replicas('statefulset', 2, {**full, short: 0}, until, gaps=[short + _minutes(5)]),
+            Check(begins + pending - MARGIN, errors['alert']),
+            Check(begins + pending + 2 * MARGIN, errors['alert'], [Alert(errors)]),
         ],
-        [Check(short + pending - MARGIN, alert), Check(short + pending + MARGIN, alert, both)],
+        samples=[Sample(begins + pending + 2 * MARGIN, group.record('gate_check_errors'), [({}, 10)])],
+    )
+    # Envoy's scrape stops for four of the reading's windows and resumes with
+    # the count it held before: no error is read for the count, and the
+    # reading has no value until a whole window has been read again.
+    window = _window('gate_check_errors')
+    stops, resumes = _minutes(5), _minutes(5) + 4 * window
+    until = resumes + window + 2 * MARGIN
+    resumed = series(GATE_ERRORS, ENVOY, {start: 5.0, stops: None, resumes: 5.0}, until)
+    yield Case(
+        "Envoy's scrape resumes after a gap with the count it held",
+        [resumed],
+        [Check(at, errors['alert']) for at in (resumes + MARGIN, until)],
+        samples=[
+            Sample(resumes + MARGIN, group.record('gate_check_errors')),
+            Sample(resumes + window + 2 * MARGIN, group.record('gate_check_errors'), [({}, 0)]),
+        ],
+    )
+    yield Case(
+        "the legacy cluster's workloads alone",
+        _legacy([*looping, *_replicas('statefulset', 'db', 1, {start: 0}, _minutes(30))]),
+        samples=_empty(group, _minutes(20)),
     )
 
 
@@ -2417,7 +2292,7 @@ SCHEDULED_JOB_PARTS = (
 FAMILIES: Mapping[str, Family] = {
     'alert-channel': Family(alert_channel),
     'nodes': Family(nodes),
-    'workloads': Family(workloads, parts=('', DAY)),
+    'workloads': Family(workloads),
     'backup-freshness': Family(backup_freshness),
     'metrics-store': Family(metrics_store),
     SCHEDULED_JOBS_GROUP: Family(scheduled_jobs, parts=SCHEDULED_JOB_PARTS),

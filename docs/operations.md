@@ -2396,9 +2396,10 @@ entry says which label tells one row's alert from another's: the
 scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
 `<Job>Failed`, by the alert's `namespace` and `cronjob` (§4);
 `BackupStale`, by its `class` and the backup's `namespace` and `name`;
-`ScrapeTargetDown`, by its `job`; `ContainerRestarting`, by its
-`namespace`, `pod` and `container`; `WorkloadUnavailable`, by its
-`namespace` and its `deployment` or `statefulset`. An alert of any other tier names a
+`ScrapeTargetDown`, by its `job`; `ContainerRestartLoop` and
+`ContainerOomKilled`, by the alert's `namespace`, `pod` and
+`container`; `WorkloadShort`, by its `namespace` and its `deployment`,
+`statefulset` or `daemonset`. An alert of any other tier names a
 section that says what it means. The alerts a workflow raises through
 the dispatch intake name a section of their own document, which
 `tests/test_conventions.py` holds to one that exists.
@@ -2423,8 +2424,10 @@ the dispatch intake name a section of their own document, which
 | §10.3 here | `PortalServerErrors` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
 | §12.1 here | `VolumeSpotRestoreStale`, `VolumeSpotRestoreFailed` |
-| §13.1 here | `ContainerRestarting` |
-| §13.2 here | `WorkloadUnavailable` |
+| §13.1 here | `ContainerRestartLoop` |
+| §13.2 here | `ContainerOomKilled` |
+| §13.3 here | `WorkloadShort` |
+| §13.4 here | `GateCheckErrors` |
 | cluster/storage.md §5 | `BackupStale` |
 | physical/state-backend.md §6, an entry each | `StateBackendCertificateStale`, `StateBackendCertificateFailed`; `StateBackendDumpsStale`, `StateBackendDumpsFailed`; `StateBackendCheckpointStale`, `StateBackendCheckpointFailed` |
 | physical/state-backend.md §7.6 | `StateUpkeepStale`, `StateUpkeepFailed` |
@@ -2446,7 +2449,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
 | The volumes (a spot-restore that failed, found a copy torn, or went stale) | §12 here |
-| The workloads (a container that keeps restarting; a Deployment or StatefulSet short of the replicas it asks for) | §13 here |
+| The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal) | §13 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | architecture.md §4.3; the contract, the dead-man and the entry for alertmanager's failing notifications are §4 here |
 | CI alerts (a red `checks` or `images` run; a drift diff) | framework/ci.md §3.1 and §3.2 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's block-volume series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
@@ -3462,18 +3465,23 @@ cluster's reading has no soak before it, so it names its own window as
     a glitch is judged by its spells, each run of its windows outside
     the limit, and breaches on a spell longer than the glitch allows, on
     a second spell starting within the glitch's time of the one before
-    it on the same control plane, or on a spell still open where the
-    window ends ([cluster/migration.md](cluster/migration.md) §0 rule 6).
+    it on the same control plane, or across the cluster for a bound read
+    there, or on a spell still open where the window ends
+    ([cluster/migration.md](cluster/migration.md) §0 rule 6).
 -   **A bound with no value on a control plane**, over any part of a
     stretch, is unread there, and an unread bound fails as a breach
     does: a member down, an exporter unscraped or a longer gap in the
     history reads the same way. A gap short enough for rule 6 to read
     across, between two values inside the limit, is not unread; a gap
     beside a value outside the limit, or at a stretch's start or end,
-    is. The pods left unscheduled are read across the
-    cluster rather than per control plane: each pod is judged by its own
-    values, the reading is unread only where none of its series has a
-    value, and a pod that only the baseline holds decides nothing.
+    is. Rule 6's bounds across the cluster are read there rather than
+    per control plane: the pods left unscheduled, and item 7's
+    workload readings, which are each container's restarts within 2
+    hours and its kills for memory, each Deployment, StatefulSet and
+    DaemonSet short of its ready replicas, and the errors of the gate's
+    ExternalAuth check. Each series is judged by its own values,
+    a reading is unread only where none of its series has a value, and
+    a series that only the baseline holds decides nothing.
 
 **What it prints**: the run's command line first, then a line per bound
 per control plane, with the reading's record, the member, how it is
@@ -4119,46 +4127,41 @@ claim's size.
 ## 13. The workloads' playbooks
 
 What to do when a container or a workload the cluster runs does not
-stay up. The workload family of `components.monitoring.rules` reads
-the series kube-state-metrics publishes for every pod, Deployment and
-StatefulSet in the cluster, whatever program or chart declared it
+stay up, or the gate does not reach the portal. The workload family is
+the SLO alerts over the workloads' readings of
+`kluster.lib.monitoring.readings`, which `components.monitoring.rules`
+records and alerts on in its `workloads` group
 ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
-item 6). The commands below run from the root of the checkout, with
-`<namespace>`, `<pod>`, `<container>` and `<name>` the alert's labels.
+item 6). They read the series kube-state-metrics publishes for every
+pod, Deployment, StatefulSet and DaemonSet in the cluster, whatever
+program or chart declared it, and the errors of the gate's ExternalAuth
+check that every Envoy counts. Each alert's threshold is its reading's
+budget, the bound [cluster/migration.md](cluster/migration.md) §0 rule
+6 holds each wave to, so an alert here between soaks is what would stop
+the next wave, and the soak's end reads the same readings again (§8.6).
+The `Control planes` dashboard draws them in its `Workloads` row. The
+commands below run from the root of the checkout, with `<namespace>`,
+`<pod>`, `<container>` and `<name>` the alert's labels.
 
 ### 13.1 A container keeps restarting
 
-**Trigger: `ContainerRestarting`**, `actionable`. A container restarted
-three times within a day (`RESTARTS` and `RESTART_WINDOW`). The alert's
-`namespace`, `pod` and `container` name it; `owner_kind` and
-`owner_name` name its pod's controller, which for a Deployment's pod is
-a `ReplicaSet` named after the Deployment and a hash, and which is empty
-for a pod with no controller; `reason` is the reason its last run
-ended. It fires at the evaluation that counts the third restart, and
-resolves when the first of the three leaves the day, or a few minutes
-after the pod is gone, so a rollout that replaces the pod resolves it.
+**Trigger: `ContainerRestartLoop`**, `actionable`. A container
+restarted twice within 2 hours, its reading
+`kluster:container_restarts:2h` over its budget. The alert's
+`namespace`, `pod` and `container` name it. It fires at the evaluation
+that reads the second restart, and resolves when the first of the two
+leaves the 2 hours, the pod gone or not.
 
 **Gist**:
 
 1. **Read the last run.**
    `mise x -- kubectl -n <namespace> describe pod <pod>` gives the
-   container's last state, its exit code and the pod's events, and
+   container's last state, the reason it ended, its exit code and the
+   pod's events, and
    `mise x -- kubectl -n <namespace> logs <pod> -c <container> --previous`
-   the last run's log. The steps below go by the `reason`.
-2. **`OOMKilled`: the container used more memory than its limit.** Read
-   its working set over the day, `container_memory_working_set_bytes`
-   under the alert's `namespace`, `pod` and `container`, against the
-   limit
-   `mise x -- kubectl -n <namespace> get pod <pod> -o jsonpath='{.spec.containers[?(@.name=="<container>")].resources}'`
-   shows. Usage that climbs until each kill is a leak, or a load the
-   container was never sized for. Usage that never nears the limit is
-   the node out of memory, its kernel choosing the container to kill:
-   the kernel log of the pod's node, `mise x -- talosctl -n <node> dmesg`,
-   says `Memory cgroup out of memory` for a container past its limit and
-   `Out of memory` for a node with none left. A container's request and limit are
-   declared by the component that declares it, sized from evidence
-   ([declarative/workloads.md](declarative/workloads.md) §1), and a
-   limit raised there lands with a previewed apply of its stack.
+   the last run's log. The steps below go by the reason.
+2. **`OOMKilled`: the container was killed for its memory.**
+   `ContainerOomKilled` fired at the kill, and §13.2 is the response.
 3. **`Error`: the process exited with a status other than 0.** The
    previous run's log says why. A liveness probe the container failed
    kills it too, and the pod's events then list `Liveness probe failed`
@@ -4171,49 +4174,110 @@ after the pod is gone, so a rollout that replaces the pod resolves it.
    it.** The last state's message names what failed: a command or a
    mount the image does not have.
 6. **Confirm**: the pod's restart count in
-   `mise x -- kubectl -n <namespace> get pod <pod>` stops growing, or a
-   rollout replaces the pod, and the alert resolves.
+   `mise x -- kubectl -n <namespace> get pod <pod>` stops growing, and
+   the alert resolves 2 hours after the first of the two restarts.
 
-### 13.2 A workload has fewer available replicas than it asks for
+### 13.2 A container was killed for its memory
 
-**Trigger: `WorkloadUnavailable`**, `actionable`. A Deployment, which
-the alert's `deployment` label names, or a StatefulSet, which its
-`statefulset` label names, in the alert's `namespace`, has had fewer
-available replicas than its spec asks for, for fifteen minutes: one and
-a half of the ten minutes a Deployment that states no progress
-deadline of its own may go without progress before its controller
-reports the rollout failed (`PROGRESS_DEADLINE`). The deadline bounds a
-step of a rollout, not the whole of it: a step that
-replaces one replica and is making progress is back to full inside the
-hold, while a rollout that replaces several replicas in turn is short
-through every step, and raises the alert once those steps together
-outlast it.
+**Trigger: `ContainerOomKilled`**, `actionable`. A container's last
+termination within the last 5 minutes was an OOM kill, its reading
+`kluster:containers_oom_killed:5m` over its budget of none. The alert's
+`namespace`, `pod` and `container` name it, and it resolves 5 minutes
+after the kill. One kill is enough: a container is sized from evidence,
+and none of its limits sits under its need
+([cluster/migration.md](cluster/migration.md) §0 rule 7).
+
+**Gist**:
+
+1. **Read its memory against its limit.** Its working set over the
+   last day, `container_memory_working_set_bytes` under the alert's
+   `namespace`, `pod` and `container`, against the limit
+   `mise x -- kubectl -n <namespace> get pod <pod> -o jsonpath='{.spec.containers[?(@.name=="<container>")].resources}'`
+   shows. Usage that climbs until the kill is a leak, or a load the
+   container was never sized for.
+2. **Usage that never nears the limit is the node out of memory**, its
+   kernel choosing the container to kill: the kernel log of the pod's
+   node, `mise x -- talosctl -n <node> dmesg`, says
+   `Memory cgroup out of memory` for a container past its limit and
+   `Out of memory` for a node with none left.
+3. **Resize it in the component that declares it**, from the evidence
+   ([declarative/workloads.md](declarative/workloads.md) §1), and land
+   the new limit with a previewed apply of its stack.
+4. **Confirm**: the container runs past the peak that killed it, and
+   the alert does not fire again.
+
+### 13.3 A workload is short of its ready replicas
+
+**Trigger: `WorkloadShort`**, `actionable`. A Deployment, StatefulSet
+or DaemonSet, which the alert's `deployment`, `statefulset` or
+`daemonset` label names in its `namespace`, has had fewer ready
+replicas than it asks for at every sample of 10 minutes, its reading
+`kluster:workloads_short:10m` over its budget of none. A DaemonSet asks
+for a pod on every node it is scheduled to. The 10 minutes are a
+Deployment's default progress deadline, past which its controller
+reports a rollout that has made no progress as failed. The deadline
+bounds a step of a rollout, not the whole of it: a step that replaces
+one replica and is making progress is back to full inside the window,
+while a rollout that replaces several replicas in turn is short through
+every step, and raises the alert once those steps together outlast it.
+The alert resolves at the first evaluation whose 10 minutes hold a
+sample of the workload at full.
 
 **Gist**:
 
 1. **Read the workload.**
    `mise x -- kubectl -n <namespace> describe deployment <name>`, or
-   `statefulset <name>`, gives its conditions, its pods' selector and its
-   events. A Deployment's `Progressing` condition reads
-   `ProgressDeadlineExceeded` for a rollout that stalled, and a
-   `ReplicaFailure` condition, or a `FailedCreate` event on either kind,
-   is a pod that was never created: a refusal by admission, whose
+   `statefulset <name>` or `daemonset <name>`, gives its conditions, its
+   pods' selector and its events. A Deployment's `Progressing` condition
+   reads `ProgressDeadlineExceeded` for a rollout that stalled, and a
+   `ReplicaFailure` condition, or a `FailedCreate` event on any of the
+   kinds, is a pod that was never created: a refusal by admission, whose
    message names the policy.
 2. **Read its pods.**
    `mise x -- kubectl -n <namespace> get pods -o wide` with the selector
    lists them, and `describe pod` each one that is not ready.
    -   **`Pending`**: the scheduler's event says why. A claim bound to a
        node that is not ready keeps its pod off every other node, which
-       is §3's case, beside `NodeNotReady`; requests no node has room
-       for are the workload's own sizing.
+       is §3's case, beside `NodeNotReady`, and so is a DaemonSet's pod
+       on that node; requests no node has room for are the workload's
+       own sizing.
    -   **`ErrImagePull` or `ImagePullBackOff`**: the image or its tag
        does not exist at its registry, or the registry refused the pull.
    -   **Running but not ready**: its readiness probe fails, and the
        events say how. A container that restarts as well raises
-       `ContainerRestarting` beside this alert, whose reason is §13.1's.
+       `ContainerRestartLoop` beside this alert, whose reason is §13.1's.
 3. **Repair it in the component that declares it**, and land the repair
    with a previewed apply of its stack. A chart's workload is repaired
    in the values the component gives it.
 4. **Confirm**: `mise x -- kubectl -n <namespace> rollout status deployment/<name>`,
-   or `statefulset/<name>`, returns, and the alert resolves at the next
-   evaluation.
+   or `statefulset/<name>` or `daemonset/<name>`, returns, and the alert
+   resolves.
+
+### 13.4 The gate's check does not reach the portal
+
+**Trigger: `GateCheckErrors`**, `actionable`. Envoy counted errors of
+the gate's ExternalAuth check, checks whose call to the portal failed,
+in every 5 minutes for 10 minutes on end: its reading
+`kluster:gate_check_errors:5m` over its budget of none, held for 10
+minutes. The gate fails closed, so every gated route refuses everyone
+while it lasts, the signed-in included. A rollout of the portal, which
+replaces its one server, reads as a spell shorter than the hold and
+does not fire; a second such spell within 2 hours is the soak end's to
+judge (§8.6). The alert resolves 5 minutes after the last error.
+
+**Gist**:
+
+1. **Read the portal.**
+   `mise x -- kubectl -n serving-system get pods,endpoints`, then
+   `mise x -- kubectl -n serving-system logs deploy/authelia`. A pod that
+   does not start names a Secret it waits on, or its configuration's
+   refusal in its log. `AuthCanaryFailed` reading `answered 403` beside
+   this alert is the same fault, §10.2 step 4.
+2. **Read the errors by Envoy**:
+   `sum by (instance) (increase(envoy_http_ext_authz_error{job="cilium-envoy"}[5m]))`
+   in Grafana's Explore. Errors on every Envoy are the portal; errors on
+   one alone are its node's path to the portal, and the dashboard's
+   `Network` row, whose panel of every node's host reachable from each
+   node reads the Cilium agent's probes, says whether that node reaches
+   the others.
+3. **Confirm**: the count stops growing, and the alert resolves.

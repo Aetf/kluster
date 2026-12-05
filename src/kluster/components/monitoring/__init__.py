@@ -95,12 +95,12 @@ with, which the backup-freshness family reads under the class's reach
 (`rules`), so a database is watched from its declaration on. It reads the
 stores in every namespace, under a grant the chart adds to its role.
 
-**The control planes are read by `kluster.lib.monitoring.readings`**, each
-reading defined once: its recording rule and the SLO alerts over it are rule
-groups of their own (`rules.READING_GROUPS`), and the `Control planes`
-dashboard draws every reading from the history store beside any earlier
-period (`dashboard`), a `ConfigMap` the stack's dashboard sidecar hands to
-Grafana. The node
+**The control planes and the workloads are read by
+`kluster.lib.monitoring.readings`**, each reading defined once: its
+recording rule and the SLO alerts over it are rule groups of their own
+(`rules.READING_GROUPS`), and the `Control planes` dashboard draws every
+reading from the history store beside any earlier period (`dashboard`), a
+`ConfigMap` the stack's dashboard sidecar hands to Grafana. The node
 exporter's scrape and the Cilium agent's label each series with its node
 (`NODE_EXPORTER_ENDPOINT`, `CILIUM_AGENT_ENDPOINT`), as the operator's node
 scrapes do the kubelet's and etcd's, since a reading of a node groups by it.
@@ -223,7 +223,14 @@ from kluster.lib.k8s import (
     sealed_value,
     writer_annotations,
 )
-from kluster.lib.monitoring.jobs import CILIUM_AGENT_JOB, ETCD_JOB, KUBE_STATE_METRICS_JOB, KUBELET_JOB, SCRAPE_INTERVAL
+from kluster.lib.monitoring.jobs import (
+    CILIUM_AGENT_JOB,
+    CILIUM_ENVOY_JOB,
+    ETCD_JOB,
+    KUBE_STATE_METRICS_JOB,
+    KUBELET_JOB,
+    SCRAPE_INTERVAL,
+)
 from kluster.lib.versions import ChartPin, ImagePin
 from putils import Component
 
@@ -704,12 +711,16 @@ CILIUM_AGENT_ENDPOINT: Mapping[str, Any] = {
 #: pinned chart (Cilium v1.20.4, the agent's and Envoy's DaemonSets and the
 #: operator's Deployment, with the metrics the cilium component enables): the
 #: agent's own (`CILIUM_AGENT_ENDPOINT`) and Hubble's on the agent, Envoy's,
-#: and the operator's. Each is on the host network, at a port the node
-#: firewall opens to the cluster's own ranges
+#: under a stated job (`CILIUM_ENVOY_JOB`), and the operator's. Each is on the
+#: host network, at a port the node firewall opens to the cluster's own ranges
 #: (`components.talos.POD_REACHED_PORTS`).
 CILIUM_SCRAPES: tuple[CiliumScrape, ...] = (
     CiliumScrape('cilium-agent', {'k8s-app': 'cilium'}, (CILIUM_AGENT_ENDPOINT, {'port': 'hubble-metrics'})),
-    CiliumScrape('cilium-envoy', {'k8s-app': 'cilium-envoy'}, ({'port': 'envoy-metrics'},)),
+    CiliumScrape(
+        'cilium-envoy',
+        {'k8s-app': 'cilium-envoy'},
+        ({'port': 'envoy-metrics', 'relabelConfigs': [{'targetLabel': 'job', 'replacement': CILIUM_ENVOY_JOB}]},),
+    ),
     CiliumScrape('cilium-operator', {'io.cilium/app': 'operator'}, ({'port': 'prometheus'},)),
 )
 

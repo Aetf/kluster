@@ -54,7 +54,13 @@ import pytest
 from kluster import conventions
 from kluster.components.monitoring import stores
 from kluster.lib import Refused, pulumi_cli, stack_addresses, stack_environment
-from kluster.lib.monitoring.jobs import ETCD_JOB, KUBE_STATE_METRICS_JOB, NODE_EXPORTER_JOB, SCRAPE_INTERVAL
+from kluster.lib.monitoring.jobs import (
+    CILIUM_ENVOY_JOB,
+    ETCD_JOB,
+    KUBE_STATE_METRICS_JOB,
+    NODE_EXPORTER_JOB,
+    SCRAPE_INTERVAL,
+)
 from kluster.lib.monitoring.readings import (
     OCI_WINDOW,
     READINGS,
@@ -1096,12 +1102,12 @@ def test_with_every_pod_scheduled_the_reading_is_one_series_of_0(scheduling: Sto
 G0 = (int(time.time()) // 3600) * 3600 - 12 * 3600
 
 #: The scene's times, in minutes from `G0`: the baseline, the wave's first
-#: land, its window and the peak it excludes, which leave two stretches of 75
-#: minutes, each longer than the longest window a budget is read over.
+#: land, its window and the peak it excludes, which leave two stretches, of 165
+#: and 125 minutes, each longer than the longest window a budget is read over.
 BASELINE = (0, 70)
 WAVE = 80
-WINDOW = (100, 280)
-EXCLUDED = (175, 205)
+WINDOW = (100, 420)
+EXCLUDED = (265, 295)
 
 #: How long each WAL fsync takes, as the stand-ins' histograms hold it.
 FSYNC = 0.003
@@ -1168,7 +1174,12 @@ STEADY: Mapping[str, Callable[[int], bool]] = {'steady': lambda _s: False}
 def scene(
     until: int, members: Mapping[str, Member] | None = None, pods: Mapping[str, Callable[[int], bool]] = STEADY
 ) -> list[str]:
-    """Every control plane's series and kube-state-metrics' of `pods`, from `G0` for `until` minutes, as vmagent writes them."""
+    """Every control plane's series and kube-state-metrics' of `pods`, from `G0` for `until` minutes, as vmagent writes them.
+
+    Beside them, the workloads' series as a cluster at rest publishes them:
+    one container that never restarts, one Deployment at its replicas, and
+    an Envoy that counts no error of the gate's check.
+    """
     members = members or {}
     step = int(SCRAPE_INTERVAL.total_seconds())
     fsyncs = FSYNCS * step
@@ -1233,6 +1244,15 @@ def scene(
                 lines.append(
                     f'kube_pod_status_scheduled{{{labels},condition="{condition}"}} {int(value)} {(G0 + seconds) * 1000}'
                 )
+    ksm = f'job="{KUBE_STATE_METRICS_JOB}",namespace="{POD_NAMESPACE}"'
+    at_rest = (
+        f'kube_pod_container_status_restarts_total{{{ksm},pod="steady",container="app"}} 0',
+        f'kube_deployment_spec_replicas{{{ksm},deployment="steady"}} 1',
+        f'kube_deployment_status_replicas_ready{{{ksm},deployment="steady"}} 1',
+        f'envoy_http_ext_authz_error{{job="{CILIUM_ENVOY_JOB}",envoy_http_conn_manager_prefix="ingress"}} 0',
+    )
+    for seconds in range(0, until * 60 + 1, step):
+        lines.extend(f'{line} {(G0 + seconds) * 1000}' for line in at_rest)
     return lines
 
 
@@ -1355,7 +1375,7 @@ def test_one_control_planes_fsync_p99_over_its_budget_in_one_window_is_the_one_b
     assert cli._gate(arguments, proxied, now=_now(arguments)) == cli.BREACHED  # pyright: ignore[reportPrivateUsage]
 
 
-@pytest.mark.parametrize(('start', 'end'), [(180, 200), (195, 205)], ids=['inside', 'at-the-edge'])
+@pytest.mark.parametrize(('start', 'end'), [(270, 290), (285, 295)], ids=['inside', 'at-the-edge'])
 def test_a_peak_inside_an_exclusion_breaches_no_budget_it_does_not_bind_through(
     store: Store, proxied: Proxied, start: int, end: int
 ) -> None:
@@ -1365,7 +1385,7 @@ def test_a_peak_inside_an_exclusion_breaches_no_budget_it_does_not_bind_through(
     assert _failed(judged) == set()
 
 
-@pytest.mark.parametrize('minute', [190, 90], ids=['inside-the-exclusion', 'after-the-land-before-the-cut'])
+@pytest.mark.parametrize('minute', [280, 90], ids=['inside-the-exclusion', 'after-the-land-before-the-cut'])
 def test_a_leader_change_anywhere_from_the_wave_s_land_breaches(store: Store, proxied: Proxied, minute: int) -> None:
     changed = _between(minute - 0.5, minute)
     judged = _judged(store, proxied, {'cp1': Member(leader_changes=lambda s: int(changed(s)))})
@@ -1544,7 +1564,7 @@ def test_a_short_gap_between_values_inside_the_limit_is_read_across(
 def test_a_mean_weighs_each_stretch_by_its_length(store: Store, proxied: Proxied) -> None:
     """Stretches of 30 and 120 minutes at 4 % and 12 %: 10.4 % over the window, which breaches, though they average 8 %."""
     member = Member(cpu_waiting=lambda s: 0.04 if s <= 145 * 60 else 0.12)
-    judged = _judged(store, proxied, {'cp1': member}, exclude=((130, 160),))
+    judged = _judged(store, proxied, {'cp1': member}, window=(100, 280), exclude=((130, 160),))
     pressure = _reading('node_cpu_pressure_some', dt.timedelta(minutes=10))
     assert _failed(judged) == {(pressure.record, 'node="cp1"', gate.Verdict.BREACHED)}
     (mean,) = judged.failed
@@ -1566,7 +1586,7 @@ class _Unreachable:
     ('arguments', 'now', 'refusal'),
     [
         (_arguments(), _now(_arguments()) - dt.timedelta(seconds=1), 'not every series of it has landed'),
-        (_arguments(exclude=((300, 310),)), _now(_arguments()), 'does not overlap'),
+        (_arguments(exclude=((500, 510),)), _now(_arguments()), 'does not overlap'),
         (dataclasses.replace(_arguments(), wave=_when(WINDOW[0] + 1)), _now(_arguments()), 'after its window starts'),
     ],
     ids=['before-oci-lands', 'exclusion-off-the-window', 'land-after-the-cut'],
@@ -1632,7 +1652,7 @@ def test_the_baseline_is_read_over_the_baseline_window(store: Store, proxied: Pr
     assert line.baseline.value == pytest.approx(0.02)
 
 
-@pytest.mark.parametrize(('start', 'end'), [(10, 30), (250, 270)], ids=['in-the-baseline', 'in-the-window'])
+@pytest.mark.parametrize(('start', 'end'), [(10, 30), (240, 260)], ids=['in-the-baseline', 'in-the-window'])
 def test_a_pod_left_unscheduled_is_judged_by_its_own_series_and_decides_nothing_from_the_baseline(
     store: Store, proxied: Proxied, start: int, end: int
 ) -> None:

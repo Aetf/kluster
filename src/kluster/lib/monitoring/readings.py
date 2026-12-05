@@ -1,4 +1,4 @@
-"""The readings: what the control planes are measured by, each defined once, as data (Aetf/kluster-ops#790 §5).
+"""The readings: what the control planes and the workloads are measured by, each defined once, as data (Aetf/kluster-ops#790 §5).
 
 **A reading is a name, a window, an expression of its window, a unit, and the
 bounds the canon gives it.** The expression is PromQL over the history store's
@@ -84,6 +84,15 @@ affinity, a claim on a node that is down. Neither the scheduler's event nor
 its message is kept anywhere, and the condition says only that the pod is
 unscheduled, not why, so the cause is read off the pod the reading names.
 
+**The workloads are read across the cluster, from kube-state-metrics and
+Envoy**, each reading a budget of rule 6's item 7 over every namespace, the
+platform's among them: a container's restarts and its kills for memory,
+each Deployment, StatefulSet and DaemonSet short of its ready replicas, and
+the errors of the gate's ExternalAuth check that each Envoy counts. Where a
+reading counts what is wrong, a series of 0 stands beside it while its
+exporter reports, so an exporter gone silent reads as no value rather than
+as nothing wrong.
+
 **KubeSpan's paths are read through what crosses them**, since KubeSpan
 exports no peer's state as a series: between control planes, each etcd member's connected peers;
 from each node to every other, its Cilium agent's health probes of every
@@ -111,10 +120,12 @@ from kluster.conventions.schedule import OCI_METRICS_PULL
 from kluster.lib.monitoring.jobs import (
     APISERVER_JOB,
     CILIUM_AGENT_JOB,
+    CILIUM_ENVOY_JOB,
     ETCD_JOB,
     KUBE_STATE_METRICS_JOB,
     KUBELET_JOB,
     NODE_EXPORTER_JOB,
+    SCRAPE_INTERVAL,
 )
 
 __all__ = (
@@ -213,6 +224,7 @@ class Resource(StrEnum):
     DISK = 'disk'
     NETWORK = 'network'
     LOAD_CLASSES = 'load-classes'
+    WORKLOADS = 'workloads'
     API_SERVER = 'apiserver'
 
 
@@ -1264,6 +1276,230 @@ def _load_classes() -> tuple[Reading, ...]:
     )
 
 
+# -- The workloads --------------------------------------------------------------------
+
+#: The labels kube-state-metrics publishes a pod's container under.
+_CONTAINER = 'namespace, pod, container'
+
+#: How far apart two of one container's restarts are for the second to be a
+#: loop: rule 6's repeat, as a second glitch is.
+_RESTART_REPEAT = _GLITCHES_APART
+
+
+def _restarts(window: dt.timedelta) -> str:
+    """How many times each container that restarted over the window did: its newest count less its least; and one series of 0 while kube-state-metrics reports a container.
+
+    `kube_pod_container_status_restarts_total` counts the restarts of one
+    container of one pod (`docs/metrics/workload/pod-metrics.md` at
+    kube-state-metrics v2.19.1), under the pod's name and not its `uid`, which
+    the scrape drops. So a StatefulSet's pod recreated under its name carries
+    on the same series from 0, and the least is that 0, which counts the new
+    pod's restarts alone. A move of kube-state-metrics to a new pod starts a
+    second series of each container under a new `instance`, and the two are
+    read as one container's: the newest count is the new series', the least
+    the old one's. A range function on the counter reads neither case:
+    `increase` takes the first sample of the new target's series, a
+    container's whole count, as restarts within the window (`rollupDelta` in
+    `app/vmselect/promql/rollup.go` at VictoriaMetrics v1.150.0), and the
+    window's greatest less its least counts a recreated pod's predecessor's
+    total.
+    """
+    counts = series('kube_pod_container_status_restarts_total', job=KUBE_STATE_METRICS_JOB)
+    over = conventions.duration(window)
+    return (
+        f'((max by ({_CONTAINER}) (last_over_time({counts}[{over}]))'
+        f' - min by ({_CONTAINER}) (min_over_time({counts}[{over}]))) > 0)'
+        f' or (0 * count({counts}))'
+    )
+
+
+def _oom_killed(window: dt.timedelta) -> str:
+    """1 for each container killed for its memory within the window, and one series of 0 while kube-state-metrics reports a container.
+
+    kube-state-metrics publishes a container's last termination as two
+    series: its reason, one series valued 1 under the reason's own label, and
+    its time (`internal/store/pod.go` at kube-state-metrics v2.19.1). A kill
+    is read where, at a step of the window, the reason is `OOMKilled` and the
+    time lies inside the window: the two are joined at every scrape interval
+    of the window, so a kill before the window, followed by a termination of
+    another reason inside it, is not read as one. Across a move of kube-state-metrics each
+    is read as one container's series.
+    """
+    over = conventions.duration(window)
+    killed = series(
+        'kube_pod_container_status_last_terminated_reason', 'reason="OOMKilled"', job=KUBE_STATE_METRICS_JOB
+    )
+    at = series('kube_pod_container_status_last_terminated_timestamp', job=KUBE_STATE_METRICS_JOB)
+    restarts = series('kube_pod_container_status_restarts_total', job=KUBE_STATE_METRICS_JOB)
+    joined = f'max by ({_CONTAINER}) ({at}) and on ({_CONTAINER}) {killed}'
+    return (
+        f'count by ({_CONTAINER}) ('
+        f'max_over_time(({joined})[{over}:{conventions.duration(SCRAPE_INTERVAL)}]) > time() - {int(window.total_seconds())}'
+        f') or (0 * count({restarts}))'
+    )
+
+
+#: Each kind of workload, by the label kube-state-metrics names one of it
+#: under, with the series of the replicas it asks for and of those ready
+#: (`docs/metrics/workload/deployment-metrics.md`, `statefulset-metrics.md`
+#: and `daemonset-metrics.md` at kube-state-metrics v2.19.1). A DaemonSet asks
+#: for a pod on every node it is scheduled to.
+_REPLICAS: tuple[tuple[str, str, str], ...] = (
+    ('deployment', 'kube_deployment_spec_replicas', 'kube_deployment_status_replicas_ready'),
+    ('statefulset', 'kube_statefulset_replicas', 'kube_statefulset_status_replicas_ready'),
+    ('daemonset', 'kube_daemonset_status_desired_number_scheduled', 'kube_daemonset_status_number_ready'),
+)
+
+
+def _short(window: dt.timedelta) -> str:
+    """1 for each workload short of its ready replicas at every sample of the window, and one series of 0 while kube-state-metrics reports a Deployment.
+
+    A workload counts where its ready replicas were under those it asks for at
+    each scrape of the window and it was read at the window's start, so one
+    created inside the window counts only once a whole window of it has
+    passed. A scrape with no sample, as across a restart of
+    kube-state-metrics, is no sample of the window. A workload scaled to zero
+    asks for none, and is never short.
+    """
+    over = conventions.duration(window)
+    step = conventions.duration(SCRAPE_INTERVAL)
+    kinds: list[str] = []
+    for kind, asked, ready in _REPLICAS:
+        by = f'namespace, {kind}'
+        wanted = series(asked, job=KUBE_STATE_METRICS_JOB)
+        held = series(ready, job=KUBE_STATE_METRICS_JOB)
+        short = f'max by ({by}) ({wanted}) > bool max by ({by}) ({held})'
+        kinds.append(
+            f'(min_over_time(({short})[{over}:{step}]) == 1 and on ({by}) max by ({by}) ({wanted} offset {over}))'
+        )
+    deployments = series(_REPLICAS[0][1], job=KUBE_STATE_METRICS_JOB)
+    return f'{" or ".join(kinds)} or (0 * count({deployments}))'
+
+
+#: The errors Envoy counts of the gate's ExternalAuth check: a check whose
+#: call to the portal failed, under the connection manager's scope,
+#: `http.<prefix>.ext_authz.error` (`source/extensions/filters/http/ext_authz/ext_authz.cc`
+#: at Envoy v1.35.0).
+_GATE_ERRORS = 'envoy_http_ext_authz_error'
+
+
+def _gate_errors(window: dt.timedelta) -> str:
+    """The errors every Envoy counted of the gate's check over the window, of each Envoy read at the window's start.
+
+    The counter is a slow one, so it is held to the window `_changes` holds a
+    counter to. Where a series holds no sample the store reaches back to,
+    `increase` reads a small first sample, one under 10 at VictoriaMetrics
+    v1.150.0, as growth from 0: so an Envoy's small count read again after a
+    gap in its scrape of ten minutes or more, or first scraped under labels
+    it did not carry before, as at the apply that relabels its `job`, would
+    read whole as errors within the window. What the hold gives up is the
+    same: a new Envoy's errors in its first window, and errors inside a gap
+    longer than the window.
+    """
+    errors = series(_GATE_ERRORS, job=CILIUM_ENVOY_JOB)
+    over = conventions.duration(window)
+    return f'sum(increase({errors}[{over}]) and {errors} offset {over})'
+
+
+def _workloads() -> tuple[Reading, ...]:
+    container = tuple(_CONTAINER.split(', '))
+    return (
+        Reading(
+            name='container_restarts',
+            window=_RESTART_REPEAT,
+            compute=_restarts,
+            unit='short',
+            title='Restarts, by container',
+            resource=Resource.WORKLOADS,
+            per=container,
+            budget=Budget(
+                limit=1,
+                bound=Bound.AT_MOST,
+                stated='no container restarted twice within 2 hours',
+                source=_GATE,
+                scope='',
+            ),
+            note=(
+                'Any container: its restarts within two hours where it restarted, and one series of 0 beside them '
+                'while kube-state-metrics reports a container.'
+            ),
+        ),
+        Reading(
+            name='containers_oom_killed',
+            window=_FIVE,
+            compute=_oom_killed,
+            unit='short',
+            title='Containers killed for their memory',
+            resource=Resource.WORKLOADS,
+            per=container,
+            budget=Budget(
+                limit=0,
+                bound=Bound.AT_MOST,
+                stated='none killed for exceeding its memory limit',
+                source=_GATE,
+                scope='',
+                over=Over.WHOLE,
+            ),
+            note=(
+                'Any container, for a kill by its limit or by its node: 1 for a container whose last termination '
+                'inside the five minutes was an OOM kill, and one series of 0 beside them while kube-state-metrics '
+                'reports a container.'
+            ),
+        ),
+        Reading(
+            # Ten minutes is a Deployment's default progress deadline,
+            # `progressDeadlineSeconds` at 600 (the `apps/v1` API reference,
+            # `DeploymentSpec`), past which its controller reports a rollout
+            # that has made no progress as failed. A StatefulSet and a
+            # DaemonSet have none, and their rolling updates wait on each pod
+            # as a Deployment's waits on each new replica.
+            name='workloads_short',
+            window=_TEN,
+            compute=_short,
+            unit='short',
+            title='Workloads short of their ready replicas',
+            resource=Resource.WORKLOADS,
+            per=('namespace', *(kind for kind, _, _ in _REPLICAS)),
+            budget=Budget(
+                limit=0,
+                bound=Bound.AT_MOST,
+                stated='no Deployment, StatefulSet or DaemonSet short of its ready replicas for 10 minutes',
+                source=_GATE,
+                scope='',
+            ),
+            note=(
+                'Deployments, StatefulSets and DaemonSets: 1 for a workload short of its ready replicas at every '
+                'sample of ten minutes, and one series of 0 beside them while kube-state-metrics reports a Deployment.'
+            ),
+        ),
+        Reading(
+            name='gate_check_errors',
+            window=_FIVE,
+            compute=_gate_errors,
+            unit='short',
+            title="Errors of the gate's ExternalAuth check",
+            resource=Resource.WORKLOADS,
+            per=(),
+            # A spell of errors up to 5 minutes long, `lasting` less the
+            # window: the portal's rollout is `Recreate`, its one server down
+            # while its successor's startup probe waits at most a minute.
+            budget=Budget(
+                limit=0,
+                bound=Bound.AT_MOST,
+                stated="no error of the gate's ExternalAuth check",
+                source=_GATE,
+                scope='',
+                glitch=Glitch(
+                    lasting=_TEN,
+                    apart=_GLITCHES_APART,
+                    stated='for at most 10 minutes at a stretch and at most once in any 2 hours',
+                ),
+            ),
+            note="Every Envoy's count of the checks whose call to the portal failed, summed.",
+        ),
+    )
+
+
 # -- The API server -------------------------------------------------------------------
 
 
@@ -1287,4 +1523,13 @@ def _api_server() -> tuple[Reading, ...]:
 
 
 #: Every reading, by resource in the dashboard's order.
-READINGS: Sequence[Reading] = (*_etcd(), *_cpu(), *_memory(), *_disk(), *_network(), *_load_classes(), *_api_server())
+READINGS: Sequence[Reading] = (
+    *_etcd(),
+    *_cpu(),
+    *_memory(),
+    *_disk(),
+    *_network(),
+    *_load_classes(),
+    *_workloads(),
+    *_api_server(),
+)

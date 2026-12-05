@@ -155,7 +155,8 @@ classes its objects fall into (§1.2):
     days. The *history* store is a second vmsingle the component
     declares, kept for good, and written only the series that measure
     what a node, etcd or a container consumes and how long an operation
-    of etcd or the API server takes, beside the recording rules under
+    of etcd or the API server takes, and the workloads' state the
+    per-wave gate reads, beside the recording rules under
     `kluster:` and OCI's block-volume series. vmagent writes that class
     to it through a second remote write, and vmalert writes its
     recording rules through vmagent, so they reach both stores the same
@@ -268,7 +269,8 @@ classes its objects fall into (§1.2):
     physical/state-backend.md §6, which routes the finding the run's
     log names. A run is retried twice before it fails, since every
     check crosses the internet.
-    **The control planes are read by readings defined once**
+    **The control planes and the workloads are read by readings defined
+    once**
     (`lib/monitoring/readings.py`): each a name, a window, a
     PromQL expression over the history's series as a function of the
     window it computes over, a unit, and the bounds nodes.md §1.1–1.2
@@ -290,7 +292,8 @@ classes its objects fall into (§1.2):
     history keeps by its prefix; the SLO alerts, each comparing a
     reading's record with its budget, so its threshold is the budget,
     in a rule group per resource beside the records it reads, each with
-    a tier and a playbook ([operations.md](../operations.md) §8), and
+    a tier and a playbook ([operations.md](../operations.md) §8 and
+    §13), and
     none over a summary, which has no breach; and
     the `Control planes` dashboard, a `ConfigMap` the chart's dashboard
     sidecar hands to Grafana, with a row per resource and a panel per
@@ -427,20 +430,23 @@ classes its objects fall into (§1.2):
     A CronJob a chart renders is not a stack program's and has no job:
     whether one a chart bump brings in needs watching is the bump's
     review to say (operations.md §1).
-    **Every container, Deployment and StatefulSet is watched by the
-    workload family** (operations.md §13), whatever program or chart
-    declares it, off the series kube-state-metrics publishes.
-    `ContainerRestarting` fires for a container that restarted
-    `RESTARTS` times within `RESTART_WINDOW`, naming its pod's
-    controller and the reason its last run ended, and resolves once the
-    pod is gone.
-    `WorkloadUnavailable` fires for a workload with fewer available
-    replicas than it asks for, held for one and a half of
-    `PROGRESS_DEADLINE`, the progress deadline Kubernetes gives each
-    step of a Deployment's rollout, so a step that is making progress
-    does not raise it. Both read across a restart of kube-state-metrics, and a
-    container's restarts are counted across a move of kube-state-metrics
-    to a new pod.
+    **Every container, Deployment, StatefulSet and DaemonSet, and the
+    gate's ExternalAuth check, are watched by the workload family**
+    (operations.md §13), whatever program or chart declares them: an
+    SLO alert over each of the workloads' readings, whose budgets are
+    cluster/migration.md §0 rule 6's workload bounds, so what stops a
+    wave alerts between waves at the same bound.
+    `ContainerRestartLoop` fires for a container that restarted twice
+    within 2 hours, and `ContainerOomKilled` for one killed for its
+    memory, each read off kube-state-metrics' series across a restart
+    of it and a move to a new pod. `WorkloadShort` fires for a workload
+    short of its ready replicas at every sample of a Deployment's
+    default progress deadline, so a step of a rollout that is making
+    progress does not raise it. `GateCheckErrors` fires for errors of
+    the gate's check that every Envoy counts, held for the glitch the
+    bound passes, so the portal's own rollout does not raise it. The
+    history store keeps every series these read, so `perf gate` reads
+    each over a soak.
     **Every scrape job an alert reads is watched by the scrape-target
     family** (operations.md §6.4): a job that reports nothing leaves
     each alert that reads it evaluating over no series, silent rather

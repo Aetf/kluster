@@ -4,9 +4,9 @@
 imports no component (docs/style/pulumi.md, "Layering"), so what the two of
 them read lives here:
 
--   `readings`: what the control planes are measured by, each reading defined
-    once, which the component's recording rules, SLO alerts and dashboard are
-    made from.
+-   `readings`: what the control planes and the workloads are measured by,
+    each reading defined once, which the component's recording rules, SLO
+    alerts and dashboard are made from.
 -   `jobs`: the `job` label each scrape gives its series, which the readings
     and the rules select a series's source by, and the interval every job is
     scraped at.

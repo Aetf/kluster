@@ -13,6 +13,7 @@ import datetime as dt
 __all__ = (
     'APISERVER_JOB',
     'CILIUM_AGENT_JOB',
+    'CILIUM_ENVOY_JOB',
     'ETCD_JOB',
     'KUBELET_JOB',
     'KUBE_STATE_METRICS_JOB',
@@ -40,6 +41,11 @@ KUBELET_JOB = 'kubelet'
 #: Stated, because the operator's default is the scrape object's namespace and
 #: name, and the object's name is autonamed.
 CILIUM_AGENT_JOB = 'cilium-agent'
+
+#: The `job` the series of Envoy, Cilium's `cilium-envoy` DaemonSet, carry,
+#: which its scrape writes (`components.monitoring.CILIUM_SCRAPES`). Stated
+#: for the reason the agent's is.
+CILIUM_ENVOY_JOB = 'cilium-envoy'
 
 #: The `job` the node exporter's series carry: the chart's scrape of it takes
 #: the job from its Service's `jobLabel` label (`values.yaml` L2201 at stack

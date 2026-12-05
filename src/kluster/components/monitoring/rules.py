@@ -27,7 +27,7 @@ rather than declared.
 `RecordingRule` for every reading of it and the alerts over them. An alert
 over a reading compares its recorded series with the reading's budget
 (`readings.Budget.breach`), so its threshold is the budget the canon states,
-and the alert's tier and playbook are its own (operations.md §8).
+and the alert's tier and playbook are its own (operations.md §8 and §13).
 
 **Every CronJob a stack program declares is watched by the scheduled-job
 family**: its `ScheduledJob` gives a *stale* alert (`stale`) and a *failed*
@@ -42,13 +42,11 @@ its own. A CronJob a chart renders is not a stack program's and has no job:
 whether one a chart bump brings in needs watching is the bump's review to say
 (operations.md §1).
 
-**Every container and every Deployment and StatefulSet is watched by the
-workload family**, whatever program or chart declares it, off
-kube-state-metrics' series: `ContainerRestarting` for a container that
-restarted `RESTARTS` times within `RESTART_WINDOW`, naming its pod's owner
-and the reason its last run ended, and `WorkloadUnavailable` for a workload
-with fewer available replicas than it asks for, held longer than one step of
-a rollout that is making progress leaves one short (`PROGRESS_DEADLINE`). Both are `actionable` and name
+**Every container, every Deployment, StatefulSet and DaemonSet, and the
+gate's ExternalAuth check are watched by the workload family**, whatever
+program or chart declares them: the SLO alerts over the readings of
+`readings.Resource.WORKLOADS`, which rule 6's item 7 bounds, so what stops a
+wave alerts between waves at the same bound. Each is `actionable` and names
 operations.md §13.
 
 **Every scrape job some alerting rule reads is watched by the scrape-target
@@ -104,23 +102,18 @@ __all__ = (
     'BASE_BACKUP_STORE_CREATED',
     'BASE_BACKUP_TIME',
     'CLASS_LABEL',
-    'CONTAINER_RESTARTING',
     'HEARTBEAT',
     'HEARTBEAT_REPEAT',
     'HEARTBEAT_TIMER',
     'IMPORTED',
     'KIND_LABEL',
     'KUBECONFIG_COPY',
-    'PROGRESS_DEADLINE',
     'READING_GROUPS',
-    'RESTARTS',
-    'RESTART_WINDOW',
     'SCRAPER_DOWN',
     'SERVER_LABEL',
     'SLO_ALERTS',
     'TARGET_DOWN_PENDING',
     'TIER_LABEL',
-    'WORKLOAD_UNAVAILABLE',
     'AlertRule',
     'RecordingRule',
     'RuleGroup',
@@ -250,7 +243,8 @@ HEARTBEAT = AlertRule(
 
 # -- The readings and their SLO alerts ----------------------------------------------
 
-#: Where the SLO alerts' playbooks are: operations.md §8, a subsection per kind.
+#: Where the SLO alerts' playbooks are: operations.md §8 for the control planes'
+#: readings and §13 for the workloads', a subsection per kind.
 _SLO_PLAYBOOKS = 'docs/operations.md'
 
 
@@ -289,7 +283,9 @@ _TEN = dt.timedelta(minutes=10)
 #: it -- a Talos upgrade moves the leader -- and `actionable` where a
 #: sustained state needs a person. A latency's p99 is held over two of its
 #: windows before it fires, so a single slow window is a reading and not an
-#: alert; the pressures' ten-minute window is the gate's own.
+#: alert; the pressures' ten-minute window is the gate's own. The gate's
+#: check errors are held for the glitch their budget passes, so a rollout of
+#: the portal that stays inside it does not fire.
 SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
     {
         Resource.ETCD: (
@@ -346,6 +342,37 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 tier=Tier.ACTIONABLE,
                 summary="A control plane's CPU pressure is over its budget",
                 section='8.3',
+            ),
+        ),
+        Resource.WORKLOADS: (
+            slo(
+                _reading('container_restarts', dt.timedelta(hours=2)),
+                alert='ContainerRestartLoop',
+                tier=Tier.ACTIONABLE,
+                summary='A container restarted twice within 2 hours',
+                section='13.1',
+            ),
+            slo(
+                _reading('containers_oom_killed', _FIVE),
+                alert='ContainerOomKilled',
+                tier=Tier.ACTIONABLE,
+                summary='A container was killed for its memory',
+                section='13.2',
+            ),
+            slo(
+                _reading('workloads_short', _TEN),
+                alert='WorkloadShort',
+                tier=Tier.ACTIONABLE,
+                summary='A workload has been short of its ready replicas for 10 minutes',
+                section='13.3',
+            ),
+            slo(
+                _reading('gate_check_errors', _FIVE),
+                alert='GateCheckErrors',
+                tier=Tier.ACTIONABLE,
+                summary="The gate's ExternalAuth check is failing to reach the portal",
+                section='13.4',
+                pending=_TEN,
             ),
         ),
         Resource.DISK: (
@@ -426,9 +453,9 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
 #: scrape intervals and an evaluation.
 TARGET_DOWN_PENDING = dt.timedelta(minutes=5)
 
-#: How far back a rule over kube-state-metrics' state reads each series, the
-#: scheduled-job family's and the workload family's alike, so that a gap in
-#: kube-state-metrics' series leaves the rule's verdict standing:
+#: How far back a rule of the scheduled-job family reads each of
+#: kube-state-metrics' series, so that a gap in them leaves the rule's
+#: verdict standing:
 #: `TARGET_DOWN_PENDING` and a scrape interval. A scrape of
 #: kube-state-metrics that fails, as each scrape does while it restarts,
 #: writes a stale marker on every series its last scrape held
@@ -521,126 +548,6 @@ def scheduled_job_rules(job: ScheduledJob) -> tuple[AlertRule, AlertRule]:
     return stale(job), failed(job)
 
 
-# -- The workload family -------------------------------------------------------------
-
-#: How many restarts of one container within `RESTART_WINDOW` raise
-#: `ContainerRestarting`. A restart a day is noise -- a probe that timed out
-#: once, a node's memory squeezed once -- while three are a container that
-#: does not stay up: the portal's server, `OOMKilled` three times within
-#: eighty minutes under the legacy cluster's traffic, and kube-state-metrics,
-#: `OOMKilled` nine times in three days, each reach three inside a day.
-RESTARTS = 3
-
-#: The window `RESTARTS` are counted in: the day that makes one restart in it
-#: noise. The alert fires at the evaluation that counts the last of them, and
-#: holds until the first leaves the window or the pod is gone.
-RESTART_WINDOW = dt.timedelta(days=1)
-
-#: The progress deadline Kubernetes gives a Deployment that states none,
-#: `progressDeadlineSeconds` at 600 (the `apps/v1` API reference,
-#: `DeploymentSpec`), past which its controller reports a rollout that has
-#: made no progress as failed, `ProgressDeadlineExceeded`. A StatefulSet has
-#: no deadline of its own, and its rolling update waits on each pod as a
-#: Deployment's waits on each new replica.
-PROGRESS_DEADLINE = dt.timedelta(minutes=10)
-
-#: The labels kube-state-metrics publishes a pod's container under, which
-#: `ContainerRestarting` keeps.
-_CONTAINER_LABELS = 'namespace, pod, container'
-
-
-def _newest(selector: str) -> str:
-    """The newest value of each series `selector` reads, across a gap in kube-state-metrics' series (`_SERIES_BRIDGE`)."""
-    return f'last_over_time({selector}[{conventions.duration(_SERIES_BRIDGE)}])'
-
-
-def _restarts_within(window: dt.timedelta) -> str:
-    """How many times each container restarted within `window`: its restart count now, less its least in the window.
-
-    `kube_pod_container_status_restarts_total` counts the restarts of one
-    container of one pod (`docs/metrics/workload/pod-metrics.md` at
-    kube-state-metrics v2.19.1), under the pod's name and not its `uid`, which
-    the scrape drops. So a StatefulSet's pod recreated under its name carries
-    on the same series from 0, and the least is that 0, which counts the new
-    pod's restarts alone; a difference of the window's greatest and least
-    would count the old pod's total too. The count now is read across a gap
-    (`_newest`), and a pod that is gone has none, so its alert resolves.
-    Across a move of kube-state-metrics the old series and the new are read
-    as one container's. A range function on the counter reads neither case:
-    `increase` takes the first sample of the new target's series, a container's
-    whole count, as restarts within the window (`rollupDelta` in
-    `app/vmselect/promql/rollup.go` at VictoriaMetrics v1.150.0).
-    """
-    metric = 'kube_pod_container_status_restarts_total'
-    return (
-        f'max by ({_CONTAINER_LABELS}) ({_newest(metric)})'
-        f' - min by ({_CONTAINER_LABELS}) (min_over_time({metric}[{conventions.duration(window)}]))'
-    )
-
-
-#: A container that restarted `RESTARTS` times within `RESTART_WINDOW`, named
-#: with its pod's owner and the reason its last run ended. `kube_pod_owner`
-#: holds a series per owner of the pod, the controller's marked
-#: `owner_is_controller="true"`, and one with every owner label empty for a pod
-#: that has none, which the matcher keeps too; `kube_pod_container_status_last_terminated_reason`
-#: holds one series, valued 1, under the reason the container's last
-#: termination carries, `OOMKilled`, `Error` and the rest (`internal/store/pod.go`
-#: at kube-state-metrics v2.19.1). Read across a gap, a container whose reason
-#: changed holds both for the window, and `topk` keeps one, since a join
-#: refuses two series on its side for one container.
-CONTAINER_RESTARTING = AlertRule(
-    alert='ContainerRestarting',
-    expr=(
-        f'({_restarts_within(RESTART_WINDOW)} >= {RESTARTS})'
-        ' * on (namespace, pod) group_left (owner_kind, owner_name)'
-        f' max by (namespace, pod, owner_kind, owner_name) ({_newest('kube_pod_owner{owner_is_controller!="false"}')})'
-        f' * on ({_CONTAINER_LABELS}) group_left (reason)'
-        f' topk by ({_CONTAINER_LABELS}) (1, {_newest("kube_pod_container_status_last_terminated_reason")})'
-    ),
-    tier=Tier.ACTIONABLE,
-    summary='A container keeps restarting',
-    playbook=Playbook('docs/operations.md', '13.1'),
-)
-
-
-def _short(kind: str, spec: str, available: str) -> str:
-    """Each workload of `kind` whose newest count of available replicas is under its newest spec, by its namespace and name."""
-    by = f'namespace, {kind}'
-    return f'max by ({by}) ({_newest(spec)}) > max by ({by}) ({_newest(available)})'
-
-
-#: A Deployment or a StatefulSet with fewer available replicas than its spec
-#: asks for, for one and a half of `PROGRESS_DEADLINE` (`conventions.max_age`,
-#: the one rule for late): longer than one step of a rollout that is making
-#: progress leaves it short, since a step that makes no progress for the
-#: deadline is the Deployment controller's failed rollout. A rolling update at
-#: a Deployment's default `maxUnavailable`, a quarter of its replicas rounded
-#: down, keeps every replica of a Deployment of fewer than four available
-#: until its replacement is; a larger one, a `Recreate` one, and a
-#: StatefulSet's rolling update leave a replica short until its replacement is
-#: ready, for as long as its image takes to pull and the pod to start. The
-#: deadline bounds each step and not the rollout, so one that replaces several
-#: replicas in turn is short through every step, and raises the alert where
-#: those steps together outlast the hold. The
-#: counts are kube-state-metrics' (`docs/metrics/workload/deployment-metrics.md`
-#: and `statefulset-metrics.md` at v2.19.1): a Deployment's
-#: `kube_deployment_spec_replicas` and `kube_deployment_status_replicas_available`,
-#: a StatefulSet's `kube_statefulset_replicas` and
-#: `kube_statefulset_status_replicas_available`. A workload scaled to zero
-#: asks for none, and is never short.
-WORKLOAD_UNAVAILABLE = AlertRule(
-    alert='WorkloadUnavailable',
-    expr=(
-        f'{_short("deployment", "kube_deployment_spec_replicas", "kube_deployment_status_replicas_available")}'
-        f' or {_short("statefulset", "kube_statefulset_replicas", "kube_statefulset_status_replicas_available")}'
-    ),
-    tier=Tier.ACTIONABLE,
-    summary='A Deployment or StatefulSet has fewer available replicas than it asks for',
-    playbook=Playbook('docs/operations.md', '13.2'),
-    pending=conventions.max_age(PROGRESS_DEADLINE),
-)
-
-
 def rule_group_spec(group: RuleGroup) -> dict[str, object]:
     """One rule group as a `VMRule` spells it, every alert labeled with its tier and annotated with the rest."""
     return {'name': group.name, 'rules': [_rule_spec(rule) for rule in group.rules]}
@@ -694,7 +601,6 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             ),
         ),
     ),
-    RuleGroup('workloads', (CONTAINER_RESTARTING, WORKLOAD_UNAVAILABLE)),
     RuleGroup('backup-freshness', tuple(_freshness(retention) for retention in conventions.RETENTION_CLASSES)),
     RuleGroup(
         'metrics-store',

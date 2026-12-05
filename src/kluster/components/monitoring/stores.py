@@ -59,7 +59,7 @@ from kluster.components.backup import KEY_VARIABLES
 from kluster.components.monitoring import memory
 from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import bucket, templates
-from kluster.lib.monitoring.jobs import ETCD_JOB
+from kluster.lib.monitoring.jobs import CILIUM_ENVOY_JOB, ETCD_JOB
 from kluster.lib.monitoring.vmsingle import VMSINGLE_PORT, vmsingle_workload
 
 __all__ = (
@@ -252,9 +252,11 @@ class Kept:
 #: operation of etcd or of the API server takes, beside every series made for
 #: comparison: the recording rules under `kluster:`, and OCI's block-volume
 #: series -- and what a reading attributes them by: a pod's node, its requests
-#: and limits, its phase, and whether it is scheduled. A reading is a query
-#: over these, so a reading defined later is computed over every period on
-#: record.
+#: and limits, its phase, and whether it is scheduled; beside the workloads'
+#: state the per-wave gate reads, a container's restarts and its last
+#: termination, each workload's replicas asked for and ready, and the errors
+#: of the gate's ExternalAuth check. A reading is a query over these, so a
+#: reading defined later is computed over every period on record.
 HISTORY_CLASS: tuple[Kept, ...] = (
     Kept(
         'node_cpu_seconds_total|node_pressure_.*|node_memory_(MemAvailable|MemTotal|Dirty|Writeback)_bytes'
@@ -270,9 +272,12 @@ HISTORY_CLASS: tuple[Kept, ...] = (
     ),
     Kept(
         'kube_pod_container_resource_(requests|limits)|kube_pod_status_(phase|scheduled)|kube_node_status_allocatable'
-        '|kube_pod_info'
+        '|kube_pod_info|kube_pod_container_status_(restarts_total|last_terminated_(reason|timestamp))'
+        '|kube_(deployment_spec_replicas|deployment_status_replicas_ready|statefulset_replicas'
+        '|statefulset_status_replicas_ready|daemonset_status_desired_number_scheduled|daemonset_status_number_ready)'
     ),
     Kept('apiserver_request_total|apiserver_current_inflight_requests'),
+    Kept('envoy_http_ext_authz_error', job=CILIUM_ENVOY_JOB),
     Kept(f'kluster:.*|{conventions.OCI_BLOCKSTORE_METRICS}_.*'),
 )
 

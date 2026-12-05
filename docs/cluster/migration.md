@@ -191,30 +191,34 @@ owns sequencing, data movement, and teardown.
             twice within 2 hours, and none killed for exceeding its
             memory limit; no Deployment, StatefulSet or DaemonSet short
             of its ready replicas for 10 minutes; and no error of the
-            gate's ExternalAuth check, but for a spell of at most 10
-            minutes, at most once in any 2 hours. The 2 hours are this
-            rule's repeat. The 10 minutes on the replicas are a
-            Deployment's default progress deadline, the controller's own
-            bound on a rollout that has stopped progressing, and a spell
-            of check errors that short is the portal's own rollout,
-            which replaces its one server and waits at most a minute for
-            the next to start. An OOM kill is a limit under what its
-            container needed, which rule 7 does not allow. The soak's
-            end reads these bounds from kube-state-metrics' restart,
-            termination and replica series and from the ExternalAuth
-            errors Envoy counts.
+            gate's ExternalAuth check, but for a spell of errors for at
+            most 10 minutes at a stretch and at most once in any 2
+            hours. The 2 hours are this rule's repeat. The 10 minutes
+            on the replicas are a Deployment's default progress
+            deadline, the controller's own bound on a rollout that has
+            stopped progressing, and a spell of check errors that short
+            is the portal's own rollout, which replaces its one server
+            and waits at most a minute for the next to start. An OOM
+            kill is a limit under what its container needed, which rule
+            7 does not allow. The readings are kube-state-metrics'
+            restart, termination and replica series and the
+            ExternalAuth errors Envoy counts, and the `k8s-base` alerts
+            read the same readings at the same bounds, so what stops a
+            wave also alerts between waves.
     -   **A glitch passes, and a sustained or repeated one does
         not.** A bound that passes a burst or a loss is judged by its
         spells: each run of its 5-minute windows outside it, from the
         first to the last. A window holds an event for as long as the
         event lies in it, so an event reads as a spell of its own
         length plus 5 minutes. So 10 minutes is a burst of heartbeat
-        send failures up to 5 minutes long. 10.5 minutes is a loss of up
+        send failures, or of the gate's check errors, up to 5 minutes
+        long. 10.5 minutes is a loss of up
         to two of the probe rounds the Cilium agent reads a path by,
         each 2 to 3 minutes on the cluster's four nodes. A spell longer
         than its bound allows stops the wave, and so do a second spell
-        on the same control plane within 2 hours of the first, as a
-        contention riding an hourly job would make, and a spell still
+        on the same control plane, or across the cluster for a bound
+        read there, within 2 hours of the first, as a contention riding
+        an hourly job would make, and a spell still
         open where the window ends. A leader change stops it whatever
         the spell.
     -   **Every peak inside the wave**, the excluded windows included,
@@ -232,24 +236,23 @@ owns sequencing, data movement, and teardown.
     -   **The reading is `perf gate`** (`kluster.scripts.perf.gate`),
         run once the soak has ended. It reads every reading over the
         window from the history store, judges each bound on every
-        control plane, and the scheduling bound across the cluster, and
-        prints each beside the previous soak's value. A bound with no
-        value on a control plane over part of the window, or the
-        scheduling bound with none at all, fails as a breach does, but
-        for a gap of at most 2 minutes between two values inside the
-        bound, which the gate reads across: the window of the value
+        control plane, and the scheduling and workload bounds across
+        the cluster, and prints each beside the previous soak's value.
+        A bound with no value on a control plane over part of the
+        window, or a bound across the cluster with none at all, fails
+        as a breach does, but for a gap of at most 2 minutes between
+        two values inside the bound, which the gate reads across: the window of the value
         after it holds what the scrape took inside the gap. The
         readings come from the control-plane series the monitoring
         component keeps (Aetf/kluster-ops#790), from OCI's block-volume
-        series for throttling, and from the series kube-state-metrics
-        publishes for scheduling, and every bound it judges is one of
+        series for throttling, from the series kube-state-metrics
+        publishes for scheduling and for item 7's restarts, kills for
+        memory and replicas, and from Envoy's count of the ExternalAuth
+        check's errors, and every bound it judges is one of
         `kluster.lib.monitoring.readings`. How it runs, and what the
         wave's issue records for it — the first land, the window, each
         excluded peak and the run's output — is
-        [operations.md](../operations.md) §8.6. The workload bounds of
-        item 7 are not among its readings: the soak's end reads each from
-        the series item 7 names, with a query of its own, and records it
-        on the wave's issue beside the gate's output.
+        [operations.md](../operations.md) §8.6.
 7.  **Every workload is sized from evidence**, stated at its
     declaration ([declarative/workloads.md](../declarative/workloads.md)
     §1). Only a reading on this cluster holds a limit: once a container
