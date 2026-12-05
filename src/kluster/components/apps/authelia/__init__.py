@@ -880,7 +880,10 @@ def _canary_job(
         resources=Resources(
             Memory(request=8, limit=32),
             Cpu(request=5, limit=100),
-            Estimate('a run lasts seconds, shorter than the five-minute rate a scrape reads, so no reading covers it'),
+            Estimate(
+                'a run lasts seconds, spanning fewer than two of the 30-second scrapes, which a rate of its CPU '
+                'needs, and a scrape catches its memory at one moment of a run at most'
+            ),
         ).requirements(),
         security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='run', mount_path=_CANARY_DIRECTORY, read_only=True)],

@@ -59,6 +59,7 @@ from kluster.components.backup import KEY_VARIABLES
 from kluster.components.monitoring import memory
 from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import bucket, templates
+from kluster.lib.k8s import Resources
 from kluster.lib.monitoring.jobs import CILIUM_ENVOY_JOB, ETCD_JOB
 from kluster.lib.monitoring.vmsingle import VMSINGLE_PORT, vmsingle_workload
 
@@ -383,7 +384,8 @@ def _bucket_step(
 
     The writer key's two halves come from the Secret `writer_secret`. It
     mounts the scripts and the work volume, and the store's data, read-only,
-    where `data` holds.
+    where `data` holds. Its `resources` is a `Resources`, which the
+    container's spelling renders where it is given.
     """
     return {
         'name': name,
@@ -392,7 +394,7 @@ def _bucket_step(
         'env': [*_settings({'BUCKET': _BUCKET, **settings, 'WORK': WORK_DIR}), *_bucket_env(writer_secret)],
         'volumeMounts': _mounts(data=data),
         'securityContext': {'runAsUser': BUCKET_USER, 'runAsGroup': BUCKET_USER, 'runAsNonRoot': True},
-        'resources': memory.BUCKET_STEP.rendered(),
+        'resources': memory.BUCKET_STEP,
     }
 
 
@@ -404,9 +406,10 @@ def restore_containers(store: Store, *, images: Images, writer_secret: str) -> l
     `vmrestore`'s, restores where it was decided to. Each reaches the bucket
     with the writer key, which opens into the Secret `writer_secret`. Until
     that Secret exists, the kubelet starts neither, so the store waits for its
-    key rather than starting empty.
+    key rather than starting empty. Each is spelled as the store's object
+    takes it, its resources the rendered map.
     """
-    return [
+    steps: list[dict[str, Any]] = [
         _bucket_step(
             'restore-check',
             'restore-check.sh',
@@ -430,9 +433,10 @@ def restore_containers(store: Store, *, images: Images, writer_secret: str) -> l
             ],
             'env': [*_settings({'WORK': WORK_DIR}), *_writer_env(writer_secret)],
             'volumeMounts': _mounts(data=True, data_read_only=False),
-            'resources': memory.VMRESTORE.rendered(),
+            'resources': memory.VMRESTORE,
         },
     ]
+    return [{**step, 'resources': step['resources'].rendered()} for step in steps]
 
 
 def restore_volumes() -> list[dict[str, Any]]:
@@ -456,7 +460,7 @@ def _typed_env(env: list[dict[str, Any]]) -> list[k8s.core.v1.EnvVarArgs]:
 
 def _typed_container(container: Mapping[str, Any]) -> k8s.core.v1.ContainerArgs:
     """A container declared as a pod's object spells it, as the provider's type."""
-    resources = container['resources']
+    resources: Resources = container['resources']
     context = container.get('securityContext')
     return k8s.core.v1.ContainerArgs(
         name=container['name'],
@@ -474,7 +478,7 @@ def _typed_container(container: Mapping[str, Any]) -> k8s.core.v1.ContainerArgs:
         )
         if context is not None
         else None,
-        resources=k8s.core.v1.ResourceRequirementsArgs(requests=resources['requests'], limits=resources['limits']),
+        resources=resources.requirements(),
     )
 
 
@@ -629,7 +633,7 @@ def _snapshotted(
             'env': _settings({'STORE': store.url, 'KEY': key_file, 'WORK': WORK_DIR}),
             # The store's address and its snapshot key are all it reads.
             'volumeMounts': _mounts(data=False, snapshot_key=True),
-            'resources': memory.SNAPSHOT_STEP.rendered(),
+            'resources': memory.SNAPSHOT_STEP,
         }
 
     vmbackup = {
@@ -638,7 +642,7 @@ def _snapshotted(
         'command': ['/bin/sh', f'{SHELL_DIR}/backup.sh', *copy],
         'env': [*_settings({'WORK': WORK_DIR}), *copy_env],
         'volumeMounts': _mounts(data=True),
-        'resources': memory.VMBACKUP.rendered(),
+        'resources': memory.VMBACKUP,
     }
     return [
         snapshot_step('snapshot-create', 'snapshot-create.sh'),

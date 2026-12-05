@@ -69,7 +69,7 @@ from kluster.conventions.schedule import (
     ScheduledJob,
 )
 from kluster.lib import bucket, stack_environment, templates, workstation
-from kluster.lib.k8s import Constraints, restricted_container, restricted_pod
+from kluster.lib.k8s import Constraints, Resources, restricted_container, restricted_pod
 from kluster.lib.state_backend import settings as backend
 from kluster.lib.versions import ImagePin
 
@@ -259,7 +259,7 @@ def _dumps_pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.PodSpec
             image,
             command=['/bin/sh', f'{PROGRAM_DIR}/{DUMPS_SCRIPT}'],
             env=_dumps_environment(),
-            resources=memory.STATE_BACKEND_DUMPS.rendered(),
+            resources=memory.STATE_BACKEND_DUMPS,
             mounts=[k8s.core.v1.VolumeMountArgs(name='work', mount_path=WORK_DIR)],
         ),
         volumes=[
@@ -280,7 +280,7 @@ def _certificate_pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.P
             # user site, and writes no bytecode to the read-only root.
             command=['python', '-I', '-B', f'{PROGRAM_DIR}/{PROGRAM_FILE}', f'{PROGRAM_DIR}/{SETTINGS_FILE}'],
             env=[],
-            resources=memory.STATE_BACKEND_CERTIFICATE.rendered(),
+            resources=memory.STATE_BACKEND_CERTIFICATE,
             mounts=[],
         ),
         volumes=[],
@@ -303,7 +303,7 @@ def _checkpoint_pod(image: ImagePin, constraints: Constraints) -> k8s.core.v1.Po
                 CREDENTIALS_DIR,
             ],
             env=[],
-            resources=memory.STATE_BACKEND_CHECKPOINT.rendered(),
+            resources=memory.STATE_BACKEND_CHECKPOINT,
             mounts=[k8s.core.v1.VolumeMountArgs(name='key', mount_path=CREDENTIALS_DIR, read_only=True)],
         ),
         volumes=[
@@ -325,7 +325,7 @@ def _container(
     *,
     command: list[str],
     env: list[k8s.core.v1.EnvVarArgs],
-    resources: dict[str, dict[str, str]],
+    resources: Resources,
     mounts: list[k8s.core.v1.VolumeMountArgs],
 ) -> k8s.core.v1.ContainerArgs:
     """A check's one container, on a read-only root with no capability, the ConfigMap mounted beside `mounts`."""
@@ -334,7 +334,7 @@ def _container(
         image=str(image),
         command=command,
         env=env or None,
-        resources=k8s.core.v1.ResourceRequirementsArgs(requests=resources['requests'], limits=resources.get('limits')),
+        resources=resources.requirements(),
         security_context=restricted_container(),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='program', mount_path=PROGRAM_DIR, read_only=True),
