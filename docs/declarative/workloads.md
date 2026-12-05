@@ -223,9 +223,13 @@ per-app number:
 -   **A `claim` under a class** emits, beside the claim, a VolSync
     `ReplicationSource` with the restic mover and `copyMethod: Direct`,
     scheduled by the class, to the repository at
-    `conventions.volsync_repo_path` of its namespace and its base name
-    (`<bucket>/volsync/<namespace>/<name>`). The repository's password
-    is generated into state. Its Secret is a SealedSecret under the
+    `conventions.volsync_repo_path` of its namespace, its base name and
+    its land generation (`<bucket>/volsync/<namespace>/<name>`, and
+    `<name>_land<n>` from the `n`th land retried after a revert). The
+    repository's password is generated into state and protected, since
+    restic opens the repository under that password alone: a retried
+    land's password is a new one, so it starts a repository of its own,
+    as a database's archive does (§4). Its Secret is a SealedSecret under the
     claim's base name that carries **the namespace's sealed writer
     key**, one ciphertext sealed namespace-wide so that it opens under
     every repository Secret's name in the namespace, with the
@@ -346,13 +350,14 @@ per-app number:
         refuse every eviction and hang each drain of its node.
     -   **The archive**: the Barman Cloud plugin as its WAL archiver,
         to `conventions.barman_repo_path` of the namespace and the
-        server name, `<name>-g<generation>`, through an `ObjectStore`
-        that reads `writer_key`, the namespace's sealed writer key of the
+        server name, `<name>-g<n>` at land generation `n`, through an
+        `ObjectStore` that reads `writer_key`, the namespace's sealed
+        writer key of the
         barman family, as the program read it, and holds the plugin's
         sidecar to a CPU limit in every pod it runs in; base backups on the
         retention class's schedule, kept for its reach, since barman
-        thins nothing inside its window. The generation is raised by a
-        land retried after a revert, which then archives apart.
+        thins nothing inside its window. The land generation is raised by
+        a land retried after a revert, which then archives apart.
     -   **A migrated database recovers once** from the store `recovery`
         names, `Recovery`: the legacy `gs://` store, the legacy server
         name, and the legacy credential's data key and ciphertext,

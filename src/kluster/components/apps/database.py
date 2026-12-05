@@ -28,10 +28,12 @@ One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
     class (`components.monitoring.custom_resources`), so a base backup older
     than the class allows raises `BackupStale`. The plugin's
     sidecar in each instance and each recovery is held to
-    `SIDECAR_RESOURCES`. **The server name carries a generation**
+    `SIDECAR_RESOURCES`. **The server name carries the land generation**
     (`server_name`): barman refuses to archive a new cluster into a server's
     path that already holds an archive, so a land retried after a revert
-    raises the generation and archives to a path of its own (rfc-008 §3.6).
+    raises the land generation and archives to a path of its own (rfc-008
+    §3.6), as a backed claim's restic repository does
+    (`kluster.components.apps.storage`).
 -   **Its bootstrap**: an empty database, or **a recovery, once, from a named
     object store** (`Recovery`), the legacy store with its ported credential,
     after which it archives to the bucket like any other. The legacy store is
@@ -263,8 +265,8 @@ class Refusal(StrEnum):
 
     SIZE = 'size'
     """A claim smaller than a GiB."""
-    GENERATION = 'generation'
-    """A generation below the first, 0."""
+    LAND_GENERATION = 'land-generation'
+    """A land generation below the first, 0."""
     IDENTIFIER = 'identifier'
     """A table or an extension for the drill that is no plain SQL name, which its queries would quote wrongly."""
     STORE = 'store'
@@ -294,9 +296,13 @@ def drill_job(namespace: str, name: str) -> ScheduledJob:
     )
 
 
-def server_name(name: str, generation: int) -> str:
-    """The server name a database of one generation archives under, the last segment of its archive's path."""
-    return f'{name}-g{generation}'
+def server_name(name: str, land_generation: int) -> str:
+    """The server name a database of one land generation archives under, the last segment of its archive's path.
+
+    The bucket remembers every path an archive was written to, so this form
+    does not change.
+    """
+    return f'{name}-g{land_generation}'
 
 
 def barman_schedule(retention: conventions.RetentionClass) -> str:
@@ -379,7 +385,7 @@ def database(
     writer_key: Ciphertext,
     drill: Drill,
     drill_image: ImagePin,
-    generation: int = 0,
+    land_generation: int = 0,
     recovery: Recovery | None = None,
     shared_preload_libraries: Sequence[str] = (),
     parameters: Mapping[str, str] | None = None,
@@ -415,8 +421,9 @@ def database(
     :param drill: What the restore drill checks once the database recovered.
     :param drill_image: The image the drill runs in, whose `python3` runs its
         script and whose `kubectl` it calls.
-    :param generation: The archive's generation, raised for each land retried
-        after a revert.
+    :param land_generation: The archive's land generation, raised by one for
+        each land retried after a revert, which archives apart under a server
+        name of its own (`server_name`).
     :param recovery: The store a migrated database recovers from at its land;
         `None` initializes an empty database.
     :param shared_preload_libraries: The libraries every instance preloads,
@@ -429,9 +436,10 @@ def database(
         raise DatabaseRefused(
             Refusal.SIZE, f'{resource_name}: a database is at least 1 GiB, and {name!r} asks for {size}'
         )
-    if generation < 0:
+    if land_generation < 0:
         raise DatabaseRefused(
-            Refusal.GENERATION, f'{resource_name}: a generation counts from 0, and {name!r} is at {generation}'
+            Refusal.LAND_GENERATION,
+            f'{resource_name}: a land generation counts from 0, and {name!r} is at {land_generation}',
         )
     if recovery is not None:
         _check_recovery(resource_name, name, recovery)
@@ -441,7 +449,7 @@ def database(
                 Refusal.IDENTIFIER, f'{resource_name}: the drill checks {identifier!r}, which is no plain SQL name'
             )
 
-    server = server_name(name, generation)
+    server = server_name(name, land_generation)
     labels = {**conventions.API_CLIENT_LABEL, DATABASE_LABEL: name}
     instance = _Instance(
         image=str(image),

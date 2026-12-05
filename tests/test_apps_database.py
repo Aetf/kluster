@@ -128,7 +128,7 @@ def declare(name: str, namespace: str, cluster: str | None = None, **overrides: 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
-    """An empty database, a migrated one, a free one, one at two generations, two in one namespace, and the drills' policy."""
+    """An empty database, a migrated one, a free one, one at two land generations, two in one namespace, and the drills' policy."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
         declare(
@@ -140,8 +140,8 @@ async def declared() -> Recorder:
         )
         declare('photos', 'photos', recovery=LEGACY)
         declare('free', 'free', constraints=UNCONSTRAINED)
-        declare('retry-g1', 'retry', generation=1)
-        declare('retry-g2', 'retry', generation=2)
+        declare('retry-g1', 'retry', land_generation=1)
+        declare('retry-g2', 'retry', land_generation=2)
         declare('pair-a', 'pair', 'alpha')
         declare('pair-b', 'pair', 'beta')
         _ = drill_admission('drill-admission')
@@ -206,7 +206,7 @@ def environment(container: dict[str, Any]) -> dict[str, str]:
 # -- The archive -----------------------------------------------------------------------
 
 
-def test_the_archive_is_the_namespaces_barman_path_of_the_server_name_and_each_generation_has_its_own(
+def test_the_archive_is_the_namespaces_barman_path_of_the_server_name_and_each_land_generation_has_its_own(
     declared: Recorder,
 ) -> None:
     """barman refuses to archive a new cluster where an archive is, so a land retried after a revert archives apart."""
@@ -616,7 +616,7 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
     ('overrides', 'refusal'),
     [
         ({'size': 0}, Refusal.SIZE),
-        ({'generation': -1}, Refusal.GENERATION),
+        ({'land_generation': -1}, Refusal.LAND_GENERATION),
         ({'drill': Drill(table='asset; drop table asset')}, Refusal.IDENTIFIER),
         ({'drill': Drill(table='asset', extensions=("vector'",))}, Refusal.IDENTIFIER),
         (
@@ -629,7 +629,7 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
     ],
     ids=[
         'no size',
-        'a negative generation',
+        'a negative land generation',
         'a table that is no name',
         'an extension that is no name',
         'an s3 store',

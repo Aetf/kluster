@@ -197,9 +197,10 @@ move through the bucket would leave a snapshot behind it. The
 `rsync-tls` mover needs no bucket, repository or credential: a source
 and a destination copy claim to claim over a Service in the namespace,
 on port 8000. So a claim's name and its restic source's carry a
-generation, while its repository, its password and its Secret are keyed
-by its base name, and `claim` takes `moving_to`, the node labels the new
-generation is made on, under any retention. A move is three merges:
+generation, the move generation, while its repository, its password and
+its Secret are keyed by its base name and its land generation (§5),
+which a move leaves as it is, and `claim` takes `moving_to`, the node
+labels the new generation is made on, under any retention. A move is three merges:
 
 1.  **Copy.** The generation is raised with `moving_to` set, and the
     workload's replicas are set to zero. The claim of the generation before stays with
@@ -495,7 +496,18 @@ Three related lessons, folded into policy:
     DNS zones, and the reserved public IP. Deleting a protected resource is a two-step,
     reviewed act: an unprotect diff, then the delete — the IaC
     equivalent of removing a safety catch, visible in preview both
-    times. (Where a real resource must outlive its Pulumi entry,
+    times. A revert that deletes the declaration itself, such as an
+    application's land reverted before its cut, leaves no declaration
+    to unprotect, and its `up-apps` fails at each protected resource it
+    would delete. So the rollback releases them in state first, one URN
+    at a time, from the checkout root:
+    `mise x -- pulumi state unprotect --stack apps --yes '<urn>'`, with
+    the URNs from `mise x -- pulumi stack --stack apps --show-urns`;
+    the apply of the revert then deletes them (rfc-008 §3.6). The
+    release is the last thing before that apply: any apply of `apps` in
+    between sets again the `protect` the program still declares, and
+    the apply of the revert then fails at the same resources.
+    (Where a real resource must outlive its Pulumi entry,
     `retainOnDelete` is the tool — used case-by-case, never as a
     default, because it manufactures exactly the unaccounted-resource
     problem `Retain` had.)
@@ -824,6 +836,14 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     each `claim` under a class declares its `ReplicationSource`
     (`kluster.components.apps.storage`), and its freshness is the
     backup-freshness family's (declarative/workloads.md §3).
+    -   **The repository** is at `conventions.volsync_repo_path` of the
+        namespace, the claim's base name and its land generation,
+        `volsync/<namespace>/<name>`, and `<name>_land<n>` from the
+        `n`th land retried after a revert. The land generation is raised
+        for the reason a database's server name is (item 3): restic opens a repository
+        only under the password that initialized it, a retried land's
+        password is generated anew, and no writer key can empty the
+        first land's repository, so the retried land backs up apart.
 3.  **CNPG**: one instance per database, its archive in the bucket,
     and a monthly restore drill, all declared by the database shape on
     the application base (`kluster.components.apps.database`,
@@ -832,11 +852,12 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         continuously and takes base backups on the database's retention
         class's schedule, kept for the class's reach, to
         `conventions.barman_repo_path` of the namespace and the
-        database's server name, `cnpg/<namespace>/<name>-g<generation>/`,
-        under the namespace's writer key of the barman family, sealed.
-        The server name carries a generation because barman archives a
-        new cluster only into a server's path that holds no archive: a
-        land retried after a revert raises it and archives apart.
+        database's server name, `cnpg/<namespace>/<name>-g<n>/` at land
+        generation `n`, under the namespace's writer key of the barman
+        family, sealed. The server name carries the land generation
+        because barman archives a new cluster only into a server's path
+        that holds no archive: a land retried after a revert raises it
+        and archives apart.
     -   **No standby**: a second instance would share the first's site,
         node and disk, so durability is the archive, and the drill is
         what proves it.
