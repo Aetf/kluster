@@ -34,6 +34,9 @@ this file.
     arrangement recorded in its row says otherwise. Whatever the live
     source of truth provides when the row flips is declared here before
     the flip, or named in the row with the arrangement that retires it.
+5.  **A row's retirement is recorded in column 4**: after the arrow,
+    each removal commit by repository, or the place and the sweep that
+    found nothing there (cluster/migration.md §0 rule 3).
 
 ## 2. The table
 
@@ -55,8 +58,8 @@ Column 5 names issues in the ops repository, where the drift is tracked.
 | R9 | `state-backend` · the appliance: compartment `kluster` (network, subnet, reserved address, image, image bucket, instance), the B2 dump bucket and dump key | the `state-backend` stack (physical/state-backend.md, status), since the live drill of rfc-006 §14 slice 6, on 2026-10-09, replaced the box the appliance's earlier script built; what that script had made beside it was deleted by hand (`kluster-ops#462`, steps 0–8). Its box, `state-backend-vm`, is the one the stack launched at 2026-11-18T02:59:09Z, as the checkpoint records it | `state-backend` · **applied locally**, its checkpoint committed (framework/pulumi.md §3.3): the one on `main` holds 18 resources and no pending operation, written 2026-11-17T19:04:47-08:00 by CLI v3.272.0, in `656386910` (B4, read on 2026-11-21). No backend holds it, by design | none: flipped | flipped by that drill → none: rfc-006 §14 slice 7 removed the adoption (Aetf/kluster#537) | none known. `kluster-ops#484`, on the dump key's id, is ruled (a) |
 | R10 | `github` · repositories, Environments, gates, protection, labels, variables | the `github` stack. Apps, installations, secret values and account roots are console state by design (framework/github.md §4) | `github` · **applied locally**, as framework/github.md §1 has it. 18 resources (B1). The last `update` succeeded on 2026-10-01; earlier ones ran on 2026-09-25 and 2026-09-18, after a `resource-import` on 2026-09-05, and on 2026-09-25 and 2026-10-01 a failed update came minutes before the one that succeeded (B2). Its plan finds every resource the same (G1) | none: flipped | flipped → none | none known. No schedule runs G1 (framework/github.md §1) |
 | R11 | `k8s-base` · everything cluster-scoped in the new cluster | the `k8s-base` stack, for the platform declarative/cluster-infra.md §1 lists. The legacy counterpart is kluster-code's `BaseCluster`, in the legacy cluster, which the ambient `kubectl` context reaches (K3) | `k8s-base` · **applied by the deploy chain**: its first `up` is `up-k8s-base` on the merge that committed the copy of the cluster credential into its configuration (`kluster-ops#767`, operations.md §2.5), and every merge applies it since (§3). The reading after it (B1, B2) was not taken | none: flipped. What crosses from the legacy cluster is its sealing key, imported by hand at the first ported manifest (rfc-007 §6.3) | flipped by that first `up` (`kluster-ops#767`) → the legacy base retires with kluster-code (`kluster-ops#79`) | none known |
-| R12 | `apps` · each application: namespace, workload, storage, routes, public records | per application, the legacy cluster, written by kluster-code's `dev` stack, where the merge applies. Its last `update` succeeded on 2026-10-04 from CI, at the head of kluster-code's `main` (K1, K2), and its deploy workflow is succeeding (G6). The applications' public records are R1's | `apps` · **applied by the deploy chain**, with its providers and Wave A1's two applications: the mail relay, and the portal, whose server runs on a copy of the legacy server's claim (rfc-008 §5.2) and whose `auth` row is cut, so `apps` writes its public record and `legacy.py` holds none for it. Its first `up` is `up-apps` on the merge that committed the copy of the cluster credential into its configuration (`kluster-ops#767`, operations.md §2.5), and every merge applies it since (§3). The reading after it (B1, B2) was not taken | kluster-code: edit, merge. Here: nothing until the application migrates, except its records, which follow R1 and are declared in `legacy.py` | per application, its wave's land and cut (migration.md §0 rule 1, §2): the land wires its component with its public rows held, and the cut deletes its `legacy.py` block and releases the rows (declarative/dns.md §6, note N4) → its kluster-code component removed after verification; `kluster-ops#79` | none known |
-| R13 | `apps` · the host services that move into the cluster: qbittorrent-nox and seedwatch (Wave D); thread-dashboard stays a service of the host (migration.md §2) | the homelab host: `qbittorrent-nox@aetf` (aconfmgr), and the `seedwatch` user unit (yadm), both running (H2) | `apps` · declares none of them | aconfmgr or yadm: edit, then `sudo aconfmgr apply`, or `systemctl --user daemon-reload` and a restart, then commit | the wave's land and cut (migration.md §2) → the removal commits in yadm and aconfmgr (migration.md §0 rule 3, §4); `kluster-ops#79` | none known |
+| R12 | `apps` · each application: namespace, workload, storage, routes, public records | per application, the legacy cluster, written by kluster-code's `dev` stack, where the merge applies. Its last `update` succeeded on 2026-10-04 from CI, at the head of kluster-code's `main` (K1, K2), and its deploy workflow is succeeding (G6). The applications' public records are R1's | `apps` · **applied by the deploy chain**, with its providers and Wave A1's two applications: the mail relay, and the portal, whose server runs on a copy of the legacy server's claim (rfc-008 §5.2) and whose `auth` row is cut, so `apps` writes its public record and `legacy.py` holds none for it. Its first `up` is `up-apps` on the merge that committed the copy of the cluster credential into its configuration (`kluster-ops#767`, operations.md §2.5), and every merge applies it since (§3). The reading after it (B1, B2) was not taken | kluster-code: edit, merge. Here: nothing until the application migrates, except its records, which follow R1 and are declared in `legacy.py` | per application, its wave's land and cut (migration.md §0 rule 1, §2): the land wires its component with its public rows held, and the cut deletes its `legacy.py` block and releases the rows (declarative/dns.md §6, note N4) → its kluster-code component removed at the next head, a piece of its wave's retirement (migration.md §0 rule 3; §1 rule 5); kluster-code itself retires under `kluster-ops#79` | none known |
+| R13 | `apps` · the host services that move into the cluster: qbittorrent-nox and seedwatch (Wave D); thread-dashboard stays a service of the host (migration.md §2) | the homelab host: `qbittorrent-nox@aetf` (aconfmgr), and the `seedwatch` user unit (yadm), both running (H2) | `apps` · declares none of them | aconfmgr or yadm: edit, then `sudo aconfmgr apply`, or `systemctl --user daemon-reload` and a restart, then commit | the wave's land and cut (migration.md §2) → Wave D's retirement (migration.md §0 rule 3; §1 rule 5): the removal commits in yadm and aconfmgr | none known |
 
 **No stack owns, now or later:** the homelab host itself under yadm and
 aconfmgr, with the HAOS domain, dmarc-check and the NAS role
@@ -503,6 +506,42 @@ ip -6 -brief address show | awk '$1 ~ /^zt/'
     `fc`-prefixed for the second, beside the link-local. It stands in
     for Z2's `v6` until Z2 is taken again, and it says nothing about
     other members.
+
+#### S — the retirement sweep
+
+```sh
+P='…'   # the moved thing's names and the old paths' verbs, as one extended regular expression
+# each place's revision: one from before the retirement, then its head
+R_CODE='…' R_OPS='…' R_CONTAINERS='…' R_YADM='…' R_HERE='…'
+# S1
+git -C ~/kluster-code grep -n -I -i -E "$P" "$R_CODE" -- ':/'
+git -C ~/homelab-ops grep -n -I -i -E "$P" "$R_OPS" -- ':/'
+git -C ~/homelab-containers grep -n -I -i -E "$P" "$R_CONTAINERS" -- ':/'
+(cd ~ && yadm grep -n -I -i -E "$P" "$R_YADM" -- ':/')
+git -C ~/kluster grep -n -I -i -E "$P" "$R_HERE" -- ':/' ':!docs/rfc/' ':!sdks/'
+# S2
+{ systemctl list-unit-files --no-pager; systemctl --user list-unit-files --no-pager; podman ps -a --format '{{.Names}} {{.Image}}'; } | grep -i -E "$P"
+```
+
+-   **Each command runs twice.** First at a revision of its place from
+    before the retirement, or for S2 before the removal, where it must
+    print a line: that run is its positive control. Then at the head,
+    `main` for this repository, where what it prints is what the
+    retirement has left. A place that never held a piece takes, as its
+    control, a string known to be there.
+-   **`-- ':/'` is not optional.** `git grep` searches the current
+    directory and below unless a path given after `--` names the top of
+    the tree, and it exits 1 with nothing printed when that subtree
+    holds no match. yadm's work tree is `~`, so a `yadm grep` run from a
+    directory below it reads that directory alone. aconfmgr's
+    configuration is not a repository of its own: it is tracked in yadm,
+    and the yadm line reads it.
+-   **This repository leaves out** `docs/rfc/`, whose bodies keep the
+    words they were decided in (framework/rfc.md §5.3), and the
+    generated `sdks/`.
+-   **S1** is `git grep` on a revision, which reads the object store
+    and writes nothing. **S2** is the list verbs of `systemctl` and
+    `podman`, through `grep`.
 
 #### Z — ZeroTier Central
 

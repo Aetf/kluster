@@ -641,4 +641,14 @@ The architecture reviewer's standing questions, for the review stage
     `kluster:<area>:<Type>`, every new dynamic resource one of the form
     `pulumi-python:dynamic/<area>:<Type>`, and does every changed token
     carry an alias to the type a stack's state holds?
+-   Does each basis a container's figures cite at their declaration
+    match its source — the legacy declaration as `kubectl get` reads it,
+    each peak as its query reads it over the window it names? Is a
+    legacy basis read for the shape of the need (CPU in bursts, memory
+    spiking per request, a peak censored at its limit) rather than for
+    its numbers, and does every reason a limit falls under its measured
+    peak say why that peak is not this container's need? Does the
+    reading cover each node class the container can be scheduled onto,
+    or does the declaration say which it does not cover and why that is
+    acceptable ([cluster/nodes.md](../cluster/nodes.md) §4.4)?
 -   Do the comments say anything the code already says?
