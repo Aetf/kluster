@@ -9,6 +9,14 @@
 # `http://<name>:8080/<path>/`.
 absolute_redirect off;
 
+# A path the content does not hold is a 404, which the access log records
+# with its status. nginx would also log it as an error, for a file asked for
+# and for a directory asked for alike, and the paths scanners ask for would
+# bury the errors that matter there. What it answers 403 is still logged: a
+# file that exists and cannot be opened, and a directory that exists and
+# holds no index.
+log_not_found off;
+
 # A name no site serves, and the kubelet's probe, which asks by address.
 server {
     listen {{ port }} default_server;
