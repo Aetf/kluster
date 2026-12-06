@@ -27,6 +27,7 @@ import pytest_asyncio
 from client_kubeconfig import KUBECONFIG
 from committed_stack_files import StackFiles
 from k8s_base_installation import (
+    PORTED,
     PUBLISHED,
     VERSIONS_CONFIG,
     Physical,
@@ -40,7 +41,7 @@ from pulumi.runtime.rpc import UNKNOWN as UNKNOWN_SENTINEL
 from referenced_stack import reading_back
 
 from kluster import conventions, stacks
-from kluster.lib.k8s import KUBECONFIG_KEY
+from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
 from kluster.lib.stack_addresses import UnusableAddressOutput
 
 #: A stand-in for the zones token, which says what it is if it ever reaches a
@@ -409,19 +410,54 @@ async def test_a_front_apps_reads_that_is_not_an_address_stops_its_run_by_name(o
     assert repr(output) in str(refused.value)
 
 
-def test_apps_runs_the_relay_and_the_portal_from_their_pins(applied: dict[str, Run]) -> None:
-    """The relay's Deployment and the portal's two, its server's and its sessions', each run the image its pin names.
+#: The pins of the Deployments' containers of the applications `apps` wires,
+#: each by its key under `versions:image-`.
+APPS_WORKLOAD_PINS = (
+    'exim',
+    'authelia',
+    'authelia-redis',
+    'splitpro',
+    'syncthing',
+    'syncthing-config',
+    'webdav',
+    'stdiscosrv',
+)
 
-    Each pin reaches a workload only through the program's wiring of the
+
+def test_apps_runs_each_application_it_wires_from_its_pins(applied: dict[str, Run]) -> None:
+    """Each pin runs in some Deployment's containers or init containers.
+
+    A pin reaches a workload only through the program's wiring of its
     application, with the ciphertexts the stack holds for it.
     """
     images = {
         container['image']
         for deployment in applied[conventions.STACK_NAMES.apps].by_name(DEPLOYMENT).values()
-        for container in deployment['spec']['template']['spec']['containers']
+        for kind in ('initContainers', 'containers')
+        for container in deployment['spec']['template']['spec'].get(kind, ())
     }
 
-    assert {VERSIONS_CONFIG[f'versions:image-{pin}'] for pin in ('exim', 'authelia', 'authelia-redis')} <= images
+    assert {VERSIONS_CONFIG[f'versions:image-{pin}'] for pin in APPS_WORKLOAD_PINS} <= images
+
+
+#: Every Secret ported to `apps` as it is, which its stack file holds.
+APPS_PORTED = PORTED[conventions.STACK_NAMES.apps]
+
+
+@pytest.mark.parametrize('ported', APPS_PORTED, ids=[ported.name for ported in APPS_PORTED])
+@pytest.mark.asyncio
+async def test_a_ported_secret_the_apps_stack_does_not_hold_stops_its_run_at_its_read(ported: PortedSecret) -> None:
+    """Every Secret the stack file holds ported reaches the read that refuses an absent one.
+
+    The stack holds every other value, so the run stops at this one's read:
+    a ciphertext that no wired application reads would let the run go on.
+    """
+    held = {name: value for name, value in sealed_values(conventions.STACK_NAMES.apps).items() if name != ported.name}
+
+    with pytest.raises(ValueError) as refused:
+        _ = await declare(conventions.STACK_NAMES.apps, sealed=held)
+
+    assert f'{ported.name!r} ({ported.namespace})' in str(refused.value)
 
 
 @pytest.mark.asyncio

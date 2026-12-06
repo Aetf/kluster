@@ -28,13 +28,18 @@ handed the providers, its sealed values, and, where it is exposed, its
     in and the mapping lacks stops it naming the zone
     (`kluster.components.apps.exposure.public_records`).
 
-The applications wired are the mail relay and the portal, whose server
-runs on a copy of the legacy server's claim (rfc-008 §5.2). A sealed value
-is a plain value of this stack's configuration, under the one key
-`conventions.sealed.CONFIG_KEY`, read out per value by its census
-row or its ported Secret (`kluster.lib.k8s.sealed_ciphertext`) and handed to
-the component that declares it (rfc-007 §6.2); one the stack does not hold
-stops the run, naming it. No two exposures the program wires publish one name
+The applications wired are Wave A1's, the mail relay and the portal
+(rfc-008 §5.2), and Wave A2's but the blog: the expense splitter, the
+homeserver, the NAS's syncthing instance with the WebDAV server beside it,
+and the discovery server (rfc-008 §5.3). An application that signs in
+through the portal is handed its client of `conventions.sso.CLIENTS`, which
+is named after it as its row of `conventions.routes.EXPOSURES` is, and the
+portal's issuer. A sealed value is a plain value of this stack's
+configuration, under the one key `conventions.sealed.CONFIG_KEY`, read out
+per value by its census row or its ported Secret
+(`kluster.lib.k8s.sealed_ciphertext`) and handed to the component that
+declares it (rfc-007 §6.2); one the stack does not hold stops the run,
+naming it. No two exposures the program wires publish one name
 (`kluster.components.apps.exposure.published_once`). **The GPU
 canary goes with the GPU's consumers**: the program declares it once, when a
 component it wires uses the GPU, and not while none does
@@ -57,22 +62,38 @@ import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
-from kluster.components.apps import Fronts, authelia, exim
+from kluster.components.apps import Fronts, authelia, exim, matrix, splitpro, syncthing
 from kluster.components.apps.authelia import Authelia
 from kluster.components.apps.exim import Exim
 from kluster.components.apps.exposure import published_once
+from kluster.components.apps.matrix import Matrix
+from kluster.components.apps.splitpro import SplitPro
+from kluster.components.apps.stdiscosrv import Stdiscosrv
 from kluster.components.apps.storage import SpotRestoreImages
+from kluster.components.apps.syncthing import Syncthing, webdav
+from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.components.cilium import internet_pool_members
 from kluster.components.gpu import uses_gpu
 from kluster.components.gpu.canary import GpuCanary
 from kluster.lib import stack_addresses, stacks
-from kluster.lib.k8s import KUBECONFIG_KEY, kubeconfig_from, sealed_ciphertext
+from kluster.lib.k8s import KUBECONFIG_KEY, Ciphertext, kubeconfig_from, sealed_ciphertext
 from kluster.lib.versions import versions
 
 #: The applications wired here. An exposed one's name is the key of its row of
 #: `conventions.routes.EXPOSURES`.
 EXIM = 'exim'
 AUTHELIA = 'authelia'
+SPLITPRO = 'splitpro'
+MATRIX = 'matrix'
+SYNCTHING = 'syncthing'
+WEBDAV = 'webdav'
+STDISCOSRV = 'stdiscosrv'
+
+#: The devices the NAS's syncthing instance drops from the configuration it
+#: keeps: the legacy cloud replica, `Aetf-Arch-VPS`, which goes with Wave A2
+#: (rfc-008 §5.3). A device ID is the hash of the device's certificate, an
+#: identifier and no secret.
+RETIRED_DEVICES = ('D7JNTDE-HPOQNUH-E6634MO-L6CIYFS-KT2DK4C-FD7XA3M-S575FBE-H7RKYQT',)
 
 #: The GPU canary's name, and the key of the image pin its run is a script in.
 GPU_CANARY = 'gpu-canary'
@@ -109,7 +130,11 @@ async def main() -> None:
     spot_restore = SpotRestoreImages(mover=versions.image['volsync-mover'], judge=versions.image['volume-judge'])
 
     exposures = conventions.routes.EXPOSURES
-    published_once(exposures[application] for application in (AUTHELIA,))
+    published_once(
+        exposures[application] for application in (AUTHELIA, SPLITPRO, MATRIX, SYNCTHING, WEBDAV, STDISCOSRV)
+    )
+    issuer = conventions.sso.issuer(exposures[AUTHELIA])
+    (discovery,) = exposures[STDISCOSRV].ports
     wired = [
         Exim(
             EXIM,
@@ -128,19 +153,84 @@ async def main() -> None:
             secrets=sealed_ciphertext(authelia.SECRETS, sealed),
             config_secrets=sealed_ciphertext(authelia.CONFIG_SECRETS, sealed),
             storage_key=sealed_ciphertext(conventions.sealed.AUTHELIA_STORAGE_KEY, sealed),
-            writer_key=sealed_ciphertext(
-                conventions.sealed.writer_key(authelia.NAMESPACE, conventions.BackupFamily.VOLSYNC), sealed
-            ),
+            writer_key=_writer_key(authelia.NAMESPACE, sealed),
             spot_restore=spot_restore,
-            # No route the program wires is gated, so the grant names the
-            # canary's namespace alone.
-            gated=(),
+            # The namespaces of the routes the program wires behind a gate.
+            gated=(syncthing.NAME, webdav.NAME),
             fronts=fronts,
             opts=opts,
+        ),
+        SplitPro(
+            SPLITPRO,
+            exposure=exposures[SPLITPRO],
+            client=_client(SPLITPRO),
+            issuer=issuer,
+            image=versions.image['splitpro'],
+            database_image=versions.image['splitpro-database'],
+            drill_image=versions.image['database-restore-drill'],
+            auth=sealed_ciphertext(splitpro.AUTH, sealed),
+            recovery_key=sealed_ciphertext(splitpro.RECOVERY_KEY, sealed),
+            database_writer_key=_writer_key(splitpro.NAMESPACE, sealed, conventions.BackupFamily.BARMAN),
+            receipts_writer_key=_writer_key(splitpro.NAMESPACE, sealed),
+            spot_restore=spot_restore,
+            fronts=fronts,
+            opts=opts,
+        ),
+        Matrix(
+            MATRIX,
+            exposure=exposures[MATRIX],
+            client=_client(MATRIX),
+            issuer=issuer,
+            image=versions.image['matrix'],
+            oidc=sealed_ciphertext(matrix.OIDC, sealed),
+            writer_key=_writer_key(matrix.NAMESPACE, sealed),
+            spot_restore=spot_restore,
+            fronts=fronts,
+            # The receiving layer: an image with `tar` runs in the server's
+            # place while the legacy claim is streamed in.
+            receiver=versions.image['static-site'],
+            opts=opts,
+        ),
+        Syncthing(
+            SYNCTHING,
+            exposure=exposures[SYNCTHING],
+            discovery=discovery,
+            retired_devices=RETIRED_DEVICES,
+            image=versions.image['syncthing'],
+            config_image=versions.image['syncthing-config'],
+            writer_key=_writer_key(syncthing.NAME, sealed),
+            spot_restore=spot_restore,
+            fronts=fronts,
+            opts=opts,
+        ),
+        WebDav(
+            WEBDAV,
+            exposure=exposures[WEBDAV],
+            image=versions.image['webdav'],
+            writer_key=_writer_key(webdav.NAME, sealed),
+            spot_restore=spot_restore,
+            fronts=fronts,
+            opts=opts,
+        ),
+        Stdiscosrv(
+            STDISCOSRV, exposure=exposures[STDISCOSRV], image=versions.image['stdiscosrv'], fronts=fronts, opts=opts
         ),
     ]
     if any(uses_gpu(component) for component in wired):
         _ = GpuCanary(GPU_CANARY, image=versions.image[GPU_CANARY], opts=opts)
+
+
+def _client(application: str) -> conventions.sso.Client:
+    """The census's client of `application`, which is named after the application (`conventions.sso`)."""
+    (client,) = [client for client in conventions.sso.CLIENTS if client.name == application]
+    return client
+
+
+def _writer_key(
+    namespace: str, sealed: object, family: conventions.BackupFamily = conventions.BackupFamily.VOLSYNC
+) -> Ciphertext:
+    """The ciphertext of `namespace`'s sealed writer key of `family`, as the stack holds it."""
+    return sealed_ciphertext(conventions.sealed.writer_key(namespace, family), sealed)
 
 
 def _fronts(physical: pulumi.StackReference, dns: pulumi.StackReference) -> Fronts:

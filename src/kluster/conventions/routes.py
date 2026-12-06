@@ -485,12 +485,15 @@ def unwrapped(row: RouteRow) -> Route | Passthrough | PortRedirect | Apex:
 #: §3.1); every other row arrives with its application's land.
 EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
     {
-        # The peer port, at the balancer for a roaming device and at the LAN
-        # VIP for one at home, dialed at `syncapi`, its home side's name. The
-        # record is the discovery server's redirect's, since the name is
-        # cut with that server (rfc-008 §5.3).
+        # The interface, through the proxy behind the portal's session, held
+        # while the legacy VPS serves its name. The peer port, at the
+        # balancer for a roaming device and at the LAN VIP for one at home,
+        # dialed at `syncapi`, its home side's name. The record is the
+        # discovery server's redirect's, since the name is cut with that
+        # server (rfc-008 §5.3).
         'syncthing': Exposure(
-            ports=(Port('syncthing', 22000, Transports.TCP_AND_UDP, internet=Balancer(), lan=Vip('syncapi')),)
+            routes=(Held(Route('sync', internet=Proxied(Gate.SESSION))),),
+            ports=(Port('syncthing', 22000, Transports.TCP_AND_UDP, internet=Balancer(), lan=Vip('syncapi')),),
         ),
         # The discovery server, on a port of its own at the balancer and at
         # the LAN VIP, dialed at `syncapi`; and on 443 at the same name, by a
@@ -526,6 +529,14 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # The portal, through the proxy and at home on `lan`
         # (`conventions.sso.portal_row`).
         'authelia': Exposure(routes=(Route('auth', internet=PROXIED, lan=REWRITE),)),
+        # Wave A2's applications by name, each through the proxy and held
+        # while the legacy VPS serves its name (rfc-008 §5.3): the expense
+        # splitter and the homeserver, each signing in through the portal
+        # with no gate of its own, and the WebDAV server, behind the portal's
+        # HTTP Basic for clients that cannot follow a redirect.
+        'splitpro': Exposure(routes=(Held(Route('split', internet=PROXIED)),)),
+        'matrix': Exposure(routes=(Held(Route('matrix', internet=PROXIED)),)),
+        'webdav': Exposure(routes=(Held(Route('dav', internet=Proxied(Gate.BASIC))),)),
     }
 )
 

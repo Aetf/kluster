@@ -33,7 +33,7 @@ from client_kubeconfig import KUBECONFIG
 from mock_monitor import Recorder, declaring, run_under_backstop
 
 from kluster import conventions
-from kluster.components.apps import authelia, exim
+from kluster.components.apps import authelia, exim, matrix, splitpro
 from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
 from kluster.lib.stack_addresses import UnusableAddressOutput
 from kluster.lib.versions import ManifestPin, SourcePin
@@ -197,6 +197,15 @@ VERSIONS_CONFIG = {
     'versions:image-authelia-redis': f'registry.example.invalid/redis:9.24.0@sha256:{"d" * 64}',
     'versions:image-auth-canary': f'registry.example.invalid/curl:9.25.0@sha256:{"e" * 64}',
     'versions:image-auth-canary-target': f'registry.example.invalid/nginx-unprivileged:9.26.0@sha256:{"f" * 64}',
+    'versions:image-splitpro': f'registry.example.invalid/splitpro:v9.29.0@sha256:{"a" * 32}{"1" * 32}',
+    'versions:image-splitpro-database': f'registry.example.invalid/pgcron-cnpg:99.1-{"e" * 12}@sha256:{"b" * 32}{"1" * 32}',
+    'versions:image-database-restore-drill': f'registry.example.invalid/k8s:9.30.0@sha256:{"c" * 32}{"1" * 32}',
+    'versions:image-matrix': f'registry.example.invalid/continuwuity:v9.31.0@sha256:{"d" * 32}{"1" * 32}',
+    'versions:image-static-site': f'registry.example.invalid/nginx-unprivileged:9.32.0@sha256:{"e" * 32}{"1" * 32}',
+    'versions:image-syncthing': f'registry.example.invalid/syncthing:9.33.0-{"f" * 12}@sha256:{"f" * 32}{"1" * 32}',
+    'versions:image-syncthing-config': f'registry.example.invalid/yq:9.34.0@sha256:{"a" * 32}{"2" * 32}',
+    'versions:image-webdav': f'registry.example.invalid/dufs:v9.35.0@sha256:{"b" * 32}{"2" * 32}',
+    'versions:image-stdiscosrv': f'registry.example.invalid/discosrv:9.36.0@sha256:{"c" * 32}{"2" * 32}',
     'versions:manifest-gateway-api': json.dumps(
         {
             'repository': 'example/gateway-api',
@@ -345,7 +354,14 @@ class Run:
 #: reads, by stack: its ciphertext is copied into the stack's configuration
 #: beside the census's values (declarative/workloads.md §5).
 PORTED: dict[str, tuple[PortedSecret, ...]] = {
-    conventions.STACK_NAMES.apps: (exim.SMTP, authelia.SECRETS, authelia.CONFIG_SECRETS),
+    conventions.STACK_NAMES.apps: (
+        exim.SMTP,
+        authelia.SECRETS,
+        authelia.CONFIG_SECRETS,
+        splitpro.AUTH,
+        splitpro.RECOVERY_KEY,
+        matrix.OIDC,
+    ),
 }
 
 
