@@ -186,9 +186,6 @@ async def main() -> None:
             writer_key=_writer_key(matrix.NAMESPACE, sealed),
             spot_restore=spot_restore,
             fronts=fronts,
-            # The receiving layer: an image with `tar` runs in the server's
-            # place while the legacy claim is streamed in.
-            receiver=versions.image['static-site'],
             opts=opts,
         ),
         Syncthing(

@@ -417,6 +417,7 @@ APPS_WORKLOAD_PINS = (
     'authelia',
     'authelia-redis',
     'splitpro',
+    'matrix',
     'syncthing',
     'syncthing-config',
     'webdav',
