@@ -17,6 +17,7 @@ script, finding each line that names a node, except where told otherwise.
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import math
@@ -269,6 +270,10 @@ def test_discovery_finds_each_directory_holding_a_prompt_and_refuses_one_with_no
     unread.mkdir()
     _ = (unread / gate.PROMPT).write_text('{canon}\n')
     _ = (unread / '__init__.py').write_text('')
+    # The first discovery left the path finder holding a listing of `package`,
+    # which it serves until the directory's mtime moves; a filesystem whose
+    # mtime has not ticked since that listing hides `unread_gate` from it.
+    importlib.invalidate_caches()
     with pytest.raises(gate.GateUnreadable, match=f'{module}.unread_gate declares no GATE'):
         _ = gate.discover(package, module)
 
