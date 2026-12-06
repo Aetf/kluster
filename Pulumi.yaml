@@ -107,6 +107,11 @@ config:
   # (`docker/postgres-client.conf`), with the program a ConfigMap of the
   # `state_upkeep` component's. The digest is the image index's.
   versions:image-postgres-client: ghcr.io/aetf/postgres-client:17-739e9b5d045b@sha256:b26c5740cb5ef772f444d2f68a312ba55e299f7da68f6cfcf00628dd203d94f8
+  # The responder that answers the node check from the home site,
+  # behind `internet-gw` (`kluster.components.cilium.node_check`): the stock
+  # static server, the same image as the authentication canary's target,
+  # under a pin of its own. The digest is the image index's.
+  versions:image-node-check: docker.io/nginxinc/nginx-unprivileged:1.28.0@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc
 
   # The images the applications' components run, `apps` and the shapes it
   # builds them from (rfc-008 §4 and §5): one pin per container a component

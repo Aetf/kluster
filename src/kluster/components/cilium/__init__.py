@@ -18,7 +18,10 @@ class. Their certificates are cert-manager's to issue
 (`components.certificates`), into the Secrets the Gateways name. The BGP
 session to the gateway (`bgp`) is a component of its own beside this one,
 because its password is a sealed value, which waits for the sealing
-controller, and that controller is installed behind this component.
+controller, and that controller is installed behind this component. So is
+the node check `internet-gw` answers (`node_check`),
+because its responder is a held pod, which waits for the held class, and that
+class is installed behind this component too.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.cilium.bgp import BgpSession
 from kluster.components.cilium.gateways import Gateways, InternetPoolMembers, gateway_addresses
+from kluster.components.cilium.node_check import NodeCheck
 from kluster.conventions.routes import Exposure
 from kluster.lib import stack_addresses
 from kluster.lib.k8s import helm_chart, lb_pool_labels
@@ -51,6 +55,7 @@ __all__ = (
     'Cilium',
     'Gateways',
     'InternetPoolMembers',
+    'NodeCheck',
     'chart_values',
     'internet_pool_members',
 )
