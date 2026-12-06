@@ -171,7 +171,6 @@ class Dispatch:
             (cli.derived, 'backup_age_recipient', 'age1recipient'),
             (cli.derived, 'b2_writer_seal', []),
             (cli.derived, 'b2_reader_seal', []),
-            (cli.derived, 'authelia_storage_key_import', 1),
             (cli.derived, 'authelia_storage_key_seal', 1),
             (cli.devices, 'deliver', ()),
             (cli.devices, 'seal', None),
@@ -339,24 +338,6 @@ def test_a_bgp_record_whose_cluster_refuses_the_seal_writes_neither_end(
 
     assert 'devices.deliver' not in dispatch.reached
     assert 'kubeseal refused' in caplog.text
-
-
-def test_a_storage_key_import_on_an_empty_pipe_has_printed_the_pipe_when_it_refuses(
-    dispatch: Dispatch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    # The operator runs it bare to learn the pipe its runbook step names. The
-    # pipe is printed before standard input is read, so the run that ends at
-    # ctrl-d with nothing read has already said where the value comes from;
-    # and nothing past the read is reached.
-    monkeypatch.setattr('sys.stdin', io.StringIO(''))
-
-    assert cli.main(['derived', cli.derived.AUTHELIA_STORAGE_KEY_ROW, 'import']) == 1
-
-    pipe = caplog.text.find('get secret authelia')
-    refusal = caplog.text.find('standard input was empty')
-    assert 0 <= pipe < refusal
-    assert 'derived.authelia_storage_key_import' not in dispatch.reached
-    assert 'escrow.Vault.open' not in dispatch.reached
 
 
 def test_bootstrap_carries_its_only_through(dispatch: Dispatch) -> None:

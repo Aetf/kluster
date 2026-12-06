@@ -511,7 +511,7 @@ per-app number:
     stack that declares its consumer, the legacy ciphertext as it is
     where the consumer keeps its legacy namespace and sealed afresh where
     it does not (§5). The census carries every
-    client the legacy authentication service carries from Wave A1 on,
+    client the legacy authentication service carried from Wave A1 on,
     each under the name it keeps across its move, which a route row
     publishes or the `dns` stack points at the legacy VPS (rfc-008 §4.4).
     Authelia's access-control rules for the routes its gate guards are its
@@ -601,10 +601,11 @@ leave it with the sealing key as its only root. So it is a register row
 instead (credentials.md §1 rule 8): escrowed as `authelia/storage-key`,
 and sealed strict from the escrow as the Secret `authelia-storage-key`
 (`conventions.sealed.AUTHELIA_STORAGE_KEY`), under the data key
-`STORAGE_ENCRYPTION_KEY` the ported Secret carried it under and in the
-namespace the legacy server uses. The ported `authelia` ciphertext
-carries the rest of that Secret's data and not this key, and the server
-reads the key from the row's Secret.
-`credentials derived authelia-storage-key import` takes it from the
-legacy Secret once, and `credentials derived authelia-storage-key seal`
-seals it again after a rebuild (credentials.md §4).
+`STORAGE_ENCRYPTION_KEY` the ported Secret carried it under and in
+`serving-system`, the namespace the ported server keeps. The ported
+`authelia` ciphertext carries the rest of that Secret's data and not
+this key, and the server reads the key from the row's Secret.
+`credentials derived authelia-storage-key seal` seals the newest
+escrowed generation, and seals it again after a rebuild;
+`credentials derived authelia-storage-key generate` draws a generation
+only for an Authelia with no database yet (credentials.md §4).

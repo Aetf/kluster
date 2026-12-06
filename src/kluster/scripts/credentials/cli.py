@@ -754,9 +754,11 @@ def build_parser() -> argparse.ArgumentParser:
             'One row per credential a consumer actually runs on, named here as the slot map names it. The '
             'verb a row has says how its value comes into being. `mint` asks a platform for a fresh '
             "credential, signing as the seed, and writes it into the consumer's slot in the same run -- "
-            'so re-running one is how it is rotated. `generate`, `import` and `recover` belong to a row '
-            'nothing external can mint: it is random, made here, and escrowed -- encrypted to the '
-            "recovery key's public half and committed as a ciphertext under escrow/. `record` belongs to "
+            'so re-running one is how it is rotated. `generate` and `recover` belong to a row nothing '
+            'external can mint: it is random, made here, and escrowed -- encrypted to the '
+            "recovery key's public half and committed as a ciphertext under escrow/ -- and each such row "
+            "also takes `import`, but for Authelia's storage key, whose database opens only with the key it "
+            'was encrypted under. `record` belongs to '
             'a row this system does not produce -- made by a person in a console, where no API of that '
             'platform makes one, drawn by hand, where no console does, or carried from the legacy cluster: '
             'it prints the steps and takes what they produce, into the stack that authenticates with the '
@@ -1873,14 +1875,7 @@ def build_parser() -> argparse.ArgumentParser:
         value = _imported(args)
         _ = escrow.adopt(context.vault, args.label, value)
 
-    # The escrowed row the cluster consumes: escrowed, then sealed from the
-    # escrow. The pipe first, then the read, both ahead of the kit: a run
-    # started bare to learn the pipe is answered before it waits.
-    def import_storage_key(args: argparse.Namespace, context: _Context) -> None:
-        derived.authelia_storage_key_announce()
-        value = _imported(args)
-        _ = derived.authelia_storage_key_import(context.vault, value, sealer=context.sealer)
-
+    # The escrowed row the cluster consumes, sealed from the escrow.
     def seal_storage_key(_args: argparse.Namespace, context: _Context) -> None:
         _ = derived.authelia_storage_key_seal(context.vault, sealer=context.sealer)
 
@@ -1943,35 +1938,29 @@ def build_parser() -> argparse.ArgumentParser:
                     'The new ciphertext is a file to commit.'
                 ),
             )
-            adopt = _leaf(
-                escrow_verbs,
-                'import',
-                import_storage_key if label.name == escrow.AUTHELIA_STORAGE_KEY else import_escrowed,
-                help="escrow a value that already exists as this row's next generation",
-                description=(
-                    "Take a secret that already exists and file it as this row's next generation, checked "
-                    'against the shape the row holds before anything is written. This is how a credential '
-                    'that predates the escrow is taken on without rotating it, and the next generation rather '
-                    'than a fixed first one so an import can never overwrite what is already filed. The value '
-                    'is read from standard input, never from an argument another process could read out of '
-                    'the process table. The ciphertext is a file to commit.'
-                ),
-            )
-            _ = adopt.add_argument(
-                '--from-slot',
-                action='store_true',
-                help='read it from its workstation slot instead of standard input',
-            )
-            if label.name == escrow.AUTHELIA_STORAGE_KEY:
-                adopt.description = (
-                    f'{adopt.description} The cluster consumes this row, so the same run then seals what the '
-                    'registry holds -- the newest generation, read back out of its ciphertext -- with kubeseal and '
-                    "writes the ciphertext into the apps stack's config; the stack is held to exist before anything "
-                    'is escrowed, and a seal that fails after the escrow is repaired with `seal`, not with a second '
-                    'import. The value is the one the legacy cluster holds, piped from its Secret by the command '
-                    'this prints, and is refused under the length Authelia accepts.'
+            # Authelia's storage key takes no `import`: its generations are drawn
+            # by `generate`, and its database opens only with the key it was
+            # encrypted under, which the escrow holds.
+            if label.name != escrow.AUTHELIA_STORAGE_KEY:
+                adopt = _leaf(
+                    escrow_verbs,
+                    'import',
+                    import_escrowed,
+                    help="escrow a value that already exists as this row's next generation",
+                    description=(
+                        "Take a secret that already exists and file it as this row's next generation, checked "
+                        'against the shape the row holds before anything is written. This is how a credential '
+                        'that predates the escrow is taken on without rotating it, and the next generation rather '
+                        'than a fixed first one so an import can never overwrite what is already filed. The value '
+                        'is read from standard input, never from an argument another process could read out of '
+                        'the process table. The ciphertext is a file to commit.'
+                    ),
                 )
-                _add_bundle_dir(adopt)
+                _ = adopt.add_argument(
+                    '--from-slot',
+                    action='store_true',
+                    help='read it from its workstation slot instead of standard input',
+                )
         else:
             recording = _leaf(
                 escrow_verbs,
@@ -2022,10 +2011,9 @@ def build_parser() -> argparse.ArgumentParser:
                     "certificate from the cluster's sealed-secrets controller with the kubeconfig in the physical "
                     "stack's state, seal the key with kubeseal for the Secret the Authelia server reads, bound to "
                     "its name and namespace, and write the ciphertext in the clear into the apps stack's config, "
-                    'reading it back. `import` seals in the same run; this is the step after a rebuild, after an '
-                    'import whose seal failed -- a second import would file the same key again -- and after a '
-                    '`generate` on an installation whose Authelia has no database yet. Refused, writing nothing, '
-                    'while nothing is escrowed. Every run writes fresh ciphertext. Then commit the config.'
+                    'reading it back. This is the step after a rebuild, and after a `generate` on an installation '
+                    'whose Authelia has no database yet. Refused, writing nothing, while nothing is escrowed. '
+                    'Every run writes fresh ciphertext. Then commit the config.'
                 ),
             )
             _add_bundle_dir(storage_seal)

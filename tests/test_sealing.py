@@ -1332,37 +1332,7 @@ def test_seal_hands_the_sealer_the_newest_generation_for_the_rows_secret_at_its_
         _ = unseal(kubeseal, key_pair, STORAGE_KEY, ciphertexts, name='authelia')
 
 
-def test_import_seals_the_value_the_registry_returns_not_the_one_it_was_handed(
-    stacks: Stacks,
-    sealer: sealing.Sealer,
-    kubeseal: str,
-    key_pair: KeyPair,
-    apps: PathPulumi,
-    vault: escrow.Vault,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The Secret the server reads and the ciphertext a recovery opens are one value.
-
-    A registry that files something other than what it was handed stands in
-    for every way the two could part; the sealed value follows the registry.
-    """
-    adopt = escrow.adopt
-
-    def files_otherwise(vault: escrow.Vault, label: str, secret: str) -> Path:
-        return adopt(vault, label, f'{secret}-as-filed')
-
-    monkeypatch.setattr(escrow, 'adopt', files_otherwise)
-    _ = apps
-
-    assert derived.authelia_storage_key_import(vault, _storage_key(1), sealer=sealer) == 1
-
-    (key,) = STORAGE_KEY.keys
-    sealed = unseal(kubeseal, key_pair, STORAGE_KEY, written(stacks, STORAGE_KEY))
-    assert sealed == {key: vault.recover(STORAGE_LABEL)}
-    assert sealed[key] != _storage_key(1)
-
-
-def test_seal_with_nothing_escrowed_refuses_naming_import_and_writes_nothing(
+def test_seal_with_nothing_escrowed_refuses_naming_generate_and_writes_nothing(
     stacks: Stacks, recorded: tuple[sealing.Sealer, RecordedKubeseal], apps: PathPulumi, vault: escrow.Vault
 ) -> None:
     sealer, run = recorded
@@ -1370,56 +1340,10 @@ def test_seal_with_nothing_escrowed_refuses_naming_import_and_writes_nothing(
     with pytest.raises(escrow.EscrowError) as refused:
         _ = derived.authelia_storage_key_seal(vault, sealer=sealer)
 
-    assert ('derived', STORAGE_ROW, 'import') in named_leaves(str(refused.value))
+    assert named_leaves(str(refused.value)) == [('derived', STORAGE_ROW, 'generate')]
     assert not run.seals()
     assert written(stacks, STORAGE_KEY) == {}
     assert not apps.plain and not apps.config
-
-
-def test_import_of_a_key_authelia_refuses_files_no_generation_and_seals_nothing(
-    recorded: tuple[sealing.Sealer, RecordedKubeseal], apps: PathPulumi, vault: escrow.Vault
-) -> None:
-    sealer, run = recorded
-
-    with pytest.raises(escrow.EscrowError):
-        _ = derived.authelia_storage_key_import(vault, 'too-short', sealer=sealer)
-
-    assert vault.registry.generations(STORAGE_LABEL) == []
-    assert not run.seals()
-    assert not apps.plain
-
-
-def test_import_into_an_apps_stack_that_does_not_exist_escrows_nothing(
-    recorded: tuple[sealing.Sealer, RecordedKubeseal], vault: escrow.Vault
-) -> None:
-    # A key escrowed with nowhere to seal it would be a recovery copy of a
-    # value nothing reads, and the re-run would file it a second time.
-    sealer, run = recorded
-
-    with pytest.raises(SlotRefused):
-        _ = derived.authelia_storage_key_import(vault, _storage_key(1), sealer=sealer)
-
-    assert vault.registry.generations(STORAGE_LABEL) == []
-    assert not run.seals()
-
-
-def test_a_seal_that_fails_after_the_import_sends_the_operator_to_seal_not_to_a_second_import(
-    stacks: Stacks, apps: PathPulumi, vault: escrow.Vault
-) -> None:
-    def refusing(args: Sequence[str], *, stdin: str | None) -> str:
-        _ = args, stdin
-        raise SlotRefused('kubeseal refused: the controller is restarting')
-
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=refusing)
-
-    with pytest.raises(SlotRefused) as refused:
-        _ = derived.authelia_storage_key_import(vault, _storage_key(1), sealer=sealer)
-
-    # The key is filed, so the repair is the verb that seals what is filed;
-    # a second import would file the same key again as generation 2.
-    assert vault.registry.generations(STORAGE_LABEL) == [1]
-    assert named_leaves(str(refused.value)) == [('derived', STORAGE_ROW, 'seal')]
-    assert not apps.plain
 
 
 # -- the writer keys ----------------------------------------------------------

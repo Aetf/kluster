@@ -1432,8 +1432,8 @@ ROWS: dict[str, Row] = {
         'Authelia storage encryption key',
         escrow.AUTHELIA_STORAGE_KEY,
         # The escrow copy is the recovery root, and the sealed copy is the one
-        # the server reads, sealed from the escrow by the row's own `import`
-        # and `seal` rather than by `sync`: a seal is a delivery, not a copy.
+        # the server reads, sealed from the escrow by the row's own `seal`
+        # rather than by `sync`: a seal is a delivery, not a copy.
         SealedSecret(conventions.sealed.AUTHELIA_STORAGE_KEY),
     ),
     'alert-webhook': _sealed_record('alert-webhook'),

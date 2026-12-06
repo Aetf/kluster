@@ -201,8 +201,7 @@ ANTHROPIC_API_KEY = Shape(
     'a Claude Console API key, which starts sk-ant-api', lambda value: value.strip().startswith('sk-ant-api')
 )
 #: The length alone: Authelia refuses a shorter key and takes any longer one,
-#: whatever its characters, so a key a predecessor drew some other way is
-#: imported as it stands.
+#: whatever its characters. `generate` holds its own draw to it.
 AUTHELIA_KEY = Shape(
     f'a key of at least {AUTHELIA_KEY_MINIMUM} characters, the shortest Authelia starts with',
     lambda value: len(value.strip()) >= AUTHELIA_KEY_MINIMUM,
@@ -550,9 +549,9 @@ def register() -> dict[str, Label]:
         Label(CA, "the state-backend CA's private key", Generated(pki.generate_ca_key), shape=PRIVATE_KEY),
         Label(ALERTMANAGER, 'the bearer token the issue-sync poller presents', Generated(_token)),
         # Drawn by `generate` on an installation with no database yet, and
-        # imported where a predecessor hands one over (§2.2). Its generations
-        # are the key's history: a backup taken under an earlier one opens
-        # with `recover --generation`.
+        # sealed from the escrow by `seal` (§2.2). Its generations are the
+        # key's history: a backup taken under an earlier one opens with
+        # `recover --generation`.
         Label(
             AUTHELIA_STORAGE_KEY,
             "Authelia's storage encryption key, which encrypts the second factors and OIDC data in its database",

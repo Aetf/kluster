@@ -276,8 +276,8 @@ _USERS = f'{DATA}/users.yaml'
 _DATABASE_FILE = 'db.sqlite3'
 _DATABASE = f'{DATA}/{_DATABASE_FILE}'
 
-#: The claim's base name, and its size in GiB: the legacy claim holds about a
-#: megabyte.
+#: The claim's base name, and its size in GiB: the users file and the database
+#: it holds come to about a megabyte.
 _CLAIM = 'storage'
 _CLAIM_GIB = 1
 

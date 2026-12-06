@@ -322,6 +322,13 @@
     database's server name is its name, and neither it nor a backed
     claim's repository carries a generation (§4.2, §4.3, §9's row for
     storage.md, slice 8; cluster/storage.md §5).
+*   **Updated:** 2026-12-05. Wave A1 has retired (migration.md §0 rule
+    3), and what served its move alone is gone:
+    `credentials derived authelia-storage-key import`, which §4.6 and
+    slice 49 name, and §3.5's stop made by hand and §3.6's rollback of
+    authelia, which migration.md §0 rule 1 no longer states. The body
+    keeps them as the design was made in. The row's verbs are credentials.md §4's, and the
+    portal has no way back (migration.md §0 rule 1).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
