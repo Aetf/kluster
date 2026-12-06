@@ -586,7 +586,9 @@ def as_the_pod(monitor: Recorder, name: str, reference: str, *, network: str) ->
         *(f'--cap-drop={capability.lower()}' for capability in security.get('capabilities', {}).get('drop', [])),
         *(['--security-opt=no-new-privileges'] if security.get('allowPrivilegeEscalation') is False else []),
         f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
-        # Each empty directory: one the kubelet makes every user's to write.
+        # Each mount, a directory every user may write: what the kubelet makes
+        # an empty directory, and a stand-in for the claim, whose root the
+        # pod's user writes as the pod's `fsGroup` (storage.md §2).
         *(f'--tmpfs={mount["mountPath"]}:mode=1777' for mount in container['volumeMounts']),
         *variables,
         reference,

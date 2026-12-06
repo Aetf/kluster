@@ -6,6 +6,16 @@ node (physical.md §2, storage.md §2). The class binds when a pod is scheduled,
 so the volume lands on that pod's node, and it reclaims `Delete`, with a
 volume's backup, where it has one, as the undo (storage.md §3.3).
 
+**A volume's root is root's, closed when it is made, and given to the group of
+the pod that mounts it** (storage.md §2). The helper's setup script makes the
+root `0700`, owned by root, and every class the provisioner serves hands out
+`local` volumes rather than `hostPath` ones (`VOLUME_TYPE_ANNOTATION`). The
+kubelet gives a `local` volume mounted read-write to the `fsGroup` of the pod
+that mounts it: the root's group becomes that group, and its mode gains the
+group's read, write and search bits and setgid, so a root made `0700` reads
+`2770`. It changes no owner and adds no other bit, so the root is open to that
+group alone. It does nothing with a pod's `fsGroup` on a `hostPath` volume.
+
 **A node volume is a pool of the same provisioner** (storage.md §6). Each row
 of `conventions.NODE_VOLUMES` gets a class of its own,
 `conventions.node_volume_class(row)`, whose pool is the row's mount, and the
@@ -23,10 +33,9 @@ create inside the kubelet's read-only `/var/mnt`, and the claim stays pending
 Such a class reclaims `Retain`, because the dataset is preserved rather than
 backed up and has no undo (storage.md §3.3); it names each claim's directory
 by its namespace and name (`pathPattern`), so that a claim made again under the
-same name finds its directory; and it hands out `local` volumes rather than
-`hostPath` ones (`defaultVolumeType`), whose path the kubelet checks at every
-start, so a volume that failed to mount leaves the pod pending instead of
-writing to the node's disk.
+same name finds its directory. A `local` volume's path is checked by the
+kubelet at every start, so a node volume that failed to mount leaves the pod
+pending instead of writing to the node's disk.
 
 Declared as resources rather than installed from a chart, after the release's
 own manifest at the pinned version: its upstream publishes no chart
@@ -223,7 +232,8 @@ class LocalPathProvisioner(Component, pulumi_type='kluster:local_path:LocalPathP
         self.storage_class = k8s.storage.v1.StorageClass(
             name,
             metadata=k8s.meta.v1.ObjectMetaArgs(
-                name=conventions.SC_LOCAL_PATH, annotations={DEFAULT_CLASS_ANNOTATION: 'true'}
+                name=conventions.SC_LOCAL_PATH,
+                annotations={DEFAULT_CLASS_ANNOTATION: 'true', VOLUME_TYPE_ANNOTATION: 'local'},
             ),
             provisioner=PROVISIONER,
             reclaim_policy='Delete',

@@ -494,8 +494,9 @@ def as_the_pod(monitor: Recorder, name: str, reference: str, *, network: str) ->
         '--security-opt=no-new-privileges',
         f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
         f'--group-add={int(context["fsGroup"])}',
-        # The claim: a directory the provisioner makes every user's to write,
-        # mounted as the container's declaration mounts it.
+        # The claim: a directory every user may write, a stand-in for the
+        # claim's root, which the pod's user writes as the pod's `fsGroup`
+        # (storage.md §2), mounted as the container's declaration mounts it.
         f'--tmpfs={data["mountPath"]}:mode=1777' + (',ro' if data.get('readOnly') else ''),
         *(f'--env={key}={value}' for key, value in expanded(container.get('env', []), PLAINTEXT).items()),
         *([f'--entrypoint={json.dumps(container["command"])}'] if 'command' in container else []),

@@ -308,10 +308,9 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
             automount_service_account_token=False,
             **self.cache.constraints.pod_fields(),
             termination_grace_period_seconds=_GRACE_SECONDS,
-            # The login's file is the group's to read alone. The claim's root
-            # is the group's after the first start, so the walk over the
-            # cache's files is not repeated at every start.
-            security_context=restricted_pod(USER, fs_group=USER, fs_group_change_policy='OnRootMismatch'),
+            # The login's file is the group's to read alone, and the claim's
+            # root opens to the group alone.
+            security_context=restricted_pod(USER, fs_group=USER),
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,

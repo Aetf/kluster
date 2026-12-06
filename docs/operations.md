@@ -764,7 +764,8 @@ replacement: §3.6, and §3.7 where no member is left.
     data path, VolSync's restic mover restoring the claim's copies, and
     the rebuild drills a destination's declaration once one exists, §4),
     and a claim under
-    `off` comes back empty and is derived again; NAS claims
+    `off` keeps its pod pending, its volume's directory gone with the
+    disk, until the claim is made again, empty, and derived again; NAS claims
     re-point untouched; BGP session re-establishes from the static IP
     in the config.
 

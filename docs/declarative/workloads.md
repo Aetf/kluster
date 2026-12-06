@@ -117,6 +117,13 @@ is held to no site, and on a control plane the class caps what the pod
 writes to the disk etcd shares (nodes.md §1.2). The `Claim` carries the
 annotation its pod takes (`pod_annotations`); a mover carries none.
 
+**A claim's root is its pod's group's, never its pod's own.** The pod
+states its `fsGroup`, which the root opens to (storage.md §2), and a
+user that is not root is not the root's owner, so it can neither own the
+root nor change its mode. An application that must own a directory, or hold one at a
+mode of its choosing, keeps it in a directory it creates inside its
+claim, never at the claim's root.
+
 **The calls.** The two calls are on the application base
 (`kluster.components.apps.storage`), and the class is a name:
 
@@ -135,7 +142,9 @@ annotation its pod takes (`pod_annotations`); a mover carries none.
     value, so a claim under a class with no key, and one under `off`
     with a key, do not type-check. `uid` is the user the workload runs
     as, which every mover of the claim runs as too, so that it reads and
-    writes the data as the workload does. `constraints` are the
+    writes the data as the workload does, and the `fsGroup` the
+    workload's pod and the movers state, so that the claim's root is
+    their one group's (storage.md §2). `constraints` are the
     workload's (`kluster.lib.k8s.Constraints`), the home site a NAS claim
     beside it forces included (`NasClaim.constraints`), and so is the
     hold of a GPU the pod requests (`GPU_HOLD`); the returned

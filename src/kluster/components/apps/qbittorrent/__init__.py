@@ -403,7 +403,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             # It finds no Service by the variables Kubernetes would hand it.
             enable_service_links=False,
             **self.profile.constraints.pod_fields(),
-            security_context=restricted_pod(USER),
+            security_context=restricted_pod(USER, fs_group=USER),
             init_containers=[
                 k8s.core.v1.ContainerArgs(
                     name='settings',

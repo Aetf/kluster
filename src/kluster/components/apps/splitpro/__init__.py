@@ -335,7 +335,7 @@ def _server(
         # states the constraints the claim and its movers were given.
         **receipts.constraints.pod_fields(),
         host_aliases=issuer_aliases(issuer),
-        security_context=restricted_pod(SPLITPRO_USER),
+        security_context=restricted_pod(SPLITPRO_USER, fs_group=SPLITPRO_USER),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(
