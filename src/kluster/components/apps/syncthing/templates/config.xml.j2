@@ -65,14 +65,14 @@
       <xattrFilter>
 {#- `security.*` is the namespace of the kernel's security modules, SELinux's
     label among them, which the kernel of the host that reads the file
-    assigns, and of file capabilities; an unprivileged syncthing sets none of
-    it on another host. The filter decides which attributes the folder reads
-    off its files, which are both the ones it announces and the ones it takes
-    a file to hold when it writes that file, so these stay out of both.
-    syncthing takes the first entry whose pattern matches a name and, once
-    the list holds an entry, refuses a name none matches, so the denial comes
-    first and `*` permits the rest. `*` matches no `/`, so a name that holds
-    one is refused as well.
+    assigns, and of file capabilities; an unprivileged syncthing sets it on
+    another host only where that host's own module lets it. The filter decides
+    which attributes the folder reads off its files, which are both the ones
+    it announces and the ones it takes a file to hold when it writes that
+    file, so these stay out of both. syncthing takes the first entry whose
+    pattern matches a name and, once the list holds an entry, refuses a name
+    none matches, so the denial comes first and `*` permits the rest. `*`
+    matches no `/`, so a name that holds one is refused as well.
 
     A folder of the instance holds these same entries or none. The pinned
     syncthing reads each folder of a configuration put whole to its REST
