@@ -33,7 +33,12 @@ if [ ! -f "$config" ]; then
     exit 0
 fi
 
-if ! yq --input-format xml -e '.configuration.device' "$config" >/dev/null; then
+# Only the check's exit status is read. It names an output format all the
+# same, because yq warns whenever it reads a file under a named input format
+# and no named output format. That format is YAML, which encodes whatever the
+# check selects: yq's XML encoder refuses a list, which is what an instance
+# holding more than one device selects.
+if ! yq --input-format xml --output-format yaml -e '.configuration.device' "$config" >/dev/null; then
     echo "yq reads no device in $config, which is no configuration syncthing wrote whole; refusing to merge over it" >&2
     exit 1
 fi
