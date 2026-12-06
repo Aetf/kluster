@@ -648,7 +648,10 @@ def test_a_row_in_the_website_co_host_carries_no_name_of_the_primarys_applicatio
         (routes.Exposure(routes=(routes.Route('photos', internet=routes.PROXIED, zones=web),)),)
     ) == {'photos'}
     assert _cohost_names_of_primary_applications(
-        (routes.Exposure(routes=(routes.Held(routes.Route('split', internet=routes.PROXIED, zones=cohost)),)),)
+        (
+            routes.Exposure(routes=(routes.Route('split', internet=routes.PROXIED),)),
+            routes.Exposure(routes=(routes.Held(routes.Route('split', internet=routes.PROXIED, zones=cohost)),)),
+        )
     ) == {'split'}
 
 

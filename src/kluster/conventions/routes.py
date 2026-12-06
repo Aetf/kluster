@@ -485,14 +485,13 @@ def unwrapped(row: RouteRow) -> Route | Passthrough | PortRedirect | Apex:
 #: §3.1); every other row arrives with its application's land.
 EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
     {
-        # The interface, through the proxy behind the portal's session, held
-        # while the legacy VPS serves its name. The peer port, at the
-        # balancer for a roaming device and at the LAN VIP for one at home,
-        # dialed at `syncapi`, its home side's name. The record is the
-        # discovery server's redirect's, since the name is cut with that
-        # server (rfc-008 §5.3).
+        # The interface, through the proxy behind the portal's session. The
+        # peer port, at the balancer for a roaming device and at the LAN VIP
+        # for one at home, dialed at `syncapi`, its home side's name. The
+        # name's record is the discovery server's redirect's, the one row by
+        # name on it.
         'syncthing': Exposure(
-            routes=(Held(Route('sync', internet=Proxied(Gate.SESSION))),),
+            routes=(Route('sync', internet=Proxied(Gate.SESSION)),),
             ports=(Port('syncthing', 22000, Transports.TCP_AND_UDP, internet=Balancer(), lan=Vip('syncapi')),),
         ),
         # The discovery server, on a port of its own at the balancer and at
@@ -500,20 +499,16 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # redirect to that port for a device that names the server with no
         # port (Aetf/kluster-ops#723). The redirect is the one row by name
         # on `syncapi`, so it publishes the name's record, which both raw
-        # ports are dialed at; it is held while the legacy VPS serves the
-        # name.
+        # ports are dialed at.
         'stdiscosrv': Exposure(
             routes=(
-                Held(
-                    PortRedirect(
-                        'syncapi',
-                        8443,
-                        internet=Direct(
-                            "the name's raw ports, the discovery server's and the peer port, which the proxy does "
-                            'not carry'
-                        ),
-                        lan=REWRITE,
-                    )
+                PortRedirect(
+                    'syncapi',
+                    8443,
+                    internet=Direct(
+                        "the name's raw ports, the discovery server's and the peer port, which the proxy does not carry"
+                    ),
+                    lan=REWRITE,
                 ),
             ),
             ports=(Port('stdiscosrv', 8443, Transports.TCP, internet=Balancer(), lan=Vip('syncapi')),),
@@ -529,14 +524,14 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # The portal, through the proxy and at home on `lan`
         # (`conventions.sso.portal_row`).
         'authelia': Exposure(routes=(Route('auth', internet=PROXIED, lan=REWRITE),)),
-        # Wave A2's applications by name, each through the proxy and held
-        # while the legacy VPS serves its name (rfc-008 §5.3): the expense
-        # splitter and the homeserver, each signing in through the portal
-        # with no gate of its own, and the WebDAV server, behind the portal's
-        # HTTP Basic for clients that cannot follow a redirect.
-        'splitpro': Exposure(routes=(Held(Route('split', internet=PROXIED)),)),
-        'matrix': Exposure(routes=(Held(Route('matrix', internet=PROXIED)),)),
-        'webdav': Exposure(routes=(Held(Route('dav', internet=Proxied(Gate.BASIC))),)),
+        # Wave A2's applications by name, each through the proxy (rfc-008
+        # §5.3): the expense splitter and the homeserver, each signing in
+        # through the portal with no gate of its own, and the WebDAV server,
+        # behind the portal's HTTP Basic for clients that cannot follow a
+        # redirect.
+        'splitpro': Exposure(routes=(Route('split', internet=PROXIED),)),
+        'matrix': Exposure(routes=(Route('matrix', internet=PROXIED),)),
+        'webdav': Exposure(routes=(Route('dav', internet=Proxied(Gate.BASIC)),)),
     }
 )
 

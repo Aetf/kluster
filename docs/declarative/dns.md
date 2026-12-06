@@ -453,7 +453,7 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     `unproxied` field, and `proxied` is derived from that rather than
     written beside it. The reasons are the census's, not lore in
     comments: large uploads (photos), ports and protocols the proxy does
-    not carry (matrix, syncthing), an address the edge cannot reach (the
+    not carry (the syncthing ports at `syncapi`), an address the edge cannot reach (the
     overlay block), and the anchors, each handing out an origin's address
     that the names aliased to it resolve through — a name is proxied when
     any record on its CNAME chain is, so a direct name is direct only
@@ -722,10 +722,9 @@ plane names:
 > `conventions.routes` holds the types and the census, `EXPOSURES`, and
 > the `dns`, `physical` and `k8s-base` stacks read it. `expose`, on the
 > `apps` stack's application base, emits everything below. The
-> `apps` program wires the mail relay, which has no row; the portal,
-> whose row is cut, so `apps` publishes its record; and Wave A2's
-> applications but the blog, whose rows are held, so `apps` publishes
-> none of theirs (§6).
+> `apps` program wires the mail relay, which has no row, and the
+> portal and Wave A2's applications but the blog, whose rows are cut,
+> so `apps` publishes their records (§6).
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers
