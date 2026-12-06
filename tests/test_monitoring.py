@@ -1957,10 +1957,16 @@ def _backup_jobs(run: Run) -> dict[str, dict[str, Any]]:
 def test_each_store_is_backed_up_hourly_from_its_own_claim_read_only(applied: Run) -> None:
     """The operator's claim of each store (`vmsingle-<object>`, `factory/vmsingle/vmsingle.go` L59-62), at two minutes.
 
-    Mounted read-only, so the job's pod lands on the store's node with the
-    claim and can write nothing there.
+    The job's pod lands on the store's node with the claim, and each of its
+    containers mounts the claim read-only, so it can write nothing there. The
+    pod states the stores' `fsGroup`: the kubelet gives a claim's root to
+    whichever pod mounts it first, so a backup's pod that mounts a new claim
+    ahead of its store leaves the root to the store's group.
     """
     jobs = _backup_jobs(applied)
+    (group,) = {
+        spec['securityContext']['fsGroup'] for spec in (_values(applied)['vmsingle']['spec'], _history(applied)['spec'])
+    }
     (history,) = applied.monitor.of_type(VM_SINGLE)
     chart_store = f'vmsingle-{conventions.MONITORING_NAMESPACE}-victoria-metrics-k8s-stack'
 
@@ -1971,7 +1977,11 @@ def test_each_store_is_backed_up_hourly_from_its_own_claim_read_only(applied: Ru
         assert every == ['*'] * 4, claim
         minutes.add(minute)
         pod = job['spec']['jobTemplate']['spec']['template']['spec']
-        assert all(it['persistentVolumeClaim']['readOnly'] for it in pod['volumes'] if 'persistentVolumeClaim' in it)
+        (volume,) = [it['name'] for it in pod['volumes'] if 'persistentVolumeClaim' in it]
+        mounts = [it for container in _pod_containers(job) for it in container['volumeMounts'] if it['name'] == volume]
+        assert mounts, claim
+        assert all(it['readOnly'] for it in mounts), claim
+        assert pod['securityContext']['fsGroup'] == group, claim
         assert job['spec']['concurrencyPolicy'] == 'Forbid'
     assert len(minutes) == len(jobs), 'two backups at one minute'
 

@@ -539,7 +539,11 @@ def claim(
         Namespace resource, since this is a plain name.
     :param uid: The user the workload runs as, and so every mover, which has
         to read and write the data as the workload does; the mover's group
-        and its volumes' group take the same number.
+        and its volumes' group take the same number. The claim's root opens
+        to the `fsGroup` of the pod that mounts it alone (cluster/storage.md
+        §2), so the workload's pod states this number as its `fs_group`
+        (`kluster.lib.k8s.restricted_pod`), and the workload and its movers
+        give the volume to one group.
     :param constraints: Every node constraint the workload is under: a pod
         that mounts a `nas_claim` beside this claim states its home site
         (`NasClaim.constraints`), a pod that mounts a second claim hands
@@ -966,15 +970,19 @@ def _repository(
 
 
 def _security_context(cls: Any, seccomp: Any, uid: int) -> Any:
-    """A VolSync mover's pod security context, which `restricted` admits, as the workload's user.
+    """A VolSync mover's pod security context, which `restricted` admits, as the workload's user, in the workload's `fsGroup`.
 
     `restricted_pod`'s fields, in the mover's own type: each of VolSync's
-    resources declares its own class for it, which `restricted_pod` does not build.
+    resources declares its own class for it, which `restricted_pod` does not
+    build. Its `fsGroup` opens the claim's root to the mover, and the root of
+    the restic cache VolSync makes for it, a claim nothing of ours reaches but
+    the mover's pod (cluster/storage.md §2).
     """
     return cls(
         run_as_user=uid,
         run_as_group=uid,
         fs_group=uid,
+        fs_group_change_policy='OnRootMismatch',
         run_as_non_root=True,
         seccomp_profile=seccomp(type='RuntimeDefault'),
     )

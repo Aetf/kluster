@@ -460,7 +460,7 @@ _STORE_CONSTRAINTS = kept(Keeper.VOLUME, 'its `local-path` claim is bound on the
 
 
 def _store_pod() -> dict[str, object]:
-    """What a store's pod carries: its claim's hold, and its containers in `conventions.ETCD_DISK_WRITER`, since its claim is `local-path`.
+    """What a store's pod carries: its claim's hold, its containers in `conventions.ETCD_DISK_WRITER`, since its claim is `local-path`, and its claim's group.
 
     A `local-path` claim binds on the node its store is first placed on,
     which may be a control plane, where the class caps what the store writes
@@ -468,10 +468,21 @@ def _store_pod() -> dict[str, object]:
     store to that node, which the scheduler reads from the volume, so the
     store states no affinity and runs at the held priority. The operator
     puts `podMetadata`'s annotations on the store's pod template.
+
+    The claim's root opens to the pod's `fsGroup` alone (cluster/storage.md
+    §2), and the restore's check reads the data directory as
+    `stores.BUCKET_USER`, so the pod's `fsGroup` is that user's number, the
+    one the store's backup pod states too (`stores.backup_pod`). The
+    operator renders `securityContext` as the pod's, and sets its own
+    container settings before it merges the restore's init containers, so
+    the check keeps its user (`build/security.go` L198-201 and
+    `internal/controller/operator/factory/vmsingle/vmsingle.go` L483-489 at
+    operator v0.74.0).
     """
     return {
         **_STORE_CONSTRAINTS.pod_fields_json(),
         'podMetadata': {'annotations': dict(writer_annotations(conventions.SC_LOCAL_PATH))},
+        'securityContext': {'fsGroup': stores.BUCKET_USER, 'fsGroupChangePolicy': 'OnRootMismatch'},
     }
 
 

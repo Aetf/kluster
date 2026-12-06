@@ -498,23 +498,29 @@ def restricted_pod(
     *,
     group: int | None = None,
     fs_group: int | None = None,
-    fs_group_change_policy: Literal['Always', 'OnRootMismatch'] | None = None,
 ) -> k8s.core.v1.PodSecurityContextArgs:
     """A pod's security context at `PodSecurity.RESTRICTED`: a non-root user, under the `RuntimeDefault` seccomp profile.
 
     `user` is the user the pod's containers run as, and their group unless
     `group` names another. Without it the image's user runs, and the kubelet
     refuses to start a container whose image runs as root; a container may
-    name its own (`restricted_container`). `fs_group` gives the pod's volumes
-    to that group, and `fs_group_change_policy` says when the kubelet walks a
-    volume to do it. The level's container half is `restricted_container`.
+    name its own (`restricted_container`). The level's container half is
+    `restricted_container`.
+
+    `fs_group` is the group the kubelet gives the pod's volumes to, and every
+    process of the pod runs in it. A claim's root opens to that group alone,
+    so a pod that mounts a claim states it (cluster/storage.md §2). The
+    kubelet walks a volume to give it only while the volume's root is not yet
+    the group's (`OnRootMismatch`), since nothing needs the walk: a claim's
+    root is root's and stays as the first mount left it, and a file made
+    inside it takes the group from its directory.
     """
     return k8s.core.v1.PodSecurityContextArgs(
         run_as_non_root=True,
         run_as_user=user,
         run_as_group=user if group is None else group,
         fs_group=fs_group,
-        fs_group_change_policy=fs_group_change_policy,
+        fs_group_change_policy=None if fs_group is None else 'OnRootMismatch',
         seccomp_profile=k8s.core.v1.SeccompProfileArgs(type='RuntimeDefault'),
     )
 

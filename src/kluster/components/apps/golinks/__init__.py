@@ -174,7 +174,7 @@ class Golinks(Component, pulumi_type='kluster:apps:Golinks'):
                         # It speaks HTTP to its clients alone, and never Kubernetes.
                         automount_service_account_token=False,
                         **self.data.constraints.pod_fields(),
-                        security_context=restricted_pod(USER),
+                        security_context=restricted_pod(USER, fs_group=USER),
                         containers=[
                             k8s.core.v1.ContainerArgs(
                                 name=NAME,

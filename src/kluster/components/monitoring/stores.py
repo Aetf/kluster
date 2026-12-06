@@ -11,8 +11,13 @@ downsamples nothing, so a subset kept for good needs an instance of its own.
 **Each store is copied hourly to the backup bucket by `vmbackup`**, from an
 instant snapshot of hard links to the store's immutable parts, under
 `conventions.backup.metrics_repo_path`: one CronJob per store, the two at
-different minutes, mounting the store's claim read-only, so the job's pod
-lands on the store's node with it. A copy taken file by file while the store
+different minutes, mounting the store's claim, so the job's pod lands on the
+store's node with it. Each of its containers that reads the claim mounts it
+read-only, and the pod states the store's pod's `fsGroup`, `BUCKET_USER`:
+the kubelet gives a claim's root to the group of whichever pod mounts it
+first, read-write, while no other pod has it mounted, so the claim's source
+is read-write and every pod of the claim states one group
+(cluster/storage.md §2). A copy taken file by file while the store
 merges and deletes its parts is not consistent, which is why it is not
 VolSync's. The snapshot is taken and deleted around `vmbackup` by steps of
 the job's own (`_snapshotted`), because `vmbackup` logs the address it takes
@@ -136,8 +141,9 @@ SHELL: Mapping[str, str] = templates.render_tree('kluster.components.monitoring'
 #: image's own, root: `nobody`, whose home the image's `/etc/passwd` gives as
 #: `/`, which rclone reads no file under, its configuration being its
 #: environment alone. A step writes to the work volume, which every user may,
-#: and reads the store's data directory, which `local-path` makes readable to
-#: every user.
+#: and reads the store's data directory as its group: the store's pod states
+#: this number as its `fsGroup`, which the claim's root opens to
+#: (cluster/storage.md §2).
 BUCKET_USER = 65534
 
 #: The bucket the stores are backed up to, as rclone addresses it under the
@@ -485,7 +491,7 @@ def _typed_container(container: Mapping[str, Any]) -> k8s.core.v1.ContainerArgs:
 def backup_pod(
     store: Store, *, images: Images, writer_secret: str, snapshot_key: tuple[str, str]
 ) -> k8s.core.v1.PodSpecArgs:
-    """The pod of `store`'s backup job: `vmbackup` of a snapshot of the claim, read-only, and around it the refusal to shrink.
+    """The pod of `store`'s backup job: `vmbackup` of a snapshot of the claim, mounted read-only, and around it the refusal to shrink.
 
     `writer_secret` is the Secret the writer key opens into, which every
     container that reaches the bucket reads it from. `snapshot_key` is the
@@ -518,9 +524,7 @@ def backup_pod(
     volumes = {
         DATA_VOLUME: k8s.core.v1.VolumeArgs(
             name=DATA_VOLUME,
-            persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                claim_name=store.workload, read_only=True
-            ),
+            persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(claim_name=store.workload),
         ),
         SHELL_VOLUME: k8s.core.v1.VolumeArgs(
             name=SHELL_VOLUME,
@@ -539,6 +543,9 @@ def backup_pod(
     mounted = {mount['name'] for step in steps for mount in step['volumeMounts']}
     return k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
+        security_context=k8s.core.v1.PodSecurityContextArgs(
+            fs_group=BUCKET_USER, fs_group_change_policy='OnRootMismatch'
+        ),
         init_containers=[_typed_container(it) for it in steps[:-1]],
         containers=[_typed_container(it) for it in steps[-1:]],
         volumes=[volume for name, volume in volumes.items() if name in mounted],

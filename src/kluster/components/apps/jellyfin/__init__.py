@@ -426,7 +426,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
             **self.data.constraints.pod_fields(),
             **self.gpu.pod_fields(),
             host_aliases=issuer_aliases(issuer),
-            security_context=restricted_pod(USER),
+            security_context=restricted_pod(USER, fs_group=USER),
             init_containers=[
                 # The runtime would create the parent of a mount inside the
                 # claim as root, and the server writes its marker there.

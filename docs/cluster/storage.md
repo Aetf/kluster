@@ -97,6 +97,48 @@ it outlives its node, which is why the class holds data an application
 replicates (CNPG), data VolSync backs up (§3.1), and data that can be
 derived again.
 
+**A volume's root is root's, closed when it is made, and given to the
+group of the pod that mounts it.** The provisioner's helper makes each
+root `0700`, owned by root, and every class it serves hands out `local`
+volumes (the annotation `defaultVolumeType`). The kubelet gives a `local`
+volume to the `fsGroup` of the pod that mounts it, at a read-write
+mount while no other pod has the volume mounted: the root's group
+becomes that group, and its mode gains the group's read, write and
+search bits and the set-group-ID bit, so the root reads `0:<group>
+2770`. It changes no owner and adds no other bit, so the root is open
+to that group and to no other user, and a workload that does not run as
+root cannot open it further. The kubelet does nothing with a pod's
+`fsGroup` on a `hostPath` volume, and a volume keeps its type for its
+life. A `local` volume's directory has to exist at every mount, so a
+claim whose directory was lost with its node, by any of the losses
+above, keeps its pod pending until the claim is made again.
+
+**Every pod that mounts a claim states its `fsGroup`**, the one
+statement that gives a root to its workload, whoever made the claim.
+Every pod of a claim states the same group, so whichever pod mounts it
+first gives the root to that group, and the order the pods come in does
+not matter:
+
+-   an application's pod, over a claim `claim` made, the number its
+    claim's movers run as (`claim`'s `uid`);
+-   each VolSync mover the same number, which also opens the restic
+    cache VolSync makes for a source, a claim nothing else of the
+    workload's reaches;
+-   a CNPG instance its operator's default, `26`;
+-   a monitoring store's pod and its hourly backup's pod `65534`, the
+    user the store's restore check reads the data directory as.
+
+A pod that does not run as root and states none is refused at its first
+write, by the root itself. The pods this repository builds state
+`OnRootMismatch`, so the kubelet walks a volume to give it only while
+its root is not yet the group's: a root stays as the first mount left
+it, and a file made inside it takes the group from its directory, so
+nothing needs the walk. A CNPG instance's pod states no policy, so the
+kubelet walks its volume at every start, and the instance sets its data
+directory's mode again itself before Postgres starts. Two workloads
+that run in one group are not separated by their roots; what separates
+them is that a pod sees only its own volumes.
+
 Per-workload selection is a two-axis decision — (1) does the data need
 to persist at all, (2) what performance does it need — then the data's
 character (working state vs fixed assets) picks the backing. The full

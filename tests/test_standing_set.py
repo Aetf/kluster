@@ -238,11 +238,18 @@ def test_a_node_volumes_class_admits_the_node_carrying_it_and_no_other(applied: 
     assert not _admits(topologies, {})
 
 
-def test_local_path_is_the_default_class_reclaims_delete_and_binds_on_scheduling(applied: Run) -> None:
-    """The class the configuration names, served by the provisioner the Deployment runs."""
+def test_local_path_is_the_default_class_hands_out_local_volumes_reclaims_delete_and_binds_on_scheduling(
+    applied: Run,
+) -> None:
+    """The class the configuration names, served by the provisioner the Deployment runs.
+
+    Its volumes are `local`, which the kubelet gives to the `fsGroup` of the
+    pod that mounts them; the type is read off the class's annotations at the
+    pinned release.
+    """
     storage_class = applied.inputs(STORAGE_CLASS, LOCAL_PATH)
 
-    assert storage_class['metadata']['annotations'] == {DEFAULT_CLASS: 'true'}
+    assert storage_class['metadata']['annotations'] == {DEFAULT_CLASS: 'true', 'defaultVolumeType': 'local'}
     assert storage_class['reclaimPolicy'] == 'Delete'
     assert storage_class['volumeBindingMode'] == 'WaitForFirstConsumer'
     # The release's default provisioner name, which the Deployment sets no other.

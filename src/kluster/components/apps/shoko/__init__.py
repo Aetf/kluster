@@ -258,7 +258,9 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
             # Kubernetes.
             automount_service_account_token=False,
             **self.configuration.constraints.pod_fields(),
-            security_context=restricted_pod(USER, group=GROUP),
+            # The claim's root opens to the group its movers run in, the
+            # user's number, which the pod is in beside its own.
+            security_context=restricted_pod(USER, group=GROUP, fs_group=USER),
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
