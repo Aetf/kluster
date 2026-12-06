@@ -255,6 +255,22 @@
     one member per export, not a structure with a `names()` method. The
     export set equals `set(PHYSICAL_OUTPUTS)`, and a name carried twice
     is refused when `conventions` is imported.
+*   **Updated:** 2026-12-06 — what the balancer checks, and what plain
+    HTTP answers. A backend set reads the layer the balancer chooses a
+    node for ([cluster/architecture.md](../cluster/architecture.md)
+    §3.2): a management port's set checks its own port over TCP, and
+    every other set, a Gateway port's or a raw row's, asks the node
+    check on the Gateways' `http` port and fails open
+    ([declarative/physical.md](../declarative/physical.md) §1). So §4.3's
+    "the balancer checks each listener's own port", §5.3's "The backend
+    set checks the row's port over TCP" and its refusal of a UDP-only
+    row, and slice 2's "checked over TCP, and refuses a UDP-only row" in
+    §14 no longer hold, and a row served on UDP alone is a `UDP`
+    listener. §5.2's HTTP listener "whose only route is a redirect to
+    HTTPS" holds on `lan-gw` and `media-gw`; on `internet-gw` it also
+    answers the node check's one path
+    ([declarative/cluster-infra.md](../declarative/cluster-infra.md)
+    §2).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

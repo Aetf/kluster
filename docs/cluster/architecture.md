@@ -239,9 +239,23 @@ Internet ingress is two layers, both free:
     (`conventions.routes.Balancer`), and the `physical` stack declares
     each one's listeners, because `apps` holds no OCI credential (§5.1,
     credentials.md §3): named after the port, every backend set
-    preserving the source and checking the port over TCP, and a port
-    served on both transports carried by one `TCP_AND_UDP` listener. A
-    raw port at the dedicated VIP has none.
+    preserving the source, and a port served on both transports carried
+    by one `TCP_AND_UDP` listener. A raw port at the dedicated VIP has
+    none.
+
+    **A health check reads the thing its layer chooses among, and
+    nothing behind it.** Whatever picks one of several candidates checks
+    that the candidate itself is up and can do its own part of the path,
+    its reach to where it hands traffic on included. Whether what stands
+    behind a candidate is healthy is read by the layer that chooses
+    there. Today's instances: the NLB chooses among the cloud nodes. A
+    set whose traffic the node answers itself, a management port's,
+    checks that port over TCP; a set whose traffic the node hands on, a
+    Gateway port's or a raw port's, asks the node's Gateway one question
+    that is answered from the home site, the node check, and fails open,
+    because a check that fails on all three nodes at once is no node's
+    fault (declarative/physical.md §1). Cilium and Envoy choose among a
+    Service's pods, by the readiness probes the pods declare.
 2.  **Cilium terminates on the node primary addresses — the on-the-wire
     forms.** OCI 1:1-NATs each public IPv4 to the VNIC's primary
     *private* IP (the interface never carries the public address), so

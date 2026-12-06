@@ -341,6 +341,13 @@
     `https://syncapi…` with no port, is read as a lookup of that device
     at the server, since both sides log an announcement at `DEBUG` alone (the
     lookup's form is operations.md §2.6's).
+*   **Updated:** 2026-12-06. §4.1's health check of the peer port is
+    not what is built: no check reaches the port or the pod. Every set
+    of a raw row asks each cloud node's Gateway the node check, which it
+    answers from the home site, and fails open, so with the worker down
+    every cloud node fails it on every such set and the balancer keeps
+    forwarding to all of them
+    ([declarative/physical.md](../declarative/physical.md) §1).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

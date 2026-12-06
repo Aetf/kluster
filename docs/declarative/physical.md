@@ -194,11 +194,35 @@ credential (`ci_zerotier_identity_physical`,
     the node it arrives at (rfc-007 §5.1); a raw Service's pods see the
     receiving node's address, which is that policy's cost
     (architecture.md §3.1).
-    Every set checks its port over TCP; a row served on TCP and UDP is
-    one `TCP_AND_UDP` listener, and a UDP-only row is refused until a
-    row can say what a UDP check sends. The row names and the
-    management and Gateway port fields are disjoint, and twice their
-    count fits the balancer's fifty listeners and fifty backend sets —
+    **Each set checks the layer the balancer chooses a node for**
+    (architecture.md §3.2), and what the node does with the port's
+    traffic decides which. A management port ends at a listener of the
+    node's own, its API server or its `apid`, so its set checks that
+    port over TCP: that listener is the whole of what the node must do,
+    it answers before Cilium exists, and TCP is as deep as the balancer
+    can read there: the API server answers an unauthenticated `/readyz`
+    with `401`. Every other port, a Gateway's or a raw row's, is handed
+    on to a pod that may run anywhere, so its set asks the node check
+    (cluster-infra.md §2): one HTTP request on the Gateways' `http` port
+    at `conventions.NODE_CHECK_PATH`, expecting `200`, which the node's
+    Gateway answers from the home site. A node that answers it has a
+    Gateway, a datapath and a path to the home site, and a node that
+    fails it is taken out of every such set, the raw rows' included,
+    after the retries OCI's checker makes by default. **Those sets fail
+    open** (`is_fail_open`), and every other set states that it fails
+    closed: with the worker or the home uplink down the check fails on
+    every cloud node, which is no node's fault, and a set that forwarded
+    to none would take what runs in the cloud off the internet with it.
+    What that gives up: while the check fails on every node, whatever
+    the cause — the home site down, the responder short, its route
+    unprogrammed — a cloud node that dies stays in rotation, losing the
+    connections it is handed until the check passes somewhere again.
+    Whether it is failing everywhere is read in the balancer's
+    backend-set health, which nothing here alerts on. A row served on
+    TCP and UDP is one `TCP_AND_UDP` listener, and a row served on UDP
+    alone a `UDP` one, its set asking the node check as every set of a
+    raw row does. The row names and the management and Gateway port
+    fields are disjoint, and twice their count fits the balancer's fifty listeners and fifty backend sets —
     invariants of the exposure census, held by its tests.
 -   **Buckets**: none on this provider. The installation's
     cluster-data bucket is the backup bucket, which lives on B2
@@ -515,10 +539,9 @@ machine_secrets
     installation does not use: the Hubble server, whose one client,
     Relay, is off, and mutual authentication, Cilium's WireGuard and
     `geneve`, which are off.
--   **Service ports.** A raw TCP/UDP LoadBalancer Service's traffic —
-    NLB health checks on backend ports included — is intercepted by
-    Cilium's BPF datapath at tc ingress *before* nftables and sent to a
-    backend, so it serves with no firewall entry, while an undeclared
+-   **Service ports.** A raw TCP/UDP LoadBalancer Service's traffic is
+    intercepted by Cilium's BPF datapath at tc ingress *before* nftables
+    and sent to a backend, so it serves with no firewall entry, while an undeclared
     port falls through to the host stack and hits the default-deny. For
     those Services per-service admission control *is* the KPR datapath,
     and machine config carries none of their ports. **A Gateway
@@ -528,7 +551,8 @@ machine_secrets
     opening admits them. **The Gateways' openings are derived from
     `conventions.GATEWAY_PORTS`**, the structure their listeners and the
     balancer's take, and never listed: each port is opened from anywhere,
-    over TCP, on every node. On a
+    over TCP, on every node, which admits the balancer's node check
+    (§1) from a source OCI does not publish. On a
     cloud node those ports are the internet's by design, and nothing on
     the host binds them but through the proxy; on the worker, the site
     gateway forwards none of them (physical/gateway.md §4.2). The
