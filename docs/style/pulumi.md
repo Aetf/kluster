@@ -503,6 +503,26 @@ own. An input of the target itself, as the control planes'
 `metadata.user_data` is, needs nothing more. The seed carries both
 options, each with its reason beside it.
 
+**A `ConfigMap` or Secret the program writes, for a container that
+reads it at its start and keeps running on what it read, is immutable
+and carries no stated name, and the pod names it by the resource's
+`metadata.name`** — the Kubernetes case of the input read only at
+creation. A change to its content is then a new object under a new
+name: the pod template that names it changes, and the workload rolls
+onto it inside the run. Under a stated name the provider deletes the
+object and creates it again, nothing in the template changes, and the
+pods keep what they started with. The one construction path of such a
+`ConfigMap` is `kluster.lib.k8s.immutable_config_map`, whose docstring
+holds the provider's mechanism. `reloader` is for a Secret a controller
+in the cluster writes, whose content the program never holds and which
+changes outside a run; as installed here it rolls on an update of an
+object and never on a create. A workload carries the annotation of
+`reloader` only where it reads such a Secret. A reader that ends, a
+CronJob's pod or an entry of `initContainers`, reads the object as it
+is at its next start, and a reader that follows the object, as a
+sidecar loading by label does, needs no roll: neither is a container
+that keeps running on what it read.
+
 **A resource with a stated physical name, on a target that refuses a
 second object under one name or adopts the existing one, is replaced
 delete-first.** Create-before-delete asks the target to hold two objects
@@ -657,4 +677,8 @@ The architecture reviewer's standing questions, for the review stage
     the container can be scheduled onto, or does the declaration say
     which it does not cover and why that is acceptable
     ([cluster/nodes.md](../cluster/nodes.md) §4.4)?
+-   Does every `ConfigMap` or Secret the program writes for a container
+    that keeps running on what it read at its start carry no stated
+    name, and does a workload carry the annotation of `reloader` only
+    for a Secret a controller writes?
 -   Do the comments say anything the code already says?

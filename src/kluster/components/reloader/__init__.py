@@ -1,4 +1,20 @@
-"""Reloader: rolls a workload when a ConfigMap or Secret it reads changes.
+"""Reloader: rolls a workload when a Secret it reads is updated in place.
+
+Reloader watches the ConfigMaps and Secrets that an annotated workload reads,
+and rolls the workload when one of them is updated and its data differs from
+what it was. As installed here it acts on an update alone: the chart's
+`reloadOnCreate` is left off, so an object created, or deleted and created
+again under its name, rolls nothing, and an update made while its pod is not
+running is never seen.
+
+What the installation relies on it for is a Secret a controller in the
+cluster writes, whose content the program never holds and which changes
+outside a run: one the sealing controller unseals, one cert-manager renews,
+one a database operator writes. Each is updated in place. Configuration the
+program writes reaches its pods by name instead
+(`kluster.lib.k8s.immutable_config_map`), so a workload carries Reloader's
+annotation only where it reads such a Secret (style/pulumi.md, "Resources and
+their contents").
 
 One of the small standing set the legacy cluster proved, with no ordering
 constraint beyond the CNI (declarative/cluster-infra.md §1, item 8).

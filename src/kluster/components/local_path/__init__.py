@@ -50,7 +50,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.lib import templates
-from kluster.lib.k8s import LooserLevel, PodSecurity, namespace
+from kluster.lib.k8s import LooserLevel, PodSecurity, immutable_config_map, namespace
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -248,12 +248,10 @@ class LocalPathProvisioner(Component, pulumi_type='kluster:local_path:LocalPathP
 
         # Read by name, through the API, once at start: the provisioner's
         # configuration and the helper pod's template, and the helper's scripts
-        # the provisioner mounts into each helper pod. Autonamed, so a changed
-        # configuration is a new ConfigMap and the Deployment, which names it,
-        # rolls onto it.
-        self.config = k8s.core.v1.ConfigMap(
+        # the provisioner mounts into each helper pod.
+        self.config = immutable_config_map(
             name,
-            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=self.namespace.metadata.name),
+            namespace=self.namespace.metadata.name,
             data=dict(
                 templates.render_tree(
                     __name__,

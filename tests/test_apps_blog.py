@@ -25,7 +25,7 @@ import pytest
 import pytest_asyncio
 from apps_blog import CLIENT, EXPOSURE, ZONES, declare
 from exposure_fronts import zone_id
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import NODES, schedulable
 
 from kluster import conventions
@@ -56,7 +56,7 @@ CLIENT_DOCUMENT = '/.well-known/matrix/client'
 
 
 async def _declared(exposure: Exposure) -> Recorder:
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
         _ = declare(exposure)
     return monitor
@@ -98,7 +98,7 @@ def server_configuration(monitor: Recorder) -> str:
     (mount,) = [it for it in container(monitor, 'server')['volumeMounts'] if it['mountPath'] == '/etc/nginx/conf.d']
     (volume,) = [it for it in pod_of(monitor)['volumes'] if it['name'] == mount['name']]
     (config_map,) = [
-        it.inputs for it in monitor.of_type(CONFIG_MAP) if it.inputs['metadata']['name'] == volume['configMap']['name']
+        it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == volume['configMap']['name']
     ]
     ((text,),) = [config_map['data'].values()]
     return text
@@ -118,7 +118,7 @@ def served_documents(monitor: Recorder) -> dict[str, Any]:
     """Each document the server reads from its documents' ConfigMap, by its path under the documents' root, parsed."""
     (volume,) = [it for it in pod_of(monitor)['volumes'] if it['name'] == 'documents']
     (config_map,) = [
-        it.inputs for it in monitor.of_type(CONFIG_MAP) if it.inputs['metadata']['name'] == volume['configMap']['name']
+        it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == volume['configMap']['name']
     ]
     return {f'/{item["path"]}': json.loads(config_map['data'][item['key']]) for item in volume['configMap']['items']}
 

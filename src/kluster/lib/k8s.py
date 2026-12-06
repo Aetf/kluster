@@ -3,8 +3,9 @@
 What both stacks need: checking the kubeconfig their Kubernetes provider is
 opened with and reading when its client certificate expires, installing a pinned upstream chart with its objects created in
 the order they need (`kluster.lib.install_order`), reaching into what one
-rendered, creating a namespace at its Pod Security level, declaring a
-SealedSecret in the shape
+rendered, creating a namespace at its Pod Security level, declaring the
+ConfigMap a running container reads at its start (`immutable_config_map`),
+declaring a SealedSecret in the shape
 [declarative/cluster-infra.md](../../docs/declarative/cluster-infra.md) §1.1
 fixes -- for a row of the sealed census, from the row -- labeling a
 Service into a Cilium load-balancer pool, and stating the constraints on the
@@ -98,6 +99,7 @@ __all__ = (
     'client_certificate_expiry',
     'find_rendered',
     'helm_chart',
+    'immutable_config_map',
     'in_denied_space',
     'kept',
     'kubeconfig_from',
@@ -1022,6 +1024,48 @@ def _port_range(
 ) -> crds.cilium.v2.CiliumNetworkPolicySpecsEgressDenyToPortsPortsArgs:
     return crds.cilium.v2.CiliumNetworkPolicySpecsEgressDenyToPortsPortsArgs(
         port=str(first), end_port=last if last > first else None, protocol=protocol
+    )
+
+
+def immutable_config_map(
+    resource_name: str,
+    *,
+    namespace: pulumi.Input[str],
+    data: Mapping[str, pulumi.Input[str]],
+    opts: pulumi.ResourceOptions | None = None,
+) -> k8s.core.v1.ConfigMap:
+    """A ConfigMap whose content never changes, under a name the provider generates.
+
+    For a container that reads its configuration at its start and keeps
+    running on what it read. The pod names the object by this resource's
+    `metadata.name`, the one name it has, so a change of `data` reaches the
+    pod through its template:
+
+    -   The provider replaces an immutable ConfigMap whose data changes,
+        whatever `enableConfigMapMutable` says, so the object never changes
+        under its name, and the API server refuses an edit by hand.
+    -   With no stated name, the replacement is created under a new
+        generated name before the old object is deleted. The pod template
+        that names it changes with it, so the workload rolls onto the new
+        content inside the run, which waits for the rollout, and the old
+        object stays until the pods that read it are gone.
+
+    Under a stated name the provider deletes the object and creates it
+    again, nothing in the pod template changes, and the pods keep what
+    they read at their start: a controller that rolls a workload on an
+    update of what it reads, as Reloader does, sees no update either.
+
+    :param resource_name: The logical name, which carries the declaring
+        component's name. It is also the prefix of the generated name.
+    :param namespace: Where the object lands.
+    :param data: Key to content.
+    """
+    return k8s.core.v1.ConfigMap(
+        resource_name,
+        metadata=k8s.meta.v1.ObjectMetaArgs(namespace=namespace),
+        immutable=True,
+        data=dict(data),
+        opts=opts,
     )
 
 

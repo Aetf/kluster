@@ -50,6 +50,7 @@ from kluster.lib.k8s import (
     Memory,
     Resources,
     at_home,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
 )
@@ -124,14 +125,13 @@ class NodeCheck(Component, pulumi_type='kluster:cilium:NodeCheck'):
         behind = self.child_opts(depends_on=list(after))
         metadata = k8s.meta.v1.ObjectMetaArgs(name=_NAME, namespace=conventions.GATEWAY_NAMESPACE)
 
-        self.configuration = k8s.core.v1.ConfigMap(name, metadata=metadata, data={_CONF: _CONFIGURATION}, opts=behind)
+        # The server reads it at its start.
+        self.configuration = immutable_config_map(
+            name, namespace=conventions.GATEWAY_NAMESPACE, data={_CONF: _CONFIGURATION}, opts=behind
+        )
         self.deployment = k8s.apps.v1.Deployment(
             name,
-            metadata=k8s.meta.v1.ObjectMetaArgs(
-                name=_NAME,
-                namespace=conventions.GATEWAY_NAMESPACE,
-                annotations={'reloader.stakater.com/auto': 'true'},
-            ),
+            metadata=metadata,
             spec=k8s.apps.v1.DeploymentSpecArgs(
                 replicas=1,
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(_LABELS)),
@@ -145,14 +145,15 @@ class NodeCheck(Component, pulumi_type='kluster:cilium:NodeCheck'):
                         containers=[_server(image)],
                         volumes=[
                             k8s.core.v1.VolumeArgs(
-                                name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=_NAME)
+                                name='config',
+                                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=self.configuration.metadata.name),
                             ),
                             k8s.core.v1.VolumeArgs(name='tmp', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs()),
                         ],
                     ),
                 ),
             ),
-            opts=self.child_opts(depends_on=[*after, self.configuration]),
+            opts=behind,
         )
         self.service = k8s.core.v1.Service(
             name,
