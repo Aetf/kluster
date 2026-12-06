@@ -29,13 +29,14 @@ handed the providers, its sealed values, and, where it is exposed, its
     (`kluster.components.apps.exposure.public_records`).
 
 The applications wired are Wave A1's, the mail relay and the portal
-(rfc-008 §5.2), and Wave A2's but the blog: the expense splitter, the
+(rfc-008 §5.2), and Wave A2's: the blog, the expense splitter, the
 homeserver, the NAS's syncthing instance with the WebDAV server beside it,
 and the discovery server (rfc-008 §5.3). An application that signs in
 through the portal is handed its client of `conventions.sso.CLIENTS`, which
 is named after it as its row of `conventions.routes.EXPOSURES` is, and the
-portal's issuer. A sealed value is a plain value of this stack's
-configuration, under the one key `conventions.sealed.CONFIG_KEY`, read out
+portal's issuer; the blog is handed the homeserver's client, which the
+Matrix delegation it serves names. A sealed value is a plain value of this
+stack's configuration, under the one key `conventions.sealed.CONFIG_KEY`, read out
 per value by its census row or its ported Secret
 (`kluster.lib.k8s.sealed_ciphertext`) and handed to the component that
 declares it (rfc-007 §6.2); one the stack does not hold stops the run,
@@ -64,6 +65,7 @@ import pulumi_random as random
 from kluster import conventions
 from kluster.components.apps import Fronts, authelia, exim, matrix, splitpro, syncthing
 from kluster.components.apps.authelia import Authelia
+from kluster.components.apps.blog import blog
 from kluster.components.apps.exim import Exim
 from kluster.components.apps.exposure import published_once
 from kluster.components.apps.matrix import Matrix
@@ -83,6 +85,7 @@ from kluster.lib.versions import versions
 #: `conventions.routes.EXPOSURES`.
 EXIM = 'exim'
 AUTHELIA = 'authelia'
+BLOG = 'blog'
 SPLITPRO = 'splitpro'
 MATRIX = 'matrix'
 SYNCTHING = 'syncthing'
@@ -131,7 +134,7 @@ async def main() -> None:
 
     exposures = conventions.routes.EXPOSURES
     published_once(
-        exposures[application] for application in (AUTHELIA, SPLITPRO, MATRIX, SYNCTHING, WEBDAV, STDISCOSRV)
+        exposures[application] for application in (AUTHELIA, BLOG, SPLITPRO, MATRIX, SYNCTHING, WEBDAV, STDISCOSRV)
     )
     issuer = conventions.sso.issuer(exposures[AUTHELIA])
     (discovery,) = exposures[STDISCOSRV].ports
@@ -157,6 +160,14 @@ async def main() -> None:
             spot_restore=spot_restore,
             # The namespaces of the routes the program wires behind a gate.
             gated=(syncthing.NAME, webdav.NAME),
+            fronts=fronts,
+            opts=opts,
+        ),
+        blog(
+            exposure=exposures[BLOG],
+            matrix=_client(MATRIX),
+            image=versions.image['static-site'],
+            sync=versions.image['static-site-git-sync'],
             fronts=fronts,
             opts=opts,
         ),
