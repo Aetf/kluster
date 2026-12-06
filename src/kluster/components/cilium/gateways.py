@@ -2,7 +2,10 @@
 
 Every Gateway answers the same base listeners (rfc-007 §5.2): one HTTPS listener per
 served zone, on that zone's wildcard with that zone's certificate, and one HTTP
-listener whose only route is a redirect to HTTPS. The ports are
+listener, whose routes are the Gateways' own: the redirect to HTTPS, which
+matches every path, and on `internet-gw` the node check's, which matches
+`conventions.NODE_CHECK_PATH` exactly and so outranks the redirect there, and
+which a responder at the home site answers (`node_check`). The ports are
 `conventions.GATEWAY_PORTS`, the same structure the node firewall opens for
 them (physical.md §2) and the balancer forwards, so a port moved there moves
 all three.
@@ -177,7 +180,8 @@ def bare_listener(label: str) -> str:
     return f'http-{label}'
 
 
-#: The plain HTTP listener, which the redirect off plain HTTP attaches to.
+#: The plain HTTP listener, which the redirect off plain HTTP attaches to, and
+#: on `internet-gw` the node check's route (`node_check`).
 HTTP_LISTENER = 'http'
 
 
@@ -299,9 +303,10 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
             ),
         }
 
-        # Plain HTTP is answered with a redirect and nothing else: the HTTP
-        # listener admits routes from the Gateways' own namespace alone, and
-        # this is the one route there.
+        # The redirect off plain HTTP matches every path: the HTTP listener
+        # admits routes from the Gateways' own namespace alone, and the one
+        # other route there is the node check's on `internet-gw`, whose exact
+        # path outranks this match (`node_check`).
         self.redirect = crds.gateway.v1.HTTPRoute(
             f'{name}-https-redirect',
             metadata=k8s.meta.v1.ObjectMetaArgs(name='https-redirect', namespace=conventions.GATEWAY_NAMESPACE),

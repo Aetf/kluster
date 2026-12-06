@@ -1073,8 +1073,9 @@ All decided behavior from architecture.md §3, expressed as config:
     definition, and every zone a route or an apex of the exposure census
     names, held or not (`conventions.routes.served_zones`, which the
     DNS-01 token's scope reads too) — on the zone's wildcard, terminating
-    with the zone's certificate, and one HTTP listener whose only route
-    is a redirect to HTTPS. **An HTTPS listener offers HTTP/2 ahead of
+    with the zone's certificate, and one HTTP listener, whose routes are
+    the Gateways' own: the redirect to HTTPS, which matches every path,
+    and on `internet-gw` the node check's (below). **An HTTPS listener offers HTTP/2 ahead of
     HTTP/1.1 in the TLS handshake, and Envoy speaks HTTP/2 to a backend
     only where the backend's Service port names it in `appProtocol`**:
     the chart's `gatewayAPI.enableAlpn` and
@@ -1088,7 +1089,7 @@ All decided behavior from architecture.md §3, expressed as config:
     balancer forwards. A route attaches to the HTTPS listeners from a
     namespace carrying `conventions.routes.ROUTE_LABEL`, which
     `allowedRoutes` selects on, and from no other; the HTTP listener
-    admits only its own namespace, where the redirect is the one route.
+    admits only its own namespace, which holds those two routes alone.
     Two more kinds of listener are derived from the exposure census,
     each only where a row asks for it (rfc-008 §4.1): an **apex
     listener** on `internet-gw` for each zone an `Apex` names, HTTPS on
@@ -1119,6 +1120,31 @@ All decided behavior from architecture.md §3, expressed as config:
     restarted: the operator copies a referenced TLS Secret into Cilium's
     secrets namespace whenever it changes, and the agent pushes it to
     Envoy over SDS.
+-   **The node check**: a health check of a cloud node, which
+    `internet-gw` answers from the home site
+    (`components.cilium.node_check`), for the balancer to ask of each
+    node; what each backend set checks is physical.md §1. It is one HTTP
+    request at the node's own address, on the Gateways' `http` port, at
+    one path, `conventions.NODE_CHECK_PATH`, for any host. It arrives at a Gateway
+    port, so the datapath hands it to the node's Envoy (physical.md §2),
+    which forwards it to a responder held at the home site through the
+    tunnel KubeSpan carries, the path every request to a pod at home takes.
+    So a `200` says three things of the node: its Gateway answers, its
+    datapath forwards, and its path to the home site carries the request
+    and the reply. What carries it is a second `HTTPRoute` on
+    `internet-gw`'s HTTP listener, matching the path exactly, which the
+    Gateway API ranks ahead of the redirect's match of every path; every
+    other path there, and every path on `lan-gw` and `media-gw`, is the
+    redirect. The responder is the stock static server under a pin of
+    its own, `versions:image-node-check`, answering every request with
+    `200` and writing no line per request. A policy selecting it admits
+    `ingress`, the identity what a Gateway forwards arrives with, on its
+    port, and nothing else. The path is as public as the redirect beside
+    it: anyone may ask it and learn that the cluster is up, and nothing
+    behind it holds state. The responder is a held pod, at the class of
+    §1 item 11, so these objects are a component of their own beside
+    Cilium's, installed behind that class, rather than children of the
+    Gateways.
 -   **Egress Gateway**: not enabled. It refuses to start without BPF
     masquerading, which on this platform brings the legacy host-routing
     switch with it (Datapath, above). Nothing needs it: hath, the one

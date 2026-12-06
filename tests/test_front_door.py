@@ -15,7 +15,8 @@ value the stack declares sealed in, the DNS-01 token among them -- twice
     from what the census asks.
 
 Literals written here are the upstream projects' contracts: the Gateway API's
-address type and listener protocols, cert-manager's issuer kind.
+address type, listener protocols, redirect filter and path match type,
+cert-manager's issuer kind.
 """
 
 from __future__ import annotations
@@ -64,6 +65,9 @@ BARE_LABEL = 'short'
 #: The label of the moved run's redirect, and the raw port it sends a client to.
 REDIRECT_LABEL = 'hop'
 REDIRECT_PORT = 9443
+
+#: The redirect off plain HTTP, as the Gateway API spells the filter.
+REDIRECT = {'type': 'RequestRedirect', 'requestRedirect': {'scheme': 'https', 'statusCode': 301}}
 
 #: The moved run's census: the installation's, one route in a second zone,
 #: on `internet` and rewritten on `lan`, with an apex there, and a bare name.
@@ -163,6 +167,11 @@ def _http(gateway: dict[str, Any]) -> dict[str, Any]:
 def _bare(gateway: dict[str, Any]) -> list[dict[str, Any]]:
     """The HTTP listeners on a bare label."""
     return [it for it in _protocol(gateway, 'HTTP') if 'hostname' in it]
+
+
+def _filters(route: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every filter of every rule of a route."""
+    return [it for rule in route['spec']['rules'] for it in rule.get('filters', [])]
 
 
 # -- The certificates ------------------------------------------------------------
@@ -318,26 +327,50 @@ def test_a_route_attaches_to_the_https_listeners_only_from_a_namespace_carrying_
             }, name
 
 
-def test_plain_http_is_answered_with_a_redirect_to_https_alone(applied: Run) -> None:
-    """The HTTP listener admits routes from the Gateways' own namespace, and the one route there redirects.
+def test_plain_http_is_answered_with_the_redirect_and_on_internet_gw_with_the_node_check(applied: Run) -> None:
+    """The HTTP listener admits the Gateways' own namespace alone, where the redirect matches every path.
 
-    The namespace carries no route label, so the redirect attaches to no HTTPS
-    listener, and an application's route, in a namespace of its own, attaches
-    to no HTTP listener.
+    The program declares two routes, both there: the redirect, and the node
+    check's, on `internet-gw` alone, which matches its one path exactly and
+    forwards it to a Service of that namespace. So `lan-gw` and `media-gw`
+    answer the redirect alone, and neither route attaches anywhere else. The namespace carries no route label, so
+    neither attaches to an HTTPS listener, and an application's route, in a
+    namespace of its own, attaches to no HTTP listener.
     """
     gateways = _gateways(applied)
-    (route,) = [it.inputs for it in applied.monitor.of_type(HTTP_ROUTE)]
+    services = {
+        (it.inputs['metadata']['namespace'], it.inputs['metadata']['name']): it.inputs
+        for it in applied.monitor.of_type('kubernetes:core/v1:Service')
+    }
     namespaces = {
         it.inputs['metadata']['name']: it.inputs for it in applied.monitor.of_type('kubernetes:core/v1:Namespace')
     }
+    routes = [it.inputs for it in applied.monitor.of_type(HTTP_ROUTE)]
+    (redirect,) = [it for it in routes if REDIRECT in _filters(it)]
+    (node_check,) = [it for it in routes if it is not redirect]
 
-    assert route['metadata']['namespace'] == conventions.GATEWAY_NAMESPACE
-    assert sorted((ref['name'], ref['sectionName']) for ref in route['spec']['parentRefs']) == sorted(
+    assert sorted((ref['name'], ref['sectionName']) for ref in redirect['spec']['parentRefs']) == sorted(
         (name, _http(gateway)['name']) for name, gateway in gateways.items()
     )
-    (rule,) = route['spec']['rules']
+    (rule,) = redirect['spec']['rules']
+    assert 'matches' not in rule
     assert 'backendRefs' not in rule
-    assert rule['filters'] == [{'type': 'RequestRedirect', 'requestRedirect': {'scheme': 'https', 'statusCode': 301}}]
+    assert rule['filters'] == [REDIRECT]
+
+    assert [(ref['name'], ref['sectionName']) for ref in node_check['spec']['parentRefs']] == [
+        (conventions.GATEWAY_INTERNET, _http(gateways[conventions.GATEWAY_INTERNET])['name'])
+    ]
+    assert 'hostnames' not in node_check['spec']
+    (rule,) = node_check['spec']['rules']
+    assert rule['matches'] == [{'path': {'type': 'Exact', 'value': conventions.NODE_CHECK_PATH}}]
+    assert 'filters' not in rule
+    (backend,) = rule['backendRefs']
+    assert 'namespace' not in backend
+    service = services[(conventions.GATEWAY_NAMESPACE, backend['name'])]
+    assert backend['port'] in {port['port'] for port in service['spec']['ports']}
+
+    for route in (redirect, node_check):
+        assert route['metadata']['namespace'] == conventions.GATEWAY_NAMESPACE
     for name, gateway in gateways.items():
         assert _http(gateway)['allowedRoutes']['namespaces'] == {'from': 'Same'}, name
     labels = namespaces[conventions.GATEWAY_NAMESPACE]['metadata']['labels']

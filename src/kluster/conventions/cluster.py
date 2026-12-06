@@ -351,7 +351,8 @@ class GatewayPorts(NamedTuple):
     """The ports every Gateway listens on, over TCP, which three declarations agree on.
 
     The Gateways' own and no application's: each Gateway answers its HTTPS
-    listeners on one and redirects plain HTTP off the other (rfc-007 §5.2).
+    listeners on one and redirects plain HTTP off the other (rfc-007 §5.2),
+    `internet-gw` answering the node check there too (`NODE_CHECK_PATH`).
     The balancer forwards both to every cloud node, always, since the
     Gateways answer there and nowhere else on the internet; the node firewall
     opens both, since a Gateway's packets are handed up the host's stack to
@@ -363,11 +364,23 @@ class GatewayPorts(NamedTuple):
     """
 
     http: int
-    """Answered with a redirect to HTTPS and nothing else."""
+    """Answered with a redirect to HTTPS, but for `NODE_CHECK_PATH` on `internet-gw`."""
     https: int
 
 
 GATEWAY_PORTS = GatewayPorts(http=80, https=443)
+
+#: The path of the node check: a health check of a cloud node, asked as an
+#: HTTP request at the node's own address on `GATEWAY_PORTS.http`.
+#: `internet-gw` answers it there, for any host, by forwarding it to a
+#: responder held at the home site, so a `200` says the node's Gateway
+#: answers, its datapath forwards, and its path to the home site carries the
+#: request and the reply. Every other path on that port, and every path on
+#: `lan-gw` and `media-gw`, is the redirect to HTTPS. It is public, as the
+#: redirect beside it is: anyone may ask it, and learn that the cluster is up.
+#: It is the question for the balancer to ask of each cloud node; what each of
+#: its backend sets checks is physical.md §1.
+NODE_CHECK_PATH = '/kluster-node-check'
 
 SC_LOCAL_PATH = 'local-path'
 #: The class a NAS claim's static PersistentVolume and its claim name, which no

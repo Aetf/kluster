@@ -16,6 +16,8 @@ part where its parts are installed separately -- each handed what it is
 installed behind; those edges are the dependency chain that lets one `up`
 converge from an empty cluster. Cilium's BGP session is such a part: its
 password is a sealed value and the sealing controller is installed behind
+Cilium. The node check `internet-gw` answers is another:
+its responder is a held pod, and the class it runs at is installed behind
 Cilium. What every component shares — installing a pinned chart,
 creating a namespace at its Pod Security level, sealing a secret, labeling a
 Service into a load-balancer pool — is in `kluster.lib.k8s`.
@@ -64,8 +66,8 @@ pin in `Pulumi.yaml`'s `config:` block, which renovate moves
 `versions:manifest-<name>` pin, the volume snapshot definitions a
 `versions:source-<name>` pin and the images a component runs beside a chart,
 local-path-provisioner's two, the monitoring stack's history store, backups,
-restores and OCI pull, the etcd snapshot, its restore-verify and the state
-table's upkeep, `versions:image-<name>` pins; a component installs what the program reads
+restores and OCI pull, the etcd snapshot, its restore-verify, the state
+table's upkeep and the node check's responder, `versions:image-<name>` pins; a component installs what the program reads
 through `kluster.lib.versions` and hands it. The custom resources are written
 against `sdks/crds`, which `mise x -- uv run update_crds` regenerates from the
 same pins, but for the VictoriaMetrics operator's, whose classes the type check
@@ -85,7 +87,7 @@ from kluster.components.backup.etcd import EtcdRestoreVerify, EtcdSnapshots
 from kluster.components.backup.snapshots import SnapshotDefinitions
 from kluster.components.backup.volsync import VolSync
 from kluster.components.certificates import CertManager
-from kluster.components.cilium import BgpSession, Cilium, internet_pool_members
+from kluster.components.cilium import BgpSession, Cilium, NodeCheck, internet_pool_members
 from kluster.components.coredns import CoreDnsPerSite
 from kluster.components.gpu import IntelGpuPlugin, NodeFeatureDiscovery
 from kluster.components.local_path import LocalPathProvisioner
@@ -159,6 +161,9 @@ async def main() -> None:
     # The class a held pod names, which the API server refuses a pod for
     # until it exists: a component that declares a held pod is behind it.
     held = HeldPriority('held-priority', after=[cilium], opts=opts)
+    # The Gateways' answer to the node check, whose responder is held at the
+    # home site, so it is behind the class too.
+    _ = NodeCheck('node-check', image=versions.image['node-check'], after=[cilium, held], opts=opts)
     # Talos' own CoreDNS objects, patched rather than taken over; the rollout
     # the Deployment's patch waits for needs the CNI.
     _ = CoreDnsPerSite('coredns', after=[cilium], opts=opts)
