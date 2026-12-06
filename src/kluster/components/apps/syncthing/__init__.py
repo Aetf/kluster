@@ -64,12 +64,14 @@ path the instance syncs is that user's. The instance and its init container run
 as `USER` below, which owns what they write in the claim and which the claim's
 movers run as.
 
-The images are `syncthing/syncthing`, pinned as `versions:image-syncthing`,
-and `mikefarah/yq`, pinned as `versions:image-syncthing-config`, which runs the
-merge. Neither image config names a numeric user, so the pod states one, as the
-namespace's `restricted` level requires. syncthing's entrypoint drops to its
-own user only when it starts as root, and run as any other user it runs the
-binary as that user.
+The images are syncthing as this repository builds it from the upstream
+release (`docker/syncthing.Containerfile`), pinned as
+`versions:image-syncthing`, and `mikefarah/yq`, pinned as
+`versions:image-syncthing-config`, which runs the merge. Neither image config
+names a numeric user, so the pod states one, as the namespace's `restricted`
+level requires. syncthing's entrypoint, upstream's, drops to its own user only
+when it starts as root, and run as any other user it runs the binary as that
+user.
 
 The WebDAV server is `kluster.components.apps.syncthing.webdav`.
 """
@@ -272,13 +274,13 @@ _GOMEMLIMIT = '256MiB'
 
 #: What the instance asks for and is held to. These figures, `_GOMEMLIMIT`
 #: with them, hold for an image whose SQLite allocates from an allocator that
-#: returns memory: a build of syncthing in this repository's image workflow,
-#: which `versions:image-syncthing` names before syncthing lands. The
-#: upstream image's SQLite allocates from Zig's libc `malloc`, which never
-#: unmaps a small slab (syncthing#10913), so its memory outside the Go heap
-#: grows with SQLite's work and no limit holds it.
+#: returns memory: the build `versions:image-syncthing` names, linked with
+#: musl's `malloc` (`docker/syncthing.Containerfile`). Upstream's image links
+#: SQLite with Zig's libc `malloc`, which never unmaps a small slab
+#: (syncthing#10913), so on it the memory outside the Go heap grows with
+#: SQLite's work and no limit holds it.
 #:
-#: On that image, the memory outside the Go heap is SQLite's page caches: a
+#: On the pinned image, the memory outside the Go heap is SQLite's page caches: a
 #: main database and one per folder, each with up to six idle connections at
 #: SQLite's default 2000 KiB, about 12 MiB a folder. The limit has room for the Go
 #: heap at `_GOMEMLIMIT`, those caches and the runtime, about 400 to 450 MiB

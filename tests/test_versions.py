@@ -579,7 +579,6 @@ SCHEMES = {
     'registry.k8s.io/git-sync/git-sync': Scheme(('v4.7.1', 'v4.8.0')),
     'ghcr.io/oss-apps/splitpro': Scheme(('v2.0.3', 'v2.1.0')),
     'ghcr.io/continuwuity/continuwuity': Scheme(('v26.8.1', 'v26.9.0')),
-    'docker.io/syncthing/syncthing': Scheme(('2.0.16', '2.1.0')),
     'docker.io/mikefarah/yq': Scheme(('4.53.6', '4.54.1')),
     'docker.io/sigoden/dufs': Scheme(('v0.46.0', 'v0.47.0')),
     'docker.io/syncthing/discosrv': Scheme(('2.0.16', '2.1.0')),
@@ -637,6 +636,13 @@ SCHEMES = {
     'ghcr.io/aetf/seedwatch': Scheme(
         ('20260828-c274a39-0123456789ab', '20261026-7d51de8-ba9876543210'),
         ('20260828-c274a39-6e487678e078-arm64',),
+    ),
+    # syncthing's tag is the upstream release it is built from and the
+    # fingerprint of its build, beside a tag per architecture of each build.
+    # Most of its releases are patches, the update the global `patch` block
+    # drops unless a rule turns it back on.
+    'ghcr.io/aetf/syncthing': Scheme(
+        ('2.1.2-129e35b5cbd3', '2.1.3-0123456789ab'), ('2.1.2-129e35b5cbd3-amd64', '2.1.2-129e35b5cbd3-arm64')
     ),
     'ghcr.io/aetf/pgcron-cnpg': Scheme(
         ('17.10-standard-trixie-8850f6aa8e37', '17.11-standard-trixie-0123456789ab'),
