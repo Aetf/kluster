@@ -5,7 +5,8 @@ by tests — and one only the `dns` program decides and declares from, so it is
 data in this area rather than a convention (style/pulumi.md, dns.md §1). What
 is here is what has nothing to co-locate with: mail, site verifications,
 certificate authority authorization, the family zones, the anchors, and the
-apex/`www` pair a web server rather than an application serves.
+web origin: each website zone's apex, which no application's row can publish,
+and the parked zones' apex and `www`, which the legacy VPS answers.
 
 **The unit is the block: records that appear together, in every zone of one
 set.** The zone set belongs to the block rather than to the record, which is
@@ -21,17 +22,19 @@ moved are beside their application in the `apps` stack (dns.md §1). This
 module reads `legacy.py` for the retiring VPS's address and anchor name, so
 that both retire with the module that empties at Wave F.
 
-The one block whose contents another stack decides is the cluster anchors:
-their labels, families, TTLs and comments are here with the rest of the
-census, and the three addresses behind them come across the `dns` stack's one
-StackReference. The overlay block reaches no other stack — it is derived from
-the roster in `conventions`, the same table `physical` admits members by, and
-a roster entry carries the member's address itself.
+Two blocks carry addresses another stack decides: the cluster anchors, and
+the website zones' apex, which answers at the balancer's addresses because a
+zone apex cannot alias the anchor that carries them. Their labels, families,
+TTLs and comments are here with the rest of the census, and the three
+addresses behind them come across the `dns` stack's one StackReference. The
+overlay block reaches no other stack — it is derived from the roster in
+`conventions`, the same table `physical` admits members by, and a roster entry
+carries the member's address itself.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 import pulumi
@@ -267,18 +270,18 @@ def _anchor_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
 
 
 #: Every record that belongs to no application, one row per block, with the
-#: zone set in the first column. The anchors are the one block missing: their
-#: addresses are the program's to supply, so they are added by `blocks`.
+#: zone set in the first column. The blocks whose addresses the program
+#: supplies, the website zones' apex and the anchors, are added by `blocks`.
 BASE_RECORDS: tuple[Block, ...] = (
-    # The apex and `www`, answered by a web server rather than by an
-    # application. Every zone of both sets below carries the pair and something
-    # answers for it; the sets stay separate because what answers differs and
-    # the parked one is retiring. The apex is an address rather than an alias
-    # because a zone apex cannot be a CNAME (dns.md §2).
+    # The parked zones' web origin: the apex and `www`, addressed at the legacy
+    # VPS, whose catch-all answers them. They retire with the machine rather
+    # than being repointed, since neither zone holds anything for the cluster
+    # to serve (dns.md §2). The apex is an address rather than an alias
+    # because a zone apex cannot be a CNAME.
     Block(
-        (*conventions.WEB_ZONES, *conventions.PARKED_ZONES),
+        conventions.PARKED_ZONES,
         (
-            a('@', legacy.IP_ARCHVPS, comment='web origin; repoints to kluster.hosts at migration'),
+            a('@', legacy.IP_ARCHVPS, comment='web origin; retires with the legacy VPS'),
             cname('www', legacy.ANCHOR_ARCHVPS),
         ),
     ),
@@ -306,7 +309,8 @@ BASE_RECORDS: tuple[Block, ...] = (
     # website and stops there: it carries no application name and could not
     # carry one, because every application here holds one SSO cookie domain
     # and registers its redirect URIs against its own host names. Everything
-    # else it carries is a shared block, or a name of its own the legacy VPS
+    # else it carries is a shared block, the website's `www`, which the
+    # website's row publishes from `apps`, or a name of its own the legacy VPS
     # serves, which is that application's block in `legacy.py` and goes with
     # its migration.
     Block(
@@ -351,6 +355,34 @@ BASE_RECORDS: tuple[Block, ...] = (
 )
 
 
+#: Both families of the website's apex say the same thing to a reader of the
+#: Cloudflare dashboard, so they say it in the same words.
+WEBSITE_APEX_COMMENT = 'web origin: the balancer, as kluster.hosts; an apex cannot be a CNAME'
+
+
+def _website_apex(anchor_records: Iterable[Record]) -> tuple[Record, ...]:
+    """The website zones' web origin: the apex, a copy of the cluster anchor's address records.
+
+    The apex is the one name of the website that no row publishes: a zone apex
+    cannot be a CNAME (dns.md §2), so where every other name aliases
+    `kluster.hosts`, the apex carries that anchor's records' types and
+    contents, and nothing else can: it has no address of its own to name, and
+    it answers in exactly the families the anchor does. It is proxied, as the
+    website is, and its TTL is the edge's. Its `www` is a row's
+    (`conventions.routes`), which `apps` publishes.
+    """
+    return tuple(
+        Record(label='@', type=record.type, content=record.content, comment=WEBSITE_APEX_COMMENT)
+        for record in anchor_records
+        if record.label == conventions.ANCHOR_CLUSTER
+    )
+
+
 def blocks(*, anchors: AnchorAddresses) -> tuple[Block, ...]:
-    """The base census, with the anchors the program supplies the addresses of."""
-    return (*BASE_RECORDS, Block(conventions.PRIMARY_ONLY, _anchor_records(anchors)))
+    """The base census, with the blocks whose addresses the program supplies: the website's apex and the anchors."""
+    anchor_records = _anchor_records(anchors)
+    return (
+        *BASE_RECORDS,
+        Block(conventions.WEB_ZONES, _website_apex(anchor_records)),
+        Block(conventions.PRIMARY_ONLY, anchor_records),
+    )

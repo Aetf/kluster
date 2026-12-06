@@ -317,12 +317,14 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     low TTLs, and one clause names where an address may sit outside it:
     **where the name cannot be an alias**. That is structural rather than
     an exception granted: a zone apex cannot be a CNAME, so the web
-    origin every website zone carries is an apex `A` and so is
-    jiahui.love's. `base.py` says the same beside the literals. A
-    website's `Apex` row in the exposure census (§5) publishes no record
-    of its own: its record is this web origin, and the census holds each
-    apex row's zone to one. New
-    anchors:
+    origin's apex is an address. In the website zones it is an `A` and an
+    `AAAA` carrying the cluster anchor's own two addresses, which the
+    program supplies as it supplies the anchor's; in the parked zones it
+    is an `A` at the legacy VPS, and so is jiahui.love's apex. `base.py`
+    says the same beside the records. A website's `Apex` row in the
+    exposure census (§5) publishes no record of its own: its address is
+    this web origin, and the census holds each apex row's zone to one.
+    New anchors:
     `kluster.hosts` → the NLB, an A *and* an AAAA because the load
     balancer is dual-stack and serves every port it forwards on both
     families (architecture.md §3.2, physical.md §1), and
@@ -347,12 +349,13 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     anchor `archvps.hosts` is in the primary zone alone for the same
     reason: every CNAME that names the VPS, in every zone, targets that
     one record, and it retires with the machine.
-    Declaring the anchors reaches across a StackReference and nothing
-    else in this stack does, and each address is checked where it is
-    read: one `physical` has not published, or one that is not an
+    Declaring the anchors, and the website zones' apex that carries the
+    cluster anchor's addresses, reaches across a StackReference and
+    nothing else in this stack does, and each address is checked where
+    it is read: one `physical` has not published, or one that is not an
     address of its record's family, stops the run naming the output, in
     a preview and an update alike. All three names are exported by
-    `physical`, so what stands between the anchors and a value is
+    `physical`, so what stands between those records and a value is
     `physical`'s own apply, and `dns` runs after it.
     Publishing the AAAA is not the same as it working — that the
     balancer answers on the address is the NLB's dual-stack
@@ -722,10 +725,10 @@ plane names:
 > `conventions.routes` holds the types and the census, `EXPOSURES`, and
 > the `dns`, `physical` and `k8s-base` stacks read it. `expose`, on the
 > `apps` stack's application base, emits everything below. The
-> `apps` program wires the mail relay, which has no row; the portal
-> and Wave A2's applications but the blog, whose rows are cut, so
-> `apps` publishes their records; and the blog, whose `www` is held and
-> whose apexes publish no record, so `apps` publishes none for it (§6).
+> `apps` program wires the mail relay, which has no row; and the portal
+> and Wave A2's applications, whose rows are cut, so `apps` publishes
+> their records: the blog's `www` among them, while its apexes publish
+> no record, since each is the web origin's (§2, §6).
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers
@@ -819,7 +822,7 @@ which names are gated, and a gated name's home side is answered ungated
 record of this stack still points its name at the legacy VPS: by the
 VPS's address or its anchor (`legacy.IP_ARCHVPS`,
 `legacy.ANCHOR_ARCHVPS`), in an application's block of `legacy.py` or
-in the web origin's pair. A held
+in the parked zones' web origin. A held
 row's route attaches to its Gateways and publishes no record and no
 rewrite, and neither does a VIP host that a held row shares, so the
 name keeps resolving where the legacy VPS publishes it while the new
@@ -945,14 +948,16 @@ does not yet: `mon`, the monitoring dashboard, which is in use, and `bt`,
 which the host qbittorrent claims when it migrates. Each names that owner
 in its header, which is what says it is waiting rather than orphaned.
 
-Base records import wholesale into the `dns` stack early — note the
-**base records that themselves reference the VPS**: the shared web origin
-block — the apex and `www` of unlimited-code.works,
-unlimitedcodeworks.xyz, peifeng.phd and ucw.phd — plus `jiahui.love`'s
-apex, which is the same record declared in the family zone rather than a
-fifth member of the block. The served pair repoints to `kluster.hosts`
-when the site behind it moves; the parked pair's records go with the
-machine instead (§2). None may still reference `archvps.hosts` when the
+Base records import wholesale into the `dns` stack early. **The web
+origin is two blocks, split by what answers.** In the website zones,
+unlimited-code.works and unlimitedcodeworks.xyz, the cluster serves the
+blog: the web origin is the apex alone, an `A` and an `AAAA` at the
+balancer's addresses (§2), and `www` is the blog's row, which `apps`
+publishes (§5). In the parked zones, peifeng.phd and ucw.phd, it is the
+apex and `www`, the **base records that themselves reference the VPS**,
+beside `jiahui.love`'s apex, which is the same record declared in the
+family zone. The parked pair goes with the machine rather than being
+repointed (§2). None may still reference `archvps.hosts` when the
 VPS retires (migration.md Wave F checks this). The DNSControl repo
 retired with a pointer commit at the zones' cutover and is archived
 (the old-tracker rule, migration.md §0; sources-of-truth.md, row R1).

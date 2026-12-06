@@ -54,7 +54,7 @@ VOLUME = 'kubernetes:core/v1:PersistentVolume'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 
 
-#: The blog as its land declares it, `www` still held by the legacy VPS.
+#: The blog's shape with `www` held: a row whose name a legacy record holds.
 HELD = Exposure(routes=(Apex(BLOG_ZONES), Held(Route('www', internet=PROXIED, zones=BLOG_ZONES))))
 
 #: The doors: one apex, and two names in another zone, each with a directory
@@ -107,7 +107,7 @@ async def blog() -> Recorder:
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def held() -> Recorder:
-    """The blog's shape with `www` held, as the land declares it before the cut."""
+    """The blog's shape with its `www` row held."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
         _ = declare_blog(exposure=HELD)

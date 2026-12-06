@@ -45,7 +45,7 @@ HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 
 
-#: The same, `www` held by the legacy VPS, as the land declares it.
+#: The same, with `www` held: the shape of a row whose name a legacy record holds.
 HELD = Exposure(routes=(Apex(ZONES), Held(Route('www', internet=PROXIED, zones=ZONES))))
 
 
@@ -70,7 +70,7 @@ async def declared() -> Recorder:
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def held() -> Recorder:
-    """The blog with `www` held, as the land declares it."""
+    """The blog with its `www` row held."""
     return await _declared(HELD)
 
 
@@ -240,7 +240,7 @@ def test_each_row_reaches_the_sites_service_at_internet_gw_ungated(declared: Rec
 
 
 def test_www_is_published_in_each_zone_once_its_row_is_the_blogs(declared: Recorder, held: Recorder) -> None:
-    """The cut's rows publish `www` in each zone; the land's publish none while the legacy VPS holds the name; the apex is `dns`'s in both."""
+    """A released `www` row publishes `www` in each zone; a held one publishes none; the apex is `dns`'s in both."""
     published = {(it.inputs['zoneId'], it.inputs['name']) for it in declared.of_type(RECORD)}
 
     assert published == {(zone_id(zone), f'www.{zone}') for zone in ZONES}

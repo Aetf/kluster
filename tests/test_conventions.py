@@ -1283,9 +1283,9 @@ def test_the_census_with_every_held_row_cut_publishes_each_name_once_with_one_an
 
 # A row on `internet` is held exactly while the `dns` stack points its name at
 # the legacy VPS (rfc-008 §3.3): by its address or its anchor, in an
-# application's block of `legacy.py` or in the web origin's pair. A row on a
-# home Gateway alone publishes nothing to collide with such a record, and is
-# never held.
+# application's block of `legacy.py` or in the parked zones' web origin. A
+# row on a home Gateway alone publishes nothing to collide with such a
+# record, and is never held.
 
 
 def _points_at_the_vps(blocks: Iterable[Block]) -> set[tuple[str, str]]:
