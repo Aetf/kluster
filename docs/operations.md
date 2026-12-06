@@ -386,9 +386,9 @@ preview with `denydefaultprovider not registered`.
     defaults' attribute filter entries or none, since its interface saves
     a folder whose entries differ with another folder's (the comment on
     the filter in the component's `templates/config.xml.j2`). Once `Copy`
-    copies the entries, that constraint is removed with both its
-    statements: that comment's paragraph on it, and the sentence on the
-    filter in the component's docstring.
+    copies the entries, that constraint is removed with its statements:
+    this paragraph, that comment's paragraph on it, and the sentence on
+    the filter in the component's docstring.
 
 ## 3. Node replacement and resize runbooks (census)
 

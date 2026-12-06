@@ -20,15 +20,15 @@ and folders, which it does not hold, stay as the instance keeps them, which is
 where the interface edits them. A folder's attribute filter there holds the
 rendered defaults' entries or none: the pinned syncthing saves a folder whose
 entries differ with another folder's, and the defaults with them (the comment
-on the filter in `templates/config.xml.j2`, operations.md §2.6). A device on `retired_devices` leaves the
-device list and every folder's list on each start. A device the instance marks
-as an introducer adds a retired device back on its next connection if it
-still lists it, and the entry then stays until the pod next starts. An
-instance with no configuration yet takes the rendered one as its initial
-state. A configuration file that holds no device is refused, and the pod does
-not start: every configuration syncthing writes holds the instance's own, and
-yq reads a file cut short or emptied as nothing, which a merge would replace
-with no device and no folder.
+on the filter in `templates/config.xml.j2`, operations.md §2.6). A device on
+`retired_devices` leaves the device list and every folder's list on each start.
+A device the instance marks as an introducer adds a retired device back on its
+next connection if it still lists it, and the entry then stays until the pod
+next starts. An instance with no configuration yet takes the rendered one as
+its initial state. A configuration file that holds no device is refused, and
+the pod does not start: every configuration syncthing writes holds the
+instance's own, and yq reads a file cut short or emptied as nothing, which a
+merge would replace with no device and no folder.
 
 **The interface's API key goes with the replaced part.** The instance's
 `<gui>` is the rendered one, which names no key, and syncthing writes none into
