@@ -316,10 +316,12 @@
     signals alert between soaks too.
 *   **Updated:** 2026-12-05. §3.6's rollback after the land releases
     in state each resource the land declared protected before the
-    revert, and a backed claim's restic repository takes a land
-    generation, raised by a land retried after a revert as a database's
-    server name is (§4.2, `conventions.volsync_repo_path`). The
-    database's generation is its land generation (§3.6, §4.3).
+    revert, and hides every prefix the land wrote to the backup bucket
+    once the revert's apply has deleted the namespace, so a land
+    retried after a revert backs up to the first land's paths: a
+    database's server name is its name, and neither it nor a backed
+    claim's repository carries a generation (§4.2, §4.3, §9's row for
+    storage.md, slice 8; cluster/storage.md §5).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -753,7 +755,7 @@ slices of §10 carry them.
 | Where it fails | The rollback |
 | --- | --- |
 | Before the land merges | Revert the stop in kluster-code; nothing here changed |
-| After the land, before the cut | Release in state every resource the land declared protected, which a revert's `up-apps` cannot delete: a protected claim, a backed claim's restic password and a database's CNPG `Cluster`, each with `mise x -- pulumi state unprotect --stack apps --yes '<urn>'`, its URN read from `mise x -- pulumi stack --stack apps --show-urns`, as the last step before the revert's apply, since an apply of `apps` in between sets the protection again. Then revert the land: `apps` deletes the workload and those resources, and no record or rewrite was ever published. Then revert the stop |
+| After the land, before the cut | Release in state every resource the land declared protected, which a revert's `up-apps` cannot delete: a protected claim, a backed claim's restic password and a database's CNPG `Cluster`, each with `mise x -- pulumi state unprotect --stack apps --yes '<urn>'`, its URN read from `mise x -- pulumi stack --stack apps --show-urns`, as the last step before the revert's apply, since an apply of `apps` in between sets the protection again. Then revert the land: `apps` deletes the workload and those resources, and no record or rewrite was ever published. Then revert the stop. Then hide what the land wrote to the backup bucket, each backed claim's repository and each database's archive, once the apply of the revert has deleted the namespace (cluster/storage.md §5) |
 | After the cut | Revert the cut in one merge, so that the row is held again, and its legacy records are back in the same commit, as §3.3's relation requires. Its first run fails in `up-dns`, on Cloudflare's refusal to recreate a record beside the application's, while `up-k8s-base` and `up-apps`, which run whatever that result, delete the application's record. A re-run of the chain then recreates the legacy record. Then revert the stop |
 | After a growth of the worker | The window reversed (§6.4), before the legacy application can start |
 
@@ -771,16 +773,16 @@ back.** Rule 1's rollback restarts the legacy application on its own
 data, which the stop left intact, and that is the rollback's cost for
 each application with state; each wave names its own.
 
-**A database or a backed claim whose land is reverted is landed again
-under a new generation.** Its first land archived to the bucket, and
-barman refuses to archive into a server's path that already holds an
-archive; emptying it would hide the first attempt's archive (a delete is
-a hide here, storage.md §4), so the retry's cluster takes the next
-land generation of its server name instead (§4.3). A backed claim's first
-land initialized its restic repository under the password the revert
-deleted, and restic opens a repository under that password alone, so
-the retry's claim takes the next land generation of its repository's
-path (§4.2).
+**A land retried after a revert backs up to the first land's paths.**
+The first land's repositories and archives hold nothing the rollback
+restores, since the rollback restarts the legacy application on its own
+data. Neither store starts on a path that holds one: restic opens a
+repository only under the password that initialized it, which the revert
+deleted, and barman archives a new cluster only where no archive is
+listed. So the rollback hides every prefix the land wrote, and the retry
+initializes the same paths (§4.2, §4.3). A hide is how the bucket deletes
+(storage.md §4), so the first land's backups stay stored until its
+lifecycle rule purges them.
 
 --------------------------------------------------------------------------------
 
@@ -1659,8 +1661,9 @@ canary cluster-infra.md §2 requires lands with Authelia's component
 *   **A class** emits, beside the claim, a VolSync `ReplicationSource`
     with the restic mover and `copyMethod: Direct`, since `local-path`
     has no snapshots, scheduled by the class, to the repository at
-    `conventions.volsync_repo_path`, whose land generation a land
-    retried after a revert raises (§3.6). It generates the repository's
+    `conventions.volsync_repo_path`, which a land retried after a
+    revert initializes again once its rollback has hidden the first
+    land's repository (§3.6). It generates the repository's
     password into state, as credentials.md §3 says it does, and its
     repository Secret is a SealedSecret under the claim's base name that
     carries the namespace's sealed writer key (§4.6) with the password
@@ -1844,9 +1847,9 @@ barman plugin, with the legacy credential ported as a namespace-wide
 ciphertext (§4.6) — migration.md §3's "barman restore, not dump/restore
 reinvention", against the store the legacy cluster actually writes. The
 recovery runs once, at the land; the cluster then archives to the
-backup bucket under the new layout, with its server name carrying its
-land generation, so that a land retried after a revert archives to a path of
-its own (§3.6). The legacy store is read by nothing after the cut.
+backup bucket under the new layout, with its own name as its server
+name, and a land retried after a revert archives to the same path once its
+rollback has hidden the first land's archive (§3.6). The legacy store is read by nothing after the cut.
 Whether the plugin recovers a backup that the legacy in-tree archiver
 wrote is a live reading (immich's, §5.6).
 
@@ -2945,7 +2948,7 @@ worker has given the memory back. **New rule**, landing in migration.md
 | [declarative/physical.md](../declarative/physical.md) | physical.md §1: the reserved address on the node's primary private address, and no secondary address, from §5.4. physical.md §2: the node volume's label, which its class's allowed topology matches, from §4.2. physical.md §6: a claim made with the volume unmounted stays pending, from §4.2 |
 | [declarative/cluster-infra.md](../declarative/cluster-infra.md) | cluster-infra.md §1.1: the writer keys' channel, from §4.6. cluster-infra.md §2: the canary as built with authelia, the apex listeners, a pod's device and route MTU and the discovery mode, from §4.1 and §5.2. cluster-infra.md §3: the `mon` route and the Cloudflare provider of `k8s-base`, from §5.5 |
 | [credentials.md](../credentials.md) | credentials.md §3: the operations handler's overlay member and its webhook at Home Assistant's overlay address, `HAOS_DEPLOY_WEBHOOK_URL` gone with `deploy.yml`'s own alert, the alert webhook as Home Assistant's own address, the writer keys' sealed delivery, the zones token's `k8s-base` target, the legacy sealing key's row, from §4.6 and §5.5. credentials.md §4: the seal of the writer keys from `physical`'s state, and the sentence on a new volume, from §4.6 |
-| [cluster/storage.md](../cluster/storage.md) | storage.md §2: the two kinds of claim and `cloud-block-<row>`, from §4.2. storage.md §3.1: a move by `rsync-tls`, from §4.2. storage.md §3.3: `off` has no undo, from §4.2. storage.md §6: a node volume as a `local-path` pool, from §4.2. storage.md §5: one database instance, its server name's generation, and the restore drill in place, from §4.3 |
+| [cluster/storage.md](../cluster/storage.md) | storage.md §2: the two kinds of claim and `cloud-block-<row>`, from §4.2. storage.md §3.1: a move by `rsync-tls`, from §4.2. storage.md §3.3: `off` has no undo, from §4.2. storage.md §6: a node volume as a `local-path` pool, from §4.2. storage.md §5: one database instance, its archive under its name, and the restore drill in place, from §4.3 |
 | [operations.md](../operations.md) | operations.md §4: the handler's post to Home Assistant over the overlay, and the sentence that the intake accepts `POST` from the internet, from §4.1; the database restore drill and the authentication canary built, from §4.3 and §5.2; its paragraph dated 2026-09-25 corrected by slice 11, which edits that section: the reason it gives for no drill running, that no job in the operations repository starts until the Actions billing of Aetf/kluster-ops#393 is restored, ended when that issue closed on 2026-10-26, and the paragraph says what runs and what is not built as of the slice's merge |
 | [physical/gateway.md](../physical/gateway.md) | gateway.md §1 and §1.5: the UPS card's and thread-dashboard's rows leave `LEGACY_VHOSTS` at Wave B's cut for device rows, and the proxy answers the gateway's own names alone once that census is empty, from §4.1 and §5.5. gateway.md §2.1, §2.3 and §2.6: the operations handler's member, its confinement to Home Assistant's port, and its concurrency group, from §4.1. gateway.md §4.2: Home Assistant's allow, "a single host as a literal" narrowed to destinations, the peer rows read the census, and the names the media VIP answers as the rows on `media`, `haos` among them, from §4.1. gateway.md §4.3: the sentences that call a television the sole IoT-originated flow, from §4.1 |
 | [physical/homelab-host.md](../physical/homelab-host.md) | homelab-host.md §2: the host's leg on the cluster VLAN answering the worker on thread-dashboard's port, and the heard relay as a unit of the host whose command is its row's port, group and VIP, under a task ceiling and a restart, from §4.1 and §5.6. homelab-host.md §3: the A380's bind in Wave C's window, with the growth, from §5.6 and §6.2 |
@@ -3327,8 +3330,8 @@ which owns workloads.md before it.
 
 *   **Done means**: the database shape of §4.3 on the application base:
     a single instance, the barman plugin to the backup bucket under the
-    namespace's sealed writer key, scheduled by its class, a server name
-    with its generation, an optional recovery from a named object store
+    namespace's sealed writer key, scheduled by its class, its name as
+    its archive's server name, an optional recovery from a named object store
     with its credential, and the restore drill with its rule; the
     namespace declares its API clients, and the instance pods carry
     `conventions.API_CLIENT_LABEL` through the `Cluster`'s
@@ -3340,8 +3343,8 @@ which owns workloads.md before it.
     `docs/declarative/workloads.md`, `docs/cluster/storage.md`,
     `docs/operations.md`.
 *   **Tests that fail without it**: the cluster archives to
-    `barman_repo_path` of its namespace and its server name with its
-    generation (drop the generation); a recovering cluster bootstraps
+    `barman_repo_path` of its namespace and its name (archive under
+    another server name); a recovering cluster bootstraps
     from the store it is handed and archives to the bucket (archive back
     to the legacy store); the drill's role reaches only its namespace,
     and its rule carries a tier and a playbook that resolves (grant it

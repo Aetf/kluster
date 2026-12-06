@@ -51,7 +51,6 @@ from kluster.components.apps.storage import (
     nas_claim,
     off,
 )
-from kluster.components.backup import volsync_scope
 from kluster.lib.k8s import (
     UNCONSTRAINED,
     BackedVolumeBesideNodeVolume,
@@ -352,60 +351,6 @@ def test_a_backed_claims_source_writes_to_the_repository_of_its_namespace_and_na
         endpoint = conventions.B2_ACCOUNT.s3_endpoint
         assert repository['spec']['template']['data']['RESTIC_REPOSITORY'] == (
             f's3:{endpoint}/{conventions.BUCKET_BACKUP}/{conventions.volsync_repo_path("notes", base)}'
-        )
-
-
-@pytest_asyncio.fixture(scope='module', loop_scope='module')
-async def retried() -> Recorder:
-    """One base name's backed claim in one namespace: its first land, a land retried after a revert, and that one moved."""
-    monitor = await run_with(Generating(), stack='apps')
-    async with declaring():
-        for resource_name, land_generation, generation in (('first', 0, 0), ('retry', 1, 0), ('retry-moved', 1, 1)):
-            _ = claim(
-                resource_name,
-                'data',
-                1,
-                backed(WEEKDAY, writer_key('retried'), databases=(), images=IMAGES),
-                namespace='retried',
-                uid=UID,
-                constraints=HOME,
-                generation=generation,
-                land_generation=land_generation,
-            )
-    return monitor
-
-
-def test_a_land_retried_after_a_revert_backs_up_apart_from_the_first_and_a_move_keeps_its_repository(
-    retried: Recorder,
-) -> None:
-    """The retried land's repository is not the first land's, which its new password cannot open.
-
-    Each stays under the namespace's prefix, which its writer key reaches, and
-    the move generation leaves the land's repository as it is.
-    """
-    repositories = {
-        it.name: it.inputs['spec']['template']['data']['RESTIC_REPOSITORY'] for it in retried.of_type(SEALED_SECRET)
-    }
-    bucket = f'/{conventions.BUCKET_BACKUP}/'
-    paths = {name: url.split(bucket, 1)[1] for name, url in repositories.items()}
-
-    assert paths['first-restic'] != paths['retry-restic']
-    assert paths['retry-restic'] == paths['retry-moved-restic']
-    prefix = volsync_scope('retried').prefix
-    assert all(path.startswith(prefix) for path in paths.values()), paths
-
-
-def test_a_negative_land_generation_is_refused() -> None:
-    with pytest.raises(ValueError, match='land generation'):
-        _ = claim(
-            'negative',
-            'data',
-            1,
-            backed(WEEKDAY, writer_key('negative'), databases=(), images=IMAGES),
-            namespace='negative',
-            uid=UID,
-            constraints=HOME,
-            land_generation=-1,
         )
 
 

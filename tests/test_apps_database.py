@@ -126,7 +126,7 @@ def declare(name: str, namespace: str, cluster: str | None = None, **overrides: 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
-    """An empty database, a migrated one, a free one, one at two land generations, two in one namespace, and the drills' policy."""
+    """An empty database, a migrated one, a free one, two in one namespace, and the drills' policy."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
         declare(
@@ -138,8 +138,6 @@ async def declared() -> Recorder:
         )
         declare('photos', 'photos', recovery=LEGACY)
         declare('free', 'free', constraints=UNCONSTRAINED)
-        declare('retry-g1', 'retry', land_generation=1)
-        declare('retry-g2', 'retry', land_generation=2)
         declare('pair-a', 'pair', 'alpha')
         declare('pair-b', 'pair', 'beta')
         _ = drill_admission('drill-admission')
@@ -204,25 +202,16 @@ def environment(container: dict[str, Any]) -> dict[str, str]:
 # -- The archive -----------------------------------------------------------------------
 
 
-def test_the_archive_is_the_namespaces_barman_path_of_the_server_name_and_each_land_generation_has_its_own(
-    declared: Recorder,
-) -> None:
-    """barman refuses to archive a new cluster where an archive is, so a land retried after a revert archives apart."""
-    paths: list[str] = []
-    for generation in ('retry-g1', 'retry-g2'):
-        cluster = declared.inputs_of(generation, CLUSTER)
-        parameters = archiver(cluster)
-        store = declared.inputs_of(f'{generation}-store', OBJECT_STORE)
-        destination = store['spec']['configuration']['destinationPath']
+@pytest.mark.parametrize('database', ['alpha', 'beta'])
+def test_the_archive_is_the_namespaces_barman_path_of_the_databases_name(declared: Recorder, database: str) -> None:
+    """The archiver writes under the `Cluster`'s name, and the drill reads there: `barman_repo_path` of the namespace and that name."""
+    cluster = named(declared, CLUSTER, 'pair', database)
+    (source,) = drill_manifest(declared, 'pair', database)['spec']['externalClusters']
 
-        assert cluster['metadata']['name'] == 'retry'
-        assert store['metadata']['name'] == parameters['barmanObjectName']
-        assert f'{destination}/{parameters["serverName"]}' == (
-            f's3://{conventions.BUCKET_BACKUP}/{conventions.barman_repo_path("retry", parameters["serverName"])}'
-        )
-        paths.append(parameters['serverName'])
-
-    assert len(set(paths)) == len(paths)
+    assert archive_path(declared, 'pair', archiver(cluster)) == (
+        f's3://{conventions.BUCKET_BACKUP}/{conventions.barman_repo_path("pair", database)}'
+    )
+    assert source['plugin']['parameters'] == archiver(cluster)
 
 
 def test_the_archive_is_written_with_the_namespaces_writer_key_at_the_buckets_endpoint(declared: Recorder) -> None:
@@ -613,7 +602,6 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
     ('overrides', 'refusal'),
     [
         ({'size': 0}, Refusal.SIZE),
-        ({'land_generation': -1}, Refusal.LAND_GENERATION),
         ({'drill': Drill(table='asset; drop table asset')}, Refusal.IDENTIFIER),
         ({'drill': Drill(table='asset', extensions=("vector'",))}, Refusal.IDENTIFIER),
         (
@@ -626,7 +614,6 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
     ],
     ids=[
         'no size',
-        'a negative land generation',
         'a table that is no name',
         'an extension that is no name',
         'an s3 store',

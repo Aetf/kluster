@@ -166,9 +166,9 @@ BACKUP_SOURCE_CREATED = 'kube_customresource_volsync_replication_source_created'
 #: `.status.serverRecoveryWindow.<server>.lastSuccessfulBackupTime`, which the
 #: Barman Cloud plugin writes from the archive's catalog after each base backup
 #: and each pass of its retention (`internal/cnpgi/instance/recovery_window.go`
-#: at plugin-barman-cloud v0.14.0). One series per server name, under
-#: `SERVER_LABEL`: a store keeps the entry of a generation it no longer
-#: archives, and the rule reads the newest of a store's entries. Each carries
+#: at plugin-barman-cloud v0.14.0). One series per server name the plugin
+#: records on the store, under `SERVER_LABEL`, and the rule reads the newest
+#: of a store's entries. Each carries
 #: the store's `namespace` and `name`, and its retention class in
 #: `CLASS_LABEL`, which the database shape labels the store with.
 #: kube-state-metrics publishes it (`custom_resources`), since the plugin's own

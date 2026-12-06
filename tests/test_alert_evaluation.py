@@ -790,12 +790,12 @@ def backup_freshness(group: Group) -> Iterator[Case]:
     """For each retention class, a source that stops syncing beside one that keeps syncing; and the same of databases.
 
     A database's store whose base backups stop, one whose base backups never
-    succeed, which its creation stands in for, and one that keeps on beside
-    the entry of an earlier generation it no longer archives; with a VolSync
-    source of the stopped store's namespace and name syncing throughout, which
-    the rule keeps apart from it by kind. Every class's backups are written in
-    every case, the classes apart from the case's own backing up throughout,
-    so a rule that read another class's would fire on them.
+    succeed, which its creation stands in for, and one that keeps on; with a
+    VolSync source of the stopped store's namespace and name syncing
+    throughout, which the rule keeps apart from it by kind. Every class's
+    backups are written in every case, the classes apart from the case's own
+    backing up throughout, so a rule that read another class's would fire on
+    them.
     """
     for retention in conventions.RETENTION_CLASSES:
         rule = group.rule('BackupStale', **{CLASS_LABEL: retention.name})
@@ -808,7 +808,7 @@ def backup_freshness(group: Group) -> Iterator[Case]:
             if other != retention
             for one in (
                 _source(f'{other.name}-data', other, _every(other.period / 2, until), until),
-                *_store(f'{other.name}-db', other, {f'{other.name}-db-g0': _every(other.period / 2, until)}, until),
+                *_store(f'{other.name}-db', other, {f'{other.name}-db': _every(other.period / 2, until)}, until),
             )
         ]
         yield Case(
@@ -835,15 +835,10 @@ def backup_freshness(group: Group) -> Iterator[Case]:
         yield Case(
             f'{retention.name}: base backups stop on one database, never succeed on another, and keep on on a third',
             [
-                *_store('stopped', retention, {'stopped-g0': [dt.timedelta(0)]}, until),
+                *_store('stopped', retention, {'stopped': [dt.timedelta(0)]}, until),
                 _source('stopped', retention, _every(retention.period / 2, until), until),
                 *_store('never', retention, {}, until),
-                *_store(
-                    'running',
-                    retention,
-                    {'running-g0': [dt.timedelta(0)], 'running-g1': _every(retention.period / 2, until)},
-                    until,
-                ),
+                *_store('running', retention, {'running': _every(retention.period / 2, until)}, until),
                 *others,
             ],
             [Check(before, rule['alert']), Check(after, rule['alert'], stale)],

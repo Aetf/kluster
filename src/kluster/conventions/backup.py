@@ -136,20 +136,13 @@ RETENTION_CLASSES = (STANDARD, PRECIOUS, BULKY)
 
 
 #: One bucket layout, so the backup inventory is derivable from the program.
-def volsync_repo_path(namespace: str, pvc: str, land_generation: int = 0) -> str:
-    """The restic repository of a claim's base name, in one land generation.
+def volsync_repo_path(namespace: str, pvc: str) -> str:
+    """The restic repository of a claim's base name.
 
-    A land retried after a revert takes the next land generation, and so a
-    repository of its own: restic opens a repository only under the password
-    that initialized it, the retried land's password is a new one, and no
-    writer key can clear the path (storage.md §4). Generation 0 is the bare
-    base name; any other is joined to it by `_`, which no Kubernetes name
-    holds, so no base name can spell another's later generation. The bucket
-    remembers every path written, so a change to this layout strands each
-    repository already at the path it gave.
+    The bucket remembers every path written, so a change to this layout
+    strands each repository already at the path it gave.
     """
-    path = f'volsync/{namespace}/{pvc}'
-    return path if land_generation == 0 else f'{path}_land{land_generation}'
+    return f'volsync/{namespace}/{pvc}'
 
 
 def barman_repo_path(namespace: str, cluster: str) -> str:

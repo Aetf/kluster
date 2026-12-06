@@ -148,12 +148,6 @@ DBNAME = 'app'
 #: beside it, which the archive drains.
 _DATABASE_GIB = 2
 
-#: The land's generation: how many times the land was retried after a revert
-#: (rfc-008 §3.6). The database's archive and the receipts' repository both
-#: start apart under each one, since a revert deletes both declarations and a
-#: retry declares both again.
-_LAND_GENERATION = 0
-
 #: The table the restore drill counts, which SplitPro's first migration
 #: creates and every database in use holds rows in.
 _DRILL_TABLE = 'Expense'
@@ -472,7 +466,6 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             writer_key=database_writer_key,
             drill=Drill(table=_DRILL_TABLE, extensions=(_PG_CRON,)),
             drill_image=drill_image,
-            land_generation=_LAND_GENERATION,
             recovery=_recovery(recovery_key),
             shared_preload_libraries=(_PG_CRON,),
             parameters=_PARAMETERS,
@@ -490,7 +483,6 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             namespace=NAMESPACE,
             uid=SPLITPRO_USER,
             constraints=self.constraints,
-            land_generation=_LAND_GENERATION,
             protect=True,
             opts=behind,
         )
