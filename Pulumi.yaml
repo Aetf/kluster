@@ -151,9 +151,11 @@ config:
   # splitpro's database, on the `pg_cron` operand built in `docker/`.
   versions:image-splitpro-database: ghcr.io/aetf/pgcron-cnpg:17.10-standard-trixie-8850f6aa8e37@sha256:e8ed81d29bf838af718028acfc0b694eda412f18e23367c47a7658d9d1eb2b39
   versions:image-matrix: ghcr.io/continuwuity/continuwuity:v26.9.1@sha256:c9c62bc5c0a641f3f713945c701b069c7bc30d2612b54d4a5de80a5be19d5420
-  # syncthing, and the step that merges the configuration the component
-  # renders into the one the instance keeps.
-  versions:image-syncthing: docker.io/syncthing/syncthing:2.1.2@sha256:4464f4161dd0251e20d46bb3aec83363db75d80cef1abdd5d5fd4054b04a004d
+  # syncthing, built by this repository (`docker/syncthing.conf`) from the
+  # upstream release, and the step that merges the configuration the
+  # component renders into the one the instance keeps. syncthing's digest is
+  # the image index's.
+  versions:image-syncthing: ghcr.io/aetf/syncthing:2.1.2-129e35b5cbd3@sha256:84223999ba11193b592e1cf7a16de7f75a436f5e6b837252a28fe941764d6c78
   versions:image-syncthing-config: docker.io/mikefarah/yq:4.54.1@sha256:4b3d9475d65571d28cbb19544d3820ec2945e4c8b2f18279394282b8dc3a592e
   versions:image-webdav: docker.io/sigoden/dufs:v0.47.0@sha256:e5152c04e41d5a9d785546278b632bf035c8a08c52d7e8d35f4b59681f5ff35a
   versions:image-stdiscosrv: docker.io/syncthing/discosrv:2.1.2@sha256:77f065d5d02555679eb746a0f0776c8afe9b386bf0d36ca9d416018cfc21a153
