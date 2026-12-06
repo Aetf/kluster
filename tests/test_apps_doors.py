@@ -26,7 +26,7 @@ import process_sessions
 import pytest
 import pytest_asyncio
 from apps_doors import APEX, COHOST, FRONTS, LAND, SERVER
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 
@@ -60,7 +60,7 @@ LEGACY_WEBROOT = {APEX: 'door-jiahui', f'games.{COHOST}': 'door-shiyu', f'game.{
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
     """The doors as their land declares them."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
         _ = doors(exposure=LAND, image=SERVER, fronts=FRONTS)
     return monitor
@@ -169,7 +169,7 @@ def configuration(monitor: Recorder) -> dict[str, str]:
     """The server's configuration file, by its path in the server: its ConfigMap's one file, where the server mounts it."""
     mount = mount_of(server_of(monitor), 'config')
     name = volume(monitor, mount['name'])['configMap']['name']
-    (config_map,) = [it for it in in_namespace(monitor, CONFIG_MAP) if it['metadata']['name'] == name]
+    (config_map,) = [it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == name]
     ((key, text),) = config_map['data'].items()
     return {f'{mount["mountPath"]}/{key}': text}
 

@@ -25,11 +25,13 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any, cast
+from typing import Any
 
+import mock_monitor
 import pulumi
 import pytest
 from client_kubeconfig import KUBECONFIG
+from mock_monitor import AUTONAME_SUFFIX as AUTONAME_SUFFIX
 from mock_monitor import Recorder, declaring, run_under_backstop
 
 from kluster import conventions
@@ -287,25 +289,9 @@ def release_assets() -> Generator[list[ManifestPin]]:
 #: The type the provider registers a chart under.
 CHART = 'kubernetes:helm.sh/v4:Chart'
 
-#: The suffix `Autonaming` gives a Kubernetes object the program names none
-#: for, as the provider's random one would be: `<logical name>-<suffix>`.
-AUTONAME_SUFFIX = '0a1b2c3d'
 
-
-class Autonaming(Physical):
-    """A `physical` whose Kubernetes objects are named the way the provider names one given none.
-
-    The provider fills in `metadata.name` from the logical name and a random
-    suffix when the program states none; the mock echoes inputs only, so an
-    autonamed object would read back nameless and a reference to it as `None`.
-    """
-
-    def computed(self, args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
-        outputs = super().computed(args)
-        metadata = cast('dict[str, Any]', args.inputs).get('metadata')
-        if args.typ.startswith('kubernetes:') and metadata is not None and 'name' not in metadata:
-            outputs['metadata'] = metadata | {'name': f'{args.name}-{AUTONAME_SUFFIX}'}
-        return outputs
+class Autonaming(mock_monitor.Autonaming, Physical):
+    """A `physical` whose Kubernetes objects are named the way the provider names one given none."""
 
 
 class Run:

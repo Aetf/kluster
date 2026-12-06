@@ -65,6 +65,7 @@ from kluster.lib.k8s import (
     Memory,
     Resources,
     application_namespace,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
 )
@@ -383,16 +384,32 @@ def _sync(source: GitSource, *, name: str, once: bool) -> k8s.core.v1.ContainerA
     )
 
 
+def _documents(config_map: pulumi.Input[str], documents: Mapping[str, str]) -> k8s.core.v1.VolumeArgs:
+    """The volume of the apex's documents: each from the ConfigMap `config_map`, at its path under the volume."""
+    return k8s.core.v1.VolumeArgs(
+        name='documents',
+        config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(
+            name=config_map,
+            items=[k8s.core.v1.KeyToPathArgs(key=_document_key(path), path=path.lstrip('/')) for path in documents],
+        ),
+    )
+
+
 def _pod(
     name: str,
     source: Source,
     *,
     image: ImagePin,
+    config: pulumi.Input[str],
     content: k8s.core.v1.VolumeArgs,
-    documents: Mapping[str, str],
+    documents: k8s.core.v1.VolumeArgs | None,
     constraints: Constraints,
 ) -> k8s.core.v1.PodSpecArgs:
-    """The pod, under `constraints`: the server reading `content`, and for a git source the sync before it and beside it."""
+    """The pod, under `constraints`: the server reading `content`, and for a git source the sync before it and beside it.
+
+    `config` is the name of the ConfigMap holding the server's configuration,
+    and `documents` the apex's documents (`_documents`), where it serves any.
+    """
     probe = k8s.core.v1.HTTPGetActionArgs(path=HEALTH, port='http')
     mounts = [
         k8s.core.v1.VolumeMountArgs(name='config', mount_path=_SERVER_CONF_DIR, read_only=True),
@@ -400,23 +417,13 @@ def _pod(
         k8s.core.v1.VolumeMountArgs(name='content', mount_path=CONTENT, read_only=True),
     ]
     volumes = [
-        k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=name)),
+        k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
         k8s.core.v1.VolumeArgs(name='tmp', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs()),
         content,
     ]
-    if documents:
+    if documents is not None:
         mounts.append(k8s.core.v1.VolumeMountArgs(name='documents', mount_path=DOCUMENTS, read_only=True))
-        volumes.append(
-            k8s.core.v1.VolumeArgs(
-                name='documents',
-                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(
-                    name=f'{name}-documents',
-                    items=[
-                        k8s.core.v1.KeyToPathArgs(key=_document_key(path), path=path.lstrip('/')) for path in documents
-                    ],
-                ),
-            )
-        )
+        volumes.append(documents)
     server = k8s.core.v1.ContainerArgs(
         name='server',
         image=str(image),
@@ -538,16 +545,16 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
         # Read off the namespace, so each object in it waits for it.
         namespace = self.namespace.namespace.metadata.name
 
-        self.config = k8s.core.v1.ConfigMap(
-            name,
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=name, namespace=namespace),
-            data={_SERVER_CONF: configuration},
-            opts=self.child_opts(),
+        # The server reads its configuration at its start. A document it opens at
+        # each request; the documents reach it by name as well, so a change lands
+        # inside the run, in one roll with the configuration that serves its path.
+        self.config = immutable_config_map(
+            name, namespace=namespace, data={_SERVER_CONF: configuration}, opts=self.child_opts()
         )
         self.documents = (
-            k8s.core.v1.ConfigMap(
+            immutable_config_map(
                 f'{name}-documents',
-                metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{name}-documents', namespace=namespace),
+                namespace=namespace,
                 data={_document_key(path): body for path, body in documents.items()},
                 opts=self.child_opts(),
             )
@@ -579,13 +586,7 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
         labels = _labels(name)
         self.deployment = k8s.apps.v1.Deployment(
             name,
-            metadata=k8s.meta.v1.ObjectMetaArgs(
-                name=name,
-                namespace=namespace,
-                # Reloader rolls the pods when the configuration changes, which
-                # the server reads only at its start.
-                annotations={'reloader.stakater.com/auto': 'true'},
-            ),
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=name, namespace=namespace),
             spec=k8s.apps.v1.DeploymentSpecArgs(
                 replicas=GIT_REPLICAS if isinstance(source, GitSource) else 1,
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=labels),
@@ -595,8 +596,11 @@ class StaticSite(Component, pulumi_type='kluster:apps:StaticSite'):
                         name,
                         source,
                         image=image,
+                        config=self.config.metadata.name,
                         content=content,
-                        documents=documents,
+                        documents=(
+                            _documents(self.documents.metadata.name, documents) if self.documents is not None else None
+                        ),
                         constraints=self.constraints if self.nas is None else self.constraints & self.nas.constraints,
                     ),
                 ),

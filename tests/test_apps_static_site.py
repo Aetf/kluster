@@ -40,7 +40,7 @@ from apps_static_site import (
     SERVER,
     SYNC,
 )
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 
@@ -99,7 +99,7 @@ def declare_doors(**overrides: Any) -> StaticSite:
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def blog() -> Recorder:
     """The blog's shape: a git source, its apex and `www` in two zones, and documents at the apex."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
         _ = declare_blog()
     return monitor
@@ -108,7 +108,7 @@ async def blog() -> Recorder:
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def held() -> Recorder:
     """The blog's shape with its `www` row held."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
         _ = declare_blog(exposure=HELD)
     return monitor
@@ -117,7 +117,7 @@ async def held() -> Recorder:
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def doors() -> Recorder:
     """The doors' shape: a NAS source, three names, each with a directory of its own."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
         _ = declare_doors()
     return monitor
@@ -158,7 +158,7 @@ def server_file(monitor: Recorder) -> tuple[str, str]:
     mount = mount_of(server, 'config')
     config = volume(monitor, mount['name'])
     (config_map,) = [
-        it.inputs for it in monitor.of_type(CONFIG_MAP) if it.inputs['metadata']['name'] == config['configMap']['name']
+        it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == config['configMap']['name']
     ]
     ((key, text),) = config_map['data'].items()
     return f'{mount["mountPath"]}/{key}', text
@@ -301,7 +301,7 @@ def test_the_documents_reach_the_server_as_the_program_hands_them_in(blog: Recor
     """Each document's file, under the server's mount, holds its body."""
     mount = mount_of(container(blog, 'server'), 'documents')['mountPath']
     source = volume(blog, 'documents')['configMap']
-    (config_map,) = [it.inputs for it in blog.of_type(CONFIG_MAP) if it.inputs['metadata']['name'] == source['name']]
+    (config_map,) = [it.inputs for it in blog.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == source['name']]
     files = {f'{mount}/{item["path"]}': config_map['data'][item['key']] for item in source['items']}
 
     assert files == {f'{mount}{path}': body for path, body in DOCUMENTS.items()}
@@ -557,7 +557,7 @@ def served(monitor: Recorder, content: Mapping[str, str]) -> dict[str, str]:
         mount = mount_of(server, 'documents')['mountPath']
         source = volume(monitor, 'documents')['configMap']
         (config_map,) = [
-            it.inputs for it in monitor.of_type(CONFIG_MAP) if it.inputs['metadata']['name'] == source['name']
+            it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == source['name']
         ]
         files |= {f'{mount}/{item["path"]}': config_map['data'][item['key']] for item in source['items']}
     return files | dict(content)
