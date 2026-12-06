@@ -18,7 +18,7 @@ import logging
 import re
 import threading
 from dataclasses import dataclass, field, replace
-from itertools import permutations
+from itertools import groupby, permutations
 from pathlib import Path
 from typing import Any, cast
 
@@ -108,7 +108,8 @@ def test_a_stub_gate_runs_end_to_end_against_recorded_replies(tmp_path: Path, re
     schema = request['output_config']['format']['schema']
     # The answer can name only a path the call showed.
     assert schema['properties']['findings']['items']['properties']['path']['enum'] == [NOTE]
-    assert 'never where it runs' in request['system']
+    (system,) = request['system']
+    assert 'never where it runs' in system['text']
     content = request['messages'][0]['content']
     assert all(line in content for line in LINES)
     assert 'A repository.' not in content
@@ -746,8 +747,12 @@ def test_a_tool_round_is_answered_from_the_commit_it_names_and_not_from_the_work
     assert all(f'The set is defined at the {side}.' in a and 'working copy' not in a for a in answers)
     # After the round, the answer reads into findings as a call without one does.
     assert [(e.path, e.line, e.finding) for e in judged.entries] == [(NOTE, 2, True)]
-    # Every request asks the API to cache its prompt, the tool round's among them.
-    assert [r.get('cache_control') for r in replies.requests] == [{'type': 'ephemeral'}] * (2 * SAMPLES)
+    # Every request, the tool round's among them, carries two breakpoints: one on the last block of the system
+    # prompt, closing the tools and system prompt every call of the gate sends alike, and the automatic one, which
+    # closes the conversation so far.
+    assert [(r['system'][-1].get('cache_control'), r.get('cache_control')) for r in replies.requests] == [
+        ({'type': 'ephemeral'}, {'type': 'ephemeral'})
+    ] * (2 * SAMPLES)
     # The run totals each call's rounds and tokens: a round and an answer each, at the stub's usage, the tool
     # round's reply having written its prompt to the cache and the answer's read it.
     (total,) = [r.getMessage() for r in caplog.records if r.getMessage().startswith('the run asked')]
@@ -755,6 +760,79 @@ def test_a_tool_round_is_answered_from_the_commit_it_names_and_not_from_the_work
         f'the run asked {SAMPLES} calls: {SAMPLES} tool rounds, {SAMPLES * 2 * 412} input tokens, '
         f'{SAMPLES * 3000} written to the cache and {SAMPLES * 3000} read from it, {SAMPLES * (24 + 96)} output tokens'
     )
+
+
+def _prefixes(request: dict[str, Any]) -> list[str]:
+    """The prefixes the order keeps a request from going out ahead of: its tools and system prompt, and those with its messages."""
+    shared = [request['tools'], request['system']]
+    return [model.dumps(shared), model.dumps([*shared, request['messages']])]
+
+
+def _two_gates_of_two_calls(repository: Path) -> list[ask.Asked]:
+    """Two gates, each shown two parts that each fill more than half a call, so each makes two calls."""
+    _writes(repository)
+    big = [
+        view.Part(f'docs/big-{n}.md', 'modified', 1, (view.Row(1, view.KEPT, 'x' * (ask.CALL_CAP * 2)),))
+        for n in (1, 2)
+    ]
+    assert len(ask.calls(big)) == 2
+    return [ask.Asked(f'You are gate {name}.', 'claude-haiku-5-5', big, _last(repository)) for name in 'AB']
+
+
+def test_no_request_goes_out_before_the_first_that_shares_its_prefix_has_an_answer_and_the_gates_go_out_together(
+    repository: Path,
+) -> None:
+    gates = _two_gates_of_two_calls(repository)
+    # Each gate has more jobs than `PARALLEL`: a dispatch that sends a gate's samples at once fills every worker with
+    # that gate's alone.
+    assert 2 * SAMPLES > ask.PARALLEL
+    # The first request is answered only once a second is sent, so a request sent beside it shows as sent first.
+    replies = Recorded([reply([])], hold_first=True)
+
+    ask.judge(gates, replies.model)
+
+    assert len(replies.requests) == len(gates) * 2 * SAMPLES
+    at = {event: n for n, event in enumerate(replies.events)}
+    # The first request's answer waited on the second: the other gate's first, sent beside it.
+    assert ('stalled', 0) not in at
+    first: dict[str, int] = {}
+    for index, request in enumerate(replies.requests):
+        for prefix in _prefixes(request):
+            _ = first.setdefault(prefix, index)
+    early = [
+        (index, first[prefix])
+        for index, request in enumerate(replies.requests)
+        for prefix in _prefixes(request)
+        if first[prefix] != index and at[('sent', index)] < at[('answered', first[prefix])]
+    ]
+    assert early == []
+
+
+@dataclass
+class Asking:
+    """A model that finds nothing, and records each call it is asked, by its system prompt and its parts."""
+
+    asked: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def ask(self, request: Request) -> Reply:
+        with self._lock:
+            self.asked.append((request.system, request.user))
+        return Reply(json.dumps({'findings': []}))
+
+
+def test_a_calls_other_samples_go_out_right_after_its_first_ahead_of_every_other_job(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gates = _two_gates_of_two_calls(repository)
+    # With one worker, the order the calls are asked in is the order they are sent.
+    monkeypatch.setattr(ask, 'PARALLEL', 1)
+    model = Asking()
+
+    ask.judge(gates, lambda: model)
+
+    # Each call's samples are asked in a row: no other job goes out between a call's first sample and its others.
+    assert [len(list(run)) for _, run in groupby(model.asked)] == [SAMPLES] * 4
 
 
 @pytest.mark.parametrize(
@@ -957,7 +1035,8 @@ def test_a_pull_requests_run_carries_examples_with_their_lines_and_the_reason_th
 
     _ = run.review(forge, Git(repository), PULL, [gate], replies.model)
 
-    system = replies.requests[0]['system']
+    (block,) = replies.requests[0]['system']
+    system = str(block['text'])
     assert system.startswith('You are shown a change under review.')
     shown = system[system.index(examples.HEADING) :]
     assert 'The queue runs on the edge node.' in shown

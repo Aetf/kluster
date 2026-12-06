@@ -18,7 +18,10 @@ beside it. A case that needs other findings builds the body with `reply`,
 and a tool round with `tool_use`. A case that needs the rate limit has the
 transport refuse its first requests with a `429`, or its first requests
 that carry a tool's answer, and the client's waits are recorded rather
-than slept.
+than slept. A case that needs to see which requests go out beside which
+has the transport hold the first request's answer until a second request
+is sent (`Recorded.hold_first`), and reads the order the requests were
+sent and answered in (`Recorded.events`).
 """
 
 from __future__ import annotations
@@ -50,6 +53,11 @@ STUB = Path(__file__).parent / 'data' / 'gates' / 'stub'
 
 #: Each git call's bound: a stop-loss, which nothing asserts on.
 GIT_TIMEOUT = 10
+
+#: How long a held first request waits for a second to be sent, in seconds: a stop-loss, past which the wait is
+#: recorded as stalled (`Recorded.events`) and the request answered. Well under the suite's bound on a case
+#: (`pyproject.toml`'s `timeout`), so a case whose run never sends a second request fails on the stall, by name.
+HOLD_TIMEOUT = 20
 
 #: The document the stub gate's canon is a section of, and that section.
 RULE_DOCUMENT = 'docs/rule.md'
@@ -171,25 +179,39 @@ class Recorded:
     limited_rounds: int = 0
     #: The wait a refusal names, in seconds, as the API's `retry-after` header carries it.
     retry_after: str = '20'
+    #: Whether the first request is answered only once a second has been sent, so that every request sent while
+    #: an answer is outstanding shows as sent before it in `events`, and one sent after it as sent after it.
+    hold_first: bool = False
     requests: list[dict[str, Any]] = field(default_factory=list[dict[str, Any]])
     headers: list[httpx2.Headers] = field(default_factory=list[httpx2.Headers])
     #: Every wait the client slept, in seconds, in order.
     slept: list[float] = field(default_factory=list[float])
+    #: Each request sent and each answered, by its index in `requests`, in the order they happened; and the first
+    #: request, `stalled`, where its hold reached `HOLD_TIMEOUT` with no second request sent.
+    events: list[tuple[str, int]] = field(default_factory=list[tuple[str, int]])
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _second: threading.Event = field(default_factory=threading.Event)
 
     def _serve(self, request: httpx2.Request) -> httpx2.Response:
         sent = cast(dict[str, Any], json.loads(request.content))
         turn = sum(1 for m in cast(list[dict[str, Any]], sent['messages']) if m['role'] == 'assistant')
         with self._lock:
-            limited = len(self.requests) < self.limited
+            index = len(self.requests)
+            limited = index < self.limited
             if turn and self.limited_rounds:
                 self.limited_rounds -= 1
                 limited = True
-            served = self.bodies[
-                min(turn, len(self.bodies) - 1) if self.by_turn else len(self.requests) % len(self.bodies)
-            ]
+            served = self.bodies[min(turn, len(self.bodies) - 1) if self.by_turn else index % len(self.bodies)]
             self.requests.append(sent)
             self.headers.append(request.headers)
+            self.events.append(('sent', index))
+        if self.hold_first and index == 1:
+            self._second.set()
+        if self.hold_first and index == 0 and not self._second.wait(HOLD_TIMEOUT):
+            with self._lock:
+                self.events.append(('stalled', index))
+        with self._lock:
+            self.events.append(('answered', index))
         if limited:
             return httpx2.Response(429, headers={'retry-after': self.retry_after}, json=RATE_LIMITED)
         return httpx2.Response(self.status, json=served)
