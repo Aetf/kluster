@@ -3491,7 +3491,8 @@ disk and etcd rows of every control plane.
 next wave's head, and once before Wave A1 over 24 hours of the empty
 cluster after the verification gate, which is Wave A1's baseline
 ([cluster/migration.md](cluster/migration.md) §0 rule 6). `perf gate`
-(`kluster.scripts.perf.gate`) is the reading that rule names.
+(`kluster.scripts.perf.gate`) is the reading of that rule's bounds, and
+§8.7 the reading of the logs it names.
 
 **What the wave's issue records as the wave runs**, each time in RFC
 3339 with its zone, such as `2026-12-01T09:30:00Z`:
@@ -3568,6 +3569,142 @@ and 3 where any was breached or unread.
 **Record** the output whole on the wave's issue. A breach or an unread
 bound stops the next wave and goes to the operator with its line; the
 baseline's lines decide nothing.
+
+### 8.7 A wave's logs
+
+**When**: twice for each wave ([cluster/migration.md](cluster/migration.md)
+§0 rule 6), each time from the wave's first land. At the cut's
+verification, the logs are read from the first land to the moment of
+reading. At the end of the soak, before the next wave's head, they are
+read from the first land to the soak's end, which is the wave of rule
+6: its excluded peaks, and the stretch between the land and the cut,
+included. A pod starts at its land, so what its `initContainers` and
+its first start logged falls before the cut, and a failure logged
+during a planned peak is a failure all the same. The first land is the
+time the wave's issue records for §8.6.
+
+A container or a peer device whose reach, below, is shorter than the
+span is read again in between, at intervals no longer than its reach,
+each read from where the one before it ended, so that every stretch of
+the span is read; or the line that fills its log is fixed first, which
+lengthens its reach for every later read. A moved pod is read before
+anything planned deletes or replaces it, since its logs go with it: a
+deploy that changes its pod template, a restart or a delete by hand, a
+drain of its node, and whichever of them makes a line's fix live. A pod
+lost with no plan leaves the stretch that goes to the operator, below.
+
+**What is read**: every container of each pod the wave moved, in each
+namespace its applications run in, its `initContainers` and each
+container's previous run included; and, where a moved application is a
+peer of devices the operator runs, what each such device logs of it.
+
+**The cluster's side**, from the root of the checkout that holds
+`.credentials/`, with `kub` and `physical` as §3.1 defines them, `tal`,
+`ip_of` and `WORKER` the setup of physical/gateway-cutover.md §8.1, and
+`<first land>` in RFC 3339, in UTC and ending `Z`:
+
+    kub -n <namespace> get pods -o wide
+    kub -n <namespace> describe pod <pod>
+    kub -n <namespace> logs <pod> --all-containers --prefix --timestamps --since-time=<first land>
+    kub -n <namespace> logs <pod> -c <container> --previous --timestamps --since-time=<first land>
+
+-   `get pods -o wide` lists the namespace's pods with the node each
+    runs on, and `describe pod` gives each container's `Restart Count`,
+    those of `initContainers` included.
+-   `--all-containers` reads `initContainers`, the containers and any
+    ephemeral container, and `--prefix` names the pod and container on
+    each line. `--since=<duration>` is the same bound written back from
+    now.
+-   `--previous` reads the run before the current one, for each
+    container whose `Restart Count` is above 0. A container that
+    restarted more than once since the first land has lost the runs
+    before that.
+-   **The kubelet's reach**: the kubelet keeps a container's current
+    run and the one before it, on the node the pod runs on, each as a
+    live file and the files it has rotated out of it, up to the
+    kubelet's bound on their size and number. `kubectl logs` returns
+    the live file alone. Where the first line a read returns for a
+    container is later than the start of the span, the run's rotated
+    files are read on the node:
+
+        tal -n <address> ls -l /var/log/pods/<namespace>_<pod>_<uid>/<container>
+        tal -n <address> read /var/log/pods/<namespace>_<pod>_<uid>/<container>/<file>
+
+    `<address>` is the node's, `ip_of <node>` for a control plane and
+    `$WORKER` for the worker, and `<uid>` is the pod's,
+    `kub -n <namespace> get pod <pod> -o jsonpath='{.metadata.uid}'`.
+    `ls` lists the live file and the rotated ones beside it, and `read`
+    prints one, through `gunzip` for a name ending `.gz`. Each line of a
+    file is the runtime's record: the time it was written, then
+    `stdout` or `stderr`, then `F` for a whole line or `P` for a part of
+    one that the next line continues, then the text. So the lines
+    before the span are left aside by their time, and a filter written
+    for `kubectl logs` output is rewritten for this form. A pod deleted
+    or replaced since the start of the span took its runs' logs with
+    it, and a run that wrote more than the kubelet keeps has lost its
+    oldest lines. So the first line of the oldest file read marks where
+    the container's reach started, at the latest.
+
+**The peers' side** is read on each device, over the same span. For
+syncthing, each device that shares a folder with the moved instance
+gives two readings: its own log, and the errors it lists for each
+folder it shares with the instance. Both are in the device's interface,
+under Actions, Logs and each folder's failed items, and in its REST
+API, with `<key>` the API key the interface shows under Actions,
+Settings, General, and `<GUI URL>` the address it is served at:
+
+    curl --noproxy '*' -sS --fail -H 'X-API-Key: <key>' '<GUI URL>/rest/system/log?since=<first land>'
+    curl --noproxy '*' -sS --fail -H 'X-API-Key: <key>' '<GUI URL>/rest/folder/errors?folder=<folder ID>'
+
+-   `/rest/config/folders` lists each folder's ID beside the devices it
+    is shared with, which names the folders shared with the instance.
+-   Each entry of the log carries its time, its `level` and its
+    message.
+-   The log the REST API returns is a bounded number of the most recent
+    entries, kept in memory since syncthing last started on the device,
+    so its first entry marks where its reach started. A device that
+    keeps a log file or a journal is read there too, where that reaches
+    further back.
+-   A folder's errors are what the device failed to scan or pull at the
+    moment of reading, so each reading takes them afresh.
+
+Another application with such peers is read the same way: what each
+device logs of it over the span, and the errors the device holds
+against it.
+
+**A read that failed is no reading.** A command that exits non-zero,
+or a REST call that answers anything other than `200`, has read
+nothing, and a filter runs only over a read that succeeded: a filter
+over a refusal or an empty input finds no line, which is not a clean
+log.
+
+**What counts as a line**: every line at warning level or above, and
+every line that reports a failure at any level, a log that carries no
+level included; on a peer, every folder error too. Lines that differ
+only in their time, or in the request, file or identifier they name,
+are one line where one fix or one reason covers them all, within one
+container or one device, with how many there were and the first and
+last time.
+
+**Record**, on the wave's issue, at each reading:
+
+-   each container read, by pod and container, and each peer device
+    read, each with where its reach started; and, where that is later
+    than the end of the read before it, or than the span's start for a
+    first read, the stretch between the two, which went unread;
+-   each line kept as it was logged, and with it either **explained**,
+    with the reason it needs no fix, or **fixed**, with a pointer to
+    the merged fix and to the read after it went live that shows the
+    line gone. A line whose fix is filed and not yet live is neither.
+
+A reading with no line records that, with the reaches. A line left
+neither explained nor fixed stops the next wave as a breach does, and a
+stretch no read reached stops it as a bound with no value does
+([cluster/migration.md](cluster/migration.md) §0 rule 6). The next head
+waits until no such line is left and every stretch a read can still
+reach is read. A stretch no read can reach any longer, its pod deleted
+or replaced, its lines rotated out or a peer's log emptied, goes to the
+operator with what the wave's issue records of it, as a breach does.
 
 ## 9. The databases' playbooks
 

@@ -153,7 +153,8 @@ owns sequencing, data movement, and teardown.
     rotate-for-hygiene.
 6.  **Rule: every wave passes a gate on the control planes and the
     workloads before the next one starts**, judged against the budget
-    of nodes.md §1.1–1.2 and the bounds below.
+    of nodes.md §1.1–1.2, the bounds below and the moved applications'
+    logs.
     -   **The window** runs from the wave's cut to the end of its soak
         (rfc-008 §5.9), less the peak windows the wave's issue records:
         another land's image pulls, a claim streamed through the API
@@ -232,7 +233,7 @@ owns sequencing, data movement, and teardown.
     -   **A breach stops the next wave** and goes to the operator with
         the reading. A reading that moved but stays inside the budget is
         reported beside its baseline and decides nothing.
-    -   **The reading is `perf gate`** (`kluster.scripts.perf.gate`),
+    -   **The bounds' reading is `perf gate`** (`kluster.scripts.perf.gate`),
         run once the soak has ended. It reads every reading over the
         window from the history store, judges each bound on every
         control plane, and the scheduling and workload bounds across
@@ -252,6 +253,36 @@ owns sequencing, data movement, and teardown.
         wave's issue records for it — the first land, the window, each
         excluded peak and the run's output — is
         [operations.md](../operations.md) §8.6.
+    -   **The moved applications' logs read clean before the next
+        head.** An application can answer every reading of its
+        verification and every bound above and still fail in its log,
+        so the logs are read at the cut's verification and at the end
+        of the soak, each time from the wave's first land, since a pod
+        starts at its land and what it logged then is the application's
+        own. What is read is every container of each pod the wave
+        moved, its `initContainers` and a container's previous run
+        included, as far back as the kubelet keeps them, and, where a
+        moved application is a peer of devices the operator runs, as
+        syncthing is, the log each device keeps of it. A log that
+        reaches back less than the span is read again at intervals no
+        longer than its reach, so that the whole span is read. Every
+        line at warning level or above, and every line that reports a
+        failure at any level, is explained on the wave's issue, with the
+        reason it needs no fix, or fixed: its fix merged and live, and a
+        read after it showing the line gone. A line whose fix is filed
+        and not yet live is neither. A line left neither stops the next
+        wave as a breach does, and a stretch of the span that no read
+        reached, a failed read's included, stops it as a bound with no
+        value does. The next head waits until no such line is left and
+        every stretch a read can still reach is read, as it waits for
+        `perf gate`. A stretch no read can reach any longer, its pod
+        deleted or replaced, its lines rotated out or a peer's log
+        emptied, goes to the operator with what the wave's issue records
+        of it, as a breach does. A moved pod is read before anything
+        planned deletes or replaces it, a deploy, a restart by hand or a
+        drain of its node, since its logs go with it. How the logs are
+        read, and what the wave's issue records of them, is
+        [operations.md](../operations.md) §8.7.
 7.  **Every workload is sized from evidence**, stated at its
     declaration ([declarative/workloads.md](../declarative/workloads.md)
     §1). Only a reading on this cluster holds a limit: once a container
