@@ -3522,8 +3522,8 @@ database is declared through `database` on the application base
 (`kluster.components.apps.database`,
 [declarative/workloads.md](declarative/workloads.md) §4), in its
 application's namespace: the CNPG `Cluster` named after it, its
-archive in the backup bucket under its server name,
-`cnpg/<namespace>/<name>-g<n>/` at land generation `n` ([cluster/storage.md](cluster/storage.md)
+archive in the backup bucket under its server name, its own name,
+`cnpg/<namespace>/<name>/` ([cluster/storage.md](cluster/storage.md)
 §5), and its drill, the CronJob `<name>-restore-drill` in the same
 namespace. The
 commands below run from the root of the checkout, with `<namespace>`
@@ -4009,9 +4009,8 @@ backed claim is declared through `claim` on the application base under
 a retention class (`kluster.components.apps.storage`,
 [declarative/workloads.md](declarative/workloads.md) §3), in its
 application's namespace: the claim, its restic source, its repository
-at `volsync/<namespace>/<name>` in the backup bucket, or at
-`volsync/<namespace>/<name>_land<n>` from the `n`th land retried after
-a revert ([cluster/storage.md](cluster/storage.md) §5), the repository's Secret
+at `volsync/<namespace>/<name>` in the backup bucket
+([cluster/storage.md](cluster/storage.md) §5), the repository's Secret
 `<name>`, and its drill, the CronJob `<name>-spot-restore` in the same
 namespace, which declares the claim's embedded databases. The commands
 below run from the root of the checkout, with `<namespace>` and `<name>`
@@ -4076,9 +4075,11 @@ the claim's declared size (§4's rule).
    Every copy of the claim shares what it finds, so it is a `blocker`.
    -   `failure connecting to repository, incorrect password`: the
        repository's password in state no longer opens the repository.
-       Its likeliest cause is a land retried after a revert whose land
-       generation was not raised, so the new password met the first
-       land's repository; raising it starts the repository apart
+       Its likeliest cause is a land retried after a revert whose
+       rollback did not hide the first land's repository, so the new
+       password met it.
+       `mise x uv -- uv run backup-bucket hide <namespace> --claim <name> --live`
+       hides it, and the source initializes the path on its next sync
        ([cluster/storage.md](cluster/storage.md) §5).
    -   The bucket refusing the request is the namespace's writer key,
        sealed again as [cluster/storage.md](cluster/storage.md) §5's

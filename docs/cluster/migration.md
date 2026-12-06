@@ -61,9 +61,10 @@ owns sequencing, data movement, and teardown.
         resource the land declared protected — a protected claim, a
         backed claim's restic password, a database's `Cluster` — then
         revert the land, which deletes the workload and those resources
-        and published nothing, then the stop, and a land retried after it
-        raises its land generation (storage.md §3.3 for the release,
-        storage.md §5 for the generation); after the cut, revert the cut
+        and published nothing, then the stop, then hide what the land
+        wrote to the backup bucket, so that a land retried after it backs
+        up to the same paths (storage.md §3.3 for the release, storage.md
+        §5 for the hide); after the cut, revert the cut
         in one merge, re-run the chain once its
         first run has failed in `up-dns` (rule 2), then revert the stop.
         authelia has no stop to revert, and after its cut the change
@@ -712,7 +713,7 @@ The history's earliest sample, which the rebuild's baseline reads
 
 | Kind | Technique |
 | --- | --- |
-| CNPG databases | recovery from the legacy object store, not dump/restore reinvention. The legacy databases archive to Google Cloud Storage, one bucket per database, and the new cluster bootstraps from it through the barman plugin once, at the land, with the legacy credential ported; it then archives to the backup bucket, under a server name carrying its land generation, so that a land retried after a revert archives to a path of its own. The drill that stands behind this path is the legacy cluster's: its quarterly `immich-restore-drill` CronJob recovers a scratch cluster (`immich-db-restore`) from the same barman backup, on the legacy operator and against the legacy bucket. That is evidence the backup restores, not that a restore has run on this cluster — none has (operations.md §4) |
+| CNPG databases | recovery from the legacy object store, not dump/restore reinvention. The legacy databases archive to Google Cloud Storage, one bucket per database, and the new cluster bootstraps from it through the barman plugin once, at the land, with the legacy credential ported; it then archives to the backup bucket under the database's name, where a land retried after a revert archives again once its rollback has hidden the first land's archive. The drill that stands behind this path is the legacy cluster's: its quarterly `immich-restore-drill` CronJob recovers a scratch cluster (`immich-db-restore`) from the same barman backup, on the legacy operator and against the legacy bucket. That is evidence the backup restores, not that a restore has run on this cluster — none has (operations.md §4) |
 | Legacy local-path PVCs | a legacy claim on the homelab host is copied onto the NAS on the host, where the data already is, and read from there by a pod that mounts both, which binds the new claim at the home site; a legacy claim on the VPS is streamed with `tar` through the new cluster's API server into a pod that mounts the target claim (`kubectl exec -i … tar -x`), since a Talos node runs no SSH server (VolSync takes over *after* landing) |
 | NAS-backed data | **no movement** — PVs re-point at the same datasets; the NAS backup regime is untouched |
 | Legacy shared-JuiceFS data | **the cloud syncthing replica goes**, uncopied: the NAS instance holds the full set and serves roaming devices through the balancer. **Two copies are made**, each from the legacy pod's mount: the WebDAV server's own files (Wave A2) and spoolman's single database file (Wave B) |

@@ -198,8 +198,8 @@ move through the bucket would leave a snapshot behind it. The
 and a destination copy claim to claim over a Service in the namespace,
 on port 8000. So a claim's name and its restic source's carry a
 generation, the move generation, while its repository, its password and
-its Secret are keyed by its base name and its land generation (§5),
-which a move leaves as it is, and `claim` takes `moving_to`, the node
+its Secret are keyed by its base name, which a move leaves as it is,
+and `claim` takes `moving_to`, the node
 labels the new generation is made on, under any retention. A move is three merges:
 
 1.  **Copy.** The generation is raised with `moving_to` set, and the
@@ -507,6 +507,8 @@ Three related lessons, folded into policy:
     release is the last thing before that apply: any apply of `apps` in
     between sets again the `protect` the program still declares, and
     the apply of the revert then fails at the same resources.
+    Once that apply has deleted the application's namespace, the
+    rollback hides what the land wrote to the bucket (§5).
     (Where a real resource must outlive its Pulumi entry,
     `retainOnDelete` is the tool — used case-by-case, never as a
     default, because it manufactures exactly the unaccounted-resource
@@ -837,13 +839,9 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     (`kluster.components.apps.storage`), and its freshness is the
     backup-freshness family's (declarative/workloads.md §3).
     -   **The repository** is at `conventions.volsync_repo_path` of the
-        namespace, the claim's base name and its land generation,
-        `volsync/<namespace>/<name>`, and `<name>_land<n>` from the
-        `n`th land retried after a revert. The land generation is raised
-        for the reason a database's server name is (item 3): restic opens a repository
-        only under the password that initialized it, a retried land's
-        password is generated anew, and no writer key can empty the
-        first land's repository, so the retried land backs up apart.
+        namespace and the claim's base name, `volsync/<namespace>/<name>`.
+        A land retried after a revert initializes the path again once its
+        rollback has hidden the first land's repository (below).
 3.  **CNPG**: one instance per database, its archive in the bucket,
     and a monthly restore drill, all declared by the database shape on
     the application base (`kluster.components.apps.database`,
@@ -852,12 +850,11 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         continuously and takes base backups on the database's retention
         class's schedule, kept for the class's reach, to
         `conventions.barman_repo_path` of the namespace and the
-        database's server name, `cnpg/<namespace>/<name>-g<n>/` at land
-        generation `n`, under the namespace's writer key of the barman
-        family, sealed. The server name carries the land generation
-        because barman archives a new cluster only into a server's path
-        that holds no archive: a land retried after a revert raises it
-        and archives apart.
+        database's name, its server name, `cnpg/<namespace>/<name>/`,
+        under the namespace's writer key of the barman family, sealed.
+        Barman archives a new cluster only into a server's path that
+        lists no archive, so a land retried after a revert archives there
+        once its rollback has hidden the first land's archive (below).
     -   **No standby**: a second instance would share the first's site,
         node and disk, so durability is the archive, and the drill is
         what proves it.
@@ -889,8 +886,21 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     quarter is assumed broken. Each drill's schedule, and how to read
     whether it runs, is operations.md §4.
 
-**A claim's repository or a database's archive is hidden with
-`backup-bucket hide`.** It reads the namespace's writer key of each family
+**A land's rollback hides what the land wrote to the bucket.** A land
+reverted before its cut (rfc-008 §3.6) leaves its backed claims'
+repositories and its databases' archives in the bucket, and nothing is
+restored from them: the rollback restarts the legacy application on its
+own data. A land retried after it writes the same paths (items 2 and 3),
+and neither store starts on a path that holds one: restic opens a
+repository only under the password that initialized it, and the retried
+land's password is new, while barman archives a new cluster only where no
+WAL is listed. So once the apply of the revert has deleted the
+application's namespace, the rollback hides each of those prefixes, from
+the checkout root:
+
+    mise x uv -- uv run backup-bucket hide <namespace> --claim <base name> … --database <name> …
+
+`backup-bucket hide` reads the namespace's writer key of each family
 out of `physical`'s state, as `etcd-snapshot fetch` reads the snapshots'
 reader key. It hides every name under each claim's
 `conventions.volsync_repo_path` and each database's
@@ -904,7 +914,8 @@ read with the kubeconfig in `physical`'s state. A repository hidden under a
 source that still runs is lost without a sign: its next sync initializes
 the path again and succeeds, and the history leaves the bucket with the
 lifecycle rule. A prefix that still lists a name after the hide is refused
-too.
+too. `--live` hides all the same, for a source that cannot open what the
+prefix holds and so writes nothing (operations.md §12.1).
 
 RPO: ≤1 h for etcd, ~0 for CNPG (WAL), ≤1 h for the metrics history,
 and for a volume the period of its retention class's schedule

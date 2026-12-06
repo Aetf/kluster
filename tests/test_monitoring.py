@@ -3256,10 +3256,9 @@ def test_a_database_the_program_declares_yields_the_series_its_class_reads_its_l
 
     The store kube-state-metrics reads is the one the database shape declares,
     with the status the Barman Cloud plugin writes (`api/v1/objectstore_types.go`
-    at plugin-barman-cloud v0.14.0): a server name with a successful base
-    backup, and an earlier generation's with a failure alone. Its series reach
-    the store through kube-state-metrics' scrape, which keeps the labels it
-    publishes. The backup's series carries its server name; the failure yields
+    at plugin-barman-cloud v0.14.0): a server name's entry with a successful
+    base backup and a failed one. Its series reach the store through
+    kube-state-metrics' scrape, which keeps the labels it publishes. The backup's series carries its server name; the failure yields
     none, and the store's creation stands beside it.
     """
     (store,) = [
@@ -3273,11 +3272,11 @@ def test_a_database_the_program_declares_yields_the_series_its_class_reads_its_l
         'metadata': {**store['metadata'], 'creationTimestamp': created},
         'status': {
             'serverRecoveryWindow': {
-                'a-database-g1': {
+                'a-database': {
                     'firstRecoverabilityPoint': '2026-11-02T03:00:09Z',
                     'lastSuccessfulBackupTime': backed_up,
+                    'lastFailedBackupTime': '2026-11-01T03:00:05Z',
                 },
-                'a-database-g0': {'lastFailedBackupTime': '2026-11-01T03:00:05Z'},
             }
         },
     }
@@ -3285,7 +3284,7 @@ def test_a_database_the_program_declares_yields_the_series_its_class_reads_its_l
     freshness = [rule for rule in _declared_rules(applied) if rule['alert'] == 'BackupStale']
 
     assert set(published) == {rules.BASE_BACKUP_TIME, rules.BASE_BACKUP_STORE_CREATED}
-    assert published[rules.BASE_BACKUP_TIME][0][rules.SERVER_LABEL] == 'a-database-g1'
+    assert published[rules.BASE_BACKUP_TIME][0][rules.SERVER_LABEL] == 'a-database'
     assert published[rules.BASE_BACKUP_TIME][1] == dt.datetime.fromisoformat(backed_up).timestamp()
     assert published[rules.BASE_BACKUP_STORE_CREATED][1] == dt.datetime.fromisoformat(created).timestamp()
     for name, (labels, _) in published.items():
