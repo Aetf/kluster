@@ -14,7 +14,7 @@ that one reader: the portal registers it, and the monitoring component that
 rfc-008 slice 24's work, and the row reaches it with Wave B's land (rfc-008
 slice 37; declarative/workloads.md §4).
 
-**The census carries every client the legacy authentication service carries,
+**The census carries every client the legacy authentication service carried,
 from Wave A1.** At A1's cut the new service takes the portal's name, and every
 legacy application signs in there from then on, so an application that has not
 moved has its client already, under the host it keeps across its move. The

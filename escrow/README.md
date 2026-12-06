@@ -18,11 +18,13 @@ passphrase that encrypts the stacks no CI job runs, the state-backend CA key, th
 identities the state-backend's database dumps are encrypted to, the token the alert
 poller reads with, the private key of each single-purpose GitHub
 App, and Authelia's storage encryption key, `authelia/storage-key`,
-without which no backup of Authelia's database opens. That one is
-imported once from the cluster that ran Authelia before this one, at
-the bring-up's last sitting with the offline key, and sealed from here
-into the Secret the server reads; after a rebuild,
-`credentials derived authelia-storage-key seal` seals it again.
+without which no backup of Authelia's database opens. A database opens
+only with the generation it was encrypted under, so a new generation,
+drawn by `credentials derived authelia-storage-key generate`, serves
+only an Authelia with no database yet.
+`credentials derived authelia-storage-key seal` seals the newest
+generation from here into the Secret the server reads, and seals it
+again after a rebuild.
 Certificates issued under that CA
 are not here: they are re-issued from it on demand, so keeping a copy
 would store a secret whose loss costs nothing.

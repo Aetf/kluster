@@ -19,18 +19,11 @@ owns sequencing, data movement, and teardown.
         own, and no program calls it, so the merge declares nothing and
         changes nothing live. Its census rows arrive with the wiring.
     -   **The legacy application is stopped by a kluster-code change**,
-        not by `kubectl scale`, save one stop the same step undoes:
-        kluster-code's deploy applies on every merge to its `main`, and
-        would undo a scale made by hand. The
+        not by `kubectl scale`: kluster-code's deploy applies on every
+        merge to its `main`, and would undo a scale made by hand. The
         stop sets the application's workloads to no replicas, keeps
         every claim it holds, and merges at the head of the window,
-        before the data move (§3). The only stop made by hand is
-        authelia's for its copy (rfc-008 §5.2): `kubectl scale` takes
-        its server to none and back to one around the copy. It starts
-        when kluster-code's deploy workflow has no run queued or in
-        progress (`gh run list`), and nothing merges to kluster-code's
-        `main` until the scale back, so no deploy undoes it, and the
-        server ends as kluster-code declares it.
+        before the data move (§3).
     -   **Land.** A pull request wires the component into the `apps`
         program and adds its route rows held by the legacy estate
         (rfc-008 §3.3). The application runs on the new cluster and its
@@ -67,9 +60,9 @@ owns sequencing, data movement, and teardown.
         §5 for the hide); after the cut, revert the cut
         in one merge, re-run the chain once its
         first run has failed in `up-dns` (rule 2), then revert the stop.
-        authelia has no stop to revert, and after its cut the change
-        that pointed the legacy forward-auth checks at the portal is
-        reverted first, and then the cut (rfc-008 §3.6). Data written to
+        The portal has no way back: the step after a wave's soak spends
+        it (§2), and Wave A1's retirement, which followed its soak,
+        removed the legacy portal a revert would land on (rule 3). Data written to
         the new application after its cut is not carried back.
     -   **A legacy service that other legacy applications depend on
         stops when its last legacy consumer has moved**, not with its
@@ -573,8 +566,9 @@ item 6) with `vmctl`, which `mise.toml` pins.
     match listed:
     -   the workloads Aetf/kluster-ops#785's design places on the
         control planes, by their legacy namespace: `serving-system`,
-        which holds traefik and authelia with its Redis, and `hath`,
-        `splitpro`, `matrix` and `nginx`, the blog's legacy server;
+        the namespace of traefik and of authelia with its Redis, and
+        `hath`, `splitpro`, `matrix` and `nginx`, the blog's legacy
+        server;
     -   stdiscosrv: the pods of `syncthing` whose names start with
         `stdiscosrv-`, since the namespace's other pods are the cloud
         syncthing replica, which does not move;
