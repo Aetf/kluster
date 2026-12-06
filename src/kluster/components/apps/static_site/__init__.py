@@ -342,10 +342,11 @@ _SYNC_RESOURCES = Resources(
     Memory(request=64, limit=192),
     Cpu(request=5, limit=250),
     Estimate(
-        'the legacy sites were deployed by rsync, so no legacy container reads it, and the branch it will check out '
-        "is not built yet. A depth-1 checkout of the blog repository's `develop` in the pinned image peaked at "
-        '93 MiB in its cgroup, at least 51 MiB of it anonymous; its CPU was not read. A clone at 50m stretches '
-        'the first start, and the pods may run on a control plane'
+        'the legacy sites were deployed by rsync, so no legacy container reads it. A depth-1 checkout of the blog '
+        "repository's `develop`, the source its built branch is generated from, in the pinned image peaked at "
+        '93 MiB in its cgroup, at least 51 MiB of it anonymous; its CPU was not read, and neither was a checkout '
+        'of the built branch, which also holds the generated images. A clone at 50m stretches the first start, '
+        'and the pods may run on a control plane'
     ),
 )
 

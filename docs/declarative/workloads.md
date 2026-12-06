@@ -422,8 +422,14 @@ per-app number:
     parameterized by where the content comes from:
     -   **Git source** (blog: the apex and `www` of each website zone,
         `conventions.WEB_ZONES`): the blog repo *drives* publishing — its
-        CI pushes the generated `public/` to a **built branch** (hexo's
-        git deployer, the repo's original GitHub-Pages shape); the
+        workflow's `publish` job commits the `public/` its `build` job
+        generated to a **built branch**, `master`, the repo's original
+        GitHub-Pages shape, with plain `git`, so no dependency of the
+        site runs in the job that holds the token it pushes with. The
+        branch's history only grows, one commit per publish, pushed
+        without force, and the blog repo's ruleset on `master` refuses a
+        deletion and a non-fast-forward push from any pusher, so the
+        revert that is its rollback has a parent to return to. The
         cluster side adds a **git-sync sidecar** pulling that branch into
         an emptyDir, behind a link it swaps to each new checkout in one
         rename. The same sync runs once ahead of the server, in the

@@ -429,6 +429,8 @@ APPS_WORKLOAD_PINS = (
     'syncthing-config',
     'webdav',
     'stdiscosrv',
+    'static-site',
+    'static-site-git-sync',
 )
 
 

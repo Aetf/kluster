@@ -203,6 +203,7 @@ VERSIONS_CONFIG = {
     'versions:image-database-restore-drill': f'registry.example.invalid/k8s:9.30.0@sha256:{"c" * 32}{"1" * 32}',
     'versions:image-matrix': f'registry.example.invalid/continuwuity:v9.31.0@sha256:{"d" * 32}{"1" * 32}',
     'versions:image-static-site': f'registry.example.invalid/nginx-unprivileged:9.32.0@sha256:{"e" * 32}{"1" * 32}',
+    'versions:image-static-site-git-sync': f'registry.example.invalid/git-sync:v9.37.0@sha256:{"d" * 32}{"2" * 32}',
     'versions:image-syncthing': f'registry.example.invalid/syncthing:9.33.0-{"f" * 12}@sha256:{"f" * 32}{"1" * 32}',
     'versions:image-syncthing-config': f'registry.example.invalid/yq:9.34.0@sha256:{"a" * 32}{"2" * 32}',
     'versions:image-webdav': f'registry.example.invalid/dufs:v9.35.0@sha256:{"b" * 32}{"2" * 32}',

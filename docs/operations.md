@@ -26,8 +26,8 @@ The rows whose apply path is the CI chain apply through a merge, as far
 as a stack's program reads their pin: the Cilium and k8s-base charts,
 the Gateway API definitions and the images of the platform through
 `up-k8s-base`. **A pin no wired component reads waits for its
-application to land in `apps`** — an application's image, the blog
-image git-sync would deliver (cluster/migration.md §2). The UDM
+application to land in `apps`** — an application's image, such as
+immich's server (cluster/migration.md §2). The UDM
 firmware row waits on nothing, being the vendor's, the row of
 renovate's `toolchain` and `mise release` groups on nothing either, its
 merge being its apply path, and the gateway's dash row on nothing: its

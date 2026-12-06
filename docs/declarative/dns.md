@@ -722,9 +722,10 @@ plane names:
 > `conventions.routes` holds the types and the census, `EXPOSURES`, and
 > the `dns`, `physical` and `k8s-base` stacks read it. `expose`, on the
 > `apps` stack's application base, emits everything below. The
-> `apps` program wires the mail relay, which has no row, and the
-> portal and Wave A2's applications but the blog, whose rows are cut,
-> so `apps` publishes their records (§6).
+> `apps` program wires the mail relay, which has no row; the portal
+> and Wave A2's applications but the blog, whose rows are cut, so
+> `apps` publishes their records; and the blog, whose `www` is held and
+> whose apexes publish no record, so `apps` publishes none for it (§6).
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers

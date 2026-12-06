@@ -5,14 +5,12 @@ and `blog` declares it: every name its route rows serve reads the content's
 root, so the apex and `www` of each zone its rows name are one site. A path
 the content does not hold is answered with the content's own `/404.html`.
 
-**The content is a built branch, pulled** (declarative/workloads.md §4): the
-blog repository's CI pushes the built site to `BRANCH` of `REPOSITORY`
-(publishing it is Wave A2's prerequisite, docs/cluster/migration.md), a public
-repository the cluster clones over HTTPS with no credential of its own, and
-the site's git-sync checks the branch out. The branch is the one hexo's git
-deployer pushes to when its configuration names none, which for a repository
-named after its owner's GitHub Pages site is `master` (`lib/parse_config.js`
-in `hexo-deployer-git`). A push is live
+**The content is a built branch, pulled** (declarative/workloads.md §4):
+`BRANCH` of `REPOSITORY`, which the site's git-sync checks out. The repository
+is public, and the cluster clones it over HTTPS with no credential of its own.
+The `publish` job of the blog repository's workflow pushes the branch: it
+commits the site the workflow's `build` job generated on top of the branch's
+head and pushes without force, so the history only grows. A push is live
 within the sync's period, and a revert on the branch is the rollback. The site
 keeps no state, so it claims no volume, and it declares nothing that holds it
 to a site: its replicas run wherever the scheduler places them, spread over
@@ -51,10 +49,10 @@ NAME = 'blog'
 #: The blog repository, public, which git-sync clones with no credential.
 REPOSITORY = 'https://github.com/Aetf/Aetf.github.io.git'
 
-#: The branch git-sync checks out, which the blog repository's CI is to push
-#: the built site to (docs/cluster/migration.md, Wave A2's prerequisite):
-#: hexo's git deployer's choice where its configuration names none, for a
-#: repository named after its owner's GitHub Pages site.
+#: The branch git-sync checks out, which the blog repository's `publish` job
+#: pushes the built site to. The repository's source is on `develop`, its
+#: default branch, and `master` is where GitHub Pages served its built site
+#: from, so the name says what the branch holds.
 BRANCH = 'master'
 
 

@@ -7,9 +7,9 @@ value the stack declares sealed in, the DNS-01 token among them -- twice
 
 -   **as the installation stands**;
 -   **with a census whose Gateway rows sit on other ports, a route in a
-    second zone, a row of each shape that asks a Gateway for a listener of
-    its own** -- an apex and a bare name -- **and a redirect, which asks for
-    none**, so that a listener built from a fixed port, a certificate built
+    second zone, a route in a third zone that no apex names, a row of each
+    shape that asks a Gateway for a listener of its own** -- an apex and a
+    bare name -- **and a redirect, which asks for none**, so that a listener built from a fixed port, a certificate built
     from a fixed zone list, two zones' certificates crossed, or a listener
     derived from anything but the rows that ask for it, reads differently
     from what the census asks.
@@ -56,6 +56,21 @@ TOKEN = conventions.sealed.DNS01_TOKEN
 #: The second zone the moved run's census routes a name in.
 SECOND_ZONE = 'second.example'
 
+#: The third zone the moved run's census routes a name in, which no `Apex`
+#: names: a served zone with no apex listener.
+THIRD_ZONE = 'third.example'
+
+#: The zones the installation's census serves, and the zones an `Apex` of it
+#: names, read before any run replaces the census.
+INSTALLED_ZONES = conventions.routes.served_zones()
+INSTALLED_APEXES = tuple(
+    zone
+    for exposure in conventions.routes.EXPOSURES.values()
+    for row in exposure.routes
+    if isinstance(row, conventions.routes.Apex)
+    for zone in row.zones
+)
+
 #: The ports the moved run moves the Gateways' two ports to.
 MOVED_PORTS = conventions.GatewayPorts(http=10080, https=10443)
 
@@ -70,7 +85,8 @@ REDIRECT_PORT = 9443
 REDIRECT = {'type': 'RequestRedirect', 'requestRedirect': {'scheme': 'https', 'statusCode': 301}}
 
 #: The moved run's census: the installation's, one route in a second zone,
-#: on `internet` and rewritten on `lan`, with an apex there, and a bare name.
+#: on `internet` and rewritten on `lan`, with an apex there, one route in a
+#: third zone with none, and a bare name.
 PROBE = {
     **conventions.routes.EXPOSURES,
     'probe': conventions.routes.Exposure(
@@ -80,6 +96,9 @@ PROBE = {
                 'probe', internet=conventions.routes.PROXIED, lan=conventions.routes.REWRITE, zones=(SECOND_ZONE,)
             ),
         )
+    ),
+    'probe-plain': conventions.routes.Exposure(
+        routes=(conventions.routes.Route('plain', internet=conventions.routes.PROXIED, zones=(THIRD_ZONE,)),)
     ),
     'probe-bare': conventions.routes.Exposure(
         routes=(conventions.routes.Route(BARE_LABEL, lan=conventions.routes.BARE),)
@@ -178,10 +197,10 @@ def _filters(route: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def test_a_certificate_per_served_zone_for_the_apex_and_the_wildcard(moved: Run) -> None:
-    """The primary, served by definition, and the zone a route names; each certificate covers both names of its zone."""
+    """Each zone the installation serves, and the zones the probe's routes name; each certificate covers both names of its zone."""
     names = sorted(sorted(certificate['spec']['dnsNames']) for certificate in _certificates(moved))
 
-    assert names == sorted([sorted([zone, f'*.{zone}']) for zone in (conventions.ZONE_PRIMARY, SECOND_ZONE)])
+    assert names == sorted([sorted([zone, f'*.{zone}']) for zone in (*INSTALLED_ZONES, SECOND_ZONE, THIRD_ZONE)])
 
 
 def test_every_certificate_is_issued_by_the_one_issuer(moved: Run) -> None:
@@ -383,7 +402,8 @@ def test_plain_http_is_answered_with_the_redirect_and_on_internet_gw_with_the_no
 def test_an_apex_listener_exists_exactly_for_each_zone_an_apex_names(moved: Run) -> None:
     """On `internet-gw` alone, on the zone's own name, with the zone's certificate, which covers the apex.
 
-    The primary is served too, and no `Apex` names it, so it has none.
+    The zones are the installation's apexes and the probe's; the third zone
+    is served, and no `Apex` names it, so it has none.
     """
     secrets = {
         name: certificate['spec']['secretName']
@@ -393,9 +413,9 @@ def test_an_apex_listener_exists_exactly_for_each_zone_an_apex_names(moved: Run)
     gateways = _gateways(moved)
 
     apexes = _apexes(gateways[conventions.GATEWAY_INTERNET])
-    assert [listener['hostname'] for listener in apexes] == [SECOND_ZONE]
-    (apex,) = apexes
-    assert apex['tls'] == {'mode': 'Terminate', 'certificateRefs': [{'name': secrets[SECOND_ZONE]}]}
+    assert sorted(listener['hostname'] for listener in apexes) == sorted((*INSTALLED_APEXES, SECOND_ZONE))
+    for apex in apexes:
+        assert apex['tls'] == {'mode': 'Terminate', 'certificateRefs': [{'name': secrets[apex['hostname']]}]}
     for name in (conventions.GATEWAY_LAN, conventions.GATEWAY_MEDIA):
         assert _apexes(gateways[name]) == [], name
 
