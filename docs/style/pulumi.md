@@ -521,7 +521,10 @@ object and never on a create. A workload carries the annotation of
 CronJob's pod or an entry of `initContainers`, reads the object as it
 is at its next start, and a reader that follows the object, as a
 sidecar loading by label does, needs no roll: neither is a container
-that keeps running on what it read.
+that keeps running on what it read. For a `ConfigMap` or Secret a
+chart renders for such a container, the roll is the chart's: the pod
+template carries a checksum of it, by the chart's own switch where it
+has one, and otherwise by a value the chart renders as a template.
 
 **A resource with a stated physical name, on a target that refuses a
 second object under one name or adopts the existing one, is replaced
@@ -679,6 +682,8 @@ The architecture reviewer's standing questions, for the review stage
     ([cluster/nodes.md](../cluster/nodes.md) §4.4)?
 -   Does every `ConfigMap` or Secret the program writes for a container
     that keeps running on what it read at its start carry no stated
-    name, and does a workload carry the annotation of `reloader` only
-    for a Secret a controller writes?
+    name, does the pod template of a chart's workload change with each
+    `ConfigMap` or Secret the chart renders for such a container, and
+    does a workload carry the annotation of `reloader` only for a Secret
+    a controller writes?
 -   Do the comments say anything the code already says?

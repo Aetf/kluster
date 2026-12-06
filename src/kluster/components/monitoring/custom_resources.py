@@ -9,6 +9,21 @@ it are derived from the row (`values`): the row's configuration, and the
 grant to list and watch the resource's objects, without which it publishes
 nothing and reports no error a rule reads.
 
+**A change to a row reaches kube-state-metrics after the run, not inside
+it.** The run replaces the ConfigMap and leaves the pod template as it was,
+since the template carries nothing of the ConfigMap; the kubelet writes the
+new content into the pod's volume at its next sync of the pod.
+kube-state-metrics watches the file it was given, and on a change it ends
+its running collection and starts another on the new content three seconds
+later, the process and its container staying (`internal/wrapper.go` and
+`pkg/app/server.go` at v2.19.1): a reader that follows its object, which
+needs no roll (style/pulumi.md, "Resources and their contents"). Its series
+break across that restart as across a restart of its pod, which the
+scheduled-job rules read across (`rules._SERIES_BRIDGE`). A configuration
+it refuses ends the process, and the container then fails again on each
+restart against the same file, so every series of kube-state-metrics stops
+and `ScrapeTargetDown` fires for its job, after the run has ended green.
+
 **A database's last base backup is read off its `ObjectStore`**
 (`OBJECT_STORE`): the time of the last successful base backup the Barman
 Cloud plugin records there for each server name, and the store's creation,
