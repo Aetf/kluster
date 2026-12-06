@@ -43,6 +43,25 @@ the lines it showed, undecided (`verdict.undecided`). How many samples
 answered nothing is counted beside the entries (`Judged`), since a sample
 that answered nothing where the others agree leaves no entry to show it.
 
+A gate's calls go out in an order that lets each request read from the
+cache what it may share with a request answered before it (`model.CACHE`):
+the first sample of the gate's first call goes out first; once it has
+answered, the other samples of its call, which ask the same prompt whole,
+and the first sample of each of the gate's other calls, which send the same
+tools and system prompt with messages and a schema of their own (`schema`),
+and so read that prefix only where the API lets a changed schema leave it
+readable; and the other samples of each of those calls once its first has
+answered. A job waits for the whole answer of the one it follows, its tool
+rounds among them. A gate waits on nothing of another's, so the gates'
+calls run beside each other, up to `PARALLEL` in flight (`judge`). A
+call's other samples wait in a queue of their own, sent ahead of every
+other job in the order their first samples answered; the first samples of
+a gate's other calls are sent next, ahead of every job not yet sent. So a
+request follows the one that wrote what it reads by about a job rather
+than by the run's whole queue, since an entry lives five minutes (`model`);
+and no more than `PARALLEL` jobs are handed to the pool at once, so a job
+that fails leaves only those in flight to finish.
+
 Each call's tool rounds and the tokens its requests spent are logged by
 the call (`model.Messages.ask`), and totalled over the run (`log_usage`), so
 what a calibration costs shows before it is run again.
@@ -55,8 +74,9 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -408,29 +428,70 @@ class Judged:
     clean: tuple[int, ...]
 
 
+#: One sample of one call: the gate, the call among the gate's, the sample among the call's.
+Job = tuple[int, int, int]
+
+
+def after(job: Job, calls: int) -> list[Job]:
+    """The jobs that go out once `job` has answered, of a gate with `calls` calls, in the order they go out: those whose prefix it writes first.
+
+    The first sample of a gate's first call writes the gate's tools and
+    system prompt, which every call of the gate sends alike, and which
+    another call reads only where its own schema leaves the entry readable
+    (`model.CACHE`); the first sample of each call writes the call's whole
+    prompt, which its other samples ask again.
+    """
+    gate, call, sample = job
+    if sample:
+        return []
+    others = [(gate, other, 0) for other in range(1, calls)] if call == 0 else []
+    return [*((gate, call, s) for s in range(1, SAMPLES)), *others]
+
+
 def judge(asked: Sequence[Asked], model: Callable[[], Model]) -> list[Judged]:
-    """Every gate's entries, in the order given. `model` is made only where there is a call to make."""
+    """Every gate's entries, in the order given. `model` is made only where there is a call to make.
+
+    Each gate's first job goes out first, and each other once the job that
+    writes its prefix has answered (`after`): a call's other samples ahead
+    of everything, then the gate's other calls ahead of every job not yet
+    sent. The gates' jobs run beside each other, up to `PARALLEL` at once,
+    and no more than that are handed to the pool.
+    """
     cut = [calls(a.parts) for a in asked]
-    jobs = [(gate, call) for gate, found in enumerate(cut) for call in range(len(found)) for _ in range(SAMPLES)]
-    if not jobs:
+    total = sum(len(found) for found in cut) * SAMPLES
+    if not total:
         return [Judged([], 0, {}, ()) for _ in asked]
     asking = model()
-    log.info('asking %d calls: %d gates, %d samples of each call', len(jobs), len(asked), SAMPLES)
+    log.info('asking %d calls: %d gates, %d samples of each call', total, len(asked), SAMPLES)
 
-    def ask(job: tuple[int, int]) -> tuple[Read, Usage]:
-        gate, call = job
+    def ask(job: Job) -> tuple[Read, Usage]:
+        gate, call, _ = job
         parts = cut[gate][call]
         a = asked[gate]
         got = asking.ask(Request(a.model, a.prompt, user(parts), schema(parts), a.tree))
         return findings(got, parts), got.usage
 
+    answered: dict[Job, tuple[Read, Usage]] = {}
+    # A call's other samples, in the order its first sample answered; then every other job not yet sent.
+    siblings: deque[Job] = deque()
+    ready = deque((gate, 0, 0) for gate, found in enumerate(cut) if found)
+    running: dict[Future[tuple[Read, Usage]], Job] = {}
     with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
-        answered = list(pool.map(ask, jobs))
-    log_usage(len(jobs), sum((spent for _, spent in answered), Usage()))
-    replies = [read for read, _ in answered]
+        while siblings or ready or running:
+            while (siblings or ready) and len(running) < PARALLEL:
+                job = (siblings or ready).popleft()
+                running[pool.submit(ask, job)] = job
+            done, _ = wait(running, return_when=FIRST_COMPLETED)
+            for future in done:
+                job = running.pop(future)
+                answered[job] = future.result()
+                followers = after(job, len(cut[job[0]]))
+                siblings.extend(f for f in followers if f[2])
+                ready.extendleft(reversed([f for f in followers if not f[2]]))
+    log_usage(total, sum((spent for _, spent in answered.values()), Usage()))
     samples: dict[tuple[int, int], list[Read]] = {}
-    for job, got in zip(jobs, replies, strict=True):
-        samples.setdefault(job, []).append(got)
+    for (gate, call, _), (got, _) in sorted(answered.items()):
+        samples.setdefault((gate, call), []).append(got)
     judged: list[Judged] = []
     for gate, found in enumerate(cut):
         entries: list[Entry] = []

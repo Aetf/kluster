@@ -17,10 +17,25 @@ a reply that answered nothing. How many rounds a call took, and the input
 and output tokens its requests spent, is logged and carried on its reply
 (`Usage`).
 
-Each request asks the API to cache its prompt (`CACHE`): every round sends
-the conversation again, and a call's samples send the same prefix, so
-later rounds and sibling samples read what an earlier request wrote rather
-than paying for it again. What a call wrote to the cache and read from it
+Each request asks the API to cache its prompt (`CACHE`) at two
+breakpoints: one on the system prompt, which closes the tools and the
+system prompt, which every call of a gate sends alike; and the API's
+automatic one on the last block of the request, which closes the call's
+whole conversation so far. A gate's calls differ in their messages and in
+the schema their reply is held to (`Request.schema`), and the API documents
+a changed schema as invalidating the prompt cache. So a request reads
+another's entry where both carry the same schema: a call's later tool
+rounds read the rounds before them, a call's samples read the prompt the
+first of them wrote, and a call that shows the same paths as another reads
+that one's tools and system prompt. Whether a call that shows other paths
+reads them too, which is what the breakpoint on the system prompt is for,
+the API does not document; a run's usage shows it. An entry is readable
+once the answer to the request that wrote it has begun, so a request reads
+only what was written by requests whose answer had begun before it was
+sent, and requests sent together with one prefix each write it whole, at
+the price of writing it. An entry lives five minutes, counted from the
+start of the last request that wrote or read it, so a request sent later
+than that writes its prefix again. What a call wrote to the cache and read from it
 is counted beside its other input tokens.
 
 A request of the call the API refuses for the key's rate limit, a `429`,
@@ -47,7 +62,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol, cast
 
 import anthropic
-from anthropic.types.beta import BetaCacheControlEphemeralParam, BetaMessage
+from anthropic.types.beta import BetaCacheControlEphemeralParam, BetaMessage, BetaTextBlockParam
 
 from kluster.lib import acquisition
 from kluster.scripts.credentials import escrow
@@ -77,12 +92,19 @@ MAX_TOKENS = 16_000
 #: (`disable_parallel_tool_use`), so a round adds one answer.
 ROUNDS = 10
 
-#: The prompt caching every request of a call asks for: automatic caching,
-#: whose breakpoint the API places on the last cacheable block and moves
-#: forward as the conversation grows. A call's prompt, canon, examples and
-#: parts open every request of it and of its siblings (`verdict.SAMPLES`), and
-#: each tool round adds to the end, so each request but the first reads its
-#: prefix from the cache at a fraction of the price of input.
+#: The breakpoint every request of a call carries twice. On the last block of
+#: the system prompt, it closes the tools and the system prompt, which every
+#: call of a gate sends alike: the API keys an entry to the prefix up to a
+#: breakpoint, in the order tools, system, messages. A gate's calls also differ
+#: in their reply's schema, which the API documents as invalidating the cache
+#: when it changes, so whether a call that shows other paths than another reads
+#: that one's entry is known only from a run's usage (`Usage`). At the
+#: top level it asks for automatic caching, whose breakpoint the API places on
+#: the last cacheable block and moves forward as the conversation grows, so
+#: each tool round reads the rounds before it, and a request that asks a
+#: prompt again whole reads all of it. An entry is read at a fraction of the
+#: price of input; a prefix shorter than the model's least cacheable one is
+#: neither written nor read, and refuses nothing.
 CACHE: BetaCacheControlEphemeralParam = {'type': 'ephemeral'}
 
 #: How many times the SDK retries a call the API answered with an overload, a
@@ -271,7 +293,7 @@ class Messages:
         runner = client.beta.messages.tool_runner(
             model=request.model,
             max_tokens=MAX_TOKENS,
-            system=request.system,
+            system=[BetaTextBlockParam(type='text', text=request.system, cache_control=CACHE)],
             messages=[{'role': 'user', 'content': request.user}],
             tools=request.tree.tools(),
             tool_choice={'type': 'auto', 'disable_parallel_tool_use': True},
