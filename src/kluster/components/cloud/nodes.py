@@ -29,6 +29,17 @@ the autoname derived from that, on the balancer: a name is an identity that
 state and the balancer key on, and the number is a value any of the three
 lets anyone edit.
 
+**Each set checks the layer its node is chosen for** (architecture.md
+§3.2), and what the node does with the port's traffic decides which
+(`Forwarded.handed_on`). A management port ends at a listener of the node's
+own, which answers before Cilium exists, so its set checks that port over
+TCP. A Gateway's port or a raw port is handed on, through the node's Envoy
+or its datapath, to a pod that may run anywhere, so its set asks the node
+check (`conventions.NODE_CHECK_PATH`): one HTTP request on the Gateways'
+`http` port, which the node's Gateway answers from the home site. Such a
+set fails open, because a check that fails on every node at once is the
+home site's fault rather than any node's.
+
 The balancer is dual-stack, and OCI's listeners and backend sets are not: each
 carries one `ip_version`, a listener forwards only to a backend set of its own
 family, and a backend set holds only backends of that family. So every
@@ -87,14 +98,6 @@ ENDPOINT_FAMILY = 'IPV4'
 # a person.
 
 
-class UdpOnlyPort(ValueError):
-    """A raw port the balancer fronts is served on UDP alone; `name` is the row's."""
-
-    def __init__(self, *, name: str) -> None:
-        super().__init__(f'the raw port {name!r} is served on UDP alone, and its backend set has no TCP port to check')
-        self.name: str = name
-
-
 class NoPublicAddress(ValueError):
     """The balancer read back holding no public address of `family`."""
 
@@ -149,32 +152,33 @@ class Forwarded(NamedTuple):
     field or a Gateway port's, or a raw port's name."""
     port: int
     transports: conventions.Transports
+    handed_on: bool
+    """Whether the node hands the port's traffic on to a pod, through its
+    Envoy or its datapath, rather than answering it with a listener of its
+    own; it decides what the port's backend sets check."""
 
 
 def forwarded() -> list[Forwarded]:
     """Every port the balancer forwards: each management port, each Gateway port, then each raw port it fronts.
 
-    A raw port at the dedicated node's address or through the site's forward
-    has no listener: one would forward to three nodes, none of which answers
-    on that port at the address the balancer reaches it on. A raw port served
-    on UDP alone is refused. Its backend set would check the port over TCP, as
-    every set here does, and a UDP check needs a request the application
-    answers with a known reply, which a row cannot state (rfc-007 §5.3).
+    A management port is answered by the node itself; every other port is
+    handed on. A raw port at the dedicated node's address or through the
+    site's forward has no listener: one would forward to three nodes, none of
+    which answers on that port at the address the balancer reaches it on.
     """
-    management = [Forwarded(field, port, conventions.Transports.TCP) for field, port in management_ports()]
+    management = [
+        Forwarded(field, port, conventions.Transports.TCP, handed_on=False) for field, port in management_ports()
+    ]
     gateway_ports = conventions.GATEWAY_PORTS
     gateways = [
-        Forwarded(field, port, conventions.Transports.TCP)
+        Forwarded(field, port, conventions.Transports.TCP, handed_on=True)
         for field, port in zip(gateway_ports._fields, gateway_ports, strict=True)
     ]
     raw = [
-        Forwarded(row.name, row.port, row.transports)
+        Forwarded(row.name, row.port, row.transports, handed_on=True)
         for row in conventions.routes.ports()
         if isinstance(row.internet, conventions.routes.Balancer)
     ]
-    for entry in raw:
-        if 'tcp' not in entry.transports.protocols:
-            raise UdpOnlyPort(name=entry.name)
     return [*management, *gateways, *raw]
 
 
@@ -253,9 +257,32 @@ class NodeLoadBalancer(Component, pulumi_type='kluster:cloud:NodeLoadBalancer'):
                     # OCI keeps it on the IPv6 sets as well, whose backends
                     # are named by address (declarative/physical.md §6).
                     is_preserve_source=True,
-                    # Over TCP for every set, a port served on TCP and UDP
-                    # included; `forwarded` refuses one with no TCP to check.
-                    health_checker=oci.networkloadbalancer.BackendSetHealthCheckerArgs(protocol='TCP', port=entry.port),
+                    # A port the node hands on is checked by the node check,
+                    # whatever transports it is served on: a `200` says the
+                    # node's Gateway answers, its datapath forwards, and its
+                    # path to the home site carries the request and the reply
+                    # (declarative/cluster-infra.md §2). A port the node
+                    # answers itself is checked as its own port over TCP,
+                    # which is as deep as the balancer can read there.
+                    health_checker=oci.networkloadbalancer.BackendSetHealthCheckerArgs(
+                        protocol='HTTP',
+                        port=conventions.GATEWAY_PORTS.http,
+                        url_path=conventions.NODE_CHECK_PATH,
+                        return_code=200,
+                    )
+                    if entry.handed_on
+                    else oci.networkloadbalancer.BackendSetHealthCheckerArgs(protocol='TCP', port=entry.port),
+                    # Open where the node check is asked: it fails on every
+                    # node at once when the worker or the home uplink is down,
+                    # which is no node's fault, and a set that forwarded to
+                    # none would take what runs in the cloud off the internet
+                    # with it. The price is that while it fails everywhere, a
+                    # cloud node that dies stays in rotation. Closed is
+                    # stated for every other set rather than left out: the
+                    # provider keeps whatever a set holds for an input left
+                    # out, so an unstated value could leave a set open with
+                    # no preview showing it.
+                    is_fail_open=entry.handed_on,
                     # Stated for every family, IPv4 included: the API
                     # reference gives the field no default, and it is fixed
                     # when the set is created.

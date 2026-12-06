@@ -40,7 +40,7 @@ from kluster.components.cloud.nodes import (
     NodeLoadBalancer,
     NoPublicAddress,
     NotOneIpv6Address,
-    UdpOnlyPort,
+    management_ports,
     user_data,
 )
 from kluster.conventions.routes import Balancer, Dedicated, Exposure, Port, SiteForward, Vip
@@ -419,11 +419,11 @@ def balancer_rows() -> list[Forwarded]:
     gateway_ports = conventions.GATEWAY_PORTS
     return [
         *(
-            Forwarded(field, port, conventions.Transports.TCP)
+            Forwarded(field, port, conventions.Transports.TCP, handed_on=True)
             for field, port in zip(gateway_ports._fields, gateway_ports, strict=True)
         ),
         *(
-            Forwarded(row.name, row.port, row.transports)
+            Forwarded(row.name, row.port, row.transports, handed_on=True)
             for row in conventions.routes.ports()
             if isinstance(row.internet, Balancer)
         ),
@@ -658,7 +658,7 @@ async def test_a_balancer_row_yields_a_listener_and_a_backend_set_per_family_nam
     """Named after the row and never its number, as the management ports are after their field.
 
     Each listener of a row answers on the row's port and forwards to the
-    row's backend set of its own family, which checks that port over TCP.
+    row's backend set of its own family.
     """
     declared = await declared_per_port(conventions.MANAGEMENT_PORTS, monkeypatch)
     listeners = {it.inputs['name']: it for it in declared if it.typ == LISTENER}
@@ -671,7 +671,52 @@ async def test_a_balancer_row_yields_a_listener_and_a_backend_set_per_family_nam
             assert int(listener.inputs['port']) == row.port, name
             assert listener.inputs['defaultBackendSetName'] == name, name
             assert family_of(listener) == family_of(backend_set) == family, name
-            assert backend_set.inputs['healthChecker'] == {'protocol': 'TCP', 'port': row.port}, name
+
+
+#: A raw port at the balancer served on UDP alone, which no census row is
+#: today.
+UDP_ONLY = Port('udp-only', 3478, conventions.Transports.UDP, internet=Balancer())
+
+
+@pytest.fixture
+def with_udp_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The census with `UDP_ONLY` added."""
+    monkeypatch.setattr(
+        conventions.routes, 'EXPOSURES', {**conventions.routes.EXPOSURES, 'udp-only': Exposure(ports=(UDP_ONLY,))}
+    )
+
+
+@pytest.mark.usefixtures('with_udp_only')
+@pytest.mark.asyncio
+async def test_a_set_the_node_answers_checks_its_port_and_every_other_asks_the_node_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A health check reads the thing its layer chooses among (architecture.md §3.2).
+
+    A management port ends at a listener of the node's own, so its set checks
+    that port over TCP and states that it fails closed. Every other port is
+    handed on to a pod, so its set asks the node's Gateway the node check, on
+    the Gateways' `http` port, and fails open, the added row's set among them.
+    """
+    declared = await declared_per_port(conventions.MANAGEMENT_PORTS, monkeypatch)
+    backend_sets = {str(it.inputs['name']): it for it in declared if it.typ == BACKEND_SET}
+    management = dict(management_ports())
+
+    # Both halves of the partition are populated, the added row among them.
+    assert {name.removesuffix('-ipv6') for name in backend_sets} == forwarded_names()
+    assert UDP_ONLY.name in forwarded_names()
+    assert set(management) < forwarded_names()
+    for name, backend_set in backend_sets.items():
+        checker = backend_set.inputs['healthChecker']
+        field = name.removesuffix('-ipv6')
+        if field in management:
+            assert checker == {'protocol': 'TCP', 'port': management[field]}, name
+            assert backend_set.inputs['isFailOpen'] is False, name
+        else:
+            assert checker['protocol'] == 'HTTP', name
+            assert checker['port'] == conventions.GATEWAY_PORTS.http, name
+            assert checker['urlPath'] == conventions.NODE_CHECK_PATH, name
+            assert backend_set.inputs['isFailOpen'] is True, name
 
 
 #: A raw port of each front, and one on a home Gateway alone: the balancer
@@ -727,14 +772,13 @@ async def test_the_listener_protocol_follows_the_rows_transports(monkeypatch: py
         assert protocols[field] == protocols[f'{field}-ipv6'] == 'TCP', field
 
 
+@pytest.mark.usefixtures('with_udp_only')
 @pytest.mark.asyncio
-async def test_a_row_served_on_udp_alone_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Its backend set would have no TCP port to check, and a UDP check needs a reply a row cannot state."""
-    udp_only = Port('udp-only', 3478, conventions.Transports.UDP, internet=Balancer())
-    monkeypatch.setattr(
-        conventions.routes, 'EXPOSURES', {**conventions.routes.EXPOSURES, 'udp-only': Exposure(ports=(udp_only,))}
-    )
+async def test_a_row_served_on_udp_alone_yields_a_udp_listener_on_each_family(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its sets ask the node check like every set the node hands on, so nothing about its transport is refused."""
+    declared = await declared_per_port(conventions.MANAGEMENT_PORTS, monkeypatch)
+    listeners = {str(it.inputs['name']): it for it in declared if it.typ == LISTENER}
 
-    with pytest.raises(UdpOnlyPort) as refused:
-        _ = build_balancer()
-    assert refused.value.name == udp_only.name
+    for name in (UDP_ONLY.name, f'{UDP_ONLY.name}-ipv6'):
+        assert listeners[name].inputs['protocol'] == 'UDP', name
+        assert int(listeners[name].inputs['port']) == UDP_ONLY.port, name
