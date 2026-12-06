@@ -335,6 +335,49 @@ preview with `denydefaultprovider not registered`.
     `physical`'s first `up`: the commit of both stack files is an `up`
     of `k8s-base` and `apps` (credentials.md §4.1, stage 10), and those
     readings run before Cilium exists.
+-   **§2.6 syncthing and its discovery server.** Trigger: a pin PR of
+    `versions:image-syncthing` or `versions:image-stdiscosrv`. Gist:
+    the NAS's instance announces the names it is dialed at through
+    listen addresses it never binds, which syncthing's source announces
+    all the same, its documentation does not state, and upstream calls
+    inadvertent
+    ([syncthing#8445](https://github.com/syncthing/syncthing/issues/8445)).
+    No offline test reads what syncthing announces, and both sides log
+    an announcement at `DEBUG` alone, so after the bump's `apps` apply
+    a lookup of the instance at the discovery server is the reading,
+    taken once the instance has announced again. When that is depends
+    on the pin:
+
+    -   **syncthing's bump** replaces the instance's pod, which
+        announces as it starts.
+    -   **The discovery server's bump** replaces the server's pod, whose
+        database is an `emptyDir` and starts empty. The instance's last
+        announcement succeeded, so it announces again only when the
+        `Reannounce-After` the old server gave it runs out, 55 to 60
+        minutes at v2.1.2, and nothing brings that forward. Until then
+        a lookup answers `404`, which is no reading. Either wait out the
+        hour or restart the instance, which announces as it starts:
+
+            mise x -- kubectl -n syncthing rollout restart deploy/syncthing
+
+    The lookup names the instance by its device ID, which its interface
+    shows under Actions, Show ID. It is taken at each front, the
+    balancer's address and the LAN VIP, so that a workstation at home,
+    where the name resolves to the LAN VIP, still reads both:
+
+        curl --noproxy '*' -sS -w '\n%{http_code}\n' --resolve 'syncapi.<primary zone>:8443:<balancer address>' 'https://syncapi.<primary zone>:8443/v2/?device=<device ID>'
+        curl --noproxy '*' -sS -w '\n%{http_code}\n' --resolve 'syncapi.<primary zone>:8443:<LAN VIP>' 'https://syncapi.<primary zone>:8443/v2/?device=<device ID>'
+
+    Each answers `200`, with `tcp://syncapi.<primary zone>:22000` and
+    `quic://syncapi.<primary zone>:22000` among `addresses`; the
+    instance's pod address, its STUN address and a `relay://` beside
+    them are expected. A lookup that answers `200` without the names is
+    the lean broken: the devices then name the instance's addresses
+    themselves, rfc-008 §4.1's fallback. Where the new syncthing takes
+    an option that states an address to announce, the named listen
+    addresses are removable, and the component renders that option
+    instead (`kluster.components.apps.syncthing`, the comment on the
+    pins in `Pulumi.yaml`).
 
 ## 3. Node replacement and resize runbooks (census)
 

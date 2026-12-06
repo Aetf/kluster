@@ -6,7 +6,8 @@ the kubeconfig read so that anything but a kubeconfig stops the run -- what
 each reads across a StackReference, with every sealed value configured, as the
 stack files hold them, read so that anything but the machine fact it names
 stops the run, that what `apps` reads reaches
-the applications it wires, and that each committed stack file turns a missed
+the applications it wires, that the discovery server it wires admits the
+syncthing instance it wires, and that each committed stack file turns a missed
 provider into an error. What `k8s-base` installs is `test_cilium.py`'s and
 `test_standing_set.py`'s; what an application's component declares is
 `test_apps.py`'s.
@@ -17,9 +18,11 @@ the run here rather than in `pulumi preview`.
 """
 
 import json
+import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pulumi
 import pytest
@@ -41,6 +44,8 @@ from pulumi.runtime.rpc import UNKNOWN as UNKNOWN_SENTINEL
 from referenced_stack import reading_back
 
 from kluster import conventions, stacks
+from kluster.components.apps import stdiscosrv as stdiscosrv_app
+from kluster.components.apps import syncthing as syncthing_app
 from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
 from kluster.lib.stack_addresses import UnusableAddressOutput
 
@@ -51,6 +56,8 @@ ZONES_TOKEN = 'a-fake-zones-token-that-opens-nothing'
 KUBERNETES_PROVIDER = 'pulumi:providers:kubernetes'
 CLOUDFLARE_PROVIDER = 'pulumi:providers:cloudflare'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
+CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
+POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 
 #: The prefix every provider resource's type carries; what follows it is the
 #: package the provider serves.
@@ -439,6 +446,70 @@ def test_apps_runs_each_application_it_wires_from_its_pins(applied: dict[str, Ru
     }
 
     assert {VERSIONS_CONFIG[f'versions:image-{pin}'] for pin in APPS_WORKLOAD_PINS} <= images
+
+
+def admits(peer: dict[str, Any], namespace: str, labels: dict[str, str], *, policy_namespace: str) -> bool:
+    """Whether a policy's endpoint selector picks a pod of `namespace` carrying `labels`.
+
+    Cilium reads a selector's namespace from the pod's namespace label, with
+    or without its `k8s:` source, and a namespaced policy's selector that
+    names none picks pods of the policy's own namespace alone.
+    """
+    if peer.get('matchExpressions'):
+        return False
+    wanted = {key.removeprefix('k8s:'): value for key, value in peer.get('matchLabels', {}).items()}
+    if wanted.pop('io.kubernetes.pod.namespace', policy_namespace) != namespace:
+        return False
+    return wanted.items() <= labels.items()
+
+
+def test_the_discovery_server_admits_the_pods_of_the_instance_that_announces_to_it_on_the_port_it_dials(
+    applied: dict[str, Run],
+) -> None:
+    """The NAS's instance reaches the server's pod through its own node, so it arrives as itself.
+
+    The world's allow does not admit a pod of the cluster, and the server's
+    namespace's default-deny drops what no allow admits. Read off what the
+    program declares, so the pods the program names to the server are held
+    against the instance's own.
+    """
+    run = applied[conventions.STACK_NAMES.apps]
+
+    def in_namespace(typ: str, namespace: str) -> list[dict[str, Any]]:
+        return [it.inputs for it in run.of_type(typ) if it.inputs['metadata'].get('namespace') == namespace]
+
+    (instance,) = in_namespace(DEPLOYMENT, syncthing_app.NAME)
+    (config,) = [
+        it['data']['config.xml']
+        for it in in_namespace(CONFIG_MAP, syncthing_app.NAME)
+        if 'config.xml' in it.get('data', {})
+    ]
+    (announced,) = [it.text or '' for it in ET.fromstring(config).iterfind('options/globalAnnounceServer')]
+    dialed = {'port': str(urlsplit(announced).port), 'protocol': 'TCP'}
+    (server,) = in_namespace(DEPLOYMENT, stdiscosrv_app.NAME)
+    server_labels = server['spec']['template']['metadata']['labels']
+    # A policy holds one rule set under `spec`, or several under `specs`.
+    rules = [
+        rule
+        for policy in in_namespace(POLICY, stdiscosrv_app.NAME)
+        for spec in ([policy['spec']] if 'spec' in policy else policy['specs'])
+        if spec['endpointSelector'].get('matchLabels', {}).items() <= server_labels.items()
+        for rule in spec.get('ingress', [])
+    ]
+
+    assert any(
+        any(
+            admits(
+                peer,
+                instance['metadata']['namespace'],
+                instance['spec']['template']['metadata']['labels'],
+                policy_namespace=stdiscosrv_app.NAME,
+            )
+            for peer in rule.get('fromEndpoints', [])
+        )
+        and any(dialed in ports['ports'] for ports in rule.get('toPorts', []))
+        for rule in rules
+    )
 
 
 #: Every Secret ported to `apps` as it is, which its stack file holds.

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from types import MappingProxyType
 
 from exposure_fronts import FRONTS
 
 from kluster import conventions
-from kluster.components.apps.stdiscosrv import Stdiscosrv
+from kluster.components.apps.stdiscosrv import Announcers, Stdiscosrv
 from kluster.conventions.routes import (
     REWRITE,
     Balancer,
@@ -36,9 +37,12 @@ FIND = Port(
 REDIRECT = PortRedirect('st-home', FIND.port, internet=Direct('a raw port'), lan=REWRITE)
 EXPOSURE = Exposure(routes=(Held(REDIRECT),), ports=(FIND,))
 
+#: The pods that announce to it from inside the cluster.
+ANNOUNCERS = Announcers('st-sync', MappingProxyType({'app.kubernetes.io/name': 'st-sync'}))
+
 IMAGE = ImagePin('registry.example.invalid/discosrv', 'v9.9.9', f'sha256:{"3" * 64}')
 
 
 def declared() -> Sequence[Component]:
     """The discovery server, for the run that declares every application component (`test_apps_placement.py`)."""
-    return (Stdiscosrv('stdiscosrv', exposure=EXPOSURE, image=IMAGE, fronts=FRONTS),)
+    return (Stdiscosrv('stdiscosrv', exposure=EXPOSURE, announcers=ANNOUNCERS, image=IMAGE, fronts=FRONTS),)

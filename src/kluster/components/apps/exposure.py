@@ -54,7 +54,9 @@ zone identifiers of its own (rfc-008 §5.5).
 The namespace the component installs into is `kluster.lib.k8s.application_namespace`,
 whose default-deny admits the Gateways' identity and the namespace's own
 pods. That is right for what a Gateway's Envoy forwards and drops every
-client of a raw port, which is why a `Port` brings its own allow. It also
+client of a raw port, which is why a `Port` brings its own allow for the world,
+and why a pod of the cluster that dials one is admitted by an allow its serving
+component declares (`port`). It also
 drops the gate's check from every node but the portal's, which Envoy asks as
 its node rather than under the Gateways' identity, which is why the portal's
 pods carry an allow of their own (`check_allow`).
@@ -625,6 +627,11 @@ def port(
     The allow admits the world on the row's port and transports alone, to the
     pods `selector` picks. The namespace's default-deny admits only what a
     Gateway forwards, so without it no client of a raw port gets through.
+
+    A pod of the cluster is not the world. A pod that dials a raw port at an
+    address one of its Services holds is answered on its own node and arrives
+    at the serving pod as itself; the allow here does not admit it, and the
+    serving component declares an allow of its own for that pod.
 
     :param resource_name: The logical name, which carries the declaring
         component's name.
