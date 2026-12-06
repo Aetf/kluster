@@ -38,11 +38,23 @@ installation calls the REST API with a key.
 on the peer row's port, on TCP where the row carries TCP and on QUIC where it
 carries UDP, and adds an address of the same transports at each name the row is
 dialed at, in the primary zone. Such an address never binds, which syncthing
-logs each minute, and it is announced all the same: the discovery server sees
-no client address it could announce for the instance, so this is how a device
-with `dynamic` learns the name (rfc-008 §4.1). The instance announces to the
-discovery server at its raw port, by the name it is dialed at
+logs each minute, and it is announced all the same: the one address of the
+instance the discovery server sees is its pod's, which no device reaches, so this
+is how a device with `dynamic` learns the name (rfc-008 §4.1). That leans on syncthing
+announcing a listener it never bound, which its source does, its documentation
+does not state, and upstream calls inadvertent
+([syncthing#8445](https://github.com/syncthing/syncthing/issues/8445)): the
+named addresses, the last part of `_listen_addresses`, are a workaround for
+syncthing having no option that states an address to announce, and they go
+once the pinned syncthing takes one, which the component then renders. A bump
+of either pin reads the announcement, since no test reads what syncthing
+announces (operations.md §2.6). The instance announces to the discovery
+server at its raw port, by the name it is dialed at
 ([Aetf/kluster-ops#723](https://github.com/Aetf/kluster-ops/issues/723)).
+Its node answers that name, at the balancer's address or the LAN VIP alike, and
+hands the connection to the server's pod, so the instance arrives there as
+itself, which the server admits by an allow of its own, and the server
+records that pod's address beside the names.
 Local discovery is off, since a pod's broadcast reaches no device's segment.
 The default folder path is the export's mount, so a folder accepted in the
 interface lands on the NAS.

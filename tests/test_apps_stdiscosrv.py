@@ -4,7 +4,8 @@ Every row here is the test's own: a raw port on TCP, on a port no census row
 carries, dialed at two names through the balancer, one of them held, and at a
 third at home, with a held redirect to it at that third name. So the cases show
 that the row the component is handed decides what it declares, never what the
-census happens to say. The image pin is the test's own too.
+census happens to say. The image pin and the pods that announce to the server
+are the test's own too.
 
 Literals written here are the upstream projects' contracts: stdiscosrv's flags
 and its `/ping`, cert-manager's issuer reference, Reloader's annotation,
@@ -17,7 +18,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from apps_stdiscosrv import EXPOSURE, FIND, IMAGE
+from apps_stdiscosrv import ANNOUNCERS, EXPOSURE, FIND, IMAGE
 from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 
@@ -52,7 +53,7 @@ async def declared() -> Recorder:
     """The discovery server, as the `apps` program declares it."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
-        _ = Stdiscosrv('stdiscosrv', exposure=EXPOSURE, image=IMAGE, fronts=FRONTS)
+        _ = Stdiscosrv('stdiscosrv', exposure=EXPOSURE, announcers=ANNOUNCERS, image=IMAGE, fronts=FRONTS)
     return monitor
 
 
@@ -239,7 +240,7 @@ def test_the_server_carries_a_limit_of_cpu_and_of_memory(declared: Recorder) -> 
 
 
 def declare(exposure: Exposure) -> None:
-    _ = Stdiscosrv('stdiscosrv', exposure=exposure, image=IMAGE, fronts=FRONTS)
+    _ = Stdiscosrv('stdiscosrv', exposure=exposure, announcers=ANNOUNCERS, image=IMAGE, fronts=FRONTS)
 
 
 @pytest.mark.parametrize(

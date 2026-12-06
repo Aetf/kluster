@@ -155,9 +155,20 @@ config:
   # upstream release, and the step that merges the configuration the
   # component renders into the one the instance keeps. syncthing's digest is
   # the image index's.
+  #
+  # The instance announces the names it is dialed at through listen addresses
+  # it never binds, which syncthing announces all the same and upstream calls
+  # inadvertent (syncthing/syncthing#8445), to the discovery server below. No
+  # offline test reads what syncthing announces, so a bump of either pin
+  # reads a lookup of the instance at the server after its apply, and where
+  # the new syncthing takes an option that states an address to announce,
+  # the component renders that option in place of the named addresses
+  # (operations.md §2.6).
   versions:image-syncthing: ghcr.io/aetf/syncthing:2.1.2-129e35b5cbd3@sha256:84223999ba11193b592e1cf7a16de7f75a436f5e6b837252a28fe941764d6c78
   versions:image-syncthing-config: docker.io/mikefarah/yq:4.54.1@sha256:4b3d9475d65571d28cbb19544d3820ec2945e4c8b2f18279394282b8dc3a592e
   versions:image-webdav: docker.io/sigoden/dufs:v0.47.0@sha256:e5152c04e41d5a9d785546278b632bf035c8a08c52d7e8d35f4b59681f5ff35a
+  # The discovery server keeps an announced address's hostname as it is, which
+  # the names syncthing announces above lean on as well (operations.md §2.6).
   versions:image-stdiscosrv: docker.io/syncthing/discosrv:2.1.2@sha256:77f065d5d02555679eb746a0f0776c8afe9b386bf0d36ca9d416018cfc21a153
 
   # hath, on the dedicated cloud node.

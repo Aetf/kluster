@@ -31,12 +31,23 @@ of the server's to pin, so it checks the certificate against the public roots,
 as it would any HTTPS server's. The server reads the certificate at its start
 alone, so Reloader rolls the pod when a renewal rewrites the Secret.
 
+**It admits the world on its port, and the pods that announce to it from
+inside the cluster** (`announcers`). A pod that dials the port at an address
+one of its Services holds is answered on its own node and reaches the server
+as itself rather than as the world; so the world's allow `expose` declares
+does not admit it, and the server declares an allow of its own that admits
+those pods to its port on TCP alone. Without it, the namespace's default-deny
+drops every announcement a pod of the cluster makes.
+
 **The scheduler places it** (`kluster.lib.k8s.UNCONSTRAINED`): it declares
 nothing that holds it to a site. Behind a raw port's `Cluster` policy it sees
-the client's address only when the balancer hands the connection to the node
-it runs on, the forwarding node's address otherwise, and at the LAN VIP the
-worker's. So no address it saw can be relied on, and a device announces names
-of its own instead, which is syncthing's side.
+a device's address only when the balancer hands the connection to the node it
+runs on, the forwarding node's address otherwise, and at the LAN VIP the
+worker's; a pod of the cluster it sees at the pod's own address. So no address
+it saw can be relied on, and a device announces names of its own instead,
+which is syncthing's side. The server records the address it saw for each
+announced address with no host, so an announcing pod's lookup carries the
+pod's address beside its names.
 
 **It keeps nothing worth keeping**: its database is an `emptyDir`, which the
 devices' announcements rebuild within minutes (rfc-008 §4.2).
@@ -50,6 +61,7 @@ starts as root, so the pod states that user's number, as the namespace's
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import NamedTuple
 
 import pulumi
 import pulumi_crds as crds
@@ -74,7 +86,7 @@ from kluster.lib.k8s import (
 from kluster.lib.versions import ImagePin
 from putils import Component
 
-__all__ = ('DATABASE', 'LABELS', 'NAME', 'TLS_MOUNT', 'TLS_SECRET', 'USER', 'Stdiscosrv')
+__all__ = ('DATABASE', 'LABELS', 'NAME', 'TLS_MOUNT', 'TLS_SECRET', 'USER', 'Announcers', 'Stdiscosrv')
 
 #: The application's name: its namespace, its Deployment and its certificate.
 NAME = 'stdiscosrv'
@@ -92,6 +104,13 @@ TLS_MOUNT = '/tls'
 #: The server's database directory, the image's working directory, where an
 #: `emptyDir` is mounted: the root filesystem is read-only.
 DATABASE = '/var/stdiscosrv'
+
+
+class Announcers(NamedTuple):
+    """The pods of the cluster that announce to the server, as a policy names a peer: their namespace and labels."""
+
+    namespace: str
+    labels: Mapping[str, str]
 
 
 def _discovery(exposure: Exposure) -> Port:
@@ -114,6 +133,44 @@ def _discovery(exposure: Exposure) -> Port:
             f'the discovery port {row.name!r} names no host a device dials it at, and its certificate is for those names'
         )
     return row
+
+
+def _announcers_allow(
+    resource_name: str,
+    row: Port,
+    announcers: Announcers,
+    *,
+    namespace: pulumi.Input[str],
+    opts: pulumi.ResourceOptions,
+) -> crds.cilium.v2.CiliumNetworkPolicy:
+    """The allow admitting `announcers` to the server's pods on the row's port, on TCP alone."""
+    c = crds.cilium.v2
+    return c.CiliumNetworkPolicy(
+        f'{resource_name}-announcers',
+        metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.name}-announcers', namespace=namespace),
+        spec=c.CiliumNetworkPolicySpecArgs(
+            description=(
+                f'Admit the pods that announce from inside the cluster, in {announcers.namespace!r}, '
+                f'to the raw port {row.name!r} on TCP alone.'
+            ),
+            endpoint_selector=c.CiliumNetworkPolicySpecEndpointSelectorArgs(match_labels=dict(LABELS)),
+            ingress=[
+                c.CiliumNetworkPolicySpecIngressArgs(
+                    from_endpoints=[
+                        c.CiliumNetworkPolicySpecIngressFromEndpointsArgs(
+                            match_labels={**announcers.labels, 'k8s:io.kubernetes.pod.namespace': announcers.namespace}
+                        )
+                    ],
+                    to_ports=[
+                        c.CiliumNetworkPolicySpecIngressToPortsArgs(
+                            ports=[c.CiliumNetworkPolicySpecIngressToPortsPortsArgs(port=str(row.port), protocol='TCP')]
+                        )
+                    ],
+                )
+            ],
+        ),
+        opts=opts,
+    )
 
 
 def _container(image: ImagePin, row: Port) -> k8s.core.v1.ContainerArgs:
@@ -161,12 +218,14 @@ def _container(image: ImagePin, row: Port) -> k8s.core.v1.ContainerArgs:
 
 
 class Stdiscosrv(Component, pulumi_type='kluster:apps:Stdiscosrv'):
-    """The discovery server's namespace, its certificate, its Deployment, and what its exposure derives.
+    """The discovery server's namespace, its certificate, its Deployment, what its exposure derives, and its announcers' allow.
 
     `exposure` is its row of the census, one raw port on TCP dialed at a name,
-    and any redirect to it; `image` is the pin it runs, and `fronts` what the
-    program read for `expose`. The providers arrive in `opts`: the Kubernetes
-    provider for the cluster's objects and the Cloudflare one for its records.
+    and any redirect to it; `announcers` the pods of the cluster that announce
+    to it, which its port admits beside the world; `image` is the pin it runs,
+    and `fronts` what the program read for `expose`. The providers arrive in
+    `opts`: the Kubernetes provider for the cluster's objects and the
+    Cloudflare one for its records.
     """
 
     namespace: ApplicationNamespace
@@ -178,6 +237,7 @@ class Stdiscosrv(Component, pulumi_type='kluster:apps:Stdiscosrv'):
         name: str,
         *,
         exposure: Exposure,
+        announcers: Announcers,
         image: ImagePin,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
@@ -246,5 +306,6 @@ class Stdiscosrv(Component, pulumi_type='kluster:apps:Stdiscosrv'):
             fronts=fronts,
             opts=self.child_opts(),
         )
+        _ = _announcers_allow(name, row, announcers, namespace=namespace, opts=self.child_opts())
 
         self.register_outputs({})

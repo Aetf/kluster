@@ -329,6 +329,18 @@
     authelia, which migration.md §0 rule 1 no longer states. The body
     keeps them as the design was made in. The row's verbs are credentials.md §4's, and the
     portal has no way back (migration.md §0 rule 1).
+*   **Updated:** 2026-12-06. The NAS's syncthing instance reaches the
+    discovery server through an allow of that server's: its node
+    answers `syncapi` and hands the connection to the server's pod,
+    where the instance arrives as itself rather than as the world, so
+    the world's allow of §4.1 does not admit it, and the server records
+    the instance's pod address beside the names it announces
+    (declarative/workloads.md §1's network-policy row). §4.1's hairpin,
+    which no workload dials, is the peer port's. §5.3's "the server
+    logs its announcement", the announcement of a device still on
+    `https://syncapi…` with no port, is read as a lookup of that device
+    at the server, since both sides log an announcement at `DEBUG` alone (the
+    lookup's form is operations.md §2.6's).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

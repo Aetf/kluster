@@ -68,7 +68,7 @@ from kluster.components.apps.exim import Exim
 from kluster.components.apps.exposure import published_once
 from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.splitpro import SplitPro
-from kluster.components.apps.stdiscosrv import Stdiscosrv
+from kluster.components.apps.stdiscosrv import Announcers, Stdiscosrv
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.apps.syncthing import Syncthing, webdav
 from kluster.components.apps.syncthing.webdav import WebDav
@@ -210,7 +210,13 @@ async def main() -> None:
             opts=opts,
         ),
         Stdiscosrv(
-            STDISCOSRV, exposure=exposures[STDISCOSRV], image=versions.image['stdiscosrv'], fronts=fronts, opts=opts
+            STDISCOSRV,
+            exposure=exposures[STDISCOSRV],
+            # The NAS's instance announces to it from inside the cluster.
+            announcers=Announcers(namespace=syncthing.NAME, labels=syncthing.LABELS),
+            image=versions.image['stdiscosrv'],
+            fronts=fronts,
+            opts=opts,
         ),
     ]
     if any(uses_gpu(component) for component in wired):

@@ -49,7 +49,7 @@ from kluster import conventions
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
 from kluster.components.apps import syncthing as syncthing_app
 from kluster.components.apps.exposure import PORTAL
-from kluster.components.apps.stdiscosrv import Stdiscosrv
+from kluster.components.apps.stdiscosrv import Announcers, Stdiscosrv
 from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX
 from kluster.components.apps.syncthing import Syncthing
 from kluster.components.apps.syncthing import webdav as webdav_app
@@ -282,8 +282,8 @@ def test_the_instance_listens_on_the_peer_port_and_announces_each_name_it_is_dia
     """TCP and QUIC at the row's port, the relays, and the same at each name the row is dialed at, held or not.
 
     A device with `dynamic` learns the instance's address from what it
-    announces, and the discovery server sees no client address of its own to
-    announce in its place.
+    announces, and the one address of the instance the discovery server sees
+    is its pod's, which no device reaches.
     """
     primary = conventions.ZONE_PRIMARY
     addresses = [it.text or '' for it in options(declared).findall('listenAddress')]
@@ -319,7 +319,7 @@ def test_the_instance_announces_to_the_discovery_server_at_its_name_and_raw_port
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def with_the_discovery_server() -> Recorder:
-    """The instance and the discovery server, each from its row of the census, as the `apps` program wires them."""
+    """The instance and the discovery server, each from its row of the census, the server admitting the instance."""
     discovery = conventions.routes.EXPOSURES['stdiscosrv']
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
@@ -337,6 +337,7 @@ async def with_the_discovery_server() -> Recorder:
         _ = Stdiscosrv(
             'stdiscosrv',
             exposure=discovery,
+            announcers=Announcers(namespace=syncthing_app.NAME, labels=syncthing_app.LABELS),
             image=ImagePin('registry.example.invalid/discosrv', 'v9.9.9', f'sha256:{"3" * 64}'),
             fronts=FRONTS,
         )
