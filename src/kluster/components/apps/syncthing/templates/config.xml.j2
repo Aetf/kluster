@@ -63,6 +63,28 @@
       <syncXattrs>true</syncXattrs>
       <sendXattrs>true</sendXattrs>
       <xattrFilter>
+{#- `security.*` is the namespace of the kernel's security modules, SELinux's
+    label among them, which the kernel of the host that reads the file
+    assigns, and of file capabilities; an unprivileged syncthing sets none of
+    it on another host. The filter decides which attributes the folder reads
+    off its files, which are both the ones it announces and the ones it takes
+    a file to hold when it writes that file, so these stay out of both.
+    syncthing takes the first entry whose pattern matches a name and, once
+    the list holds an entry, refuses a name none matches, so the denial comes
+    first and `*` permits the rest. `*` matches no `/`, so a name that holds
+    one is refused as well.
+
+    A folder of the instance holds these same entries or none. The pinned
+    syncthing reads each folder of a configuration put whole to its REST
+    API, which is how its interface saves, over a copy of the defaults that
+    shares the defaults' array of entries (`ReadJSON` and
+    `FolderConfiguration.Copy` in its `lib/config`), so a folder whose
+    entries differ from these is saved with another folder's, and the
+    defaults with them. The constraint goes once the pinned release's
+    `FolderConfiguration.Copy` copies `XattrFilter.Entries` (operations.md
+    §2.6). #}
+        <entry match="security.*" permit="false"></entry>
+        <entry match="*" permit="true"></entry>
         <maxSingleEntrySize>10240</maxSingleEntrySize>
         <maxTotalSize>40960</maxTotalSize>
       </xattrFilter>
