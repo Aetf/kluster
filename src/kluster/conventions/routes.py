@@ -525,10 +525,10 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # (`conventions.sso.portal_row`).
         'authelia': Exposure(routes=(Route('auth', internet=PROXIED, lan=REWRITE),)),
         # The blog, one site on the apex and `www` of each website zone
-        # (rfc-008 §5.3): an apex publishes no record, its address being the
-        # `dns` stack's web origin, and `www` is held while that origin's
-        # pair points it at the legacy VPS.
-        'blog': Exposure(routes=(Apex(WEB_ZONES), Held(Route('www', internet=PROXIED, zones=WEB_ZONES)))),
+        # (rfc-008 §5.3), through the proxy: an apex publishes no record, its
+        # address being the `dns` stack's web origin, and `www` publishes its
+        # own.
+        'blog': Exposure(routes=(Apex(WEB_ZONES), Route('www', internet=PROXIED, zones=WEB_ZONES))),
         # Wave A2's applications by name, each through the proxy (rfc-008
         # §5.3): the expense splitter and the homeserver, each signing in
         # through the portal with no gate of its own, and the WebDAV server,

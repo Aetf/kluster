@@ -63,7 +63,7 @@ def _anchor_aliases(blocks: Iterable[Block]) -> list[Record]:
     """Every CNAME to an anchor.
 
     That is what an application name is (`conventions.ANCHOR_LABEL`), and it
-    is the website's `www` too, which is the web origin's.
+    is a parked zone's `www` too, which aliases the legacy VPS's anchor.
     """
     anchors = f'.{conventions.ANCHOR_LABEL}.{conventions.ZONE_PRIMARY}'
     return [
@@ -74,15 +74,14 @@ def _anchor_aliases(blocks: Iterable[Block]) -> list[Record]:
     ]
 
 
-def _web_origin() -> Block:
-    """The one block the four zones that answer for a website share.
+def _parked_origin() -> Block:
+    """The one block the parked zones share: their web origin.
 
     Selected rather than named, and selected strictly: a second block over
-    that same set would be a second answer to "what is the web origin", and
-    picking the first would hide it.
+    that same set would be a second answer to "what does a parked zone
+    carry", and picking the first would hide it.
     """
-    served = {*conventions.WEB_ZONES, *conventions.PARKED_ZONES}
-    matched = [block for block in base.BASE_RECORDS if set(block.zones) == served]
+    matched = [block for block in _blocks() if set(block.zones) == set(conventions.PARKED_ZONES)]
 
     assert len(matched) == 1, [block.zones for block in matched]
     return matched[0]
@@ -504,11 +503,13 @@ def test_a_record_whose_address_the_edge_cannot_reach_is_published_direct() -> N
 
     The overlay block is today's instance: its reason rests on its addresses,
     which the census holds, so the relation is checked rather than left to
-    the reason's wording.
+    the reason's wording. It reads the addresses the census writes down: the
+    ones the program supplies are public addresses `physical` publishes, and
+    this module's stand-ins for them are documentation addresses.
     """
     census = (Block(('one.test',), (a('member.zt', '10.144.0.9'), a('public', '45.77.144.92'))),)
 
-    assert _proxied_where_the_edge_cannot_reach(_blocks()) == []
+    assert _proxied_where_the_edge_cannot_reach((*base.BASE_RECORDS, *LEGACY)) == []
     assert _proxied_where_the_edge_cannot_reach(census) == ['member.zt']
 
 
@@ -578,7 +579,7 @@ def test_a_parked_zone_carries_the_web_origin_and_its_caa_and_nothing_else() -> 
     it -- and the edge mints a certificate for a zone it hosts whether or not
     anything of ours answers in it.
     """
-    origin = {record.resource_key for record in _web_origin().records}
+    origin = {record.resource_key for record in _parked_origin().records}
 
     assert origin
     for zone in conventions.PARKED_ZONES:
@@ -591,15 +592,15 @@ def test_the_website_co_host_carries_no_name_of_the_primarys_applications() -> N
     Every application here holds one SSO cookie domain and one registered
     redirect URI, so a second hostname for one is a login that loops. An
     application's name in this census is a CNAME to an anchor in the
-    primary, other than the website's own `www`. The co-host's names of its
-    own are not that, and neither is anything shared with the primary by
-    block. The anchor and the overlay block, the other names a copy would
-    bring, are held to the primary by the case below.
+    primary. The co-host's names of its own are not that, and neither is
+    anything shared with the primary by block. The anchor and the overlay
+    block, the other names a copy would bring, are held to the primary by the
+    case below. The website's `www`, which both zones carry, is a row's, and
+    the route-side case holds it.
     """
     (cohost,) = (zone for zone in conventions.WEB_ZONES if zone != conventions.ZONE_PRIMARY)
-    origin = {id(record) for record in _web_origin().records}
     primary = [block for block in _blocks() if conventions.ZONE_PRIMARY in block.zones]
-    applications = {record.label for record in _anchor_aliases(primary) if id(record) not in origin}
+    applications = {record.label for record in _anchor_aliases(primary)}
 
     assert applications
     assert _labels(cohost)
@@ -610,23 +611,30 @@ def _cohost_names_of_primary_applications(exposures: Iterable[routes.Exposure]) 
     """Every name a row puts in the website co-host that is an application's name in the primary.
 
     An application's name in the primary is a CNAME to an anchor there, or a
-    row's host published there; the website's own names, the web origin's,
-    are no application's.
+    row's host published there; the website's own names, the rows of the
+    exposure that holds the co-host's apex, are no application's.
     """
     (cohost,) = (zone for zone in conventions.WEB_ZONES if zone != conventions.ZONE_PRIMARY)
-    origin = {record.label for record in _web_origin().records}
+    census = tuple(exposures)
     rows = [
         row.row if isinstance(row, routes.Held) else row
-        for exposure in exposures
+        for exposure in census
         for row in exposure.routes
         if not isinstance(row, routes.Apex)
     ]
+    website = {
+        row.host
+        for exposure in census
+        if any(isinstance(row, routes.Apex) and cohost in row.zones for row in exposure.routes)
+        for row in map(routes.unwrapped, exposure.routes)
+        if not isinstance(row, routes.Apex)
+    }
     named = [row for row in rows if isinstance(row, routes.Route)]
     primary = [block for block in _blocks() if conventions.ZONE_PRIMARY in block.zones]
     applications = {record.label for record in _anchor_aliases(primary)} | {
         row.host for row in rows if conventions.ZONE_PRIMARY in row.zones
     }
-    return {row.host for row in named if cohost in row.zones} & (applications - origin)
+    return {row.host for row in named if cohost in row.zones} & (applications - website)
 
 
 def test_a_row_in_the_website_co_host_carries_no_name_of_the_primarys_applications() -> None:
@@ -646,6 +654,14 @@ def test_a_row_in_the_website_co_host_carries_no_name_of_the_primarys_applicatio
     assert _cohost_names_of_primary_applications(census) == set()
     assert _cohost_names_of_primary_applications(
         (routes.Exposure(routes=(routes.Route('photos', internet=routes.PROXIED, zones=web),)),)
+    ) == {'photos'}
+    # An apex in another zone does not make its exposure's rows the website's.
+    assert _cohost_names_of_primary_applications(
+        (
+            routes.Exposure(
+                routes=(routes.Apex(('jiahui.love',)), routes.Route('photos', internet=routes.PROXIED, zones=cohost))
+            ),
+        )
     ) == {'photos'}
     assert _cohost_names_of_primary_applications(
         (

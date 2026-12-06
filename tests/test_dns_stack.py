@@ -167,10 +167,10 @@ def test_records_are_declared_by_their_fully_qualified_name(stack: AppliedPhysic
 
 
 def test_the_cluster_anchor_carries_the_load_balancer_address(stack: AppliedPhysical) -> None:
-    """The anchor is the only record whose content is a machine fact.
+    """The anchor carries the balancer's address, a machine fact `physical` publishes.
 
-    Every app record is a CNAME to it, so this is the one edge where the
-    physical stack's output reaches DNS.
+    Every app record is a CNAME to it, so that address is the one each of them
+    resolves to.
     """
     anchor = records_of(stack, conventions.ZONE_PRIMARY)[f'{conventions.ZONE_PRIMARY}-{conventions.ANCHOR_CLUSTER}-a']
 
@@ -227,8 +227,8 @@ def overlay_record(stack: AppliedPhysical, zone: str, member: str) -> dict[str, 
 def test_the_overlay_block_is_the_roster_and_reaches_across_no_reference(stack: AppliedPhysical) -> None:
     """Names and addresses alike come from the roster, which is code.
 
-    The anchors are the only edge where a `physical` output reaches this
-    stack. A member is a name and an address in the same entry, so this whole
+    The anchors' three addresses are the only `physical` outputs this stack
+    reads. A member is a name and an address in the same entry, so this whole
     block is known while previewing, and a `physical` that has never run costs
     it nothing.
     """

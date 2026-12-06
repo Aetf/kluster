@@ -18,12 +18,13 @@ by `zone_records`, so no zone set is spelled out here, and which instances are
 configured is the gateway census's answer (`conventions.gateway.RESOLVERS`), so
 no instance is spelled out here either.
 
-The anchors, `kluster.hosts` and `vip1.hosts`, are the one thing whose
-contents are not written down: the addresses in them are machine facts the
-`physical` stack hands out, so they come across the StackReference, and they
-are the only thing that does. Their shape — labels, families, TTLs and
-comments — is census data and lives with the rest of it; what this program
-supplies is three addresses.
+The addresses of two blocks are not written down: the anchors, `kluster.hosts`
+and `vip1.hosts`, and the website zones' apex, which carries `kluster.hosts`'s
+two addresses because a zone apex cannot alias it. Those addresses are machine
+facts the `physical` stack hands out, so they come across the StackReference,
+and they are the only thing that does. The blocks' shape — labels, families,
+TTLs and comments — is census data and lives with the rest of it; what this
+program supplies is three addresses.
 """
 
 from __future__ import annotations
