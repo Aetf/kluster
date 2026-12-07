@@ -919,7 +919,17 @@ All decided behavior from architecture.md §3, expressed as config:
     on in every pod: `pmtuDiscovery.packetizationLayerPMTUDMode:
     blackhole`, which after about three seconds of silence drops the
     segment size to 1024 bytes and probes upward. It is the chart's
-    default, and the values state it (rfc-008 §4.1). **A change to the
+    default, and the values state it (rfc-008 §4.1). **After 60 s Envoy
+    closes a connection to a backend that carries no request**, the
+    chart's `envoy.idleTimeoutDurationSeconds`, which reaches every
+    cluster of every Gateway as one number. Envoy's pool can open a
+    connection that no request then takes, so a backend whose server
+    times out a silent connection sooner closes one Envoy still holds,
+    and Authelia answers such a connection `408` and logs an error. The
+    values state the default, as
+    `kluster.conventions.GATEWAY_UPSTREAM_IDLE_TIMEOUT`, and the portal's
+    server waits that long plus a margin for a request, so Envoy's close
+    comes first. **A change to the
     values rolls the agent, the operator and Envoy.** The agent and the
     operator read the config map `cilium-config` when they start and not
     after, and Envoy its bootstrap in the config map

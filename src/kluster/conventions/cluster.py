@@ -191,6 +191,19 @@ GATEWAY_LAN = 'lan-gw'
 #: Same shape as lan-gw on its own VIP; attaching a route here *is* the
 #: decision "reachable from the IoT VLAN" (cluster-infra.md §2).
 GATEWAY_MEDIA = 'media-gw'
+#: How long the Gateways' Envoy keeps a connection to a backend that carries
+#: no request before it closes it, timed from the connect and from the end of
+#: each request (cluster-infra.md §2): the Cilium chart's
+#: `envoy.idleTimeoutDurationSeconds`, its default (`values.yaml` L2810-2812 at
+#: v1.20.4), which the operator puts on every cluster of every Gateway as one
+#: number (`operator/pkg/model/translation/envoy_cluster_mutator.go` L59-75).
+#: Envoy's pool can open a connection that no request then takes, held until
+#: this closes it, since a request that waited goes to whichever connection is
+#: ready first (Envoy v1.39.5, `source/common/conn_pool/conn_pool_base.cc`
+#: L402-420 and `source/common/http/codec_client.cc` L105-110). So a backend
+#: whose server waits longer than this for a request, the first on a
+#: connection and each later one, times out no connection Envoy still holds.
+GATEWAY_UPSTREAM_IDLE_TIMEOUT = dt.timedelta(seconds=60)
 
 #: The namespaces a sealed value is bound to (`conventions.sealed`): `kubeseal`
 #: seals a value strict unless its row says namespace-wide, as a writer key's

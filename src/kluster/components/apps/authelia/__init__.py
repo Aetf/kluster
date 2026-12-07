@@ -365,6 +365,16 @@ MAX_RETRIES = 3
 FIND_TIME = dt.timedelta(minutes=2)
 _BAN_TIME = dt.timedelta(minutes=5)
 
+#: How long the server waits for a request on a connection, its first and each
+#: later one, before it closes the connection: longer than the Gateways' Envoy
+#: keeps a connection to it that carries no request,
+#: `conventions.GATEWAY_UPSTREAM_IDLE_TIMEOUT`, so Envoy closes first
+#: (`templates/configuration.yml.j2`, under `server.timeouts`). The margin
+#: covers the gap between the two clocks, which start within a round trip of
+#: each other, at the connect and the accept and then at the end of each
+#: response, and Envoy's close takes half a round trip to arrive.
+_REQUEST_WAIT = conventions.GATEWAY_UPSTREAM_IDLE_TIMEOUT + dt.timedelta(seconds=15)
+
 #: How long a Basic credential the portal verified passes again without a
 #: verification: what is not guarded while it lasts is the module's
 #: docstring, under what the gate does not guard. A Basic client's requests
@@ -638,6 +648,7 @@ def portal_configuration(exposure: Exposure) -> str:
         'kluster.components.apps.authelia',
         'templates/configuration.yml.j2',
         address=f'tcp://:{PORTAL.port}/',
+        request_wait=conventions.duration(_REQUEST_WAIT),
         endpoints=(*gate_endpoints(PORTAL), *_FORWARD_AUTH_ENDPOINTS),
         zone=conventions.ZONE_PRIMARY,
         users=_USERS,
