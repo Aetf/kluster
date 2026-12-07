@@ -294,7 +294,7 @@ def test_the_documents_are_served_at_the_apex_alone(blog: Recorder) -> None:
 
     assert sorted(re.findall(r'location = (\S+) \{', apex)) == sorted(DOCUMENTS)
     assert f'root {mount};' in apex
-    assert 'location' not in www
+    assert not re.findall(r'location = (\S+) \{', www)
 
 
 def test_the_documents_reach_the_server_as_the_program_hands_them_in(blog: Recorder) -> None:
@@ -619,3 +619,40 @@ def test_the_pinned_server_serves_the_documents_as_json_at_the_apex_alone(blog: 
     assert {code for code, _, _ in at_www.values()} == {404}
     assert {body for _, _, body in at_www.values()} == {'not here'}
     assert page[:3:2] == (200, 'the blog')
+
+
+def test_the_pinned_server_answers_no_git_file_or_directory(blog: Recorder) -> None:
+    """A checkout's `.git` file, a submodule's, and a path under a clone's `.git` directory, are each answered as a missing page is.
+
+    The files are laid as git-sync lays a checkout: a `.git` file at its root
+    and at a submodule's, each naming the repository by a path relative to
+    itself. Beside them is a clone, as a directory a NAS source holds may be,
+    whose `.git` is a directory. A name beside `.git` is the content's, and is
+    served.
+    """
+    require_podman(WHY)
+    server = container(blog, 'server')
+    root = roots(blog)[BLOG_ZONES[0]]
+    gitdir = f'gitdir: ../../.git/worktrees/{"0" * 40}\n'
+    pages = {
+        f'{root}/index.html': 'the blog',
+        f'{root}/404.html': 'not here',
+        f'{root}/.git': gitdir,
+        f'{root}/theme/.git': gitdir,
+        f'{root}/clone/.git/config': '[core]',
+        f'{root}/.github/index.html': 'beside it',
+    }
+    image = pulled(pinned('static-site'))
+    name = f'kluster-test-static-site-git-{uuid.uuid4().hex[:12]}'
+
+    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+        _ = podman(*as_declared(blog, server, name, laid=mount_of(server, 'content')['mountPath']), image)
+        _ = podman('cp', '--archive=false', '-', f'{name}:/', input=archive(served(blog, pages)))
+        _ = podman('start', name)
+        refused = {path: ask(name, BLOG_ZONES[0], path) for path in ('/.git', '/theme/.git', '/clone/.git/config')}
+        beside = ask(name, BLOG_ZONES[0], '/.github/')
+
+    assert {path: (code, body) for path, (code, _, body) in refused.items()} == dict.fromkeys(
+        refused, (404, 'not here')
+    )
+    assert beside[::2] == (200, 'beside it')
