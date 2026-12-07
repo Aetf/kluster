@@ -489,13 +489,17 @@ classes its objects fall into (§1.2):
     writes it completed (`components.monitoring.issues`). Every rule
     carries a `playbook_url` annotation beside its playbook, the
     document's address on the forge, which the issue links to.
-    **The cluster checks in** twice, each a rule that always fires, in
-    the `heartbeat` tier: `ClusterCheckIn`, which alertmanager repeats to
+    **The cluster checks in** twice, each a rule in the `heartbeat`
+    tier: `IssueLegCheckIn`, which always fires and which alertmanager
+    repeats to the issue receiver alone, which rewrites one standing
+    issue each time; and `ClusterCheckIn`, which alertmanager repeats to
     Home Assistant, whose timer for it is the dead-man of operations.md
-    §4, and `IssueLegCheckIn`, which it repeats to the issue receiver
-    alone, which rewrites one standing issue each time. A receiver's
-    failure to deliver surfaces as a meta-alert on the
-    notification-failure metric, which travels to both.
+    §4, and which holds only while the receiver has written an issue
+    within the last 30 minutes. A receiver's failure to deliver surfaces as
+    a meta-alert on the notification-failure metric, which is an issue,
+    so each leg's failure is carried by the other: a failing Home
+    Assistant webhook is that issue, and a failing issue leg is the
+    cluster's check-in going missing, a push.
     Monitoring is behind the sealing controller, whose chart defines the
     SealedSecrets its sealed values arrive in.
 7.  **NFD + Intel GPU device plugin** — inert until the GPU cutover

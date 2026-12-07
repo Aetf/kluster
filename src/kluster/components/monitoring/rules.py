@@ -91,6 +91,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from kluster import conventions
+from kluster.components.monitoring import issues
 from kluster.conventions import schedule
 from kluster.conventions.alert import Playbook, Tier
 from kluster.conventions.schedule import ScheduledJob
@@ -111,6 +112,7 @@ __all__ = (
     'HEARTBEAT_TIMER',
     'IMPORTED',
     'ISSUE_LEG_CHECK_IN',
+    'ISSUE_LEG_WINDOW',
     'KIND_LABEL',
     'KUBECONFIG_COPY',
     'PLAYBOOK_URL_ANNOTATION',
@@ -145,6 +147,18 @@ TIER_LABEL = 'tier'
 #: Assistant, whose timer it restarts, and the issue leg's to the issue
 #: receiver, which rewrites its standing issue.
 HEARTBEAT_REPEAT = dt.timedelta(minutes=10)
+
+#: How long the issue receiver may complete no write before the issue leg
+#: reads as stopped, and the cluster's check-in stops with it: three of the
+#: issue leg's check-ins, each of which is a write. A longer window rides out
+#: more of GitHub's own incidents without a push, and reports a dead leg later
+#: (operations.md §4).
+ISSUE_LEG_WINDOW = 3 * HEARTBEAT_REPEAT
+
+#: The receiver's count of its writes at GitHub, one series per API and status,
+#: whose `api="issues"` series rises once for each issue it wrote and on no
+#: failure (`issues`).
+_ISSUE_WRITES = 'github_api_requests_total'
 
 #: The annotation the playbook's address on the forge travels under (`playbook_url`).
 PLAYBOOK_URL_ANNOTATION = 'playbook_url'
@@ -254,13 +268,21 @@ class RuleGroup:
     rules: Sequence[AlertRule | RecordingRule]
 
 
-#: The cluster's check-in: a rule that always fires, which alertmanager repeats
-#: to Home Assistant every `HEARTBEAT_REPEAT`. A cluster that stops evaluating
-#: rules, or stops delivering them, stops restarting the timer, and its expiry
-#: is the alert (rfc-007 §7.3).
+#: The cluster's check-in: a rule that fires while the issue leg writes, which
+#: alertmanager repeats to Home Assistant every `HEARTBEAT_REPEAT`. It holds
+#: only while the issue receiver has completed a write within
+#: `ISSUE_LEG_WINDOW`, read off its count under its own job, so a receiver
+#: whose series does not exist reads as stopped too, and the scrape-target
+#: family watches that job as it watches every job an alert reads. A cluster
+#: that stops evaluating rules, or stops delivering them on either leg, stops
+#: restarting the timer, and its expiry is the alert (rfc-007 §7.3,
+#: operations.md §4).
 HEARTBEAT = AlertRule(
     alert='ClusterCheckIn',
-    expr='vector(1)',
+    expr=(
+        f'sum(increase({_ISSUE_WRITES}{{{JOB_LABEL}="{issues.JOB}", api="issues"}}'
+        f'[{conventions.duration(ISSUE_LEG_WINDOW)}])) > 0'
+    ),
     tier=Tier.HEARTBEAT,
     summary="The cluster's alerting is evaluating rules and delivering them",
     playbook=Playbook('docs/operations.md', '4'),
@@ -622,9 +644,11 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             # receiver, Home Assistant's webhook or the issue receiver
             # (`notify/notify.go` L315-332 at alertmanager v0.32.1). The
             # series carries `integration="webhook"` for both, so the alert
-            # does not say which. It is `routine`, so it travels to both
-            # receivers, and reaches whichever still delivers; while neither
-            # does, it stands on alertmanager's own list (operations.md §4).
+            # does not say which. It is `routine`, an issue: a failing Home
+            # Assistant webhook is reported there, and a failing issue leg
+            # by the cluster's check-in, which stops; while the issue leg
+            # fails, this alert stands on alertmanager's own list
+            # (operations.md §4).
             # One alert per integration, its identity: the series' own
             # `instance`, alertmanager's pod address, and its `reason` would
             # make an alert of each, and a restart of alertmanager a new one.

@@ -2335,20 +2335,22 @@ contract the Home Assistant side is built against:
     carries a `tier` label from the census and `summary` and
     `playbook` annotations (`kluster.components.monitoring.rules`),
     and alertmanager sends an alert's resolution as well as its
-    firing. Per alert, the automation restarts the cluster's timer
-    when the tier is `heartbeat` and the alert is firing, and ignores
-    the check-in's resolution, since the timer reads the check-in's
-    absence. An `urgent` alert pushes, when firing, a notification
-    titled `cluster/<alertname>: <summary>` whose message is
-    the playbook and whose tag is `kluster-<fingerprint>`, from the
-    fingerprint alertmanager gives the alert; alertmanager repeats a
-    firing alert on its own interval, so it pushes again until it
-    resolves. Until the issue leg is proven, every alert the issue
-    receiver takes reaches this automation too and is a persistent
-    notification under the id `kluster-<fingerprint>`, with no push. A resolution withdraws either kind under that tag or
-    id, so a resolved alert leaves nothing standing. The automation
-    tells an `urgent` alert by its name, from a list of its own that
-    holds the tier's members as architecture.md §4.3 names them.
+    firing. alertmanager posts this automation the cluster's check-in
+    and `urgent` alerts alone: every other alert is an issue in the ops
+    repo and never arrives here. Per alert, the automation reads the
+    tier. A `heartbeat` restarts the cluster's timer when it is firing,
+    and its resolution does nothing, since the timer reads the
+    check-in's absence. An `urgent` alert pushes, when firing, a
+    notification titled `[urgent] cluster/<alertname>: <summary>`
+    whose message is the playbook and whose tag is
+    `kluster-<fingerprint>`, from the fingerprint alertmanager gives
+    the alert, at high priority and with no time to live, which asks a
+    phone in doze to deliver it at once; alertmanager repeats a firing
+    alert on its own interval, so it pushes again until it resolves.
+    Its resolution withdraws the notification under that tag, so a
+    resolved alert leaves nothing standing. The automation selects by
+    the `tier` label, so the census of `urgent` alerts is the
+    cluster's alone (architecture.md §4.3).
 -   **alertmanager's post to the issue receiver.** The issue receiver,
     `alertmanager-to-github` (`kluster.components.monitoring.issues`),
     runs in `monitoring` and writes the ops repo's issues as the alerts
@@ -2388,8 +2390,10 @@ contract the Home Assistant side is built against:
     failed to deliver a notification in the last 15 minutes, one alert
     per integration that failed (`alertmanager_notifications_failed_total`).
     The integration is a webhook, Home Assistant's or the issue
-    receiver's, and the series names neither, so this alert travels to
-    both and reaches whichever still delivers; while neither does it
+    receiver's, and the series names neither. The alert is `routine`,
+    so it is an issue: a failing Home Assistant webhook is reported
+    there, and a failing issue leg stops the cluster's check-in, whose
+    expiry is the push (below). While the issue leg fails, this alert
     stands on alertmanager's own list (step 5). From the root of the
     checkout:
     1.  **Read alertmanager's log**,
@@ -2464,24 +2468,48 @@ contract the Home Assistant side is built against:
     since Home Assistant is a domain on that host, and nothing pushes:
     the residual every Home Assistant timer here carries,
     `timer.kluster_cluster` among them.
--   **The cluster's check-in.** A rule that always fires, in the
-    `heartbeat` tier, reaches alertmanager's intake once per repeat
-    interval, ten minutes, and at most one group interval, a minute,
-    after it (`rules.HEARTBEAT_REPEAT` and `HEARTBEAT_GROUP_INTERVAL` in
-    `kluster.components.monitoring`). Each one restarts
-    `timer.kluster_cluster`, whose duration is `rules.HEARTBEAT_TIMER`,
-    `conventions.backup.max_age` of the repeat, fifteen minutes, and
-    which survives a restart. Its expiry pushes "no check-in from the
-    cluster": the cluster stopped evaluating rules or stopped
-    delivering them, which no in-cluster alert can say. Its playbook, from the root of the
-    checkout:
-    whether the worker is up and `Ready` (§3); whether vmalert and
-    alertmanager run in the `monitoring` namespace
-    (`mise x -- kubectl -n monitoring get pods`); whether the receiver's
-    configuration is in use (`mise x -- kubectl -n monitoring get
-    vmalertmanagerconfig`, whose status names a missing Secret); and,
-    with all of that in order, alertmanager's own playbook for failing
-    notifications (architecture.md §4.3).
+-   **The cluster's check-in.** A rule in the `heartbeat` tier that
+    fires while the issue leg writes. It holds only while
+
+        sum(increase(github_api_requests_total{job="issue-receiver", api="issues"}[30m])) > 0
+
+    so **the issue leg has stopped when the receiver has completed no
+    write for 30 minutes**, three of its check-ins
+    (`rules.ISSUE_LEG_WINDOW` in `kluster.components.monitoring`), and
+    a series that does not exist reads as stopped. The scrape-target
+    family watches the receiver's job (§6.4). While it holds, it
+    reaches alertmanager's intake once per repeat interval, ten
+    minutes, and at most one group interval, a minute, after it
+    (`rules.HEARTBEAT_REPEAT` and `HEARTBEAT_GROUP_INTERVAL`). Each
+    one restarts `timer.kluster_cluster`, whose duration is
+    `rules.HEARTBEAT_TIMER`, `conventions.backup.max_age` of the
+    repeat, fifteen minutes, and which survives a restart. Its expiry
+    pushes "no check-in from the cluster": the cluster stopped
+    evaluating rules, or stopped delivering them on either leg, which
+    no in-cluster alert can say. From the issue leg's last write, the
+    push arrives 35 to 45 minutes later: the window, then what is left
+    of the timer. The issue leg reads as stopped when the receiver is
+    not running, which `WorkloadShort` pushes as well; when its key is
+    revoked, or the App is uninstalled or loses its permission; when
+    the cluster cannot reach GitHub, or GitHub's issue API or search is
+    down for the window; when alertmanager cannot reach the receiver,
+    which `AlertNotificationsFailing` reports on this same leg; and
+    when vmagent has not scraped the receiver for the window, which
+    `ScrapeTargetDown` reports, likewise. A `routine` alert that fires
+    and resolves entirely inside such an outage opens no issue, since
+    alertmanager sends a resolution only after a firing it delivered:
+    the metrics store's `ALERTS` series keep it, and the missed
+    check-in says when to look. Its playbook, from the root of the
+    checkout: whether the worker is up and `Ready` (§3); whether
+    vmalert, alertmanager and the issue receiver run in the
+    `monitoring` namespace (`mise x -- kubectl -n monitoring get
+    pods`); whether the receiver's configuration is in use (`mise x --
+    kubectl -n monitoring get vmalertmanagerconfig`, whose status names
+    a missing Secret); whether the issue receiver's log (`mise x --
+    kubectl -n monitoring logs deploy/issue-receiver`) shows GitHub
+    refusing it, which step 4 of alertmanager's playbook for failing
+    notifications answers; and, with all of that in order, that
+    playbook (above).
 
 Of the contract, this repository declares the census
 (`kluster.conventions.alert`), CI's producer (`alert.yml`) and the
