@@ -138,12 +138,11 @@ escrowed nowhere.
 its memory and CPU from `memory.CONTAINERS`**, metrics-server too, and a
 job's container is no row of it (`memory`); what monitoring is planned to
 take at the home site is nodes.md §4.4's. Grafana is trimmed to stay within
-that plan. Its datasources are
-the chart's own ConfigMap, mounted where Grafana provisions them from at start
-(`grafana_datasources_mount`), rather than watched by a second sidecar, a
-Python process as large as the dashboards' one: a datasource changes only when
-the chart or its values do, and the pod template carries a digest of both
-(`DATASOURCES_DIGEST_ENV`), so a change rolls Grafana and it reads them again.
+that plan. It reads its datasources, the two stores, from its own chart's
+configuration when it starts, rather than through a second sidecar watching
+for them, a Python process as large as the dashboards' one: the chart's
+checksum of that configuration is on Grafana's pod template, so a change to a
+datasource rolls Grafana and it reads them again.
 The dashboards' sidecar stays, since dashboards are declared by the components
 that own them, under the `grafana_dashboard` label (workloads.md §1). Grafana
 installs no plugin at start: by default it downloads a set from grafana.com on
@@ -185,7 +184,6 @@ The namespace is `privileged`, for the node exporter (rfc-007 §8).
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -240,7 +238,6 @@ __all__ = (
     'AUTH_KEYS_SECRET',
     'CILIUM_AGENT_ENDPOINT',
     'CILIUM_SCRAPES',
-    'DATASOURCES_DIGEST_ENV',
     'ETCD_DROPPED',
     'EVALUATION_INTERVAL',
     'GRAFANA_ADMIN_SECRET',
@@ -253,12 +250,12 @@ __all__ = (
     'KUBE_STATE_METRICS_ENDPOINT',
     'NODE_EXPORTER_ENDPOINT',
     'RECEIVER',
+    'RECENT_DATASOURCE',
     'SNAPSHOTS_MAX_AGE',
     'WEBHOOK_URL_KEY',
     'CiliumScrape',
     'Monitoring',
     'etcd_scrape_spec',
-    'grafana_datasources_mount',
     'history_store_spec',
     'metrics_server_values',
     'receiver_spec',
@@ -422,15 +419,6 @@ AUTH_KEYS_SECRET = 'vmsingle-auth-keys'
 #: `secrets`, under the Secret's name.
 _SECRETS_DIR = '/etc/vm/secrets'
 
-#: Where Grafana provisions its datasources from at start.
-GRAFANA_DATASOURCES_DIR = '/etc/grafana/provisioning/datasources'
-
-#: The environment variable on Grafana's container that carries the digest of
-#: what its datasources are rendered from. Grafana reads only `GF_`-prefixed
-#: variables as configuration, so this one changes the pod template and
-#: nothing else.
-DATASOURCES_DIGEST_ENV = 'KLUSTER_DATASOURCES_DIGEST'
-
 #: The history store's claim, a budget line on its node's disk rather than
 #: a limit, which `local-path` does not enforce: the class grows by 3 to 6 GB a
 #: year (Aetf/kluster-ops#790), and this is about two years of it.
@@ -440,8 +428,14 @@ HISTORY_SIZE = '10Gi'
 #: run's deadline, so no run loses the snapshot it is copying.
 SNAPSHOTS_MAX_AGE = dt.timedelta(days=1)
 
-#: The history store as Grafana's datasource, beside the chart's own for the
-#: recent store.
+#: The recent store as Grafana's default datasource, its name and its `uid`.
+#: The chart writes the name of the first datasource under
+#: `defaultDatasources.victoriametrics` into the link vmalert puts on each
+#: alert, so that value is set from this too, and the link opens this
+#: datasource.
+RECENT_DATASOURCE = 'VictoriaMetrics'
+
+#: The history store as Grafana's datasource, beside the recent store's.
 HISTORY_DATASOURCE = 'VictoriaMetrics history'
 
 
@@ -486,21 +480,6 @@ def _store_pod() -> dict[str, object]:
     }
 
 
-def grafana_datasources_mount(release: str, chart: str) -> dict[str, object]:
-    """Grafana's mount of the stack's datasources ConfigMap, at the directory it provisions datasources from.
-
-    The stack renders the ConfigMap as `<fullname>-grafana-ds`
-    (`templates/grafana/datasource.yaml` at 0.91.2), with the sidecar off only
-    while `forceDeployDatasource` holds.
-    """
-    return {
-        'name': 'datasources',
-        'mountPath': GRAFANA_DATASOURCES_DIR,
-        'configMap': f'{stack_fullname(release, chart)}-grafana-ds',
-        'readOnly': True,
-    }
-
-
 def _store_keys() -> dict[str, object]:
     """What a vmsingle reads its mutating endpoints' keys from, a file per flag of the mounted Secret, and its snapshots' age.
 
@@ -526,23 +505,18 @@ def stack_values(release: str, chart: ChartPin, *, restore: Sequence[Mapping[str
     """The VictoriaMetrics stack chart's values, installed as `release` from `chart`.
 
     Each pod under its constraints, the chart's extras off, Grafana's admin given, every
-    container's resources from `memory.CONTAINERS`, Grafana trimmed, the
-    recent store's retention and keys, and the history store written
-    to and read. `restore` holds the recent store's restore containers. The
-    next value is the digest of
-    everything else and the chart, on Grafana's container, since the
-    datasources it reads at start are rendered from them. Last, each VM
-    resource is marked with the digest of what it is rendered from
-    (`operator_updates`).
+    container's resources from `memory.CONTAINERS`, Grafana trimmed and
+    given the two stores as its datasources, the recent store's retention and
+    keys, and the history store written to and read. `restore` holds the
+    recent store's restore containers. Last, each VM resource is marked with
+    the digest of what it is rendered from (`operator_updates`).
     """
     values = memory.merged(_stack_values(release, chart, restore), memory.chart_values(memory.STACK_CHART))
-    rendered_from = json.dumps({'chart': [chart.reference, chart.version], 'values': values}, sort_keys=True)
-    digest = hashlib.sha256(rendered_from.encode()).hexdigest()
-    return marked_values(chart, memory.merged(values, {'grafana': {'env': {DATASOURCES_DIGEST_ENV: digest}}}))
+    return marked_values(chart, values)
 
 
 def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, Any]]) -> dict[str, object]:
-    _, history = stores.stores(release, chart.name)
+    recent, history = stores.stores(release, chart.name)
     return {
         # Fetches rules and dashboards at install time, and is a hook.
         'syncJob': {'enabled': False},
@@ -626,18 +600,10 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
             },
             'remoteWriteVMAgent': True,
         },
-        'defaultDatasources': {
-            'extra': [
-                {
-                    'name': HISTORY_DATASOURCE,
-                    'uid': conventions.HISTORY_STORE,
-                    'type': 'prometheus',
-                    'access': 'proxy',
-                    'url': history.url,
-                    'isDefault': False,
-                }
-            ]
-        },
+        # The datasource vmalert's alert links open (`RECENT_DATASOURCE`).
+        # The chart renders no datasources from this while Grafana's
+        # datasource sidecar is off.
+        'defaultDatasources': {'victoriametrics': {'datasources': [{'name': RECENT_DATASOURCE}]}},
         'alertmanager': {
             'spec': {
                 **ALERTMANAGER_CONSTRAINTS.pod_fields_json(),
@@ -657,11 +623,33 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
                 'userKey': GRAFANA_USER_KEY,
                 'passwordKey': GRAFANA_PASSWORD_KEY,
             },
-            # The datasources are read from the chart's ConfigMap at start,
-            # which the chart renders with its sidecar off only when forced.
+            # The datasources are the chart's own configuration, read at
+            # start, and its checksum on the pod template rolls Grafana when
+            # they change; the sidecar that would follow them is off.
             'sidecar': {'datasources': {'enabled': False}},
-            'forceDeployDatasource': True,
-            'extraConfigmapMounts': [grafana_datasources_mount(release, chart.name)],
+            'datasources': {
+                'datasources.yaml': {
+                    'apiVersion': 1,
+                    'datasources': [
+                        {
+                            'name': RECENT_DATASOURCE,
+                            'uid': RECENT_DATASOURCE,
+                            'type': 'prometheus',
+                            'access': 'proxy',
+                            'url': recent.url,
+                            'isDefault': True,
+                        },
+                        {
+                            'name': HISTORY_DATASOURCE,
+                            'uid': conventions.HISTORY_STORE,
+                            'type': 'prometheus',
+                            'access': 'proxy',
+                            'url': history.url,
+                            'isDefault': False,
+                        },
+                    ],
+                },
+            },
             'env': {
                 'GF_PLUGINS_PREINSTALL_DISABLED': 'true',
                 'GOGC': str(memory.GRAFANA_GOGC),

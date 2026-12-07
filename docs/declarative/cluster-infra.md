@@ -145,10 +145,10 @@ classes its objects fall into (§1.2):
     restore each store before it starts among them, takes a request and a limit of CPU and of
     memory from one table, `components/monitoring/memory.py`, since the
     scheduler may place any of its pods on a cloud node; how the figures
-    are sized is nodes.md §4.4. Grafana stays within the plan by reading the
-    data sources the stack renders when it starts, and starting again
-    whenever what renders them changes, rather than through a second
-    sidecar, and by downloading no plugin at start. **Two stores keep what is scraped**, so that every period
+    are sized is nodes.md §4.4. Grafana stays within the plan by reading
+    its data sources, the two stores, from its own chart's configuration
+    when it starts, which rolls it when they change, rather than through
+    a second sidecar, and by downloading no plugin at start. **Two stores keep what is scraped**, so that every period
     compares with every other
     ([Aetf/kluster-ops#790](https://github.com/Aetf/kluster-ops/issues/790)).
     The chart's vmsingle is the *recent* store: every series, kept 31
