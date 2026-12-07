@@ -54,9 +54,7 @@ class Tier(StrEnum):
     URGENT = 'urgent'
     #: Read and acted on in the ordinary course of work, since nothing grows
     #: in the hours it waits: one issue in the ops repository per alert, and
-    #: nothing else. Until that issue leg is proven, Home Assistant holds the
-    #: alert as a persistent notification as well, with no push
-    #: (operations.md §4).
+    #: nothing else.
     ROUTINE = 'routine'
     #: A check-in with neither push nor issue: it restarts a timer on the Home
     #: Assistant side, whose expiry is the push (operations.md §4).

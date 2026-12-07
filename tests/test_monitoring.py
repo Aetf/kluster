@@ -1546,20 +1546,15 @@ def _alert_labels(rule: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _receivers_for(tier: str | None, alert: str) -> set[str]:
-    """Where cluster/architecture.md §4.3 sends an alert, while Home Assistant still carries every alert the issue leg takes.
+    """Where cluster/architecture.md §4.3 sends an alert.
 
     The cluster's check-in restarts Home Assistant's timer, and the issue
-    leg's rewrites its standing issue alone; an `urgent` alert is a push;
-    every other alert, of any other tier or of none, is an issue, and a
-    persistent notification in Home Assistant beside it.
+    leg's rewrites its standing issue; an `urgent` alert is a push; every
+    other alert, of any other tier or of none, is an issue alone.
     """
-    if alert == HEARTBEAT.alert:
+    if alert == HEARTBEAT.alert or tier == Tier.URGENT.value:
         return {RECEIVER}
-    if alert == ISSUE_LEG_CHECK_IN.alert:
-        return {ISSUE_RECEIVER}
-    if tier == Tier.URGENT.value:
-        return {RECEIVER}
-    return {RECEIVER, ISSUE_RECEIVER}
+    return {ISSUE_RECEIVER}
 
 
 def test_every_alert_reaches_the_receivers_its_tier_is_delivered_by(applied: Run, wired: Recorder) -> None:

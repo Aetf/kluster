@@ -624,10 +624,10 @@ SEALED_RECORDS: dict[str, SealedRecord] = {
                 'Home Assistant → Settings → Automations → the alertmanager intake\n'
                 '  automation, created by the operator against the contract\n'
                 '  operations.md §4 gives: it reads the tier, the summary and the\n'
-                "  playbook off each alert's labels and annotations; an urgent alert\n"
-                "  pushes, a heartbeat restarts the cluster's check-in timer, and every\n"
-                '  other alert is a persistent notification with no push → its webhook\n'
-                "  trigger's Webhook ID: the id alone, not the URL beside it. The\n"
+                "  playbook off each alert's labels and annotations, and it is sent the\n"
+                "  cluster's urgent alerts and its check-in alone: an urgent alert\n"
+                "  pushes, and a heartbeat restarts the cluster's check-in timer → its\n"
+                "  webhook trigger's Webhook ID: the id alone, not the URL beside it. The\n"
                 "  cluster composes the URL around it, at Home Assistant's own address.\n"
                 "  An automation of its own, whose body is alertmanager's fixed one.\n"
                 '  Nothing mints this and nothing derives it: rotating it is a new\n'

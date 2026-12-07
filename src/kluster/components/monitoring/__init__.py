@@ -163,7 +163,8 @@ in the ops repository under the alerts App's key, which `k8s-base` holds
 sealed (`conventions.sealed.GITHUB_ALERTS_KEY`), and which vmagent scrapes for
 its count of the writes it completed. The rules are `rules.rule_groups`,
 among them the two check-ins, each repeated on a short interval, the
-cluster's to Home Assistant and the issue leg's to the issue receiver, and
+cluster's to Home Assistant, which holds only while that count rises, and
+the issue leg's to the issue receiver, and
 the scrape-target family over every job the other alerts read, which reads
 each job by the `job` label `scrape_jobs` gives it. Beside them, in a rule
 object of its own, is `rules.kubeconfig_copy`, built from the expiry the stack
@@ -1255,24 +1256,21 @@ def _check_in(alert: rules.AlertRule) -> dict[str, object]:
 def receiver_spec() -> dict[str, object]:
     """alertmanager's two receivers and its routes: by tier, every alert neither `urgent` nor a check-in to the issue receiver.
 
-    The routes, tried in order, each alert taking the first that matches but
-    where a route continues (cluster/architecture.md §4.3):
+    Each alert reaches one receiver, the first route that matches it, tried
+    in order (cluster/architecture.md §4.3):
 
     1.  The cluster's check-in goes to Home Assistant, whose timer it
         restarts, on a short repeat.
     2.  An `urgent` alert goes to Home Assistant, which pushes it.
-    3.  The issue leg's check-in goes to the issue receiver alone, on the same
+    3.  The issue leg's check-in goes to the issue receiver, on the same
         short repeat, which rewrites its standing issue each time.
-    4.  Every other alert goes to Home Assistant, which holds it as a
-        persistent notification, and continues to the route below. This one
-        route is the interim carrier until the issue leg is proven, and its
-        removal is the switch: the routes above and below it stand as they are.
-    5.  Every other alert goes to the issue receiver, one notification per
+    4.  Every other alert goes to the issue receiver, one notification per
         alert, grouped by every label, so each alert is one issue. This is the
         issue leg, and also the top route's own receiver, so an alert of a
         tier no route names lands as an issue rather than nowhere.
 
-    Home Assistant's routes group by the alert's name, as its intake reads
+    So Home Assistant is sent the cluster's check-in and `urgent` alerts
+    alone, and its routes group by the alert's name, as its intake reads
     them. The webhook's URL is read from `conventions.sealed.ALERT_WEBHOOK`'s
     Secret (`url_secret`), where its SealedSecret renders it around the
     sealed id, so the id is in no rendered configuration; the issue
@@ -1307,9 +1305,6 @@ def receiver_spec() -> dict[str, object]:
                     'matchers': [f'{rules.TIER_LABEL}="{Tier.URGENT.value}"'],
                 },
                 {'receiver': ISSUE_RECEIVER, **_check_in(rules.ISSUE_LEG_CHECK_IN)},
-                # The interim carrier, until the issue leg is proven: the one
-                # route the switch removes.
-                {'receiver': RECEIVER, 'group_by': by_name, 'continue': True},
                 # The issue leg.
                 {'receiver': ISSUE_RECEIVER},
             ],

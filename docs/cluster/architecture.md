@@ -792,10 +792,7 @@ issue per alert; body = summary + playbook link) and closed by the
 human as the playbook completes. The issue is the durable form of the
 alert: it tracks that the response actually happened, and — because
 GitHub natively e-mails issue notifications — **it is also the
-notification, by e-mail, with no SMTP credential anywhere**. Until the
-issue leg is proven, every alert the cluster sends the issue receiver
-is a persistent notification in Home Assistant as well, with no push,
-withdrawn when the alert resolves (operations.md §4).
+notification, by e-mail, with no SMTP credential anywhere**.
 
 A **`heartbeat`** is a check-in. The cluster's, `ClusterCheckIn`,
 restarts a Home Assistant timer, whose expiry is the push (operations.md
@@ -804,7 +801,11 @@ in Home Assistant and in no rule, and it is the cluster's one push
 beside the `urgent` tier's. The issue leg's, `IssueLegCheckIn`, goes to
 the issue receiver alone and rewrites one standing issue in the ops
 repo, so the receiver's count of the writes it completed rises while
-the leg writes (below).
+the leg writes. **The issue leg has stopped when the receiver has
+completed no write for 30 minutes**, three of its check-ins, and
+`ClusterCheckIn` holds only while the leg has not stopped
+(`rules.ISSUE_LEG_WINDOW` in `kluster.components.monitoring`): a
+cluster that stops delivering on either leg stops checking in.
 
 **The ops repo is the notification hub (2026-08-24).**
 `kluster-ops` holds every alert issue, and it also runs the scheduled
@@ -845,9 +846,11 @@ producers' shapes:
     -   **Home Assistant stays a native receiver** (instant, no
         third party in the home-alert path — the § above), posting to
         **a webhook of its own**: a second intake automation, apart
-        from the one the handler posts to, that reads the tier, the
-        summary and the playbook off each alert and pushes an `urgent`
-        one (operations.md §4). Both end at the same phone
+        from the one the handler posts to. It is sent `urgent` alerts
+        and `ClusterCheckIn` alone, and reads the tier, the summary and
+        the playbook off each alert: an `urgent` one pushes, and its
+        resolution withdraws the push; a check-in restarts the
+        cluster's timer (operations.md §4). Both end at the same phone
         notification, which is what makes the two intakes one channel.
         The webhook's id is the sealed value; the SealedSecret renders
         the URL from `conventions.HOME_ASSISTANT`'s address and the id,
@@ -871,19 +874,22 @@ producers' shapes:
     alone; every other alert goes to the issue receiver, grouped by
     every label, so each alert is one issue. The last is the top
     route's own receiver too, so an alert of a tier no route names
-    lands as an issue rather than nowhere. Until the issue leg is
-    proven, one route ahead of that last one sends every such alert to
-    Home Assistant as well and continues to it; removing that route is
-    the switch.
+    lands as an issue rather than nowhere.
 -   **A receiver's failure is a meta-alert**: an alert rule on
     alertmanager's notification-failure metric (`routine`, with its own
     playbook) — the channel breaking is itself an alert. The metric
-    names no receiver, so the alert travels to both and reaches
-    whichever still delivers.
-    The cluster's check-in covers the case it cannot: a cluster that
-    stops evaluating or delivering stops restarting its Home
-    Assistant timer, and the timer's expiry is the push
-    (operations.md §4, the dead-man).
+    names no receiver, and the alert is an issue, so **each leg's
+    failure is carried by the other**: a failing Home Assistant
+    webhook is this alert, an issue; a failing issue leg is the
+    cluster's check-in going missing, a push.
+    The cluster's check-in also covers the case no alert can: a
+    cluster that stops evaluating, or stops delivering on either leg,
+    stops restarting its Home Assistant timer, and the timer's expiry
+    is the push (operations.md §4, the cluster's check-in). A
+    `routine` alert that fires and resolves entirely inside an outage
+    of the issue leg opens no issue, since alertmanager sends a
+    resolution only after a firing it delivered: the metrics store's
+    `ALERTS` series keep it, and the missed check-in says when to look.
     **The playbook, when alertmanager's notifications are failing**:
     read alertmanager's log on the worker (`kubectl -n monitoring logs`
     on its StatefulSet) for the integration that fails and the answer
@@ -893,9 +899,9 @@ producers' shapes:
     record`, and merge the stack file it writes. Unreachable is Home
     Assistant down, or its address moved. A 500 from the issue receiver
     is GitHub refusing it or out of reach, which the receiver's own log
-    names (operations.md §4). While neither receiver delivers, firing
-    alerts reach nobody but the alert list itself (`kubectl -n
-    monitoring port-forward` to alertmanager).
+    names (operations.md §4). While the issue leg fails, a firing
+    `routine` alert reaches nobody but the alert list itself (`kubectl
+    -n monitoring port-forward` to alertmanager).
 
 Costs and facts on record:
 

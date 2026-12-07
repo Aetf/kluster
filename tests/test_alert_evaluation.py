@@ -17,8 +17,8 @@ A check states which alerts of one name are firing at one time. Every alert it
 expects carries the declared rule's labels and annotations, which vmalert-tool
 compares whole and `tests/test_monitoring.py` holds; what a case holds is the
 labels its expression keeps from the series. Every rule of a group fires in
-some check, and every alert name but the check-ins', which fire always, is
-silent in some check.
+some check, and every alert name but the issue leg's check-in, which fires
+always, is silent in some check.
 
 Where a family is derived from rows, its cases are derived from the same rows:
 a CronJob's series for each row of `conventions.schedule.SCHEDULED_JOBS` and
@@ -64,7 +64,7 @@ from k8s_base_installation import Run, applied
 from kluster import conventions
 from kluster.components.apps import authelia
 from kluster.components.apps.database import drill_job
-from kluster.components.monitoring import EVALUATION_INTERVAL
+from kluster.components.monitoring import EVALUATION_INTERVAL, issues
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
     BACKUP_SYNC_TIME,
@@ -72,20 +72,20 @@ from kluster.components.monitoring.rules import (
     BASE_BACKUP_TIME,
     CLASS_LABEL,
     HEARTBEAT,
+    HEARTBEAT_REPEAT,
     ISSUE_LEG_CHECK_IN,
+    ISSUE_LEG_WINDOW,
     KIND_LABEL,
     KUBECONFIG_COPY,
     SCRAPER_DOWN,
     SERVER_LABEL,
     TARGET_DOWN_PENDING,
-    TIER_LABEL,
     RuleGroup,
     rule_group_spec,
     scheduled_job_rules,
     target_down,
 )
 from kluster.conventions import schedule
-from kluster.conventions.alert import Tier
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import (
@@ -404,11 +404,26 @@ def _test(case: Case, group: str) -> dict[str, object]:
 # -- alert-channel ------------------------------------------------------------------
 
 
+#: The issue receiver's count of its writes, and its labels as its scrape writes them.
+ISSUE_WRITES = 'github_api_requests_total'
+ISSUE_WRITES_LABELS = {JOB_LABEL: issues.JOB, 'instance': '10.0.0.5:8080', 'api': 'issues', 'status': '200'}
+
+
+def _writes(at: Sequence[dt.timedelta], start: dt.timedelta = dt.timedelta(0)) -> dict[dt.timedelta, Point]:
+    """A count of writes: 0 from `start`, and rising by one at each of `at`."""
+    return {start: 0, **{time: count for count, time in enumerate(at, start=1)}}
+
+
 def alert_channel(group: Group) -> Iterator[Case]:
-    """Alertmanager's failed deliveries, inside the rule's window and after it, and the two check-ins, each firing always.
+    """Alertmanager's failed deliveries, inside the rule's window and after it, and the two check-ins.
 
     A failing integration is one alert whatever reports it: a restart of
     alertmanager leaves its count under a new `instance`, beside the old.
+    The issue leg's check-in fires always. The cluster's fires while the
+    issue receiver's count of its writes rose within `ISSUE_LEG_WINDOW`, one
+    write a `HEARTBEAT_REPEAT` as the issue leg's check-in makes them: it
+    stops a window after the last write, fires again at the next, and reads
+    the count across a restart of the receiver as one.
     """
     failing = group.rule('AlertNotificationsFailing')
     check_in = Alert(group.rule(HEARTBEAT.alert))
@@ -420,11 +435,7 @@ def alert_channel(group: Group) -> Iterator[Case]:
     yield Case(
         'no delivery fails',
         [series(metric, labels, {dt.timedelta(0): 0}, until)],
-        [
-            Check(_minutes(20), failing['alert']),
-            Check(_minutes(20), HEARTBEAT.alert, [check_in]),
-            Check(_minutes(20), ISSUE_LEG_CHECK_IN.alert, [issue_leg]),
-        ],
+        [Check(_minutes(20), failing['alert']), Check(_minutes(20), ISSUE_LEG_CHECK_IN.alert, [issue_leg])],
     )
     fails = _minutes(10)
     window = _minutes(15)
@@ -447,13 +458,45 @@ def alert_channel(group: Group) -> Iterator[Case]:
         ],
         [Check(fails + MARGIN, failing['alert'], [Alert(failing, integration)])],
     )
+    leg = ISSUE_LEG_WINDOW
+    long = 4 * leg
+    every = [HEARTBEAT_REPEAT * step for step in range(1, long // HEARTBEAT_REPEAT + 1)]
+    yield Case(
+        'the issue leg writes at every check-in',
+        [series(ISSUE_WRITES, ISSUE_WRITES_LABELS, _writes(every), long)],
+        [Check(time, HEARTBEAT.alert, [check_in]) for time in (HEARTBEAT_REPEAT + MARGIN, leg, 2 * leg, long - MARGIN)],
+    )
+    last = leg
+    resumes = last + 2 * leg
+    yield Case(
+        'the issue leg stops writing, and writes again',
+        [series(ISSUE_WRITES, ISSUE_WRITES_LABELS, _writes([t for t in every if t <= last or t >= resumes]), long)],
+        [
+            Check(last + leg - MARGIN, HEARTBEAT.alert, [check_in]),
+            Check(last + leg + MARGIN, HEARTBEAT.alert),
+            Check(resumes - MARGIN, HEARTBEAT.alert),
+            Check(resumes + MARGIN, HEARTBEAT.alert, [check_in]),
+        ],
+    )
+    restarts = last + HEARTBEAT_REPEAT // 2
+    moved = {**ISSUE_WRITES_LABELS, 'instance': '10.0.0.6:8080'}
+    yield Case(
+        'the issue receiver restarts, its count starting over under a new instance',
+        [
+            series(
+                ISSUE_WRITES, ISSUE_WRITES_LABELS, {**_writes([t for t in every if t <= last]), restarts: STALE}, long
+            ),
+            series(ISSUE_WRITES, moved, _writes([t for t in every if t > restarts], restarts), long),
+        ],
+        [
+            Check(time, HEARTBEAT.alert, [check_in])
+            for time in (restarts - MARGIN, restarts + MARGIN, 2 * leg, long - MARGIN)
+        ],
+    )
     yield Case(
         'no series at all',
         [],
-        [
-            Check(dt.timedelta(0), HEARTBEAT.alert, [check_in]),
-            Check(dt.timedelta(0), ISSUE_LEG_CHECK_IN.alert, [issue_leg]),
-        ],
+        [Check(dt.timedelta(0), HEARTBEAT.alert), Check(dt.timedelta(0), ISSUE_LEG_CHECK_IN.alert, [issue_leg])],
     )
 
 
@@ -2432,9 +2475,10 @@ def test_every_rule_of_the_group_fires_in_a_check_and_every_alert_is_silent_in_o
 ) -> None:
     """Each declared alert, by identity, fires in some check; each alert name is silent in some check.
 
-    The check-ins are the exception to silence: their tier is the one whose
-    rules fire always. Each record is read with a value in some case, and with
-    none in another.
+    The issue leg's check-in is the one exception to silence, since it fires
+    always; the cluster's check-in fires only while the issue leg writes, so it
+    is silent in some check like any other alert. Each record is read with a
+    value in some case, and with none in another.
     """
     group = groups[name]
     cases = list(FAMILIES[name].cases(group))
@@ -2444,8 +2488,7 @@ def test_every_rule_of_the_group_fires_in_a_check_and_every_alert_is_silent_in_o
     unfired = [rule['alert'] for rule in alerts if not any(rule is one for one in fired)]
     assert not unfired, f'{name}: no check fires {unfired}'
     silent = {check.alert for check in checks if not check.firing}
-    always = {rule['alert'] for rule in alerts if rule['labels'][TIER_LABEL] == Tier.HEARTBEAT.value}
-    assert group.alerts - always <= silent
+    assert group.alerts - {ISSUE_LEG_CHECK_IN.alert} <= silent
     samples = [sample for case in cases for sample in case.samples]
     assert group.records <= {sample.record for sample in samples if sample.values}, f'{name}: a record is never read'
     assert group.records <= {sample.record for sample in samples if not sample.values}, (
