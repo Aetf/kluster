@@ -415,7 +415,7 @@ classes its objects fall into (§1.2):
     and the declaring component's own where it declares the CronJob and
     the rules beside it (`components.monitoring.rules.scheduled_job_rules`).
     From each job come two
-    `actionable` alerts over kube-state-metrics' series of that CronJob,
+    `routine` alerts over kube-state-metrics' series of that CronJob,
     named after the job, as `MetricsBackupStale` and
     `MetricsBackupFailed` are: the stale one once its last success is
     older than one and a half periods, and the failed one once a run
@@ -472,7 +472,7 @@ classes its objects fall into (§1.2):
     is a Home Assistant webhook of its own, an automation apart from
     the one the operations repository posts to, because alertmanager's
     body is fixed: it reads the tier, the summary and the playbook off
-    each alert and pushes under the same title convention. Only the
+    each alert and delivers each by its tier (operations.md §4). Only the
     webhook's id is a sealed value (`conventions.sealed`'s
     alert-webhook row, §1.1); the SealedSecret renders the URL in the
     cluster from `conventions.HOME_ASSISTANT`'s address and the id, and
@@ -1216,7 +1216,7 @@ All decided behavior from architecture.md §3, expressed as config:
     closed without the portal. The scheduled-job family's rules over the
     CronJob are its alerts, the failed one firing on any run that was
     not refused (operations.md §10.2). So a Cilium upgrade
-    regressing to fail-open pages instead of silently exposing every
+    regressing to fail-open alerts instead of silently exposing every
     gated app, and Cilium bumps merge only with the canary green.
     (Per-app fallback auth layers were considered and rejected: N app
     configs guarding against one mechanism's failure is the wrong

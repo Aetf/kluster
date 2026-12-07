@@ -731,10 +731,11 @@ the documentation has, so the rule this section opens with is a gate
 rather than a review question.
 
 **One channel, two producers (2026-08-24).** Every alert — cluster
-or physical layer — terminates at the **same Home Assistant notify
-endpoint** (the phone push) with the **same payload convention**:
-source system, severity, one-line summary, playbook reference. Two
-producer paths exist by necessity, not preference:
+or physical layer — is delivered by its tier (below), an `urgent` one
+at the **same Home Assistant notify endpoint** (the phone push), with
+the **same payload convention**: source system, tier, one-line summary,
+playbook reference. Two producer paths exist by necessity, not
+preference:
 
 -   **In-cluster**: vmalert → alertmanager → HA push
     (cluster-infra.md §1's alerting spine). Direct by design: an alert
@@ -763,28 +764,41 @@ since nothing here can read it. The in-cluster path does not carry
 it: alertmanager's body is fixed (below), and it meets the
 convention at the push, not at the dispatch.
 
-**Two delivery tiers + the GitHub-issue leg (2026-08-24).** The
-payload convention carries a tier, and the tier decides delivery:
+**The tier is what an alert asks of a human, and it decides
+delivery.** The payload convention carries it, as
+`conventions.alert.Tier` spells it:
 
--   **`notify`** (informational, self-resolving): HA push only.
--   **`actionable`** (has a playbook, needs a human): HA push **and
-    a GitHub issue in the private ops repo** (below) —
-    deduplicated by alert identity
-    (one open issue per firing alert; body = summary + playbook
-    link), closed by the human as the playbook completes. The issue
-    is the durable form of the alert: it survives a missed push,
-    tracks that the response actually happened, and — because GitHub
-    natively e-mails issue notifications — **it is also the e-mail
-    fallback, with no SMTP credential anywhere**. HA-webhook failure
-    escalates to an issue, by a mechanism that differs per origin
-    (below): the ops repo's dispatch handler escalates CI-origin
-    alerts in place; the cluster side raises a meta-alert.
+-   **`urgent`**: act within minutes, or an outage or a data loss
+    grows. A phone push from Home Assistant, and nothing else.
+-   **`routine`**: read it and act in the ordinary course of work;
+    nothing grows in the hours it waits. One issue in the private ops
+    repo (below), and nothing else.
+-   **`heartbeat`**: nothing, since it is a check-in. Neither a push
+    nor an issue.
 
-The census carries a third tier that is not a delivery: **`heartbeat`**,
-a check-in with neither push nor issue, which the handler forwards to
-HA so that the source's timer restarts — how a scheduled ops-repo
-workflow that stops running is noticed (operations.md §4). Every event
-from a watched source is a check-in whatever its tier.
+**An alert is `urgent` only by the operator's ruling**, and these are
+the tier's members, by name: `NodeNotReady`, `EtcdNoLeader`,
+`WorkloadShort`, `GateCheckErrors` and `ScraperDown`. **Every
+alert that is neither `urgent` nor `heartbeat` is delivered as an
+issue.** That sentence is a definition, not a list: a rule is
+`routine` unless the operator has ruled it `urgent`, and nothing
+reaches the phone by default.
+
+A `routine` alert's issue is deduplicated by alert identity (one
+issue per alert; body = summary + playbook link) and closed by the
+human as the playbook completes. The issue is the durable form of the
+alert: it tracks that the response actually happened, and — because
+GitHub natively e-mails issue notifications — **it is also the
+notification, by e-mail, with no SMTP credential anywhere**. Until the
+issue leg delivers, a `routine` alert the cluster raises is a
+persistent notification in Home Assistant instead, with no push,
+withdrawn when the alert resolves (operations.md §4).
+
+A **`heartbeat`** restarts a Home Assistant timer, whose expiry is the
+push: the cluster's check-in, `ClusterCheckIn`, is one (operations.md
+§4). The push that expiry raises, "no check-in from the cluster", sits
+in Home Assistant and in no rule, and it is the cluster's one push
+beside the `urgent` tier's.
 
 **All delivery logic lives in the ops repo (2026-08-24).**
 `kluster-ops` is the notification hub, and it also runs the scheduled
@@ -803,14 +817,10 @@ paths, matched to the producers' shapes:
     repo, using an installation
     token minted per run from the dispatch App (below) — CI
     neither calls HA nor touches issues. The ops
-    repo's **dispatch handler** workflow then does the delivery: HA
-    push per tier, issue for `actionable`, and — being already in
-    the issue-making place — escalates any tier to an issue when
-    the HA webhook fails. The handler is not built: until it is, a
+    repo's **dispatch handler** workflow then does the delivery. The
+    handler is not built: until it is, a
     dispatch is accepted and starts nothing, so a CI alert is a red
-    run and nothing more. Accepted cost: CI-origin pushes gain
-    Actions-startup latency (seconds to minutes; deploy failures
-    and scheduled checks are not pages). The HA webhook credential
+    run and nothing more. The HA webhook credential
     leaves CI entirely once ci.md §3 excuses no workflow from the
     producer.
     (`GITHUB_TOKEN` clarity: every workflow run
@@ -828,9 +838,10 @@ paths, matched to the producers' shapes:
     third party in the home-alert path — the § above), posting to
     **a webhook of its own**: a second intake automation, apart from
     the one the handler posts to, that reads the tier, the summary and
-    the playbook off each alert and pushes under the same title
-    convention (operations.md §4). Both end at the same phone
-    notification, which is what makes the two intakes one channel. The
+    the playbook off each alert and pushes an `urgent` one
+    (operations.md §4). Both end at the same
+    phone notification, which is what makes the two intakes one
+    channel. The
     webhook's id is the sealed value; the SealedSecret renders the URL
     from `conventions.HOME_ASSISTANT`'s address and the id, and the
     receiver reads that URL from the Secret, so no rendered
@@ -839,13 +850,13 @@ paths, matched to the producers' shapes:
     reads alertmanager's API on a schedule (the read-only
     header-match route at the internet gateway —
     cluster-infra.md §1) and syncs issues for firing
-    `actionable` alerts. The cluster holds **no GitHub credential
+    `routine` alerts. The cluster holds **no GitHub credential
     at all**, and polling buys dead-man semantics for free: N
     consecutive unreachable polls opens a "monitoring unreachable"
     issue — the old "a dead cluster is silent" residual becomes a
     signal.
 -   **Cluster-side HA-webhook failure is a meta-alert**: an alert
-    rule on alertmanager's notification-failure metric (actionable,
+    rule on alertmanager's notification-failure metric (`routine`,
     with its own playbook) — the channel breaking is itself an
     alert, surfacing through the poller's leg, which still works.
     The cluster's check-in covers the case it cannot: a cluster that

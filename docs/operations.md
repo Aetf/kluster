@@ -276,7 +276,7 @@ preview with `denydefaultprovider not registered`.
 -   **§2.4 CNPG major upgrade** — owned by workloads.md §4
     (pointer).
 -   **§2.5 The cluster credential's copies, `KubeconfigCopyExpiring`.**
-    Trigger: `KubeconfigCopyExpiring`, an `actionable` alert that fires
+    Trigger: `KubeconfigCopyExpiring`, a `routine` alert that fires
     `conventions.cluster.KUBECONFIG_ALERT_MARGIN`, fourteen days, before
     the client certificate in `k8s-base`'s copy of the cluster-admin
     kubeconfig expires (`components.monitoring.rules.kubeconfig_copy`).
@@ -392,7 +392,7 @@ preview with `denydefaultprovider not registered`.
 
 ## 3. Node replacement and resize runbooks (census)
 
-**`NodeNotReady`**, `actionable`: the node the alert's `node` label
+**`NodeNotReady`**, `urgent`: the node the alert's `node` label
 names has not had its `Ready` condition true for ten minutes, one alert
 per node. Most nodes that stop being ready come back without a
 replacement: a reboot, a kubelet that restarts, the node's network or
@@ -2053,8 +2053,8 @@ state-backend.md §7.3.1, and the whole-cluster rebuild's is §3.5.
 | VolSync spot-restore — each backed claim's newest copy restored by VolSync's own restic mover into its pod, with `--verify`, and each declared database judged by its engine, the copy before's databases beside it (the rules below) | Weekly, per claim | In-cluster CronJob per claim, declared by `claim`, alert on failure (§12.1) |
 | Metrics-history restore — both stores restore themselves on the rebuilt cluster, and the history's earliest sample and rows match the baseline (§3.5, pass condition 5) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
 | Orphan-volume audit, target zero (storage.md §3.3) | Quarterly | In-cluster CronJob, alert only on findings |
-| Credential expiry tripwires (credentials.md §4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census); `actionable` alert when an expiry approaches |
-| **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + anything the probes can't reach | Yearly | One `actionable` issue, human-run |
+| Credential expiry tripwires (credentials.md §4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census); a `routine` alert when an expiry approaches |
+| **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + anything the probes can't reach | Yearly | One issue, human-run |
 
 **The peak recorder runs around every run that creates nodes or
 applies `k8s-base` from empty, from the moment `physical` holds the
@@ -2259,7 +2259,7 @@ repository's issues.
 work — a backup, a check or a drill — is watched by the scheduled-job
 rule family**: *stale* at `conventions.backup.max_age` of its period,
 and *last run failed* within its run deadline. Both rules are
-`actionable`, and each names the job's playbook. The facts the
+`routine`, and each names the job's playbook. The facts the
 declaring component and the rules share — namespace, CronJob name,
 period and run deadline — are spelled once, as one `ScheduledJob`
 (`conventions.schedule`), from which `components.monitoring.rules`
@@ -2306,21 +2306,14 @@ contract the Home Assistant side is built against:
     `alert.yml` (ci.md §3); the ops repo's own workflows send
     the same event with their own token, so there is one intake and
     one payload.
--   **The handler's post to Home Assistant.** The ops repo's dispatch
-    handler opens or comments the `actionable` issue — one open issue
-    per `key`, labeled `alert`, assigned to the operator — and then
-    POSTs `{tier, source, summary, playbook, run, issue, push}` to the
-    webhook in its `HA_WEBHOOK_URL` secret. `push` is true for
-    `notify`, true for `actionable` when the issue is new or the issue
-    step failed, and false for a repeat and for `heartbeat`. A failed
-    POST is escalated to an issue of its own.
+-   **A workflow alert is an issue.** Every alert a workflow raises
+    is `routine` (architecture.md §4.3): one open issue in the ops repo
+    per `key`, labeled `alert`, a repeat being a comment on it, and no
+    push. A `heartbeat` opens nothing.
 -   **Home Assistant's side.** One intake automation, a webhook
-    trigger that accepts `POST` from the internet, with two branches
-    on the body: restart the source's timer when the source has one,
-    and, when `push` is true, a phone notification titled
-    `[<tier>] <source>: <summary>` whose message is the playbook and
-    whose tap target is the issue, or the run where there is none. The
-    webhook id is the whole of Home Assistant's credential; it holds
+    trigger that accepts `POST` from the internet, with one branch on
+    the body: it restarts the source's timer when the source has one.
+    The webhook id is the whole of Home Assistant's credential; it holds
     no GitHub token. The legacy deploy-failure automation beside it
     is kluster-code's and keeps its own id until that repository's
     cutover; this repository's `deploy.yml` posts to it too until it
@@ -2345,23 +2338,24 @@ contract the Home Assistant side is built against:
     firing. Per alert, the automation restarts the cluster's timer
     when the tier is `heartbeat` and the alert is firing, and ignores
     the check-in's resolution, since the timer reads the check-in's
-    absence. An alert of any other tier pushes, when firing, a
-    notification titled `[<tier>] cluster/<alertname>: <summary>`
-    whose message is the playbook and whose tag is
-    `kluster-<fingerprint>`, from the fingerprint alertmanager gives
-    the alert; its resolution clears the notification under that
-    tag, so a resolved alert leaves nothing on the phone.
-    alertmanager repeats a firing alert on its own interval, so an
-    `actionable` alert pushes again until it resolves; the issue
-    leg that deduplicates it is the issue-sync poller (the census
-    above, architecture.md §4.3).
--   **`AlertNotificationsFailing`**, `actionable`: alertmanager
+    absence. An `urgent` alert pushes, when firing, a notification
+    titled `cluster/<alertname>: <summary>` whose message is
+    the playbook and whose tag is `kluster-<fingerprint>`, from the
+    fingerprint alertmanager gives the alert; alertmanager repeats a
+    firing alert on its own interval, so it pushes again until it
+    resolves. Until the issue leg delivers, every other alert is a
+    persistent notification under the id `kluster-<fingerprint>`,
+    with no push. A resolution withdraws either kind under that tag or
+    id, so a resolved alert leaves nothing standing. The automation
+    tells an `urgent` alert by its name, from a list of its own that
+    holds the tier's members as architecture.md §4.3 names them.
+-   **`AlertNotificationsFailing`**, `routine`: alertmanager
     failed to deliver a notification in the last 15 minutes, one alert
     per integration that failed (`alertmanager_notifications_failed_total`).
     The integration is Home Assistant's webhook, so this alert reaches
-    the phone only once that webhook delivers again; meanwhile it
-    reaches the operator as an issue, through the issue-sync poller's
-    leg (architecture.md §4.3). From the root of the checkout:
+    Home Assistant only once that webhook delivers again; meanwhile it
+    stands on alertmanager's own list (step 4). From the root of the
+    checkout:
     1.  **Read alertmanager's log**,
         `mise x -- kubectl -n monitoring logs -l app.kubernetes.io/name=vmalertmanager`,
         for the integration that fails and the answer it got.
@@ -2378,7 +2372,7 @@ contract the Home Assistant side is built against:
         svc/vmalertmanager-monitoring-victoria-metrics-k8s-stack 9093`,
         then `http://localhost:9093`.
     5.  **Confirm**: the alert resolves 15 minutes after the last failed
-        delivery, and the next firing alert reaches the phone.
+        delivery, and the next firing alert reaches Home Assistant.
 -   **The dead-man.** Every scheduled ops-repo workflow is watched by a
     Home Assistant timer, `timer.kluster_ops_<workflow>` (the
     workflow's file name without the suffix, hyphens as underscores),
@@ -2458,7 +2452,8 @@ The unified alert channel requires every alert to name its playbook
 (architecture.md §4.3); this index is where the names resolve.
 Owning docs keep the content — the index only locates it.
 
-**An actionable alert the cluster raises has an entry named for it.**
+**An alert the cluster raises of either delivered tier, `urgent` or
+`routine`, has an entry named for it**: every alert but a `heartbeat`.
 Its `playbook` names a document and a section, and that section holds
 the entry: a heading, or a bold label opening a paragraph or a list
 item, that holds the alert's name in a code span, and under it what
@@ -2472,12 +2467,12 @@ scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
 `ScrapeTargetDown`, by its `job`; `ContainerRestartLoop` and
 `ContainerOomKilled`, by the alert's `namespace`, `pod` and
 `container`; `WorkloadShort`, by its `namespace` and its `deployment`,
-`statefulset` or `daemonset`. An alert of any other tier names a
-section that says what it means. The alerts a workflow raises through
+`statefulset` or `daemonset`. A `heartbeat` names a section that says
+what it means. The alerts a workflow raises through
 the dispatch intake name a section of their own document, which
 `tests/test_conventions.py` holds to one that exists.
 
-| Entry | The cluster's actionable alerts it answers |
+| Entry | The cluster's alerts it answers |
 | --- | --- |
 | §2.5 here | `KubeconfigCopyExpiring` |
 | §3 here, ahead of §3.1 | `NodeNotReady` |
@@ -2488,13 +2483,14 @@ the dispatch intake name a section of their own document, which
 | §6.4 here, an entry each | `ScrapeTargetDown`; `ScraperDown` |
 | §7.1 here | `EtcdSnapshotStale`, `EtcdSnapshotFailed` |
 | §7.2 here | `EtcdRestoreVerifyStale`, `EtcdRestoreVerifyFailed` |
-| §8.1 here, an entry each | `EtcdWalFsyncSlow`; `EtcdBackendCommitSlow`; `EtcdApplySlow` |
-| §8.2 here | `EtcdNoLeader` |
+| §8.1 here, an entry each | `EtcdWalFsyncSlow`; `EtcdBackendCommitSlow`; `EtcdApplySlow`; `EtcdDiskStall` |
+| §8.2 here, an entry each | `EtcdLeaderChanged`; `EtcdNoLeader` |
 | §8.3 here, an entry each | `ControlPlaneCpuPressure`; `ControlPlaneIoPressure` |
+| §8.4 here | `BootVolumeThrottled` |
 | §9.1 here | `DatabaseRestoreDrillStale`, `DatabaseRestoreDrillFailed` |
 | §10.1 here | `ImmichJobSlotWatchdogStale`, `ImmichJobSlotWatchdogFailed` |
 | §10.2 here | `AuthCanaryStale`, `AuthCanaryFailed` |
-| §10.3 here | `PortalServerErrors` |
+| §10.3 here, an entry each | `PortalServerErrors`; `PortalSignInFailures`; `PortalSecondFactorFailed` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
 | §12.1 here | `VolumeSpotRestoreStale`, `VolumeSpotRestoreFailed` |
 | §13.1 here | `ContainerRestartLoop` |
@@ -2537,8 +2533,8 @@ every rule the `k8s-base` program declares, and every rule the `apps`
 program declares with a database wired beside it, whose component
 declares its drill's rules, to a `playbook` that names a
 document and a section that document has, beside a tier from the
-census and a summary (architecture.md §4.3); every `actionable` one to
-an entry named for it in that section; and the table of entries above
+census and a summary (architecture.md §4.3); every one but a
+`heartbeat` to an entry named for it in that section; and the table of entries above
 to a row that names the alert beside its section. The gate is written
 once, in `tests/apps_program.py`, and `tests/test_gpu_canary.py` holds
 the GPU canary's rules to it, over the `apps` program with a component
@@ -2553,7 +2549,7 @@ item 6). The commands below run from the root of the checkout.
 
 ### 6.1 A row the metrics store ignores
 
-**Trigger: `MetricsDropped`**, `actionable`. `vm_rows_ignored_total`
+**Trigger: `MetricsDropped`**, `routine`. `vm_rows_ignored_total`
 grew in the last 30 minutes, under the `reason` and the `job` the alert
 carries: a store's count of rows it received and kept none of, or
 vmagent's of rows past its own limits, which it sent to neither store.
@@ -2590,7 +2586,7 @@ than sparse, and every reading over it reads nothing.
 **Trigger: `MetricsBackupStale` and `MetricsBackupFailed`**, the
 scheduled-job family's two alerts on the backup CronJob the alert's
 `cronjob` label names, `vmbackup-recent` or `vmbackup-history`, both
-`actionable` (`conventions.schedule.METRICS_BACKUPS`, the rule in §4).
+`routine` (`conventions.schedule.METRICS_BACKUPS`, the rule in §4).
 `MetricsBackupFailed`: the job's last run, scheduled after its last
 success, has not succeeded within the 25 minutes a run is cut off at.
 `MetricsBackupStale`: the job has not succeeded for an hour and a half,
@@ -2752,7 +2748,7 @@ behind, and a rebuild would restore it only as far as its last success
 
 **Trigger: `OciMetricsPullStale` and `OciMetricsPullFailed`**, the
 scheduled-job family's two alerts on the CronJob `oci-metrics-pull`,
-both `actionable` (`conventions.schedule.OCI_METRICS_PULL`,
+both `routine` (`conventions.schedule.OCI_METRICS_PULL`,
 the rule in §4). `OciMetricsPullFailed`: its last run, scheduled after
 its last success, has not succeeded within the 25 minutes a run is cut
 off at. `OciMetricsPullStale`: it has not succeeded for an hour and a
@@ -2840,7 +2836,7 @@ one is lost, since OCI keeps one-minute data for seven days.
 ### 6.4 A scrape job reports nothing
 
 **Trigger**: one of the scrape-target family's two alerts, both
-`actionable` and held for five minutes
+held for five minutes
 (`kluster.components.monitoring.rules`). A rule reads only what a scrape
 job reports, so a job that reports nothing leaves every rule that reads
 it evaluating over no series: silent, whatever it watches. The
@@ -2853,10 +2849,10 @@ expressions. An application's job is watched by the alert its component
 declares beside the alerts that read it, through `scraped`
 (`kluster.components.apps.metrics`).
 
--   **`ScrapeTargetDown`**, one alert per job, told apart by its `job`
+-   **`ScrapeTargetDown`**, `routine`, one alert per job, told apart by its `job`
     label: a target of that job whose scrape fails, or no target of it
     listed at all. Step 1 below tells the two apart.
--   **`ScraperDown`**: no target of any job reporting, which is vmagent
+-   **`ScraperDown`**, `urgent`: no target of any job reporting, which is vmagent
     stopped, or none of what it scrapes reaching the recent store.
     While it holds, no `ScrapeTargetDown` fires, since every job is down
     for the one reason. Its readings are step 4.
@@ -2959,7 +2955,7 @@ root of the checkout.
 
 **Trigger: `EtcdSnapshotStale` and `EtcdSnapshotFailed`**, the
 scheduled-job family's two alerts on the CronJob `etcd-snapshot`, both
-`actionable` (`conventions.schedule.ETCD_SNAPSHOT`,
+`routine` (`conventions.schedule.ETCD_SNAPSHOT`,
 the rule in §4). `EtcdSnapshotFailed`: its last run, scheduled after
 its last success, has not succeeded within the 15 minutes a run is cut
 off at. `EtcdSnapshotStale`: it has not succeeded for an hour and a
@@ -3069,7 +3065,7 @@ nothing from the ones that failed.
 
 **Trigger: `EtcdRestoreVerifyStale` and `EtcdRestoreVerifyFailed`**,
 the scheduled-job family's two alerts on the CronJob
-`etcd-restore-verify`, both `actionable`
+`etcd-restore-verify`, both `routine`
 (`conventions.schedule.ETCD_RESTORE_VERIFY`, the rule in §4).
 `EtcdRestoreVerifyFailed`: its last run, scheduled after its last
 success, has not succeeded within the 20 minutes a run is cut off at.
@@ -3236,19 +3232,21 @@ history all the same.
 
 **Trigger**: one of four alerts, each naming the member by its `node`.
 
--   **`EtcdWalFsyncSlow`**, `actionable`: the member's WAL fsync p99
+-   **`EtcdWalFsyncSlow`**, `routine`: the member's WAL fsync p99
     over 5 minutes is over 10 ms, and has been for 10 minutes. A fsync
     waits on the boot volume: step 1, the disk, then step 3, its
     writer.
--   **`EtcdBackendCommitSlow`**, `actionable`: its backend commit p99
+-   **`EtcdBackendCommitSlow`**, `routine`: its backend commit p99
     is over 25 ms, and has been for 10 minutes. A commit waits on the
     boot volume too: steps 1 and 3, as for the fsync.
--   **`EtcdApplySlow`**, `actionable`: its mean apply over 5 minutes
+-   **`EtcdApplySlow`**, `routine`: its mean apply over 5 minutes
     is over 100 ms. An apply waits on the member's CPU as well as its
     disk: step 1, and where the disk is quiet, §8.3's CPU reading.
--   `EtcdDiskStall`, `notify`: a WAL fsync took over a second in the
+-   **`EtcdDiskStall`**, `routine`: a WAL fsync took over a second in the
     last 5 minutes, which is what etcd's own `slow fdatasync` warning
     reports ([declarative/physical.md](declarative/physical.md) §6).
+    Step 2 names each stall with its time, then steps 1 and 3, as for
+    the fsync.
 
 The first three are the targets of etcd's FAQ, which bind at every
 moment, peaks included (nodes.md §1.2 rule 1). A fsync and a commit wait
@@ -3291,9 +3289,9 @@ on the member's CPU as well.
 
 **Trigger**: one of two alerts, each naming the member by its `node`.
 
--   `EtcdLeaderChanged`, `notify`: the member saw the leader change in
+-   **`EtcdLeaderChanged`**, `routine`: the member saw the leader change in
     the last 15 minutes. Steps 1 and 2 read it.
--   **`EtcdNoLeader`**, `actionable`: the member has had no leader for
+-   **`EtcdNoLeader`**, `urgent`: the member has had no leader for
     a minute, which stops every write the cluster makes through it.
     Step 2 reads what each member sees, and step 3 why one is cut off.
 
@@ -3326,11 +3324,11 @@ on the member's CPU as well.
 **Trigger**: one of two alerts, each naming the node by its `node`,
 both over the per-wave gate's own windows (migration.md §0 rule 6).
 
--   **`ControlPlaneCpuPressure`**, `actionable`: the node's CPU
+-   **`ControlPlaneCpuPressure`**, `routine`: the node's CPU
     pressure (some) averaged over 10 minutes is over 20 %, the state in
     which etcd missed its deadlines (nodes.md §1). Step 1 finds the
     class, and step 2 what to correct in it.
--   **`ControlPlaneIoPressure`**, `actionable`: its I/O pressure (some)
+-   **`ControlPlaneIoPressure`**, `routine`: its I/O pressure (some)
     over 10 minutes is over 10 %. Step 1 finds the class, and step 3
     the writer.
 
@@ -3355,7 +3353,7 @@ both over the per-wave gate's own windows (migration.md §0 rule 6).
 
 ### 8.4 A boot volume throttled
 
-**Trigger**: `BootVolumeThrottled`, `notify`: OCI's
+**Trigger: `BootVolumeThrottled`**, `routine`: OCI's
 `VolumeThrottledIOs` for a node's boot volume is above 0 in the last
 90 minutes, an hour and a half: OCI refused I/O to hold the volume to
 its performance level. OCI's series reach the stores through the hourly
@@ -3726,7 +3724,7 @@ and `<name>` the database's.
 **Trigger: `DatabaseRestoreDrillStale` and
 `DatabaseRestoreDrillFailed`**, the scheduled-job family's two alerts
 on the drill's CronJob, which the alert's `namespace` and `cronjob`
-labels name, both `actionable`, which the database shape declares beside
+labels name, both `routine`, which the database shape declares beside
 it from the drill's `ScheduledJob`,
 `kluster.components.apps.database.drill_job` (the rule in §4).
 `DatabaseRestoreDrillFailed`: its
@@ -3881,7 +3879,7 @@ below run from the root of the checkout.
 **Trigger: `ImmichJobSlotWatchdogStale` and
 `ImmichJobSlotWatchdogFailed`**, the scheduled-job family's two alerts
 on the CronJob `immich-job-slot-watchdog` in the namespace `immich`, both
-`actionable`, which the watchdog's layer declares beside it from its
+`routine`, which the watchdog's layer declares beside it from its
 `ScheduledJob`,
 `kluster.components.apps.immich.watchdog.watchdog_job`.
 `ImmichJobSlotWatchdogFailed`: its last run, scheduled after its last
@@ -3952,7 +3950,7 @@ is the module's docstring.
 
 **Trigger: `AuthCanaryStale` and `AuthCanaryFailed`**, the
 scheduled-job family's two alerts on the CronJob `auth-canary` in the
-namespace `auth-canary`, both `actionable`, which
+namespace `auth-canary`, both `routine`, which
 Authelia's component (`kluster.components.apps.authelia`,
 [declarative/cluster-infra.md](declarative/cluster-infra.md) §2) declares
 beside it from its `ScheduledJob`,
@@ -4038,7 +4036,7 @@ no hold: one event fires it, and it resolves one window after the
 last. A portal down for long is the canary's to report (§10.2), and a
 server that keeps restarting is the workloads' (§13).
 
--   **`PortalServerErrors`**, `actionable`: the server answered a server
+-   **`PortalServerErrors`**, `routine`: the server answered a server
     error within the last 15 minutes. Authelia answers most of its
     internal failures with a `200` or a `401`, so a server error is a
     panic, which its recovery turns into a `500`, or a `server_error` of
@@ -4057,7 +4055,7 @@ server that keeps restarting is the workloads' (§13).
         `mise x -- kubectl -n serving-system exec deploy/authelia -- df -h /storage`
         reads.
     4.  Confirm: the alert resolves 15 minutes after the last error.
--   **`PortalSignInFailures`**, `notify`: more first factors failed
+-   **`PortalSignInFailures`**, `routine`: more first factors failed
     within regulation's find window, two minutes, than the three that
     regulation lets one user fail before it bans that user for five; a
     Basic check of the gate is a first factor too, and an attempt made
@@ -4068,7 +4066,7 @@ server that keeps restarting is the workloads' (§13).
     client's address is the first element of `X-Forwarded-For`, which is
     the client's own word (the component's docstring), so what to block
     is decided at the edge, not here.
--   **`PortalSecondFactorFailed`**, `notify`: a correct password followed
+-   **`PortalSecondFactorFailed`**, `routine`: a correct password followed
     by a wrong second factor within the last 15 minutes. The log's line
     `Unsuccessful <type> authentication attempt by user '<user>'` names
     the account. If its owner was not signing in, that password is
@@ -4106,7 +4104,7 @@ item 7). The commands below run from the root of the checkout.
 
 **Trigger: `GpuCanaryStale` and `GpuCanaryFailed`**, the scheduled-job
 family's two alerts on the CronJob `gpu-canary` in the namespace
-`gpu-canary`, both `actionable`, which the canary's component declares
+`gpu-canary`, both `routine`, which the canary's component declares
 beside it from its `ScheduledJob`,
 `kluster.components.gpu.canary.GPU_CANARY`. `GpuCanaryFailed`: its last
 run, scheduled after its last success, has not succeeded within the
@@ -4215,7 +4213,7 @@ the claim's namespace and base name.
 
 **Trigger: `VolumeSpotRestoreStale` and `VolumeSpotRestoreFailed`**,
 the scheduled-job family's two alerts on the drill's CronJob, which the
-alert's `namespace` and `cronjob` labels name, both `actionable`, which
+alert's `namespace` and `cronjob` labels name, both `routine`, which
 `claim` declares beside it from the drill's `ScheduledJob`,
 `kluster.components.apps.storage.spot_restore_job` (the rule in §4).
 `VolumeSpotRestoreFailed`: its last run, scheduled after its last
@@ -4375,7 +4373,7 @@ commands below run from the root of the checkout, with `<namespace>`,
 
 ### 13.1 A container keeps restarting
 
-**Trigger: `ContainerRestartLoop`**, `actionable`. A container
+**Trigger: `ContainerRestartLoop`**, `routine`. A container
 restarted twice within 2 hours, its reading
 `kluster:container_restarts:2h` over its budget. The alert's
 `namespace`, `pod` and `container` name it. It fires at the evaluation
@@ -4409,7 +4407,7 @@ leaves the 2 hours, the pod gone or not.
 
 ### 13.2 A container was killed for its memory
 
-**Trigger: `ContainerOomKilled`**, `actionable`. A container's last
+**Trigger: `ContainerOomKilled`**, `routine`. A container's last
 termination within the last 5 minutes was an OOM kill, its reading
 `kluster:containers_oom_killed:5m` over its budget of none. The alert's
 `namespace`, `pod` and `container` name it, and it resolves 5 minutes
@@ -4438,7 +4436,7 @@ and none of its limits sits under its need
 
 ### 13.3 A workload is short of its ready replicas
 
-**Trigger: `WorkloadShort`**, `actionable`. A Deployment, StatefulSet
+**Trigger: `WorkloadShort`**, `urgent`. A Deployment, StatefulSet
 or DaemonSet, which the alert's `deployment`, `statefulset` or
 `daemonset` label names in its `namespace`, has had fewer ready
 replicas than it asks for at every sample of 10 minutes, its reading
@@ -4485,7 +4483,7 @@ sample of the workload at full.
 
 ### 13.4 The gate's check does not reach the portal
 
-**Trigger: `GateCheckErrors`**, `actionable`. Envoy counted errors of
+**Trigger: `GateCheckErrors`**, `urgent`. Envoy counted errors of
 the gate's ExternalAuth check, checks whose call to the portal failed,
 in every 5 minutes for 10 minutes on end: its reading
 `kluster:gate_check_errors:5m` over its budget of none, held for 10

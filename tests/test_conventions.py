@@ -2570,7 +2570,7 @@ def test_the_alert_names_the_workflow_file_that_raised_it() -> None:
     """
     from kluster.scripts import alert
 
-    passed = {'TIER': 'actionable', 'SUMMARY': 'drift found', 'PLAYBOOK': 'docs/framework/ci.md §3.2'}
+    passed = {'TIER': 'routine', 'SUMMARY': 'drift found', 'PLAYBOOK': 'docs/framework/ci.md §3.2'}
 
     keyed_by_source = alert.fields({**RUN_ENVIRONMENT, **passed})
     keyed = alert.fields({**RUN_ENVIRONMENT, **passed, 'KEY': 'drift-physical'})
@@ -2590,14 +2590,17 @@ def test_the_post_sends_the_census_dispatch_to_the_ops_repository() -> None:
         posted.append((endpoint, body))
         return 0
 
-    assert alert.main({**RUN_ENVIRONMENT, 'TIER': 'notify', 'DETAILS': 'a commit subject'}, post) == 0
+    assert alert.main({**RUN_ENVIRONMENT, 'TIER': 'routine', 'DETAILS': 'a commit subject'}, post) == 0
 
     ((endpoint, body),) = posted
     dispatch = json.loads(body)
     assert endpoint == f'repos/{conventions.forge.OPS.full_name}/dispatches'
     assert dispatch['event_type'] == conventions.alert.EVENT
     assert list(dispatch['client_payload']) == list(conventions.alert.FIELDS)
-    assert (dispatch['client_payload']['tier'], dispatch['client_payload']['details']) == ('notify', 'a commit subject')
+    assert (dispatch['client_payload']['tier'], dispatch['client_payload']['details']) == (
+        'routine',
+        'a commit subject',
+    )
 
 
 def test_a_run_whose_workflow_cannot_be_read_posts_nothing(tmp_path: Path) -> None:

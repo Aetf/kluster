@@ -89,10 +89,10 @@ def assert_playbooks_resolve(rules: Iterable[Mapping[str, Any]]) -> None:
 
     Its tier is one `conventions.alert.Tier` defines, its summary is a line,
     and its playbook names a document of this repository and a section that
-    document has. An `actionable` rule's section holds an entry named for it,
-    a heading or a bold label holding the alert's name in a code span, and a
-    row of the index names it beside that section (architecture.md §4.3,
-    operations.md §5).
+    document has. The section of a rule of either delivered tier, every tier
+    but `heartbeat`, holds an entry named for it, a heading or a bold label
+    holding the alert's name in a code span, and a row of the index names it
+    beside that section (architecture.md §4.3, operations.md §5).
     """
     tiers = {tier.value for tier in Tier}
     index = section_lines(prose((ROOT / 'docs/operations.md').read_text()), '5')
@@ -109,7 +109,7 @@ def assert_playbooks_resolve(rules: Iterable[Mapping[str, Any]]) -> None:
         assert document.is_file(), f'{alert}: no {playbook["document"]}'
         text = prose(document.read_text())
         assert playbook['section'] in sections(text), f'{alert}: {playbook["document"]} has no §{playbook["section"]}'
-        if rule['labels']['tier'] != Tier.ACTIONABLE:
+        if rule['labels']['tier'] == Tier.HEARTBEAT:
             continue
         section = section_lines(text, playbook['section'])
         assert section is not None, f'{alert}: §{playbook["section"]} of {playbook["document"]} starts nowhere'

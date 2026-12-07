@@ -271,6 +271,16 @@
     answers the node check's one path
     ([declarative/cluster-infra.md](../declarative/cluster-infra.md)
     §2).
+*   **Updated:** 2026-12-07 — the alert tiers are `urgent`, `routine`
+    and `heartbeat`, by what an alert asks of a human
+    ([cluster/architecture.md](../cluster/architecture.md) §4.3), and
+    `actionable` is none of them. So in §7.2's table alertmanager's
+    failing notifications and a stale backup are `routine`, and a node
+    not ready is `urgent`. §7.3's "Both automations end at the same
+    phone notification" holds of an `urgent` alert alone: a `routine`
+    one is an issue in the operations repository, and a persistent
+    notification in Home Assistant until that leg delivers
+    ([operations.md](../operations.md) §4).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

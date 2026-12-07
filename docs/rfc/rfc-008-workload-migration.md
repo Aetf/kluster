@@ -348,6 +348,10 @@
     every cloud node fails it on every such set and the balancer keeps
     forwarding to all of them
     ([declarative/physical.md](../declarative/physical.md) §1).
+*   **Updated:** 2026-12-07. The alert tiers are `urgent`, `routine`
+    and `heartbeat` ([cluster/architecture.md](../cluster/architecture.md)
+    §4.3), and an alert a workflow raises is `routine`, an issue with no
+    push, so slice 47's "a `notify` dispatch" names a tier that is gone.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

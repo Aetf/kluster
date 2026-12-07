@@ -1503,8 +1503,8 @@ and the Gateways are up, a transcript per item on its ops issue:
     whose GUA the call leaves from, rides `kubespan` past the NLB
     (architecture.md §3.2 item 3). The counts go on the issue, and any
     other count is a finding of its own issue.
--   An alert raised through alertmanager reaches the phone, and
-    stopping vmalert pushes the missed check-in.
+-   An `urgent` alert raised through alertmanager reaches the phone,
+    and stopping vmalert pushes the missed check-in.
 
 The zone-policy verification comes **before** the first `pulumi up`
 rather than in the gate, because that run's first half — the targeted

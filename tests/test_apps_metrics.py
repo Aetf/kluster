@@ -32,7 +32,7 @@ def _alert(name: str, expr: str) -> AlertRule:
     return AlertRule(
         alert=name,
         expr=expr,
-        tier=Tier.NOTIFY,
+        tier=Tier.ROUTINE,
         summary=f'{name} fired',
         playbook=Playbook('docs/operations.md', '6.4'),
     )

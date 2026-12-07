@@ -13,7 +13,7 @@ when some `/dev/dri/renderD*` is a character device that it opens for reading
 as its non-root user (`templates/gpu-canary.sh`).
 
 Each way the path breaks reaches the scheduled-job family's rules over
-`GPU_CANARY`, declared beside the CronJob, both `actionable`: a GPU nobody
+`GPU_CANARY`, declared beside the CronJob, both `routine`: a GPU nobody
 offers leaves the run Pending until its deadline cuts it off, a device that
 is not handed to the container leaves it waiting to start, and a render node
 missing from the container, or one the user may not open, makes it exit

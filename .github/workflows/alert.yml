@@ -2,9 +2,9 @@ name: alert
 
 # The alert producer (cluster/architecture.md §4.3): one `repository_dispatch`
 # into the ops repository, carrying the payload `conventions/alert.py` spells,
-# and nothing else. CI neither calls Home Assistant nor touches an issue; the
-# ops repository's dispatch handler owns delivery -- the phone push, the issue
-# for an `actionable` alert, deduplication by `key`.
+# and nothing else. CI neither calls Home Assistant nor touches an issue. An
+# alert a workflow raises is `routine`, so its delivery is one issue in the
+# ops repository per `key`, and no push.
 #
 # **Who calls it is framework/ci.md §3's rule**, not a list, and a test holds
 # every workflow the rule reaches to it and names the ones it still excuses;

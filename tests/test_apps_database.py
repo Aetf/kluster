@@ -521,7 +521,7 @@ def _threshold(expr: str) -> dt.timedelta:
 
 @pytest.mark.parametrize('namespace', ['ledger', 'photos'])
 def test_the_drills_rules_watch_the_cronjob_declared_beside_them(declared: Recorder, namespace: str) -> None:
-    """A drill that stops running or fails pages, held to the CronJob declared beside it.
+    """A drill that stops running or fails raises an alert, held to the CronJob declared beside it.
 
     Each rule's tier, summary and playbook are held by the monitoring suite's
     gate over every rule the programs declare, this one among them

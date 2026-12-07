@@ -1138,12 +1138,12 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     other job of `deploy.yml` and the condition `always() &&
     contains(needs.*.result, 'failure')`, until the exception retires.
     **No alert condition reads `cancelled`.** A `cancelled` job on
-    `main` is then one of three things, none of which pages: superseded
+    `main` is then one of three things, none of which alerts: superseded
     in its group — a pending `deploy` run (§2) or a `checks` run on
     `main` that a newer push replaces — cancelled by
     an actor, who already knows, or stopped by its job's own bound outside every step (the
     residual the step-bound bullet above accepts). A hang inside a step
-    is a failure instead, and pages. **No job an alert reads sets
+    is a failure instead, and alerts. **No job an alert reads sets
     `continue-on-error`.** On a step, the runner applies it after a
     timeout has set the step's result, so it would turn a hung step
     back into a pass. A composite action passes on the same terms when
@@ -1166,7 +1166,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     built**: until the ops repo's dispatch handler exists, a dispatch is
     accepted with a `204` and starts nothing, so an alert is a red run
     in this repository's Actions tab and a green `alert` job beside it.
-    Every alert these callers raise is `actionable`, keyed by its
+    Every alert these callers raise is `routine`, keyed by its
     workflow, and names its playbook: §3.1 for `checks` and `images`,
     §3.2 for `drift`.
 -   **§3.1 A `checks` or `images` alert is fixed forward.** Read the
@@ -1207,19 +1207,19 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     credentials.md). The trigger does not wait for the run it starts
     or read its verdict, which is the drift run's own alert job's to
     report: the trigger's alert says only whether a run was
-    dispatched, a `heartbeat` when it was and otherwise an
-    `actionable` alert keyed `kluster-ops/drift-trigger` whose
+    dispatched, a `heartbeat` when it was and otherwise a
+    `routine` alert keyed `kluster-ops/drift-trigger` whose
     playbook is §3.2, posted by its alert job. A run started by hand here, as
     physical/gateway-cutover.md §8.3 starts one, is the same run with
     a person in place of the trigger. A diff fails the run, and a
     failed run ends in the alert job (the alert-producer bullet
-    above): an `actionable` alert keyed `kluster/drift`, whose
+    above): a `routine` alert keyed `kluster/drift`, whose
     playbook is §3.2. Keyed by the workflow, a drift that persists is
-    to be one open issue collecting a comment a week rather than a
-    page a week. **As of 2026-09-25, how the human learns of it is
-    half built**: the producer posts the alert, and the ops repo's
-    dispatch handler that would turn it into a push and an issue does
-    not exist, so a diff is a failed workflow run and nothing more.
+    to be one open issue collecting a comment a week rather than an
+    issue a week. **As of 2026-09-25, how the human learns of it is
+    half built**: the producer posts the alert, and nothing turns it
+    into an issue yet, so a diff is a failed workflow run and nothing
+    more.
     `--refresh` is load-bearing for the second source: a plain
     preview diffs code against *cached* state and never queries
     providers, so a console hand-edit leaves code == state and

@@ -9,7 +9,8 @@ what makes a rule without one impossible to write: `AlertRule` has no default
 for any of the three, the tier is the census's enumeration, and a playbook is
 a document and a section, which `tests/test_monitoring.py` resolves against
 the documentation for every rule the program declares, finding in it an entry
-named for each `actionable` one (operations.md §5). That test is the gate on
+named for each one of a delivered tier, every tier but `heartbeat`
+(operations.md §5). That test is the gate on
 the playbook rule -- an alert whose response procedure is not written down is
 not shipped (architecture.md §4.3).
 
@@ -32,7 +33,7 @@ and the alert's tier and playbook are its own (operations.md §8 and §13).
 **Every CronJob a stack program declares is watched by the scheduled-job
 family**: its `ScheduledJob` gives a *stale* alert (`stale`) and a *failed*
 one (`failed`), together `scheduled_job_rules`, read off kube-state-metrics'
-series for that CronJob, both `actionable` and both naming the job's playbook
+series for that CronJob, both `routine` and both naming the job's playbook
 (operations.md §4). The job's facts are spelled once, where the CronJob and
 its rules are both read: a row of `conventions.schedule.SCHEDULED_JOBS`, whose
 rules this component declares, for a CronJob another component declares; the
@@ -46,8 +47,7 @@ whether one a chart bump brings in needs watching is the bump's review to say
 gate's ExternalAuth check are watched by the workload family**, whatever
 program or chart declares them: the SLO alerts over the readings of
 `readings.Resource.WORKLOADS`, which rule 6's item 7 bounds, so what stops a
-wave alerts between waves at the same bound. Each is `actionable` and names
-operations.md §13.
+wave alerts between waves at the same bound. Each names operations.md §13.
 
 **Every scrape job some alerting rule reads is watched by the scrape-target
 family** (`rule_groups`): a rule that reads no series evaluates over none and
@@ -279,20 +279,20 @@ _FIVE = dt.timedelta(minutes=5)
 _TEN = dt.timedelta(minutes=10)
 
 #: The SLO alerts, by the resource whose readings they read (Aetf/kluster-ops#790
-#: §5). `notify` where the event resolves itself and a planned peak produces
-#: it -- a Talos upgrade moves the leader -- and `actionable` where a
-#: sustained state needs a person. A latency's p99 is held over two of its
-#: windows before it fires, so a single slow window is a reading and not an
-#: alert; the pressures' ten-minute window is the gate's own. The gate's
-#: check errors are held for the glitch their budget passes, so a rollout of
-#: the portal that stays inside it does not fire.
+#: §5). `urgent` for the alerts the operator ruled must be acted on within
+#: minutes, which cluster/architecture.md §4.3 lists, and `routine` for every
+#: other. A latency's p99 is held over two of its windows before it fires,
+#: so a single slow window is a reading and not an alert; the pressures'
+#: ten-minute window is the gate's own. The gate's check errors are held for
+#: the glitch their budget passes, so a rollout of the portal that stays
+#: inside it does not fire.
 SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
     {
         Resource.ETCD: (
             slo(
                 _reading('etcd_wal_fsync_p99', _FIVE),
                 alert='EtcdWalFsyncSlow',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.ROUTINE,
                 summary="An etcd member's WAL fsync p99 is over its budget",
                 section='8.1',
                 pending=_TEN,
@@ -300,7 +300,7 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
             slo(
                 _reading('etcd_backend_commit_p99', _FIVE),
                 alert='EtcdBackendCommitSlow',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.ROUTINE,
                 summary="An etcd member's backend commit p99 is over its budget",
                 section='8.1',
                 pending=_TEN,
@@ -308,28 +308,28 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
             slo(
                 _reading('etcd_apply_mean', _FIVE),
                 alert='EtcdApplySlow',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.ROUTINE,
                 summary="An etcd member's mean apply is over its budget",
                 section='8.1',
             ),
             slo(
                 _reading('etcd_wal_fsyncs_over_1s', _FIVE),
                 alert='EtcdDiskStall',
-                tier=Tier.NOTIFY,
+                tier=Tier.ROUTINE,
                 summary='An etcd member waited over a second for a WAL fsync',
                 section='8.1',
             ),
             slo(
                 _reading('etcd_leader_changes', dt.timedelta(minutes=15)),
                 alert='EtcdLeaderChanged',
-                tier=Tier.NOTIFY,
+                tier=Tier.ROUTINE,
                 summary="etcd's leader changed",
                 section='8.2',
             ),
             AlertRule(
                 alert='EtcdNoLeader',
                 expr=f'{readings.series("etcd_server_has_leader", job=ETCD_JOB)} == 0',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.URGENT,
                 summary='An etcd member has no leader',
                 playbook=Playbook(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
@@ -339,7 +339,7 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
             slo(
                 _reading('node_cpu_pressure_some', _TEN),
                 alert='ControlPlaneCpuPressure',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.ROUTINE,
                 summary="A control plane's CPU pressure is over its budget",
                 section='8.3',
             ),
@@ -348,28 +348,28 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
             slo(
                 _reading('container_restarts', dt.timedelta(hours=2)),
                 alert='ContainerRestartLoop',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.ROUTINE,
                 summary='A container restarted twice within 2 hours',
                 section='13.1',
             ),
             slo(
                 _reading('containers_oom_killed', _FIVE),
                 alert='ContainerOomKilled',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.ROUTINE,
                 summary='A container was killed for its memory',
                 section='13.2',
             ),
             slo(
                 _reading('workloads_short', _TEN),
                 alert='WorkloadShort',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.URGENT,
                 summary='A workload has been short of its ready replicas for 10 minutes',
                 section='13.3',
             ),
             slo(
                 _reading('gate_check_errors', _FIVE),
                 alert='GateCheckErrors',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.URGENT,
                 summary="The gate's ExternalAuth check is failing to reach the portal",
                 section='13.4',
                 pending=_TEN,
@@ -379,14 +379,14 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
             slo(
                 _reading('node_io_pressure_some', _TEN),
                 alert='ControlPlaneIoPressure',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.ROUTINE,
                 summary="A control plane's I/O pressure is over its budget",
                 section='8.3',
             ),
             slo(
                 _reading('volume_throttled_ios', readings.OCI_WINDOW),
                 alert='BootVolumeThrottled',
-                tier=Tier.NOTIFY,
+                tier=Tier.ROUTINE,
                 summary='OCI throttled I/O on a boot volume',
                 section='8.4',
             ),
@@ -428,7 +428,7 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
     return AlertRule(
         alert='BackupStale',
         expr=f'time() - max by (namespace, name, {KIND_LABEL}) ({last}) > {retention.max_age}',
-        tier=Tier.ACTIONABLE,
+        tier=Tier.ROUTINE,
         summary='A backup is older than its retention class allows',
         playbook=Playbook('docs/cluster/storage.md', '5'),
         labels={CLASS_LABEL: retention.name},
@@ -515,7 +515,7 @@ def stale(job: ScheduledJob) -> AlertRule:
     return AlertRule(
         alert=f'{job.alert}Stale',
         expr=f'time() - {_last_success(job)} > {conventions.duration(conventions.max_age(job.period))}',
-        tier=Tier.ACTIONABLE,
+        tier=Tier.ROUTINE,
         summary=f'{job.cronjob} has not succeeded for one and a half of its periods',
         playbook=job.playbook,
     )
@@ -536,7 +536,7 @@ def failed(job: ScheduledJob) -> AlertRule:
         expr=(
             f'max by ({_JOB_LABELS}) ({_bridged("kube_cronjob_status_last_schedule_time", job)}) > {_last_success(job)}'
         ),
-        tier=Tier.ACTIONABLE,
+        tier=Tier.ROUTINE,
         summary=f"{job.cronjob}'s last run failed",
         playbook=job.playbook,
         pending=job.deadline,
@@ -576,12 +576,12 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             # A notification alertmanager failed to deliver, Home Assistant's
             # webhook among them (`notify/notify.go` L315-332 at alertmanager
             # v0.32.1). When it is that webhook which fails, this alert cannot
-            # reach the phone either; the operations repository's poller is
-            # the leg that carries it (architecture.md §4.3).
+            # reach Home Assistant either, and it stands on alertmanager's own
+            # list until the webhook delivers again (operations.md §4).
             AlertRule(
                 alert='AlertNotificationsFailing',
                 expr='increase(alertmanager_notifications_failed_total[15m]) > 0',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.ROUTINE,
                 summary='Alertmanager is failing to deliver notifications',
                 playbook=Playbook('docs/operations.md', '4'),
             ),
@@ -594,7 +594,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             AlertRule(
                 alert='NodeNotReady',
                 expr='kube_node_status_condition{condition="Ready",status="true"} == 0',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.URGENT,
                 summary='A node is not ready',
                 playbook=Playbook('docs/operations.md', '3'),
                 pending=dt.timedelta(minutes=10),
@@ -613,7 +613,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             AlertRule(
                 alert='MetricsDropped',
                 expr='increase(vm_rows_ignored_total[30m]) > 0',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.ROUTINE,
                 summary='The metrics store is ignoring rows it is sent',
                 playbook=Playbook('docs/operations.md', '6.1'),
             ),
@@ -648,7 +648,7 @@ def kubeconfig_copy(expiry: dt.datetime) -> RuleGroup:
             AlertRule(
                 alert=KUBECONFIG_COPY,
                 expr=f'vector(time()) > {int(threshold.timestamp())}',
-                tier=Tier.ACTIONABLE,
+                tier=Tier.ROUTINE,
                 summary="The cluster-admin kubeconfig's copies are near their client certificate's expiry",
                 playbook=Playbook('docs/operations.md', '2.5'),
             ),
@@ -680,7 +680,7 @@ _TARGETS_PLAYBOOK = Playbook('docs/operations.md', '6.4')
 SCRAPER_DOWN = AlertRule(
     alert='ScraperDown',
     expr='absent(up)',
-    tier=Tier.ACTIONABLE,
+    tier=Tier.URGENT,
     summary='No scrape target is reporting, so every alert that reads one is silent',
     playbook=_TARGETS_PLAYBOOK,
     pending=TARGET_DOWN_PENDING,
@@ -701,7 +701,7 @@ def target_down(job: str) -> AlertRule:
     return AlertRule(
         alert='ScrapeTargetDown',
         expr=f'({selector} == 0 or absent({selector})) unless on() ({SCRAPER_DOWN.expr})',
-        tier=Tier.ACTIONABLE,
+        tier=Tier.ROUTINE,
         summary=f'{job} reports nothing, so the alerts that read it are silent',
         playbook=_TARGETS_PLAYBOOK,
         pending=TARGET_DOWN_PENDING,

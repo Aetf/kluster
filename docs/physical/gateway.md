@@ -1544,7 +1544,8 @@ and `Persistent=true`. Each run:
     stopped is otherwise indistinguishable from one that works;
 4.  mails the findings, one block each with its playbook, under the
     subject `[actionable] homelab-ops/check-gateway: <n> finding(s)`.
-    These are the fields of the one channel's payload convention
+    The bracket is the script's word for the `routine` tier, and the
+    rest are the fields of the one channel's payload convention
     ([architecture.md](../cluster/architecture.md) §4.3), so moving the
     job onto that channel changes only the transport;
 5.  checks in: the unit's `ExecStartPost=` runs homelab-ops's
