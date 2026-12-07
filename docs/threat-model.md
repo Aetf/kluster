@@ -306,12 +306,15 @@ platform that failed ([cluster/storage.md](cluster/storage.md) §5).
 
 ### 2.7 The installation's own GitHub Apps
 
-The dispatch App and the trigger App. **They are not actors of their
-own.** What an App's key reaches counts as reachable by whatever can
-start a run that reads the key. A key held as a repository secret, as
-both of these are (credentials.md §3), is read by any run in its
-repository, unmerged ones included; a key held only on the workstation
-and where `main`'s own code runs is read by no run of an unmerged ref.
+The dispatch App, the trigger App and the alerts App. **They are not
+actors of their own.** What an App's key reaches counts as reachable by
+whatever can start a run that reads the key. A key held as a repository
+secret, as the keys of the dispatch App and the trigger App are
+(credentials.md §3), is read by any run in its repository, unmerged ones
+included; a key sealed into the cluster, as the alerts App's is, is read
+by any run that opens the cluster, which an unmerged ref's previews do
+(§3.1); a key held only on the workstation and where `main`'s own code
+runs is read by no run of an unmerged ref.
 
 On `kluster` the dispatch App's token carries Contents write. Today that
 merges a pull request whose required checks are green and that changes
@@ -320,7 +323,9 @@ that carries the clearance. Either way it pushes to every unprotected branch,
 a Renovate branch among them, and the regeneration workflow hands that
 token to the code of the branch it regenerates (§3.2). On the operations
 repository, what a token reaches is held by that repository's fence
-(cluster/architecture.md §4.3).
+(cluster/architecture.md §4.3). The alerts App's token reads and writes
+that repository's issues, their comments and their labels, and nothing
+else; what it reaches is accepted (§4).
 
 ### 2.8 Anyone on the internet
 
@@ -494,9 +499,10 @@ The workstation is outside the boundary by construction (§3.3).
 
 > A ref that has not merged runs, in a preview or in any workflow it
 > adds, with the configuration secrets of `dns`, `k8s-base` and `apps`,
-> the `dns` overlay membership, and read and write access to every
-> stack's state; `physical`'s credentials, and the operator stacks', never
-> reach it.
+> the `dns` overlay membership, read and write access to every stack's
+> state, and through the cluster those secrets open, read and write of
+> the operations repository's issues; `physical`'s credentials, and the
+> operator stacks', never reach it.
 
 That is the half as it holds, for `physical` on the assumption stated
 below. `physical`'s configuration is under a passphrase of its own,
@@ -528,7 +534,9 @@ Environments take any branch for the previews, so whatever reaches one
 reaches all three, and a passphrase apiece would hold nobody out of
 anything. Their configuration secrets include the cluster's kubeconfig,
 once `credentials derived sync --only kubeconfig` has copied it into
-`k8s-base` and `apps` (credentials.md §3).
+`k8s-base` and `apps` (credentials.md §3), and with it whatever the
+cluster holds: the alerts App's key among it, whose token reads and
+writes the operations repository's issues, an accepted finding (§4).
 
 Pull requests keep their previews: for `dns`, `k8s-base` and `apps` a
 preview is the only rendered diff anyone reads before the change applies,
@@ -685,6 +693,22 @@ still notices sits outside the key. The budget's alerts go to mailboxes
 the key does not hold, so a cap raised by mistake arrives there as spend;
 a holder that also rewrites the alert rules, which the same grant allows,
 is answered by the account's bill.
+
+**That an unmerged ref's run reads and writes the operations
+repository's issues is accepted** by the operator's ruling on the third
+clause, and it answers to every actor the merge boundary holds (§3). The
+alerts App's key is sealed into the cluster (credentials.md §3), and
+whatever the cluster holds, such a run holds too (§3.1), so it can mint
+that App's token: Issues read and write on that repository alone, which
+reaches its issues, their comments and their labels, the ledger
+(framework/dispatch.md §4), and nothing else. The ledger's issues and
+labels are not sensitive data, so keeping the key out of the cluster
+would protect nothing worth what it costs: a relay or a poller outside
+the cluster for every alert's issue. Two facts are on record with it. The token can edit an issue or a
+comment the operator's account wrote, and GitHub keeps each edit and its
+author in that item's history. Everything the App itself writes is
+authored by `kluster-alerts[bot]`, so the dispatch protocol reads it as
+data (framework/dispatch.md §1).
 
 The kube-apiserver's public port fails the second clause. Every
 application namespace's egress block denies its pods the API's port at a

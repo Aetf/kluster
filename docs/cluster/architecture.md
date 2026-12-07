@@ -850,8 +850,10 @@ paths, matched to the producers' shapes:
     reads alertmanager's API on a schedule (the read-only
     header-match route at the internet gateway —
     cluster-infra.md §1) and syncs issues for firing
-    `routine` alerts. The cluster holds **no GitHub credential
-    at all**, and polling buys dead-man semantics for free: N
+    `routine` alerts. The cluster holds **one GitHub credential**,
+    the alerts App's key (below), sealed in the monitoring namespace
+    for an issue receiver that is not declared yet, and polling buys
+    dead-man semantics for free: N
     consecutive unreachable polls opens a "monitoring unreachable"
     issue — the old "a dead cluster is silent" residual becomes a
     signal.
@@ -951,6 +953,26 @@ Costs and facts on record:
     never starts a run by itself, and an installation adds
     repositories to an App without adding permissions.
     Register row in credentials.md.
+-   **The alerts App** (the cluster → the ops repo's issues): a
+    third single-purpose GitHub App, `kluster-alerts`, carrying
+    Issues read and write and no other permission, installed on the
+    ops repo alone. A third App rather than a permission on either
+    other, because permissions are per-App: the dispatch App's key
+    also merges pull requests on this repo, and that key stays out of
+    the cluster. Its private key is escrowed and sealed into the
+    monitoring namespace, and what is minted from it is a one-hour
+    installation token (credentials.md §3). Whatever the cluster
+    holds, an unmerged ref's runs hold too (ci.md §3), so such a run
+    reads and writes the ops repo's issues, their comments and their
+    labels: the **accepted residual**, on the ground that the
+    ledger's issues and labels are not sensitive data
+    (threat-model.md §4). The token can edit an issue or a comment
+    the operator's account wrote, and GitHub keeps each edit and its
+    author in that item's history. Everything the App writes itself
+    is authored by `kluster-alerts[bot]`, which the dispatch protocol
+    reads as data (framework/dispatch.md §1). It holds no Contents
+    permission, so it writes no file the fence above bounds.
+    Register row in credentials.md.
 -   **The ops repo burns private-repo Actions minutes** (billed
     per-minute, min 1/run): the hourly poller ≈ 720 min/mo, plus the
     weekly drift trigger, the slot-drift probe and the quarterly
@@ -960,10 +982,11 @@ Costs and facts on record:
     as a few dollars a month at worst ("billed, not killed"); the
     recorded knob is the poller's cadence. The push leg is instant
     regardless; the issue leg tolerates the poll interval. An
-    in-cluster adapter for the issue leg (m-lab's
-    alertmanager-github-receiver) is ruled out by ci.md §3's rule:
-    the GitHub token it holds would be within reach of every
-    unmerged ref's runs.
+    in-cluster receiver for the issue leg holds a GitHub token within
+    reach of every unmerged ref's runs, which ci.md §3's rule admits
+    for this token alone: what it reaches is the ops repo's issues,
+    accepted (threat-model.md §4), and the alerts App above is its
+    credential.
 -   **Verification item**: the alertmanager read route is a new
     public read-only surface (the header-match token route,
     cluster-infra.md §1; its own register row). (The scheduled-workflow inactivity auto-disable

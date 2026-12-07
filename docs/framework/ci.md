@@ -1060,7 +1060,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     the workflow committed to it — is a bump that goes stale instead,
     and stays stale on a newer release too, which is why the loop is the
     accepted side.
-    **What the App's key buys and what it costs.** No third App: the
+    **What the App's key buys and what it costs.** The regeneration
+    takes no App of its own: the
     dispatch App's permission set is `contents: write` and nothing else,
     an installation adds repositories and no permissions, and
     `repositories:` scopes each run's token to the one repository that
@@ -1646,13 +1647,16 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     and `apps` open it with its kubeconfig (threat-model.md §3.1). So
     the cluster holds a credential only where the credential gives such
     a run nothing it does not already hold (threat-model.md §4, the
-    second clause), and a job whose credential fails that, and that has
-    no device to run with, runs in the private **`kluster-ops`**
+    second clause), or where what it gives is accepted under that
+    test's third clause, recorded there: the alerts App's key, whose
+    token reads and writes the ops repository's issues and nothing else
+    (architecture.md §4.3). A job whose credential is neither, and that
+    has no device to run with, runs in the private **`kluster-ops`**
     repository, the reason stated beside it in that
-    repository's README. Today's instances are a credential that acts
-    on GitHub, of which the cluster holds none (architecture.md §4.3) —
-    the weekly drift trigger, the issue-sync poller and the slot-drift
-    probe (credentials.md §4) — and the state-backend rebuild drill's
+    repository's README. Today's instances are a GitHub credential the
+    cluster does not hold (architecture.md §4.3) — the weekly drift
+    trigger's, the issue-sync poller's and the slot-drift probe's
+    (credentials.md §4) — and the state-backend rebuild drill's
     OCI user, administrator of the `drill` compartment, in which
     nothing an unmerged ref holds can create an instance
     (operations.md §4). What the cluster runs on a clock is a CronJob,

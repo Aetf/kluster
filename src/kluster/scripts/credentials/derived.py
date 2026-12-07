@@ -37,8 +37,9 @@ out of that stack's state into `apps`, or into `k8s-base` for a namespace
 the platform holds and for the etcd snapshots (`b2_writer_seal`), and the
 etcd snapshots' read-only key the same way into `k8s-base`
 (`b2_reader_seal`); Authelia's
-storage encryption key, which is escrowed and sealed from the escrow
-(`authelia_storage_key_seal`); the client bundle the state table's daily
+storage encryption key and the alerts App's private key, each escrowed and
+sealed from the escrow (`authelia_storage_key_seal`, `github_alerts_key_seal`);
+the client bundle the state table's daily
 upkeep reaches the state backend with, issued from the escrowed CA
 (`state_backend_upkeep`); the state dumps' freshness key
 (`b2_freshness_dumps`); and the etcd
@@ -248,10 +249,11 @@ B2_STATE_BACKEND_MANAGEMENT_ROW = f'b2-{conventions.STATE_BACKEND}-management'
 STATE_BACKEND_SERVER_ROW = f'{conventions.STATE_BACKEND}-server'
 STATE_BACKEND_HOST_KEY_ROW = f'{conventions.STATE_BACKEND}-host-key'
 STATE_BACKEND_UPKEEP_ROW = f'{conventions.STATE_BACKEND}-upkeep'
-#: The escrowed row whose value the cluster consumes, sealed from the escrow
-#: by `authelia_storage_key_seal`. Its name is its escrow label's
-#: (`escrow.row_name`), as every escrowed row's is.
+#: The escrowed rows whose values the cluster consumes, each sealed from the
+#: escrow (`authelia_storage_key_seal`, `github_alerts_key_seal`). Each name is
+#: its escrow label's (`escrow.row_name`), as every escrowed row's is.
 AUTHELIA_STORAGE_KEY_ROW = escrow.row_name(escrow.AUTHELIA_STORAGE_KEY)
+GITHUB_ALERTS_KEY_ROW = escrow.row_name(escrow.ALERTS_KEY)
 
 
 def _drill_slot(name: str) -> Slot:
@@ -647,20 +649,61 @@ def authelia_storage_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer) ->
     Authelia opens only after the database is re-keyed to it, which nothing
     here does. Refused by name, with nothing written, while the escrow holds
     no generation.
-
-    What is sealed is what the registry returns, read back out of the
-    ciphertext, so the Secret the server reads and the value a recovery opens
-    are one value by construction rather than by two writes agreeing.
     """
     label = escrow.AUTHELIA_STORAGE_KEY
-    value = conventions.sealed.AUTHELIA_STORAGE_KEY
     if not vault.registry.generations(label):
         raise escrow.EscrowError(
             f'nothing escrowed for {label}, so there is nothing to seal: '
             f'`credentials derived {AUTHELIA_STORAGE_KEY_ROW} generate` draws one for an Authelia with no database yet'
         )
+    value = conventions.sealed.AUTHELIA_STORAGE_KEY
     _ = sealer.stack(value)
-    generation = vault.registry.latest(label)
+    return _seal_escrowed(vault, label, vault.registry.latest(label), value, sealer=sealer)
+
+
+def github_alerts_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer, recorded: str | None = None) -> int:
+    """Seal one escrowed generation of the alerts App's key into `k8s-base`; returns that generation.
+
+    Given `recorded`, a key the App's page made, it is escrowed first
+    (`escrow.record`, which files a key the registry already holds no second
+    time) and the generation that holds it is the one sealed: the command
+    that takes a new key on is also its delivery, and the rotation. Without
+    it, the newest generation is sealed, which is the whole of the recovery
+    after a rebuild of the cluster; refused by name, with nothing written,
+    while the escrow holds none.
+
+    Every refusal comes before anything is written: a cluster whose
+    certificate could not be fetched, which building `sealer` does; a
+    `k8s-base` stack that does not exist; and a value that is not a PEM
+    private key, or a registry the kit in hand does not open, which
+    `escrow.record` refuses before it files anything.
+    """
+    label = escrow.ALERTS_KEY
+    value = conventions.sealed.GITHUB_ALERTS_KEY
+    if recorded is None and not vault.registry.generations(label):
+        raise escrow.EscrowError(
+            f'nothing escrowed for {label}, so there is nothing to seal: '
+            f"`{escrow.fill_command(label)}` takes the key the App's page makes"
+        )
+    _ = sealer.stack(value)
+    generation = vault.registry.latest(label) if recorded is None else int(escrow.record(vault, label, recorded).stem)
+    return _seal_escrowed(vault, label, generation, value, sealer=sealer)
+
+
+def _seal_escrowed(
+    vault: escrow.Vault,
+    label: str,
+    generation: int,
+    value: conventions.sealed.SealedValue,
+    *,
+    sealer: sealing.Sealer,
+) -> int:
+    """Seal `generation` of `label` as the one data key of `value`, and write it into its stack; returns the generation.
+
+    What is sealed is what the registry returns, read back out of the
+    ciphertext, so the Secret the cluster reads and the value a recovery
+    opens are one value by construction rather than by two writes agreeing.
+    """
     log.info('opening generation %d of %s with the kit', generation, label)
     (key,) = value.keys
     sealer.deliver(value, {key: vault.recover(label, generation)})

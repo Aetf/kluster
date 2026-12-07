@@ -103,6 +103,10 @@ BACKUP = 'backup/age'
 #: (credentials.md §3). One label per App, because they rotate apart.
 DISPATCH_KEY = 'github/dispatch-key'
 TRIGGER_KEY = 'github/trigger-key'
+#: The alerts App's key, the one App key the cluster consumes rather than a
+#: workflow: sealed from the escrow by `credentials derived github-alerts-key`
+#: as the Secret it is read from (`conventions.sealed.GITHUB_ALERTS_KEY`).
+ALERTS_KEY = 'github/alerts-key'
 #: The Console API key the model gates are asked their questions with
 #: (docs/framework/dispatch.md §3), from the organization the Max plan's monthly
 #: API credit is linked to. Escrowed for the App keys' reason: the Console shows
@@ -464,6 +468,7 @@ def _client_id(app: str, variable: conventions.forge.Variable) -> str:
     §3), so no step here reads it off the page by hand.
     """
     return (
+        'The JWT issuer that goes with the key is the *client id* on that page, not the numeric app id. '
         f'It is recorded in the clear on `conventions.forge.{app}` (its `client_id`), and the `github` stack declares it '
         f'as the {_declared_on(variable)} repository variable `{variable.name}` the workflows minting from it read, so '
         'nothing about it is typed into a console. A newly created App has a new one: record it there and land it with '
@@ -474,18 +479,28 @@ def _client_id(app: str, variable: conventions.forge.Variable) -> str:
 _DISPATCH_CLIENT_ID = _client_id('DISPATCH_APP', conventions.forge.DISPATCH_APP_CLIENT_ID)
 _TRIGGER_CLIENT_ID = _client_id('TRIGGER_APP', conventions.forge.TRIGGER_APP_CLIENT_ID)
 
+#: Where the alerts App's identifiers are recorded, as the steps for its key
+#: say it. No workflow mints from it, so no variable carries its client id; a
+#: token minted in the cluster names the App by its id and the installation by
+#: its own.
+_ALERTS_IDS = (
+    'Its *App ID*, its client id and the id of its installation, which the installation page names in its URL, are '
+    'recorded in the clear on `conventions.forge.ALERTS_APP`, so nothing about them is typed into a console. A newly '
+    'created App, or a new installation of it, has new ones: record them there and merge them before its key is '
+    'sealed.'
+)
 
-def _app_key_console(*, name: str, permission: str, installed: str, client_id: str) -> str:
-    """One App's steps, from the shape both of them share.
 
-    Two Apps differ in a name, a permission, their installations and where
-    their client id is recorded, and in nothing else; writing the text twice
-    would be two places for the part that is the same to drift.
+def _app_key_console(*, name: str, permission: str, installed: str, identifiers: str) -> str:
+    """One App's steps, from the shape every one of them shares.
+
+    The Apps differ in a name, a permission, their installations and where
+    their identifiers are recorded, and in nothing else; writing the text once
+    per App would be that many places for the part that is the same to drift.
     """
     app = textwrap.fill(
         f'Creating the App, where there is none: New GitHub App named "kluster {name}", Repository → '
-        f'{permission}, no webhook, installed on {installed} and on nothing else. The JWT issuer that goes '
-        f'with the key is the *client id* on that page, not the numeric app id. {client_id}',
+        f'{permission}, no webhook, installed on {installed} and on nothing else. {identifiers}',
         width=78,
         initial_indent='  ',
         subsequent_indent='  ',
@@ -576,7 +591,7 @@ def register() -> dict[str, Label]:
                     name='dispatch',
                     permission='Contents: Read and write',
                     installed=_installed_on(conventions.forge.DISPATCH_APP),
-                    client_id=_DISPATCH_CLIENT_ID,
+                    identifiers=_DISPATCH_CLIENT_ID,
                 ),
                 kit=KitAttachment('seeds/GitHub App (dispatch)', 'private-key.pem'),
             ),
@@ -591,9 +606,23 @@ def register() -> dict[str, Label]:
                     name='trigger',
                     permission='Actions: Read and write',
                     installed=_installed_on(conventions.forge.TRIGGER_APP),
-                    client_id=_TRIGGER_CLIENT_ID,
+                    identifiers=_TRIGGER_CLIENT_ID,
                 ),
                 kit=KitAttachment('seeds/GitHub App (trigger)', 'private-key.pem'),
+            ),
+            shape=PRIVATE_KEY,
+        ),
+        Label(
+            ALERTS_KEY,
+            f"the alerts App's private key, which signs for issues:write on "
+            f'{_installed_on(conventions.forge.ALERTS_APP)}',
+            Console(
+                _app_key_console(
+                    name='alerts',
+                    permission='Issues: Read and write',
+                    installed=_installed_on(conventions.forge.ALERTS_APP),
+                    identifiers=_ALERTS_IDS,
+                ),
             ),
             shape=PRIVATE_KEY,
         ),

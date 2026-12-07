@@ -2,7 +2,7 @@
 
 How the GitHub side of the system is declared: the two repositories,
 the Environments that partition CI's credentials, the gates and
-protections that make the zero-diff proof load-bearing, and the two
+protections that make the zero-diff proof load-bearing, and the
 single-purpose Apps. Everything here is `github` stack content
 ([declarative/README.md](../declarative/README.md) §1); this document
 holds the *why*, and the *what* is split between the census §3 opens
@@ -203,7 +203,8 @@ branches on: the labels it reads — `expect-changes` on this
 repository (ci.md §3), `alert` on the ops repository (operations.md
 §4) — and the identities it tests a pull request's author against — today
 renovate's — and the repository variables it reads, today the client id
-of each App on the repository whose workflow mints that App's token: the
+of each App a workflow mints a token of, on the repository whose
+workflow mints it: the
 dispatch App's on this one (`DISPATCH_APP_CLIENT_ID`, ci.md §3) and the
 trigger App's on the ops repository (`TRIGGER_APP_CLIENT_ID`,
 credentials.md §3). Each is held no shorter than what this
@@ -212,7 +213,9 @@ variable are declared as resources like everything else below; an
 author is named to nothing, because the only thing that reads one is a
 workflow comparing a login against a string. The Apps themselves are
 console-made (§4), and what the table holds of one is its public
-identity — slug and client id, `conventions.forge.App` — and which
+identity — slug and client id, `conventions.forge.App`, with the App id
+and its installation's id for the alerts App, whose token is minted in
+the cluster rather than by a workflow (credentials.md §3) — and which
 repositories it is installed on, recorded on each repository's row: a
 variable that hands an App's client id to a token mint is a mint that
 fails unless the App is installed there, and a test holds the two
@@ -284,8 +287,8 @@ in the component. It is the same shape, and the same name, as the
     off for the same reason `enforce_admins` is on below.
 -   **Labels**: one resource per census entry, which today is
     `expect-changes` on `kluster` and `alert` on `kluster-ops`, the
-    label the ops repository's dispatch handler puts on the alert
-    issues it opens and finds them by. A
+    label every alert issue there carries, one issue per `routine`
+    alert (operations.md §4). A
     workflow that reads a label nothing declares fails in the quietest
     way there is — the condition is simply never true, so the escape
     hatch is unavailable at the moment somebody needs it and nothing
@@ -459,7 +462,7 @@ apply.
     either kind — they take only a user-to-server token from that App's
     own OAuth flow, an 8-hour credential the register has no tier for.
     Declaring one console page would cost a browser round trip before
-    every apply, or turning off token expiry on both Apps
+    every apply, or turning off token expiry on every App
     (kluster-ops#11). Reading the state is cheap by comparison — an App
     can list its own installations with a JWT signed by its private
     key, which the escrow already holds — so an audit is the open
