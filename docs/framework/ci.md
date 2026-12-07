@@ -542,7 +542,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     noop-automerge — reads its checkout, the
     `.github/actions/stack-tools` composite action, the state-backend
     action, its join where it joins, and then its own steps: the
-    `pulumi` command it runs (`up-physical-state` runs two, the guarding
+    `pulumi` command it runs (`up-physical` runs two, the refresh before
+    its update and the apply, and `up-physical-state` two, the guarding
     plan and the apply), and, in a job that joined, the join's reading
     again on failure. The composite holds what every such job needs on the runner before the
     program runs, in one place: mise at its pin (the installer bullet
@@ -687,6 +688,67 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     other result — failed, a timed-out apply or a refused state-only
     `up` included, or cancelled for whatever reason — stands for a
     physical apply that did not finish and stops it.
+-   **Every `up` of the chain that can make a resource step on
+    `physical` is preceded, in its own job, by `refresh-before-update`
+    of that stack.** Some providers build an update from a value they
+    read from the stack's state and the program does not declare: the
+    OCI provider's update of a network load balancer backend set sends
+    the set's backends, each entry read from the state's copy, and OCI
+    takes the list as the set's membership. That copy goes stale after
+    every `up` that changes the set's backends, the one that creates the
+    set included, and whenever a node is rebuilt outside the chain, and
+    an update sent from it rewrites the membership. So the invariant is:
+    **at the start of every `up` that can update such a resource, the
+    state holds what the provider holds for it.** Within one `up`
+    nothing of the stack's own changes a set's backends ahead of the
+    set's update, since a backend takes its set's name as an input and
+    the engine plans deletes after the program has registered, so what
+    the state holds at the start of the `up` still holds when the set is
+    updated. Which
+    types carry such a value is the census in
+    `kluster.scripts.refresh_before_update`, whose docstring holds the
+    rule a type joins it by; only `physical`'s program declares one
+    today. The step runs in `up-physical`, between the join and `Up`,
+    as `refresh-before-update --stack physical --run-program --yes
+    --skip-preview --diff`: a written `pulumi refresh` targeted at every
+    resource of the census the state holds, one literal `--target` each,
+    with no refresh at all where it holds none. It belongs to the job
+    that applies, immediately ahead of the apply: in `plan-physical` the
+    approval wait would sit between the refresh and the `up`, and
+    `up-physical-state` is held to a plan of `same` steps (above), so it
+    updates nothing. `--run-program` builds the providers from the
+    program at the commit being applied, as the drift run's refresh
+    does (below). **What it writes**: each selected resource takes what
+    its provider returns, inputs and outputs; a set whose inputs were
+    edited outside the program is written as OCI holds it, and the `Up`
+    that follows puts the program's values back without that edit having
+    been a line of the approved plan, as the device files' `diff` does
+    at an apply; a set gone from OCI is dropped from the state, and the
+    `Up` creates it; each provider's recorded configuration becomes the
+    program's, which the `Up` would write anyway; the stack's exports and
+    each component's outputs become what the program at this commit
+    registers, a value from a resource the stack does not hold yet as
+    Pulumi's unknown sentinel ([pulumi.md](pulumi.md) §1.4); the `Up`
+    rewrites them when it finishes, and an `Up` that fails leaves them
+    until an apply succeeds, every `StackReference` preview of
+    `physical` reading its outputs as unknown meanwhile. No other custom
+    resource is read, and none has its inputs or outputs written.
+    **A failure** — on OCI, on a credential, on the
+    lock — fails the step, so `Up` does not run, every later job stands
+    down on `up-physical`'s result, and `notify-failure` fires; steps
+    the refresh finished before it failed stay written, each a true
+    reading. The command releases the lock its `pulumi` left, as
+    `stack-up` does. A refresh killed at its step's bound records no
+    pending operation and leaves only the stack's lock, so §3.3's steps
+    1 and 2 are the whole of its recovery. The step is a workaround
+    layer: it stands in for the engine's own refresh before an update,
+    which the Terraform bridge does not request, and its module states
+    its boundary, its removal conditions and its tripwire.
+    `tests/test_workflow_shape.py` holds every `up` of `physical` held
+    to no `--plan` to a written `refresh-before-update` of that stack
+    earlier in its job, and `tests/test_refresh_before_update_engine.py`
+    holds, against the pinned CLI, that the `up` after the command hands
+    the provider's update what the refresh read.
 -   **`up-k8s-base` and `up-apps` run after `up-dns`, whatever its
     result.** Both name `up-dns` among their `needs`; `up-k8s-base`
     keeps its condition on the physical gate and `up-apps` its condition
@@ -1195,7 +1257,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     nothing, so
     state still holds what the last deploy wrote, and only the device
     resources, whose `diff` reads the device (architecture.md §5.2),
-    are put back without it. A refreshed `physical` preview whose one
+    and the resources `refresh-before-update` refreshes ahead of a
+    gated apply of `physical` (above), are put back without it. A refreshed `physical` preview whose one
     step is the update of the `Kubeconfig`, `<cluster>-kubeconfig`, is
     no drift: it is the renewal window of the cluster-admin client
     certificate, in which every plan of `physical` plans a new one, and
@@ -1328,9 +1391,12 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     time before it starts `pulumi` and the PID of the process it starts,
     which is `pulumi`'s own, and a lock naming that PID and the runner's
     hostname, taken no earlier than that time, is that process's: a
-    hosted runner runs one job, the `up` is the one command of a deploy
-    job that takes a lock, and a lock an earlier run left on a machine
-    that happened to share both names was taken before this run started.
+    hosted runner runs one job, the commands of a deploy job that take a
+    lock run one after another, each started by the command that
+    releases its lock — the `up`, and in `up-physical` the refresh ahead
+    of it, which `refresh-before-update` releases the same way — and a
+    lock an earlier run left on a machine that happened to share both
+    names was taken before this run started.
     `stack-up` waits a bounded time for the backend to answer, then
     deletes that one row and no other. It does not run `pulumi
     cancel`, which deletes every lock the stack holds: a process taking

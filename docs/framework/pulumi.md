@@ -1089,6 +1089,24 @@ has no backend for the stack (`require_backend`), and a passphrase
     caller can tell it from any exit of `pulumi`'s, and a `pulumi` not on
     `PATH` exits 127, as `env` does.
 
+**An `up` of `physical` typed by hand whose preview plans an update of a
+census type is preceded by a targeted refresh of the resources of that
+type, or carries `--refresh`.** The census is that of
+`kluster.scripts.refresh_before_update`: the types whose provider builds
+an update from a value it reads from the stack's state and the program
+does not declare, today the network load balancer's backend set. The
+chain's applying job refreshes them ahead of its `up`
+([ci.md](ci.md) §3); `ci-stack`, the drill and every other `up` a person
+starts run none, so the person reads the preview first and, where it
+plans an update of such a resource, refreshes it first, one `--target`
+for each:
+
+    mise x uv -- uv run ci-stack physical refresh --run-program --target '<urn>'
+
+A refresh with no target acts on the whole stack, which this rule does
+not ask for. `up --refresh` meets it too, with every drift of the stack
+written and put back by the same `up`.
+
 ## 4. CRD Types Handling
 
 Custom resources are written against generated Python types, so

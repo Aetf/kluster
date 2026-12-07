@@ -240,6 +240,13 @@ class NodeLoadBalancer(Component, pulumi_type='kluster:cloud:NodeLoadBalancer'):
         #: Keyed by family and then by the name of what it forwards
         #: (`Forwarded.name`); `named` of the two is each backend set's OCI
         #: name and what its logical name carries.
+        #:
+        #: A set's update in place sends its backends, each entry read from
+        #: the state's copy, which no input here carries and which goes stale
+        #: whenever the backends change without the set; OCI takes the list
+        #: as the set's membership. So an `up` that updates a set is preceded
+        #: by a refresh of every set (`kluster.scripts.refresh_before_update`,
+        #: framework/ci.md §3, framework/pulumi.md §3.4).
         self.backend_sets: dict[str, dict[str, oci.networkloadbalancer.BackendSet]] = {
             family: {
                 entry.name: oci.networkloadbalancer.BackendSet(

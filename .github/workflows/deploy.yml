@@ -136,7 +136,7 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
     # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 196
+    timeout-minutes: 211
     # Reviewer-gated: this is the layer that can root the gateway, and every
     # resource change of it is read before it is made.
     environment: physical
@@ -163,6 +163,26 @@ jobs:
           identity: ${{ secrets.ZEROTIER_IDENTITY }}
           # The gateway's shell and the homelab host's, as in `plan-physical`.
           wait_for: '10.144.1.1:22 10.144.180.10:22'
+      - name: Refresh before update
+        # The `Up` below may update a resource whose provider builds the
+        # update from a value it reads from state, which goes stale whenever
+        # it changes without the resource being updated: a backend set's
+        # backends, when the set is created ahead of them and when a node is
+        # rebuilt. `refresh-before-update` refreshes every
+        # such resource, and reads no other, with a targeted refresh that
+        # writes, so the `Up` sends what the provider holds
+        # (`kluster.scripts.refresh_before_update`, framework/ci.md §3).
+        # `--run-program` builds the providers from the program at this
+        # commit, and `--skip-preview` keeps it to one run of the program.
+        # It releases the lock its `pulumi` left, as `stack-up` does. A
+        # refresh records no pending operation, so one killed at this bound
+        # leaves only the stack's lock, which framework/ci.md §3.3's steps 1
+        # and 2 remove.
+        timeout-minutes: 15
+        env:
+          # `physical`'s own passphrase, as in `plan-physical`.
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+        run: mise x -- uv run refresh-before-update --stack physical --run-program --yes --skip-preview --diff
       - name: Up
         # Killing an apply leaves its operations pending in the state, so the
         # bound sits far above a slow healthy apply. An apply that exceeds it

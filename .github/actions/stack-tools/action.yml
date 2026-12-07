@@ -5,7 +5,8 @@ description: >
   Python environment, and every Pulumi plugin the program needs. Every job
   that previews, applies or refreshes a stack uses it after its checkout, and
   then adds the state-backend action, its join where it joins, and then its
-  own steps: the `pulumi` command it runs (`up-physical-state` runs two, the
+  own steps: the `pulumi` command it runs (`up-physical` runs two, the
+  refresh before its update and the apply, and `up-physical-state` two, the
   guarding plan and the apply), and, in a job that joined, the join's
   reading again on failure (framework/ci.md §3). The steps here carry no bound of their own:
   they run under the bound of the step that uses this action.
