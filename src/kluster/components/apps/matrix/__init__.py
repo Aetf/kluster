@@ -66,6 +66,7 @@ from kluster.lib.k8s import (
     PortedSecret,
     Resources,
     application_namespace,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
     sealed_value,
@@ -228,9 +229,16 @@ def server_configuration(client: conventions.sso.Client, *, issuer: str) -> str:
 
 
 def _server(
-    image: ImagePin, oidc_secret: pulumi.Input[str], data: Claim, issuer: conventions.sso.Issuer
+    image: ImagePin,
+    config: pulumi.Input[str],
+    oidc_secret: pulumi.Input[str],
+    data: Claim,
+    issuer: conventions.sso.Issuer,
 ) -> k8s.core.v1.PodSpecArgs:
-    """The server's pod: continuwuity, reading its configuration, the client's secret and its claim, placed as the claim records, reaching the issuer at its alias."""
+    """The server's pod: continuwuity, reading its configuration, the client's secret and its claim, placed as the claim records, reaching the issuer at its alias.
+
+    `config` is the name of the ConfigMap holding the configuration.
+    """
     probe = k8s.core.v1.HTTPGetActionArgs(path='/_matrix/federation/v1/version', port='http')
     container = k8s.core.v1.ContainerArgs(
         name=NAME,
@@ -294,7 +302,7 @@ def _server(
         security_context=restricted_pod(MATRIX_USER, fs_group=MATRIX_USER),
         containers=[container],
         volumes=[
-            k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=NAME)),
+            k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
             k8s.core.v1.VolumeArgs(
                 name='oidc',
                 secret=k8s.core.v1.SecretVolumeSourceArgs(
@@ -365,11 +373,9 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
         behind = self.child_opts(depends_on=[self.namespace.namespace])
 
         self.oidc = sealed_value(f'{name}-oidc', OIDC, ciphertext=oidc, opts=behind)
-        self.config = k8s.core.v1.ConfigMap(
-            name,
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=NAME, namespace=namespace),
-            data={_CONFIG_FILE: configuration},
-            opts=self.child_opts(),
+        # The server reads its configuration at its start.
+        self.config = immutable_config_map(
+            name, namespace=namespace, data={_CONFIG_FILE: configuration}, opts=self.child_opts()
         )
         self.data = claim(
             f'{name}-data',
@@ -392,8 +398,8 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=NAME,
                 namespace=namespace,
-                # Reloader rolls the pod when its configuration or the client
-                # Secret changes; the server reads both only at its start.
+                # Reloader rolls the pod when the sealing controller updates the
+                # client's Secret; the server reads it only at its start.
                 annotations={'reloader.stakater.com/auto': 'true'},
             ),
             spec=k8s.apps.v1.DeploymentSpecArgs(
@@ -406,7 +412,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
                     metadata=k8s.meta.v1.ObjectMetaArgs(
                         labels=dict(LABELS), annotations=dict(self.data.pod_annotations)
                     ),
-                    spec=_server(image, self.oidc.metadata.name, self.data, issuer),
+                    spec=_server(image, self.config.metadata.name, self.oidc.metadata.name, self.data, issuer),
                 ),
             ),
             opts=self.child_opts(),

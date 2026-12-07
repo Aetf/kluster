@@ -55,6 +55,7 @@ from kluster.lib.k8s import (
     PortedSecret,
     Resources,
     application_namespace,
+    immutable_config_map,
     on_architecture,
     restricted_container,
     restricted_pod,
@@ -246,19 +247,17 @@ class Exim(Component, pulumi_type='kluster:apps:Exim'):
         behind = self.child_opts(depends_on=[self.namespace.namespace])
         self.smtp = sealed_value(f'{name}-smtp', SMTP, ciphertext=smtp, opts=behind)
         self.dkim = sealed_value(f'{name}-dkim', conventions.sealed.DKIM_EXIM, ciphertext=dkim, opts=behind)
-        self.config = k8s.core.v1.ConfigMap(
-            name,
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=NAME, namespace=namespace),
-            data={_CONFIG_FILE: relay_configuration()},
-            opts=self.child_opts(),
+        # exim reads its configuration at its start.
+        self.config = immutable_config_map(
+            name, namespace=namespace, data={_CONFIG_FILE: relay_configuration()}, opts=self.child_opts()
         )
         self.deployment = k8s.apps.v1.Deployment(
             name,
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=NAME,
                 namespace=namespace,
-                # Reloader rolls the pods when the configuration or a Secret
-                # they read changes; exim reads both only at its start.
+                # Reloader rolls the pods when the sealing controller updates a
+                # Secret they read; exim reads them only at its start.
                 annotations={'reloader.stakater.com/auto': 'true'},
             ),
             spec=k8s.apps.v1.DeploymentSpecArgs(
@@ -275,7 +274,8 @@ class Exim(Component, pulumi_type='kluster:apps:Exim'):
                         containers=[_container(image, self.smtp.metadata.name)],
                         volumes=[
                             k8s.core.v1.VolumeArgs(
-                                name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=NAME)
+                                name='config',
+                                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=self.config.metadata.name),
                             ),
                             k8s.core.v1.VolumeArgs(
                                 name='dkim',

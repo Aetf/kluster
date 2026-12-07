@@ -56,7 +56,7 @@ from apps_authelia import (
 )
 from committed_stack_files import StackFiles
 from k8s_quantity import quantity
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 from pulumi import runtime
@@ -111,11 +111,12 @@ PORTAL_HOST = f'auth.{conventions.ZONE_PRIMARY}'
 LABEL = f'kluster-test={Path(__file__).stem}'
 
 
-class Generating(Recorder):
-    """A monitor that answers a password's `result` as the random provider would."""
+class Generating(Autonaming):
+    """A monitor that answers a password's `result` as the random provider would, and names an object given none as the provider does."""
 
     def computed(self, args: runtime.MockResourceArgs) -> dict[str, Any]:
-        return {'result': 'generated-in-state'} if args.typ == PASSWORD else {}
+        outputs = super().computed(args)
+        return {**outputs, 'result': 'generated-in-state'} if args.typ == PASSWORD else outputs
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
@@ -185,7 +186,12 @@ def env(container: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def config_map(monitor: Recorder, name: str) -> dict[str, Any]:
-    (found,) = [it.inputs for it in monitor.of_type(CONFIG_MAP) if it.inputs['metadata']['name'] == name]
+    """The ConfigMap a pod names `name`: by the name the program states, or the one the provider generates."""
+    (found,) = [
+        it.inputs
+        for it in monitor.of_type(CONFIG_MAP)
+        if it.inputs['metadata'].get('name', f'{it.name}-{AUTONAME_SUFFIX}') == name
+    ]
     return found
 
 

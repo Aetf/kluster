@@ -517,14 +517,22 @@ holds the provider's mechanism. `reloader` is for a Secret a controller
 in the cluster writes, whose content the program never holds and which
 changes outside a run; as installed here it rolls on an update of an
 object and never on a create. A workload carries the annotation of
-`reloader` only where it reads such a Secret. A reader that ends, a
-CronJob's pod or an entry of `initContainers`, reads the object as it
-is at its next start, and a reader that follows the object, as a
-sidecar loading by label does, needs no roll: neither is a container
-that keeps running on what it read. For a `ConfigMap` or Secret a
-chart renders for such a container, the roll is the chart's: the pod
-template carries a checksum of it, by the chart's own switch where it
-has one, and otherwise by a value the chart renders as a template.
+`reloader` only where it reads such a Secret. A reader that ends reads
+the object as it is at its next start: a CronJob's pod, and an entry of
+`initContainers` that carries nothing of the object into what a
+container of the pod then reads: a restore's scripts decide what is
+restored, and the store that then starts reads none of them. An entry of
+`initContainers` that merges the object into what a container then
+reads leaves that container running on what it read, and its pod is
+within the rule. A reader that follows
+the object needs no roll: a sidecar loading by label, or a process that
+reads a file of the object's mounted directory again as it runs, since
+the kubelet keeps that directory current. A file mounted by `subPath` is
+never updated, so nothing that reads through one follows the object. For
+a `ConfigMap` or Secret a chart renders for such a container, the roll
+is the chart's: the pod template carries a checksum of it, by the
+chart's own switch where it has one, and otherwise by a value the chart
+renders as a template.
 
 **A resource with a stated physical name, on a target that refuses a
 second object under one name or adopts the existing one, is replaced

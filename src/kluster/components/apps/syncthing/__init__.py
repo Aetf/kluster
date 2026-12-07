@@ -124,6 +124,7 @@ from kluster.lib.k8s import (
     Memory,
     Resources,
     application_namespace,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
 )
@@ -388,11 +389,10 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
             constraints=self.constraints & self.sync.constraints,
             opts=in_namespace,
         )
-        # Autonamed, so a change to either file is a new ConfigMap, and the
-        # Deployment that names it rolls.
-        self.config = k8s.core.v1.ConfigMap(
+        # The merge writes it into the server's configuration at the pod's start.
+        self.config = immutable_config_map(
             f'{name}-config',
-            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=namespace),
+            namespace=namespace,
             data={'config.xml': rendered, _MERGE: templates.load(__name__, _MERGE_SOURCE)},
             opts=self.child_opts(),
         )
