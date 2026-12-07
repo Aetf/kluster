@@ -66,7 +66,7 @@ pin in `Pulumi.yaml`'s `config:` block, which renovate moves
 `versions:manifest-<name>` pin, the volume snapshot definitions a
 `versions:source-<name>` pin and the images a component runs beside a chart,
 local-path-provisioner's two, the monitoring stack's history store, backups,
-restores and OCI pull, the etcd snapshot, its restore-verify, the state
+restores, OCI pull and issue receiver, the etcd snapshot, its restore-verify, the state
 table's upkeep and the node check's responder, `versions:image-<name>` pins; a component installs what the program reads
 through `kluster.lib.versions` and hands it. The custom resources are written
 against `sdks/crds`, which `mise x -- uv run update_crds` regenerates from the
@@ -138,8 +138,9 @@ async def main() -> None:
     # everything is behind Cilium; cert-manager, the BGP session, monitoring,
     # the etcd snapshot, its restore-verify and the state table's upkeep are
     # behind the sealing controller, because the credential cert-manager's
-    # solver uses, the session's password, the address alertmanager posts to
-    # and the key the metrics stores are backed up with, the keys the
+    # solver uses, the session's password, the address alertmanager posts to,
+    # the key the issue receiver writes issues with and the key the metrics
+    # stores are backed up with, the keys the
     # snapshots are uploaded and read back with, the identity they are
     # decrypted with and the bundle the upkeep reaches the state backend with
     # are sealed values.
@@ -205,6 +206,8 @@ async def main() -> None:
         metrics_server_chart=versions.chart['metrics-server'],
         after=[cilium, sealing, held],
         alert_webhook=sealed_ciphertext(conventions.sealed.ALERT_WEBHOOK, sealed),
+        github_alerts_key=sealed_ciphertext(conventions.sealed.GITHUB_ALERTS_KEY, sealed),
+        issue_receiver_image=versions.image['issue-receiver'],
         kubeconfig_expiry=kubeconfig_expiry,
         writer_key=sealed_ciphertext(
             conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, conventions.BackupFamily.VM), sealed

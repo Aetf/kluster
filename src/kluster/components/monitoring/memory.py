@@ -1,9 +1,10 @@
 """Monitoring's resources: the memory and CPU each container is given.
 
 Every container the component runs for as long as the stack runs, the
-charts' and the history store's, is a row of `CONTAINERS`: each chart takes
-its rows' requests and limits from there (`chart_values`), and the history
-store, which the component declares itself, its own (`HISTORY_STORE`). A job's
+charts', the history store's and the issue receiver's, is a row of
+`CONTAINERS`: each chart takes its rows' requests and limits from there
+(`chart_values`), and the history store and the issue receiver, which the
+component declares itself, each its own (`HISTORY_STORE`, `ISSUE_RECEIVER`). A job's
 container is no row: its resources are declared here beside the rows
 (`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`,
 `STATE_BACKEND_CHECKPOINT`, `VMBACKUP`, `BUCKET_STEP`, `SNAPSHOT_STEP`, and
@@ -28,6 +29,7 @@ __all__ = (
     'GRAFANA',
     'GRAFANA_GOGC',
     'HISTORY_STORE',
+    'ISSUE_RECEIVER',
     'METRICS_SERVER_CHART',
     'OCI_PULL',
     'SNAPSHOT_STEP',
@@ -77,8 +79,9 @@ _JOB = Estimate(
 class Container:
     """One container the component runs for as long as the stack does: which chart runs it, where that chart reads its resources.
 
-    `chart` is `None` for an object the component declares itself, whose spec
-    reads its resources at `path`.
+    `chart` is `None` for a container the component declares itself, whose
+    declaration reads its resources at `path`: below an operator object's
+    inputs, or below the container's own entry in a workload's pod.
     """
 
     name: str
@@ -155,6 +158,24 @@ HISTORY_STORE = Container(
             window=_READ_OVER,
             source=_READ_IN,
             note=_STORE_NODES,
+        ),
+    ),
+)
+
+#: The issue receiver, a Deployment's one container (`issues`): a Go server
+#: holding a GitHub client, which answers a post every few minutes, each a
+#: search and a write or two at GitHub, and a scrape every 30 seconds.
+ISSUE_RECEIVER = Container(
+    'issue-receiver',
+    None,
+    ('resources',),
+    Resources(
+        Memory(request=32, limit=128),
+        Cpu(request=10, limit=100),
+        Estimate(
+            'no reading on this cluster covers it, since the receiver is new to it. Its figures are those of a '
+            "small Go web server and its runtime, with the limit four times the request for the client's buffers "
+            'during a burst of posts'
         ),
     ),
 )
@@ -565,6 +586,7 @@ CONTAINERS: tuple[Container, ...] = (
         ),
     ),
     HISTORY_STORE,
+    ISSUE_RECEIVER,
 )
 
 

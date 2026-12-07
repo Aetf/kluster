@@ -222,7 +222,9 @@ ALERT_WEBHOOK = SealedValue(
 
 #: The alerts App's private key (`conventions.forge.ALERTS_APP`), from which
 #: an installation token that writes the ops repository's issues is minted in
-#: the cluster (cluster/architecture.md §4.3). Made on the App's page, escrowed
+#: the cluster, by the issue receiver, which reads it from this Secret
+#: (`components.monitoring.issues`, cluster/architecture.md §4.3). Made on the
+#: App's page, escrowed
 #: as `github/alerts-key`, and sealed here from the escrow by `credentials
 #: derived github-alerts-key` (credentials.md §2.2), so a rebuilt cluster takes
 #: it again with no visit to that page. Its one data key holds the PEM as the
@@ -233,7 +235,6 @@ GITHUB_ALERTS_KEY = SealedValue(
     keys=('private-key',),
     stack=STACK_NAMES.k8s_base,
     sealed_by=SealingCommand('github-alerts-key', 'seal'),
-    unread='the issue receiver, which the monitoring component does not declare yet (cluster/architecture.md §4.3)',
 )
 
 #: The OCI API key the block-volume metrics pull signs with: its own user's,

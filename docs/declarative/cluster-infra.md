@@ -468,34 +468,34 @@ classes its objects fall into (§1.2):
     inside the renewal window in which a `physical` apply issues a new
     certificate. It compares the evaluation's time with the date and
     reads no series, so no scrape job stands behind it.
-    Alertmanager's one receiver
-    is a Home Assistant webhook of its own, an automation apart from
-    the one the operations repository posts to, because alertmanager's
-    body is fixed: it reads the tier, the summary and the playbook off
-    each alert and delivers each by its tier (operations.md §4). Only the
-    webhook's id is a sealed value (`conventions.sealed`'s
+    Alertmanager has two receivers, routed by tier (architecture.md
+    §4.3). One is a Home Assistant webhook of its own, an automation
+    apart from the one the operations repository posts to, because
+    alertmanager's body is fixed: it reads the tier, the summary and the
+    playbook off each alert and delivers each by its tier (operations.md
+    §4). Only the webhook's id is a sealed value (`conventions.sealed`'s
     alert-webhook row, §1.1); the SealedSecret renders the URL in the
     cluster from `conventions.HOME_ASSISTANT`'s address and the id, and
     the receiver reads it through the operator's `url_secret`, so the
-    whole URL appears in no rendered configuration (rfc-007 §7.3).
-    **The cluster
-    checks in**: a rule that always fires, in the `heartbeat` tier,
-    which the receiver repeats to Home Assistant, whose timer for it is
-    the dead-man of operations.md §4. Alertmanager holds **no GitHub
-    credential**; the GitHub-issue leg is *pulled* by the ops repo's
-    poller reading alertmanager's API through a **dedicated
-    header-match route** at the internet gateway (2026-08-24): the
-    HTTPRoute forwards only `method: GET` + path `/api/v2/alerts` + an
-    exact `Authorization: Bearer <token>` header match — anything else
-    404s. **Read-only by method match**, no auth middleware involved.
-    Accepted and recorded: the token literal sits inside the HTTPRoute
-    spec (a Pulumi config secret at render time, but readable through
-    the k8s API) — tolerable for an alert-list read token; the recorded
-    alternative, if that ever bothers, is Authelia OAuth2
-    client_credentials + ExternalAuth bearer validation. The route is
-    **not declared yet**: it lands with its reader, the poller, when
-    the dashboard's name moves (§3, rfc-007 §7.4). HA-delivery failure
-    surfaces as a meta-alert on the notification-failure metric.
+    whole URL appears in no rendered configuration (rfc-007 §7.3). The
+    other is **the issue receiver**, `alertmanager-to-github`, a
+    Deployment and a Service of the component's own, a free pod at
+    `restricted`, which opens or rewrites each alert's one issue in the
+    ops repository as the alerts App's installation. The App's key is a
+    sealed value too (`conventions.sealed`'s `github-alerts-key` row), the
+    one GitHub credential the cluster holds, which the receiver reads
+    from its Secret, so no rendered object carries it; its two
+    templates are a `ConfigMap`, and vmagent scrapes its count of the
+    writes it completed (`components.monitoring.issues`). Every rule
+    carries a `playbook_url` annotation beside its playbook, the
+    document's address on the forge, which the issue links to.
+    **The cluster checks in** twice, each a rule that always fires, in
+    the `heartbeat` tier: `ClusterCheckIn`, which alertmanager repeats to
+    Home Assistant, whose timer for it is the dead-man of operations.md
+    §4, and `IssueLegCheckIn`, which it repeats to the issue receiver
+    alone, which rewrites one standing issue each time. A receiver's
+    failure to deliver surfaces as a meta-alert on the
+    notification-failure metric, which travels to both.
     Monitoring is behind the sealing controller, whose chart defines the
     SealedSecrets its sealed values arrive in.
 7.  **NFD + Intel GPU device plugin** — inert until the GPU cutover

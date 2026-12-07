@@ -4,7 +4,11 @@
 `conventions.alert.Tier`, and `summary` and `playbook` annotations, the fields
 the dispatch intake's payload carries too, so a push reads the same whichever
 producer raised it (cluster/architecture.md §4.3). Home Assistant's intake for
-alertmanager reads them off each alert (operations.md §4). The types below are
+alertmanager and the issue receiver read them off each alert (operations.md
+§4). Beside them every rule renders `playbook_url`, the address of the
+playbook's document on the forge (`playbook_url`), which the issue receiver
+links the playbook to: its templates can render a field but not split one
+into a path and a section. The types below are
 what makes a rule without one impossible to write: `AlertRule` has no default
 for any of the three, the tier is the census's enumeration, and a playbook is
 a document and a section, which `tests/test_monitoring.py` resolves against
@@ -106,8 +110,10 @@ __all__ = (
     'HEARTBEAT_REPEAT',
     'HEARTBEAT_TIMER',
     'IMPORTED',
+    'ISSUE_LEG_CHECK_IN',
     'KIND_LABEL',
     'KUBECONFIG_COPY',
+    'PLAYBOOK_URL_ANNOTATION',
     'READING_GROUPS',
     'SCRAPER_DOWN',
     'SERVER_LABEL',
@@ -121,6 +127,7 @@ __all__ = (
     'failed',
     'inputs',
     'kubeconfig_copy',
+    'playbook_url',
     'recorded',
     'rule_group_spec',
     'rule_groups',
@@ -134,9 +141,28 @@ __all__ = (
 #: The label an alert's tier travels under, and the receiver's routing key.
 TIER_LABEL = 'tier'
 
-#: How often alertmanager repeats the cluster's check-in to Home Assistant,
-#: whose timer it restarts.
+#: How often alertmanager repeats each check-in: the cluster's to Home
+#: Assistant, whose timer it restarts, and the issue leg's to the issue
+#: receiver, which rewrites its standing issue.
 HEARTBEAT_REPEAT = dt.timedelta(minutes=10)
+
+#: The annotation the playbook's address on the forge travels under (`playbook_url`).
+PLAYBOOK_URL_ANNOTATION = 'playbook_url'
+
+#: The branch of the deployment repository a playbook's address reads: the
+#: one every merge lands on, so a link follows the playbook as it changes.
+_PLAYBOOK_BRANCH = 'main'
+
+
+def playbook_url(playbook: Playbook) -> str:
+    """The address of the playbook's document on the forge, where a reader of an alert opens it.
+
+    The document alone, since an anchor GitHub gives a section is derived from
+    the heading's words, which a section number does not carry; the section
+    travels beside it in the `playbook` annotation.
+    """
+    return f'https://github.com/{conventions.forge.DEPLOYMENT.full_name}/blob/{_PLAYBOOK_BRANCH}/{playbook.document}'
+
 
 #: The duration of Home Assistant's timer for the cluster's check-in, whose
 #: expiry pushes "no check-in from the cluster": the one rule for stale that
@@ -237,6 +263,21 @@ HEARTBEAT = AlertRule(
     expr='vector(1)',
     tier=Tier.HEARTBEAT,
     summary="The cluster's alerting is evaluating rules and delivering them",
+    playbook=Playbook('docs/operations.md', '4'),
+)
+
+#: The issue leg's check-in: a rule that always fires, which alertmanager
+#: repeats to the issue receiver alone every `HEARTBEAT_REPEAT`. Each repeat is
+#: a search and a rewrite of one standing issue in the ops repository, made
+#: with the alerts App's token on the path every alert issue takes, so the
+#: receiver's count of the writes it completed rises with each one while the
+#: key, the installation, its permission, the egress and GitHub all hold
+#: (operations.md §4).
+ISSUE_LEG_CHECK_IN = AlertRule(
+    alert='IssueLegCheckIn',
+    expr='vector(1)',
+    tier=Tier.HEARTBEAT,
+    summary="The cluster's issue leg is writing the ops repository's alert issues",
     playbook=Playbook('docs/operations.md', '4'),
 )
 
@@ -561,7 +602,11 @@ def _rule_spec(rule: AlertRule | RecordingRule) -> dict[str, object]:
         'expr': rule.expr,
         **({'for': conventions.duration(rule.pending)} if rule.pending is not None else {}),
         'labels': {**rule.labels, TIER_LABEL: rule.tier.value},
-        'annotations': {'summary': rule.summary, 'playbook': str(rule.playbook)},
+        'annotations': {
+            'summary': rule.summary,
+            'playbook': str(rule.playbook),
+            PLAYBOOK_URL_ANNOTATION: playbook_url(rule.playbook),
+        },
     }
 
 
@@ -573,27 +618,36 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
     RuleGroup(
         'alert-channel',
         (
-            # A notification alertmanager failed to deliver, Home Assistant's
-            # webhook among them (`notify/notify.go` L315-332 at alertmanager
-            # v0.32.1). When it is that webhook which fails, this alert cannot
-            # reach Home Assistant either, and it stands on alertmanager's own
-            # list until the webhook delivers again (operations.md §4).
+            # A notification alertmanager failed to deliver to either
+            # receiver, Home Assistant's webhook or the issue receiver
+            # (`notify/notify.go` L315-332 at alertmanager v0.32.1). The
+            # series carries `integration="webhook"` for both, so the alert
+            # does not say which. It is `routine`, so it travels to both
+            # receivers, and reaches whichever still delivers; while neither
+            # does, it stands on alertmanager's own list (operations.md §4).
+            # One alert per integration, its identity: the series' own
+            # `instance`, alertmanager's pod address, and its `reason` would
+            # make an alert of each, and a restart of alertmanager a new one.
             AlertRule(
                 alert='AlertNotificationsFailing',
-                expr='increase(alertmanager_notifications_failed_total[15m]) > 0',
+                expr='sum by (integration) (increase(alertmanager_notifications_failed_total[15m])) > 0',
                 tier=Tier.ROUTINE,
                 summary='Alertmanager is failing to deliver notifications',
                 playbook=Playbook('docs/operations.md', '4'),
             ),
             HEARTBEAT,
+            ISSUE_LEG_CHECK_IN,
         ),
     ),
     RuleGroup(
         'nodes',
         (
+            # One alert per node, its identity: kube-state-metrics' own
+            # `instance` and `pod` on the series would make a restart of it a
+            # new alert for a node that is still down.
             AlertRule(
                 alert='NodeNotReady',
-                expr='kube_node_status_condition{condition="Ready",status="true"} == 0',
+                expr='max by (node) (kube_node_status_condition{condition="Ready",status="true"}) == 0',
                 tier=Tier.URGENT,
                 summary='A node is not ready',
                 playbook=Playbook('docs/operations.md', '3'),
@@ -609,10 +663,12 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             # series per reason (`lib/timeserieslimits/timeseries_limits.go`
             # L52-63 and `app/vmstorage/main.go` L489-497 at VictoriaMetrics
             # v1.150.0). A series is lost whole, and nothing else reports it:
-            # vmagent counts the row as delivered.
+            # vmagent counts the row as delivered. One alert per job and
+            # reason, its identity: the store's or vmagent's own `instance`
+            # and `pod` would make a restart of it a new alert.
             AlertRule(
                 alert='MetricsDropped',
-                expr='increase(vm_rows_ignored_total[30m]) > 0',
+                expr='sum by (job, reason) (increase(vm_rows_ignored_total[30m])) > 0',
                 tier=Tier.ROUTINE,
                 summary='The metrics store is ignoring rows it is sent',
                 playbook=Playbook('docs/operations.md', '6.1'),
@@ -696,11 +752,17 @@ def target_down(job: str) -> AlertRule:
     v1.150.0), so the first is `up == 0` and the second `absent`, and either
     alone misses the other. Neither holds while `ScraperDown` does: every job
     reports nothing then, and that one alert says so.
+
+    It is one alert per job, labeled with the job alone, which is its
+    identity (operations.md §6.4): the failing branch takes the lowest `up`
+    of the job's targets, and `absent` carries the selector's `job`, so a
+    target that fails and one that leaves discovery are the same alert, and
+    so is a target replaced under a new `instance` or `pod`.
     """
     selector = f'up{{{JOB_LABEL}="{job}"}}'
     return AlertRule(
         alert='ScrapeTargetDown',
-        expr=f'({selector} == 0 or absent({selector})) unless on() ({SCRAPER_DOWN.expr})',
+        expr=f'(min by ({JOB_LABEL}) ({selector}) == 0 or absent({selector})) unless on() ({SCRAPER_DOWN.expr})',
         tier=Tier.ROUTINE,
         summary=f'{job} reports nothing, so the alerts that read it are silent',
         playbook=_TARGETS_PLAYBOOK,

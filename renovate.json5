@@ -505,6 +505,21 @@
       enabled: true,
     },
     {
+      // The issue receiver, `alertmanager-to-github`, whose releases move
+      // mostly by patches on a 0.x line (v0.3.0, v0.3.1, v0.3.2). Docker
+      // versioning reads each one as a patch, which the global
+      // `patch: enabled: false` would drop, so its pin would move only on a
+      // minor. Its patches are re-enabled here, in a rule naming it alone; the
+      // update then travels in the in-cluster group like any other image bump.
+      matchDepNames: [
+        'ghcr.io/pfnet-research/alertmanager-to-github',
+      ],
+      matchUpdateTypes: [
+        'patch',
+      ],
+      enabled: true,
+    },
+    {
       // The application images whose release line moves by patches: socat
       // numbers its releases in four parts and moves the last two (1.8.0.3,
       // 1.8.1.1), every image of hath's client is a 1.6 release, and Redis

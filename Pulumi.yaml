@@ -112,6 +112,13 @@ config:
   # static server, the same image as the authentication canary's target,
   # under a pin of its own. The digest is the image index's.
   versions:image-node-check: docker.io/nginxinc/nginx-unprivileged:1.28.0@sha256:cd33960e98e93d4d63385790ff7f8f5bf2ca95184c581b7f42ae8aea1139fbfc
+  # The issue receiver, which writes each alert's issue in the ops repository
+  # from alertmanager's posts (`kluster.components.monitoring.issues`): the
+  # upstream image as its project publishes it. Its releases move mostly by
+  # patches, which the global `patch: enabled: false` would drop, so
+  # `renovate.json5` re-enables them in a rule naming it. The digest is the
+  # image index's.
+  versions:image-issue-receiver: ghcr.io/pfnet-research/alertmanager-to-github:v0.3.2@sha256:f509dde2b1ec5d1cdddc9a73a426a0cb35a3384bf9e7ec98777a19c1e2874c3c
 
   # The images the applications' components run, `apps` and the shapes it
   # builds them from (rfc-008 §4 and §5): one pin per container a component

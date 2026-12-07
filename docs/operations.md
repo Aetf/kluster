@@ -2343,36 +2343,87 @@ contract the Home Assistant side is built against:
     the playbook and whose tag is `kluster-<fingerprint>`, from the
     fingerprint alertmanager gives the alert; alertmanager repeats a
     firing alert on its own interval, so it pushes again until it
-    resolves. Until the issue leg delivers, every other alert is a
-    persistent notification under the id `kluster-<fingerprint>`,
-    with no push. A resolution withdraws either kind under that tag or
+    resolves. Until the issue leg is proven, every alert the issue
+    receiver takes reaches this automation too and is a persistent
+    notification under the id `kluster-<fingerprint>`, with no push. A resolution withdraws either kind under that tag or
     id, so a resolved alert leaves nothing standing. The automation
     tells an `urgent` alert by its name, from a list of its own that
     holds the tier's members as architecture.md §4.3 names them.
+-   **alertmanager's post to the issue receiver.** The issue receiver,
+    `alertmanager-to-github` (`kluster.components.monitoring.issues`),
+    runs in `monitoring` and writes the ops repo's issues as the alerts
+    App's installation, with the App's key from its sealed Secret.
+    alertmanager posts it every alert neither `urgent` nor
+    `ClusterCheckIn`, one alert per post, its group's labels the
+    alert's whole label set, firing and resolved. The receiver hashes
+    that label set, searches the ops repo for the issue holding the
+    hash, and takes the newest as the alert's issue: it opens one where
+    none holds it, rewrites the title and body of the one that does, and
+    reopens it when the alert fires while it is closed. Each issue is
+    labeled `alert`. Its title is `cluster/<alertname>: <summary>`, with
+    ` (resolved)` after it once the alert resolves; its body is the
+    summary, the playbook linked to its document by the alert's
+    `playbook_url`, when the alert started and every label, and no time
+    of writing, so a repeat rewrites it to the text it holds. It never
+    comments and never closes an issue: the human closes it as the
+    playbook completes, and an alert that still fires reopens it at its
+    next repeat, so a silence in alertmanager is how one is muted. The
+    receiver writes the hash under the body inside an HTML comment, the
+    marker line, which no rendered page shows, and the search reads
+    every issue and comment of the ops repo for it. **Text that quotes
+    an alert issue leaves its marker line out**: a quote that keeps it
+    is taken as that alert's issue, and its title and body are rewritten.
+    An issue rewritten so is restored from its edit history.
+-   **`IssueLegCheckIn`**, `heartbeat`: a rule that always fires,
+    which alertmanager posts to the issue receiver alone, once per
+    repeat interval, ten minutes, as it posts the cluster's check-in.
+    Each post searches for and rewrites one standing issue in the ops
+    repo, the check-in's, on the path every alert issue takes, so the
+    receiver's count of the writes it completed,
+    `github_api_requests_total{api="issues"}`, which vmagent scrapes
+    under the job `issue-receiver`, rises with each one while the key,
+    the installation and its permission, the cluster's egress and
+    GitHub all hold. That issue stays open and is never closed.
 -   **`AlertNotificationsFailing`**, `routine`: alertmanager
     failed to deliver a notification in the last 15 minutes, one alert
     per integration that failed (`alertmanager_notifications_failed_total`).
-    The integration is Home Assistant's webhook, so this alert reaches
-    Home Assistant only once that webhook delivers again; meanwhile it
-    stands on alertmanager's own list (step 4). From the root of the
+    The integration is a webhook, Home Assistant's or the issue
+    receiver's, and the series names neither, so this alert travels to
+    both and reaches whichever still delivers; while neither does it
+    stands on alertmanager's own list (step 5). From the root of the
     checkout:
     1.  **Read alertmanager's log**,
         `mise x -- kubectl -n monitoring logs -l app.kubernetes.io/name=vmalertmanager`,
-        for the integration that fails and the answer it got.
-    2.  **Refused or not found** is a webhook id that no longer matches
-        Home Assistant's automation: make the automation's webhook
-        again, run `credentials derived alert-webhook record`, and merge
-        the stack file it writes, whose `up` of `k8s-base` hands the
-        receiver the new id.
-    3.  **Unreachable** is Home Assistant down, or its address moved:
-        the address is the one `conventions.HOME_ASSISTANT` holds, and
-        a moved one is a change to it.
-    4.  **Meanwhile**, the firing alerts are on alertmanager's own list:
+        for the integration that fails, the URL it posted to and the
+        answer it got.
+    2.  **Refused or not found from Home Assistant** is a webhook id that
+        no longer matches Home Assistant's automation: make the
+        automation's webhook again, run `credentials derived
+        alert-webhook record`, and merge the stack file it writes, whose
+        `up` of `k8s-base` hands the receiver the new id.
+    3.  **Home Assistant unreachable** is Home Assistant down, or its
+        address moved: the address is the one `conventions.HOME_ASSISTANT`
+        holds, and a moved one is a change to it.
+    4.  **A 500 from the issue receiver** is GitHub refusing it or out of
+        its reach: read its log,
+        `mise x -- kubectl -n monitoring logs deploy/issue-receiver`.
+        Authentication refused, or no installation token minted, is
+        the App's key revoked, or the App uninstalled from the ops repo
+        or stripped of its Issues permission: reinstall it as
+        architecture.md §4.3 gives it, or make a new key on the App's
+        page, run `credentials derived github-alerts-key record` with
+        the downloaded key, and merge the stack file it writes. A search
+        refused for GitHub's search rate limit, 30 a minute, passes at
+        alertmanager's next attempt. The receiver unreachable is its
+        pod not running
+        (`mise x -- kubectl -n monitoring get pods -l app.kubernetes.io/name=issue-receiver`).
+    5.  **Meanwhile**, the firing alerts are on alertmanager's own list:
         `mise x -- kubectl -n monitoring port-forward
         svc/vmalertmanager-monitoring-victoria-metrics-k8s-stack 9093`,
         then `http://localhost:9093`.
-    5.  **Confirm**: the alert resolves 15 minutes after the last failed
-        delivery, and the next firing alert reaches Home Assistant.
+    6.  **Confirm**: the alert resolves 15 minutes after the last failed
+        delivery, and the next firing alert reaches the receiver that
+        failed.
 -   **The dead-man.** Every scheduled ops-repo workflow is watched by a
     Home Assistant timer, `timer.kluster_ops_<workflow>` (the
     workflow's file name without the suffix, hyphens as underscores),
@@ -2434,9 +2485,10 @@ contract the Home Assistant side is built against:
 
 Of the contract, this repository declares the census
 (`kluster.conventions.alert`), CI's producer (`alert.yml`) and the
-cluster's side, which `k8s-base` declares with the webhook's id sealed:
-alertmanager's receiver, the rules, the scheduled-job rule family among
-them, and the check-in. The handler and
+cluster's side, which `k8s-base` declares with the webhook's id and the
+alerts App's key sealed: alertmanager's receivers and routes, the issue
+receiver, the rules, the scheduled-job rule family among them, and the
+two check-ins. The handler and
 the alert job every ops-repository workflow on a clock ends in are
 that repository's workflows, read as the census says. Home Assistant's
 side, its intake automations, its timers and their expiry pushes, is

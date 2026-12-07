@@ -149,28 +149,35 @@ installs no plugin at start: by default it downloads a set from grafana.com on
 every start, into its pod's disk, so that what runs would depend on the day it
 started, and none of them reads a datasource this cluster has.
 
-**The alert leg** is alertmanager's one receiver, Home Assistant's webhook for
-alertmanager, an automation apart from the one the operations repository posts
-to, because alertmanager's body is fixed (rfc-007 §7.3). Only the webhook's id
-is sealed, `conventions.sealed.ALERT_WEBHOOK`; its SealedSecret renders the URL
-around it, Home Assistant's own address from `conventions.HOME_ASSISTANT` with
-its port and webhook path (`webhook_url`), and the receiver reads that URL
-through the operator's `url_secret`, so the id is in no rendered
-configuration. The rules are `rules.rule_groups`, among them the
-cluster's check-in, which the receiver repeats on a short interval, and the
-scrape-target family over every job the other alerts read, which reads each
-job by the `job` label `scrape_jobs` gives it. Beside them, in a rule object
-of its own, is `rules.kubeconfig_copy`, built from the expiry the stack hands
-in: the one rule whose expression is not a constant.
+**The alert leg** is alertmanager's two receivers and the routes between
+them (`receiver_spec`, cluster/architecture.md §4.3). One is Home Assistant's
+webhook for alertmanager, an automation apart from the one the operations
+repository posts to, because alertmanager's body is fixed (rfc-007 §7.3). Only
+the webhook's id is sealed, `conventions.sealed.ALERT_WEBHOOK`; its
+SealedSecret renders the URL around it, Home Assistant's own address from
+`conventions.HOME_ASSISTANT` with its port and webhook path (`webhook_url`),
+and the receiver reads that URL through the operator's `url_secret`, so the id
+is in no rendered configuration. The other is the issue receiver (`issues`),
+a Deployment and a Service of this component, which writes each alert's issue
+in the ops repository under the alerts App's key, which `k8s-base` holds
+sealed (`conventions.sealed.GITHUB_ALERTS_KEY`), and which vmagent scrapes for
+its count of the writes it completed. The rules are `rules.rule_groups`,
+among them the two check-ins, each repeated on a short interval, the
+cluster's to Home Assistant and the issue leg's to the issue receiver, and
+the scrape-target family over every job the other alerts read, which reads
+each job by the `job` label `scrape_jobs` gives it. Beside them, in a rule
+object of its own, is `rules.kubeconfig_copy`, built from the expiry the stack
+hands in: the one rule whose expression is not a constant.
 
 **Scrape objects for Cilium** are declared here rather than in Cilium's
 component: they are instances of definitions this chart installs, and Cilium
 is installed long before it. The chart declares its own for the kubelet, the
 API server and the cluster DNS the same way.
 
-The operator's objects -- the receiver, the rules, the scrape objects and
-the history store -- are declared through `operator_objects`, a layer of its
-own while the type check cannot afford the SDK generated for them.
+The operator's objects -- the receivers and routes, the rules, the scrape
+objects and the history store -- are declared through `operator_objects`, a
+layer of its own while the type check cannot afford the SDK generated for
+them.
 
 Each VM resource -- the chart's (`operator_updates.CHART_RESOURCES`) and
 the history store -- carries the digest of what it is rendered from in its
@@ -197,6 +204,7 @@ from kluster import conventions
 from kluster.components.monitoring import (
     custom_resources,
     dashboard,
+    issues,
     memory,
     oci_metrics,
     rules,
@@ -216,6 +224,7 @@ from kluster.lib.k8s import (
     PodSecurity,
     at_home,
     helm_chart,
+    immutable_config_map,
     kept,
     namespace,
     sealed_value,
@@ -246,6 +255,7 @@ __all__ = (
     'HEARTBEAT_GROUP_INTERVAL',
     'HISTORY_DATASOURCE',
     'HISTORY_SIZE',
+    'ISSUE_RECEIVER',
     'KUBELET_RELABELING',
     'KUBE_STATE_METRICS_ENDPOINT',
     'NODE_EXPORTER_ENDPOINT',
@@ -265,8 +275,13 @@ __all__ = (
     'webhook_url',
 )
 
-#: alertmanager's one receiver, Home Assistant's webhook for alertmanager.
+#: alertmanager's receiver for Home Assistant's webhook for alertmanager, and
+#: the name of the `VMAlertmanagerConfig` that declares both receivers and the
+#: routes between them (`receiver_spec`).
 RECEIVER = 'home-assistant'
+
+#: alertmanager's receiver for the issue receiver (`issues`).
+ISSUE_RECEIVER = issues.NAME
 
 #: The Secret Grafana's admin credentials are read from, in the monitoring
 #: namespace: a name apart from the one the chart gives a Secret of its own
@@ -613,10 +628,11 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
         'alertmanager': {
             'spec': {
                 **ALERTMANAGER_CONSTRAINTS.pod_fields_json(),
-                # The receiver's configuration is a VMAlertmanagerConfig, whose
-                # route the operator otherwise confines to alerts carrying its
-                # own namespace's label; alertmanager here has one receiver for
-                # every alert, and the check-in carries no namespace at all.
+                # The receivers and their routes are a VMAlertmanagerConfig,
+                # whose top route the operator otherwise confines to alerts
+                # carrying its own namespace's label; between them the two
+                # receivers take every alert, whatever its namespace, and the
+                # two check-ins carry no namespace at all.
                 'disableNamespaceMatcher': True,
             },
         },
@@ -748,7 +764,9 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     which Pulumi does not push down to a component's children.
 
     `alert_webhook` is the ciphertext the stack's configuration holds for
-    `conventions.sealed.ALERT_WEBHOOK`.
+    `conventions.sealed.ALERT_WEBHOOK`, and `github_alerts_key` the one it
+    holds for `conventions.sealed.GITHUB_ALERTS_KEY`, which the issue
+    receiver reads. `issue_receiver_image` is the pin the issue receiver runs.
 
     `kubeconfig_expiry` is the `NotAfter` of the client certificate in the
     stack's copy of the cluster-admin kubeconfig, declassified, from which
@@ -777,6 +795,8 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         metrics_server_chart: ChartPin,
         after: Sequence[pulumi.Resource],
         alert_webhook: Ciphertext,
+        github_alerts_key: Ciphertext,
+        issue_receiver_image: ImagePin,
         kubeconfig_expiry: pulumi.Output[dt.datetime],
         writer_key: Ciphertext,
         history_image: ImagePin,
@@ -889,6 +909,43 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             opts=self.child_opts(depends_on=[*after, self.namespace]),
         )
 
+        # Behind the sealing controller, whose chart defines the kind, and
+        # the namespace the key is sealed to.
+        self.github_alerts_key = sealed_value(
+            f'{name}-github-alerts-key',
+            conventions.sealed.GITHUB_ALERTS_KEY,
+            ciphertext=github_alerts_key,
+            opts=self.child_opts(depends_on=[*after, self.namespace]),
+        )
+        # The receiver reads its templates at its start.
+        self.issue_templates = immutable_config_map(
+            f'{name}-{issues.NAME}',
+            namespace=self.namespace.metadata.name,
+            data={issues.TITLE_FILE: issues.TITLE_TEMPLATE, issues.BODY_FILE: issues.BODY_TEMPLATE},
+            opts=self.child_opts(depends_on=[self.namespace]),
+        )
+        issue_receiver = k8s.meta.v1.ObjectMetaArgs(name=issues.NAME, namespace=self.namespace.metadata.name)
+        # Behind what its pod reads: the templates and the key.
+        self.issue_receiver = k8s.apps.v1.Deployment(
+            f'{name}-{issues.NAME}',
+            metadata=issue_receiver,
+            spec=k8s.apps.v1.DeploymentSpecArgs(
+                replicas=1,
+                selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(issues.LABELS)),
+                template=k8s.core.v1.PodTemplateSpecArgs(
+                    metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(issues.LABELS)),
+                    spec=issues.pod_spec(image=issue_receiver_image, templates=self.issue_templates.metadata.name),
+                ),
+            ),
+            opts=self.child_opts(depends_on=[self.issue_templates, self.github_alerts_key]),
+        )
+        self.issue_receiver_service = k8s.core.v1.Service(
+            f'{name}-{issues.NAME}',
+            metadata=issue_receiver,
+            spec=issues.service_spec(),
+            opts=self.child_opts(depends_on=[self.namespace]),
+        )
+
         # Instances of the chart's definitions, so behind the chart. Declared
         # through `operator_objects`, while the type check cannot afford the
         # SDK for them.
@@ -935,6 +992,16 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             )
             for scrape in CILIUM_SCRAPES
         ]
+        self.issue_receiver_scrape = operator_object(
+            f'{name}-{issues.NAME}-scrape',
+            kind='VMPodScrape',
+            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=self.namespace.metadata.name),
+            spec={
+                'selector': {'matchLabels': dict(issues.LABELS)},
+                'podMetricsEndpoints': [dict(issues.SCRAPE_ENDPOINT)],
+            },
+            opts=after_the_chart,
+        )
         self.etcd_scrape = operator_object(
             f'{name}-etcd',
             kind='VMNodeScrape',
@@ -1171,18 +1238,51 @@ def webhook_url(webhook_id: str) -> str:
     )
 
 
-def receiver_spec() -> dict[str, object]:
-    """alertmanager's receiver and route: every alert to Home Assistant's webhook, the check-in on a short repeat.
+def _check_in(alert: rules.AlertRule) -> dict[str, object]:
+    """A check-in's repeat: sent at once and repeated well inside what reads it.
 
-    The webhook's URL is read from `conventions.sealed.ALERT_WEBHOOK`'s
+    alertmanager sends a repeat on the first group interval after the repeat
+    interval has passed.
+    """
+    return {
+        'group_wait': '0s',
+        'group_interval': conventions.duration(HEARTBEAT_GROUP_INTERVAL),
+        'repeat_interval': conventions.duration(rules.HEARTBEAT_REPEAT),
+        'matchers': [f'alertname="{alert.alert}"'],
+    }
+
+
+def receiver_spec() -> dict[str, object]:
+    """alertmanager's two receivers and its routes: by tier, every alert neither `urgent` nor a check-in to the issue receiver.
+
+    The routes, tried in order, each alert taking the first that matches but
+    where a route continues (cluster/architecture.md §4.3):
+
+    1.  The cluster's check-in goes to Home Assistant, whose timer it
+        restarts, on a short repeat.
+    2.  An `urgent` alert goes to Home Assistant, which pushes it.
+    3.  The issue leg's check-in goes to the issue receiver alone, on the same
+        short repeat, which rewrites its standing issue each time.
+    4.  Every other alert goes to Home Assistant, which holds it as a
+        persistent notification, and continues to the route below. This one
+        route is the interim carrier until the issue leg is proven, and its
+        removal is the switch: the routes above and below it stand as they are.
+    5.  Every other alert goes to the issue receiver, one notification per
+        alert, grouped by every label, so each alert is one issue. This is the
+        issue leg, and also the top route's own receiver, so an alert of a
+        tier no route names lands as an issue rather than nowhere.
+
+    Home Assistant's routes group by the alert's name, as its intake reads
+    them. The webhook's URL is read from `conventions.sealed.ALERT_WEBHOOK`'s
     Secret (`url_secret`), where its SealedSecret renders it around the
-    sealed id, so the id is in no rendered configuration. Resolved alerts
-    are sent as well as firing ones: Home Assistant withdraws an alert's
-    notification when it resolves (operations.md §4). The check-in is
-    repeated well inside the timer it restarts: alertmanager sends a repeat
-    on the first group interval after the repeat interval has passed.
+    sealed id, so the id is in no rendered configuration; the issue
+    receiver's is its Service's, which carries no credential. Both receivers
+    are sent resolutions: Home Assistant withdraws an alert's notification
+    when it resolves, and the issue receiver marks its issue resolved
+    (operations.md §4).
     """
     webhook = conventions.sealed.ALERT_WEBHOOK
+    by_name = ['alertname']
     return {
         'receivers': [
             {
@@ -1190,19 +1290,28 @@ def receiver_spec() -> dict[str, object]:
                 'webhook_configs': [
                     {'url_secret': {'name': webhook.name, 'key': WEBHOOK_URL_KEY}, 'send_resolved': True},
                 ],
-            }
+            },
+            {
+                'name': ISSUE_RECEIVER,
+                'webhook_configs': [{'url': issues.webhook_url(), 'send_resolved': True}],
+            },
         ],
         'route': {
-            'receiver': RECEIVER,
-            'group_by': ['alertname'],
+            'receiver': ISSUE_RECEIVER,
+            'group_by': ['...'],
             'routes': [
+                {'receiver': RECEIVER, 'group_by': by_name, **_check_in(rules.HEARTBEAT)},
                 {
                     'receiver': RECEIVER,
-                    'matchers': [f'{rules.TIER_LABEL}="{Tier.HEARTBEAT.value}"'],
-                    'group_wait': '0s',
-                    'group_interval': conventions.duration(HEARTBEAT_GROUP_INTERVAL),
-                    'repeat_interval': conventions.duration(rules.HEARTBEAT_REPEAT),
-                }
+                    'group_by': by_name,
+                    'matchers': [f'{rules.TIER_LABEL}="{Tier.URGENT.value}"'],
+                },
+                {'receiver': ISSUE_RECEIVER, **_check_in(rules.ISSUE_LEG_CHECK_IN)},
+                # The interim carrier, until the issue leg is proven: the one
+                # route the switch removes.
+                {'receiver': RECEIVER, 'group_by': by_name, 'continue': True},
+                # The issue leg.
+                {'receiver': ISSUE_RECEIVER},
             ],
         },
     }

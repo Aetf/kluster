@@ -17,7 +17,7 @@ A check states which alerts of one name are firing at one time. Every alert it
 expects carries the declared rule's labels and annotations, which vmalert-tool
 compares whole and `tests/test_monitoring.py` holds; what a case holds is the
 labels its expression keeps from the series. Every rule of a group fires in
-some check, and every alert name but the check-in's, which fires always, is
+some check, and every alert name but the check-ins', which fire always, is
 silent in some check.
 
 Where a family is derived from rows, its cases are derived from the same rows:
@@ -72,6 +72,7 @@ from kluster.components.monitoring.rules import (
     BASE_BACKUP_TIME,
     CLASS_LABEL,
     HEARTBEAT,
+    ISSUE_LEG_CHECK_IN,
     KIND_LABEL,
     KUBECONFIG_COPY,
     SCRAPER_DOWN,
@@ -404,16 +405,26 @@ def _test(case: Case, group: str) -> dict[str, object]:
 
 
 def alert_channel(group: Group) -> Iterator[Case]:
-    """Alertmanager's failed deliveries, inside the rule's window and after it, and the check-in, firing always."""
+    """Alertmanager's failed deliveries, inside the rule's window and after it, and the two check-ins, each firing always.
+
+    A failing integration is one alert whatever reports it: a restart of
+    alertmanager leaves its count under a new `instance`, beside the old.
+    """
     failing = group.rule('AlertNotificationsFailing')
     check_in = Alert(group.rule(HEARTBEAT.alert))
+    issue_leg = Alert(group.rule(ISSUE_LEG_CHECK_IN.alert))
     metric = 'alertmanager_notifications_failed_total'
-    labels = {'integration': 'webhook', JOB_LABEL: 'vmalertmanager', 'instance': '10.0.0.3:9093'}
+    integration = {'integration': 'webhook'}
+    labels = {**integration, JOB_LABEL: 'vmalertmanager', 'instance': '10.0.0.3:9093'}
     until = _minutes(40)
     yield Case(
         'no delivery fails',
         [series(metric, labels, {dt.timedelta(0): 0}, until)],
-        [Check(_minutes(20), failing['alert']), Check(_minutes(20), HEARTBEAT.alert, [check_in])],
+        [
+            Check(_minutes(20), failing['alert']),
+            Check(_minutes(20), HEARTBEAT.alert, [check_in]),
+            Check(_minutes(20), ISSUE_LEG_CHECK_IN.alert, [issue_leg]),
+        ],
     )
     fails = _minutes(10)
     window = _minutes(15)
@@ -422,19 +433,35 @@ def alert_channel(group: Group) -> Iterator[Case]:
         [series(metric, labels, {dt.timedelta(0): 0, fails: 1}, until)],
         [
             Check(fails - MARGIN, failing['alert']),
-            Check(fails + MARGIN, failing['alert'], [Alert(failing, labels)]),
-            Check(fails + window - MARGIN, failing['alert'], [Alert(failing, labels)]),
+            Check(fails + MARGIN, failing['alert'], [Alert(failing, integration)]),
+            Check(fails + window - MARGIN, failing['alert'], [Alert(failing, integration)]),
             Check(fails + window + MARGIN, failing['alert']),
         ],
     )
-    yield Case('no series at all', [], [Check(dt.timedelta(0), HEARTBEAT.alert, [check_in])])
+    restarted = {**labels, 'instance': '10.0.0.4:9093'}
+    yield Case(
+        'a delivery fails before alertmanager restarts and after',
+        [
+            series(metric, labels, {dt.timedelta(0): 0, fails: 1}, until),
+            series(metric, restarted, {dt.timedelta(0): 0, fails: 1}, until),
+        ],
+        [Check(fails + MARGIN, failing['alert'], [Alert(failing, integration)])],
+    )
+    yield Case(
+        'no series at all',
+        [],
+        [
+            Check(dt.timedelta(0), HEARTBEAT.alert, [check_in]),
+            Check(dt.timedelta(0), ISSUE_LEG_CHECK_IN.alert, [issue_leg]),
+        ],
+    )
 
 
 # -- nodes --------------------------------------------------------------------------
 
 
-def _node(node: str, ready: Mapping[dt.timedelta, bool], until: dt.timedelta) -> list[Series]:
-    """kube-state-metrics' Ready condition of `node`, one series per status, each 1 where it holds."""
+def _node(node: str, ready: Mapping[dt.timedelta, bool], until: dt.timedelta, publisher: Labels = KSM) -> list[Series]:
+    """kube-state-metrics' Ready condition of `node`, one series per status, each 1 where it holds, as `publisher` scrapes it."""
     statuses = {
         'true': {time: float(state) for time, state in ready.items()},
         'false': {time: float(not state) for time, state in ready.items()},
@@ -443,7 +470,7 @@ def _node(node: str, ready: Mapping[dt.timedelta, bool], until: dt.timedelta) ->
     return [
         series(
             'kube_node_status_condition',
-            {'node': node, 'condition': 'Ready', 'status': status, **KSM},
+            {'node': node, 'condition': 'Ready', 'status': status, **publisher},
             points,
             until,
         )
@@ -454,8 +481,11 @@ def _node(node: str, ready: Mapping[dt.timedelta, bool], until: dt.timedelta) ->
 def nodes(group: Group) -> Iterator[Case]:
     """A node that stops being ready, for longer than the rule's pending and for less, and for two scrapes.
 
-    The last is timed by the program's scrape and evaluation intervals rather
-    than by the rule, so it holds the floor of whatever `for` the rule declares.
+    The two-scrape case is timed by the program's scrape and evaluation
+    intervals rather than by the rule, so it holds the floor of whatever `for`
+    the rule declares. A node is one alert whatever reports it: a restart of
+    kube-state-metrics leaves its series under a new `instance`, beside the
+    old, and the alert carries the node alone.
     """
     rule = group.rule('NodeNotReady')
     pending = _pending(rule)
@@ -474,9 +504,18 @@ def nodes(group: Group) -> Iterator[Case]:
             Check(
                 down + pending + MARGIN,
                 rule['alert'],
-                [Alert(rule, {'node': 'node-a', 'condition': 'Ready', 'status': 'true', **KSM})],
+                [Alert(rule, {'node': 'node-a'})],
             ),
         ],
+    )
+    yield Case(
+        'a node not ready as two kube-state-metrics pods report it',
+        [
+            *_node('node-a', {start: True, down: False}, until),
+            *_node('node-a', {start: True, down: False}, until, MOVED),
+            *ready,
+        ],
+        [Check(down + pending + MARGIN, rule['alert'], [Alert(rule, {'node': 'node-a'})])],
     )
     yield Case(
         'a node not ready for less than the pending',
@@ -851,10 +890,16 @@ def backup_freshness(group: Group) -> Iterator[Case]:
 
 
 def metrics_store(group: Group) -> Iterator[Case]:
-    """A store's count of ignored rows, steady and rising, inside the rule's window and after it."""
+    """A store's count of ignored rows, steady and rising, inside the rule's window and after it.
+
+    A job's ignored rows are one alert per reason whatever reports them: a
+    restart of the store leaves its count under a new `instance` and `pod`,
+    beside the old.
+    """
     rule = group.rule('MetricsDropped')
     metric = 'vm_rows_ignored_total'
-    labels = {'reason': 'too_many_labels', JOB_LABEL: 'vmsingle-history', 'instance': '10.0.0.5:8428'}
+    identity = {'reason': 'too_many_labels', JOB_LABEL: 'vmsingle-history'}
+    labels = {**identity, 'instance': '10.0.0.5:8428', 'pod': 'vmsingle-history-0'}
     # A case's start is the series' first sample, which `increase` reads as a
     # rise from nothing, so each check looks at a window that starts after it.
     window = _minutes(30)
@@ -870,10 +915,19 @@ def metrics_store(group: Group) -> Iterator[Case]:
         [series(metric, labels, {dt.timedelta(0): 5, ignored: 6}, until)],
         [
             Check(ignored - MARGIN, rule['alert']),
-            Check(ignored + MARGIN, rule['alert'], [Alert(rule, labels)]),
-            Check(ignored + window - MARGIN, rule['alert'], [Alert(rule, labels)]),
+            Check(ignored + MARGIN, rule['alert'], [Alert(rule, identity)]),
+            Check(ignored + window - MARGIN, rule['alert'], [Alert(rule, identity)]),
             Check(ignored + window + MARGIN, rule['alert']),
         ],
+    )
+    restarted = {**identity, 'instance': '10.0.0.6:8428', 'pod': 'vmsingle-history-1'}
+    yield Case(
+        'a row ignored before the store restarts and after',
+        [
+            series(metric, labels, {dt.timedelta(0): 5, ignored: 6}, until),
+            series(metric, restarted, {dt.timedelta(0): 5, ignored: 6}, until),
+        ],
+        [Check(ignored + MARGIN, rule['alert'], [Alert(rule, identity)])],
     )
 
 
@@ -1127,7 +1181,8 @@ def scrape_targets(group: Group) -> Iterator[Case]:
     The jobs are the ones the declared family watches, read off its rules, and
     each has a target of its own. The cases that need one job of them take the
     first. Both alerts are timed by `TARGET_DOWN_PENDING`, which each rule
-    of the family is declared to wait out.
+    of the family is declared to wait out. A job is one alert carrying the job
+    alone, however many of its targets fail and whichever way.
     """
     scraper = group.rule(SCRAPER_DOWN.alert)
     jobs = sorted(rule['labels'][JOB_LABEL] for rule in group.rules if rule['alert'] == TARGET_DOWN)
@@ -1143,10 +1198,9 @@ def scrape_targets(group: Group) -> Iterator[Case]:
     def healthy(*skip: str) -> list[Series]:
         return [up(job, {start: 1}) for job in jobs if job not in skip]
 
-    def down(job: str, *, at: dt.timedelta, instance: bool = True) -> Check:
+    def down(job: str, *, at: dt.timedelta) -> Check:
         rule = group.rule(TARGET_DOWN, **{JOB_LABEL: job})
-        kept = {JOB_LABEL: job, 'instance': instances[job]} if instance else {JOB_LABEL: job}
-        return Check(at, TARGET_DOWN, [Alert(rule, kept)])
+        return Check(at, TARGET_DOWN, [Alert(rule, {JOB_LABEL: job})])
 
     def quiet(*at: dt.timedelta) -> list[Check]:
         return [Check(time, TARGET_DOWN) for time in at]
@@ -1171,14 +1225,14 @@ def scrape_targets(group: Group) -> Iterator[Case]:
             [*healthy(job), up(job, {start: 1, stops: STALE})],
             [
                 *quiet(stops + pending - MARGIN),
-                down(job, at=stops + pending + MARGIN, instance=False),
+                down(job, at=stops + pending + MARGIN),
                 Check(stops + pending + MARGIN, scraper['alert']),
             ],
         )
         yield Case(
             f'{job}: no target ever reports',
             healthy(job),
-            [*quiet(pending - MARGIN), down(job, at=pending + MARGIN, instance=False)],
+            [*quiet(pending - MARGIN), down(job, at=pending + MARGIN)],
         )
     first = jobs[0]
     # A series that ends with no marker is read until its last sample is a
@@ -1189,7 +1243,7 @@ def scrape_targets(group: Group) -> Iterator[Case]:
         [*healthy(first), up(first, {start: 1, stops: None})],
         [
             *quiet(stops + pending, stops + step + pending - MARGIN),
-            down(first, at=stops + step + pending + 2 * MARGIN, instance=False),
+            down(first, at=stops + step + pending + 2 * MARGIN),
         ],
     )
     yield Case(
@@ -1210,6 +1264,16 @@ def scrape_targets(group: Group) -> Iterator[Case]:
             Check(stops + pending - MARGIN, scraper['alert']),
             Check(stops + pending + MARGIN, scraper['alert'], [Alert(scraper)]),
         ],
+    )
+    yield Case(
+        f"{first}: two targets' scrapes fail",
+        [*healthy(first), up(first, {start: 1, stops: 0}), up(first, {start: 1, stops: 0}, '10.0.0.98:8080')],
+        [*quiet(stops + pending - MARGIN), down(first, at=stops + pending + MARGIN)],
+    )
+    yield Case(
+        f"{first}: one target's scrape fails and another leaves service discovery",
+        [*healthy(first), up(first, {start: 1, stops: 0}), up(first, {start: 1, stops: STALE}, '10.0.0.98:8080')],
+        [*quiet(stops + pending - MARGIN), down(first, at=stops + pending + MARGIN)],
     )
     restarted = pending - 2 * MARGIN
     yield Case(
@@ -2165,7 +2229,10 @@ def _application_targets(group: Group) -> Iterator[Case]:
     yield Case(
         f"{job}: the target's scrape fails",
         [elsewhere, series('up', instance, {start: 1, stops: 0}, until)],
-        [*quiet(stops + pending - MARGIN), Check(stops + pending + MARGIN, TARGET_DOWN, [Alert(rule, instance)])],
+        [
+            *quiet(stops + pending - MARGIN),
+            Check(stops + pending + MARGIN, TARGET_DOWN, [Alert(rule, {JOB_LABEL: job})]),
+        ],
     )
     yield Case(
         f'{job}: no target ever reports',
@@ -2365,8 +2432,8 @@ def test_every_rule_of_the_group_fires_in_a_check_and_every_alert_is_silent_in_o
 ) -> None:
     """Each declared alert, by identity, fires in some check; each alert name is silent in some check.
 
-    The check-in is the exception to silence: its tier is the one whose rule
-    fires always. Each record is read with a value in some case, and with
+    The check-ins are the exception to silence: their tier is the one whose
+    rules fire always. Each record is read with a value in some case, and with
     none in another.
     """
     group = groups[name]
