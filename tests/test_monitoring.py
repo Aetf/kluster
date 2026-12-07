@@ -1890,9 +1890,10 @@ def test_each_store_is_backed_up_hourly_from_its_own_claim_read_only(applied: Ru
 
     The job's pod lands on the store's node with the claim, and each of its
     containers mounts the claim read-only, so it can write nothing there. The
-    pod states the stores' `fsGroup`: the kubelet gives a claim's root to
-    whichever pod mounts it first, so a backup's pod that mounts a new claim
-    ahead of its store leaves the root to the store's group.
+    pod states the stores' `fsGroup` and mounts the claim's source read-write:
+    the kubelet gives a claim's root to whichever pod mounts it first, and only
+    at a read-write mount, so a backup's pod that mounts a new claim ahead of
+    its store leaves the root to the store's group.
     """
     jobs = _backup_jobs(applied)
     (group,) = {
@@ -1908,10 +1909,13 @@ def test_each_store_is_backed_up_hourly_from_its_own_claim_read_only(applied: Ru
         assert every == ['*'] * 4, claim
         minutes.add(minute)
         pod = job['spec']['jobTemplate']['spec']['template']['spec']
-        (volume,) = [it['name'] for it in pod['volumes'] if 'persistentVolumeClaim' in it]
-        mounts = [it for container in _pod_containers(job) for it in container['volumeMounts'] if it['name'] == volume]
+        (volume,) = [it for it in pod['volumes'] if 'persistentVolumeClaim' in it]
+        mounts = [
+            it for container in _pod_containers(job) for it in container['volumeMounts'] if it['name'] == volume['name']
+        ]
         assert mounts, claim
         assert all(it['readOnly'] for it in mounts), claim
+        assert not volume['persistentVolumeClaim'].get('readOnly', False), claim
         assert pod['securityContext']['fsGroup'] == group, claim
         assert job['spec']['concurrencyPolicy'] == 'Forbid'
     assert len(minutes) == len(jobs), 'two backups at one minute'
