@@ -412,7 +412,13 @@ def scrape_jobs(release: str, chart: str) -> tuple[rules.ScrapeJob, ...]:
 AUTH_KEYS: tuple[str, ...] = ('deleteAuthKey', 'snapshotAuthKey', 'forceMergeAuthKey')
 
 #: The Secret holding `AUTH_KEYS`, one key of it per flag, which vmsingle
-#: mounts. Named rather than autonamed: the chart's values name it.
+#: mounts whole (`vmsingle.go` L340-354 of
+#: `internal/controller/operator/factory/vmsingle/` at operator v0.74.0). A
+#: store reads a key's file again, at most every two seconds, as it checks a
+#: request (`lib/flagutil/password.go` L54-85 at VictoriaMetrics v1.150.0), and
+#: the kubelet keeps a directory a Secret is mounted as current, so a running
+#: store follows a change of key and the Secret keeps the name the stores'
+#: mount paths carry.
 AUTH_KEYS_SECRET = 'vmsingle-auth-keys'
 
 #: Where the operator mounts each Secret a VictoriaMetrics object lists in its

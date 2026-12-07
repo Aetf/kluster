@@ -39,7 +39,7 @@ import pytest
 import pytest_asyncio
 from apps_exim import DKIM, DKIM_DATA, IMAGE, SMTP_CIPHERTEXT, SMTP_DATA
 from committed_stack_files import StackFiles
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 
@@ -86,7 +86,7 @@ SPOOL = '/var/spool/exim'
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def relay() -> Recorder:
     """The relay, declared with the test's pin and ciphertexts."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     async with declaring():
         _ = Exim('exim', image=IMAGE, smtp=SMTP_CIPHERTEXT, dkim=DKIM)
     return monitor
@@ -113,10 +113,11 @@ def container_of(monitor: Recorder) -> dict[str, Any]:
 
 def configuration(monitor: Recorder) -> str:
     """The configuration the ConfigMap carries, which the pod mounts at the path exim reads."""
-    config_map = the_one(monitor, CONFIG_MAP)
     (mount,) = [it for it in container_of(monitor)['volumeMounts'] if it['mountPath'] == CONFIGURATION]
     (volume,) = [it for it in pod_of(monitor)['spec']['volumes'] if it['name'] == mount['name']]
-    assert volume['configMap']['name'] == config_map['metadata']['name']
+    (config_map,) = [
+        it.inputs for it in monitor.of_type(CONFIG_MAP) if f'{it.name}-{AUTONAME_SUFFIX}' == volume['configMap']['name']
+    ]
     return config_map['data'][mount['subPath']]
 
 

@@ -36,7 +36,7 @@ import pytest
 import pytest_asyncio
 from apps_matrix import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, EXPOSURE, IMAGE, SPOT_RESTORE, WRITER_KEY, WRITER_KEY_DATA
 from exposure_fronts import FRONTS
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 from pulumi import runtime
 
@@ -67,11 +67,12 @@ UPSTREAM_REDIRECT_PATH = '/_continuwuity/oidc/complete'
 ISSUER = 'http://127.0.0.1:8080'
 
 
-class Generating(Recorder):
-    """A monitor that answers a password's `result` as the random provider would."""
+class Generating(Autonaming):
+    """A monitor that answers a password's `result` as the random provider would, and names an object given none as the provider does."""
 
     def computed(self, args: runtime.MockResourceArgs) -> dict[str, Any]:
-        return {'result': 'generated-in-state'} if args.typ == PASSWORD else {}
+        outputs = super().computed(args)
+        return {**outputs, 'result': 'generated-in-state'} if args.typ == PASSWORD else outputs
 
 
 def declare(*, exposure: Exposure = EXPOSURE, client: conventions.sso.Client = CLIENT) -> Matrix:
@@ -107,6 +108,12 @@ def the_one(monitor: Recorder, typ: str) -> dict[str, Any]:
     return found
 
 
+def generated(monitor: Recorder, typ: str, name: str) -> dict[str, Any]:
+    """The object of `typ` declared with no stated name whose name the provider generates as `name`."""
+    (found,) = [it.inputs for it in monitor.of_type(typ) if f'{it.name}-{AUTONAME_SUFFIX}' == name]
+    return found
+
+
 def pod_of(monitor: Recorder) -> dict[str, Any]:
     return the_one(monitor, DEPLOYMENT)['spec']['template']
 
@@ -131,8 +138,7 @@ def configuration(monitor: Recorder) -> dict[str, Any]:
     """The configuration continuwuity reads: the file `CONTINUWUITY_CONFIG` names, as its ConfigMap carries it."""
     (path,) = [it['value'] for it in env(monitor) if it['name'] == 'CONTINUWUITY_CONFIG']
     mount, volume = volume_at(monitor, path)
-    config_map = the_one(monitor, CONFIG_MAP)
-    assert volume['configMap']['name'] == config_map['metadata']['name']
+    config_map = generated(monitor, CONFIG_MAP, volume['configMap']['name'])
     return tomllib.loads(config_map['data'][mount['subPath']])['global']
 
 
@@ -437,8 +443,7 @@ def server_files(monitor: Recorder) -> dict[str, Placed]:
     """The configuration and the client's secret, where the pod mounts them and as the kubelet writes them."""
     (path,) = [it['value'] for it in env(monitor) if it['name'] == 'CONTINUWUITY_CONFIG']
     mount, volume = volume_at(monitor, path)
-    config_map = the_one(monitor, CONFIG_MAP)
-    assert volume['configMap']['name'] == config_map['metadata']['name']
+    config_map = generated(monitor, CONFIG_MAP, volume['configMap']['name'])
     secret_file = oidc_config(monitor)['client_secret_file']
     _, secret_volume = volume_at(monitor, secret_file.rsplit('/', 1)[0])
     context = pod_of(monitor)['spec']['securityContext']

@@ -148,6 +148,7 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     application_namespace,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
 )
@@ -366,11 +367,10 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
             constraints=self.constraints & self.derived.constraints & self.media.constraints & GPU_HOLD,
             opts=in_namespace,
         )
-        # Autonamed, so a change to either file is a new ConfigMap, and the
-        # Deployment that names it rolls.
-        self.network = k8s.core.v1.ConfigMap(
+        # The merge writes it into the server's configuration at the pod's start.
+        self.network = immutable_config_map(
             f'{name}-network',
-            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=namespace),
+            namespace=namespace,
             data={_RENDERED: rendered, _MERGE: templates.load(__name__, _MERGE_SOURCE)},
             opts=self.child_opts(),
         )

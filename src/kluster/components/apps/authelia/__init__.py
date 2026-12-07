@@ -172,6 +172,7 @@ from kluster.lib.k8s import (
     PortedSecret,
     Resources,
     application_namespace,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
     sealed_value,
@@ -686,9 +687,16 @@ def _data_volume(storage: Claim) -> k8s.core.v1.VolumeArgs:
 
 
 def _server(
-    image: ImagePin, secrets: pulumi.Input[str], config_secrets: pulumi.Input[str], storage: Claim
+    image: ImagePin,
+    config: pulumi.Input[str],
+    secrets: pulumi.Input[str],
+    config_secrets: pulumi.Input[str],
+    storage: Claim,
 ) -> k8s.core.v1.PodSpecArgs:
-    """The server's pod: Authelia, reading its configuration, its Secrets and its claim, placed where the claim is."""
+    """The server's pod: Authelia, reading its configuration, its Secrets and its claim, placed where the claim is.
+
+    `config` is the name of the ConfigMap holding the configuration.
+    """
     files = {key: f'{_SECRETS_DIRECTORY}/{key}' for key in SECRETS.keys}
     (storage_key,) = conventions.sealed.AUTHELIA_STORAGE_KEY.keys
     files[storage_key] = f'{_STORAGE_KEY_DIRECTORY}/{storage_key}'
@@ -764,7 +772,7 @@ def _server(
         security_context=restricted_pod(AUTHELIA_USER, fs_group=AUTHELIA_USER),
         containers=[container],
         volumes=[
-            k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=NAME)),
+            k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
             _secret_volume('secrets', secrets),
             _secret_volume('config-secrets', config_secrets),
             _secret_volume('storage-key', conventions.sealed.AUTHELIA_STORAGE_KEY.name),
@@ -1002,11 +1010,9 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         self.storage_key = sealed_value(
             f'{name}-storage-key', conventions.sealed.AUTHELIA_STORAGE_KEY, ciphertext=storage_key, opts=behind
         )
-        self.config = k8s.core.v1.ConfigMap(
-            name,
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=NAME, namespace=namespace),
-            data={_CONFIG_FILE: configuration},
-            opts=self.child_opts(),
+        # The server reads its configuration at its start.
+        self.config = immutable_config_map(
+            name, namespace=namespace, data={_CONFIG_FILE: configuration}, opts=self.child_opts()
         )
         self.data = claim(
             f'{name}-storage',
@@ -1029,8 +1035,8 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=NAME,
                 namespace=namespace,
-                # Reloader rolls the pod when its configuration or a Secret it
-                # reads changes; the server reads them only at its start.
+                # Reloader rolls the pod when the sealing controller updates a
+                # Secret it reads; the server reads them only at its start.
                 annotations={'reloader.stakater.com/auto': 'true'},
             ),
             spec=k8s.apps.v1.DeploymentSpecArgs(
@@ -1044,7 +1050,13 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                     metadata=k8s.meta.v1.ObjectMetaArgs(
                         labels={**LABELS, **conventions.MAIL_SENDER_LABEL}, annotations=dict(self.data.pod_annotations)
                     ),
-                    spec=_server(image, self.secrets.metadata.name, self.config_secrets.metadata.name, self.data),
+                    spec=_server(
+                        image,
+                        self.config.metadata.name,
+                        self.secrets.metadata.name,
+                        self.config_secrets.metadata.name,
+                        self.data,
+                    ),
                 ),
             ),
             opts=self.child_opts(depends_on=[self.storage_key]),

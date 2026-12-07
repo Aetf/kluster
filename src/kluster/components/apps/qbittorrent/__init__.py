@@ -105,6 +105,7 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     application_namespace,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
     sealed_value,
@@ -327,11 +328,10 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
             constraints=self.constraints & self.export.constraints,
             opts=in_namespace,
         )
-        # Autonamed, so a change to either file is a new ConfigMap, and the
-        # Deployment that names it rolls.
-        self.settings = k8s.core.v1.ConfigMap(
+        # The merge writes it into the server's profile at the pod's start.
+        self.settings = immutable_config_map(
             f'{name}-settings',
-            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=namespace),
+            namespace=namespace,
             data={_OWNED: owned, _MERGE: templates.load(__name__, _MERGE)},
             opts=self.child_opts(),
         )

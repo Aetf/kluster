@@ -2,8 +2,8 @@
 
 One run declares every application component the installation defines, and
 beside it the `k8s-base` program as its stack file holds it, for the
-monitoring stores' values. What the run declares is derived from the
-package tree: each package directly under `kluster.components.apps` that
+monitoring stores' values and the node check's pod. What the run declares is
+derived from the package tree: each package directly under `kluster.components.apps` that
 defines an application component, or a function returning one, has a helper
 module `tests/apps_<package>.py`, whose `declared()` declares the package's
 components with the rows, pins and ciphertexts the package's test module
@@ -38,6 +38,11 @@ whichever component it is:
 -   a pod that serves a client of the portal reaches the issuer's name at the
     issuer's addresses.
 
+Both runs are under the autonaming monitor, and a workload's pod in either
+names each ConfigMap it reads by the name the provider generates for one the
+run declares immutable with no stated name (style/pulumi.md, "Resources and
+their contents").
+
 Literals written here are the upstream projects' contracts: the key the GPU's
 device plugin offers, Kubernetes' and CloudNativePG's field names, VolSync's.
 """
@@ -56,7 +61,7 @@ import component_census
 import pytest
 import pytest_asyncio
 from k8s_base_installation import Run, applied
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable, schedulable_among, selected
 from sso_portal import ISSUER
 
@@ -71,6 +76,8 @@ from kluster.lib.k8s import Constraints
 from putils import Component
 
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
+STATEFUL_SET = 'kubernetes:apps/v1:StatefulSet'
+DAEMON_SET = 'kubernetes:apps/v1:DaemonSet'
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 VOLUME = 'kubernetes:core/v1:PersistentVolume'
@@ -265,7 +272,7 @@ class Program:
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def program() -> Program:
     """Every application component, each declared by its application's helper module, in one run."""
-    monitor = await run_with(Recorder(), stack='apps')
+    monitor = await run_with(Autonaming(), stack='apps')
     declared: dict[Application, Sequence[Component]] = {}
     async with declaring():
         for application in applications():
@@ -773,3 +780,77 @@ def _store(run: Run, store: str) -> dict[str, Any]:
         return run.values(MONITORING_CHART)['vmsingle']['spec']
     (history,) = [it.inputs for it in run.monitor.of_type(VM_SINGLE)]
     return history['spec']
+
+
+#: The workloads whose pods run for as long as the workload does.
+WORKLOADS = (DEPLOYMENT, STATEFUL_SET, DAEMON_SET)
+
+
+def config_maps_named(spec: Mapping[str, Any]) -> set[str]:
+    """Every ConfigMap a pod spec names: a volume's, whole or projected, and a source of a container's environment."""
+    containers = [*spec.get('initContainers', []), *spec['containers']]
+    sources = [
+        source
+        for volume in spec.get('volumes', [])
+        for source in (volume, *volume.get('projected', {}).get('sources', []))
+    ]
+    return (
+        {source['configMap']['name'] for source in sources if 'configMap' in source}
+        | {
+            it['configMapRef']['name']
+            for container in containers
+            for it in container.get('envFrom', [])
+            if 'configMapRef' in it
+        }
+        | {
+            it['valueFrom']['configMapKeyRef']['name']
+            for container in containers
+            for it in container.get('env', [])
+            if 'configMapKeyRef' in it.get('valueFrom', {})
+        }
+    )
+
+
+def by_generated_name(monitor: Recorder) -> set[tuple[str, str]]:
+    """Each ConfigMap the run declares immutable with no stated name, by its namespace and the name the provider generates for it."""
+    return {
+        (it.inputs['metadata']['namespace'], f'{it.name}-{AUTONAME_SUFFIX}')
+        for it in monitor.of_type(CONFIG_MAP)
+        if 'name' not in it.inputs['metadata'] and it.inputs.get('immutable') is True
+    }
+
+
+def test_each_configmap_a_workloads_pod_names_is_one_the_run_declares_immutable_under_a_generated_name(
+    program: Program, applied: Run
+) -> None:
+    """A workload's pod reaches the configuration the program writes for it by the name the provider generates, so a change of content rolls it inside the run.
+
+    The rule is style/pulumi.md's, under "Resources and their contents". Read
+    over the pod template of every Deployment, StatefulSet and DaemonSet of
+    both runs, the `k8s-base` program's node check among them, whichever of
+    its containers reads the ConfigMap: an init container runs at the pod's
+    start alone, and what one merges into the server's configuration is what
+    the server then runs on. Both runs are under the autonaming monitor, so a
+    ConfigMap the program declares with no stated name is named as the
+    provider would name it, and the relation is positive: a pod that names it
+    by anything else, such as the literal a stated name left behind, names no
+    ConfigMap of the run, and neither does a pod that names one the program
+    declares under a stated name, or declares mutable.
+    """
+    runs = {'apps': program.monitor, 'k8s-base': applied.monitor}
+    named = {
+        label: {
+            (it.inputs['metadata']['namespace'], it.inputs['metadata']['name'], config_map)
+            for typ in WORKLOADS
+            for it in monitor.of_type(typ)
+            for config_map in config_maps_named(it.inputs['spec']['template']['spec'])
+        }
+        for label, monitor in runs.items()
+    }
+    unnamed = {
+        label: sorted(it for it in named[label] if (it[0], it[2]) not in by_generated_name(runs[label]))
+        for label in runs
+    }
+
+    assert all(named.values()), named
+    assert unnamed == {label: [] for label in runs}

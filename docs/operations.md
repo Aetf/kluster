@@ -4011,8 +4011,11 @@ is known to refuse a request that carries no session.
 5. **`FAILED — answered 302 <address>`, to anywhere but the portal.**
    Either something other than the portal answered, or the portal sends
    a browser to a name other than the one the canary requests: compare
-   `session.cookies[].authelia_url` in the `ConfigMap` named `authelia`
-   with the CronJob's `CANARY_PORTAL`.
+   `session.cookies[].authelia_url` in the `ConfigMap` that the `config`
+   volume of the `authelia` Deployment names, whose name
+   `mise x -- kubectl -n serving-system get deploy authelia -o jsonpath='{.spec.template.spec.volumes[?(@.name=="config")].configMap.name}'`
+   prints and `mise x -- kubectl -n serving-system get configmap <name> -o yaml`
+   shows, with the CronJob's `CANARY_PORTAL`.
 6. **`FAILED — no answer from <address>`.** curl's own error is the
    line above it. A refused or timed-out connection is the Gateway's
    address on the run's node:

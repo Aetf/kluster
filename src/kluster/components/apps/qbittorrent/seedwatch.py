@@ -55,7 +55,13 @@ from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose
 from kluster.components.apps.storage import Claim, NasClaim, SpotRestoreImages, backed, claim, nas_claim
 from kluster.conventions.routes import Exposure, Proxied, Route
-from kluster.lib.k8s import ApplicationNamespace, Ciphertext, restricted_container, restricted_pod
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    Ciphertext,
+    immutable_config_map,
+    restricted_container,
+    restricted_pod,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -255,13 +261,9 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
             constraints=self.constraints & self.downloads.constraints,
             opts=in_namespace,
         )
-        # Autonamed, so a change to the policy is a new ConfigMap, and the
-        # Deployment that names it rolls.
-        self.policy = k8s.core.v1.ConfigMap(
-            f'{name}-policy',
-            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=in_namespace_name),
-            data={'config.toml': rendered},
-            opts=self.child_opts(),
+        # The reconciler reads its policy at its start.
+        self.policy = immutable_config_map(
+            f'{name}-policy', namespace=in_namespace_name, data={'config.toml': rendered}, opts=self.child_opts()
         )
         self.deployment = k8s.apps.v1.Deployment(
             name,
