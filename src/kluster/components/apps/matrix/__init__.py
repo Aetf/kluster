@@ -38,9 +38,6 @@ retries it.
 The image is built from scratch and names no user, so the pod states a
 numeric one, as `restricted` requires (rfc-008 §10.2). It writes nothing
 outside its claim, so its root filesystem is read-only. It sends no mail.
-
-**The land streams the legacy claim in through a receiver** (`receiver`), a
-migration layer of the component's own, described where it is declared below.
 """
 
 from __future__ import annotations
@@ -63,7 +60,6 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Cpu,
-    Estimate,
     Legacy,
     LegacyNode,
     Memory,
@@ -87,7 +83,6 @@ __all__ = (
     'NAMESPACE',
     'OIDC',
     'PORT',
-    'RECEIVE',
     'REDIRECT_PATH',
     'SERVER_NAME',
     'Matrix',
@@ -232,18 +227,6 @@ def server_configuration(client: conventions.sso.Client, *, issuer: str) -> str:
     )
 
 
-#: Who a pod of the homeserver's runs as: the server's user, which owns the
-#: claim's files, and the group the client secret's file is readable by.
-_POD_SECURITY = restricted_pod(MATRIX_USER, fs_group=MATRIX_USER)
-
-
-def _data_volume(claim_name: pulumi.Input[str]) -> k8s.core.v1.VolumeArgs:
-    return k8s.core.v1.VolumeArgs(
-        name='data',
-        persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(claim_name=claim_name),
-    )
-
-
 def _server(
     image: ImagePin, oidc_secret: pulumi.Input[str], data: Claim, issuer: conventions.sso.Issuer
 ) -> k8s.core.v1.PodSpecArgs:
@@ -306,7 +289,9 @@ def _server(
         enable_service_links=False,
         **data.constraints.pod_fields(),
         host_aliases=issuer_aliases(issuer),
-        security_context=_POD_SECURITY,
+        # The server's user, which owns the claim's files, and the group the
+        # client secret's file is readable by.
+        security_context=restricted_pod(MATRIX_USER, fs_group=MATRIX_USER),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=NAME)),
@@ -319,74 +304,13 @@ def _server(
                     default_mode=0o440,
                 ),
             ),
-            _data_volume(data.claim.metadata.name),
-        ],
-    )
-
-
-# -- the receiving layer ---------------------------------------------------------
-#
-# The land streams the legacy server's claim into this one, after the legacy
-# server has stopped (rfc-008 §5.3), through a pod that mounts the claim. The
-# stream's two ends, from the legacy claim's directory to this claim's mount:
-#
-#     tar -c -C <legacy claim> . |
-#         kubectl exec -i -n matrix deploy/matrix -- tar -x --strip-components=1 -C /data
-#
-# The receiving end is `RECEIVE`. `--strip-components=1` drops the stream's `./`, which is root's: the claim's
-# own directory is root's too, and the receiver, which is not root, can set
-# neither its time nor its mode, so extracting `./` fails the stream. The
-# server's image has no shell and no `tar`, and the server started on an empty
-# claim creates a database of its own there, so under `receiver` the
-# Deployment runs a receiver in the server's place: an idle container of an
-# image that has `tar`, mounting the claim where the server does. A second
-# merge, without `receiver`, starts the server on what was streamed. The
-# receiver is a running pod with the server's constraints, never zero replicas,
-# since the land execs the stream into it. It runs as the server's user, so
-# what it extracts is the server's to write, whoever owned it before.
-#
-# The layer is everything in this module and in `tests/test_apps_matrix.py`
-# that names the receiver. Today that is the `receiver` parameter of `Matrix`,
-# `_receiver`, `_RECEIVER_COMMAND` and `RECEIVE` here, with its entry in
-# `__all__`, and the cases, fixture and
-# constants under "the receiving layer" there. It goes with Wave A2's cut, once
-# the server has started on the streamed claim, since nothing streams into it
-# after that (rfc-008 §10.3, slice 32).
-
-#: What the receiver runs: nothing, until the land execs `tar` beside it.
-_RECEIVER_COMMAND = ('sleep', 'infinity')
-
-#: What the land execs in the receiver, reading the stream on its standard
-#: input: `tar -c -C <legacy claim> .` at the other end.
-RECEIVE = ('tar', '-x', '--strip-components=1', '-C', DATA)
-
-
-def _receiver(image: ImagePin, data: Claim) -> k8s.core.v1.PodSpecArgs:
-    """The receiver's pod: an idle container of `image`, mounting the claim at `DATA`, placed and run as the server is."""
-    container = k8s.core.v1.ContainerArgs(
-        name='receiver',
-        image=str(image),
-        command=list(_RECEIVER_COMMAND),
-        resources=Resources(
-            Memory(request=32, limit=128),
-            Cpu(request=10, limit=1000),
-            Estimate(
-                "no reading covers it; authelia's receiver, the nearest reading, was throttled for 75 % "
-                'of its CFS periods at 100m while `tar -x` wrote. The stream runs while the legacy server is '
-                "stopped, so a throttled receiver lengthens the outage. Its memory is `tar`'s own, with the pages "
-                'it writes, which are reclaimable, under the limit'
+            k8s.core.v1.VolumeArgs(
+                name='data',
+                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
+                    claim_name=data.claim.metadata.name
+                ),
             ),
-        ).requirements(),
-        security_context=restricted_container(),
-        volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA)],
-    )
-    return k8s.core.v1.PodSpecArgs(
-        automount_service_account_token=False,
-        enable_service_links=False,
-        **data.constraints.pod_fields(),
-        security_context=_POD_SECURITY,
-        containers=[container],
-        volumes=[_data_volume(data.claim.metadata.name)],
+        ],
     )
 
 
@@ -403,12 +327,9 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
     `oidc` is the ciphertext `kluster.lib.k8s.sealed_ciphertext` reads for the
     ported client Secret, `OIDC`, and `writer_key` the ciphertext of the
     namespace's sealed writer key, which the claim's backups carry, and
-    `spot_restore` the images their weekly drill runs. `fronts`
-    is what the program read for `expose`. `receiver`, while
-    the land streams the claim in, is the pin of an image with `tar` that runs
-    in the server's place (the receiving layer, above). The providers arrive
-    in `opts`: the Kubernetes provider for the cluster's objects and the
-    Cloudflare one for its record.
+    `spot_restore` the images their weekly drill runs. `fronts` is what the
+    program read for `expose`. The providers arrive in `opts`: the Kubernetes
+    provider for the cluster's objects and the Cloudflare one for its record.
     """
 
     namespace: ApplicationNamespace
@@ -430,7 +351,6 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
         writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
         fronts: Fronts,
-        receiver: ImagePin | None = None,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         configuration = server_configuration(client, issuer=issuer.url)
@@ -486,9 +406,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
                     metadata=k8s.meta.v1.ObjectMetaArgs(
                         labels=dict(LABELS), annotations=dict(self.data.pod_annotations)
                     ),
-                    spec=_server(image, self.oidc.metadata.name, self.data, issuer)
-                    if receiver is None
-                    else _receiver(receiver, self.data),
+                    spec=_server(image, self.oidc.metadata.name, self.data, issuer),
                 ),
             ),
             opts=self.child_opts(),

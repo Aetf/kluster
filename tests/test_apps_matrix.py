@@ -41,10 +41,9 @@ from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, req
 from pulumi import runtime
 
 from kluster import conventions
-from kluster.components.apps.matrix import NAMESPACE, OIDC, RECEIVE, Matrix, delegation, server_configuration
+from kluster.components.apps.matrix import NAMESPACE, OIDC, Matrix, delegation, server_configuration
 from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX, claim_name
 from kluster.conventions.routes import Exposure
-from kluster.lib.versions import ImagePin
 
 NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
@@ -75,9 +74,7 @@ class Generating(Recorder):
         return {'result': 'generated-in-state'} if args.typ == PASSWORD else {}
 
 
-def declare(
-    *, exposure: Exposure = EXPOSURE, client: conventions.sso.Client = CLIENT, receiver: ImagePin | None = None
-) -> Matrix:
+def declare(*, exposure: Exposure = EXPOSURE, client: conventions.sso.Client = CLIENT) -> Matrix:
     return Matrix(
         'matrix',
         exposure=exposure,
@@ -88,7 +85,6 @@ def declare(
         writer_key=WRITER_KEY,
         spot_restore=SPOT_RESTORE,
         fronts=FRONTS,
-        receiver=receiver,
     )
 
 
@@ -550,116 +546,3 @@ def test_the_pinned_server_starts_and_signs_in_through_the_issuer_as_the_census_
     assert query['client_id'] == [PLAINTEXT['oidc_client_id']]
     assert query['redirect_uri'][0] in conventions.sso.redirect_uris(CLIENT)
     assert set(query['scope'][0].split()) == {scope.value for scope in CLIENT.scopes}
-
-
-# -- the receiving layer ---------------------------------------------------------
-
-#: The pin the receiver is declared with here, unlike the server's.
-RECEIVER = ImagePin('registry.example.invalid/receiver', 'v9.9.9', f'sha256:{"f" * 64}')
-
-
-@pytest_asyncio.fixture(scope='module', loop_scope='module')
-async def receiving() -> Recorder:
-    """The homeserver declared with a receiver in the server's place, as the land declares it while it streams."""
-    monitor = await run_with(Generating(), stack='apps')
-    async with declaring():
-        _ = declare(receiver=RECEIVER)
-    return monitor
-
-
-def claim_at(monitor: Recorder, path: str) -> str:
-    """The claim the pod's one container mounts at `path`."""
-    _, volume = volume_at(monitor, path)
-    return volume['persistentVolumeClaim']['claimName']
-
-
-def test_while_receiving_no_container_runs_the_server(receiving: Recorder) -> None:
-    """The server started on the claim would create a database of its own there, beside what is streamed in."""
-    spec = pod_of(receiving)['spec']
-    images = [it['image'] for it in (*spec['containers'], *spec.get('initContainers', []))]
-
-    assert images == [str(RECEIVER)]
-
-
-def test_the_receiver_mounts_the_claim_where_the_server_reads_its_database(
-    homeserver: Recorder, receiving: Recorder
-) -> None:
-    database = configuration(homeserver)['database_path']
-
-    assert claim_at(receiving, database) == claim_at(homeserver, database)
-
-
-def test_the_receiver_runs_as_the_server_and_is_placed_as_the_server(homeserver: Recorder, receiving: Recorder) -> None:
-    """What it extracts is the server's to write, and the claim binds where the server is placed.
-
-    The claim binds to the node its first consumer is scheduled on, so the
-    receiver is a running pod with the server's constraints, never zero
-    replicas.
-    """
-    server = pod_of(homeserver)['spec']
-    receiver = pod_of(receiving)['spec']
-
-    for field in ('runAsUser', 'runAsGroup'):
-        assert receiver['securityContext'][field] == server['securityContext'][field]
-    for key in ('affinity', 'tolerations', 'priorityClassName'):
-        assert receiver.get(key) == server.get(key), key
-    assert the_one(receiving, DEPLOYMENT)['spec']['replicas'] == 1
-
-
-def test_the_receiver_meets_restricted_and_carries_limits(receiving: Recorder) -> None:
-    spec = pod_of(receiving)['spec']
-    context = spec['securityContext']
-    container = container_of(receiving)
-
-    assert context['runAsNonRoot'] is True
-    assert context['runAsUser'] == int(context['runAsUser']) > 0
-    assert context['seccompProfile'] == {'type': 'RuntimeDefault'}
-    assert container['securityContext']['allowPrivilegeEscalation'] is False
-    assert container['securityContext']['capabilities'] == {'drop': ['ALL']}
-    assert {'cpu', 'memory'} <= container['resources']['limits'].keys()
-
-
-#: The pin the land hands the receiver: the static site's stock server, which
-#: has `tar` and `sleep` and is pulled in the same wave.
-RECEIVER_PIN = 'static-site'
-
-#: Why the receiver's case needs podman.
-RECEIVER_WHY = 'the receiver is run from the image the land hands it with it'
-
-
-def legacy_stream() -> bytes:
-    """What `tar -c -C <legacy claim> .` writes for a claim holding one file in one directory, every member root's."""
-    stream = io.BytesIO()
-    with tarfile.open(fileobj=stream, mode='w') as tar:
-        for path in ('./', './db/'):
-            member = tarfile.TarInfo(path)
-            member.type, member.mode, member.uid, member.gid = tarfile.DIRTYPE, 0o755, 0, 0
-            tar.addfile(member)
-        content = b'MANIFEST-000001\n'
-        member = tarfile.TarInfo('./db/CURRENT')
-        member.size, member.mode, member.uid, member.gid = len(content), 0o600, 0, 0
-        tar.addfile(member, io.BytesIO(content))
-    return stream.getvalue()
-
-
-def test_the_pinned_receiver_idles_and_extracts_the_lands_stream_as_the_servers_user(receiving: Recorder) -> None:
-    """The land's stream, root's files from the legacy claim, lands on the claim as the server's to read and write.
-
-    The stream is the whole legacy directory, `./` first, read by the command
-    the land execs (`RECEIVE`); it lands under the claim's mount.
-    """
-    require_podman(RECEIVER_WHY)
-    reference = pulled(pinned(RECEIVER_PIN))
-    name = f'kluster-test-matrix-receiver-{uuid.uuid4().hex[:12]}'
-    user = int(pod_of(receiving)['spec']['securityContext']['runAsUser'])
-    data = data_mount(receiving)['mountPath']
-
-    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        _ = podman(*as_the_pod(receiving, name, reference, network='none'))
-        _ = podman('start', name)
-        _ = podman('exec', '-i', name, *RECEIVE, input=legacy_stream())
-        owned = podman('exec', name, 'stat', '-c', '%u %a', f'{data}/db/CURRENT')
-        running = podman('inspect', '--format', '{{.State.Running}}', name)
-
-    assert owned.split() == [str(user), '600']
-    assert running.strip() == 'true'

@@ -35,9 +35,6 @@ requires (rfc-008 §10.2): the image's own `node`. Its root filesystem is
 read-only, and the server writes to its receipts' claim and to two empty
 directories: Next.js's image cache, and `/tmp`, where each upload is staged
 before it is resized into the receipts. It sends no mail.
-
-**The land recovers the database from the legacy store** (`RECOVERY_KEY`), a
-migration layer of the component's own, described where it is declared below.
 """
 
 from __future__ import annotations
@@ -50,7 +47,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
-from kluster.components.apps.database import API_CLIENTS, Drill, Recovery, database
+from kluster.components.apps.database import API_CLIENTS, Drill, database
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
 from kluster.conventions.routes import Exposure
@@ -81,7 +78,6 @@ __all__ = (
     'NAMESPACE',
     'OIDC_NAME',
     'PORT',
-    'RECOVERY_KEY',
     'REDIRECT_PATH',
     'SPLITPRO_USER',
     'SplitPro',
@@ -186,13 +182,12 @@ _TMP = '/tmp'
 _LEGACY_OVER = 'the 30 days to 2026-12-05 11:03Z'
 _LEGACY_IN = "the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`"
 
-#: What the database's instance asks for and is held to, in the instance,
-#: the drill's recovered one and the recovery at the land alike. Its working
-#: set is PostgreSQL's default 128 MB of `shared_buffers`, shared memory the
-#: kernel does not reclaim, and about 60 MiB of backends above it, so the
-#: request is the working set rather than the resident memory. Its CPU is a
-#: few millicores; the limit is for the replay of WAL, in the recovery from
-#: the legacy store at the land and in a crash recovery.
+#: What the database's instance asks for and is held to, in the instance and
+#: the drill's recovered one alike. Its working set is PostgreSQL's default
+#: 128 MB of `shared_buffers`, shared memory the kernel does not reclaim, and
+#: about 60 MiB of backends above it, so the request is the working set rather
+#: than the resident memory. Its CPU is a few millicores; the limit is for the
+#: replay of WAL, in the drill's recovery and in a crash recovery.
 _DATABASE_RESOURCES = Resources(
     Memory(request=192, limit=384),
     Cpu(request=10, limit=500),
@@ -350,48 +345,6 @@ def _server(
     )
 
 
-# -- the recovery layer ----------------------------------------------------------
-#
-# The land recovers the database once from the legacy store, where the legacy
-# cluster archived under its `Cluster`'s name, with the legacy Secret's
-# service-account key ported as it is (rfc-008 §4.3). After the recovery the
-# database archives to the backup bucket, and nothing reads the legacy store.
-#
-# The layer is everything in this module and in `tests/test_apps_splitpro.py`
-# that names the recovery. Today that is `RECOVERY_KEY` with its entry in
-# `__all__`, the import of `Recovery`, `_RECOVERY_DATA_KEY`, `_LEGACY_STORE`,
-# `_LEGACY_SERVER` and
-# `_recovery` here, the module docstring's last paragraph, and the
-# `recovery_key` parameter of `SplitPro` with its sentence in the class's
-# docstring and the `recovery` it hands `database`; and there
-# the import of `RECOVERY_KEY`, `OBJECT_STORE`, `RECOVERY_CIPHERTEXT`, the
-# `recovery_key` its `declare` hands and the cases under "the recovery layer". It goes with Wave A2's
-# cut, slice 32 (rfc-008 §10.3), once the database has archived a base backup
-# of its own. The `Cluster`'s `bootstrap` and `externalClusters` change with
-# it, which that slice's preview shows.
-
-#: The legacy Secret holding the service account's key that reads the legacy
-#: store, ported as it is.
-RECOVERY_KEY = PortedSecret(name='splitpro-db', namespace=NAMESPACE, keys=('gcs_credentials',))
-(_RECOVERY_DATA_KEY,) = RECOVERY_KEY.keys
-
-#: The store the legacy database archives to, and the legacy `Cluster`'s
-#: name, which Pulumi suffixed and which the legacy archive is kept under as
-#: its server name.
-_LEGACY_STORE = 'gs://splitpro-postgresql-backup'
-_LEGACY_SERVER = 'splitpro-db-61dcba6a'
-
-
-def _recovery(recovery_key: Ciphertext) -> Recovery:
-    """The legacy store the database recovers from once, read with the ported key."""
-    return Recovery(
-        destination_path=_LEGACY_STORE,
-        server_name=_LEGACY_SERVER,
-        key=_RECOVERY_DATA_KEY,
-        ciphertext=recovery_key.of(RECOVERY_KEY)[_RECOVERY_DATA_KEY],
-    )
-
-
 # -- the component ---------------------------------------------------------------
 
 
@@ -404,9 +357,8 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
     at the issuer's addresses (`issuer_aliases`). `image` is the pin the server
     runs, `database_image` the `pg_cron` operand its database runs and
     `drill_image` the restore drill's. `auth` is the ciphertext
-    `kluster.lib.k8s.sealed_ciphertext` reads for the ported Secret, `AUTH`;
-    `recovery_key` the one it reads for `RECOVERY_KEY`, which the recovery
-    layer reads (above). `database_writer_key` and `receipts_writer_key` are
+    `kluster.lib.k8s.sealed_ciphertext` reads for the ported Secret, `AUTH`.
+    `database_writer_key` and `receipts_writer_key` are
     the ciphertexts of the namespace's sealed writer keys of the barman family,
     which the database's archive is written with, and of the VolSync family,
     which the receipts' backups are; `spot_restore` is the images those
@@ -432,7 +384,6 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
         database_image: ImagePin,
         drill_image: ImagePin,
         auth: Ciphertext,
-        recovery_key: Ciphertext,
         database_writer_key: Ciphertext,
         receipts_writer_key: Ciphertext,
         spot_restore: SpotRestoreImages,
@@ -466,7 +417,6 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             writer_key=database_writer_key,
             drill=Drill(table=_DRILL_TABLE, extensions=(_PG_CRON,)),
             drill_image=drill_image,
-            recovery=_recovery(recovery_key),
             shared_preload_libraries=(_PG_CRON,),
             parameters=_PARAMETERS,
             post_init_application_sql=APPLICATION_SQL,

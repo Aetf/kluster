@@ -43,7 +43,6 @@ __all__ = (
     'caa',
     'cname',
     'mx',
-    'srv',
     'txt',
     'zone_records',
 )
@@ -76,8 +75,8 @@ class Record:
     ttl: int = TTL_AUTO
     priority: int | None = None
     data: Mapping[str, str | int] | None = None
-    """Structured payload for the types Cloudflare does not take as a content
-    string (SRV, CAA)."""
+    """Structured payload for a type Cloudflare does not take as a content
+    string: CAA."""
     comment: str = ''
     key: str = ''
     """State identity; defaults to label and type, which is unique for most."""
@@ -158,22 +157,6 @@ def mx(label: str, target: str, priority: int, *, ttl: int = TTL_AUTO, comment: 
         ttl=ttl,
         comment=comment,
         key=f'mx-{target.rstrip(".").split(".")[0].lower()}',
-    )
-
-
-def srv(label: str, *, priority: int, weight: int, port: int, target: str, comment: str = '') -> Record:
-    # The priority goes at the top level as well as in `data`: Cloudflare reads
-    # an SRV record's priority back in both places (the SRV example response in
-    # developers.cloudflare.com/dns/manage-dns-records/reference/dns-record-types/),
-    # and the provider's top-level `priority` is "Required for MX, SRV and URI
-    # records". Declared in `data` alone, the top-level field differs from the
-    # read-back on every refresh.
-    return Record(
-        label=label,
-        type='SRV',
-        priority=priority,
-        data={'priority': priority, 'weight': weight, 'port': port, 'target': target},
-        comment=comment,
     )
 
 

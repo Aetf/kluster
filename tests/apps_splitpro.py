@@ -8,12 +8,7 @@ import sso_portal
 from exposure_fronts import FRONTS
 
 from kluster import conventions
-from kluster.components.apps.splitpro import (
-    AUTH,
-    NAMESPACE,
-    RECOVERY_KEY,
-    SplitPro,
-)
+from kluster.components.apps.splitpro import AUTH, NAMESPACE, SplitPro
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.conventions.routes import PROXIED, Exposure, Held, Route
 from kluster.lib.k8s import Ciphertext
@@ -24,7 +19,7 @@ from putils import Component
 (CLIENT,) = [client for client in conventions.sso.CLIENTS if client.name == 'splitpro']
 
 #: The route row the server is declared with: its client's host, behind the
-#: proxy, held as the land declares it.
+#: proxy, held, so it publishes no record.
 EXPOSURE = Exposure(routes=(Held(Route(CLIENT.host, internet=PROXIED)),))
 
 #: The pins it is declared with here: references that are no published image,
@@ -40,8 +35,6 @@ CIPHERTEXT_DATA = {
     'oidc_client_secret': 'sealed-client-secret',
 }
 CIPHERTEXT = Ciphertext(AUTH, CIPHERTEXT_DATA)
-RECOVERY_DATA = {'gcs_credentials': 'sealed-service-account-key'}
-RECOVERY_CIPHERTEXT = Ciphertext(RECOVERY_KEY, RECOVERY_DATA)
 DATABASE_WRITER_KEY_DATA = {'AWS_ACCESS_KEY_ID': 'sealed-barman-id', 'AWS_SECRET_ACCESS_KEY': 'sealed-barman-secret'}
 DATABASE_WRITER_KEY = Ciphertext(
     conventions.sealed.writer_key(NAMESPACE, conventions.BackupFamily.BARMAN), DATABASE_WRITER_KEY_DATA
@@ -74,7 +67,6 @@ def declared() -> Sequence[Component]:
             database_image=DATABASE_IMAGE,
             drill_image=DRILL_IMAGE,
             auth=CIPHERTEXT,
-            recovery_key=RECOVERY_CIPHERTEXT,
             database_writer_key=DATABASE_WRITER_KEY,
             receipts_writer_key=RECEIPTS_WRITER_KEY,
             spot_restore=SPOT_RESTORE,

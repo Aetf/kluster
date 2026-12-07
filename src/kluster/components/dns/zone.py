@@ -120,18 +120,11 @@ def dns_record(
 
 
 def _data(record: Record) -> cloudflare.DnsRecordDataArgs | None:
-    """The structured payload, for the two record types that need one."""
+    """The structured payload, for the record type that needs one."""
     if record.data is None:
         return None
     fields = record.data
     match record.type:
-        case 'SRV':
-            return cloudflare.DnsRecordDataArgs(
-                priority=int(fields['priority']),
-                weight=int(fields['weight']),
-                port=int(fields['port']),
-                target=str(fields['target']),
-            )
         case 'CAA':
             return cloudflare.DnsRecordDataArgs(
                 flags=int(fields['flags']),
