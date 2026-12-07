@@ -26,6 +26,7 @@ class is installed behind this component too.
 
 from __future__ import annotations
 
+import datetime as dt
 import ipaddress
 from collections.abc import Sequence
 from typing import Any
@@ -202,7 +203,13 @@ def chart_values() -> dict[str, Any]:
         'rollOutCiliumPods': True,
         'prometheus': {'enabled': True},
         'operator': {'rollOutPods': True, 'prometheus': {'enabled': True}},
-        'envoy': {'rollOutPods': True, 'prometheus': {'enabled': True}},
+        'envoy': {
+            'rollOutPods': True,
+            'prometheus': {'enabled': True},
+            # The chart's default, stated so that a moved default cannot pass
+            # a backend's timeouts held above it (cluster-infra.md §2).
+            'idleTimeoutDurationSeconds': conventions.GATEWAY_UPSTREAM_IDLE_TIMEOUT // dt.timedelta(seconds=1),
+        },
         'hubble': {
             'metrics': {'enabled': list(HUBBLE_METRICS)},
             'relay': {'enabled': False},

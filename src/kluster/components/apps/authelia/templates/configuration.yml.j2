@@ -5,6 +5,21 @@
 
 server:
   address: {{ address | tojson }}
+  # Each wait outlasts the hold of the Gateways' Envoy on a connection that
+  # carries no request (`conventions.GATEWAY_UPSTREAM_IDLE_TIMEOUT`,
+  # cluster-infra.md §2), so Envoy closes first, and the server reads that
+  # close as an end of file, which ends the connection with nothing logged.
+  # `read` is the wait for a connection's first request, timed from the
+  # accept, and the server answers a connection still silent at its end `408`
+  # and logs it at error level; `idle` is the wait for each later request.
+  # `read` also bounds the rest of a request that has begun; Envoy sends a
+  # request's headers whole, so only a body sent slowly through the portal's
+  # own route waits that long. (fasthttp v1.62.0, which Authelia v4.39.4
+  # builds against: `server.go` L2245-2252, L2293-2296 and L2367-2386;
+  # Authelia's `internal/server/handlers.go` L62-94.)
+  timeouts:
+    read: {{ request_wait | tojson }}
+    idle: {{ request_wait | tojson }}
   # A forward-auth request carries the request's own headers, the session
   # cookie among them; the default buffer answers a large one with a 431.
   buffers:
