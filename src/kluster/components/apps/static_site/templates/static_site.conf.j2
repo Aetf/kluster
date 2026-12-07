@@ -36,6 +36,15 @@ server {
     server_name {{ server.names | join(' ') }};
     root {{ server.root }};
     error_page 404 /404.html;
+
+    # No path under a `.git` is served, at any depth, whether it is a file or
+    # a directory. git-sync writes a `.git` file at the root of each checkout
+    # and of each submodule's, naming where the repository sits in the pod; a
+    # directory a NAS source holds may be a clone. The answer is a missing
+    # page's.
+    location ~ (^|/)\.git(/|$) {
+        return 404;
+    }
 {%- if server.documents %}
 
     # The apex's own documents, whose files have no extension to read a type

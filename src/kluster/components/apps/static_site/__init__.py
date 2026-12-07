@@ -33,6 +33,13 @@ alone, which carry no extension a type is read from. The CORS header they need
 is added by a route of their own at the apex's listeners, matching those
 paths exactly (`documents_route`), so no other path of the site carries it.
 
+**No name serves a path under a `.git`**, whatever the source, and a
+request for one is answered as a missing page is. git-sync writes a `.git`
+file at the root of every checkout it makes, the one the link names
+included, so a git source's content always holds one, naming where its
+repository sits in the pod; and a directory a NAS source holds may be a
+clone, whose `.git` directory holds the repository itself.
+
 The server runs as the image's numeric user, on a read-only root, with an
 empty directory for its temporary files. It speaks HTTP to the Gateways alone,
 on `PORT`, and answers the kubelet's probe at `HEALTH` under a name no site
