@@ -60,13 +60,11 @@ from renovate_text import effective, renovate_config
 from kluster import conventions
 from kluster.components.apps.database import Drill, database, drill_job
 from kluster.components.monitoring import (
-    DATASOURCES_DIGEST_ENV,
     RECEIVER,
     dashboard,
     memory,
     rules,
     scrape_jobs,
-    stack_values,
 )
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
@@ -86,7 +84,7 @@ from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext, Cpu, Esti
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
 from kluster.lib.state_backend import settings as backend_settings
-from kluster.lib.versions import ChartPin, ImagePin, versions
+from kluster.lib.versions import ImagePin, versions
 from putils import Component
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -794,16 +792,6 @@ def test_each_mutating_endpoint_of_the_store_takes_a_generated_key_no_rendered_o
 #: The logical name of the chart each pin installs, as the program declares it.
 INSTALLED_AS = {memory.STACK_CHART: STACK, memory.METRICS_SERVER_CHART: METRICS_SERVER}
 
-#: The datasources ConfigMap the pinned stack chart renders for the release
-#: `monitoring` (`templates/grafana/datasource.yaml` at 0.91.2), the name it
-#: has on the cluster.
-STACK_DATASOURCES = 'monitoring-victoria-metrics-k8s-stack-grafana-ds'
-
-#: The directory Grafana provisions datasources from at start, which the
-#: chart's own datasource sidecar writes to (`templates/_pod.tpl` L992 at
-#: grafana chart 12.7.3).
-GRAFANA_DATASOURCES_DIR = '/etc/grafana/provisioning/datasources'
-
 
 def _mib(quantity: str) -> int:
     """A memory quantity in the one unit the program writes, `Mi`."""
@@ -879,24 +867,6 @@ def test_every_memory_limit_is_at_least_its_request(applied: Run) -> None:
         assert _mib(resources['limits']['memory']) >= _mib(resources['requests']['memory']), name
 
 
-def test_grafana_reads_the_stacks_datasources_from_a_mount_rather_than_a_sidecar(
-    applied: Run,
-) -> None:
-    """The datasource sidecar is off, the stack still renders its ConfigMap, and Grafana mounts it where it provisions.
-
-    With its datasource sidecar off, the stack renders the ConfigMap only
-    under `forceDeployDatasource` (`templates/grafana/datasource.yaml` L1 at
-    0.91.2).
-    """
-    grafana = _values(applied)['grafana']
-
-    assert grafana['sidecar']['datasources']['enabled'] is False
-    assert grafana['forceDeployDatasource'] is True
-    (mount,) = [it for it in grafana['extraConfigmapMounts'] if it['mountPath'] == GRAFANA_DATASOURCES_DIR]
-    assert mount['configMap'] == STACK_DATASOURCES
-    assert 'subPath' not in mount
-
-
 def test_grafana_installs_no_plugin_at_start(applied: Run) -> None:
     """Grafana's preinstall, its download of a plugin set on every start, is off, and no plugin is listed to install.
 
@@ -907,49 +877,6 @@ def test_grafana_installs_no_plugin_at_start(applied: Run) -> None:
 
     assert grafana['env']['GF_PLUGINS_PREINSTALL_DISABLED'] == 'true'
     assert not grafana.get('plugins')
-
-
-def _digest(chart: ChartPin) -> str:
-    return cast(
-        'str', cast('dict[str, Any]', stack_values(STACK, chart, restore=[])['grafana'])['env'][DATASOURCES_DIGEST_ENV]
-    )
-
-
-def test_grafanas_pod_changes_when_what_renders_its_datasources_changes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Grafana reads its datasources at start, so its pod template carries a digest of the chart and the values.
-
-    The same chart and values give the same digest, so a run that changes
-    neither leaves Grafana running; another version of the chart, or another
-    value, gives another, and the Deployment rolls.
-    """
-    pin = ChartPin(
-        name=memory.STACK_CHART,
-        repository='oci://registry.example/charts',
-        version='1.0.0',
-        digest='sha256:a',
-        definitions=True,
-    )
-    bumped = ChartPin(
-        name=memory.STACK_CHART,
-        repository='oci://registry.example/charts',
-        version='1.0.1',
-        digest='sha256:b',
-        definitions=True,
-    )
-    first = _digest(pin)
-
-    assert _digest(pin) == first
-    assert _digest(bumped) != first
-    head, *rest = memory.CONTAINERS
-    grown = dataclasses.replace(
-        head,
-        resources=dataclasses.replace(
-            head.resources,
-            memory=dataclasses.replace(head.resources.memory, request=head.resources.memory.request + 1),
-        ),
-    )
-    monkeypatch.setattr(memory, 'CONTAINERS', (grown, *rest))
-    assert _digest(pin) != first
 
 
 # -- The rules ---------------------------------------------------------------------
@@ -1270,9 +1197,7 @@ def test_every_reading_has_a_panel_computing_it_and_an_earlier_period_from_the_h
     per node is drawn for the control planes.
     """
     model = _dashboard(applied)
-    (history,) = [
-        it['uid'] for it in _values(applied)['defaultDatasources']['extra'] if it['url'] == _history_service(applied)
-    ]
+    (history,) = [it['uid'] for it in _grafana_datasources(applied) if it['url'] == _history_service(applied)]
     variables = {it['name'] for it in model['templating']['list']}
     panels = [panel for panel in model['panels'] if panel['type'] != 'row']
 
@@ -1740,6 +1665,12 @@ def _history(run: Run) -> dict[str, Any]:
     return store.inputs
 
 
+def _grafana_datasources(run: Run) -> list[dict[str, Any]]:
+    """The datasources Grafana provisions at start, from its chart's one datasources file."""
+    (file,) = _values(run)['grafana']['datasources'].values()
+    return file['datasources']
+
+
 def _history_service(run: Run) -> str:
     """The address of the history store's Service, as the operator names it: `vmsingle-<object>` on 8428.
 
@@ -1822,11 +1753,11 @@ def test_vmalerts_recording_rules_reach_the_stores_through_vmagent(applied: Run)
 
 
 def test_grafana_reads_the_history_store(applied: Run) -> None:
-    """A datasource of its own, at the address vmagent writes the history to, beside the chart's default."""
-    extra = _values(applied)['defaultDatasources']['extra']
+    """A datasource of its own, at the address vmagent writes the history to, beside the recent store's default."""
+    (history,) = [it for it in _grafana_datasources(applied) if it['url'] == _history_service(applied)]
 
-    assert [it['url'] for it in extra if it['type'] == 'prometheus'] == [_history_service(applied)]
-    assert not any(it.get('isDefault') for it in extra)
+    assert history['type'] == 'prometheus'
+    assert not history['isDefault']
 
 
 #: The release each store and its backups run, as `update_crds` recorded the
