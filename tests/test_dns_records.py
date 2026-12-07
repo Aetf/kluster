@@ -31,7 +31,7 @@ from kluster.components.dns.base import (
     overlay_records,
 )
 from kluster.components.dns.legacy import ANCHOR_ARCHVPS, LEGACY
-from kluster.components.dns.record import Block, Record, a, aaaa, caa, cname, mx, srv, txt, zone_records
+from kluster.components.dns.record import Block, Record, a, aaaa, caa, cname, mx, txt, zone_records
 from kluster.components.dns.zone import ManagedZone
 from kluster.conventions import routes
 
@@ -316,15 +316,6 @@ def test_the_published_dkim_key_reads_back_as_the_value_the_census_holds() -> No
         assert all(len(string) <= 255 for string in strings), zone
 
 
-def test_an_srv_records_priority_is_at_the_top_level_and_in_its_data() -> None:
-    """Cloudflare reads an SRV record's priority back in both places, so both are declared."""
-    record = srv('_x._tcp', priority=10, weight=0, port=443, target='example.test')
-
-    assert record.priority == 10
-    assert record.data is not None
-    assert record.data['priority'] == 10
-
-
 def test_the_mail_zones_carry_one_identical_block() -> None:
     """Both Workspace domains take the same exchangers, SPF, DKIM and DMARC.
 
@@ -523,7 +514,6 @@ def test_a_record_is_proxied_unless_it_says_why_not_and_only_where_the_proxy_can
     for record in (
         txt('@', 'v=spf1 -all'),
         mx('@', 'mail.example.test', 10),
-        srv('_x._tcp', priority=0, weight=0, port=1, target='example.test'),
         caa('@', tag='issue', value='letsencrypt.org'),
     ):
         assert not record.proxied, record.type
@@ -552,14 +542,6 @@ async def test_a_reasons_wording_changes_nothing_a_zone_carries(comment: str) ->
     other = cname('photos', 'example.test', comment=comment, unproxied='bodies the proxy would cap')
 
     assert await _rendered(one) == await _rendered(other)
-
-
-@pytest.mark.asyncio
-async def test_the_zone_hands_the_provider_an_srv_records_priority_at_the_top_level_and_in_its_data() -> None:
-    declared = await _rendered(srv('_x._tcp', priority=10, weight=5, port=443, target='example.test'))
-
-    assert declared['priority'] == 10
-    assert declared['data']['priority'] == 10
 
 
 @pytest.mark.asyncio

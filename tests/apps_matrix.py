@@ -19,7 +19,7 @@ from putils import Component
 (CLIENT,) = [client for client in conventions.sso.CLIENTS if client.name == 'matrix']
 
 #: The route row the homeserver is declared with: its client's host, behind
-#: the proxy, held as the land declares it.
+#: the proxy, held, so it publishes no record.
 EXPOSURE = Exposure(routes=(Held(Route(CLIENT.host, internet=PROXIED)),))
 
 #: The pin it is declared with here: a reference that is no published image,

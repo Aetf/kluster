@@ -347,7 +347,6 @@ PORTED: dict[str, tuple[PortedSecret, ...]] = {
         authelia.SECRETS,
         authelia.CONFIG_SECRETS,
         splitpro.AUTH,
-        splitpro.RECOVERY_KEY,
         matrix.OIDC,
     ),
 }

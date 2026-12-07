@@ -42,8 +42,6 @@ from apps_splitpro import (
     IMAGE,
     RECEIPTS_WRITER_KEY,
     RECEIPTS_WRITER_KEY_DATA,
-    RECOVERY_CIPHERTEXT,
-    RECOVERY_DATA,
     SPOT_RESTORE,
 )
 from exposure_fronts import FRONTS
@@ -52,13 +50,7 @@ from node_selection import schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
 from kluster import conventions
-from kluster.components.apps.splitpro import (
-    APPLICATION_SQL,
-    AUTH,
-    NAMESPACE,
-    RECOVERY_KEY,
-    SplitPro,
-)
+from kluster.components.apps.splitpro import AUTH, NAMESPACE, SplitPro
 from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX, claim_name
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import Ciphertext
@@ -70,7 +62,6 @@ CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
-OBJECT_STORE = 'crds:barmancloud.cnpg.io/v1:ObjectStore'
 SCHEDULED_BACKUP = 'crds:postgresql.cnpg.io/v1:ScheduledBackup'
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
@@ -92,7 +83,6 @@ def declare(
     exposure: Exposure = EXPOSURE,
     client: conventions.sso.Client = CLIENT,
     auth: Ciphertext = CIPHERTEXT,
-    recovery_key: Ciphertext = RECOVERY_CIPHERTEXT,
 ) -> SplitPro:
     return SplitPro(
         'splitpro',
@@ -103,7 +93,6 @@ def declare(
         database_image=DATABASE_IMAGE,
         drill_image=DRILL_IMAGE,
         auth=auth,
-        recovery_key=recovery_key,
         database_writer_key=DATABASE_WRITER_KEY,
         receipts_writer_key=RECEIPTS_WRITER_KEY,
         spot_restore=SPOT_RESTORE,
@@ -279,9 +268,9 @@ def database(monitor: Recorder) -> dict[str, Any]:
 
 
 def owner_and_database(monitor: Recorder) -> tuple[str, str]:
-    """The owner and the database the declared cluster's bootstrap names, whichever way it bootstraps."""
-    (bootstrap,) = database(monitor)['spec']['bootstrap'].values()
-    return bootstrap['owner'], bootstrap['database']
+    """The owner and the database the declared cluster's `initdb` names."""
+    initdb = database(monitor)['spec']['bootstrap']['initdb']
+    return initdb['owner'], initdb['database']
 
 
 def test_the_server_connects_with_the_secret_the_operator_generates_for_the_databases_owner(
@@ -386,35 +375,6 @@ def test_a_client_whose_id_token_lacks_the_email_is_refused() -> None:
         _ = declare(client=client)
 
 
-# -- the recovery layer ----------------------------------------------------------
-#
-# What `kluster.components.apps.splitpro`'s recovery layer declares, which goes
-# with it: these cases, `RECOVERY_CIPHERTEXT` and the `recovery_key` `declare`
-# hands.
-
-
-def test_the_database_recovers_from_the_legacy_server_with_the_ported_credential(declared: Recorder) -> None:
-    """The source is a server other than the one the database archives as, read through the ported ciphertext."""
-    cluster = database(declared)
-    (archiver,) = cluster['spec']['plugins']
-    (source,) = cluster['spec']['externalClusters']
-    parameters = source['plugin']['parameters']
-    (store,) = [
-        it.inputs
-        for it in declared.of_type(OBJECT_STORE)
-        if it.inputs['metadata']['name'] == parameters['barmanObjectName']
-    ]
-    reference = store['spec']['configuration']['googleCredentials']['applicationCredentials']
-    credential = sealed_secret(declared, reference['name'])
-
-    assert cluster['spec']['bootstrap']['recovery']['source'] == source['name']
-    assert parameters['serverName'] != archiver['parameters']['serverName']
-    assert store['spec']['configuration']['destinationPath'].startswith('gs://')
-    assert credential['spec']['encryptedData'] == {reference['key']: RECOVERY_DATA[RECOVERY_KEY.keys[0]]}
-    assert credential['metadata']['annotations'] == {'sealedsecrets.bitnami.com/namespace-wide': 'true'}
-    assert credential['metadata']['namespace'] == the_one(declared, NAMESPACE_TYPE)['metadata']['name']
-
-
 # -- the exposure ----------------------------------------------------------------
 
 
@@ -515,18 +475,18 @@ def podman(*argv: str, timeout: float = COMMAND_TIMEOUT) -> str:
 
 
 def stand_in_database(monitor: Recorder) -> str:
-    """The database the server is pointed at: the declared cluster's settings, from an empty `initdb` and `APPLICATION_SQL`.
+    """The database the server is pointed at: the declared cluster's settings and `initdb`, from an empty data directory.
 
-    What a database initialized empty runs is what the recovered one carries
-    from the legacy cluster's `initdb`, so the stand-in runs it, and without
-    it the server's migration cannot create `pg_cron` and the server never
-    answers. `pg_cron`'s preload and its settings are the declared cluster's, under
-    CloudNativePG's client rules, so a setting that puts the extension's jobs
-    in another database stops `CREATE EXTENSION` here, and one that leaves a
-    job to connect fails the job. It listens on the loopback only once it is
-    made.
+    The stand-in runs the SQL the declared cluster's `initdb` runs after it
+    creates the database, and without it the server's migration cannot
+    create `pg_cron` and the server never answers. `pg_cron`'s preload and
+    its settings are the declared cluster's, under CloudNativePG's client
+    rules, so a setting that puts the extension's jobs in another database
+    stops `CREATE EXTENSION` here, and one that leaves a job to connect fails
+    the job. It listens on the loopback only once it is made.
     """
     owner, name = owner_and_database(monitor)
+    post_init = database(monitor)['spec']['bootstrap']['initdb']['postInitApplicationSQL']
     postgresql = database(monitor)['spec']['postgresql']
     settings = [
         f'shared_preload_libraries={",".join(postgresql["shared_preload_libraries"])}',
@@ -543,7 +503,7 @@ def stand_in_database(monitor: Recorder) -> str:
         f'pg_ctl -D /tmp/data -w -o {shlex.quote(f"{options} -c listen_addresses=")} start >/dev/null',
         f'{psql} -c {shlex.quote(f"CREATE ROLE {owner} LOGIN PASSWORD {PASSWORD!r}")}',
         f'{psql} -c {shlex.quote(f"CREATE DATABASE {name} OWNER {owner}")}',
-        *(f'{psql} -d {name} -c {shlex.quote(statement)}' for statement in APPLICATION_SQL),
+        *(f'{psql} -d {name} -c {shlex.quote(statement)}' for statement in post_init),
         'pg_ctl -D /tmp/data -w stop >/dev/null',
         f'exec postgres -D /tmp/data {options} -c listen_addresses=127.0.0.1',
     ])  # fmt: skip

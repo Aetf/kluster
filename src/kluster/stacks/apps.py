@@ -180,7 +180,6 @@ async def main() -> None:
             database_image=versions.image['splitpro-database'],
             drill_image=versions.image['database-restore-drill'],
             auth=sealed_ciphertext(splitpro.AUTH, sealed),
-            recovery_key=sealed_ciphertext(splitpro.RECOVERY_KEY, sealed),
             database_writer_key=_writer_key(splitpro.NAMESPACE, sealed, conventions.BackupFamily.BARMAN),
             receipts_writer_key=_writer_key(splitpro.NAMESPACE, sealed),
             spot_restore=spot_restore,

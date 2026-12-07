@@ -350,7 +350,7 @@ class AccessRule:
 ACCESS_RULES: tuple[AccessRule, ...] = (
     AccessRule(('k8s', 'mon'), Group('admins'), Factor.TWO),
     AccessRule(('bt',), Group('users'), Factor.TWO),
-    AccessRule(('sync', 'sync-nas'), Group('users'), Factor.TWO),
+    AccessRule(('sync',), Group('users'), Factor.TWO),
     AccessRule(('dav',), User('webdav'), Factor.ONE),
     AccessRule(('spool',), Group('users'), Factor.ONE),
 )
