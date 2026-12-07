@@ -5,7 +5,7 @@ family** (operations.md §4), through a `ScheduledJob`: what the component
 declaring the CronJob and the family's rules share, so that it is spelled
 once. The component names the CronJob, places it and cuts each run off at the
 job's deadline, and the rules derive the family's two alerts from the same
-job, both `actionable` and both naming the job's playbook. *Stale* is the last
+job, both `routine` and both naming the job's playbook. *Stale* is the last
 success older than `backup.max_age` of the period. *Failed* is a run scheduled
 after the last success, held for the deadline, by which the run has either
 succeeded or been cut off.

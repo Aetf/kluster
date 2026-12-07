@@ -11,12 +11,11 @@ name: drift
 # nothing: the refreshed state is compared and discarded, so the same diff
 # fails every weekly run until it is reconciled (framework/ci.md §3.2).
 #
-# A diff is a failed run, and a failed run raises an `actionable` alert through
+# A diff is a failed run, and a failed run raises a `routine` alert through
 # the producer (`alert.yml`; cluster/architecture.md §4.3), keyed by this
-# workflow, so that once the ops repository's dispatch handler exists, a drift
-# that persists is one open issue there rather than a page a week
-# (framework/ci.md §3 says what is built). Its playbook is framework/ci.md
-# §3.2.
+# workflow, so that a drift that persists is one open issue in the ops
+# repository rather than one a week (framework/ci.md §3 says what of that is
+# built). Its playbook is framework/ci.md §3.2.
 
 on:
   workflow_dispatch:
@@ -140,7 +139,7 @@ jobs:
     if: always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')
     uses: ./.github/workflows/alert.yml
     with:
-      tier: actionable
+      tier: routine
       summary: drift check failed on at least one stack
       playbook: docs/framework/ci.md §3.2
     secrets:

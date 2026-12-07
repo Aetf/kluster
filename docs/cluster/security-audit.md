@@ -414,7 +414,7 @@ fallback auth** (N app configs defending one mechanism is the wrong
 layer): bootstrap fail-closed verification *plus* a standing auth
 canary — a synthetic unauthenticated probe with a vmalert rule firing
 on anything but 401/302 — so a Cilium upgrade regressing to fail-open
-pages instead of silently exposing every gated app, and Cilium bumps
+alerts instead of silently exposing every gated app, and Cilium bumps
 merge only with the canary green. *Lives in* cluster-infra.md §2.
 
 ### L2 — CT logs leak the internal service census

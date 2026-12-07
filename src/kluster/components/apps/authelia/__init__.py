@@ -393,7 +393,7 @@ METRICS = Metrics(
         AlertRule(
             alert='PortalServerErrors',
             expr=f'sum(increase(authelia_request{{job="{NAME}", code=~"5.."}}[{_EVENTS}])) > 0',
-            tier=Tier.ACTIONABLE,
+            tier=Tier.ROUTINE,
             summary='The portal answered a server error: a panic, or an OpenID Connect sign-in that failed',
             playbook=_METRICS_PLAYBOOK,
         ),
@@ -403,14 +403,14 @@ METRICS = Metrics(
                 f'sum(increase(authelia_authn{{job="{NAME}", success="false"}}[{conventions.duration(FIND_TIME)}]))'
                 f' > {MAX_RETRIES}'
             ),
-            tier=Tier.NOTIFY,
+            tier=Tier.ROUTINE,
             summary='More sign-ins failed in one window than regulation lets one user fail',
             playbook=_METRICS_PLAYBOOK,
         ),
         AlertRule(
             alert='PortalSecondFactorFailed',
             expr=f'sum(increase(authelia_authn_second_factor{{job="{NAME}", success="false"}}[{_EVENTS}])) > 0',
-            tier=Tier.NOTIFY,
+            tier=Tier.ROUTINE,
             summary='A correct password was followed by a wrong second factor',
             playbook=_METRICS_PLAYBOOK,
         ),

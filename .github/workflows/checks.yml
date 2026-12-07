@@ -272,7 +272,7 @@ jobs:
     if: always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')
     uses: ./.github/workflows/alert.yml
     with:
-      tier: actionable
+      tier: routine
       summary: checks failed on main
       playbook: docs/framework/ci.md §3.1
     secrets:

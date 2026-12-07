@@ -312,9 +312,9 @@ TRIGGER_APP = App(slug='kluster-trigger', client_id='Iv23liflQawEpjIjpzcW')
 #: in the ops repository.
 TRIGGER_APP_CLIENT_ID = Variable('TRIGGER_APP_CLIENT_ID', TRIGGER_APP.client_id)
 
-#: The label the ops repository's dispatch handler puts on every `actionable`
-#: alert issue it opens, and the one it lists open issues by to find the issue
-#: an alert's `key` already has (operations.md §4). Declared rather than made by
+#: The label every alert issue in the ops repository carries, one issue per
+#: `routine` alert, and the one open issues are listed by to find the issue an
+#: alert's `key` already has (operations.md §4). Declared rather than made by
 #: hand for the reason every label is, and because a hand-made label of the
 #: same name collides with the declared one rather than being adopted by it.
 ALERT = Label('alert', 'An alert issue: the dispatch handler applies it and lists open alerts by it (operations.md §4)')

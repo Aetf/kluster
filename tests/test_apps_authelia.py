@@ -691,7 +691,7 @@ def _threshold(expr: str) -> dt.timedelta:
 
 
 def test_the_canarys_rules_watch_the_cronjob_declared_beside_them_and_their_playbook_exists(portal: Recorder) -> None:
-    """A canary that is not refused or stops running pages, held to the CronJob declared beside it."""
+    """A canary that is not refused or stops running raises an alert, held to the CronJob declared beside it."""
     cronjob = canary(portal)
     spec = cronjob['spec']['jobTemplate']['spec']
     (rules_object,) = [

@@ -23,7 +23,7 @@ name: images
 # compiles nothing. Free `ubuntu-26.04-arm` runners are a public-repo feature,
 # which this repo has been since 2026-08-25.
 #
-# A run that fails outside a pull request raises an `actionable` alert through
+# A run that fails outside a pull request raises a `routine` alert through
 # the producer (`alert.yml`), by framework/ci.md §3's rule.
 
 on:
@@ -229,7 +229,7 @@ jobs:
     if: always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')
     uses: ./.github/workflows/alert.yml
     with:
-      tier: actionable
+      tier: routine
       summary: images failed
       playbook: docs/framework/ci.md §3.1
     secrets:

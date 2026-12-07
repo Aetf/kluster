@@ -1099,7 +1099,7 @@ shell on it:
     hold. Each is a row of the
     scheduled-job family (`conventions.schedule.STATE_BACKEND_CERTIFICATE`,
     `STATE_BACKEND_DUMPS` and `STATE_BACKEND_CHECKPOINT`, operations.md
-    §4), so its two alerts, both `actionable`, are the family's:
+    §4), so its two alerts, both `routine`, are the family's:
     `StateBackendCertificateFailed`, `StateBackendDumpsFailed` and
     `StateBackendCheckpointFailed`, a run scheduled after the last
     success that has not succeeded within the deadline a run is cut off
@@ -1222,7 +1222,7 @@ shell on it:
     over. It is the CronJob `state-upkeep` in its namespace of the same
     name, a row of the scheduled-job family
     (`conventions.schedule.STATE_UPKEEP`, operations.md §4), so its two
-    alerts, both `actionable`, are the family's:
+    alerts, both `routine`, are the family's:
     `StateUpkeepFailed`, a run scheduled after the last success that has
     not succeeded within the deadline a run is cut off at, and
     `StateUpkeepStale`, no success within the family's age over its

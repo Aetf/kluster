@@ -971,7 +971,7 @@ point is the newest copy a spot-restore passed, the one its CronJob's
 last success judged, until a newer copy opens (operations.md §12.1). RTO: rebuild either site from Pulumi +
 backups in ~1–2 h hands-on.
 
-**`BackupStale`**, `actionable`: a backup whose last success is older
+**`BackupStale`**, `routine`: a backup whose last success is older
 than its retention class allows (`conventions.backup.RETENTION_CLASSES`,
 the rule `components.monitoring.rules` declares per class), so a
 restore of it now loses more than the RPO above. One rule per class,

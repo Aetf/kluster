@@ -72,14 +72,12 @@ from kluster.components.monitoring.rules import (
     HEARTBEAT_TIMER,
     KUBECONFIG_COPY,
     SCRAPER_DOWN,
-    TIER_LABEL,
     ScrapeJob,
     inputs,
     kubeconfig_copy,
     target_down,
 )
 from kluster.conventions import schedule
-from kluster.conventions.alert import Tier
 from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext, Cpu, Estimate, Memory, Resources
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
@@ -1352,7 +1350,7 @@ def test_every_job_an_alerting_rule_reads_has_a_target_alert_and_no_other_job_ha
             assert named == {frozenset({rule['labels'][JOB_LABEL]})}, rule['expr']
 
 
-def test_the_family_waits_out_two_scrapes_and_an_evaluation_and_is_actionable(applied: Run) -> None:
+def test_the_family_waits_out_two_scrapes_and_an_evaluation(applied: Run) -> None:
     """A single failed scrape, a restart, or the stagger of jobs going stale as vmagent stops, reports nothing.
 
     Both intervals are read off what the program declares, as the
@@ -1366,7 +1364,6 @@ def test_the_family_waits_out_two_scrapes_and_an_evaluation_and_is_actionable(ap
     assert watching
     for rule in watching:
         assert _duration(rule['for']) > 2 * scrape + evaluation, rule['alert']
-        assert rule['labels'][TIER_LABEL] == Tier.ACTIONABLE.value, rule['alert']
 
 
 def test_the_scrapes_the_job_names_follow_keep_the_job_they_are_derived_from(applied: Run) -> None:
@@ -1551,7 +1548,6 @@ def test_the_kubeconfig_copys_rule_fires_from_the_margin_before_its_certificate_
     assert isinstance(tree.lhs, promql_parser.Call) and str(tree.lhs) == 'vector(time())', rule['expr']
     assert isinstance(tree.rhs, promql_parser.NumberLiteral), rule['expr']
     assert dt.datetime.fromtimestamp(tree.rhs.val, dt.UTC) == NOT_AFTER - conventions.KUBECONFIG_ALERT_MARGIN
-    assert rule['labels'][TIER_LABEL] == Tier.ACTIONABLE.value
     assert 'for' not in rule
 
 
@@ -3001,7 +2997,7 @@ def test_each_cronjob_runs_at_its_rows_period_and_is_cut_off_at_its_rows_deadlin
 def test_each_row_raises_a_stale_and_a_failed_alert_on_its_cronjob_naming_its_playbook(
     applied: Run,
 ) -> None:
-    """Stale over `max_age` of the row's period, failed held for its deadline, both `actionable`, on its CronJob alone.
+    """Stale over `max_age` of the row's period, failed held for its deadline, on its CronJob alone.
 
     The expressions' behavior over kube-state-metrics' series is not read
     here: what holds is each rule's relation to its row.
@@ -3019,7 +3015,6 @@ def test_each_row_raises_a_stale_and_a_failed_alert_on_its_cronjob_naming_its_pl
         assert _duration(failed['for']) == job.deadline
 
         for rule in (stale, failed):
-            assert rule['labels'][TIER_LABEL] == Tier.ACTIONABLE.value
             assert rule['annotations']['playbook'] == str(job.playbook)
             assert job.cronjob in rule['annotations']['summary']
 

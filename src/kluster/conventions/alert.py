@@ -42,22 +42,24 @@ EVENT = 'kluster-alert'
 
 @final
 class Tier(StrEnum):
-    """How an alert is delivered, which is decided by what it asks of a human.
+    """How an alert is delivered, which is decided by what it asks of a human (cluster/architecture.md §4.3).
 
-    The payload carries the tier and the handler alone turns it into delivery
-    (cluster/architecture.md §4.3): a producer says what kind of alert it is
-    raising and never how to deliver it.
+    A producer says what kind of alert it is raising and never how to deliver
+    it. An alert is `URGENT` only by the operator's ruling, and every alert of
+    neither `URGENT` nor `HEARTBEAT` is delivered as `ROUTINE` is.
     """
 
-    #: Informational and self-resolving: a phone push and nothing else.
-    NOTIFY = 'notify'
-    #: Has a playbook and needs a human: a phone push and an issue in the ops
-    #: repository, one open issue per `key`, so a repeat is a comment on the
-    #: issue already open rather than a second push.
-    ACTIONABLE = 'actionable'
-    #: A check-in with neither push nor issue: it restarts the source's
-    #: timer on the Home Assistant side, which is how a scheduled workflow
-    #: that stops running is noticed (operations.md §4).
+    #: Act within minutes, or an outage or a data loss grows: a phone push
+    #: from Home Assistant, and nothing else.
+    URGENT = 'urgent'
+    #: Read and acted on in the ordinary course of work, since nothing grows
+    #: in the hours it waits: one issue in the ops repository per alert, and
+    #: nothing else. Until that issue leg delivers, Home Assistant holds the
+    #: alert as a persistent notification instead, with no push
+    #: (operations.md §4).
+    ROUTINE = 'routine'
+    #: A check-in with neither push nor issue: it restarts a timer on the Home
+    #: Assistant side, whose expiry is the push (operations.md §4).
     HEARTBEAT = 'heartbeat'
 
 
@@ -65,10 +67,10 @@ class Tier(StrEnum):
 class Playbook:
     """Where an alert's response procedure is written: a document, from the repository's root, and a section.
 
-    For an `actionable` alert the cluster raises, the section holds an entry
-    named for the alert, whose name `tests/test_monitoring.py` finds there
-    (operations.md §5), so the alert's name and its playbook together lead to
-    the response.
+    For an alert the cluster raises of either delivered tier, `URGENT` or
+    `ROUTINE`, the section holds an entry named for the alert, whose name
+    `tests/test_monitoring.py` finds there (operations.md §5), so the alert's
+    name and its playbook together lead to the response.
     """
 
     document: str
