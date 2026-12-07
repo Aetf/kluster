@@ -194,6 +194,7 @@ VERSIONS_CONFIG = {
     'versions:image-volsync-mover': f'registry.example.invalid/volsync:9.20.0@sha256:{"8" * 64}',
     'versions:image-postgres-client': f'registry.example.invalid/postgres-client:99-{"b" * 12}@sha256:{"6" * 64}',
     'versions:image-node-check': f'registry.example.invalid/nginx-unprivileged:9.37.0@sha256:{"c" * 32}{"3" * 32}',
+    'versions:image-issue-receiver': f'registry.example.invalid/alertmanager-to-github:v9.38.0@sha256:{"e" * 32}{"4" * 32}',
     'versions:image-volume-judge': f'registry.example.invalid/volume-judge:99-{"d" * 12}@sha256:{"a" * 64}',
     'versions:image-exim': f'registry.example.invalid/exim-relay:9.22.0@sha256:{"b" * 64}',
     'versions:image-authelia': f'registry.example.invalid/authelia:v9.23.0@sha256:{"c" * 64}',

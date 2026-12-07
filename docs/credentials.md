@@ -1841,8 +1841,7 @@ passphrase's two and the model gates' key's `recover`.
     stage 8 recorded, read back out of `physical`'s configuration;
     alertmanager's own Home Assistant webhook, made by the operator in
     Home Assistant; the alerts App's private key, made on that App's
-    page and escrowed in the run that seals it, which nothing in the
-    cluster reads until the issue receiver is declared
+    page and escrowed in the run that seals it
     (cluster/architecture.md §4.3); the client bundle the state table's daily upkeep
     reaches the state backend with, as the role `upkeep`, issued from
     the CA the kit recovers; the list-only B2 key the dump-age check

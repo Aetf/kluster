@@ -1,4 +1,4 @@
-"""Monitoring, declared against mocks: the stack's settings, its placement, the rules and alertmanager's receiver.
+"""Monitoring, declared against mocks: the stack's settings, its placement, the rules, alertmanager's receivers and the issue receiver.
 
 The program runs whole, against a `physical` that has published its addresses
 (`k8s_base_installation`), with what the stack file holds: every sealed value
@@ -8,7 +8,7 @@ answered as it would be generated into state.
 Literals written here are upstream contracts: the charts' value names, the
 label Talos puts on a control plane node, Kubernetes' node-affinity and Pod
 Security semantics, and how the VictoriaMetrics operator and alertmanager read
-a receiver's route. What the program derives from a convention, a pin or a
+the routes. What the program derives from a convention, a pin or a
 census is held to that.
 """
 
@@ -28,7 +28,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import apps_program
 import image_busybox
@@ -60,8 +60,10 @@ from renovate_text import effective, renovate_config
 from kluster import conventions
 from kluster.components.apps.database import Drill, database, drill_job
 from kluster.components.monitoring import (
+    ISSUE_RECEIVER,
     RECEIVER,
     dashboard,
+    issues,
     memory,
     rules,
     scrape_jobs,
@@ -70,14 +72,18 @@ from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
     HEARTBEAT,
     HEARTBEAT_TIMER,
+    ISSUE_LEG_CHECK_IN,
     KUBECONFIG_COPY,
+    PLAYBOOK_URL_ANNOTATION,
     SCRAPER_DOWN,
+    TIER_LABEL,
     ScrapeJob,
     inputs,
     kubeconfig_copy,
     target_down,
 )
 from kluster.conventions import schedule
+from kluster.conventions.alert import Tier
 from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext, Cpu, Estimate, Memory, Resources
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
@@ -99,6 +105,8 @@ VM_NODE_SCRAPE = type_token('VMNodeScrape')
 VM_SINGLE = type_token('VMSingle')
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 CONFIGMAP = 'kubernetes:core/v1:ConfigMap'
+DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
+SERVICE = 'kubernetes:core/v1:Service'
 
 #: Every kind of the operator's the component declares.
 OPERATOR_KINDS = (VM_RULE, VM_ALERTMANAGER_CONFIG, VM_POD_SCRAPE, VM_NODE_SCRAPE, VM_SINGLE)
@@ -108,6 +116,7 @@ STACK = 'monitoring'
 METRICS_SERVER = 'monitoring-metrics-server'
 
 WEBHOOK = conventions.sealed.ALERT_WEBHOOK
+ALERTS_KEY = conventions.sealed.GITHUB_ALERTS_KEY
 WRITER_KEY = conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, conventions.BackupFamily.VM)
 
 #: The label Talos puts on every control plane node and on no other
@@ -191,6 +200,22 @@ def _declared_records(run: Run) -> dict[str, str]:
 def _receiver(run: Run) -> dict[str, Any]:
     (declared,) = run.monitor.of_type(VM_ALERTMANAGER_CONFIG)
     return declared.inputs
+
+
+def _webhooks(run: Run, receiver: str) -> list[dict[str, Any]]:
+    """The webhooks of one of alertmanager's receivers, by its name."""
+    (found,) = [spec for spec in _receiver(run)['spec']['receivers'] if spec['name'] == receiver]
+    return found['webhook_configs']
+
+
+def _issue_receiver(run: Run) -> dict[str, Any]:
+    (deployment,) = [it for it in run.monitor.of_type(DEPLOYMENT) if it.inputs['metadata']['name'] == issues.NAME]
+    return deployment.inputs
+
+
+def _issue_receiver_container(run: Run) -> dict[str, Any]:
+    (container,) = _issue_receiver(run)['spec']['template']['spec']['containers']
+    return container
 
 
 # -- The installation -------------------------------------------------------------
@@ -803,12 +828,19 @@ def _installed_memory(
 ) -> dict[str, Mapping[str, Any]]:
     """Each container's `resources`, read where its chart reads them in the values the program installs.
 
-    A container of an object the component declares itself, the history
-    store, is read in that object's declared inputs.
+    A container the component declares itself is read in its declaration: the
+    history store's in that object's declared inputs, and the issue
+    receiver's in its Deployment's container.
     """
+    declared = {
+        memory.HISTORY_STORE.name: lambda: _history(run),
+        memory.ISSUE_RECEIVER.name: lambda: _issue_receiver_container(run),
+    }
     found: dict[str, Mapping[str, Any]] = {}
     for container in containers:
-        value: Any = run.values(INSTALLED_AS[container.chart]) if container.chart is not None else _history(run)
+        value: Any = (
+            run.values(INSTALLED_AS[container.chart]) if container.chart is not None else declared[container.name]()
+        )
         for key in container.path:
             value = value[key]
         found[container.name] = value
@@ -1391,18 +1423,18 @@ def test_the_scrapes_the_job_names_follow_keep_the_job_they_are_derived_from(app
         assert 'job' not in relabeled, endpoint
 
 
-# -- alertmanager's receiver ----------------------------------------------------------
+# -- alertmanager's receivers and routes ---------------------------------------------
 
 
-def test_the_receiver_reads_the_webhooks_url_from_its_sealed_secret(applied: Run) -> None:
-    """The URL is in no rendered configuration: every webhook names the sealed value's Secret, in its namespace.
+def test_home_assistants_receiver_reads_the_webhooks_url_from_its_sealed_secret(applied: Run) -> None:
+    """The URL is in no rendered configuration: each of its webhooks names the sealed value's Secret, in its namespace.
 
     The operator reads `url_secret` from the receiver object's own namespace
     (`vmalertmanagerconfig_types.go` L533-563 at operator v0.74.0), which is
     therefore the namespace the value is sealed to.
     """
     receiver = _receiver(applied)
-    webhooks = [config for spec in receiver['spec']['receivers'] for config in spec.get('webhook_configs', [])]
+    webhooks = _webhooks(applied, RECEIVER)
 
     assert receiver['metadata']['namespace'] == WEBHOOK.namespace
     assert webhooks
@@ -1411,17 +1443,19 @@ def test_the_receiver_reads_the_webhooks_url_from_its_sealed_secret(applied: Run
         assert webhook['url_secret']['name'] == WEBHOOK.name
 
 
-def test_the_receiver_sends_resolutions(applied: Run) -> None:
-    """Every webhook sends an alert's resolution, which withdraws its notification on the phone (operations.md §4).
+def test_every_receiver_is_sent_resolutions(applied: Run) -> None:
+    """Every webhook sends an alert's resolution (operations.md §4).
 
-    The field is stated on every webhook rather than left to a default, so
-    the rendered configuration itself says what reaches Home Assistant.
+    Home Assistant withdraws the alert's notification on it, and the issue
+    receiver marks the alert's issue resolved. The field is stated on every
+    webhook rather than left to a default, so the rendered configuration
+    itself says what reaches each.
     """
     webhooks = [
         config for spec in _receiver(applied)['spec']['receivers'] for config in spec.get('webhook_configs', [])
     ]
 
-    assert webhooks
+    assert {spec['name'] for spec in _receiver(applied)['spec']['receivers']} == {RECEIVER, ISSUE_RECEIVER}
     for webhook in webhooks:
         assert webhook.get('send_resolved') is True
 
@@ -1437,7 +1471,7 @@ def test_the_sealed_webhook_is_declared_where_the_receiver_reads_it(applied: Run
     (secret,) = [
         it.inputs for it in applied.monitor.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == WEBHOOK.name
     ]
-    keys = {config['url_secret']['key'] for spec in receiver['spec']['receivers'] for config in spec['webhook_configs']}
+    keys = {config['url_secret']['key'] for config in _webhooks(applied, RECEIVER)}
     rendered = secret['spec']['template']['data']
 
     assert secret['metadata']['namespace'] == receiver['metadata']['namespace']
@@ -1464,18 +1498,27 @@ def _duration(text: str) -> dt.timedelta:
     return dt.timedelta(**{_UNITS[match[2]]: int(match[1])})
 
 
-def _route(route: Mapping[str, Any], labels: Mapping[str, str]) -> Mapping[str, Any]:
-    """The route an alert with these labels ends on, below one that already matched it.
+def _routes(route: Mapping[str, Any], labels: Mapping[str, str]) -> list[Mapping[str, Any]]:
+    """Every route an alert with these labels ends on, from `route` down, each with what it inherits.
 
-    alertmanager's walk: the first child whose matchers all hold, recursively;
-    a child with `continue` passes the alert on to its later siblings too,
-    which none here sets. Each matcher is an equality, the one form written
-    here. A child inherits what it does not set.
+    alertmanager's walk (`Route.Match` in `dispatch/route.go` at alertmanager
+    v0.32.1): a route whose matchers do not all hold takes nothing; one that
+    does tries its children in order, and stops at the first child that took
+    the alert unless that child continues; it ends the alert itself when no
+    child took it. Each matcher is an equality, the one form written here. A
+    child inherits what it does not set, but its matchers and whether it
+    continues.
     """
+    if not all(_matches(matcher, labels) for matcher in route.get('matchers', [])):
+        return []
+    inherited = {key: value for key, value in route.items() if key not in ('routes', 'matchers', 'continue')}
+    ended: list[Mapping[str, Any]] = []
     for child in route.get('routes', []):
-        if all(_matches(matcher, labels) for matcher in child.get('matchers', [])):
-            return _route({**{k: v for k, v in route.items() if k not in ('routes', 'matchers')}, **child}, labels)
-    return route
+        taken = _routes({**inherited, **child}, labels)
+        ended += taken
+        if taken and not child.get('continue', False):
+            break
+    return ended or [route]
 
 
 def _matches(matcher: str, labels: Mapping[str, str]) -> bool:
@@ -1497,29 +1540,160 @@ def _top_route(run: Run) -> Mapping[str, Any]:
     return route
 
 
-def test_every_rule_reaches_home_assistant_and_the_check_in_repeats_inside_its_timer(
-    applied: Run,
-) -> None:
-    """Each declared rule's alert, carrying its own labels alone, ends on Home Assistant's receiver.
+def _alert_labels(rule: Mapping[str, Any]) -> dict[str, str]:
+    """The labels an alert of a declared rule reaches alertmanager with: the rule's own, and its name, which vmalert adds."""
+    return {**cast('Mapping[str, str]', rule['labels']), 'alertname': rule['alert']}
 
-    The check-in carries no label but its tier, so a route confined to a
-    namespace would drop it. Its repeat reaches Home Assistant at most a group
-    interval after the repeat interval, which is inside the timer it restarts
-    (rfc-007 §7.3).
+
+def _receivers_for(tier: str | None, alert: str) -> set[str]:
+    """Where cluster/architecture.md §4.3 sends an alert, while Home Assistant still carries every alert the issue leg takes.
+
+    The cluster's check-in restarts Home Assistant's timer, and the issue
+    leg's rewrites its standing issue alone; an `urgent` alert is a push;
+    every other alert, of any other tier or of none, is an issue, and a
+    persistent notification in Home Assistant beside it.
+    """
+    if alert == HEARTBEAT.alert:
+        return {RECEIVER}
+    if alert == ISSUE_LEG_CHECK_IN.alert:
+        return {ISSUE_RECEIVER}
+    if tier == Tier.URGENT.value:
+        return {RECEIVER}
+    return {RECEIVER, ISSUE_RECEIVER}
+
+
+def test_every_alert_reaches_the_receivers_its_tier_is_delivered_by(applied: Run, wired: Recorder) -> None:
+    """Each declared rule's alert, and an alert of no tier and of a tier no route names, ends where its tier sends it.
+
+    Read with its own labels alone: the check-ins carry no label but their
+    tier, so a route confined to a namespace would drop them. Every route
+    that ends an alert on the issue receiver groups by every label, so each
+    post carries one alert and the issue it finds is that alert's
+    (`components.monitoring.issues`).
     """
     top = _top_route(applied)
-    declared = _declared_rules(applied)
+    declared = [_alert_labels(rule) for rule in [*_declared_rules(applied), *_alert_rules(wired)]]
+    beside = [{'alertname': 'Untiered'}, {'alertname': 'Unrouted', TIER_LABEL: 'unheard-of'}]
 
-    for rule in declared:
-        labels = cast('Mapping[str, str]', rule['labels'])
-        top_matches = all(_matches(matcher, labels) for matcher in top.get('matchers', []))
-        assert top_matches, f'{rule["alert"]} does not reach the receiver'
-        assert _route(top, labels)['receiver'] == RECEIVER, rule['alert']
+    assert {labels['alertname'] for labels in declared} >= {HEARTBEAT.alert, ISSUE_LEG_CHECK_IN.alert}
+    for labels in [*declared, *beside]:
+        ended = _routes(top, labels)
+        assert {route['receiver'] for route in ended} == _receivers_for(labels.get(TIER_LABEL), labels['alertname']), (
+            labels
+        )
+        for route in ended:
+            if route['receiver'] == ISSUE_RECEIVER:
+                assert route['group_by'] == ['...'], labels
 
-    (check_in,) = [rule for rule in declared if rule['alert'] == HEARTBEAT.alert]
-    route = _route(top, check_in['labels'])
+
+def test_the_clusters_check_in_repeats_inside_its_timer(applied: Run) -> None:
+    """Its repeat reaches Home Assistant at most a group interval after the repeat interval, inside the timer it restarts (rfc-007 §7.3)."""
+    (check_in,) = [rule for rule in _declared_rules(applied) if rule['alert'] == HEARTBEAT.alert]
+    (route,) = _routes(_top_route(applied), _alert_labels(check_in))
+
     latest = _duration(route['repeat_interval']) + _duration(route['group_interval'])
     assert latest < HEARTBEAT_TIMER
+
+
+# -- The issue receiver ---------------------------------------------------------------
+
+
+def test_alertmanager_posts_to_the_issue_receivers_service_naming_the_ops_repository(applied: Run) -> None:
+    """The webhook's address is the receiver's Service, on the port that reaches the container, and the query names the repository.
+
+    The Service selects the receiver's pods, and its port targets the
+    container's by name; the receiver reads the repository its issues are
+    written in from the post's query (`resolveRepository` in
+    `pkg/notifier/github.go` at alertmanager-to-github v0.3.2).
+    """
+    (webhook,) = _webhooks(applied, ISSUE_RECEIVER)
+    url = urlsplit(cast('str', webhook['url']))
+    (service,) = [it.inputs for it in applied.monitor.of_type(SERVICE) if it.inputs['metadata']['name'] == issues.NAME]
+    pod = _issue_receiver(applied)['spec']['template']
+    (port,) = service['spec']['ports']
+    container_ports = {it['name']: it['containerPort'] for it in _issue_receiver_container(applied)['ports']}
+    query = dict(parse_qsl(url.query))
+
+    assert url.hostname == f'{service["metadata"]["name"]}.{service["metadata"]["namespace"]}.svc'
+    assert url.port == port['port']
+    assert port['targetPort'] in container_ports
+    assert service['spec']['selector'].items() <= pod['metadata']['labels'].items()
+    assert f'{query["owner"]}/{query["repo"]}' == conventions.forge.OPS.full_name
+
+
+def test_the_issue_receiver_reads_the_alerts_apps_key_from_its_sealed_secret(applied: Run) -> None:
+    """The key is in no rendered object: the receiver's variable names the Secret the census row is sealed into, beside it.
+
+    Sealed in, the value becomes a Secret of the row's name in the row's
+    namespace, which is the namespace the receiver runs in, at the scope the
+    row seals it.
+    """
+    container = _issue_receiver_container(applied)
+    namespace = _issue_receiver(applied)['metadata']['namespace']
+    variables = {it['name']: it for it in container.get('env', [])}
+    (secret,) = [
+        it.inputs for it in applied.monitor.of_type(SEALED_SECRET) if it.inputs['metadata']['name'] == ALERTS_KEY.name
+    ]
+
+    assert 'value' not in variables[issues.KEY_VARIABLE]
+    reference = variables[issues.KEY_VARIABLE]['valueFrom']['secretKeyRef']
+    assert reference['name'] == ALERTS_KEY.name
+    assert reference['key'] in ALERTS_KEY.keys
+    assert secret['metadata']['namespace'] == namespace == ALERTS_KEY.namespace
+    assert secret['spec']['encryptedData'] == SEALED[ALERTS_KEY.name]
+    assert secret['metadata']['annotations'] == {f'sealedsecrets.bitnami.com/{ALERTS_KEY.scope.value}': 'true'}
+
+
+def test_the_issue_receivers_series_carry_its_job_whatever_the_scrape_is_named(applied: Run) -> None:
+    """vmagent scrapes the receiver's pods, and its count of the writes it completed is read under `issues.JOB`.
+
+    The scrape selects the pods the Deployment runs, on the container's port.
+    """
+    (scrape,) = [
+        it
+        for it in applied.monitor.of_type(VM_POD_SCRAPE)
+        if it.inputs['spec']['selector']['matchLabels'] == dict(issues.LABELS)
+    ]
+    pod = _issue_receiver(applied)['spec']['template']
+    ports = {it['name'] for it in _issue_receiver_container(applied)['ports']}
+    sample = {'__name__': 'github_api_requests_total', 'api': 'issues', 'status': '200'}
+
+    assert scrape.inputs['spec']['selector']['matchLabels'].items() <= pod['metadata']['labels'].items()
+    for name in (scrape.name, 'another-name'):
+        written = [
+            scraped[1]
+            for endpoint in scrape.inputs['spec']['podMetricsEndpoints']
+            if (scraped := _pod_scraped(endpoint, name, 'worker', sample)) is not None and scraped[1] is not None
+        ]
+        assert {endpoint['port'] for endpoint in scrape.inputs['spec']['podMetricsEndpoints']} <= ports
+        assert [series['job'] for series in written] == [issues.JOB], name
+
+
+def test_the_issue_templates_read_annotations_every_rule_carries(applied: Run, wired: Recorder) -> None:
+    """An annotation a template reads that a rule lacks renders as nothing, which no run reports.
+
+    So the summary, the playbook and its address the issue shows are each one
+    every declared rule carries.
+    """
+    read = set(re.findall(r'CommonAnnotations\.(\w+)', issues.TITLE_TEMPLATE + issues.BODY_TEMPLATE))
+
+    assert read
+    for rule in [*_declared_rules(applied), *_alert_rules(wired)]:
+        assert read <= set(rule['annotations']), rule['alert']
+
+
+def test_every_rules_playbook_url_is_its_playbooks_document_on_the_forge(applied: Run, wired: Recorder) -> None:
+    """The link an issue gives the playbook opens the document the `playbook` annotation names, which the tree holds.
+
+    It reads the deployment repository's `main`, which every merge lands on.
+    """
+    base = f'https://github.com/{conventions.forge.DEPLOYMENT.full_name}/blob/main/'
+
+    for rule in [*_declared_rules(applied), *_alert_rules(wired)]:
+        url = cast('str', rule['annotations'][PLAYBOOK_URL_ANNOTATION])
+        document = cast('str', rule['annotations']['playbook']).split(' §')[0]
+        assert url == base + document, rule['alert']
+        assert (ROOT / url.removeprefix(base)).is_file(), rule['alert']
 
 
 # -- The kubeconfig copy's expiry ---------------------------------------------------
