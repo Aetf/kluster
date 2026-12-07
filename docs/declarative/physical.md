@@ -224,6 +224,17 @@ credential (`ci_zerotier_identity_physical`,
     raw row does. The row names and the management and Gateway port
     fields are disjoint, and twice their count fits the balancer's fifty listeners and fifty backend sets —
     invariants of the exposure census, held by its tests.
+    **A set's update in place sends its backends from state.** The
+    provider's update of a set always sends a list of backends, its
+    length read from OCI and each entry from the state's copy, which no
+    input carries, and OCI takes the list as the set's membership. The
+    state records a set's backends empty when it creates the set, ahead
+    of them, and that copy goes stale whenever the backends change
+    without the set, as a node rebuild changes them. So the job that
+    applies `physical` refreshes every set before its `up`
+    (`refresh-before-update`, [ci.md](../framework/ci.md) §3), and an
+    `up` typed by hand follows [pulumi.md](../framework/pulumi.md)
+    §3.4's rule for it.
 -   **Buckets**: none on this provider. The installation's
     cluster-data bucket is the backup bucket, which lives on B2
     precisely because it must not share a provider with what it

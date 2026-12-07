@@ -30,6 +30,9 @@ it does rather than to how it is spelled.
 And every refresh of `physical` that a workflow or a composite action runs
 puts the program first (physical/homelab-host.md §6), read off the `pulumi`
 commands the steps run in each matrix combination rather than off one step.
+And every `up` of `physical` that can update a resource, one held to no
+`--plan`, is preceded in its job by a `refresh-before-update` of that stack
+that writes (framework/ci.md §3).
 
 And the plan behind `physical`'s approval gate is read as four outcomes,
 held by running the plan step against a stand-in for what it runs: an `up`
@@ -901,10 +904,16 @@ REFRESHING_UPDATES = frozenset({'preview', 'up', 'update'})
 
 @dataclass(frozen=True)
 class PulumiCommand:
-    """One `pulumi` invocation a step runs: where, and the arguments after `pulumi`."""
+    """One `pulumi` invocation a step runs: where, the arguments after `pulumi`, and the console script that runs it.
+
+    `script` is the console script of this repository that runs the
+    subcommand over its own arguments (`SCRIPT_SUBCOMMANDS`), or None for a
+    `pulumi` the step runs itself.
+    """
 
     where: str
     arguments: tuple[str, ...]
+    script: str | None = None
 
     def _option(self, *names: str) -> str | None:
         for index, argument in enumerate(self.arguments):
@@ -937,6 +946,11 @@ class PulumiCommand:
         return self._option('--parallel', '-p')
 
     @property
+    def plan(self) -> str | None:
+        """The update plan an `up` is constrained to, `--plan`'s value."""
+        return self._option('--plan')
+
+    @property
     def refreshes(self) -> bool:
         """`pulumi refresh`, or an update or preview told to refresh first."""
         if self.subcommand == 'refresh':
@@ -958,13 +972,16 @@ PROJECT_SCRIPTS = frozenset(tomllib.loads((ROOT / 'pyproject.toml').read_text())
 #: the arguments it is given, or `None` for one that runs no `pulumi`
 #: subcommand of the program: `stack-plan` previews the stack it is given
 #: (`kluster.scripts.stack_plan.cli`), `stack-up` runs `pulumi up` with the
-#: arguments it is given (`kluster.scripts.stack_up`), `state-backend` prints
+#: arguments it is given (`kluster.scripts.stack_up`), `refresh-before-update`
+#: runs `pulumi refresh` with the arguments it is given and targets of its own
+#: (`kluster.scripts.refresh_before_update`), `state-backend` prints
 #: pins, `typecheck` runs `basedpyright`, `prose` runs the prose checker,
 #: and `interpreter`, `appliance-image`, `ltex-config` and `ci-bundle` print
 #: or write what they read and run nothing.
 SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'stack-plan': 'preview',
     'stack-up': 'up',
+    'refresh-before-update': 'refresh',
     'state-backend': None,
     'typecheck': None,
     'interpreter': None,
@@ -1041,7 +1058,7 @@ def _pulumi_commands(text: str, where: str) -> list[PulumiCommand]:
                 )
                 if (subcommand := SCRIPT_SUBCOMMANDS[script]) is not None:
                     start = simple.index(script) + 1
-                    commands.append(PulumiCommand(where, (subcommand, *simple[start:])))
+                    commands.append(PulumiCommand(where, (subcommand, *simple[start:]), script))
             simple = []
         else:
             simple.append(token)
@@ -1095,6 +1112,53 @@ def test_every_refresh_of_physical_runs_the_program_first() -> None:
     assert physical, 'no workflow step refreshes physical'
     assert unread == [], f'refreshes whose stack is not read here: {unread}'
     assert [command for command in physical if not command.runs_the_program] == []
+
+
+#: The console script that refreshes, ahead of an `up`, what the `up`'s
+#: update would read from state (`kluster.scripts.refresh_before_update`).
+REFRESH_BEFORE_UPDATE = 'refresh-before-update'
+
+
+def test_every_up_of_physical_that_can_update_runs_a_written_refresh_before_update_first() -> None:
+    """An update of a census type is sent from state, which is true only once refreshed (framework/ci.md §3).
+
+    Every job of `deploy.yml` that runs an `up` of `physical` not held to a
+    `--plan`, which could update a resource, runs earlier in the same job a
+    `refresh-before-update` of that stack that writes: no `--preview-only`. An
+    `up` whose stack this read cannot resolve fails here, since it could be
+    `physical`'s.
+    """
+    where = github_name(DEPLOY)
+    physical = conventions.STACK_NAMES.physical
+    held: list[str] = []
+    findings: list[str] = []
+    for name, job in workflow_jobs(read_workflow(DEPLOY), where).items():
+        label = f'{where}: {name}'
+        commands = [
+            command
+            for step in cast('list[object]', job.get('steps') or [])
+            for command in _step_pulumi_commands(mapping(step, f'{label} step'), label)
+        ]
+        for index, command in enumerate(commands):
+            if command.subcommand not in {'up', 'update'}:
+                continue
+            assert command.stack is not None and '$' not in command.stack, f'{label}: an up whose stack is not read'
+            if command.stack != physical or command.plan is not None:
+                continue
+            held.append(name)
+            written = [
+                earlier
+                for earlier in commands[:index]
+                if earlier.script == REFRESH_BEFORE_UPDATE
+                and earlier.stack == physical
+                and not any(argument.startswith('--preview-only') for argument in earlier.arguments)
+            ]
+            if not written:
+                findings.append(f'{label}: an up of {physical} with no written {REFRESH_BEFORE_UPDATE} before it')
+
+    # A read that stopped finding the gated apply would pass on nothing.
+    assert 'up-physical' in held, held
+    assert findings == [], findings
 
 
 #: A stand-in for the whole of what the plan step runs, `mise x -- uv run

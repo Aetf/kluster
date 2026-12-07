@@ -1543,6 +1543,23 @@ changes. And it holds that a signal to the command, while its preview
 waits on a provider call that never returns, leaves no process of the
 run behind: not the CLI, its language host or its provider.
 
+`tests/test_refresh_before_update_engine.py` holds what
+`refresh-before-update` leans on, a workaround layer's detour
+([ci.md](ci.md) §3): after the command, an `up` that updates a resource
+of a census type hands the provider's `update` the value the command's
+refresh read from the provider, while a resource of another type, whose
+read would change its state too, is not read and keeps the inputs and
+outputs it had under a program that changes its input, and that `up`
+updates it; a
+state that holds no resource of the census is not refreshed at all; and
+a selected resource the program no longer declares stays in the state
+through the refresh, which runs the program. Its stand-ins are a
+provider plugin of the case's own, named after the census entry's
+package and serving the entry's type, so the command selects by its
+own census. It runs the command as its module's `main`, with the
+release of the lock answered with success, since a case's backend is a
+directory, where `pulumi` deletes its own lock.
+
 **A stand-in the engine imports is a provider plugin of the case's
 own**, served from the project's `plugins.providers` path, and it
 fetches nothing. An import's `Read` carries neither inputs nor state,
@@ -1562,8 +1579,9 @@ the case it was started from and hands over to the pinned one. Today's
 are:
 
 -   the engine modules above, `tests/test_homelab_engine.py`,
-    `tests/test_targeted_import_engine.py` and
-    `tests/test_stack_plan_engine.py`;
+    `tests/test_targeted_import_engine.py`,
+    `tests/test_stack_plan_engine.py` and
+    `tests/test_refresh_before_update_engine.py`;
 -   `tests/test_extension_provider.py`, which runs `gen-sdk` and no
     program;
 -   the `real` cases of `tests/test_operator_stack.py`, which run the
