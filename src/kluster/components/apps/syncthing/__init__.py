@@ -10,14 +10,15 @@ roaming device and at the LAN VIP for one at home. Both are rows of the
 exposure the component receives, and `expose` declares them.
 
 **The configuration is the instance's, and the component owns the parts it
-renders.** The instance's `config.xml` lives in its claim beside its key, its
-certificate and its index, which is where its device identity is, so the
-identity moves when the claim's contents do. Before the instance starts, an
-init container merges the configuration the component renders
-(`templates/config.xml.j2`) into it (`shell/config-merge.sh`): each top-level
-part the rendered file holds replaces the instance's whole, and the devices
-and folders, which it does not hold, stay as the instance keeps them, which is
-where the interface edits them. A folder's attribute filter there holds the
+renders.** The instance's `config.xml` lives in its home beside its key, its
+certificate and its index, which is where its device identity is, and the home
+is a directory of its claim, so the identity moves when the claim's contents
+do. Before the instance starts, an init container merges the configuration the
+component renders (`templates/config.xml.j2`) into it
+(`shell/config-merge.sh`): each top-level part the rendered file holds
+replaces the instance's whole, and the devices and folders, which it does not
+hold, stay as the instance keeps them, which is where the interface edits
+them. A folder's attribute filter there holds the
 rendered defaults' entries or none: the pinned syncthing saves a folder whose
 entries differ with another folder's, and the defaults with them (the comment
 on the filter in `templates/config.xml.j2`, operations.md §2.6). A device on
@@ -25,10 +26,11 @@ on the filter in `templates/config.xml.j2`, operations.md §2.6). A device on
 A device the instance marks as an introducer adds a retired device back on its
 next connection if it still lists it, and the entry then stays until the pod
 next starts. An instance with no configuration yet takes the rendered one as
-its initial state. A configuration file that holds no device is refused, and
-the pod does not start: every configuration syncthing writes holds the
-instance's own, and yq reads a file cut short or emptied as nothing, which a
-merge would replace with no device and no folder.
+its initial state, and the merge creates its home, closed to group and other,
+where the claim holds none yet. A configuration file that holds no device is
+refused, and the pod does not start: every configuration syncthing writes
+holds the instance's own, and yq reads a file cut short or emptied as nothing,
+which a merge would replace with no device and no folder.
 
 **The interface's API key goes with the replaced part.** The instance's
 `<gui>` is the rendered one, which names no key, and syncthing writes none into
@@ -77,7 +79,17 @@ way is all a pair of devices needs.
 **A pod writes to the NAS as the export's anonymous user** (`nas_claim`), so a
 path the instance syncs is that user's. The instance and its init container run
 as `USER` below, which owns what they write in the claim and which the claim's
-movers run as.
+movers run as. The pod states it as its `fsGroup` too, the group the claim's
+root opens to.
+
+**The home is a directory inside the claim, never the claim's root**
+(declarative/workloads.md §2). syncthing holds its home at `0700`, and sets
+that mode again at each start where it finds another. A claim's root is root's,
+open to the pod's group (cluster/storage.md §2), so at the root that correction
+is refused, and logged, at every start. Inside the claim, the home is a
+directory `USER` owns at `0700`, and syncthing finds nothing to correct. The
+claim is mounted where the image declares its volume, and the home is the
+directory under it that the image's environment names.
 
 The images are syncthing as this repository builds it from the upstream
 release (`docker/syncthing.Containerfile`), pinned as
@@ -139,6 +151,7 @@ __all__ = (
     'LABELS',
     'NAME',
     'RENDERED_MOUNT',
+    'STATE_MOUNT',
     'SYNC',
     'USER',
     'Syncthing',
@@ -162,14 +175,20 @@ GUI_PORT = 8384
 #: user the yq image creates.
 USER = 1000
 
-#: The instance's home: its configuration, key, certificate and index, which is
-#: where the claim is mounted.
-HOME = '/var/syncthing'
+#: Where the instance's claim is mounted: the image's `VOLUME`.
+STATE_MOUNT = '/var/syncthing'
+
+#: The instance's home, by its path in the claim: the directory the image's
+#: `STHOMEDIR` names under its volume.
+_HOME_IN_CLAIM = 'config'
+
+#: The instance's home: its configuration, key, certificate and index.
+HOME = f'{STATE_MOUNT}/{_HOME_IN_CLAIM}'
 
 #: The index, by its path in the claim: the directory of SQLite databases
 #: syncthing 2.x keeps under its home (`databaseName` in its
 #: `lib/locations/locations.go`).
-_INDEX = 'index-v2'
+_INDEX = f'{_HOME_IN_CLAIM}/index-v2'
 
 #: The path under the export that holds every folder the instance syncs, the
 #: WebDAV server's among them.
@@ -187,7 +206,7 @@ RENDERED_MOUNT = '/rendered'
 #: The instance's configuration file, which the merge writes and syncthing reads.
 CONFIG_FILE = f'{HOME}/config.xml'
 
-#: The claim of the instance's home, in GiB: its index runs to about 145 MB.
+#: The claim that holds the instance's home, in GiB: its index runs to about 145 MB.
 _STATE_SIZE = 1
 
 #: The relays syncthing's own pool serves, which a device that reaches the
@@ -439,14 +458,14 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
     def _pod(
         self, peer: Port, retired: tuple[str, ...], *, image: ImagePin, config_image: ImagePin
     ) -> k8s.core.v1.PodSpecArgs:
-        home = k8s.core.v1.VolumeMountArgs(name='state', mount_path=HOME)
+        state = k8s.core.v1.VolumeMountArgs(name='state', mount_path=STATE_MOUNT)
         health = k8s.core.v1.HTTPGetActionArgs(path='/rest/noauth/health', port='gui')
         return k8s.core.v1.PodSpecArgs(
             # It speaks to its peers and its interface's clients alone, and
             # never to Kubernetes.
             automount_service_account_token=False,
             **self.state.constraints.pod_fields(),
-            security_context=restricted_pod(USER),
+            security_context=restricted_pod(USER, fs_group=USER),
             init_containers=[
                 k8s.core.v1.ContainerArgs(
                     name='config',
@@ -464,7 +483,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                     ).requirements(),
                     security_context=restricted_container(read_only=False),
                     volume_mounts=[
-                        home,
+                        state,
                         k8s.core.v1.VolumeMountArgs(name='rendered', mount_path=RENDERED_MOUNT, read_only=True),
                     ],
                 )
@@ -499,7 +518,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                     env=[k8s.core.v1.EnvVarArgs(name='GOMEMLIMIT', value=_GOMEMLIMIT)],
                     resources=_RESOURCES.requirements(),
                     security_context=restricted_container(read_only=False),
-                    volume_mounts=[home, k8s.core.v1.VolumeMountArgs(name='sync', mount_path=FOLDER_ROOT)],
+                    volume_mounts=[state, k8s.core.v1.VolumeMountArgs(name='sync', mount_path=FOLDER_ROOT)],
                 )
             ],
             volumes=[

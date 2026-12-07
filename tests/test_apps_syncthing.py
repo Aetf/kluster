@@ -17,6 +17,7 @@ control plane node.
 
 from __future__ import annotations
 
+import stat
 import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
@@ -386,10 +387,10 @@ def test_the_interface_binds_plain_http_on_the_port_its_service_forwards_to(decl
 
 
 def test_the_instance_reads_its_configuration_where_the_merge_writes_it(declared: Recorder) -> None:
-    """syncthing's home is the directory of the file the merge writes, and both containers mount the state claim there.
+    """syncthing's home is the directory of the file the merge writes, and both containers mount the state claim above it.
 
-    Without its own home, the image's environment names another, and the
-    instance starts as a new device beside a configuration it never reads.
+    A home the merge does not write into is one syncthing starts on without
+    its devices and folders, and a home outside the claim is lost with the pod.
     """
     pod = pod_of(declared, syncthing_app.NAME)
     serving = container(pod, syncthing_app.NAME)
@@ -399,11 +400,12 @@ def test_the_instance_reads_its_configuration_where_the_merge_writes_it(declared
         for it in in_namespace(declared, CLAIM, syncthing_app.NAME)
         if it['spec']['storageClassName'] != conventions.SC_NAS
     ]
-    home = flag(serving['args'], 'home')
+    home = PurePosixPath(flag(serving['args'], 'home'))
 
-    assert str(PurePosixPath(target).parent) == home
-    assert mounted_claims(pod, syncthing_app.NAME)[home] == state
-    assert mounted_claims(pod, 'config')[home] == state
+    assert PurePosixPath(target).parent == home
+    for name in (syncthing_app.NAME, 'config'):
+        (claim,) = [it for path, it in mounted_claims(pod, name).items() if home.is_relative_to(path)]
+        assert claim == state, name
 
 
 def test_the_instance_never_runs_beside_itself(declared: Recorder) -> None:
@@ -578,19 +580,21 @@ def merge_path_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.
 def run_merge(
     monitor: Recorder, tmp_path: Path, path: str, kept: str | None
 ) -> tuple[subprocess.CompletedProcess[bytes], Path]:
-    """The declared init container run over `kept`, or over none, and the home it ran in."""
+    """The declared init container run over `kept` in its home, or over a claim holding nothing, and the home it ran in."""
     pod = pod_of(monitor, syncthing_app.NAME)
     init = container(pod, 'config')
-    home, mounted = tmp_path / 'home', tmp_path / 'rendered'
-    home.mkdir()
+    state, mounted = tmp_path / 'state', tmp_path / 'rendered'
+    home = state / PurePosixPath(syncthing_app.HOME).relative_to(syncthing_app.STATE_MOUNT)
+    state.mkdir()
     mounted.mkdir()
     for name, text in rendered(monitor).items():
         _ = (mounted / name).write_text(text)
     if kept is not None:
+        home.mkdir(mode=0o700)
         _ = (home / 'config.xml').write_text(kept)
 
     def local(argument: str) -> str:
-        for prefix, directory in ((syncthing_app.HOME, home), (syncthing_app.RENDERED_MOUNT, mounted)):
+        for prefix, directory in ((syncthing_app.STATE_MOUNT, state), (syncthing_app.RENDERED_MOUNT, mounted)):
             if argument.startswith(f'{prefix}/'):
                 return str(directory / argument.removeprefix(f'{prefix}/'))
         return argument
@@ -617,12 +621,17 @@ def device_ids(element: ET.Element) -> list[str]:
     return [it.get('id', '') for it in element.findall('device')]
 
 
-def test_an_instance_with_no_configuration_takes_the_rendered_one_as_its_initial_state(
+def test_an_instance_with_no_home_takes_the_rendered_configuration_in_a_home_closed_to_group_and_other(
     declared: Recorder, tmp_path: Path, merge_path: str
 ) -> None:
-    result = merged(declared, tmp_path, merge_path, kept=None)
+    """syncthing corrects its home to `0700` at each start, which it can do only to a directory it owns."""
+    ran, home = run_merge(declared, tmp_path, merge_path, kept=None)
 
-    assert ET.tostring(result) == ET.tostring(ET.fromstring(rendered(declared)['config.xml']))
+    assert ran.returncode == 0, ran.stderr
+    assert ET.tostring(ET.parse(home / 'config.xml').getroot()) == ET.tostring(
+        ET.fromstring(rendered(declared)['config.xml'])
+    )
+    assert stat.S_IMODE(home.stat().st_mode) & 0o077 == 0
 
 
 def test_the_merge_replaces_the_rendered_parts_and_keeps_the_instances_devices_and_folders(
