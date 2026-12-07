@@ -62,6 +62,7 @@ __all__ = (
     'ETCD_DRILL_IDENTITY',
     'ETCD_READER_KEY',
     'ETCD_WRITER_KEY',
+    'GITHUB_ALERTS_KEY',
     'NAMESPACE_WRITER_KEYS',
     'OCI_ADDRESS_READER',
     'OCI_METRICS',
@@ -217,6 +218,22 @@ ALERT_WEBHOOK = SealedValue(
     keys=('id',),
     stack=STACK_NAMES.k8s_base,
     sealed_by=SealingCommand('alert-webhook', 'record'),
+)
+
+#: The alerts App's private key (`conventions.forge.ALERTS_APP`), from which
+#: an installation token that writes the ops repository's issues is minted in
+#: the cluster (cluster/architecture.md §4.3). Made on the App's page, escrowed
+#: as `github/alerts-key`, and sealed here from the escrow by `credentials
+#: derived github-alerts-key` (credentials.md §2.2), so a rebuilt cluster takes
+#: it again with no visit to that page. Its one data key holds the PEM as the
+#: page downloads it.
+GITHUB_ALERTS_KEY = SealedValue(
+    name='github-alerts-key',
+    namespace=MONITORING_NAMESPACE,
+    keys=('private-key',),
+    stack=STACK_NAMES.k8s_base,
+    sealed_by=SealingCommand('github-alerts-key', 'seal'),
+    unread='the issue receiver, which the monitoring component does not declare yet (cluster/architecture.md §4.3)',
 )
 
 #: The OCI API key the block-volume metrics pull signs with: its own user's,
@@ -472,6 +489,7 @@ VALUES: Mapping[str, SealedValue] = MappingProxyType(
             DNS01_TOKEN,
             BGP_PASSWORD,
             ALERT_WEBHOOK,
+            GITHUB_ALERTS_KEY,
             OCI_METRICS,
             OCI_ADDRESS_READER,
             STATE_UPKEEP_BUNDLE,

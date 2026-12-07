@@ -30,8 +30,8 @@ file. Without the entry the two drift with nothing to notice.
 
 **The Apps are here rather than in `conventions.providers`** because they are
 not accounts this program declares into: an App is an actor on the forge, its
-installation is a fact about a repository row, and the one place its client
-id reaches is a repository variable. `providers` holds the identifiers of the
+installation is a fact about a repository row, and a client id that reaches
+anything reaches a repository variable. `providers` holds the identifiers of the
 clouds the stacks push to; the forge's own identifiers -- the account, the
 Apps -- sit with the forge.
 
@@ -163,7 +163,10 @@ class App:
     The repositories an App is installed on are not a field of the App: an
     installation is console state nothing here declares, and what it decides
     for a repository -- which App can push to it -- is read off the
-    repository's own row (`Repository.apps`).
+    repository's own row (`Repository.apps`). The installation's id is a
+    field, recorded beside the App's own id where a consumer mints its token
+    by them rather than through the minting action: both are public numbers
+    that open nothing, on the client id's side of the split.
     """
 
     #: The App's slug, as its settings page and its own login (`<slug>[bot]`)
@@ -172,6 +175,14 @@ class App:
     #: What the App's page shows as *Client ID*, and what a workflow hands to
     #: the minting action beside the key.
     client_id: str
+    #: What the App's page shows as *App ID*: the number a token minter that
+    #: takes no client id names the App by. `None` where nothing records it.
+    app_id: int | None = None
+    #: The id of the App's installation on this account, which an
+    #: installation token is minted for. An App is installable on this account
+    #: alone, so it has one installation, whichever repositories it covers.
+    #: `None` where nothing records it.
+    installation_id: int | None = None
 
 
 @final
@@ -317,7 +328,24 @@ TRIGGER_APP_CLIENT_ID = Variable('TRIGGER_APP_CLIENT_ID', TRIGGER_APP.client_id)
 #: alert's `key` already has (operations.md §4). Declared rather than made by
 #: hand for the reason every label is, and because a hand-made label of the
 #: same name collides with the declared one rather than being adopted by it.
-ALERT = Label('alert', 'An alert issue: the dispatch handler applies it and lists open alerts by it (operations.md §4)')
+ALERT = Label('alert', 'An alert issue, one per routine alert (operations.md §4)')
+
+#: The App whose installation token writes the ops repository's alert issues
+#: from the cluster: Issues read and write, and no other permission but the
+#: Metadata read every App holds, installed on the ops repository alone
+#: (cluster/architecture.md §4.3). A third App rather than a permission on
+#: either other, because permissions are per App, and the dispatch App's key
+#: also merges pull requests on the deployment repository. Its key is the
+#: `github-alerts-key` register row, escrowed and sealed into the monitoring
+#: namespace. A token minted from it in the cluster names the App and its
+#: installation by the two ids below, and no repository variable carries its
+#: client id.
+ALERTS_APP = App(
+    slug='kluster-alerts',
+    client_id='Iv23lilFljFakRsrP1Ns',
+    app_id=6094248,
+    installation_id=189941941,
+)
 
 #: The ops repository's only Environment, which carries the state-backend
 #: rebuild drill's credentials. Ungated because its scope is the gate (credentials.md §4).
@@ -363,11 +391,12 @@ OPS = Repository(
     public=False,
     environments=(DRILL,),
     labels=(ALERT,),
-    # Installed for the alert producer, whose token dispatches into this
-    # repository (credentials.md §3). The producer runs in `kluster` and reads
-    # the client id from that repository's variable: a variable belongs to the
-    # repository whose workflow reads it.
-    apps=(DISPATCH_APP,),
+    # The dispatch App is installed for the alert producer, whose token
+    # dispatches into this repository (credentials.md §3). The producer runs
+    # in `kluster` and reads the client id from that repository's variable: a
+    # variable belongs to the repository whose workflow reads it. The alerts
+    # App is installed here alone, for the alert issues the cluster writes.
+    apps=(DISPATCH_APP, ALERTS_APP),
     # The drift trigger runs here and mints for `kluster`, so the variable is
     # this row's and the installation is the deployment row's.
     variables=(TRIGGER_APP_CLIENT_ID,),

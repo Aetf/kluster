@@ -10,20 +10,24 @@ plaintext, and a new generation changes no other label.
 from __future__ import annotations
 
 import functools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast, override
 
 import pinned_tools
 import pytest
-from credentials_command_tree import named_commands
+from credentials_command_tree import named_commands, named_leaves
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
+from fake_kubeseal import sealed_as_marked
 from keyring.backends import fail as fail_keyring
 from memory_keyring import MemoryKeyring, installed
 from memory_kit import MemoryKit
 
-from kluster.lib import acquisition, stack_environment
-from kluster.scripts.credentials import age, cli, entries, escrow, pki
+from kluster import conventions
+from kluster.lib import Refused, acquisition, stack_environment
+from kluster.scripts.credentials import age, cli, derived, entries, escrow, pki, pulumi_config, sealing
 from kluster.scripts.credentials.kdbx import KdbxStore
 
 
@@ -465,6 +469,144 @@ def test_recording_a_row_that_is_drawn_here_is_refused(vault: escrow.Vault) -> N
         _ = escrow.record(vault, escrow.PASSPHRASE, 'a-pasted-passphrase')
 
     assert vault.registry.generations(escrow.PASSPHRASE) == []
+
+
+def _record_from_file(kit: KdbxStore, vault: escrow.Vault, label: str, path: Path) -> int:
+    """`derived <row> record --from-file <path>` against this kit and escrow; the exit status."""
+
+    def opened(_cls: type[KdbxStore], _path: Path | None = None) -> KdbxStore:
+        return kit
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(KdbxStore, 'from_env', classmethod(opened))
+        argv = ['--kdbx', str(kit.path), '--escrow', str(vault.registry.root), 'derived', escrow.row_name(label)]
+        return cli.main([*argv, 'record', '--from-file', str(path)])
+
+
+def test_recording_from_a_file_files_the_key_it_holds(kit: KdbxStore, vault: escrow.Vault, tmp_path: Path) -> None:
+    # An App's page hands its key over as a downloaded file, which the
+    # command reads by its path rather than through a pipe.
+    downloaded = tmp_path / 'kluster-dispatch.private-key.pem'
+    _ = downloaded.write_text(console_key())
+
+    assert _record_from_file(kit, vault, escrow.DISPATCH_KEY, downloaded) == 0
+
+    assert vault.recover(escrow.DISPATCH_KEY) == console_key().strip()
+
+
+def test_recording_from_an_empty_file_is_refused(kit: KdbxStore, vault: escrow.Vault, tmp_path: Path) -> None:
+    # A download that was cut off, or the wrong file, is refused where its
+    # path is still known, rather than as a value of the wrong shape.
+    empty = tmp_path / 'empty.pem'
+    _ = empty.write_text('\n')
+
+    assert _record_from_file(kit, vault, escrow.DISPATCH_KEY, empty) == 1
+
+    assert vault.registry.generations(escrow.DISPATCH_KEY) == []
+
+
+# -- the alerts App's key: escrowed, and sealed from the escrow ----------------
+
+ALERTS_VALUE = conventions.sealed.GITHUB_ALERTS_KEY
+
+
+class _Declared:
+    """A declaring stack as a seal asks after it: there, or not."""
+
+    def __init__(self, *, exists: bool) -> None:
+        self._exists = exists
+
+    def exists(self) -> bool:
+        return self._exists
+
+
+@dataclass(frozen=True)
+class SealerHoldingWrites(sealing.Sealer):
+    """A sealer whose stand-in `kubeseal` names what it was given, and whose writes are held here.
+
+    What `kubeseal` makes of a value, and where its ciphertext lands in the
+    stack, is `tests/test_sealing.py`'s; these cases hold which value is
+    sealed, and whether anything is written at all.
+    """
+
+    written: list[tuple[conventions.sealed.SealedValue, dict[str, str]]] = field(
+        default_factory=list[tuple[conventions.sealed.SealedValue, dict[str, str]]]
+    )
+
+    @override
+    def write(self, value: conventions.sealed.SealedValue, sealed: Mapping[str, str]) -> None:
+        _ = self.stack(value)
+        self.written.append((value, dict(sealed)))
+
+
+def _alerts_sealer(*, declared: bool = True) -> SealerHoldingWrites:
+    """A sealer to a cluster whose `k8s-base` stack exists, or does not."""
+    stack = cast('pulumi_config.Stack', _Declared(exists=declared))
+    return SealerHoldingWrites(certificate='', open_stack=lambda _name: stack, run=sealed_as_marked)
+
+
+def _sealed(*keys: str) -> list[tuple[conventions.sealed.SealedValue, dict[str, str]]]:
+    """What a sealer holds once each of `keys` was sealed for the alerts App's Secret, in order."""
+    (data_key,) = ALERTS_VALUE.keys
+    return [(ALERTS_VALUE, {data_key: f'AgB-sealed-{key.strip()}'}) for key in keys]
+
+
+def test_recording_the_alerts_key_seals_the_generation_that_holds_it(vault: escrow.Vault) -> None:
+    """The key the command is given is the one sealed: a new key, and a key on file that is not the newest.
+
+    Taken again, a key already escrowed is filed no second time, and the
+    generation that holds it is sealed rather than the newest one.
+    """
+    first, second = console_key(), pki.generate_ca_key()
+    sealer = _alerts_sealer()
+
+    generations = [derived.github_alerts_key_seal(vault, sealer=sealer, recorded=key) for key in (first, second, first)]
+
+    assert generations == [1, 2, 1]
+    assert vault.registry.generations(escrow.ALERTS_KEY) == [1, 2]
+    assert sealer.written == _sealed(first, second, first)
+
+
+def test_sealing_the_alerts_key_seals_the_newest_generation(vault: escrow.Vault) -> None:
+    # The recovery after a rebuild of the cluster: no key is given, and the
+    # newest is the one the App's page still holds.
+    newest = pki.generate_ca_key()
+    for key in (console_key(), newest):
+        _ = escrow.record(vault, escrow.ALERTS_KEY, key)
+    sealer = _alerts_sealer()
+
+    assert derived.github_alerts_key_seal(vault, sealer=sealer) == 2
+
+    assert sealer.written == _sealed(newest)
+
+
+@pytest.mark.parametrize(
+    ('given', 'declared'),
+    [(lambda: 'Iv23lilFljFakRsrP1Ns', True), (console_key, False)],
+    ids=['not-a-key', 'no-k8s-base'],
+)
+def test_a_refused_record_of_the_alerts_key_escrows_nothing_and_seals_nothing(
+    vault: escrow.Vault, given: Callable[[], str], declared: bool
+) -> None:
+    # A key escrowed by a run that then could not seal it would be a
+    # generation no Secret carries.
+    sealer = _alerts_sealer(declared=declared)
+
+    with pytest.raises(Refused):
+        _ = derived.github_alerts_key_seal(vault, sealer=sealer, recorded=given())
+
+    assert vault.registry.generations(escrow.ALERTS_KEY) == []
+    assert sealer.written == []
+
+
+def test_sealing_the_alerts_key_with_nothing_escrowed_names_record(vault: escrow.Vault) -> None:
+    sealer = _alerts_sealer()
+
+    with pytest.raises(escrow.EscrowError) as refused:
+        _ = derived.github_alerts_key_seal(vault, sealer=sealer)
+
+    assert named_leaves(str(refused.value)) == [('derived', derived.GITHUB_ALERTS_KEY_ROW, 'record')]
+    assert sealer.written == []
 
 
 @pytest.mark.parametrize('label', kit_rows())

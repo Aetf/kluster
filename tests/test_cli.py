@@ -172,6 +172,7 @@ class Dispatch:
             (cli.derived, 'b2_writer_seal', []),
             (cli.derived, 'b2_reader_seal', []),
             (cli.derived, 'authelia_storage_key_seal', 1),
+            (cli.derived, 'github_alerts_key_seal', 1),
             (cli.devices, 'deliver', ()),
             (cli.devices, 'seal', None),
             (cli.devices, 'record_sealed', None),
@@ -650,6 +651,37 @@ def test_the_controller_row_records_the_key_and_no_address(dispatch: Dispatch, t
     # inviting a second copy of a stated constant.
     with pytest.raises(SystemExit):
         _ = cli.main(['derived', 'unifi', 'record', '--api-key-file', str(key), '--api-url', 'https://198.51.100.1'])
+
+
+def test_the_alerts_key_is_recorded_from_its_file_and_sealed_in_the_same_run(
+    dispatch: Dispatch, tmp_path: Path
+) -> None:
+    # The App's page downloads the key as a file: its contents, not its path,
+    # are what the seal escrows, and the sealer is the cluster's own.
+    downloaded = tmp_path / 'kluster-alerts.private-key.pem'
+    _ = downloaded.write_text('-----BEGIN RSA PRIVATE KEY-----\nkey\n-----END RSA PRIVATE KEY-----\n')
+
+    argv = ['derived', cli.derived.GITHUB_ALERTS_KEY_ROW, 'record', '--from-file', str(downloaded)]
+    assert cli.main(argv) == 0
+
+    (kwargs,) = [kwargs for name, _, kwargs in dispatch.calls if name == 'derived.github_alerts_key_seal']
+    assert kwargs['recorded'] == downloaded.read_text().strip()
+    assert 'sealing.cluster_sealer' in dispatch.reached
+
+
+def test_an_alerts_key_record_with_no_cluster_is_refused_before_the_key_is_read(
+    dispatch: Dispatch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # The certificate is fetched first, so a cluster that cannot be sealed to
+    # is the refusal, and the file -- absent here -- is never opened.
+    monkeypatch.setattr(cli.sealing, 'cluster_sealer', _refusing(cli.sealing.NoCluster('no cluster to seal to yet')))
+    caplog.set_level(logging.ERROR)
+
+    argv = ['derived', cli.derived.GITHUB_ALERTS_KEY_ROW, 'record', '--from-file', str(tmp_path / 'absent.pem')]
+    assert cli.main(argv) == 1
+
+    assert 'no cluster to seal to yet' in caplog.text
+    assert 'derived.github_alerts_key_seal' not in dispatch.reached
 
 
 @pytest.mark.parametrize('verb', ['recover', 'generate'])

@@ -520,7 +520,7 @@ itself is self-service (§4.3).
     separately. Without it a successor can open every seed and still not
     reach the Cloudflare seed's console-only rotation, replace the
     console-made credentials §3 carries — the ZeroTier Central token,
-    the GitHub admin token, the two GitHub App keys — or re-seed after a
+    the GitHub admin token, the GitHub App keys — or re-seed after a
     total loss.
 -   **Opened by an operator's command, never by anything that runs
     unattended.** The envelopes come out at bring-up (§4.1), at
@@ -581,6 +581,7 @@ issued under a superseded CA.
 | age identity for pg_dump encryption | `backup/age/<generation>` | Generated |
 | Private key of the dispatch App (§3) | `github/dispatch-key` | Console |
 | Private key of the trigger App (§3) | `github/trigger-key` | Console |
+| Private key of the alerts App (§3) | `github/alerts-key` | Console |
 | Claude Console API key of the model gates (§3) | `anthropic/gates-key` | Console |
 
 Two things are called a generation on that table, and they are not the
@@ -810,6 +811,7 @@ column to the map lists it as one the map does not carry.
 | B2 freshness key (state dumps) | B2 seed key (`credentials derived b2-freshness-dumps mint`) | `listFiles` alone, confined to the dump prefix of the appliance's bucket: names, never a byte | SealedSecret (`k8s-base`, `sealedSecrets.b2-freshness-dumps`, in the `monitoring` namespace) | The cluster's hourly dump-age check, the CronJob `state-backend-dumps`, which reads the Secret (state-backend.md §6) |
 | GitHub App key (dispatch) | Made on the App's own page (no key API) | Signs a JWT for that App alone, which mints a per-run installation token carrying contents:write on `kluster` and `kluster-ops` — the App is installed on both, and each mint is scoped to the one repository its run pushes to. The residual: the key is a repository secret any same-repository job can read, and its token pushes non-workflow files to `kluster`'s unprotected branches and merges any `kluster` pull request whose required checks are green and that changes no workflow file — `main`'s protection requires checks and restricts nobody (threat-model.md §3.2) — and pushes to any branch of `kluster-ops`, a private repository with no branch protection on this plan; it writes no workflow file in either (no `workflows` permission), and nothing in `kluster-ops` that writes one takes instructions from a file it can write (architecture.md §4.3). What it reaches counts as reachable by whatever can start a run that reads the key (threat-model.md §2.7) | escrow as `github/dispatch-key` · `kluster` repository secret (`DISPATCH_APP_PRIVATE_KEY`) | `sdk-regenerate.yml`, whose push onto a renovate branch is the App's act so that the pushed head's runs start on their own (ci.md §3); the alert producer (`alert.yml`), to which the `alert` job every workflow on `main` but `deploy.yml` ends in (ci.md §3) hands the key, and which posts the alert to `kluster-ops` |
 | GitHub App key (trigger) | Made on the App's own page (no key API) | The same, for a per-run installation token carrying actions:write on `kluster` | escrow as `github/trigger-key` · ops-repo secret (`TRIGGER_APP_PRIVATE_KEY`) | Weekly drift trigger, the ops repo's `drift-trigger.yml` |
+| GitHub App key (alerts) | Made on the App's own page (no key API), and escrowed and sealed by `credentials derived github-alerts-key record` | Signs a JWT for that App alone, which mints a one-hour installation token carrying issues:write on `kluster-ops`, the one repository the App is installed on: that repository's issues, their comments and their labels, and no contents, no Actions, no workflows and no other repository. The residual: whatever the cluster holds, an unmerged ref's run holds too (ci.md §3), so such a run reads and writes the ops repository's issues, accepted (threat-model.md §4) | escrow as `github/alerts-key` · SealedSecret (`k8s-base`, `sealedSecrets.github-alerts-key`, in the monitoring namespace, sealed from the escrow) | the issue receiver in the monitoring namespace, which reads it from the Secret and is not declared yet (cluster/architecture.md §4.3); no rendered configuration carries it |
 | overlay CI member identities (`ci-physical`, `ci-dns`) | generated in-state (`zerotier_identity`) | One per joining stack, `ci`-tagged and flow-rule-confined (gateway.md §2.3) | CI env | CI per-run join |
 | Claude Console API key (model gates) | made in the Claude Console (no key API), in the organization the Max plan's monthly API credit is linked to, and escrowed as `anthropic/gates-key` by `credentials derived anthropic-gates-key record` | Calls the Messages API as that organization: it spends the organization's credit, up to the monthly spend limit the Console sets on it, and reads nothing of this system. The excess, which the platform cannot scope away: a holder can call any model the key's workspace allows, and reach whatever else an API key of that workspace reaches, its uploaded files and its batches among them | escrow · desktop secret store · workstation slot (a machine with no store) | every `dispatch` command that asks a model gate, on the dispatcher's workstation, which asks each gate's question with it (framework/dispatch.md §3): today `dispatch gates` and `gates calibrate`, and `claim` of a brief. Nothing else reads it: no CI job runs a gate |
 | Pulumi stack passphrase | generated, escrowed as `pulumi/passphrase` | Decrypts the config secrets and the state secrets of every stack but `physical` and the operator stacks | escrow · CI env (every Environment but `physical-plan` and `physical`) · workstation slot | every `pulumi` run but those of `physical` and the operator stacks |
@@ -1168,10 +1170,11 @@ read is never started: it is refused in the words of the earlier run the
 runner stopped, and that refusal ends the walk, as any refusal to open
 the forge does.
 
-**Two more are made in a console and read by a workflow.** Each
-single-purpose GitHub App has a private key generated on its own settings
-page — disclosed once, and creatable by no API GitHub publishes — so the
-key is recorded rather than minted, exactly like the three above.
+**Two more are made in a console and read by a workflow.** The
+dispatch App and the trigger App each have a private key generated on
+the App's own settings page — disclosed once, and creatable by no API
+GitHub publishes — so the key is recorded rather than minted, exactly
+like the three above.
 It is not a seed for the same reason they are not: what a job makes from
 it is an **installation token**, good for one hour and used inside the
 run that minted it, which is working material of a workflow rather than
@@ -1216,6 +1219,29 @@ dispatch App's as the `kluster` variable `DISPATCH_APP_CLIENT_ID`, which
 beside the key, and the trigger App's as the `kluster-ops` variable
 `TRIGGER_APP_CLIENT_ID`, the one the drift trigger is designed to hand
 it under.
+
+**A third App key is made in the same console and read by the
+cluster.** The alerts App's key is recorded and escrowed as the other
+two are, as `github/alerts-key`, and its consumer is in the cluster
+rather than in a workflow, so its slot is a SealedSecret in the
+monitoring namespace instead of a repository secret: `credentials
+derived github-alerts-key record` takes the key the App's page
+downloads, from the file `--from-file` names or on standard input,
+escrows it and seals the generation that holds it into `k8s-base`'s
+configuration in the same run, and `seal` seals the newest generation
+again after a rebuild of the cluster. The token minted from it writes
+the ops repository's issues and nothing else, because the App holds
+no other permission and is installed there alone. Whatever the cluster
+holds, an unmerged ref's run holds too (ci.md §3), so such a run can
+read and write those issues; that reach is accepted on the ground that
+the ledger's issues and labels are not sensitive data
+(threat-model.md §4). The identifiers that go with the key are public
+facts recorded in the clear on `conventions.forge.ALERTS_APP`: its
+client id, and the App id and the installation id a token minted in
+the cluster names the App and its installation by. No repository
+variable carries any of them, since no workflow mints from this key.
+Rotating it is another key on the App's page, this `record` again, the
+stack file committed, and the superseded key deleted on the page.
 
 ## 4. The scripts
 
@@ -1294,7 +1320,9 @@ name.
 | `credentials derived b2-reader seal [--only <value>]` | At the sitting that seals the cluster's own values (§4.1 stage 11), and again after a rebuild; and once, ahead of its reader's merge, on an installation past that stage when the read-only key is first declared (§1 rule 6). Fetches the cluster's sealing certificate with the kubeconfig in `physical`'s state, reads every read-only key `physical` exports under `backup_keys` out of that state under `physical`'s passphrase, with no kit, or the one `--only` names: today the etcd snapshots' reader, `listFiles + readFiles` on `etcd/`. It seals each strict, for the one Secret that reads it, and writes the ciphertext in the clear at its row's path in `k8s-base`'s config, reading it back; `Pulumi.k8s-base.yaml` is then committed. A declaring stack that does not exist, or a key `physical` does not export yet, refuses the run before anything is written, and a `--only` that names no read-only key refuses it before anything is read. |
 | `credentials derived authelia-storage-key seal` | At the hand-over to the first wave (§4.1 stage 12), after a rebuild of the cluster, which is the whole of that key's recovery, and after a `generate` on an installation whose Authelia has no database yet. Opens the newest escrowed generation with the kit, seals it to the cluster's certificate strict for the Secret the server reads, and writes the ciphertext into `apps`'s config, reading it back; `Pulumi.apps.yaml` is then committed. While the escrow holds no generation it refuses, naming `generate`, and writes nothing. |
 | `credentials derived github-admin record` | Once per installation, and again on each rotation, for the GitHub admin token — into the `github` stack's config, which is where the stack and every command that pushes a GitHub secret read it. Nothing in this repository can create the value: GitHub publishes no API that makes a personal access token, so a token generated on the account's settings page and recorded here is the whole of a rotation, and the superseded one is deleted on the same page. It runs before `derived sync`, which authenticates as it. |
-| `credentials derived github-dispatch-key record` / `credentials derived github-trigger-key record` | After the kit exists, and after the App's page has generated a private key — which the command prints the steps for. Takes the key on standard input and escrows it as the row's next generation, so a re-run with a key already on file changes nothing and a re-run with a fresh one is the rotation. `--from-kit` reads it out of the entry a kit that still carries the key as a seed row holds, instead of from standard input. A new generation is held to the recipients file as `generate`'s is (§2.2). |
+| `credentials derived github-dispatch-key record` / `credentials derived github-trigger-key record` | After the kit exists, and after the App's page has generated a private key — which the command prints the steps for. Takes the key on standard input, or from the file `--from-file <path>` names, and escrows it as the row's next generation, so a re-run with a key already on file changes nothing and a re-run with a fresh one is the rotation. `--from-kit` reads it out of the entry a kit that still carries the key as a seed row holds, instead. A new generation is held to the recipients file as `generate`'s is (§2.2). |
+| `credentials derived github-alerts-key record [--from-file <path>]` | After `physical` has brought the cluster up and `k8s-base` runs the sealed-secrets controller, and after the alerts App's page has generated a private key — which the command prints the steps for. Fetches the cluster's sealing certificate before it asks for the key, takes the key on standard input or from the file `--from-file` names, and holds `k8s-base` to exist; then escrows the key as the App keys' `record` does, and seals the generation that holds it with `kubeseal` strict for the Secret it is read from in the monitoring namespace, writing the ciphertext in the clear at `sealedSecrets["github-alerts-key"]["private-key"]` in `k8s-base`'s config and reading it back. The new ciphertext under `escrow/github/alerts-key/` and `Pulumi.k8s-base.yaml` are then committed together. A value that is not a PEM private key, a cluster that cannot be sealed to and a `k8s-base` stack that does not exist each refuse before anything is written. A fresh key and this command again is the rotation. |
+| `credentials derived github-alerts-key seal` | After a rebuild of the cluster, which is the whole of that key's recovery. Opens the newest escrowed generation with the kit and seals it as `record` does; `Pulumi.k8s-base.yaml` is then committed. While the escrow holds no generation it refuses, naming `record`, and writes nothing. |
 | `credentials derived anthropic-gates-key record` | After the kit exists, and after the Claude Console has made the model gates' API key, which the command prints the steps for. Takes the key on standard input and escrows it as the row's next generation, as the App keys' `record` does, so a re-run with a key already on file changes nothing and a re-run with a fresh one is the rotation; `recover` then puts it where every `dispatch` command that asks a model gate finds it (§4.4). |
 | `credentials derived ls` | Any time, with or without a kit. Prints the slot map (below): every §3 credential a channel holds, where its value comes from, and every slot it lands in, the ones still waiting on a consumer included. It reads a checked-in file, so it needs no token, no kit and no network. |
 | `credentials derived sync [--only <row>] [--bundle-dir <path>]` | During bring-up, one `--only` row per run (§4.1, stage 10), and again whenever one of those values moves or a slot is lost. Copies into their GitHub secrets the rows whose value lives somewhere else — recovered from the escrow; issued under the escrowed CA, as the `ci` client bundle is, afresh on every run; read back out of a stack's state; taken from `conventions`, as the overlay network's id is, which a workflow can only be handed as a secret; or typed in because the slot is its only storage — resolve, push, verify, per row. A row read out of a stack whose secrets another stack cannot open is copied into that stack's configuration too: the kubeconfig, out of `physical`'s state into the `k8s-base` and `apps` stacks' config, each of which must already exist, and which is left alone where it already holds the value; the stack files it writes are then committed. The same run writes the workstation's kubeconfig, its slot at `$XDG_CONFIG_HOME/kube/kluster` (`~/.config/kube/kluster` where the variable is unset or empty), mode `0600`, once both stacks are written or found holding the value, and leaves a file that already holds it untouched. A row born into its slot is out of scope and is passed over; naming one is refused, pointing at the `mint` that owns it. `--only` addresses one row, and is what replaces a value that was typed in. The bare form fills every row it can obtain, which once `physical` has run includes the kubeconfig, so the first milestone's bring-up names its rows instead. `--only kubeconfig` reads no GitHub admin token, since that row has no GitHub secret; it is run when `KubeconfigCopyExpiring` asks for it: a `physical` apply within the renewal window of the client certificate's expiry issues a new kubeconfig, and the copies do not follow it by themselves ([operations.md](operations.md) §2.5). |
@@ -1792,6 +1820,8 @@ passphrase's two and the model gates' key's `recover`.
     `credentials derived oci-address-reader mint`,
     `credentials derived bgp seal`,
     `credentials derived alert-webhook record`,
+    `credentials derived github-alerts-key record`, or its `seal` where
+    the escrow already holds the key,
     `credentials derived b2-writer seal --only writer-etcd`,
     `credentials derived b2-writer seal --only writer-vm-monitoring`,
     `credentials derived b2-reader seal`,
@@ -1810,7 +1840,10 @@ passphrase's two and the model gates' key's `recover`.
     assigned to, in that stack's compartment; the BGP session password
     stage 8 recorded, read back out of `physical`'s configuration;
     alertmanager's own Home Assistant webhook, made by the operator in
-    Home Assistant; the client bundle the state table's daily upkeep
+    Home Assistant; the alerts App's private key, made on that App's
+    page and escrowed in the run that seals it, which nothing in the
+    cluster reads until the issue receiver is declared
+    (cluster/architecture.md §4.3); the client bundle the state table's daily upkeep
     reaches the state backend with, as the role `upkeep`, issued from
     the CA the kit recovers; the list-only B2 key the dump-age check
     lists the state backend's dump prefix with, minted from the B2 seed

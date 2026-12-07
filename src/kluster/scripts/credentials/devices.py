@@ -623,15 +623,15 @@ SEALED_RECORDS: dict[str, SealedRecord] = {
             console=(
                 'Home Assistant → Settings → Automations → the alertmanager intake\n'
                 '  automation, created by the operator against the contract\n'
-                '  rfc-007 §7.3 gives: it reads the tier, the summary and the playbook\n'
-                "  off each alert's labels and annotations and pushes under the same\n"
-                "  title convention as the ops repository's handler → its webhook\n"
+                '  operations.md §4 gives: it reads the tier, the summary and the\n'
+                "  playbook off each alert's labels and annotations; an urgent alert\n"
+                "  pushes, a heartbeat restarts the cluster's check-in timer, and every\n"
+                '  other alert is a persistent notification with no push → its webhook\n'
                 "  trigger's Webhook ID: the id alone, not the URL beside it. The\n"
                 "  cluster composes the URL around it, at Home Assistant's own address.\n"
-                "  A second automation rather than the ops repository's own, whose body\n"
-                "  is that repository's payload. Nothing mints this and nothing derives\n"
-                '  it: rotating it is a new webhook id there and one more run of this\n'
-                '  command.'
+                "  An automation of its own, whose body is alertmanager's fixed one.\n"
+                '  Nothing mints this and nothing derives it: rotating it is a new\n'
+                '  webhook id there and one more run of this command.'
             ),
             fields=(Field('webhook-id', 'id', 'the webhook id'),),
             sealed=conventions.sealed.ALERT_WEBHOOK,

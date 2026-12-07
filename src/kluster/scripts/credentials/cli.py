@@ -1875,9 +1875,20 @@ def build_parser() -> argparse.ArgumentParser:
         value = _imported(args)
         _ = escrow.adopt(context.vault, args.label, value)
 
-    # The escrowed row the cluster consumes, sealed from the escrow.
+    # The escrowed rows the cluster consumes, sealed from the escrow.
     def seal_storage_key(_args: argparse.Namespace, context: _Context) -> None:
         _ = derived.authelia_storage_key_seal(context.vault, sealer=context.sealer)
+
+    def seal_alerts_key(_args: argparse.Namespace, context: _Context) -> None:
+        _ = derived.github_alerts_key_seal(context.vault, sealer=context.sealer)
+
+    # The console-made row the cluster consumes: its `record` is also its seal,
+    # so the key a console visit makes reaches the cluster in the run that
+    # escrows it. The cluster's certificate is fetched before the value is
+    # asked for, so a cluster that cannot be sealed to costs no key.
+    def record_alerts_key(args: argparse.Namespace, context: _Context) -> None:
+        sealer = context.sealer
+        _ = derived.github_alerts_key_seal(context.vault, sealer=sealer, recorded=_recorded(args, context))
 
     # The console-made rows. The registry is opened rather than only written
     # to: whether this value is already filed is answered by comparing against
@@ -1962,26 +1973,50 @@ def build_parser() -> argparse.ArgumentParser:
                     help='read it from its workstation slot instead of standard input',
                 )
         else:
+            sealed_too = label.name == escrow.ALERTS_KEY
             recording = _leaf(
                 escrow_verbs,
                 'record',
-                record_escrowed,
-                help='print the console steps and escrow what they produce',
+                record_alerts_key if sealed_too else record_escrowed,
+                help=(
+                    'print the console steps, escrow what they produce and seal it to the cluster'
+                    if sealed_too
+                    else 'print the console steps and escrow what they produce'
+                ),
                 description=(
                     'Print the steps that create this credential in the console that holds it, take the '
-                    "value from standard input, and file it as this row's next generation -- never from "
-                    'an argument another process could read out of the process table. Nothing here mints '
-                    'it and nothing here can mint its successor, so re-running this with a value created '
-                    'there again is the whole of a rotation. A value the registry already holds is '
-                    'recognized and filed no second time, which is what makes a re-run safe. The new '
+                    "value from standard input or from the file --from-file names, and file it as this row's "
+                    'next generation -- never from an argument another process could read out of the process '
+                    'table. Nothing here mints it and nothing here can mint its successor, so re-running this '
+                    'with a value created there again is the whole of a rotation. A value the registry already '
+                    'holds is recognized and filed no second time, which is what makes a re-run safe. The new '
                     'ciphertext is a file to commit.'
+                    + (
+                        ' Then seal the generation that holds it with kubeseal, strict, for the Secret it is read '
+                        "from in the cluster, and write the ciphertext in the clear into the k8s-base stack's "
+                        "config, reading it back; the cluster's sealing certificate is fetched before the value "
+                        'is asked for, and a k8s-base stack that does not exist is refused before anything is '
+                        'written. Commit the config with the ciphertext.'
+                        if sealed_too
+                        else ''
+                    )
                 ),
             )
-            _ = recording.add_argument(
+            source = recording.add_mutually_exclusive_group()
+            _ = source.add_argument(
                 '--from-kit',
                 action='store_true',
                 help='read it from the seed entry a kit still carries it in, rather than standard input',
             )
+            _ = source.add_argument(
+                '--from-file',
+                type=Path,
+                default=None,
+                metavar='<path>',
+                help='read it from this file, as a console downloads it, rather than standard input',
+            )
+            if sealed_too:
+                _add_bundle_dir(recording)
         recover = _leaf(
             escrow_verbs,
             'recover',
@@ -2017,6 +2052,23 @@ def build_parser() -> argparse.ArgumentParser:
                 ),
             )
             _add_bundle_dir(storage_seal)
+        if label.name == escrow.ALERTS_KEY:
+            alerts_seal = _leaf(
+                escrow_verbs,
+                'seal',
+                seal_alerts_key,
+                help="seal the newest escrowed generation into the k8s-base stack's config",
+                description=(
+                    "Open the newest generation of this row with the kit's recovery key, fetch the sealing "
+                    "certificate from the cluster's sealed-secrets controller with the kubeconfig in the physical "
+                    "stack's state, seal the key with kubeseal strict for the Secret it is read from in the "
+                    "monitoring namespace, and write the ciphertext in the clear into the k8s-base stack's config, "
+                    'reading it back. This is the step after a rebuild of the cluster; a new key is sealed by '
+                    '`record`. Refused, writing nothing, while nothing is escrowed. Every run writes fresh '
+                    'ciphertext. Then commit the config.'
+                ),
+            )
+            _add_bundle_dir(alerts_seal)
         if label.name == escrow.PHYSICAL_PASSPHRASE:
             moving = _leaf(
                 escrow_verbs,
@@ -2196,18 +2248,32 @@ def _imported(args: argparse.Namespace) -> str:
 
 
 def _recorded(args: argparse.Namespace, context: _Context) -> str:
-    """The value `derived <row> record` is to escrow: a retired kit row, or standard input.
+    """The value `derived <row> record` is to escrow: a retired kit row, a file, or standard input.
 
-    The console steps are printed either way, because they are the register's
-    answer to "where does this come from" and a run that pipes the value in is
-    exactly the run whose operator has not just read them.
+    The console steps are printed in every case, because they are the
+    register's answer to "where does this come from" and a run that pipes the
+    value in is exactly the run whose operator has not just read them.
 
-    The kit is the second source for one reason: a kit that carries this row as
-    a seed holds the only copy of its value, and reading that out beats a
-    console visit that would rotate a live credential for no reason.
+    The kit is a source for one reason: a kit that carries this row as a seed
+    holds the only copy of its value, and reading that out beats a console
+    visit that would rotate a live credential for no reason. A file is one
+    because a console hands some values over as one, an App's private key
+    among them; its path is no secret, and the value read from it reaches no
+    argument list.
     """
     escrow.announce(args.label)
-    return escrow.from_kit(context.kit, args.label) if args.from_kit else _piped_in(args.label)
+    if args.from_kit:
+        return escrow.from_kit(context.kit, args.label)
+    source: Path | None = args.from_file
+    if source is None:
+        return _piped_in(args.label)
+    try:
+        value = source.read_text().strip()
+    except OSError as exc:
+        raise EscrowError(f'{source} could not be read for {args.label}: {exc.strerror}') from None
+    if not value:
+        raise EscrowError(f'{source} is empty, so there is nothing to escrow as {args.label}')
+    return value
 
 
 def _keep(slot: escrow.WorkstationSlot, value: str) -> None:

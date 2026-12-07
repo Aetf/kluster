@@ -1176,6 +1176,17 @@ ROWS: dict[str, Row] = {
         # job that reads it belongs to no stack and names no Environment.
         Slot(repository=conventions.forge.OPS.full_name, name=TRIGGER_APP_KEY),
     ),
+    derived.GITHUB_ALERTS_KEY_ROW: _escrowed(
+        'GitHub App key (alerts)',
+        escrow.ALERTS_KEY,
+        # The escrow copy is the permanent store, as the other App keys' is,
+        # and the sealed copy is the delivery: its consumer is in the cluster,
+        # so the key is sealed rather than pushed to a repository. `record`
+        # seals the key it escrows in the same run, and `seal` seals the
+        # newest generation again after a rebuild; never `sync`, since a seal
+        # is a delivery, not a copy.
+        SealedSecret(conventions.sealed.GITHUB_ALERTS_KEY),
+    ),
     'zerotier-identity-physical': Row(
         register='overlay CI member identities (`ci-physical`, `ci-dns`)',
         source=StateRead(PHYSICAL_STACK, conventions.PHYSICAL_OUTPUTS.ci_identity['ci-physical']),
