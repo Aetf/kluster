@@ -68,6 +68,44 @@ control plane leaves (§1.1). This means the cloud pool needs:
     new boot volume, a rebuild's among them (declarative/physical.md §6,
     operations.md §3.5).
 
+**The control plane's objective is that Kubernetes and Talos stay usable
+while a person or the construction work uses them.** Its users are a
+person with `kubectl` or `talosctl`, through the balancer's API and Talos
+ports; the deploy chain's `pulumi up`; and `perf`'s readings. It holds:
+
+1.  **Quorum, and an API server answering through the balancer, at every
+    moment**, the peaks of construction included: a wave's gate reads
+    it over the whole of its window, the peaks and planned stops it
+    excludes from its other readings included. Without quorum every
+    write stops, a pod's placement after its node is lost and the
+    scheduled jobs among them.
+2.  **No deploy run fails on a fault of the control plane.** The wave's
+    issue records each failed run with its cause (operations.md §8.6).
+
+**One API server's errors are a diagnostic.** A person who retries
+through the balancer opens a new connection, which the balancer places
+again, and a run that holds its connection to the failing server is item
+2's to catch. The work the control plane does for the workloads, placing
+a pod again after its node is lost, starting a scheduled job within its
+deadline, renewing a certificate days before it expires, carrying a
+land or a rollout within the deploy step's bound, needs the API within
+minutes, not within
+seconds or at every moment. The workloads' own objectives are met
+elsewhere, at the front door and in the backups' freshness
+(declarative/workloads.md §1): a running pod, the Cilium datapath and
+Envoy keep serving while the API is away, and a single-instance database
+keeps running without it (§5, Tier 1).
+
+**A requirement on the control plane, etcd or a disk holds only as far as
+an objective needs it.** One that predicts no objective's breach is a
+**diagnostic**: it is recorded, drawn and printed beside its baseline
+(`kluster.lib.monitoring.readings`), it explains a breach when one comes,
+and it stops nothing. etcd's readings (§1.2 rule 1), OCI's throttle
+(§1.2 rule 3), the boot volume's writes other than etcd's, CPU and I/O
+pressure, and the network's, its rate (§1.1) and KubeSpan's paths, are
+diagnostics. A wave's gate judges the objectives (migration.md §0 rule
+6).
+
 ### 1.1 The control plane's reservation
 
 **A control plane's resources are budgeted by its node allocatable.**
@@ -165,10 +203,11 @@ the 8 GB node to the pods.
 [Block Volume performance](https://docs.oracle.com/en-us/iaas/Content/Block/Concepts/blockvolumeperformance.htm)
 page, VM shapes).
 
--   **Rule: public and KubeSpan traffic together stay under a quarter
-    of that, 62.5 MB/s, at the 99th percentile of 5-minute rates.** A
-    request to a home backend crosses a cloud node twice, in from the
-    internet and out over KubeSpan, so it counts twice.
+-   **Public and KubeSpan traffic together are planned under a quarter
+    of that, 62.5 MB/s, at the 99th percentile of 5-minute rates**, and
+    the reading of it is a diagnostic (§1). A request to a home backend
+    crosses a cloud node twice, in from the internet and out over
+    KubeSpan, so it counts twice.
 -   Evidence: traefik's busiest 5 minutes in 30 days moved 7.3 MB/s,
     hath's 0.43 MB/s; doubled, that is under a tenth of the line.
 
@@ -246,27 +285,31 @@ scheduler places on the node, each written in `etcd-disk-writer`
 
 **The budget:**
 
-1.  **Rule: etcd's latency binds, at every moment, peaks included.**
-    WAL fsync p99 under 10 ms and backend commit p99 under 25 ms over
-    every 5 minutes, the targets of etcd's
-    [FAQ](https://etcd.io/docs/v3.6/faq/), and no WAL fsync over 1 s.
-    Every wave's gate holds all three through the wave's peaks, the
-    windows it excludes from its soak included (migration.md §0 rule 6).
-2.  **Rule: steady writers other than etcd** — logs, claims, VolSync's
-    movers — **stay under a tenth of the volume**: 300 IOPS and
-    2.4 MB/s, averaged over an hour.
-3.  **Rule: peaks run under the volume's throttle.** OCI's
-    `VolumeThrottledIOs`, which OCI emits for every boot volume
+1.  **etcd's latency is a diagnostic.** WAL fsync p99 under 10 ms and
+    backend commit p99 under 25 ms over every 5 minutes, the targets of
+    etcd's [FAQ](https://etcd.io/docs/v3.6/faq/), and no WAL fsync over
+    1 s describe a disk fit for etcd, and they do not measure harm. A
+    slow fsync reaches an objective only as a stall longer than etcd's
+    election timeout, which pauses the API's writes for the stall and an
+    election (§1). Each is read beside its baseline, and a fsync over
+    1 s raises `EtcdDiskStall` (operations.md §8.1), the marker of the
+    disk path.
+2.  **Steady writers other than etcd** — logs, claims, VolSync's
+    movers — **are planned under a tenth of the volume**: 300 IOPS and
+    2.4 MB/s, averaged over an hour, and the reading of them is a
+    diagnostic (§1).
+3.  **Peaks are shaped under the volume's throttle, and the throttle is
+    a diagnostic.** OCI's `VolumeThrottledIOs`, which OCI emits for every
+    boot volume
     ([Block Volume metrics](https://docs.oracle.com/en-us/iaas/Content/Block/References/volumemetrics-reference.htm)),
-    stays 0, and a peak is shaped to the write rate the reproduction
-    below finds safe beside etcd, 12 MB/s. Three things set a peak's
-    size: how many images the kubelet pulls at once, how many objects
-    an apply creates at once, and the writes of the containers in the
-    `blockio` class. The shaping below bounds the first two, and rule 5
-    the third. Every wave's gate holds the throttle at 0 through the
-    wave's peaks, as it holds rule 1 (migration.md §0 rule 6).
+    is read beside its baseline, and a peak is shaped to the write rate
+    the reproduction below finds safe beside etcd, 12 MB/s. Three things
+    set a peak's size: how many images the kubelet pulls at once, how
+    many objects an apply creates at once, and the writes of the
+    containers in the `blockio` class. The shaping below bounds the
+    first two, and rule 5 the third.
 4.  **hath's cache I/O is on its own volume**, outside this budget.
-5.  **Rule: an application's writes to the boot volume run in
+5.  **Rule: an application's writes to a `local-path` claim run in
     containerd's `blockio` class `etcd-disk-writer`**, which caps each
     container's write bandwidth and write operations on every whole disk
     of a control plane, the system disk among them (`components.talos`).
@@ -283,7 +326,11 @@ scheduler places on the node, each written in `etcd-disk-writer`
     planning alone holds that sum. The class fails open on a device that
     matches nothing and on a rate that does not parse, which a live read
     of a pod's `io.max` catches on the class's first apply and nothing
-    catches after. VolSync's movers carry no class and are uncapped. The
+    catches after. VolSync's movers carry no class and are uncapped.
+    So are a pod's `emptyDir` and writable layer, which the class does
+    not reach, and containerd's unpack of a pod's image, which is
+    containerd's own write: each is an uncapped writer whose effect on
+    etcd is a diagnostic (rules 1 and 3). The
     300 sits below what the volume takes: random 4 KiB overwrites at
     1,200 a second held etcd within rule 1 beside a probe shaped like
     its log, and 2,400 broke it (Aetf/kluster-ops#78, 2026-11-21). It stays at
@@ -340,6 +387,15 @@ each followed by `fdatasync`.
 -   **12 MB/s is the rate the volume takes beside etcd**: writes held
     there kept the probe's p99 at 1.6 ms, within rule 1's 10 ms.
 
+**What the shaping is for is the control plane's objective** (§1): it
+keeps the control plane usable through the peaks of construction, and
+keeps a pod placed on a control plane from slowing the disk under the
+API. So does each of the reservation (§1.1), the `blockio` class (rule
+5) and hath's cache on a volume of its own (rule 4). Each costs little,
+and none is sized again: the class's figures, 12 MB/s and 300 write
+operations a second, were set against the probe's p99 within 10 ms, and
+they stay as read, as a diagnostic's reading does.
+
 **The shaping** keeps a peak's writes to that rate:
 
 -   **Rule: a control plane's kubelet pulls one image at a time**
@@ -388,12 +444,14 @@ each followed by `fdatasync`.
     that one having taken 12 minutes under the `Up` step's two-hour
     bound. A reading of what one workload's start writes is what would
     size it.
--   **One pull's own rate is beyond what either bound reaches.**
-    Whether one pull at a time, with four operations in flight, keeps
-    etcd within rule 1 is read at the next from-scratch rebuild
-    (Aetf/kluster-ops#785), and at every wave's land by the wave's gate;
-    if it does not, buying disk performance is the operator's decision
-    on that issue.
+-   **One pull's own rate is beyond what either bound reaches**, and
+    its effect on etcd is a diagnostic (rule 1). Buying disk performance,
+    or a new boot volume, is the operator's decision once an objective
+    rests on a boot volume's speed: a breach of an objective whose cause
+    the diagnostics trace to a boot volume, such as quorum lost to a
+    stall or a deploy run failed on one; or a workload whose objective
+    rests on its disk, such as a database whose `local-path` claim binds
+    on a control plane, placed where a boot volume serves it.
 -   **A worker's pulls are not bounded**: its disk holds no etcd.
 
 **The `blockio` class** holds the writes of each container in it to the
@@ -452,9 +510,8 @@ rate rule 5 sets. Kubernetes schedules no disk I/O, so the cap is the runtime's:
     every node. And `io.max` bounds the container's own I/O alone: XFS's
     log, the container logs containerd writes, and the `emptyDir` and
     writable layer of a pod outside the class are not capped. A writer
-    among them that breaks rule 1 fires etcd's fsync alerts,
-    `EtcdWalFsyncSlow` and `EtcdDiskStall`
-    (`components.monitoring.rules`).
+    among them that stalls etcd's WAL fsync past a second fires
+    `EtcdDiskStall` (`components.monitoring.rules`).
 
 **Unguarded:**
 

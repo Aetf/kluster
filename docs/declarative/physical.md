@@ -450,7 +450,8 @@ machine_secrets
     default, stated because the timeout is read against it and because
     etcd counts a heartbeat as failed when it leaves more than two
     intervals after the last, which resolves the perf gate's reading of
-    those failures (cluster/migration.md §0) to 200 ms. etcd refuses to
+    those failures, a diagnostic (`kluster.lib.monitoring.readings`), to
+    200 ms. etcd refuses to
     start with a timeout under five heartbeats or over 50 s, and the
     guide warns that members carrying different values disturb the
     cluster. Neither flag is one Talos' merge policy denies

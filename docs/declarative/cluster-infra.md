@@ -281,17 +281,16 @@ classes its objects fall into (§1.2):
     once**
     (`lib/monitoring/readings.py`): each a name, a window, a
     PromQL expression over the history's series as a function of the
-    window it computes over, a unit, and the bounds nodes.md §1.1–1.2
-    and migration.md §0 rule 6 give it, each with the canon's phrase and
-    the section it stands in, which a test reads there. A bound is a
-    budget or a summary. A budget holds at every point, so a single
-    window can breach it, and it says how it holds over a wave's window:
-    in every window of the reading, or over the whole window for an
-    absence of what the reading counts; and whether it binds through the
-    peaks the window excludes, as rule 6's peak clause names. A summary
-    holds over a wave's window as a whole, the mean over it or the 99th
-    percentile of the reading's windows, and no single window breaches
-    it: CPU pressure's mean and the network's percentile. Every
+    window it computes over, a unit, and the budget migration.md §0 rule
+    6 gives it, where it has one, with the canon's phrase and the section
+    it stands in, which a test reads there. A budget holds at every
+    point, so a single window can breach it, and it says how it holds
+    over a wave's window: in every window of the reading, or over the
+    whole window for an absence of what the reading counts. A reading
+    with no budget is a diagnostic (cluster/nodes.md §1), recorded,
+    drawn and printed beside its baseline, and stopping nothing: etcd's
+    readings, the boot volume's and OCI's, CPU and I/O pressure, and the
+    network's. Every
     selector names its scrape job and `cluster=""`: the history holds
     the legacy cluster's series too, under `cluster="legacy"`, which
     a sum by node, pod or namespace would otherwise add to this
@@ -301,16 +300,22 @@ classes its objects fall into (§1.2):
     reading's record with its budget, so its threshold is the budget,
     in a rule group per resource beside the records it reads, each with
     a tier and a playbook ([operations.md](../operations.md) §8 and
-    §13), and
-    none over a summary, which has no breach; and
+    §13); and
     the `Control planes` dashboard, a `ConfigMap` the chart's dashboard
     sidecar hands to Grafana, with a row per resource and a panel per
     reading. A panel computes its reading's expression over the history
     store, so it draws every period the history holds, series imported
     after their minute included, under one definition; beside it, the
     same query as of an earlier time the dashboard's variable sets. A
-    budget is drawn as a line at its limit; a summary, which no point
-    breaches, is named in the panel's description instead. The
+    budget is drawn as a line at its limit, and a diagnostic with none.
+    A diagnostic opens no issue and pushes nothing, but for
+    `EtcdDiskStall`, `routine`, for a WAL fsync over a second, the
+    marker of the disk path. Beside it, `EtcdNoLeader` reads etcd's own
+    series of whether each member has a leader: `urgent` where too few
+    of etcd's members have a
+    leader to make a quorum, which is the control plane's objective
+    breached, and `routine` for one member without one
+    ([operations.md](../operations.md) §8.1, §8.2). The
     two readings whose inputs the history does not keep are drawn from
     their records: the API server's request latency, whose histogram is
     the largest family the store holds, and each node's paths to every
@@ -326,7 +331,7 @@ classes its objects fall into (§1.2):
     running. etcd's I/O is its WAL's bytes alone, since nothing counts
     its backend's, so the slice's I/O is a lower bound; the same
     sources bound the boot volume's writes other than etcd's from above,
-    which nodes.md §1.2 rule 2 budgets. KubeSpan exports no peer's
+    the side nodes.md §1.2 rule 2's figures are read on. KubeSpan exports no peer's
     state, so its paths are read through what crosses them: each etcd
     member's connected peers between control planes, and from each node
     to every other, its Cilium agent's health probes of every node's
@@ -438,16 +443,18 @@ classes its objects fall into (§1.2):
     A CronJob a chart renders is not a stack program's and has no job:
     whether one a chart bump brings in needs watching is the bump's
     review to say (operations.md §1).
-    **Every container, Deployment, StatefulSet and DaemonSet, and the
-    gate's ExternalAuth check, are watched by the workload family**
-    (operations.md §13), whatever program or chart declares them: an
-    SLO alert over each of the workloads' readings, whose budgets are
-    cluster/migration.md §0 rule 6's workload bounds, so what stops a
-    wave alerts between waves at the same bound.
-    `ContainerRestartLoop` fires for a container that restarted twice
-    within 2 hours, and `ContainerOomKilled` for one killed for its
-    memory, each read off kube-state-metrics' series across a restart
-    of it and a move to a new pod. `WorkloadShort` fires for a workload
+    **Every application's container, every Deployment, StatefulSet and
+    DaemonSet, and the gate's ExternalAuth check, are watched by the
+    workload family** (operations.md §13), whatever program or chart
+    declares them: an SLO alert over each of the workloads' readings,
+    whose budgets are cluster/migration.md §0 rule 6's workload bounds,
+    so what stops a wave alerts between waves at the same bound.
+    `ContainerRestartLoop` fires for a container of an application, in a
+    namespace outside the platform's, that restarted twice within 2
+    hours; a platform container's restarts are a diagnostic, recorded
+    and drawn. `ContainerOomKilled` fires for a container killed for its
+    memory. Both are read off kube-state-metrics' series across a
+    restart of it and a move to a new pod. `WorkloadShort` fires for a workload
     short of its ready replicas at every sample of a Deployment's
     default progress deadline, so a step of a rollout that is making
     progress does not raise it. `GateCheckErrors` fires for errors of

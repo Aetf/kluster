@@ -27,12 +27,18 @@ every expression through it, and it refuses MetricsQL's own syntax (`WITH`,
 `default`, `if`, `limit`, `keep_metric_names`): a rule using that is refused
 rather than declared.
 
-**Each reading is recorded, and the SLO alerts read the records**
-(`READING_GROUPS`): a group per `readings.Resource`, holding a
-`RecordingRule` for every reading of it and the alerts over them. An alert
-over a reading compares its recorded series with the reading's budget
+**Each reading is recorded, and the alerts over the readings read the
+records** (`READING_GROUPS`): a group per `readings.Resource`, holding a
+`RecordingRule` for every reading of it and the alerts over them. An SLO
+alert compares a reading's recorded series with the reading's budget
 (`readings.Budget.breach`), so its threshold is the budget the canon states,
-and the alert's tier and playbook are its own (operations.md §8 and §13).
+and the alert's tier and playbook are its own (operations.md §8 and §13). A
+diagnostic, a reading with no budget, opens no issue and pushes nothing, but
+for `EtcdDiskStall`, a WAL fsync over a second, the disk path's marker: it is
+read on the dashboard when an objective's alert sends someone there
+(cluster/nodes.md §1). Beside it, `EtcdNoLeader` reads etcd's own series of
+whether each member has a leader, urgent where too few have one to make a
+quorum.
 
 **Every CronJob a stack program declares is watched by the scheduled-job
 family**: its `ScheduledJob` gives a *stale* alert (`stale`) and a *failed*
@@ -47,11 +53,12 @@ its own. A CronJob a chart renders is not a stack program's and has no job:
 whether one a chart bump brings in needs watching is the bump's review to say
 (operations.md §1).
 
-**Every container, every Deployment, StatefulSet and DaemonSet, and the
-gate's ExternalAuth check are watched by the workload family**, whatever
-program or chart declares them: the SLO alerts over the readings of
-`readings.Resource.WORKLOADS`, which rule 6's item 7 bounds, so what stops a
-wave alerts between waves at the same bound. Each names operations.md §13.
+**Every application's container, every Deployment, StatefulSet and
+DaemonSet, and the gate's ExternalAuth check are watched by the workload
+family**, whatever program or chart declares them: the SLO alerts over the
+readings of `readings.Resource.WORKLOADS`, each at the budget rule 6 holds a
+wave to, so what stops a wave alerts between waves at the same bound. Each
+names operations.md §13.
 
 **Every scrape job some alerting rule reads is watched by the scrape-target
 family** (`rule_groups`): a rule that reads no series evaluates over none and
@@ -384,70 +391,58 @@ def slo(
 _FIVE = dt.timedelta(minutes=5)
 _TEN = dt.timedelta(minutes=10)
 
-#: The SLO alerts, by the resource whose readings they read (Aetf/kluster-ops#790
-#: §5). `urgent` for the alerts the operator ruled must be acted on within
-#: minutes, which cluster/architecture.md §4.3 lists, and `routine` for every
-#: other. A latency's p99 is held over two of its windows before it fires,
-#: so a single slow window is a reading and not an alert; the pressures'
-#: ten-minute window is the gate's own. The gate's check errors are held for
-#: the glitch their budget passes, so a rollout of the portal that stays
-#: inside it does not fire.
+#: etcd's members as the control planes hold them, and how many of them hold
+#: a quorum.
+_MEMBERS = len(conventions.CLOUD_NODES)
+_QUORUM = _MEMBERS // 2 + 1
+
+#: Whether each member has a leader, 1 or 0, as its own listener reports it.
+_HAS_LEADER = readings.series('etcd_server_has_leader', job=ETCD_JOB)
+
+#: Fewer members have a leader than make a quorum, so every write the cluster
+#: makes has stopped. A member whose series is absent, down or unscraped,
+#: counts as one without a leader, so two members down read as quorum lost
+#: whatever the third reports; a job no member of which reports is the
+#: scrape-target family's.
+_QUORUM_LOST = f'sum({_HAS_LEADER}) < {_QUORUM}'
+
+#: The alerts over the readings, by the resource whose readings they read
+#: (Aetf/kluster-ops#790 §5). `urgent` for the alerts the operator ruled must
+#: be acted on within minutes, which cluster/architecture.md §4.3 lists, and
+#: `routine` for every other. The gate's check errors are held for the
+#: glitch their budget passes, so a rollout of the portal that stays inside it
+#: does not fire.
 SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
     {
         Resource.ETCD: (
-            slo(
-                _reading('etcd_wal_fsync_p99', _FIVE),
-                alert='EtcdWalFsyncSlow',
-                tier=Tier.ROUTINE,
-                summary="An etcd member's WAL fsync p99 is over its budget",
-                section='8.1',
-                pending=_TEN,
-            ),
-            slo(
-                _reading('etcd_backend_commit_p99', _FIVE),
-                alert='EtcdBackendCommitSlow',
-                tier=Tier.ROUTINE,
-                summary="An etcd member's backend commit p99 is over its budget",
-                section='8.1',
-                pending=_TEN,
-            ),
-            slo(
-                _reading('etcd_apply_mean', _FIVE),
-                alert='EtcdApplySlow',
-                tier=Tier.ROUTINE,
-                summary="An etcd member's mean apply is over its budget",
-                section='8.1',
-            ),
-            slo(
-                _reading('etcd_wal_fsyncs_over_1s', _FIVE),
+            # A diagnostic's marker rather than an SLO alert: the reading has
+            # no budget, and a stall over a second is what traces a breach of
+            # the control plane's objective to the boot volume (nodes.md §1.2).
+            AlertRule(
                 alert='EtcdDiskStall',
+                expr=f'{_reading("etcd_wal_fsyncs_over_1s", _FIVE).record}{{{readings.CONTROL_PLANE}}} > 0',
                 tier=Tier.ROUTINE,
                 summary='An etcd member waited over a second for a WAL fsync',
-                section='8.1',
+                playbook=Playbook(_SLO_PLAYBOOKS, '8.1'),
             ),
-            slo(
-                _reading('etcd_leader_changes', dt.timedelta(minutes=15)),
-                alert='EtcdLeaderChanged',
-                tier=Tier.ROUTINE,
-                summary="etcd's leader changed",
-                section='8.2',
-            ),
+            # Quorum lost is the control plane's objective breached (nodes.md
+            # §1); one member without a leader fails the requests its own API
+            # server takes while its peers keep the cluster writing.
             AlertRule(
                 alert='EtcdNoLeader',
-                expr=f'{readings.series("etcd_server_has_leader", job=ETCD_JOB)} == 0',
+                expr=_QUORUM_LOST,
                 tier=Tier.URGENT,
-                summary='An etcd member has no leader',
+                summary="Too few of etcd's members have a leader to make a quorum",
                 playbook=Playbook(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
             ),
-        ),
-        Resource.CPU: (
-            slo(
-                _reading('node_cpu_pressure_some', _TEN),
-                alert='ControlPlaneCpuPressure',
+            AlertRule(
+                alert='EtcdNoLeader',
+                expr=f'{_HAS_LEADER} == 0 unless on() ({_QUORUM_LOST})',
                 tier=Tier.ROUTINE,
-                summary="A control plane's CPU pressure is over its budget",
-                section='8.3',
+                summary='An etcd member has no leader',
+                playbook=Playbook(_SLO_PLAYBOOKS, '8.2'),
+                pending=dt.timedelta(minutes=1),
             ),
         ),
         Resource.WORKLOADS: (
@@ -455,7 +450,7 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 _reading('container_restarts', dt.timedelta(hours=2)),
                 alert='ContainerRestartLoop',
                 tier=Tier.ROUTINE,
-                summary='A container restarted twice within 2 hours',
+                summary="An application's container restarted twice within 2 hours",
                 section='13.1',
             ),
             slo(
@@ -481,27 +476,11 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 pending=_TEN,
             ),
         ),
-        Resource.DISK: (
-            slo(
-                _reading('node_io_pressure_some', _TEN),
-                alert='ControlPlaneIoPressure',
-                tier=Tier.ROUTINE,
-                summary="A control plane's I/O pressure is over its budget",
-                section='8.3',
-            ),
-            slo(
-                _reading('volume_throttled_ios', readings.OCI_WINDOW),
-                alert='BootVolumeThrottled',
-                tier=Tier.ROUTINE,
-                summary='OCI throttled I/O on a boot volume',
-                section='8.4',
-            ),
-        ),
     }
 )
 
-#: A group per resource: each reading's recording rule, then the SLO alerts
-#: that read them, which vmalert evaluates after the records in each round.
+#: A group per resource: each reading's recording rule, then the alerts that
+#: read them, which vmalert evaluates after the records in each round.
 READING_GROUPS: Sequence[RuleGroup] = tuple(
     RuleGroup(
         resource.value,

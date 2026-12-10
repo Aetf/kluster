@@ -12,9 +12,8 @@ reading measured per node is shown for the control planes. A reading with a
 budget draws it as a line at its limit, so a breach reads at a glance, but for
 a budget that passes a glitch (`readings.Glitch`): a point past its line there
 is a spell, which rule 6's per-wave gate lets pass when it is short and not
-soon after another, and the panel's description says so. A summary, which
-holds over a wave's window and which no single point breaches, is drawn as no
-line: the panel's description names it.
+soon after another, and the panel's description says so. A diagnostic, a
+reading with no budget, is drawn with no line.
 
 **Every panel draws a second period on the same axes**: the same query a
 stretch of time earlier, by the dashboard's variable, which takes any
@@ -36,7 +35,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from kluster import conventions
-from kluster.lib.monitoring.readings import READINGS, Bound, Budget, Reading, Resource, Summary
+from kluster.lib.monitoring.readings import READINGS, Bound, Budget, Reading, Resource
 
 __all__ = (
     'CONFIGMAP',
@@ -107,15 +106,6 @@ def _legend(reading: Reading) -> str:
     return ', '.join(f'{{{{{label}}}}}' for label in reading.per)
 
 
-def _judged(summary: Summary) -> str:
-    """What a summary holds the reading to, for its panel's description."""
-    source = summary.source
-    return (
-        f"Rule 6's per-wave gate holds it to {summary.stated} ({source.document} §{source.section});"
-        ' no single point breaches that, so no line marks it.'
-    )
-
-
 def _passed(budget: Budget | None) -> str:
     """What glitch past a budget's line the per-wave gate lets pass, for its panel's description."""
     if budget is None or budget.glitch is None:
@@ -125,7 +115,7 @@ def _passed(budget: Budget | None) -> str:
 
 
 def _description(reading: Reading) -> str:
-    described = (f'`{reading.record}`.', reading.note, _passed(reading.budget), *map(_judged, reading.summaries))
+    described = (f'`{reading.record}`.', reading.note, _passed(reading.budget))
     return ' '.join(it for it in described if it)
 
 

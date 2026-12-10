@@ -29,6 +29,7 @@ Every app is a `Component` subclass (putils, RFC-001) that owns:
 | GPU | a pod that uses the GPU states it through `components.gpu`'s request alone, `gpu_request`, one per namespace: the pod spec takes its `pod_fields`, the claims the pod names, and each container that uses the GPU takes its `resources`, which carry the claim that container consumes. Under the device plugin the request declares nothing, the pod names no claim, and each such container requests one `gpu.intel.com/i915`, as its request and as its limit. No component names the resource or the GPU's node, so what the GPU is requested as changes in `components.gpu` alone; what keeps the pod on the GPU's node is its hold (`GPU_HOLD`, under Placement). The plugin hands one GPU to several containers at once, up to its share cap, so a second pod that uses it starts beside the first rather than waiting for it | cluster-infra.md §1 item 7 |
 | Network policy | per-namespace default-deny + explicit allows, part of the component. `application_namespace` declares two policies. The default-deny: every pod in the namespace admits the namespace's own pods and the `ingress` entity, the identity of what a Gateway's Envoy forwards, and no other peer but the pod's own node, which Cilium admits whatever the policies say; another peer is admitted by a policy the component declares beside it, as `expose` does for a raw port's clients, and as the portal does for the gate's checks (`check_allow`): a Gateway's Envoy asks an external-auth server as its node, not as `ingress`, so from every node but the server's own the check arrives as `remote-node`, which the policy admits to the server's port alone. A raw port's allow admits the world, and a pod of the cluster is not the world: a pod that dials a raw port at an address one of its Services holds is answered on its own node and arrives as itself, and is admitted by an allow the serving component declares for that pod, as the discovery server's does for the syncthing instance that announces to it (`kluster.components.apps.stdiscosrv`). The scraper (`conventions.SCRAPER`) is admitted by the policy `scraped` declares beside the scrape, to the metrics port alone. That port is a listener apart from the application's own wherever the application offers one; where it offers none, admitting the scraper to the application's port is a reason on record in the component. The default-deny is on ingress alone. The egress block: deny rules alone, with default-deny off, which deny every pod private space outside the pod, Service and `lan` pool ranges and a node's listeners, the API's port among them, and leave the rest of its egress open, the balancer's public 6443 included; a reach (`Reach`) and the namespace's API clients (`ApiClients`) are its exceptions, declared on the namespace as below. Restricting egress to an allow-list is the component's: its first egress rule switches its pods to default-deny on egress, so that policy carries the allow to the cluster's DNS too, and the block still applies beneath it, since a deny outranks every allow | architecture.md §4.1, cluster-infra.md §2 |
 | Monitoring | an application's own metrics are scraped through one call, `scraped` (`kluster.components.apps.metrics`), which takes a `Metrics`: the job its series carry, the pods that serve them, the metrics port, and the alerts that read them. A scrape is declared with what reads it, alerts or readings (`kluster.lib.monitoring.readings`), and keeps only the metrics they read; a scrape read by no alert and no reading is refused, and so is an alert that reads another job. The call declares the scrape, the policy admitting the scraper (Network policy, above) and a `VMRule` holding the alerts and the scrape-target alert of their job, so the job they read is watched beside them, all in the application's namespace. A scrape target is a VictoriaMetrics scrape object, which vmagent reads wherever it is declared, with no label to select it by; a dashboard is a `ConfigMap` under the `grafana_dashboard` label (`kluster.components.monitoring.dashboard.SIDECAR_LABEL`), which the monitoring stack's dashboard sidecar hands to Grafana | cluster-infra.md §1 |
+| Objective | the class of each of its users, from the classes below, and any value its users need beyond the class's; each workload's class is its row of the table of objectives below | cluster/migration.md §0 rule 6, cluster/nodes.md §1 |
 
 What a component may **not** do: hostPort, hostNetwork, `externalIPs`
 (architecture.md §6.6); `type: NodePort`, or a LoadBalancer Service
@@ -73,6 +74,51 @@ A pod that sends mail through the cluster's relay carries
 relay admits a pod carrying it, from any namespace, to its SMTP port
 alone, and refuses a pod of another namespace without it
 (`kluster.components.apps.exim`).
+
+**A workload's objective is named by who meets it**, and its class says
+what that user needs. A requirement on the control plane, etcd or a disk
+holds only as far as one of these needs it (cluster/nodes.md §1), and a
+wave's gate judges them (cluster/migration.md §0 rule 6).
+
+| Class | Who meets it | What it needs |
+| --- | --- | --- |
+| Interactive | a person waiting on a page, a sign-in or an app | the route answers at the front door without a spell of errors longer than 10 minutes, and without a second spell within 2 hours; a route of single requests and answers also answers within 1 s at the 99th percentile over 5 minutes |
+| Retrying client | a device or a server that retries on its own | reachable within its retry interval: no loss longer than an hour |
+| Scored by a third party | the network that scores the client | online and answering as that network scores it |
+| Durability and freshness | a restore, and the person who needs one | a backup no older than its period allows, and a restore that works: the backup-freshness and scheduled-job families' bounds, a backup stale at one and a half periods (cluster/storage.md §5) |
+| Mail | a person waiting for a message | an accepted message reaches its recipient within 5 minutes |
+| Alerting | the operator | an urgent alert reaches the phone within minutes |
+
+-   **An error is a `5xx` other than `501`**, which an application
+    answers to a call it does not implement, and which is no failure to
+    serve.
+-   **A route that holds a request open until there is news is held to
+    its errors alone**: a latency taken per route at Envoy reads the
+    held request. matrix's client route and syncthing's interface are
+    such routes.
+-   **Each objective is judged while the home uplink is up.** Every
+    route but the blog's cloud replica crosses it, and the uplink's own
+    availability is a reading of its own, not a requirement on the
+    cluster.
+
+**The workloads' objectives**, by who meets each. A workload that holds
+data has a durability objective beside it.
+
+| Workload | Its users | Class |
+| --- | --- | --- |
+| the portal and the gate's check (`auth`) | a person signing in, on the internet and at home; every request to a gated route; the OpenID Connect clients, splitpro and matrix | Interactive, the gate's check within 1 s at the 99th percentile; its users and second factors, nightly |
+| the mail relay | the portal's reset and enrollment mail, and the mail of the other applications that send it | Mail |
+| the blog, at the apex and `www` | anonymous readers through Cloudflare; federation partners reading matrix's delegation files | Interactive; a publish shown within git-sync's period |
+| splitpro | household members entering expenses through the portal | Interactive; its database by WAL archive, its receipts nightly |
+| matrix | a person's client app; federation partners | Interactive for the client, held to its errors alone; Retrying for federation; its claim nightly |
+| syncthing | devices on the peer port, at the balancer and the home VIP; a person at its interface behind the gate | Retrying for the devices; Interactive for the interface, held to its errors alone; its configuration nightly, its data on the NAS |
+| the WebDAV server (`dav`) | a client syncing about every 90 seconds | Interactive |
+| the discovery server | devices announcing themselves and looking each other up | Retrying |
+| hath | the H@H network | Scored by a third party |
+| golinks, spoolman's interface, Home Assistant through `haos`, the UPS card, thread-dashboard, the doors, Grafana, immich's browsing, jellyfin, shoko | a person | Interactive; immich's database by WAL archive |
+| emailproxy, immich's background upload, the printer, qbittorrent's peers | a client that retries: Home Assistant's mail integration and the host's jobs, the phone, the printer's host, the peers | Retrying |
+| the backups | a restore | Durability: each database's WAL archive at its interval, the claims nightly, etcd's snapshot hourly (cluster/nodes.md §5), the metrics stores hourly |
+| the alert chain | the operator | Alerting |
 
 ## 2. Choosing storage: two axes, then the data's character
 

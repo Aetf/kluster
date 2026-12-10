@@ -1,16 +1,18 @@
-"""`perf gate`: a wave's window judged against every reading's budgets and summaries, beside the previous soak's.
+"""`perf gate`: a wave's window judged against every reading's budgets, beside the previous soak's.
 
 migration.md §0 rule 6 is the rule; `kluster.lib.monitoring.readings` holds
-every bound it reads, how each holds over a window and whether it binds
-through the peaks, and this module copies none of them.
+every bound it reads and how each holds over a window, and this module copies
+none of them.
 
 **The window less its exclusions is a list of stretches** (`Period`): the
-window with every exclusion cut out of it, overlapping exclusions merged. A
-budget marked `peaks` is judged over one span instead, from the wave's first
-land to the window's end, its exclusions included; a baseline's span is the
-baseline whole, since it decides nothing and has no land of its own.
+window with every exclusion cut out of it, overlapping exclusions merged.
 
-**A bound is judged one of four ways**, by what it says of itself:
+**A reading with no budget is printed as a diagnostic**, each of its series
+beside the baseline's, deciding nothing; so is each series of a budgeted
+reading that its budget does not bind, such as a platform container's
+restarts beside the applications' (`readings.APPLICATIONS`).
+
+**A bound is judged one of two ways**, by what it says of itself:
 
 -   `Over.EVERY`, and a reading with no bound: the points of a range query
     of the reading at the scrape interval, from a window after each
@@ -24,14 +26,10 @@ baseline whole, since it decides nothing and has no land of its own.
     than its `apart` after the one before, and on a spell whose last point
     is the window's last, since nothing after the window reads whether it
     healed.
--   `Statistic.P99`: the same points at the reading's own window, so they
-    are its windows laid end to end, and their 99th percentile by nearest
-    rank: the smallest value with at least 99 % of them at or under it.
 -   `Over.WHOLE`: the reading computed over each whole stretch at its end
     (`Reading.compute` at the stretch's length), summed. A counter's
     increase across a stretch spans a scrape gap that drops every one of
     the reading's own windows inside it.
--   `Statistic.MEAN`: the same values, weighted by their stretches' lengths.
 
 **Absence is not a pass.** A bounded reading is expected on every control
 plane (`conventions.CLOUD_NODES`) where its `per` holds `node`, and as at
@@ -93,8 +91,7 @@ a bare selector from it; for a series scraped at a regular interval the
 estimate is the same in every request, and one scraped irregularly over
 most of those intervals before a request's end can read differently there.
 
-A reading over a whole stretch (`Over.WHOLE`, `Statistic.MEAN`) is one
-instant query. The store costs it at one point for each series its
+A reading over a whole stretch (`Over.WHOLE`) is one instant query. The store costs it at one point for each series its
 selectors find, except inside a subquery, which it evaluates at the
 subquery's step across the whole stretch (`evalRollupFuncWithSubquery`,
 `eval.go`). Today that is `containers_oom_killed`. The store narrows its
@@ -132,8 +129,6 @@ from kluster.lib.monitoring.readings import (
     Glitch,
     Over,
     Reading,
-    Statistic,
-    Summary,
 )
 from kluster.scripts.perf.cluster import Answered, Api, history
 
@@ -156,9 +151,6 @@ log = logging.getLogger(__name__)
 
 #: The node label every reading of a node groups by.
 _NODE = 'node'
-
-#: The percentile a `Statistic.P99` takes, by nearest rank.
-_PERCENTILE = 0.99
 
 #: The longest gap between two of a budget's values inside its limit that is
 #: read across rather than unread: a minute or two missing from the history.
@@ -232,12 +224,10 @@ def interval(text: str) -> Interval:
 
 @dataclass(frozen=True)
 class Period:
-    """A window the gate reads: the window, the peaks it excludes, and where the span of the `peaks` budgets starts."""
+    """A window the gate reads: the window, and the peaks it excludes."""
 
     window: Interval
     exclusions: tuple[Interval, ...] = ()
-    peaks_from: dt.datetime | None = None
-    """Where the span of a `peaks` budget starts: the wave's first land; the window's start where `None`."""
 
     def stretches(self) -> tuple[Interval, ...]:
         """The window with every exclusion cut out of it."""
@@ -253,16 +243,11 @@ class Period:
             kept.append(Interval(start, self.window.end))
         return tuple(kept)
 
-    def span(self) -> Interval:
-        """The span a `peaks` budget is judged over, its exclusions included."""
-        return Interval(self.peaks_from or self.window.start, self.window.end)
-
 
 @dataclass(frozen=True)
 class Arguments:
-    """What a run of the gate is given: the wave's first land, its window, and the previous soak's."""
+    """What a run of the gate is given: the wave's window, and the previous soak's."""
 
-    wave: dt.datetime
     window: Interval
     exclude: tuple[Interval, ...]
     baseline: Interval
@@ -271,13 +256,13 @@ class Arguments:
     def periods(self) -> tuple[Period, Period]:
         """The window and the baseline, each with its exclusions."""
         return (
-            Period(self.window, self.exclude, peaks_from=self.wave),
+            Period(self.window, self.exclude),
             Period(self.baseline, self.baseline_exclude),
         )
 
     def __str__(self) -> str:
         """The run as its command line, which a wave's issue records and the next wave's baseline reads."""
-        words = ['perf gate', f'--wave {_stamp(self.wave)}', f'--window {self.window}']
+        words = ['perf gate', f'--window {self.window}']
         words += [f'--exclude {excluded}' for excluded in self.exclude]
         words.append(f'--baseline {self.baseline}')
         words += [f'--baseline-exclude {excluded}' for excluded in self.baseline_exclude]
@@ -300,8 +285,6 @@ def _refusals(arguments: Arguments, now: dt.datetime) -> Iterator[str]:
             for excluded in exclusions
             if not excluded.overlaps(window)
         )
-    if arguments.wave > arguments.window.start:
-        yield f"the wave's first land, {_stamp(arguments.wave)}, is after its window starts, at its cut"
 
 
 # -- The store ---------------------------------------------------------------------------
@@ -512,7 +495,7 @@ class Line:
     statistic: str
     value: Value
     baseline: Value
-    bound: Budget | Summary | None = None
+    bound: Budget | None = None
     judged: bool = True
     """Whether the window holds the member: one that only the baseline holds decides nothing."""
 
@@ -523,7 +506,7 @@ class Line:
             return None
         if self.value.unread or self.value.value is None:
             return Verdict.UNREAD
-        if isinstance(self.bound, Budget) and self.bound.glitch is not None:
+        if self.bound.glitch is not None:
             return Verdict.HELD if self.value.broken is None else Verdict.BREACHED
         return Verdict.BREACHED if _outside(self.bound, self.value.value) else Verdict.HELD
 
@@ -553,7 +536,7 @@ def _unread(value: Value) -> str:
     return f'{value} (unread {_gaps(value)})' if value.unread or value.value is None else str(value)
 
 
-def _outside(bound: Budget | Summary, value: float) -> bool:
+def _outside(bound: Budget, value: float) -> bool:
     return value > bound.limit if bound.bound is Bound.AT_MOST else value < bound.limit
 
 
@@ -706,19 +689,6 @@ def _sum(values: Sequence[tuple[float, str]]) -> tuple[float, str]:
     return sum(value for value, _ in values), largest[1] if largest[0] else ''
 
 
-def _percentile(values: Sequence[tuple[float, str]]) -> tuple[float, str]:
-    ranked = sorted(values)
-    return ranked[math.ceil(_PERCENTILE * len(ranked)) - 1][0], ''
-
-
-def _mean_of(lengths: Mapping[str, float]) -> Taken:
-    def taken(values: Sequence[tuple[float, str]]) -> tuple[float, str]:
-        weights = [lengths[span] for _, span in values]
-        return sum(value * weight for (value, _), weight in zip(values, weights, strict=True)) / sum(weights), ''
-
-    return taken
-
-
 def _spells(points: Iterable[tuple[int, float]], outside: Callable[[float], bool]) -> tuple[Interval, ...]:
     """The runs of points outside a scrape interval apart, each from its first point to its last plus an interval."""
     step = _ms_of(SCRAPE_INTERVAL)
@@ -758,7 +728,7 @@ def _glitched(
 
 
 def _budget(store: _Store, reading: Reading, budget: Budget, period: Period, which: str) -> dict[str, Value]:
-    spans = (period.span(),) if budget.peaks else period.stretches()
+    spans = period.stretches()
     scope = _matches(budget.scope)
     if budget.over is Over.WHOLE:
         return _judged(reading, _whole(store, reading, spans, which, scope), budget.bound, _sum)
@@ -771,19 +741,21 @@ def _budget(store: _Store, reading: Reading, budget: Budget, period: Period, whi
     return _glitched(reading, read, budget, budget.glitch, period.window.end, members)
 
 
-def _summary(store: _Store, reading: Reading, summary: Summary, period: Period, which: str) -> dict[str, Value]:
-    stretches = period.stretches()
-    scope = _matches(summary.scope)
-    if summary.statistic is Statistic.MEAN:
-        lengths = {str(span): span.length.total_seconds() for span in stretches}
-        return _judged(reading, _whole(store, reading, stretches, which, scope), summary.bound, _mean_of(lengths))
-    read = _every(store, reading, stretches, reading.window, which, scope)
-    return _judged(reading, read, summary.bound, _percentile)
+def _diagnosed(reading: Reading) -> str:
+    """The series a diagnostic is printed for, as a matcher: the control planes' of a reading of a node, and otherwise every one."""
+    return CONTROL_PLANE if _NODE in reading.per else ''
 
 
-def _unbounded(store: _Store, reading: Reading, period: Period, which: str) -> dict[str, Value]:
-    """Each series' mean and maximum over the period, of a reading with no bound, on the control planes."""
-    scope = _matches(CONTROL_PLANE if _NODE in reading.per else '')
+def _unbounded(
+    store: _Store, reading: Reading, period: Period, which: str, *, unless: str | None = None
+) -> dict[str, Value]:
+    """Each series' mean and maximum over the period, of the series of `_diagnosed` that `unless`, a budget's scope, does not select."""
+    diagnosed = _matches(_diagnosed(reading))
+    bound = _matches(unless) if unless is not None else None
+
+    def scope(labels: Labels) -> bool:
+        return diagnosed(labels) and not (bound is not None and bound(labels))
+
     read = _every(store, reading, period.stretches(), SCRAPE_INTERVAL, which, scope)
     found: dict[str, Value] = {}
     for labels, values in read.values.items():
@@ -809,7 +781,7 @@ class Judged:
 def _lines(
     reading: Reading,
     statistic: str,
-    bound: Budget | Summary | None,
+    bound: Budget | None,
     window: Mapping[str, Value],
     baseline: Mapping[str, Value],
 ) -> Iterator[Line]:
@@ -825,11 +797,9 @@ def _lines(
         )
 
 
-_STATISTICS: Mapping[Over | Statistic, str] = {
+_STATISTICS: Mapping[Over, str] = {
     Over.EVERY: 'worst',
     Over.WHOLE: 'whole',
-    Statistic.MEAN: 'mean',
-    Statistic.P99: 'p99',
 }
 
 
@@ -852,23 +822,20 @@ def judge(
     window, baseline = arguments.periods()
     lines: list[Line] = []
     for reading in readings:
-        bounds: list[tuple[Budget | Summary, str]] = []
-        if reading.budget is not None:
-            bounds.append((reading.budget, _STATISTICS[reading.budget.over]))
-        bounds += [(summary, _STATISTICS[summary.statistic]) for summary in reading.summaries]
-        for bound, statistic in bounds:
-            if isinstance(bound, Budget):
+        budget = reading.budget
+        if budget is not None:
+            read = (
+                _budget(store, reading, budget, window, 'window'),
+                _budget(store, reading, budget, baseline, 'baseline'),
+            )
+            lines.extend(_lines(reading, _STATISTICS[budget.over], budget, *read))
+            if budget.scope != _diagnosed(reading):
                 read = (
-                    _budget(store, reading, bound, window, 'window'),
-                    _budget(store, reading, bound, baseline, 'baseline'),
+                    _unbounded(store, reading, window, 'window', unless=budget.scope),
+                    _unbounded(store, reading, baseline, 'baseline', unless=budget.scope),
                 )
-            else:
-                read = (
-                    _summary(store, reading, bound, window, 'window'),
-                    _summary(store, reading, bound, baseline, 'baseline'),
-                )
-            lines.extend(_lines(reading, statistic, bound, *read))
-        if not bounds:
+                lines.extend(_lines(reading, 'points', None, *read))
+        else:
             read = _unbounded(store, reading, window, 'window'), _unbounded(store, reading, baseline, 'baseline')
             lines.extend(_lines(reading, 'points', None, *read))
     return Judged(arguments, tuple(lines))

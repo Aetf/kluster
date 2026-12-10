@@ -2,7 +2,7 @@
 
     perf record <file>
     perf import <file>
-    perf gate --wave <time> --window <cut>/<soak end> [--exclude <start>/<end>]...
+    perf gate --window <cut>/<soak end> [--exclude <start>/<end>]...
               --baseline <start>/<end> [--baseline-exclude <start>/<end>]...
 
 Run from the root of the checkout that holds `.credentials/`, under `mise x`,
@@ -94,24 +94,26 @@ def build_parser() -> argparse.ArgumentParser:
     _ = importing.add_argument('file', type=Path, help='a recording `perf record` wrote')
     gating = commands.add_parser(
         'gate',
-        help="judge a wave's window against every reading's budgets and summaries, beside the previous soak's",
+        help="judge a wave's window against every reading's budgets, beside the previous soak's",
         description=(
             "Read every reading over the wave's window, less its exclusions, from the history store through the "
-            'API server, and judge each budget and summary on every control plane, printing each beside the '
-            "baseline's value. A budget that binds through the peaks is judged from the wave's first land to the "
-            "window's end, its exclusions included. A budget that passes a glitch is judged by its spells outside "
-            'its limit. Exits 0 where every bound held, 3 where any was breached or had no value on a member over '
+            "API server, and judge each budget on every member it binds, printing each beside the baseline's "
+            'value, and each series no budget binds beside its baseline. A budget that passes a glitch is judged by '
+            'its spells outside its limit. Exits 0 where every bound held, 3 where any was breached or had no value on a member over '
             'part of the window, but for a short gap it reads across, 1 where nothing was judged. Times are RFC 3339 '
             'with their zone, and an interval is two of them joined by `/`.'
         ),
         epilog='docs/operations.md §8.6 is the procedure, and cluster/migration.md §0 rule 6 the rule.',
     )
-    _ = gating.add_argument('--wave', type=_argument(gate.instant), required=True, help="the wave's first land")
     _ = gating.add_argument(
         '--window', type=_argument(gate.interval), required=True, help="the wave's cut to its soak's end"
     )
     _ = gating.add_argument(
-        '--exclude', type=_argument(gate.interval), action='append', default=[], help="a peak the wave's issue records"
+        '--exclude',
+        type=_argument(gate.interval),
+        action='append',
+        default=[],
+        help="a peak or a planned stop the wave's issue records",
     )
     _ = gating.add_argument(
         '--baseline', type=_argument(gate.interval), required=True, help="the previous soak's window"
@@ -135,7 +137,6 @@ def main(argv: list[str] | None = None) -> int:
         return _record(args.file, cluster.Talosctl(args.talosconfig.expanduser()), api)
     if args.command == 'gate':
         arguments = gate.Arguments(
-            wave=args.wave,
             window=args.window,
             exclude=tuple(args.exclude),
             baseline=args.baseline,
