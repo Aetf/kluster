@@ -64,7 +64,7 @@ from kluster.components.gateway import (
 from kluster.components.homelab import HomelabHost
 from kluster.components.overlay import Overlay
 from kluster.components.overlay.flow_rules import flow_rules
-from kluster.components.talos import NodeAddresses, TalosCluster, TalosDay1, TalosNode
+from kluster.components.talos import TalosCluster, TalosDay1, TalosNode
 from kluster.components.talos.image import TalosImage, TalosNocloudImage
 from kluster.lib import config as lib_config
 from kluster.lib.versions import NAMESPACE as VERSIONS
@@ -315,19 +315,8 @@ async def main() -> None:
         conventions.CLUSTER_NAME,
         cluster=cluster,
         addresses={
-            **{
-                node: NodeAddresses(
-                    address=instance.private_ip,
-                    # The dedicated VIP, which the node holding it does not
-                    # otherwise answer for: OCI assigns the address to the VNIC
-                    # and leaves the guest alone.
-                    secondary_address=(
-                        nodes.secondary_ip.ip_address if node == conventions.DEDICATED_VIP_NODE else None
-                    ),
-                )
-                for node, instance in nodes.instances.items()
-            },
-            conventions.HOMELAB_NODE: NodeAddresses(address=str(conventions.HOMELAB_NODE_IPV4)),
+            **{node: instance.private_ip for node, instance in nodes.instances.items()},
+            conventions.HOMELAB_NODE: str(conventions.HOMELAB_NODE_IPV4),
         },
         # The forward the calls go through: the balancer's listeners and the
         # backends behind them, the machine API's among them. Both components
@@ -488,12 +477,11 @@ async def main() -> None:
     pulumi.export(outputs.cluster_endpoint, load_balancer.address)
     pulumi.export(outputs.cluster_endpoint_v6, load_balancer.address_v6)
     pulumi.export(outputs.vip1, nodes.reserved_ip.ip_address)
-    pulumi.export(outputs.vip1_private, nodes.secondary_ip.ip_address)
     pulumi.export(outputs.node_private_ips, {node: instance.private_ip for node, instance in nodes.instances.items()})
-    # Each node's GUA beside its private address: with the dedicated VIP's
-    # secondary private address (`vip1_private`) and the balancer's two
+    # Each node's GUA beside its private address: with the balancer's two
     # addresses, the `internet` pool's members, which `k8s-base` builds the
-    # pool from (rfc-007 §4.4).
+    # pool from (rfc-007 §4.4). The dedicated VIP is the reserved address on
+    # its node's private address, so the pool needs no member for it.
     pulumi.export(outputs.node_guas, nodes.guas)
     # The worker's GUA, derived from the cluster network's /64 this run read:
     # beside its IPv4, which is a convention, the worker's own pool in

@@ -43,7 +43,7 @@ from kluster.conventions.routes import Exposure
 from kluster.lib import stack_addresses
 from kluster.lib.k8s import helm_chart, lb_pool_labels
 from kluster.lib.versions import ChartPin
-from putils import Component, async_output, resolve
+from putils import Component, async_output
 
 __all__ = (
     'AGENT_ADDED_CAPABILITIES',
@@ -288,7 +288,6 @@ def internet_pool_members(physical: pulumi.StackReference) -> InternetPoolMember
     return InternetPoolMembers(
         node_private_ips=stack_addresses.addresses_by_name(physical, outputs.node_private_ips, 4),
         node_guas=stack_addresses.addresses_by_name(physical, outputs.node_guas, 6),
-        dedicated_vip=stack_addresses.address(physical, outputs.vip1_private, 4),
         balancer_v4=stack_addresses.address(physical, outputs.cluster_endpoint, 4),
         balancer_v6=stack_addresses.address(physical, outputs.cluster_endpoint_v6, 6),
     )
@@ -461,11 +460,8 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
         self.register_outputs({})
 
     async def _internet_blocks(self) -> list[crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs]:
-        """One single-address block per member: `internet-gw`'s, the dedicated VIP ahead of the balancer's two."""
-        members = self._internet_pool
-        *nodes, balancer_v4, balancer_v6 = await gateway_addresses(members)
-        addresses = [*nodes, await resolve(members.dedicated_vip), balancer_v4, balancer_v6]
+        """One single-address block per member: each of `internet-gw`'s addresses."""
         return [
             crds.cilium.v2.CiliumLoadBalancerIPPoolSpecBlocksArgs(cidr=str(ipaddress.ip_network(address)))
-            for address in addresses
+            for address in await gateway_addresses(self._internet_pool)
         ]

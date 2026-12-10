@@ -12,6 +12,9 @@ from kluster import conventions
 from kluster.components.apps import Fronts
 from kluster.components.cilium import InternetPoolMembers
 
+#: The dedicated VIP's node's private address: where a `Dedicated` front sits.
+DEDICATED_NODE_ADDRESS = '10.0.1.11'
+
 
 def zone_id(zone: str) -> str:
     """The identifier `fronts` gives `zone`."""
@@ -22,9 +25,8 @@ def fronts(*zones: str) -> Fronts:
     """The fronts, with an identifier for the primary zone and for each of `zones`, the zones a suite's own rows publish in."""
     return Fronts(
         internet=InternetPoolMembers(
-            node_private_ips={'cp-1': '10.0.1.11'},
-            node_guas={'cp-1': '2001:db8:1::11'},
-            dedicated_vip='10.0.1.99',
+            node_private_ips={conventions.DEDICATED_VIP_NODE: DEDICATED_NODE_ADDRESS},
+            node_guas={conventions.DEDICATED_VIP_NODE: '2001:db8:1::11'},
             balancer_v4='203.0.113.10',
             balancer_v6='2001:db8::10',
         ),

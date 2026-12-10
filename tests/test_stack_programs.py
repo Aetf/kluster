@@ -70,7 +70,6 @@ POOL_OUTPUTS = frozenset(
     {
         conventions.PHYSICAL_OUTPUTS.node_private_ips,
         conventions.PHYSICAL_OUTPUTS.node_guas,
-        conventions.PHYSICAL_OUTPUTS.vip1_private,
         conventions.PHYSICAL_OUTPUTS.cluster_endpoint,
         conventions.PHYSICAL_OUTPUTS.cluster_endpoint_v6,
         conventions.PHYSICAL_OUTPUTS.worker_gua,

@@ -334,8 +334,8 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     needs no DNS). Both read `physical`'s outputs rather than literals:
     `cluster_endpoint` and `cluster_endpoint_v6` for the balancer,
     `vip1` for the VIP. The VIP is A-only by construction — it is a
-    reserved public IPv4 that OCI 1:1-NATs onto a secondary private
-    address, and that mechanism has no IPv6 counterpart. Dropped at
+    reserved public IPv4 that OCI 1:1-NATs onto its node's primary
+    private address, and that mechanism has no IPv6 counterpart. Dropped at
     import: `abacus.hosts` (the machine no longer exists — its
     dependents, the Abacus overlay entry and the jupyter/mc records, went
     with it). `archvps.hosts` is **not** dropped: every app record that

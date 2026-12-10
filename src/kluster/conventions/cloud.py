@@ -31,8 +31,8 @@ NODE_BOOT_VOLUME_GB = 50
 VCN_CIDR = IPv4Network('10.20.0.0/16')
 VCN_SUBNET_CIDR = IPv4Network('10.20.0.0/24')
 
-#: The node holding the dedicated VIP: a secondary private address and the
-#: reserved public address mapped onto it, which exactly one node has
+#: The node holding the dedicated VIP: the reserved public address, mapped
+#: onto the node's primary private address, which exactly one node has
 #: (architecture.md §3.2). A workload that must be reached at that address, and
 #: leave by it, is scheduled here.
 DEDICATED_VIP_NODE = 'cp1'

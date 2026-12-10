@@ -79,23 +79,23 @@ BACKEND_SETS = re.compile(r'\$oci:NetworkLoadBalancer/backendSet:BackendSet::')
 
 
 def loss(backend_sets: int) -> Targets:
-    """Step 4: the instances, the dedicated VIP's two addresses, the attachments, and each node's backends.
+    """Step 4: the instances, the dedicated VIP's reserved address, the attachments, and each node's backends.
 
     One backend per cloud node in each of the `backend_sets`.
     """
     nodes = len(conventions.CLOUD_NODES)
     return Targets(
         re.compile(
-            rf'::{_type(CLOUD_NODES)}\$oci:(Core/instance:Instance|Core/privateIp:PrivateIp|Core/publicIp:PublicIp'
+            rf'::{_type(CLOUD_NODES)}\$oci:(Core/instance:Instance|Core/publicIp:PublicIp'
             rf'|NetworkLoadBalancer/backend:Backend)::|::{_type(NODE_VOLUME)}\$oci:Core/volumeAttachment:VolumeAttachment::'
         ),
-        nodes + 2 + len(conventions.NODE_VOLUMES) + nodes * backend_sets,
+        nodes + 1 + len(conventions.NODE_VOLUMES) + nodes * backend_sets,
     )
 
 
 #: Step 4's readings: what leaves state once the refresh has read the loss.
 LEFT_STATE = re.compile(
-    rf'::{_type(CLOUD_NODES)}\$oci:(Core/instance:Instance|Core/privateIp:PrivateIp)::'
+    rf'::{_type(CLOUD_NODES)}\$oci:Core/instance:Instance::'
     rf'|::{_type(NODE_VOLUME)}\$oci:Core/volumeAttachment:VolumeAttachment::'
 )
 #: ... and what stays: the reserved IP and the backends.

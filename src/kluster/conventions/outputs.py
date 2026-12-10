@@ -42,9 +42,10 @@ class _PhysicalOutputs(Name):
     cluster_endpoint_v6 = 'cluster_endpoint_v6'
     """The load balancer's public IPv6, which only the `dns` anchor's AAAA names."""
     vip1 = 'vip1'
-    """The reserved public IPv4 behind the dedicated VIP (the `dns` `vip1` anchor)."""
-    vip1_private = 'vip1_private'
-    """The secondary private address the reserved one is 1:1-NATed onto."""
+    """The reserved public IPv4 of the dedicated VIP's node (the `dns` `vip1` anchor).
+
+    OCI 1:1-NATs it onto that node's entry of `node_private_ips`.
+    """
     node_private_ips = 'node_private_ips'
     """Cloud node name → its VCN address."""
     node_guas = 'node_guas'

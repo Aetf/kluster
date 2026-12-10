@@ -209,8 +209,6 @@ class InternetPoolMembers:
     """Cloud node name → its primary private IPv4, which OCI 1:1-NATs its public IPv4 onto."""
     node_guas: pulumi.Input[Mapping[str, str]]
     """Cloud node name → its GUA."""
-    dedicated_vip: pulumi.Input[str]
-    """The secondary private IPv4 the reserved public address is 1:1-NATed onto."""
     balancer_v4: pulumi.Input[str]
     """The balancer's public IPv4."""
     balancer_v6: pulumi.Input[str]
@@ -221,7 +219,7 @@ async def gateway_addresses(members: InternetPoolMembers) -> list[str]:
     """The addresses `internet-gw` sits at, which a `Balancer` raw port's Service shares under the same key.
 
     The node members, in node order, IPv4 then IPv6, then the balancer's IPv4
-    and IPv6; never the dedicated VIP (cluster-infra.md §2, rfc-008 §4.1).
+    and IPv6: every member of the pool (cluster-infra.md §2, rfc-008 §4.1).
     """
     node_private_ips, node_guas, balancer_v4, balancer_v6 = await resolve(
         members.node_private_ips, members.node_guas, members.balancer_v4, members.balancer_v6

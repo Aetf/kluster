@@ -1,11 +1,13 @@
-"""Each cloud node has one physical link, which its machine configuration depends on.
+"""Each cloud node has one VNIC, which the program's own lookups depend on.
 
-The Talos component names a node's link by an alias that a fixed-name
-`LinkAliasConfig` assigns only when exactly one physical link matches
-(`talos.uplink_alias_document`). A second VNIC on an instance would leave the
-alias unassigned and the node without an address, so the invariant is held
-here against the whole physical program rather than assumed. The homelab
-worker's half is `test_homelab.py`'s, on its domain's interfaces.
+`CloudNodes` reads every fact of a node's VNIC — today its GUA, the OCID
+`vnic_ids` publishes and the private IP the reserved address follows — off the
+first VNIC attachment listed for the instance (`kluster.components.cloud.nodes`).
+A second VNIC could be the one listed first: its primary private IP would take
+the reserved address, and its OCID would name the node in OCI's VNIC series,
+so the invariant is held here against the whole physical program rather than
+assumed. The homelab worker's one interface is `test_homelab.py`'s, on its
+domain's interfaces.
 """
 
 from __future__ import annotations

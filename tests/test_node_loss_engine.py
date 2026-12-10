@@ -9,33 +9,34 @@ target set or an order in it that misses something fails a case:
 -   the lost node's targeted `refresh --run-program`, at the count
     operations.md §3.1 gates it on, drops the instance that reads back
     without an ID, protected as it is, and on the dedicated VIP's node the
-    secondary private IP and the attachment with it, and keeps the reserved
-    IP and every backend;
+    attachment with it, and keeps the reserved IP and every backend;
 -   the `up` that follows writes that node and nothing else: the instance's
     create, a replacement of each of the node's backends, and on the
-    dedicated VIP's node the private IP's and the attachment's creates and
-    one update of the reserved IP.
+    dedicated VIP's node the attachment's create and one update of the
+    reserved IP, onto the new instance's primary private IP.
 
 The cases run the CLI `mise.toml` pins over a `file://` backend and a
 `PULUMI_HOME` of their own (`scratch_projects`), against a program of
 stand-ins that registers under the physical stack's own URNs -- project
 `kluster-py`, stack `physical` -- in the fleet's dependency shape: a balancer
 with a backend set per forward; `CloudNodes`, one instance per node, a backend
-per node and per forward naming the instance's id, and on `cp1` the secondary
-private IP on its VNIC and the reserved IP naming that; and a `NodeVolume`
+per node and per forward naming the instance's id, and the reserved IP naming
+`cp1`'s primary private IP; and a `NodeVolume`
 whose attachment names `cp1`'s instance. Every stand-in declares the options
 the real fleet registers under its type and name (`fleet_registrations`), so
 none is restated here.
 
 The stand-in provider is a plugin of the case's own: every create hands out a
-fresh id, as a cloud does, so a re-created instance moves what names it, and
+fresh id, as a cloud does, so a re-created instance moves what names it, an
+instance's create hands out its primary private IP's id beside its own, and
 every create, update and delete appends a line to a log. A replacement is
 planned for a changed placement of an instance or volume, a changed
 `target_id` of a backend and a changed `instance_id` of an attachment, inputs
 the bridged provider does not update in place; every other change is an
 update. Its read is the cloud after a termination: what the case names in
 `PROBE_GONE` reads back without an ID, and a reserved IP whose private IP is
-among them reads back assigned to nothing. Backends read back as they are,
+among them reads back assigned to nothing: an instance's primary private IP
+goes with it. Backends read back as they are,
 because OCI keeps the backends of a terminated instance.
 """
 
@@ -138,7 +139,11 @@ class StandIn(Provider):
 
     async def create(self, request):
         log(f'create {kind(request.urn)} {name(request.urn)}')
-        return CreateResponse(resource_id=f'{name(request.urn)}-{uuid.uuid4().hex[:8]}', properties=dict(request.properties))
+        resource_id = f'{name(request.urn)}-{uuid.uuid4().hex[:8]}'
+        properties = dict(request.properties)
+        if kind(request.urn) == 'oci:Core/instance:Instance':
+            properties['private_ip_id'] = PropertyValue(f'{resource_id}-primary')
+        return CreateResponse(resource_id=resource_id, properties=properties)
 
     async def read(self, request):
         if request.resource_id in GONE:
@@ -190,7 +195,7 @@ class Placed(pulumi.CustomResource):
 
 
 class Instance(Placed):
-    pass
+    private_ip_id: pulumi.Output[str]
 
 
 class NodeLoadBalancer(pulumi.ComponentResource):
@@ -212,19 +217,18 @@ class CloudNodes(pulumi.ComponentResource):
                 Instance,
                 'oci:Core/instance:Instance',
                 f'{name}-{node}',
-                {'display_name': f'{name}-{node}', 'availability_domain': PLACEMENTS[node]},
+                {'display_name': f'{name}-{node}', 'availability_domain': PLACEMENTS[node], 'private_ip_id': None},
                 self,
             )
             for node in NODES
         }
-        private = declared(
+        declared(
             pulumi.CustomResource,
-            'oci:Core/privateIp:PrivateIp',
-            f'{name}-vip1-private',
-            {'vnic_id': self.instances[VIP_NODE].id},
+            'oci:Core/publicIp:PublicIp',
+            f'{name}-vip1',
+            {'private_ip_id': self.instances[VIP_NODE].private_ip_id},
             self,
         )
-        declared(pulumi.CustomResource, 'oci:Core/publicIp:PublicIp', f'{name}-vip1', {'private_ip_id': private.id}, self)
         for forward in FORWARDS:
             for node, instance in self.instances.items():
                 declared(
@@ -266,7 +270,6 @@ for volume, node in VOLUMES.items():
 
 INSTANCE = 'oci:Core/instance:Instance'
 BACKEND = 'oci:NetworkLoadBalancer/backend:Backend'
-PRIVATE_IP = 'oci:Core/privateIp:PrivateIp'
 RESERVED_IP = 'oci:Core/publicIp:PublicIp'
 VOLUME = 'oci:Core/volume:Volume'
 ATTACHMENT = 'oci:Core/volumeAttachment:VolumeAttachment'
@@ -551,18 +554,17 @@ def launched(tmp_path: Path, options: str) -> Engine:
 
 
 def lost(engine: Engine, node: str) -> list[str]:
-    """What the cloud drops with `node`'s instance: the instance, and what lives on it or names it as attached.
+    """What the cloud drops with `node`'s instance: the instance, its primary private IP, and what names it as attached.
 
-    Its secondary private IPs live on its VNIC, and an attachment ends with
-    the instance it attaches to. A backend that names it stays.
+    An attachment ends with the instance it attaches to. A backend that names
+    it stays.
     """
-    instance = engine.of(INSTANCE, f'kluster-{node}')['id']
-    on_it = [
-        resource['id']
-        for resource in engine.resources()
-        if instance in (resource.get('inputs', {}).get('vnic_id'), resource.get('inputs', {}).get('instance_id'))
+    state = engine.of(INSTANCE, f'kluster-{node}')
+    instance = state['id']
+    attached = [
+        resource['id'] for resource in engine.resources() if resource.get('inputs', {}).get('instance_id') == instance
     ]
-    return [instance, *on_it]
+    return [instance, state['outputs']['private_ip_id'], *attached]
 
 
 @pytest.fixture(params=['cp1', 'cp2'])
@@ -591,7 +593,7 @@ def test_the_gated_refresh_drops_what_the_cloud_lost_and_keeps_the_reserved_ip_a
     assert not held & set(gone)
     assert (INSTANCE, f'kluster-{node}') not in names
     if node == conventions.DEDICATED_VIP_NODE:
-        assert not {(PRIVATE_IP, 'kluster-vip1-private'), (ATTACHMENT, 'kluster-hath-cache-attachment')} & names
+        assert (ATTACHMENT, 'kluster-hath-cache-attachment') not in names
     assert {(BACKEND, f'kluster-nlb-{forward}-{each}') for forward in FORWARDS for each in NODES} <= names
     assert {(RESERVED_IP, 'kluster-vip1'), (VOLUME, 'kluster-hath-cache-volume')} <= names
     assert [resource['urn'] for resource in resources if resource.get('delete')] == []
@@ -611,7 +613,6 @@ def test_the_up_after_it_writes_the_lost_node_and_nothing_else(refreshed: tuple[
     expected = {('create', INSTANCE, f'kluster-{node}'), *backends}
     if node == conventions.DEDICATED_VIP_NODE:
         expected |= {
-            ('create', PRIVATE_IP, 'kluster-vip1-private'),
             ('create', ATTACHMENT, 'kluster-hath-cache-attachment'),
             ('update', RESERVED_IP, 'kluster-vip1'),
         }

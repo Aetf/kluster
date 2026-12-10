@@ -240,8 +240,8 @@ def _anchor_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
     `vip1.hosts` is the dedicated VIP, which nothing resolves in anger: it is
     there so an operator can name the address without looking it up. It is
     IPv4 only by construction — the VIP is a reserved public IPv4 that OCI
-    1:1-NATs onto a secondary private address, and that mechanism has no IPv6
-    counterpart. The state backend deliberately has no anchor: its clients pin
+    1:1-NATs onto its node's primary private address, and that mechanism has
+    no IPv6 counterpart. The state backend deliberately has no anchor: its clients pin
     its IP, and its hot path must not depend on this stack.
     """
     return (

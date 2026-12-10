@@ -30,7 +30,7 @@ PLACEMENTS = [(f'AD-{n}', 'FAULT-DOMAIN-1') for n in (1, 2, 3)]
 
 
 class Account(Recorder):
-    """Answers the two lookups `CloudNodes` makes per node: its primary VNIC, and the one GUA that VNIC holds."""
+    """Answers the lookups `CloudNodes` makes: each node's primary VNIC, the one GUA it holds, and its primary private IP."""
 
     def answer(self, args: pulumi.runtime.MockCallArgs) -> dict[str, Any]:
         called = cast('dict[str, Any]', args.args)
@@ -39,6 +39,8 @@ class Account(Recorder):
                 return {'vnicAttachments': [{'vnicId': f'vnic-{called["instanceId"]}'}]}
             case 'oci:Core/getVnic:getVnic':
                 return {'ipv6addresses': [f'2001:db8::{len(str(called["vnicId"]))}']}
+            case 'oci:Core/getPrivateIps:getPrivateIps':
+                return {'privateIps': [{'id': f'primary-{called["vnicId"]}', 'isPrimary': True}]}
             case _:
                 return {}
 

@@ -86,12 +86,11 @@ def uplink(**kwargs: Any) -> dict[str, Any]:
     return link
 
 
-#: The node shapes the component renders: a plain control plane, the control
-#: plane holding the dedicated VIP, a control plane carrying a node volume, and
-#: the homelab worker with its own address and its BGP peer.
+#: The node shapes the component renders: a plain control plane, a control
+#: plane carrying a node volume, and the homelab worker with its own address
+#: and its BGP peer.
 SHAPES: dict[str, dict[str, Any]] = {
     'control-plane': {},
-    'dedicated-vip': {'secondary_address': '10.20.0.42'},
     'node-volume': {'volume': VOLUME},
     'homelab-worker': {
         'role': 'worker',
@@ -394,16 +393,6 @@ def test_local_path_hands_out_a_user_volume_and_no_kubelet_mount(shape: str) -> 
     assert [document for document in documents(**SHAPES[shape]) if holds(document, KUBELET_MOUNTS)] == []
 
 
-def test_the_node_holding_the_dedicated_vip_answers_for_its_second_address() -> None:
-    # OCI assigns the secondary private IP to the VNIC and leaves the guest
-    # alone; unconfigured, the dedicated VIP reaches nothing.
-    link = uplink(secondary_address='10.20.0.42')
-    assert link['addresses'] == [{'address': '10.20.0.42/32'}]
-    # The address is all the link document says: no route and no MTU of its
-    # own, so the lease's routes and the link's MTU stand.
-    assert set(link) == {'apiVersion', 'kind', 'name', 'addresses'}
-
-
 def filter_ips(addresses: Sequence[str], subnets: Sequence[str]) -> list[str]:
     """The addresses a Talos subnet list keeps, folded in order as `net.FilterIPs` folds it (siderolabs/net).
 
@@ -423,66 +412,22 @@ def filter_ips(addresses: Sequence[str], subnets: Sequence[str]) -> list[str]:
     return kept
 
 
-#: The shapes that add an address beside the one the node is leased, and those that do not.
-SECONDARY_SHAPES = [name for name, shape in SHAPES.items() if 'secondary_address' in shape]
-PLAIN_SHAPES = [name for name in SHAPES if name not in SECONDARY_SHAPES]
-
-
-@pytest.mark.parametrize('shape', SECONDARY_SHAPES)
-def test_the_kubelet_never_takes_an_added_address_for_the_nodes_own(shape: str) -> None:
-    """The node's Kubernetes address stays the lease's, wherever the cloud put the two.
-
-    The kubelet takes the numerically first admitted address of each family,
-    so an added address it admits is the node's address whenever it is the
-    lower one. Every other address the node could hold, of either family, is
-    still a candidate: the addresses on both sides of the added one, the
-    ends of the node network, and a global IPv6 address.
-    """
-    secondary = str(SHAPES[shape]['secondary_address'])
-    subnets = cast('list[str]', merged('machine', **SHAPES[shape])['kubelet']['nodeIP']['validSubnets'])
-    beside = ip_address(secondary)
-    others = [*map(str, [beside - 1, beside + 1, conventions.VCN_CIDR[1], conventions.VCN_CIDR[-2]]), '2001:db8::11']
-    assert filter_ips([secondary, *others], subnets) == others, subnets
-
-
 #: The control-plane shapes, which run an etcd member.
 CONTROL_PLANE_SHAPES = [name for name, shape in SHAPES.items() if shape.get('role', 'controlplane') == 'controlplane']
 
 
 @pytest.mark.parametrize('shape', CONTROL_PLANE_SHAPES)
-def test_an_etcd_member_advertises_the_lease_alone_whatever_else_the_node_holds(shape: str) -> None:
-    """Every address the node holds inside the advertised subnets becomes a peer URL, so only the lease's may be.
+def test_an_etcd_member_advertises_its_lease_wherever_the_node_network_puts_it(shape: str) -> None:
+    """The health gate requires every peer-URL host to be a control-plane address it was given, which is the lease's.
 
-    The health gate requires every peer-URL host to be a control-plane
-    address it was given, which is the lease's. The advertised list is the
-    rendering's, merged as Talos merges the patches and folded in order as
-    Talos folds it, and read against the lease on either side of the added
-    address, since which of the two the cloud made lower is the cloud's
-    choice.
+    The advertised list is the rendering's, merged as Talos merges the
+    patches and folded in order as Talos folds it, and read against a lease
+    at each end of the node network, since where the cloud leases is the
+    cloud's choice.
     """
-    inputs = SHAPES[shape]
-    subnets = cast('list[str]', merged('cluster', **inputs)['etcd']['advertisedSubnets'])
-    added = inputs.get('secondary_address')
-    held = [] if added is None else [str(added)]
-    beside = ip_address(str(added)) if added is not None else conventions.VCN_CIDR[11]
-    for lease in (str(beside - 1), str(beside + 1)):
-        assert filter_ips([lease, *held], subnets) == [lease], subnets
-
-
-@pytest.mark.parametrize('shape', PLAIN_SHAPES)
-def test_a_node_with_no_added_address_leaves_the_kubelets_choice_to_talos(shape: str) -> None:
-    assert 'nodeIP' not in merged('machine', **SHAPES[shape])['kubelet']
-
-
-def test_the_node_holding_the_dedicated_vip_keeps_its_lease() -> None:
-    # Configuring the link switches off Talos' default DHCP, so the lease is
-    # stated: IPv4 on the same link, with no client identifier, which is the
-    # request a `dhcp: true` interface makes.
-    (alias,) = of_kind('LinkAliasConfig', secondary_address='10.20.0.42')
-    assert of_kind('DHCPv4Config', secondary_address='10.20.0.42') == [
-        {'apiVersion': 'v1alpha1', 'kind': 'DHCPv4Config', 'name': alias['name'], 'clientIdentifier': 'none'}
-    ]
-    assert not of_kind('DHCPv6Config', secondary_address='10.20.0.42')
+    subnets = cast('list[str]', merged('cluster', **SHAPES[shape])['etcd']['advertisedSubnets'])
+    for lease in (str(conventions.VCN_CIDR[1]), str(conventions.VCN_CIDR[-2])):
+        assert filter_ips([lease], subnets) == [lease], subnets
 
 
 def test_a_node_nothing_addresses_is_left_to_its_lease() -> None:
@@ -524,15 +469,14 @@ def test_the_static_address_brings_the_routes_the_lease_used_to() -> None:
     assert set(link) == {'apiVersion', 'kind', 'name', 'addresses', 'routes'}
 
 
-@pytest.mark.parametrize('shape', ['dedicated-vip', 'homelab-worker'])
-def test_the_link_is_selected_rather_than_named(shape: str) -> None:
+def test_the_link_is_selected_rather_than_named() -> None:
     # `eth0`/`ens3`/`enp1s0` is a property of the PCI topology the platform
     # builds and of the kernel's naming policy; neither is this program's to
     # decide. The alias's selector is shown physical links only, so `true`
     # is "the physical link".
-    (alias,) = of_kind('LinkAliasConfig', **SHAPES[shape])
+    (alias,) = of_kind('LinkAliasConfig', **SHAPES['homelab-worker'])
     assert alias['selector'] == {'match': 'true'}
-    _ = uplink(**SHAPES[shape])
+    _ = uplink(**SHAPES['homelab-worker'])
 
 
 @pytest.mark.parametrize('shape', [shape for shape, arguments in SHAPES.items() if arguments.get('role') != 'worker'])

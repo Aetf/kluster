@@ -50,9 +50,8 @@ PUBLISHED: dict[str, object] = {
     OUTPUTS.cluster_endpoint: '203.0.113.10',
     OUTPUTS.cluster_endpoint_v6: '2001:db8::10',
     OUTPUTS.vip1: '203.0.113.20',
-    OUTPUTS.vip1_private: '10.0.1.99',
-    OUTPUTS.node_private_ips: {'cp-1': '10.0.1.11', 'cp-2': '10.0.1.12', 'cp-3': '10.0.1.13'},
-    OUTPUTS.node_guas: {'cp-1': '2001:db8:1::11', 'cp-2': '2001:db8:1::12', 'cp-3': '2001:db8:1::13'},
+    OUTPUTS.node_private_ips: {node: f'10.0.1.{11 + index}' for index, node in enumerate(conventions.CLOUD_NODES)},
+    OUTPUTS.node_guas: {node: f'2001:db8:1::{11 + index}' for index, node in enumerate(conventions.CLOUD_NODES)},
     OUTPUTS.worker_gua: '2001:db8:70::10',
     OUTPUTS.volume_ids: {
         node: {

@@ -369,6 +369,13 @@
     generations ([credentials.md](../credentials.md) §2.2, §3). So a
     ported value re-sealed at the decommission has the escrowed key as
     its root, not a key held only in etcd.
+*   **Updated:** 2026-12-10. §10.1's slice 25 states what was built:
+    its owned paths include the `Dedicated` front's address in
+    `kluster.components.apps.exposure` and the node-loss drill, which
+    runs operations.md §3.1's commands as written; it follows slices 4,
+    6, 8, 9 and 11, none of 24, 26 and 46 being a dependency of what it
+    changes; and the two tests of the pool and of the machine
+    configuration are held by the design rather than written.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -3501,39 +3508,62 @@ and 7, and rfc-007 slice 11.
 
 **Slice 25: hath's address in `physical`.** Live: its merge is the gated
 `physical` apply that moves the dedicated node's public address, made at
-hath's head, before slice 34. **After** slices 4, 6, 8, 9, 11, 24, 26
-and 46.
+hath's head, before slice 34. **After** slices 4, 6, 8, 9 and 11.
 
 *   **Done means**: the reserved address is assigned to the dedicated
-    node's primary private address; the secondary address, its pool
-    member, its outputs and the machine configuration's secondary
-    address are gone, with the mechanism that carried it; dns.md §2's
-    anchor reads the address it now names; architecture.md §3.2 and
-    §3.5, physical.md §1, cluster-infra.md §1 and §2, workloads.md §4
-    and operations.md are true.
+    node's primary private address, which the program reads off that
+    node's primary VNIC, after the instance's update; that node launches
+    with no ephemeral public address, since a private address carries
+    one public address; the secondary address, the `vip1_private`
+    output, its `internet` pool member and the machine configuration's
+    secondary address with its kubelet and etcd negations are gone; a
+    `Dedicated` front sits at the dedicated node's entry of
+    `node_private_ips`, under `internet-gw`'s sharing key, since the
+    Gateway holds that address; the node-loss drill's targets and
+    operations.md §3.1's lost-node recovery name no secondary address;
+    dns.md §2's anchor reads the address it now names; architecture.md
+    §3.1, §3.2 and §3.6, physical.md §1 and §2, cluster-infra.md §1 and
+    §2, workloads.md §4 and operations.md §3.1, §3.5, §3.6 and §3.7 are
+    true.
 *   **Owned paths**: `src/kluster/components/cloud/nodes.py`,
     `src/kluster/conventions/outputs.py`,
     `src/kluster/conventions/cloud.py`, `src/kluster/stacks/physical.py`,
     `src/kluster/stacks/k8s_base.py`, `src/kluster/stacks/apps.py`,
     `src/kluster/components/cilium/`,
     `src/kluster/components/talos/__init__.py`,
-    `src/kluster/components/dns/base.py`, `tests/test_apps.py`,
+    `src/kluster/components/dns/base.py`,
+    `src/kluster/components/apps/exposure.py`,
+    `src/kluster/scripts/drill/scope.py`, `tests/test_apps.py`,
     `tests/test_cloud_nodes.py`,
     `tests/test_physical_stack.py`, `tests/test_cilium.py`,
     `tests/test_stack_programs.py`, `tests/k8s_base_installation.py`,
     `tests/test_talos_config.py`, `tests/test_talos_day1.py`,
     `tests/test_talos_validate.py`, `tests/test_dns_stack.py`,
+    `tests/exposure_fronts.py`, `tests/test_apps_hath.py`,
+    `tests/test_node_loss_engine.py`, `tests/physical_installation.py`,
+    `tests/fleet_registrations.py`, `tests/test_front_door.py`,
+    `tests/test_talos_installer.py`, `tests/test_physical_links.py`,
     `docs/cluster/architecture.md`, `docs/declarative/physical.md`,
     `docs/declarative/dns.md`, `docs/declarative/cluster-infra.md`,
-    `docs/declarative/workloads.md`, `docs/operations.md`.
+    `docs/declarative/workloads.md`, `docs/operations.md`, and this
+    entry.
 *   **Tests that fail without it**: the reserved address names the
-    dedicated node's primary private address (name a secondary one); the
-    pool holds no address a node does not carry (keep the secondary
-    member); every address a node's machine configuration states is one
-    its network interface carries (keep the secondary one).
-*   **Unproven live**: whether the provider releases the node's
-    ephemeral address in place (§5.4); the egress address hath's
-    outbound connections arrive from.
+    dedicated node's primary private address, and that node alone
+    launches with no ephemeral one (name another private address of its
+    VNIC); the engine case of the node-loss drill, against a runbook
+    whose targets still name the secondary address; a `Dedicated`
+    front's Service carries `internet-gw`'s sharing key at the node's
+    address (drop the key). That the pool holds no address a node does
+    not carry, and that a node's machine configuration states no address
+    its interface does not carry, are held by the design once the
+    secondary address and its pool member are gone (framework/testing.md,
+    "Every test earns its place").
+*   **Unproven live**: whether the pinned provider releases the node's
+    ephemeral address in place (§5.4); the address the node's pods
+    leave from. Talos applies the node's new configuration without a
+    reboot: its change in the `v1alpha1` document is to the kubelet's
+    and etcd's subnets, which v1.13's `CanApplyImmediate` admits, and
+    the link documents it drops are outside that comparison.
 
 **Slice 26: the device relay.** Pre-live. **After** slices 2, 3 and 4,
 which pin its image and build its declaration and `expose`, and slices 5
