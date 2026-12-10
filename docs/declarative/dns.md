@@ -741,10 +741,12 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > `conventions.routes` holds the types and the census, `EXPOSURES`, and
 > the `dns`, `physical` and `k8s-base` stacks read it. `expose`, on the
 > `apps` stack's application base, emits everything below. The
-> `apps` program wires the mail relay, which has no row; and the portal
+> `apps` program wires the mail relay, which has no row; the portal
 > and Wave A2's applications, whose rows are cut, so `apps` publishes
 > their records: the blog's `www` among them, while its apexes publish
-> no record, since each is the web origin's (§2, §6).
+> no record, since each is the web origin's (§2, §6); and hath at its
+> stage, whose one row is a raw port at the dedicated node's address
+> and publishes no record.
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers

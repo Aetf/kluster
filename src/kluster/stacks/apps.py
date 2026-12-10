@@ -31,11 +31,14 @@ handed the providers, its sealed values, and, where it is exposed, its
 The applications wired are Wave A1's, the mail relay and the portal
 (rfc-008 §5.2), and Wave A2's: the blog, the expense splitter, the
 homeserver, the NAS's syncthing instance with the WebDAV server beside it,
-and the discovery server (rfc-008 §5.3). An application that signs in
-through the portal is handed its client of `conventions.sso.CLIENTS`, which
-is named after it as its row of `conventions.routes.EXPOSURES` is, and the
-portal's issuer; the blog is handed the homeserver's client, which the
-Matrix delegation it serves names. A sealed value is a plain value of this
+and the discovery server (rfc-008 §5.3). hath is wired at its stage
+(rfc-008 §5.4), `HATH_STAGE`: the warm pass of its cache's seed, which the
+apply does not wait for, so its client stays at zero. An application that
+signs in through the portal is handed its client of
+`conventions.sso.CLIENTS`, which is named after it as its row of
+`conventions.routes.EXPOSURES` is, and the portal's issuer; the blog is
+handed the homeserver's client, which the Matrix delegation it serves
+names. A sealed value is a plain value of this
 stack's configuration, under the one key `conventions.sealed.CONFIG_KEY`, read out
 per value by its census row or its ported Secret
 (`kluster.lib.k8s.sealed_ciphertext`) and handed to the component that
@@ -63,11 +66,12 @@ import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
-from kluster.components.apps import Fronts, authelia, exim, matrix, splitpro, syncthing
+from kluster.components.apps import Fronts, authelia, exim, hath, matrix, splitpro, syncthing
 from kluster.components.apps.authelia import Authelia
 from kluster.components.apps.blog import blog
 from kluster.components.apps.exim import Exim
 from kluster.components.apps.exposure import published_once
+from kluster.components.apps.hath import Hath, Stage
 from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.splitpro import SplitPro
 from kluster.components.apps.stdiscosrv import Announcers, Stdiscosrv
@@ -91,6 +95,12 @@ MATRIX = 'matrix'
 SYNCTHING = 'syncthing'
 WEBDAV = 'webdav'
 STDISCOSRV = 'stdiscosrv'
+HATH = 'hath'
+
+#: hath's stage, the migration's layer of its component: the warm pass, which
+#: copies the legacy client's cache while the legacy client serves, is not
+#: waited for, and leaves the client at zero (rfc-008 §5.4).
+HATH_STAGE = Stage('warm', final=False)
 
 #: The devices the NAS's syncthing instance drops from the configuration it
 #: keeps: the legacy cloud replica, `Aetf-Arch-VPS`, which goes with Wave A2
@@ -134,7 +144,8 @@ async def main() -> None:
 
     exposures = conventions.routes.EXPOSURES
     published_once(
-        exposures[application] for application in (AUTHELIA, BLOG, SPLITPRO, MATRIX, SYNCTHING, WEBDAV, STDISCOSRV)
+        exposures[application]
+        for application in (AUTHELIA, BLOG, SPLITPRO, MATRIX, SYNCTHING, WEBDAV, STDISCOSRV, HATH)
     )
     issuer = conventions.sso.issuer(exposures[AUTHELIA])
     (discovery,) = exposures[STDISCOSRV].ports
@@ -225,6 +236,15 @@ async def main() -> None:
             # The NAS's instance announces to it from inside the cluster.
             announcers=Announcers(namespace=syncthing.NAME, labels=syncthing.LABELS),
             image=versions.image['stdiscosrv'],
+            fronts=fronts,
+            opts=opts,
+        ),
+        Hath(
+            HATH,
+            exposure=exposures[HATH],
+            image=versions.image['hath'],
+            login=sealed_ciphertext(hath.PORTED, sealed),
+            stage=HATH_STAGE,
             fronts=fronts,
             opts=opts,
         ),
