@@ -837,6 +837,28 @@ machine_secrets
     resources don't bridge to Pulumi, so `machine_secrets` (cluster PKI)
     lives in Pulumi state — passphrase-encrypted, in the TLS-guarded
     Postgres backend (ci.md §1).
+-   **Roots are adopted from a bundle.** A rotation of the cluster's
+    certificate authorities on the nodes (`talosctl rotate-ca`) leaves
+    the state's `machine_secrets` holding roots the nodes no longer
+    trust. The state takes the rotated roots back by the provider's
+    import: `talosSecretsImport`, a plain value of the stack's
+    configuration, names a secrets bundle on the workstation, in the form
+    `talosctl gen secrets --from-controlplane-config` writes from a
+    control plane's configuration, and `TalosCluster` hands that path to
+    the secrets resource as its `import` option. The run replaces the
+    resource by import under its own name, and it stays protected. Every
+    configuration rendered from the adopted bundle is the one the nodes
+    already hold, so each node's `machine_configuration_apply` plans an
+    update that changes nothing on the node, and the talosconfig's client
+    certificate is issued under the new authority. The value is absent
+    from the committed stack file and is never committed: the operator
+    sets it in the working copy for the one run that adopts, since that
+    run reads the working copy's stack file, and removes it afterward.
+    The run after that plans no step for the secrets, whether the value is
+    removed or kept with the bundle gone. The state keeps the bundle's
+    path as the resource's import ID until an `up` without the value
+    clears it, a rewrite with no step, which the deploy chain's plan reads
+    as `state-only` and applies unattended (framework/ci.md §3).
 
 **Day-2 is talosctl, deliberately.** OS upgrades (`talosctl upgrade`)
 and `upgrade-k8s` are imperative operations — not wrapped in
