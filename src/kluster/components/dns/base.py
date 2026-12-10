@@ -159,8 +159,8 @@ CLOUDFLARE_ISSUERS: tuple[str, ...] = (
 )
 
 #: The only CA that issues for a name nothing but the cluster serves: every
-#: certificate cert-manager and the gateway hold comes over DNS-01 from a
-#: Let's Encrypt account (cluster-infra.md §1.1).
+#: certificate for a name in a zone, the cluster issuer's and the gateway's,
+#: comes over DNS-01 from a Let's Encrypt account (cluster-infra.md §1.1).
 CLUSTER_ISSUERS: tuple[str, ...] = ('letsencrypt.org',)
 
 #: Zone → the CA set its CAA names, keyed by who actually issues for names in

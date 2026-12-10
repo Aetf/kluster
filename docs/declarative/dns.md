@@ -189,9 +189,11 @@ gateway asks for the wildcard and never the apex (§4,
 `gateway/container.py`); and a single name a record block
 (`dns/base.py`, `dns/legacy.py`) or a route row (`conventions/routes.py`)
 declares, which is what the legacy VPS obtains for a name it serves off
-the proxy. A lone `*.<zone>` from a permitted issuer for a zone outside
-that scope is as much a finding as a name nothing declares — only a
-token scoped like the gateway's produces that shape. The log shows
+the proxy; and, for a raw port of the route census that serves its own
+TLS, the names it is dialed at, together in one certificate from the
+cluster's issuer (§4 item 2). A lone `*.<zone>` from a permitted issuer
+for a zone outside that scope is as much a finding as a name nothing
+declares — only a token scoped like the gateway's produces that shape. The log shows
 issuance, not use: a permitted
 issuer's certificate for a declared name is expected even when nothing
 serves it, and the read draws no conclusion from one. The issuer column
@@ -686,6 +688,17 @@ plane names:
     that shows the row (cluster-infra.md §2). The DNS-01 token
     cert-manager answers the challenges with is minted for the same set
     of zones ([credentials.md](../credentials.md) §3).
+    **A raw port that serves its own TLS is the exception, by kind**:
+    no Gateway terminates its TLS, so no zone's wildcard reaches it,
+    and the wildcard's key stays with the Gateways rather than in a pod
+    that needs one name of it (credentials.md §1 rule 4). Its
+    certificate is its own, from the same issuer, for each name it is
+    dialed at (`components.apps.exposure.dialed_names`). That
+    certificate is issued per name, so the names it carries are in the
+    logs and are therefore public. For a home-only name, the logs show a
+    name with no public record and no address, which reaches nothing.
+    Today's instances are the discovery server and emailproxy; every
+    row the Gateways carry stays under its zone's wildcard.
 3.  **`lan.ucw.phd` retires.** Its two historical roles are both
     superseded: split-horizon duplicates collapse into the rewrites on
     the public names, and LAN-only names become rewrite-only names in

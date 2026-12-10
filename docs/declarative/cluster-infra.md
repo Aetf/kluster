@@ -1134,6 +1134,9 @@ All decided behavior from architecture.md §3, expressed as config:
     restarted: the operator copies a referenced TLS Secret into Cilium's
     secrets namespace whenever it changes, and the agent pushes it to
     Envoy over SDS.
+    A raw port that serves its own TLS has a certificate of its own from
+    the same issuer, for the names it is dialed at, in its application's
+    namespace (dns.md §4 item 2).
 -   **The node check**: a health check of a cloud node, which
     `internet-gw` answers from the home site
     (`components.cilium.node_check`), for the balancer to ask of each

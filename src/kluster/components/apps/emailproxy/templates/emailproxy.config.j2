@@ -4,6 +4,14 @@ Each field below in single braces is a key the Secret seals, which the
 sealed-secrets controller puts in its place (`kluster.lib.k8s.rendered_template`);
 everything else is the program's.
 -#}
+[emailproxy]
+# A login whose password does not open the cached tokens is refused, and the
+# cache is left as it was. The proxy's default deletes the cached tokens and
+# starts a new authorization keyed to that login's password, which acts before
+# the client has authenticated. So the clients' password changes only with the
+# account's cached tokens removed while no proxy runs.
+delete_account_token_on_password_error = False
+
 [IMAP-{{ port }}]
 server_address = imap.gmail.com
 server_port = 993
