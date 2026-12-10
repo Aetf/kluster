@@ -316,8 +316,10 @@ class Gate:
     served: Callable[[], list[str]]
     now: Callable[[], dt.datetime] = field(default=lambda: dt.datetime.now(dt.UTC))
     #: Refuses, as `table.StateError`, a checkout with no way to ask the
-    #: backend: the run's hooks connect with the same bundle, so it is asked
-    #: before the run starts rather than after it has written.
+    #: backend: the restore hook connects with the same bundle, and so does
+    #: the dump hook unless the run names another, which the driver checks
+    #: first. So the slot is asked before the run starts rather than after it
+    #: has written.
     ready: Callable[[], None] = field(default=lambda: None)
 
     @classmethod

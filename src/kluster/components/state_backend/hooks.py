@@ -28,7 +28,11 @@ program's own process:
 The hooks connect with the `operator` client bundle, which authenticates to
 the estate's backend rather than to any provider of this stack: the stack
 program reads its slot's directory and hands it down, and the hooks hold it
-here (credentials.md §1, rule 6).
+here (credentials.md §1, rule 6). The slot's bundle is the one for the box
+the configuration describes. The dump alone connects with another where the
+run names one (`permission.DUMP_BUNDLE_ENV`): the outgoing box's, kept from
+before a CA regeneration, which the old box admits and the slot's new bundle
+does not.
 """
 
 from __future__ import annotations
@@ -95,14 +99,16 @@ def _refuse_without_permission(step: str, granted: Callable[[], bool]) -> None:
 
 @dataclass
 class Replacement:
-    """The three hooks, and what they share: the bundle they connect with, the dump's recipients and where it goes.
+    """The three hooks, and what they share: the bundles they connect with, the dump's recipients and where it goes.
 
     One instance per program run. The plaintext a dump leaves is this
     instance's: `restore` reads it, and the directory holding it is removed
     when the instance is, which is when the program's process ends.
     """
 
-    #: The `operator` client bundle's directory (`state.connection`).
+    #: The `operator` client bundle's directory (`state.connection`): the
+    #: slot's, which the restore and every read of the new box connect with,
+    #: and the dump too unless the run names another.
     bundle_dir: Path
     #: The recipients every dump is encrypted to: the box's own.
     recipients: tuple[str, ...]
@@ -111,6 +117,9 @@ class Replacement:
     #: Whether this run carries the permission. Read when a hook runs, never
     #: before.
     granted: Callable[[], bool] = permission.granted
+    #: The bundle directory the run names for the dump, or None for
+    #: `bundle_dir`. Read when the dump runs, never before.
+    dump_bundle: Callable[[], Path | None] = permission.dump_bundle
     _plaintext: tempfile.TemporaryDirectory[str] | None = field(default=None, init=False, repr=False)
     _dumped: Path | None = field(default=None, init=False, repr=False)
 
@@ -124,15 +133,24 @@ class Replacement:
         _refuse_without_permission('create', self.granted)
 
     def dump_now(self) -> Path:
-        """`dump`'s work: refuse without the permission, then dump. Returns the encrypted dump."""
+        """`dump`'s work: refuse without the permission, then dump over the bundle the run names, or the slot's.
+
+        A named bundle that reaches another backend than the slot's is refused
+        before anything is dumped (`permission.refuse_another_backend`).
+        Returns the encrypted dump.
+        """
         _refuse_without_permission('delete', self.granted)
+        bundle_dir = self.bundle_dir
+        if (named := self.dump_bundle()) is not None:
+            permission.refuse_another_backend(self.bundle_dir, named)
+            bundle_dir = named
         destination = self.dump_directory / state.dump_name()
         plaintext = tempfile.TemporaryDirectory(prefix=f'{settings.NAME}-')
         log.info('dumping the box about to be deleted, into %s', destination)
         try:
             state.take_dump(
                 destination,
-                bundle_dir=self.bundle_dir,
+                bundle_dir=bundle_dir,
                 recipients=self.recipients,
                 archive=Path(plaintext.name) / 'state.dump',
             )
