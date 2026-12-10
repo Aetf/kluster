@@ -141,7 +141,12 @@ def main(argv: list[str] | None = None) -> int:
             baseline=args.baseline,
             baseline_exclude=tuple(args.baseline_exclude),
         )
-        return _gate(arguments, cluster.Kubectl(kubeconfig, timeout=QUERY_TIMEOUT), now=dt.datetime.now(dt.UTC))
+        try:
+            with cluster.proxied(kubeconfig, under=cluster.history('/'), timeout=QUERY_TIMEOUT) as api:
+                return _gate(arguments, api, now=dt.datetime.now(dt.UTC))
+        except Refused as exc:
+            log.error('nothing was judged: %s', exc)
+            return REFUSED
     return _import(args.file, cluster.Kubectl(kubeconfig, timeout=IMPORT_TIMEOUT))
 
 
@@ -149,8 +154,9 @@ def main(argv: list[str] | None = None) -> int:
 #: API server: a stop-loss.
 IMPORT_TIMEOUT = 300.0
 
-#: The bound of one of the gate's queries, a range query over a soak through
-#: the API server: a stop-loss.
+#: The bound of one of the gate's requests, a range query of
+#: `gate.REQUEST_POINTS` points a series through `kubectl proxy` and the API
+#: server: a stop-loss.
 QUERY_TIMEOUT = 300.0
 
 

@@ -13,14 +13,28 @@ run of that stack (`manual_run.Environments`), from a checkout the manual-run
 preflight passes (`manual_run.preflight`) and a working copy that holds the
 forge's `main` (`manual_run.require_main`). Every call is bounded,
 so a node that does not answer costs a round its bound and nothing more.
+
+**A request to an endpoint that answers a failure in JSON, as the history
+store's query API does, goes through `kubectl proxy`** (`proxied`), under
+the same kubeconfig: `kubectl get --raw` reports a server's answer other
+than success in words of its own, and drops the body of one that is neither
+a Kubernetes `Status` nor text. The proxy hands the request on as
+it came and the answer back whole, so its status and body reach the caller
+(`Answered`).
 """
 
 from __future__ import annotations
 
+import contextlib
+import http.client
 import json
 import os
+import re
+import selectors
+import socket
 import subprocess as sp
-from collections.abc import Callable, Sequence
+import tempfile
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -34,15 +48,18 @@ from kluster.scripts.credentials import oci_recovery
 __all__ = (
     'CALL_TIMEOUT',
     'TALOSCONFIG',
+    'Answered',
     'Api',
     'Kubectl',
     'Node',
+    'Proxy',
     'Run',
     'Talos',
     'Talosctl',
     'control_planes',
     'etcd_metrics',
     'history',
+    'proxied',
     'run_command',
 )
 
@@ -122,6 +139,109 @@ class Kubectl:
     def post(self, path: str, body: bytes) -> None:
         argv = ['kubectl', '--kubeconfig', str(self.kubeconfig), 'create', '--raw', path, '-f', '-']
         _ = self.run(argv, stdin=body, timeout=self.timeout)
+
+
+class Answered(Refused):
+    """A request answered with a status other than success: the status, and the body that says why."""
+
+    def __init__(self, path: str, status: int, body: bytes) -> None:
+        self.status = status
+        self.body = body
+        said = body.decode(errors='replace').strip() or 'nothing'
+        super().__init__(f'{path.partition("?")[0]} answered {status}: {said}')
+
+
+class _UnixConnection(http.client.HTTPConnection):
+    """HTTP over the Unix socket at `path`."""
+
+    def __init__(self, path: Path, timeout: float) -> None:
+        super().__init__('localhost', timeout=timeout)
+        self.path = path
+
+    def connect(self) -> None:
+        connected = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connected.settimeout(self.timeout)
+        try:
+            connected.connect(str(self.path))
+        except OSError:
+            connected.close()
+            raise
+        self.sock = connected
+
+
+@dataclass(frozen=True)
+class Proxy:
+    """The API server's raw requests through `kubectl proxy`'s socket, each answered whole (`proxied`)."""
+
+    address: Path
+    timeout: float = CALL_TIMEOUT
+
+    def _request(self, method: str, path: str, body: bytes | None) -> bytes:
+        connection = _UnixConnection(self.address, self.timeout)
+        try:
+            connection.request(method, path, body=body)
+            response = connection.getresponse()
+            answer = response.read()
+        except TimeoutError as exc:
+            raise Refused(f'{path.partition("?")[0]} was not answered within {self.timeout:g}s') from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise Refused(f'`kubectl proxy` did not carry {path.partition("?")[0]}: {exc}') from exc
+        finally:
+            connection.close()
+        if not 200 <= response.status < 300:
+            raise Answered(path, response.status, answer)
+        return answer
+
+    def get(self, path: str) -> bytes:
+        return self._request('GET', path, None)
+
+    def post(self, path: str, body: bytes) -> None:
+        _ = self._request('POST', path, body)
+
+
+@contextlib.contextmanager
+def proxied(kubeconfig: Path, *, under: str, timeout: float) -> Generator[Proxy]:
+    """`kubectl proxy` under `kubeconfig`, serving the paths under `under` alone, on a socket only its user reaches.
+
+    The socket is in a directory of its own that only its owner may enter,
+    so it lends the kubeconfig's access to no one the kubeconfig is not
+    already open to, and the proxy refuses every path outside `under`. Each
+    request through it is bounded by `timeout`. The proxy prints a line once
+    it serves, which is awaited for `CALL_TIMEOUT` at most, and it is stopped
+    when the block ends.
+    """
+    with tempfile.TemporaryDirectory(prefix='perf-proxy-') as directory:
+        path, said = Path(directory) / 'api', Path(directory) / 'stderr'
+        argv = [
+            'kubectl',
+            '--kubeconfig',
+            str(kubeconfig),
+            'proxy',
+            f'--unix-socket={path}',
+            f'--accept-paths=^{re.escape(under)}',
+        ]
+        with said.open('wb') as stderr, sp.Popen(argv, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=stderr) as proxy:
+            try:
+                _serving(proxy, said)
+                yield Proxy(path, timeout)
+            finally:
+                proxy.terminate()
+                try:
+                    _ = proxy.wait(CALL_TIMEOUT)
+                except sp.TimeoutExpired:
+                    proxy.kill()
+
+
+def _serving(proxy: sp.Popen[bytes], said: Path) -> None:
+    """Return once `proxy` has printed that it serves; refused where it exits first or prints nothing within `CALL_TIMEOUT`."""
+    assert proxy.stdout is not None
+    with selectors.DefaultSelector() as selector:
+        _ = selector.register(proxy.stdout, selectors.EVENT_READ)
+        if not selector.select(CALL_TIMEOUT):
+            raise Refused(f'`kubectl proxy` did not start serving within {CALL_TIMEOUT:g}s')
+    if not proxy.stdout.readline():
+        lines = said.read_bytes().decode(errors='replace').strip().splitlines()
+        raise Refused(f'`kubectl proxy` exited {proxy.wait()}: {lines[-1] if lines else "with nothing on stderr"}')
 
 
 def etcd_metrics(node: str) -> str:

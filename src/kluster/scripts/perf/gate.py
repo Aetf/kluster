@@ -57,7 +57,51 @@ stretch's start or end, with a value on one side only, stay unread.
 proxy (`perf.cluster.history`), with `nocache=1`: the store's rollup cache
 assumes samples arrive at the present, and OCI's pull and `perf import` both
 write the past. A window is judged only once `readings.OCI_WINDOW` has passed
-since it ended, the lag of the latest series to land.
+since it ended, the lag of the latest series to land. A query the store
+refuses is refused in the store's own words, and nothing is judged.
+
+**A range query is split into requests of at most `REQUEST_POINTS` points
+of a series**, one after another at the same step, so a span of any length
+stays inside the store's budget for one query. The budget is memory, which a
+request costs in proportion to the series its selector finds times the
+points it asks of each, and only the points are the gate's to set. The
+series are the reading's own: a reading kept per pod finds every pod that ran
+over the request's range, and summing them server-side would change what it
+reads, where a shorter range holds fewer pods as well as fewer points.
+
+The split keeps the values. The store computes a point from the samples its
+window holds and the one before it, and fetches as far back for a request's
+first point as for any other: the window, and five minutes more for a
+function that reads the sample before its window, such as `rate` and
+`increase` (`evalRollupFuncNoCache`, `app/vmselect/promql/eval.go`, and
+`needSilenceIntervalForRollupFunc`, `app/vmselect/promql/rollup.go`, at
+VictoriaMetrics v1.150.0). After its last point a request fetches nothing,
+and the store carries the sample before an empty window into it only where
+a sample follows (`rollupConfig.doInternal`, `rollup.go`), so each request
+asks for `_SHORT_GAP`, rounded up to a whole step, past the last point it
+keeps, and the next starts after that point. So a worst point stays the
+worst, and a rate or an increase reads at a request's edge as it reads
+inside one. What an edge can still move is a series' reading beside a
+longer gap of its own that crosses the edge: where its points stop, by up
+to `maxPrevInterval`, a step or two at the scrape interval
+(`getMaxPrevInterval`), and what the store makes of a counter just after
+the gap. Such a gap leaves a member with no other series there unread
+across it either way. The store also estimates a series' scrape interval
+for each request, from the last 20 intervals of the samples the request
+fetched (`getScrapeInterval`), and takes `maxPrevInterval` and the window of
+a bare selector from it; for a series scraped at a regular interval the
+estimate is the same in every request, and one scraped irregularly over
+most of those intervals before a request's end can read differently there.
+
+A reading over a whole stretch (`Over.WHOLE`, `Statistic.MEAN`) is one
+instant query. The store costs it at one point for each series its
+selectors find, except inside a subquery, which it evaluates at the
+subquery's step across the whole stretch (`evalRollupFuncWithSubquery`,
+`eval.go`). Today that is `containers_oom_killed`. The store narrows its
+subquery to the containers last killed for their memory (`execBinaryOpArgs`,
+`eval.go`), so it stays far inside the budget unsplit. A count over a
+stretch stays one increase rather than a sum of pieces whose edges would
+each read the counter afresh.
 """
 
 from __future__ import annotations
@@ -73,7 +117,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 
 import promql_parser
 
@@ -91,9 +135,10 @@ from kluster.lib.monitoring.readings import (
     Statistic,
     Summary,
 )
-from kluster.scripts.perf.cluster import Api, history
+from kluster.scripts.perf.cluster import Answered, Api, history
 
 __all__ = (
+    'REQUEST_POINTS',
     'Arguments',
     'Interval',
     'Judged',
@@ -118,6 +163,17 @@ _PERCENTILE = 0.99
 #: The longest gap between two of a budget's values inside its limit that is
 #: read across rather than unread: a minute or two missing from the history.
 _SHORT_GAP = dt.timedelta(minutes=2)
+
+#: The most points of a series one request of a range query asks for. The
+#: store refuses a request whose rollup needs more memory than it lends one
+#: query: `1000 + 16 * points` bytes for each series the request's selector
+#: finds (`evalRollupFuncNoCache`, `app/vmselect/promql/eval.go` at
+#: VictoriaMetrics v1.150.0), against `-search.maxMemoryPerQuery` where that
+#: is set, and in every case against a quarter of the memory the store allows
+#: itself, shared by the queries under way. Six hours at the scrape interval
+#: is about 12.5 kB a series, so a request holds thousands of series inside
+#: the history store's limit (`monitoring.memory.HISTORY_STORE`).
+REQUEST_POINTS = 720
 
 
 class Refused(lib.Refused):
@@ -266,41 +322,91 @@ def _seconds(at: dt.datetime) -> str:
     return str(int(at.timestamp()))
 
 
-def _result(api: Api, path: str, query: Mapping[str, str]) -> list[Any]:
-    answer = json.loads(api.get(history(f'{path}?{urllib.parse.urlencode({**query, "nocache": "1"})}')))
-    if answer.get('status') != 'success':
-        raise lib.Refused(f'{path} answered {answer.get("errorType")}: {answer.get("error")}')
-    return answer['data']['result']
-
-
 def _number(text: str) -> float | None:
     value = float(text)
     return None if math.isnan(value) else value
 
 
-def _points(
-    api: Api, expr: str, start: dt.datetime, end: dt.datetime, step: dt.timedelta
-) -> dict[Labels, list[tuple[int, float]]]:
-    """Each series of `expr` over `start` to `end` at `step`, its points as milliseconds and values, `NaN` left out."""
-    found: dict[Labels, list[tuple[int, float]]] = {}
-    query = {'query': expr, 'start': _seconds(start), 'end': _seconds(end), 'step': f'{int(step.total_seconds())}s'}
-    for row in _result(api, '/api/v1/query_range', query):
-        points = [
-            (round(float(at) * 1000), value) for at, text in row['values'] if (value := _number(text)) is not None
-        ]
-        if points:
-            found[_labels(row['metric'])] = points
-    return found
+def _refusal(refused: Answered) -> Mapping[str, Any]:
+    """The store's answer to a query it refused, which says why; the refusal itself where the answer is none of the store's."""
+    try:
+        answer = json.loads(refused.body)
+    except ValueError:
+        raise refused from None
+    if not isinstance(answer, dict) or 'error' not in answer:
+        raise refused
+    return cast('Mapping[str, Any]', answer)
 
 
-def _values(api: Api, expr: str, at: dt.datetime) -> dict[Labels, float]:
-    """Each series of `expr` at `at`, `NaN` left out."""
-    found: dict[Labels, float] = {}
-    for row in _result(api, '/api/v1/query', {'query': expr, 'time': _seconds(at)}):
-        value = _number(row['value'][1])
-        if value is not None:
-            found[_labels(row['metric'])] = value
-    return found
+@dataclass(frozen=True)
+class _Store:
+    """The history store as the gate asks it, through `api`: a range query `per_request` points of a series at a time."""
+
+    api: Api
+    per_request: int
+
+    def _result(self, path: str, query: Mapping[str, str]) -> list[Any]:
+        try:
+            answer = json.loads(self.api.get(history(f'{path}?{urllib.parse.urlencode({**query, "nocache": "1"})}')))
+        except Answered as refused:
+            answer = _refusal(refused)
+        if answer.get('status') != 'success':
+            raise lib.Refused(f'{path} answered {answer.get("errorType")}: {answer.get("error")}')
+        return answer['data']['result']
+
+    def points(
+        self, reading: Reading, start: dt.datetime, end: dt.datetime, step: dt.timedelta, which: str
+    ) -> dict[Labels, list[tuple[int, float]]]:
+        """Each series of `reading` from `start` to `end` at `step`, its points as milliseconds and values, `NaN` left out.
+
+        Asked in requests of `per_request` points at most, each logged before
+        it is made. A request that does not reach `end` keeps its points up to
+        its reach before its last: `_SHORT_GAP`, rounded up to a whole step,
+        and at least one step. It asks for those only so that the store reads
+        the ones it keeps with the samples after them, and the next request
+        starts a step after the last point kept.
+        """
+        reach = step * max(1, math.ceil(_SHORT_GAP / step))
+        if step * (self.per_request - 1) <= reach:
+            raise ValueError(f'a request of {self.per_request} points keeps none before its reach of {reach}')
+        found: dict[Labels, list[tuple[int, float]]] = {}
+        at = start
+        while at <= end:
+            last = min(at + step * (self.per_request - 1), end)
+            kept = _ms(end if last == end else last - reach)
+            log.info(
+                'reading %s every %s over %s/%s of the %s',
+                reading.record,
+                conventions.duration(step),
+                _stamp(at),
+                _stamp(last),
+                which,
+            )
+            query = {
+                'query': reading.history_query,
+                'start': _seconds(at),
+                'end': _seconds(last),
+                'step': f'{int(step.total_seconds())}s',
+            }
+            for row in self._result('/api/v1/query_range', query):
+                points = [
+                    (ms, value)
+                    for stamp, text in row['values']
+                    if (ms := round(float(stamp) * 1000)) <= kept and (value := _number(text)) is not None
+                ]
+                if points:
+                    found.setdefault(_labels(row['metric']), []).extend(points)
+            at = _at(kept) + step
+        return found
+
+    def values(self, expr: str, at: dt.datetime) -> dict[Labels, float]:
+        """Each series of `expr` at `at`, `NaN` left out."""
+        found: dict[Labels, float] = {}
+        for row in self._result('/api/v1/query', {'query': expr, 'time': _seconds(at)}):
+            value = _number(row['value'][1])
+            if value is not None:
+                found[_labels(row['metric'])] = value
+        return found
 
 
 # -- Scope and members -----------------------------------------------------------------------
@@ -499,7 +605,7 @@ def _short(reading: Reading, inside: Callable[[float], bool], values: Mapping[in
 
 
 def _every(
-    api: Api,
+    store: _Store,
     reading: Reading,
     spans: Sequence[Interval],
     step: dt.timedelta,
@@ -523,9 +629,8 @@ def _every(
         start = span.start + window
         if start > span.end:
             continue
-        log.info('reading %s every %s over %s of the %s', reading.record, conventions.duration(step), span, which)
         stamps: dict[str, dict[int, list[float]]] = {}
-        for labels, series in _points(api, reading.history_query, start, span.end, step).items():
+        for labels, series in store.points(reading, start, span.end, step, which).items():
             if not scope(labels):
                 continue
             read.values.setdefault(labels, []).extend((value, _stamp(_at(at))) for at, value in series)
@@ -540,13 +645,13 @@ def _every(
     return read
 
 
-def _whole(api: Api, reading: Reading, spans: Sequence[Interval], which: str, scope: Scope) -> _Read:
+def _whole(store: _Store, reading: Reading, spans: Sequence[Interval], which: str, scope: Scope) -> _Read:
     """The reading computed over each whole span, at its end."""
     read = _Read()
     for span in spans:
         log.info('reading %s over the whole of %s of the %s', reading.record, span, which)
         seen: set[str] = set()
-        for labels, value in _values(api, reading.compute(span.length), span.end).items():
+        for labels, value in store.values(reading.compute(span.length), span.end).items():
             if not scope(labels):
                 continue
             read.values.setdefault(labels, []).append((value, str(span)))
@@ -652,31 +757,34 @@ def _glitched(
     return spelled
 
 
-def _budget(api: Api, reading: Reading, budget: Budget, period: Period, which: str) -> dict[str, Value]:
+def _budget(store: _Store, reading: Reading, budget: Budget, period: Period, which: str) -> dict[str, Value]:
     spans = (period.span(),) if budget.peaks else period.stretches()
     scope = _matches(budget.scope)
     if budget.over is Over.WHOLE:
-        return _judged(reading, _whole(api, reading, spans, which, scope), budget.bound, _sum)
-    read = _every(api, reading, spans, SCRAPE_INTERVAL, which, scope, inside=lambda value: not _outside(budget, value))
+        return _judged(reading, _whole(store, reading, spans, which, scope), budget.bound, _sum)
+    read = _every(
+        store, reading, spans, SCRAPE_INTERVAL, which, scope, inside=lambda value: not _outside(budget, value)
+    )
     members = _judged(reading, read, budget.bound, _worst(budget.bound))
     if budget.glitch is None:
         return members
     return _glitched(reading, read, budget, budget.glitch, period.window.end, members)
 
 
-def _summary(api: Api, reading: Reading, summary: Summary, period: Period, which: str) -> dict[str, Value]:
+def _summary(store: _Store, reading: Reading, summary: Summary, period: Period, which: str) -> dict[str, Value]:
     stretches = period.stretches()
     scope = _matches(summary.scope)
     if summary.statistic is Statistic.MEAN:
         lengths = {str(span): span.length.total_seconds() for span in stretches}
-        return _judged(reading, _whole(api, reading, stretches, which, scope), summary.bound, _mean_of(lengths))
-    return _judged(reading, _every(api, reading, stretches, reading.window, which, scope), summary.bound, _percentile)
+        return _judged(reading, _whole(store, reading, stretches, which, scope), summary.bound, _mean_of(lengths))
+    read = _every(store, reading, stretches, reading.window, which, scope)
+    return _judged(reading, read, summary.bound, _percentile)
 
 
-def _unbounded(api: Api, reading: Reading, period: Period, which: str) -> dict[str, Value]:
+def _unbounded(store: _Store, reading: Reading, period: Period, which: str) -> dict[str, Value]:
     """Each series' mean and maximum over the period, of a reading with no bound, on the control planes."""
     scope = _matches(CONTROL_PLANE if _NODE in reading.per else '')
-    read = _every(api, reading, period.stretches(), SCRAPE_INTERVAL, which, scope)
+    read = _every(store, reading, period.stretches(), SCRAPE_INTERVAL, which, scope)
     found: dict[str, Value] = {}
     for labels, values in read.values.items():
         value, when = max(values)
@@ -725,11 +833,22 @@ _STATISTICS: Mapping[Over | Statistic, str] = {
 }
 
 
-def judge(arguments: Arguments, api: Api, *, now: dt.datetime, readings: Sequence[Reading] = READINGS) -> Judged:
-    """Every reading over the window and the baseline, each bound judged on every member; `Refused` before any query."""
+def judge(
+    arguments: Arguments,
+    api: Api,
+    *,
+    now: dt.datetime,
+    readings: Sequence[Reading] = READINGS,
+    per_request: int = REQUEST_POINTS,
+) -> Judged:
+    """Every reading over the window and the baseline, each bound judged on every member; `Refused` before any query.
+
+    A range query asks the store for `per_request` points of a series at most at a time.
+    """
     refusals = list(_refusals(arguments, now))
     if refusals:
         raise Refused('; '.join(refusals))
+    store = _Store(api, per_request)
     window, baseline = arguments.periods()
     lines: list[Line] = []
     for reading in readings:
@@ -740,16 +859,16 @@ def judge(arguments: Arguments, api: Api, *, now: dt.datetime, readings: Sequenc
         for bound, statistic in bounds:
             if isinstance(bound, Budget):
                 read = (
-                    _budget(api, reading, bound, window, 'window'),
-                    _budget(api, reading, bound, baseline, 'baseline'),
+                    _budget(store, reading, bound, window, 'window'),
+                    _budget(store, reading, bound, baseline, 'baseline'),
                 )
             else:
                 read = (
-                    _summary(api, reading, bound, window, 'window'),
-                    _summary(api, reading, bound, baseline, 'baseline'),
+                    _summary(store, reading, bound, window, 'window'),
+                    _summary(store, reading, bound, baseline, 'baseline'),
                 )
             lines.extend(_lines(reading, statistic, bound, *read))
         if not bounds:
-            read = _unbounded(api, reading, window, 'window'), _unbounded(api, reading, baseline, 'baseline')
+            read = _unbounded(store, reading, window, 'window'), _unbounded(store, reading, baseline, 'baseline')
             lines.extend(_lines(reading, 'points', None, *read))
     return Judged(arguments, tuple(lines))

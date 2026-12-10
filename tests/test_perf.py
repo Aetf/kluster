@@ -315,15 +315,19 @@ class Store:
 
     port: int
 
-    def request(self, method: str, path: str, body: bytes | None = None) -> bytes:
+    def answer(self, method: str, path: str, body: bytes | None = None) -> tuple[int, bytes, str | None]:
+        """The store's status, body and its type in answer to a request, whatever the status."""
         connection = http.client.HTTPConnection('127.0.0.1', self.port, timeout=STORE_TIMEOUT)
         try:
             connection.request(method, path, body=body)
             response = connection.getresponse()
-            answer = response.read()
+            return response.status, response.read(), response.getheader('Content-Type')
         finally:
             connection.close()
-        assert response.status < 300, f'{method} {path}: {response.status} {answer[:300]!r}'
+
+    def request(self, method: str, path: str, body: bytes | None = None) -> bytes:
+        status, answer, _ = self.answer(method, path, body)
+        assert status < 300, f'{method} {path}: {status} {answer[:300]!r}'
         return answer
 
     def flushed(self) -> None:
@@ -383,8 +387,10 @@ def _listening(pid: int) -> int:
 
 
 @contextlib.contextmanager
-def history_store(config: pytest.Config, tmp_path_factory: pytest.TempPathFactory, data: Path) -> Generator[Store]:
-    """A history store, empty, keeping its data under `data`, on a port it picked; stopped when the block ends."""
+def history_store(
+    config: pytest.Config, tmp_path_factory: pytest.TempPathFactory, data: Path, flags: Sequence[str] = ()
+) -> Generator[Store]:
+    """A history store, empty, keeping its data under `data`, on a port it picked, run with `flags` besides its own; stopped when the block ends."""
     cache = image_busybox.cache_directory(config, tmp_path_factory)
     binary = image_busybox.copied(image_busybox.pinned('metrics-history'), BINARY, cache)
     argv = [
@@ -394,6 +400,7 @@ def history_store(config: pytest.Config, tmp_path_factory: pytest.TempPathFactor
         f'-retentionPeriod={stores.HISTORY_RETENTION}',
         '-search.disableCache',
         '-loggerLevel=ERROR',
+        *flags,
     ]
     with process_sessions.started(argv, stdout=process_sessions.DEVNULL, stderr=process_sessions.DEVNULL) as running:
         served = Store(_listening(running.pid))
@@ -422,7 +429,7 @@ VMAGENT_SERVICE = 'vmagent-monitoring-victoria-metrics-k8s-stack'
 
 @dataclass
 class ApiServer:
-    """A stand-in for the API server: the history store's service-proxy path, forwarded to `store`, and vmagent."""
+    """A stand-in for the API server: the history store's service-proxy path, forwarded to `store` and answered as it answers, and vmagent."""
 
     store: Store
     #: What vmagent reports it holds queued, for each of its remote writes.
@@ -430,6 +437,8 @@ class ApiServer:
     #: Whether the store's `n`th write, from 1, is refused.
     refuses_post: Callable[[int], bool] = lambda _n: False
     posts: int = 0
+    refused: list[tuple[int, bytes]] = field(default_factory=list[tuple[int, bytes]])
+    """Each answer of the store's it passed on with a status of 300 or more: the status, and the body."""
     server: http.server.ThreadingHTTPServer = field(init=False)
 
     def _vmagent(self, path: str) -> bytes | None:
@@ -460,8 +469,10 @@ class ApiServer:
                 _ = self.rfile.readline()
                 return b''.join(chunks)
 
-            def _answer(self, status: int, answer: bytes) -> None:
+            def _answer(self, status: int, answer: bytes, kind: str | None = None) -> None:
                 self.send_response(status)
+                if kind is not None:
+                    self.send_header('Content-Type', kind)
                 self.send_header('Content-Length', str(len(answer)))
                 self.end_headers()
                 _ = self.wfile.write(answer)
@@ -480,12 +491,10 @@ class ApiServer:
                     if stand_in.refuses_post(stand_in.posts):
                         self._answer(503, b'the service is unavailable')
                         return
-                try:
-                    answer = stand_in.store.request(self.command, self.path.removeprefix(prefix), body)
-                except AssertionError as refused:
-                    self._answer(502, str(refused)[:200].encode())
-                    return
-                self._answer(200, answer)
+                status, answer, kind = stand_in.store.answer(self.command, self.path.removeprefix(prefix), body)
+                if status >= 300:
+                    stand_in.refused.append((status, answer))
+                self._answer(status, answer, kind)
 
             do_GET = _forward
             do_POST = _forward
@@ -1130,6 +1139,8 @@ class Member:
     """Bytes per second each way on the node's bond."""
     etcd: Callable[[int], bool] = lambda _s: True
     """Whether etcd's listener is scraped."""
+    exporter: Callable[[int], bool] = lambda _s: True
+    """Whether the node exporter is scraped."""
 
 
 @dataclass
@@ -1230,7 +1241,8 @@ def scene(
             at = f'node="{node.name}"'
             if member.etcd(seconds):
                 lines.extend(_line_of(sample, f'job="{ETCD_JOB}",{at}', at_ms) for sample in etcd)
-            lines.extend(_line_of(sample, f'job="{NODE_EXPORTER_JOB}",{at}', at_ms) for sample in exporter)
+            if member.exporter(seconds):
+                lines.extend(_line_of(sample, f'job="{NODE_EXPORTER_JOB}",{at}', at_ms) for sample in exporter)
             lines.append(
                 _line_of((f'{conventions.OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs', 'volume="boot"', 0), at, at_ms)
             )
@@ -1287,7 +1299,7 @@ def _now(arguments: gate.Arguments) -> dt.datetime:
 
 @dataclass(frozen=True)
 class Proxied:
-    """The API server's raw requests as `kubectl get --raw` makes them, over HTTP to the stand-in, no process per call."""
+    """The API server's raw requests as `kubectl proxy` carries them, over HTTP to the stand-in, no process per call."""
 
     server: ApiServer
 
@@ -1302,7 +1314,7 @@ class Proxied:
         finally:
             connection.close()
         if response.status != 200:
-            raise Refused(f'{path}: {response.status} {answer[:300]!r}')
+            raise cluster.Answered(path, response.status, answer)
         return answer
 
     def post(self, path: str, body: bytes) -> None:
@@ -1355,12 +1367,13 @@ def test_the_printed_command_line_reads_back_as_the_run_it_records() -> None:
     )
 
 
-def test_a_window_inside_every_budget_holds_through_kubectl_and_exits_0(
-    store: Store, api: cluster.Kubectl, capsys: pytest.CaptureFixture[str]
+def test_a_window_inside_every_budget_holds_through_kubectl_proxy_and_exits_0(
+    store: Store, server: ApiServer, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     arguments = _arguments()
     _written(store, scene(WINDOW[1] + 5))
-    assert cli._gate(arguments, api, now=_now(arguments)) == cli.DONE  # pyright: ignore[reportPrivateUsage]
+    kubeconfig = server.kubeconfig(tmp_path / 'kubeconfig')
+    assert cli.main(['--kubeconfig', str(kubeconfig), 'gate', *str(arguments).split()[2:]]) == cli.DONE
     assert capsys.readouterr().out.splitlines()[0] == str(arguments)
 
 
@@ -1716,3 +1729,77 @@ def test_a_reading_with_no_node_is_read_where_any_of_its_series_is(store: Store,
         (whole,) = [line for line in judged.lines if line.member == '-']
         assert whole.value.unread
         assert all(_when(NEITHER[0]) <= gap.start and gap.end <= _when(NEITHER[1] + 5) for gap in whole.value.unread)
+
+
+# -- A window longer than one query holds ----------------------------------------------
+
+#: The memory the `limited` store lends one query: more than a request of
+#: `SPLIT` points of any reading's series costs it, and less than a request
+#: over the scene's longest stretch costs of the readings of etcd's histograms.
+LIMITED_MEMORY = 200_000
+
+#: The points of a series each of the gate's requests asks the `limited` store for.
+SPLIT = 60
+
+#: More points of a series than any span of the scene holds: one request a span.
+UNSPLIT = 10**6
+
+
+@pytest.fixture
+def limited(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory, tmp_path: Path
+) -> Iterator[ApiServer]:
+    """A stand-in API server in front of a history store of the case's own that lends a query `LIMITED_MEMORY` bytes."""
+    flags = (f'-search.maxMemoryPerQuery={LIMITED_MEMORY}',)
+    with (
+        history_store(request.config, tmp_path_factory, tmp_path / 'limited', flags) as served,
+        serving(served) as stand_in,
+    ):
+        yield stand_in
+
+
+def test_a_window_one_request_cannot_hold_is_read_whole_as_one_request_reads_it(
+    store: Store, proxied: Proxied, limited: ApiServer
+) -> None:
+    """The same scene in two stores: read whole from the one that lends a query enough, and in requests from the one that does not.
+
+    The scene moves across the requests' edges: a fsync spike, a leader
+    change, I/O pressure that steps every ten minutes, a pod left
+    unscheduled, and a member's node exporter unscraped three times running
+    every seven minutes, a gap of `gate._SHORT_GAP` that empties the windows
+    of a reading over a minute.
+    """
+    spike, changed, stuck = _between(150, 155), _between(181.5, 182), _between(200, 215)
+    members = {
+        'cp1': Member(
+            fsync=lambda s: 0.05 if spike(s) else FSYNC,
+            leader_changes=lambda s: int(changed(s)),
+            io_waiting=lambda s: 0.02 + 0.01 * (s // 600 % 3),
+        ),
+        'cp3': Member(exporter=lambda s: s % 420 not in (0, 30, 60)),
+    }
+    lines = scene(WINDOW[1] + 5, members, {**STEADY, 'stuck': stuck})
+    _written(store, lines)
+    _written(limited.store, lines)
+    arguments = _arguments()
+    whole = gate.judge(arguments, proxied, now=_now(arguments), per_request=UNSPLIT)
+    with pytest.raises(Refused):
+        _ = gate.judge(arguments, Proxied(limited), now=_now(arguments), per_request=UNSPLIT)
+    split = gate.judge(arguments, Proxied(limited), now=_now(arguments), per_request=SPLIT)
+    assert [status for status, _ in limited.refused] == [422]
+    assert {verdict for _, _, verdict in _failed(whole)} == {gate.Verdict.BREACHED}
+    assert split.lines == whole.lines
+
+
+def test_a_query_the_store_refuses_is_refused_in_the_store_s_words(
+    limited: ApiServer, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The command line's run, through `kubectl proxy`: the scene's stretches each fit one of its requests, which the `limited` store refuses, saying why."""
+    _written(limited.store, scene(WINDOW[1] + 5))
+    kubeconfig = limited.kubeconfig(tmp_path / 'kubeconfig')
+    with caplog.at_level(logging.ERROR, logger=cli.__name__):
+        assert cli.main(['--kubeconfig', str(kubeconfig), 'gate', *str(_arguments()).split()[2:]]) == cli.REFUSED
+    (refusal,) = [entry.getMessage() for entry in caplog.records]
+    ((status, said),) = limited.refused
+    assert status == 422
+    assert json.loads(said)['error'] in refusal
