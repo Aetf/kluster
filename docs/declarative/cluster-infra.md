@@ -92,13 +92,17 @@ classes its objects fall into (§1.2):
     configured `cni: none`; nodes sit NotReady between physical
     bootstrap and this step, which is fine — CI runs the stacks
     back-to-back, and nothing else can schedule anyway).
-3.  **sealed-secrets controller** — fully self-contained (generates its
-    own key pair), so it comes right after the CNI and every later
-    component's credentials can be SealedSecrets (§1.1). Installed as
+3.  **sealed-secrets controller** — fully self-contained (it draws a
+    key pair at its start when it holds none), so it comes right after
+    the CNI and every later component's credentials can be SealedSecrets
+    (§1.1). Installed as
     `sealed-secrets-controller` in `kube-system`, the name and namespace
     `kubeseal` looks for unless told otherwise, so `kubeseal` run by hand
     finds it with no flag; the sealing command names both all the same,
-    from `conventions` (rfc-007 §6.1). Migration note: the legacy sealing key is restored
+    from `conventions` (rfc-007 §6.1). Its key renewal is off
+    (`keyrenewperiod: '0'`): the sealing key changes only when the
+    installation changes it, never on the controller's schedule.
+    Migration note: the legacy sealing key is restored
     into the new cluster *before* any legacy SealedSecret manifests are
     ported, or everything gets re-sealed (migration.md).
 4.  **cert-manager** — ACME with Cloudflare DNS-01; the solver

@@ -1,14 +1,12 @@
 """The sealed-secrets controller, which opens every SealedSecret the cluster is given.
 
-It generates its own key pair and needs nothing else, so it is installed right
-after the CNI and every later component's credentials can be sealed values
-(declarative/cluster-infra.md §1, item 3). The chart installs it under the
-name and in the namespace `kubeseal` looks for unless told otherwise (rfc-007
-§6.1), so `kubeseal` run by hand finds it with no flag, and the `credentials`
-command, which names both from `conventions`, reaches the same controller.
-Otherwise the controller keeps the chart's
-defaults, the thirty-day key renewal among them: renewal adds a key and keeps
-the old ones, so a committed ciphertext stays readable.
+It draws a key pair at its start when it holds none and needs nothing else, so
+it is installed right after the CNI and every later component's credentials
+can be sealed values (declarative/cluster-infra.md §1, item 3). The chart
+installs it under the name and in the namespace `kubeseal` looks for unless
+told otherwise (rfc-007 §6.1), so `kubeseal` run by hand finds it with no flag,
+and the `credentials` command, which names both from `conventions`, reaches the
+same controller. Its key renewal is off (`chart_values`).
 
 `kube-system` is under Talos' Pod Security exemption, so this component creates
 no namespace (cluster-infra.md §0).
@@ -29,8 +27,14 @@ __all__ = ('SealedSecretsController', 'chart_values')
 
 
 def chart_values() -> dict[str, object]:
-    """The chart's values: its default name replaced by the one `kubeseal` assumes."""
-    return {'fullnameOverride': conventions.SEALING_CONTROLLER}
+    """The chart's values: the name `kubeseal` assumes, and key renewal off."""
+    return {
+        'fullnameOverride': conventions.SEALING_CONTROLLER,
+        # The sealing key changes only when the installation changes it, never
+        # on the controller's schedule; the controller still draws one at its
+        # start when it holds none. `0` is its switch for scheduled renewal.
+        'keyrenewperiod': '0',
+    }
 
 
 class SealedSecretsController(Component, pulumi_type='kluster:sealing:SealedSecretsController'):
