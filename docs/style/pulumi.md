@@ -172,10 +172,11 @@ read `physical`:
 the `dns` stack reading the cluster anchors; `k8s-base` reading the
 addresses its `internet` pool and the worker's pool are made of
 (rfc-007 §4.4, rfc-008 §4.1), and the OCID of each
-cloud node's volume, which the pull of OCI's block-volume series is configured
-with, since OCI names a volume in those series by its OCID alone and
-the cloud assigns the OCID at the apply, so no convention can carry it
-(`kluster.lib.stack_volumes`, `kluster.components.monitoring.oci_metrics`);
+cloud node's volume and of its primary VNIC, which the pull of OCI's volume
+and VNIC series is configured with, since OCI names a volume or a VNIC in
+those series by its OCID alone and the cloud assigns the OCID at the apply,
+so no convention can carry it (`kluster.lib.stack_volumes`,
+`kluster.lib.stack_vnics`, `kluster.components.monitoring.oci_metrics`);
 and `apps` reading the same members and the worker's address, which a
 raw port's Service is declared at (rfc-008 §4.1). `k8s-base` and `apps` read the pool's members through one
 function, `kluster.components.cilium.internet_pool_members`, and the

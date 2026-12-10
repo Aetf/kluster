@@ -257,7 +257,7 @@ class Kept:
 #: The class of series the history store keeps: what a node, etcd or a
 #: container consumes -- CPU, memory, disk, network, pressure -- and how long an
 #: operation of etcd or of the API server takes, beside every series made for
-#: comparison: the recording rules under `kluster:`, and OCI's block-volume
+#: comparison: the recording rules under `kluster:`, and OCI's volume and VNIC
 #: series -- and what a reading attributes them by: a pod's node, its requests
 #: and limits, its phase, and whether it is scheduled; beside the workloads'
 #: state the per-wave gate reads, a container's restarts and its last
@@ -285,7 +285,7 @@ HISTORY_CLASS: tuple[Kept, ...] = (
     ),
     Kept('apiserver_request_total|apiserver_current_inflight_requests'),
     Kept('envoy_http_ext_authz_error', job=CILIUM_ENVOY_JOB),
-    Kept(f'kluster:.*|{conventions.OCI_BLOCKSTORE_METRICS}_.*'),
+    Kept('|'.join(['kluster:.*', *(f'{namespace}_.*' for namespace in conventions.OCI_PULLED_METRICS)])),
 )
 
 #: Families of the class's patterns it keeps none of: etcd's debugging series,

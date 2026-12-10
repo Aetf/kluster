@@ -67,7 +67,10 @@ cloud node's volumes by name to the OCID OCI generated for each
 attached to, §1, so no row may be named `boot`; OCI's block-volume
 metrics name a volume by its OCID alone, and the map is what turns
 one back into a node and a name; a reader takes it through
-`kluster.lib.stack_volumes`), both
+`kluster.lib.stack_volumes`), each cloud node's primary VNIC to the
+OCID OCI generated for it (`vnic_ids` — OCI's VNIC metrics name a
+VNIC by its OCID alone, and the map is what turns one back into a
+node; a reader takes it through `kluster.lib.stack_vnics`), both
 of the NLB's public addresses (IPv4 and IPv6 — the cluster anchor in
 `dns` carries an A and an AAAA), the
 dedicated-VIP addresses (reserved public + secondary private), the

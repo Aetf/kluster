@@ -39,12 +39,12 @@ backup is a row of the scheduled-job family
 raises `MetricsBackupStale`, and one whose last run failed
 `MetricsBackupFailed` (`rules`).
 
-**OCI's block-volume series are pulled into the stores every hour**
+**OCI's volume and VNIC series are pulled into the stores every hour**
 (`oci_metrics`): a CronJob runs `oci_pull`, a program of this repository
 rendered into a ConfigMap, in the `oci-sdk` image, under the metrics reader's
 key, which `k8s-base` holds sealed (`conventions.sealed.OCI_METRICS`). Its
-targets are the volumes the census declares, by the OCIDs `physical`
-publishes for them. The pull is a row
+targets are the volumes and the cloud nodes' VNICs the census declares, by
+the OCIDs `physical` publishes for them. The pull is a row
 of the scheduled-job family (`conventions.schedule.OCI_METRICS_PULL`): one older
 than its period allows raises `OciMetricsPullStale`, and one whose last run
 failed `OciMetricsPullFailed` (`rules`).
@@ -773,10 +773,11 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     stack's copy of the cluster-admin kubeconfig, declassified, from which
     `KubeconfigCopyExpiring` is built (`rules.kubeconfig_copy`).
 
-    The pull of OCI's block-volume series is declared from `oci_metrics_key`,
-    the ciphertext the stack's configuration holds for
-    `conventions.sealed.OCI_METRICS`, and `volume_ids`, `physical`'s
-    `volume_ids` output, read through `kluster.lib.stack_volumes`.
+    The pull of OCI's volume and VNIC series is declared from
+    `oci_metrics_key`, the ciphertext the stack's configuration holds for
+    `conventions.sealed.OCI_METRICS`; `volume_ids`, `physical`'s `volume_ids`
+    output, read through `kluster.lib.stack_volumes`; and `vnic_ids`, its
+    `vnic_ids` output, read through `kluster.lib.stack_vnics`.
     `oci_sdk_image` is the pin it runs, and the pin the state backend's
     certificate check and checkpoint reading run. `dumps_image` is the pin the
     state backend's dump-age check runs, rclone's.
@@ -807,6 +808,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         snapshot_image: ImagePin,
         oci_metrics_key: Ciphertext,
         volume_ids: pulumi.Output[dict[str, dict[str, str]]],
+        vnic_ids: pulumi.Output[dict[str, str]],
         oci_sdk_image: ImagePin,
         dumps_image: ImagePin,
         freshness_key: Ciphertext,
@@ -1056,16 +1058,19 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         compartment = conventions.OCI_TENANCY.compartments[conventions.PHYSICAL].require()
         importer = stores.vmagent_url(name, stack_chart.name)
         settings = volume_ids.apply(
-            lambda ids: oci_metrics.settings(
-                oci_metrics.targets(
-                    ids,
-                    nodes=conventions.CLOUD_NODES,
-                    boot_volume=conventions.BOOT_VOLUME,
-                    node_volumes=conventions.NODE_VOLUMES,
-                ),
-                compartment=compartment,
-                history=history.url,
-                importer=importer,
+            lambda volumes: vnic_ids.apply(
+                lambda vnics: oci_metrics.settings(
+                    oci_metrics.targets(
+                        volumes,
+                        vnics,
+                        nodes=conventions.CLOUD_NODES,
+                        boot_volume=conventions.BOOT_VOLUME,
+                        node_volumes=conventions.NODE_VOLUMES,
+                    ),
+                    compartment=compartment,
+                    history=history.url,
+                    importer=importer,
+                )
             )
         )
         self.oci_pull_program = k8s.core.v1.ConfigMap(

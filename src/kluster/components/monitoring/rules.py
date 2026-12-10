@@ -894,11 +894,11 @@ def target_down(job: str) -> AlertRule:
 
 
 #: The names of the series a job writes into the stores rather than vmagent
-#: scrapes: OCI's block-volume series, which the pull imports (`oci_metrics`).
+#: scrapes: OCI's series of each namespace the pull imports (`oci_metrics`).
 #: No target stands for them and no `up` is written for them, so the
 #: scrape-target family has nothing to watch; the pull's own rows of the
 #: scheduled-job family watch them instead (`conventions.schedule.OCI_METRICS_PULL`).
-IMPORTED = f'{conventions.OCI_BLOCKSTORE_METRICS}_.+'
+IMPORTED = f'({"|".join(conventions.OCI_PULLED_METRICS)})_.+'
 
 
 def recorded(groups: Sequence[RuleGroup]) -> dict[str, str]:

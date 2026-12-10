@@ -220,10 +220,11 @@ _RECENT_STORE = Container(
 #: (`components.state_upkeep.CPU`), an estimate.
 _JOB_CPU = Cpu(request=50, limit=250)
 
-#: The pull of OCI's block-volume series, a job's one container: the
+#: The pull of OCI's volume and VNIC series, a job's one container: the
 #: interpreter with the `oci` SDK imported and a request made is about 55 MiB,
 #: read in the image, and a run holds one day of one series at a time, which
-#: for four volumes is a few MiB of the SDK's objects on a workstation.
+#: for four volumes is a few MiB of the SDK's objects on a workstation; a
+#: VNIC series is one per cloud node, fewer than the volumes.
 OCI_PULL = Resources(
     Memory(request=96, limit=256),
     _JOB_CPU,

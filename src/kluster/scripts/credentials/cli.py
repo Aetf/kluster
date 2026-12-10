@@ -1015,13 +1015,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     metrics = rows.add_parser(
         derived.OCI_METRICS_ROW,
-        help="the OCI key the cluster reads the block volumes' metrics with, sealed to the cluster",
+        help="the OCI key the cluster reads the volumes' and VNICs' metrics with, sealed to the cluster",
         description=(
-            "The OCI credential the cluster's block-volume metrics pull signs with: its own IAM user, whose one "
-            "statement reads the metrics OCI publishes for the block and boot volumes of the physical stack's "
-            'compartment, and nothing else -- not the volumes themselves, nothing in the tenancy, nothing its '
-            'policy lets it change; like every OCI user, it manages its own API keys. Its one consumer is in the '
-            "cluster, so it is sealed to the cluster's certificate rather than "
+            "The OCI credential the cluster's pull of OCI's metrics signs with: its own IAM user, whose one "
+            'statement reads the metrics OCI publishes for the block and boot volumes and the VNICs of the '
+            "physical stack's compartment, and nothing else -- not the volumes or the VNICs themselves, nothing "
+            'in the tenancy, nothing its policy lets it change; like every OCI user, it manages its own API keys. '
+            "Its one consumer is in the cluster, so it is sealed to the cluster's certificate rather than "
             'written as a stack secret. Which stack takes it is not a choice -- the user is named after its role, '
             'and minting retires every other key of that name.'
         ),
@@ -1039,7 +1039,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Fetch the sealing certificate from the cluster's sealed-secrets controller, with the kubeconfig in "
             "the physical stack's state; sign as the OCI seed to create the user, its group and the policy that "
-            "lets that group read the block-volume metrics of the physical stack's compartment, and a key, which "
+            "lets that group read the volume and VNIC metrics of the physical stack's compartment, and a key, which "
             'is used before anything else happens to it; seal the user, the fingerprint and the key with kubeseal '
             "for the Secret the pull reads, bound to that Secret's name and namespace; and write the ciphertext in "
             'the clear into the config of the stack that declares the pull, reading it back. The tenancy, the '

@@ -29,10 +29,11 @@ that speaks the k8s API, consumed by `apps`.
     own pool, the worker's GUA (`worker_gua`), each read so that
     anything but an address of its family stops the run naming the
     output (`kluster.lib.stack_addresses`). And the OCID of each cloud
-    node's volume (`volume_ids`), which the pull of OCI's block-volume
-    series names its series by (§1 item 6), read so that anything but a
-    map from each node's volumes to an OCID each stops the run
-    (`kluster.lib.stack_volumes`).
+    node's volume (`volume_ids`) and of its primary VNIC (`vnic_ids`),
+    which the pull of OCI's volume and VNIC series names its series by
+    (§1 item 6), read so that anything but a map from each node's
+    volumes to an OCID each, or from each node to an OCID, stops the run
+    (`kluster.lib.stack_volumes`, `kluster.lib.stack_vnics`).
     A stack holding no
     copy of the kubeconfig, or a blank one, stops at the read and names
     that command (`kluster.lib.k8s.kubeconfig_from`). The program builds
@@ -161,7 +162,7 @@ classes its objects fall into (§1.2):
     what a node, etcd or a container consumes and how long an operation
     of etcd or the API server takes, and the workloads' state the
     per-wave gate reads, beside the recording rules under
-    `kluster:` and OCI's block-volume series. vmagent writes that class
+    `kluster:` and OCI's volume and VNIC series. vmagent writes that class
     to it through a second remote write, and vmalert writes its
     recording rules through vmagent, so they reach both stores the same
     way. The history keeps inputs rather than results: a reading defined
@@ -221,31 +222,35 @@ classes its objects fall into (§1.2):
     half `MetricsBackupStale` ([operations.md](../operations.md) §6.2),
     and the whole-cluster rebuild is the history's restore drill
     (operations.md §3.5).
-    **OCI's block-volume series are pulled in every hour**, since only
-    OCI says when a volume refused I/O to hold its performance level:
-    a CronJob runs a program of this repository, which the component
-    renders into a `ConfigMap`, in the `oci-sdk` image, the interpreter
-    and the `oci` SDK this repository builds (`versions:image-oci-sdk`).
-    It signs with the metrics reader's key, sealed in the monitoring
-    namespace (§1.1), whose one statement reads that metric namespace
-    of `physical`'s compartment, and every request names the namespace,
-    which the statement is conditioned on. OCI names a volume by its
-    OCID alone, so the pull's targets are the volumes the census
-    declares, every cloud node's boot volume and every node volume on
-    its node, each looked up in `physical`'s `volume_ids` output; a
-    declared volume the output lacks stops the run by name. A series
-    is written to vmagent as `oci_blockstore_<metric>`, labeled with
-    the node and the volume's name, so both stores receive it and the
+    **OCI's volume and VNIC series are pulled in every hour**, since
+    only OCI says when a volume refused I/O to hold its performance
+    level, and only OCI counts what its network carried to and from a
+    node and what it dropped on the way: a CronJob runs a program of
+    this repository, which the component renders into a `ConfigMap`, in
+    the `oci-sdk` image, the interpreter and the `oci` SDK this
+    repository builds (`versions:image-oci-sdk`). It signs with the
+    metrics reader's key, sealed in the monitoring namespace (§1.1),
+    whose one statement reads the metric namespaces `oci_blockstore`
+    and `oci_vcn` of `physical`'s compartment, and every request names
+    the namespace of its metric, which the statement is conditioned on.
+    OCI names a volume and a VNIC by its OCID alone, so the pull's
+    targets are the resources the census declares: every cloud node's
+    boot volume and every node volume on its node, each looked up in
+    `physical`'s `volume_ids` output, and every cloud node's primary
+    VNIC, looked up in its `vnic_ids` output; a declared resource an
+    output lacks stops the run by name. A series is written to vmagent
+    as `<namespace>_<metric>`, labeled with the node, and a volume's
+    with the volume's name too, so both stores receive it and the
     history keeps it. Each run reads from the newest sample the history
-    holds of each volume, seven days back at most, a day at a time,
+    holds of each target, seven days back at most, a day at a time,
     writing each day before it asks for the next, so the first run
     after a gap fills it. A metric that meets an error stops alone,
     where it stopped, and the run goes on to the next. A run fails,
-    after writing the rest, where a metric stopped, where OCI answered
-    with a series that names no volume, or where a declared volume got
-    no sample. The pull is a row of the family too: a failed run raises
-    `OciMetricsPullFailed`, and a pull older than an hour and a half
-    `OciMetricsPullStale` (operations.md §6.3).
+    after writing the rest, where a metric of either namespace stopped,
+    where OCI answered with a series that names no resource, or where a
+    declared target got no sample. The pull is a row of the family too:
+    a failed run raises `OciMetricsPullFailed`, and a pull older than
+    an hour and a half `OciMetricsPullStale` (operations.md §6.3).
     **The state backend is checked every hour**, each of its checks
     a CronJob of its own, a free pod, each running code of this
     repository rendered into one `ConfigMap` (physical/state-backend.md

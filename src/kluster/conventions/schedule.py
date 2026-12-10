@@ -115,7 +115,7 @@ METRICS_BACKUPS: Mapping[str, ScheduledJob] = MappingProxyType(
     }
 )
 
-#: The pull of OCI's block-volume series into the stores
+#: The pull of OCI's volume and VNIC series into the stores
 #: (`components.monitoring.oci_metrics`), hourly and cut off as the backups
 #: are.
 OCI_METRICS_PULL = ScheduledJob(

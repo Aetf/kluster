@@ -2240,7 +2240,7 @@ declared with the CronJob's facts: with the rest of the cluster's rules
 in `k8s-base` for the rows of `conventions.schedule`, and beside the
 CronJob by a component that declares both. A rule reads a CronJob only
 once the CronJob is declared. A job that reads a sealed
-value, as the metrics stores' backups, the pull of OCI's block-volume
+value, as the metrics stores' backups, the pull of OCI's volume and VNIC
 series, the etcd snapshot and the state table's upkeep do, is declared
 with it: a value lands ahead of its reader (credentials.md §1 rule 6),
 and a stack file that does not hold one stops the run at its read,
@@ -2285,7 +2285,7 @@ reads it from outside.
 | CNPG barman backups, per database cluster | The cluster: the operator's own schedule, its retention class's, beside continuous WAL archiving (storage.md §5) | The namespace's writer key, sealed | The backup-freshness family, which reads each database's last successful base backup, as kube-state-metrics publishes it off the database's `ObjectStore` under its retention class (`components.monitoring.custom_resources`), and the store's creation where it holds none; then the cluster's check-in |
 | cert-manager's renewal of each certificate it issues, at its renewal time: two thirds of the way through the leaf's life, or `renewBefore` ahead of its expiry where the certificate sets one | The cluster: cert-manager's own controller, which renews every `Certificate` whatever declares it (declarative/cluster-infra.md §1, item 4) | For the `letsencrypt` issuer, the DNS-01 token, sealed, and the ACME account key, which cert-manager generates into a Secret of its own; none for an issuer of a chart's own | `CertificateRenewalOverdue` (§14.1), which reads each certificate's renewal time and `Ready` condition as kube-state-metrics publishes them off the `Certificate` (`components.monitoring.custom_resources`); then the cluster's check-in |
 | The metrics stores' backups, hourly | The cluster: a CronJob per store, in `monitoring` (storage.md §5) | The `vm` writer key, sealed | The family's rules (§6.2), then the cluster's check-in |
-| The block volumes' metrics, pulled hourly into the history store | The cluster: a CronJob in `monitoring` | The OCI metrics reader's key, sealed (credentials.md §3) | The family's rules (§6.3), then the cluster's check-in |
+| The volume and VNIC metrics, pulled hourly into the history store | The cluster: a CronJob in `monitoring` | The OCI metrics reader's key, sealed (credentials.md §3) | The family's rules (§6.3), then the cluster's check-in |
 | The authentication canary, every five minutes | The cluster: the CronJob `auth-canary`, which Authelia's component declares, in a namespace of its own, `auth-canary`; it requests the canary's protected path with no credential and fails on anything but a refusal (declarative/cluster-infra.md §2) | None: it presents none | The family's rules (§10.2), whose failed alert is any answer but a refusal; then the cluster's check-in |
 | The state table's upkeep, daily: the census, the prune of the rows the retention rule expires, and the ceiling | The cluster: the CronJob `state-upkeep` in a namespace of its own, a free pod, as the role `upkeep` (state-backend.md §2). It is no device's job: it deletes rows of the live table and checks the box, and a check never runs on what it watches. What it holds reads and deletes rows that an unmerged ref's runs already read and write (threat-model.md §3.1) | The `upkeep` client bundle, sealed (credentials.md §3) | The family's rules (state-backend.md §7.6), then the cluster's check-in |
 | State-backend dump age, hourly | The cluster: the CronJob `state-backend-dumps` in `monitoring`, listing `pulumi-state/` (state-backend.md §6) | The list-only `B2 freshness key (state dumps)`, sealed | The family's rules (state-backend.md §6), then the cluster's check-in |
@@ -2692,7 +2692,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | architecture.md §4.3; the contract, the dead-man and the entry for alertmanager's failing notifications are §4 here |
 | CI alerts (a red `checks` or `images` run; a drift diff) | framework/ci.md §3.1 and §3.2 |
-| The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's block-volume series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
+| The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
 | The etcd snapshots (a snapshot run that failed, or snapshots gone stale; a restore-verify that failed or went stale) | §7 here |
 | The control planes (etcd slow or stalled, its leader changed or gone, a control plane under CPU or I/O pressure, a boot volume throttled) | §8 here |
 
@@ -2915,7 +2915,7 @@ behind, and a rebuild would restore it only as far as its last success
    history with `recorded <n> rows`; both alerts resolve at the next
    evaluation after it.
 
-### 6.3 The pull of OCI's block-volume series failed or is stale
+### 6.3 The pull of OCI's volume and VNIC series failed or is stale
 
 **Trigger: `OciMetricsPullStale` and `OciMetricsPullFailed`**, the
 scheduled-job family's two alerts on the CronJob `oci-metrics-pull`,
@@ -2925,12 +2925,14 @@ its last success, has not succeeded within the 25 minutes a run is cut
 off at. `OciMetricsPullStale`: it has not succeeded for an hour and a
 half, the one rule for stale over its hourly period
 (`conventions.backup.max_age`), or has never succeeded since it was
-created that long ago. The stores
-hold none of OCI's block-volume series since its last success, the
-throttled I/O among them. A run reads up to seven days back from the
-newest sample the history store holds of each volume, so a gap shorter
-than that is filled by the first run that succeeds after it; a longer
-one is lost, since OCI keeps one-minute data for seven days.
+created that long ago. Either reads the run as a whole, whichever
+namespace, `oci_blockstore` or `oci_vcn`, it failed in. The stores may
+hold none of OCI's volume and VNIC series since the last success, the
+throttled I/O and each VNIC's drops among them. A run reads up to seven
+days back from the newest sample the history store holds of each
+volume and VNIC, so a gap shorter than that is filled by the first run
+that succeeds after it; a longer one is lost, since OCI keeps
+one-minute data for seven days.
 
 **Gist**:
 
@@ -2946,9 +2948,10 @@ one is lost, since OCI keeps one-minute data for seven days.
    newest `oci-metrics-pull-<n>` is the last of its name, and
    `mise x -- kubectl -n monitoring logs job/<run>` says which step it
    was in when it failed, each step announced before it starts. A
-   metric that meets an error stops alone, logged as `<metric> stopped
-   <step>`, and the run goes on to the next metric and exits 1 at the
-   end; the steps below say what each error is.
+   metric that meets an error stops alone, logged as `<series> stopped
+   <step>`, the series named `<namespace>_<metric>`, and the run goes
+   on to the next metric and exits 1 at the end; the steps below say
+   what each error is.
 3. **A run cut off at its deadline.**
    `mise x -- kubectl -n monitoring describe job <run>` reads
    `DeadlineExceeded`, and the log ends in the step that was running
@@ -2966,43 +2969,56 @@ one is lost, since OCI keeps one-minute data for seven days.
    `mise x -- kubectl -n monitoring describe pod` names which.
 5. **OCI refused the key** (`NotAuthenticated`, a 401). The key the
    cluster holds is not one the reader's user carries: re-running
-   `credentials derived oci-metrics mint` retires the old key once its
-   ciphertext is committed, and every run fails until `k8s-base` is
-   applied with the new one. Apply `k8s-base` through the merge chain;
-   the next run fills the gap.
+   `credentials derived oci-metrics mint` retires the old key once the
+   new ciphertext is written into the stack file, and every run fails
+   until `k8s-base` is applied with the new one. Apply `k8s-base`
+   through the merge chain; the next run fills the gap.
 6. **OCI refused the request** (`NotAuthorizedOrNotFound`). The
-   reader's policy reads one metric namespace of `physical`'s
-   compartment and nothing else (credentials.md §3). A request that does
-   not name that namespace is refused by the policy's condition, as is
-   one for another compartment: compare the namespace and the
-   compartment in the run's settings, the `settings.json` of the
-   `ConfigMap`, with `conventions`.
-7. **A volume with no sample.** The log ends with `no sample of <volume>
-   on <node> in the window`, after every other volume was written: OCI
-   returned no series under that volume's OCID. The OCID is the one
-   `physical` published for it when `k8s-base` was last applied, so a
-   volume replaced since, from the workstation, is one: apply
-   `k8s-base` again, which reads the new OCID. A series the log reports
-   `skipping` is the replaced volume's old one, which needs nothing.
-   Where the OCID is current, OCI has no series for the volume, and its
-   console's Block Volume metrics page says whether it has any.
-8. **A series that names no volume.** The log reads `a series of
-   <metric> carries no resourceId, only the dimensions <names>`: OCI
+   reader's policy reads the metric namespaces `oci_blockstore` and
+   `oci_vcn` of `physical`'s compartment and nothing else
+   (credentials.md §3). A request that names neither is refused by the
+   policy's condition, as is one for another compartment: compare the
+   namespaces and the compartment in the run's settings, the
+   `settings.json` of the `ConfigMap`, with `conventions`. Every request
+   of one namespace refused while the other's pass is a policy minted
+   before that namespace was in it. The mint renders the policy from
+   the checkout it runs in, so re-running
+   `credentials derived oci-metrics mint` from one whose `conventions`
+   name the namespace corrects the statement, and rotates the key with
+   it: the key the cluster holds is retired once the new ciphertext is
+   written into the stack file. So go on as step 5 does: commit the
+   stack file and apply `k8s-base` through the merge chain. Until then
+   every run fails, in both namespaces.
+7. **A target with no sample.** The log ends with `no sample of
+   <target> in the window`, after every other target was written, the
+   target written as a selector of its series, such as
+   `oci_blockstore{node="cp1",volume="boot"}` or
+   `oci_vcn{node="cp1"}`: OCI returned no series under that volume's or
+   that VNIC's OCID. The OCID is the one `physical` published for it
+   when `k8s-base` was last applied, so a volume replaced since, from
+   the workstation, or a node rebuilt since, whose VNIC is new, is one:
+   apply `k8s-base` again, which reads the new OCID. A series the log
+   reports `skipping` is the replaced resource's old one, which needs
+   nothing. Where the OCID is current, OCI has no series for it, and the
+   console's metrics page of the volume or of the VNIC says whether it
+   has any.
+8. **A series that names no resource.** The log reads `a series of
+   <series> carries no resourceId, only the dimensions <names>`: OCI
    answered with series of another shape than the query asks for,
-   which groups each metric's series by the volume's OCID. No apply
-   repairs that; the fix is the query in
+   which groups each metric's series by the volume's or the VNIC's
+   OCID. No apply repairs that; the fix is the query in
    `kluster.components.monitoring.oci_pull`, by a pull request, and the
    dimensions the log names are what the new query reads. The runs
    between keep failing for that metric, and the first one after the
    fix merges fills the gap, up to seven days of it.
-9. **A plan of `k8s-base` refuses the volume map**: `physical`'s output
-   holds no OCID for a volume the census declares, the state a
-   targeted `physical` apply leaves a volume it did not create in.
-   Apply `physical`, then `k8s-base`.
-10. **Confirm**: the next run logs every volume written and exits 0,
+9. **A plan of `k8s-base` refuses a map**: `physical`'s `volume_ids`
+   or `vnic_ids` output holds no OCID for a volume or a node the census
+   declares, the state a targeted `physical` apply leaves a resource it
+   did not create in. Apply `physical`, then `k8s-base`.
+10. **Confirm**: the next run logs every target written and exits 0,
    and both alerts resolve at the next evaluation after it. The history
-   store answers `oci_blockstore_VolumeReadOps` for each volume up to
-   the run.
+   store answers `oci_blockstore_VolumeReadOps` for each volume, and
+   `oci_vcn_VnicFromNetworkBytes` for each cloud node, up to the run.
 
 ### 6.4 A scrape job reports nothing
 

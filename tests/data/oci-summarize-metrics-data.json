@@ -1,5 +1,5 @@
 {
- "provenance": "Shaped after SummarizeMetricsData's response in OCI's Monitoring API reference (an array of MetricData, each with its dimensions and aggregatedDatapoints), for a query grouped by resourceId over one compartment. Written, not recorded: every OCID, value and timestamp is invented.",
+ "provenance": "Shaped after SummarizeMetricsData's response in OCI's Monitoring API reference (an array of MetricData, each with its dimensions and aggregatedDatapoints), for a query grouped by resourceId over one compartment, in the namespace each series names. Written, not recorded: every OCID, value and timestamp is invented.",
  "compartmentId": "ocid1.compartment.oc1..examplephysical",
  "responses": {
   "VolumeReadOps": [
@@ -1006,6 +1006,956 @@
      {
       "timestamp": "2026-11-17T09:03:00.000Z",
       "value": 10.0
+     }
+    ]
+   }
+  ],
+  "VnicFromNetworkBytes": [
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicFromNetworkBytes",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp1"
+    },
+    "metadata": {
+     "displayName": "VnicFromNetworkBytes",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 9000.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 9001.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 9002.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 9003.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicFromNetworkBytes",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp2"
+    },
+    "metadata": {
+     "displayName": "VnicFromNetworkBytes",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 9010.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 9011.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 9012.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 9013.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicFromNetworkBytes",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.exampleretired"
+    },
+    "metadata": {
+     "displayName": "VnicFromNetworkBytes",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 9020.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 9021.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 9022.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 9023.0
+     }
+    ]
+   }
+  ],
+  "VnicToNetworkBytes": [
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicToNetworkBytes",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp1"
+    },
+    "metadata": {
+     "displayName": "VnicToNetworkBytes",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 11000.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 11001.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 11002.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 11003.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicToNetworkBytes",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp2"
+    },
+    "metadata": {
+     "displayName": "VnicToNetworkBytes",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 11010.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 11011.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 11012.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 11013.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicToNetworkBytes",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.exampleretired"
+    },
+    "metadata": {
+     "displayName": "VnicToNetworkBytes",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 11020.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 11021.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 11022.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 11023.0
+     }
+    ]
+   }
+  ],
+  "VnicFromNetworkPackets": [
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicFromNetworkPackets",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp1"
+    },
+    "metadata": {
+     "displayName": "VnicFromNetworkPackets",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 13000.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 13001.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 13002.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 13003.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicFromNetworkPackets",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp2"
+    },
+    "metadata": {
+     "displayName": "VnicFromNetworkPackets",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 13010.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 13011.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 13012.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 13013.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicFromNetworkPackets",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.exampleretired"
+    },
+    "metadata": {
+     "displayName": "VnicFromNetworkPackets",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 13020.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 13021.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 13022.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 13023.0
+     }
+    ]
+   }
+  ],
+  "VnicToNetworkPackets": [
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicToNetworkPackets",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp1"
+    },
+    "metadata": {
+     "displayName": "VnicToNetworkPackets",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 15000.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 15001.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 15002.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 15003.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicToNetworkPackets",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp2"
+    },
+    "metadata": {
+     "displayName": "VnicToNetworkPackets",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 15010.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 15011.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 15012.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 15013.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicToNetworkPackets",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.exampleretired"
+    },
+    "metadata": {
+     "displayName": "VnicToNetworkPackets",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 15020.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 15021.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 15022.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 15023.0
+     }
+    ]
+   }
+  ],
+  "VnicIngressDropsSecurityList": [
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicIngressDropsSecurityList",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp1"
+    },
+    "metadata": {
+     "displayName": "VnicIngressDropsSecurityList",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 17000.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 17001.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 17002.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 17003.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicIngressDropsSecurityList",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp2"
+    },
+    "metadata": {
+     "displayName": "VnicIngressDropsSecurityList",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 17010.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 17011.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 17012.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 17013.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicIngressDropsSecurityList",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.exampleretired"
+    },
+    "metadata": {
+     "displayName": "VnicIngressDropsSecurityList",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 17020.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 17021.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 17022.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 17023.0
+     }
+    ]
+   }
+  ],
+  "VnicEgressDropsSecurityList": [
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicEgressDropsSecurityList",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp1"
+    },
+    "metadata": {
+     "displayName": "VnicEgressDropsSecurityList",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 19000.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 19001.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 19002.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 19003.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicEgressDropsSecurityList",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp2"
+    },
+    "metadata": {
+     "displayName": "VnicEgressDropsSecurityList",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 19010.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 19011.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 19012.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 19013.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicEgressDropsSecurityList",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.exampleretired"
+    },
+    "metadata": {
+     "displayName": "VnicEgressDropsSecurityList",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 19020.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 19021.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 19022.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 19023.0
+     }
+    ]
+   }
+  ],
+  "VnicIngressDropsThrottle": [
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicIngressDropsThrottle",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp1"
+    },
+    "metadata": {
+     "displayName": "VnicIngressDropsThrottle",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 21000.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 21001.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 21002.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 21003.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicIngressDropsThrottle",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp2"
+    },
+    "metadata": {
+     "displayName": "VnicIngressDropsThrottle",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 21010.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 21011.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 21012.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 21013.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicIngressDropsThrottle",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.exampleretired"
+    },
+    "metadata": {
+     "displayName": "VnicIngressDropsThrottle",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 21020.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 21021.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 21022.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 21023.0
+     }
+    ]
+   }
+  ],
+  "VnicEgressDropsThrottle": [
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicEgressDropsThrottle",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp1"
+    },
+    "metadata": {
+     "displayName": "VnicEgressDropsThrottle",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 23000.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 23001.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 23002.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 23003.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicEgressDropsThrottle",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp2"
+    },
+    "metadata": {
+     "displayName": "VnicEgressDropsThrottle",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 23010.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 23011.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 23012.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 23013.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicEgressDropsThrottle",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.exampleretired"
+    },
+    "metadata": {
+     "displayName": "VnicEgressDropsThrottle",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 23020.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 23021.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 23022.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 23023.0
+     }
+    ]
+   }
+  ],
+  "VnicIngressDropsConntrackFull": [
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicIngressDropsConntrackFull",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp1"
+    },
+    "metadata": {
+     "displayName": "VnicIngressDropsConntrackFull",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 25000.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 25001.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 25002.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 25003.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicIngressDropsConntrackFull",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp2"
+    },
+    "metadata": {
+     "displayName": "VnicIngressDropsConntrackFull",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 25010.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 25011.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 25012.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 25013.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicIngressDropsConntrackFull",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.exampleretired"
+    },
+    "metadata": {
+     "displayName": "VnicIngressDropsConntrackFull",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 25020.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 25021.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 25022.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 25023.0
+     }
+    ]
+   }
+  ],
+  "VnicEgressDropsConntrackFull": [
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicEgressDropsConntrackFull",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp1"
+    },
+    "metadata": {
+     "displayName": "VnicEgressDropsConntrackFull",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 27000.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 27001.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 27002.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 27003.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicEgressDropsConntrackFull",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.examplecp2"
+    },
+    "metadata": {
+     "displayName": "VnicEgressDropsConntrackFull",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 27010.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 27011.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 27012.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 27013.0
+     }
+    ]
+   },
+   {
+    "namespace": "oci_vcn",
+    "compartmentId": "ocid1.compartment.oc1..examplephysical",
+    "name": "VnicEgressDropsConntrackFull",
+    "dimensions": {
+     "resourceId": "ocid1.vnic.oc1.phx.exampleretired"
+    },
+    "metadata": {
+     "displayName": "VnicEgressDropsConntrackFull",
+     "unit": ""
+    },
+    "resolution": "1m",
+    "aggregatedDatapoints": [
+     {
+      "timestamp": "2026-11-17T09:00:00.000Z",
+      "value": 27020.0
+     },
+     {
+      "timestamp": "2026-11-17T09:01:00.000Z",
+      "value": 27021.0
+     },
+     {
+      "timestamp": "2026-11-17T09:02:00.000Z",
+      "value": 27022.0
+     },
+     {
+      "timestamp": "2026-11-17T09:03:00.000Z",
+      "value": 27023.0
      }
     ]
    }

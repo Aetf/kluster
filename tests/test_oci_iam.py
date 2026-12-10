@@ -44,6 +44,7 @@ from oci_tenancy import (
 )
 
 from kluster import conventions
+from kluster.components.monitoring import oci_pull
 from kluster.scripts.credentials import derived, entries, masters, oci_iam
 from kluster.scripts.credentials.delivery import Delivery
 from kluster.scripts.credentials.kdbx import KdbxStore
@@ -797,16 +798,18 @@ def test_a_drill_mint_confines_the_key_to_the_recorded_drill_compartment_and_cre
     assert _policy(tenancy, name) == [f'Allow group {name} to manage all-resources in compartment id {recorded.ocid}']
 
 
-def test_the_metrics_reader_reads_one_namespace_of_the_compartment_it_is_given_and_nothing_else() -> None:
-    identity = oci_iam.Identity.metrics_reader(compartment_id='ocid1.compartment.oc1..given', namespace='a_namespace')
+def test_the_metrics_reader_reads_the_namespaces_of_the_compartment_it_is_given_and_nothing_else() -> None:
+    identity = oci_iam.Identity.metrics_reader(
+        compartment_id='ocid1.compartment.oc1..given', namespaces=('a_namespace', 'b_namespace')
+    )
 
     # One statement, at `read` -- the lowest verb that covers summarizing a
-    # series -- on metrics alone, narrowed to the one namespace and confined
-    # to the one compartment: no resource it can see, change or create, and
-    # nothing in the tenancy.
+    # series -- on metrics alone, narrowed by OCI's condition syntax to the
+    # given namespaces, any one of them, and confined to the one compartment:
+    # no resource it can see, change or create, and nothing in the tenancy.
     assert identity.statements == (
         f'Allow group {identity.name} to read metrics in compartment id ocid1.compartment.oc1..given '
-        "where target.metrics.namespace='a_namespace'",
+        "where any {target.metrics.namespace='a_namespace', target.metrics.namespace='b_namespace'}",
     )
 
 
@@ -818,18 +821,18 @@ def physical_recorded(tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch) -> conv
     return recorded
 
 
-def test_the_metrics_reader_reads_the_block_volumes_of_physicals_compartment(
+def test_the_metrics_reader_reads_the_volumes_and_vnics_of_physicals_compartment(
     seeded: KdbxStore, tenancy: Tenancy, physical_recorded: conventions.Compartment
 ) -> None:
     minted = _delivered(oci_iam.mint_metrics_reader(seeded, seed_entry=SEED_ENTRY, connect=tenancy))
 
-    # The volumes are `physical`'s, so its compartment is the reader's scope,
-    # and the reader creates none: the tenancy holds the one it held before.
+    # The volumes and the VNICs are `physical`'s, so its compartment is the
+    # reader's scope, and the reader creates none: the tenancy holds the one
+    # it held before. The namespaces are exactly those the pull asks OCI for.
     name = oci_iam.Identity.name_for(oci_iam.METRICS_READER)
-    assert _policy(tenancy, name) == [
-        f'Allow group {name} to read metrics in compartment id {physical_recorded.ocid} '
-        f"where target.metrics.namespace='{conventions.OCI_BLOCKSTORE_METRICS}'"
-    ]
+    (statement,) = _policy(tenancy, name)
+    assert statement.startswith(f'Allow group {name} to read metrics in compartment id {physical_recorded.ocid} where ')
+    assert set(re.findall(r"target\.metrics\.namespace='([^']+)'", statement)) == set(oci_pull.METRICS)
     assert list(tenancy.identity.compartments) == [physical_recorded.ocid]
     assert minted.user == _user(tenancy, name)
     assert tenancy.identity.keys[minted.user] == [minted.fingerprint]

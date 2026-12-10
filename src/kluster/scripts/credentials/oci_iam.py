@@ -22,7 +22,7 @@ Three credentials, three lifetimes:
     as well, and only those (`TENANCY_POLICIES`). A **reader** (§3) has this
     lifetime and this delivery too: it reads one compartment that a stack
     declares into and creates, and changes nothing there (`_mint_reader`).
-    The metrics reader reads the block-volume metrics of `physical`'s
+    The metrics reader reads the volume and VNIC metrics of `physical`'s
     compartment (`mint_metrics_reader`); the address reader reads which
     instance the state backend's reserved address is assigned to, in the
     state backend's compartment (`mint_address_reader`).
@@ -80,7 +80,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Protocol
 
@@ -237,8 +237,8 @@ class Identity:
     which is what makes it able to mint every other; a consumer's (§3) may do
     anything it likes inside one compartment, and outside it only what
     `TENANCY_POLICIES` names for that consumer; and a reader's (§3) may read
-    what one compartment publishes and change nothing: the metrics reader one
-    metric namespace, the address reader which instance an address is
+    what one compartment publishes and change nothing: the metrics reader the
+    metric namespaces it is given, the address reader which instance an address is
     assigned to. The seed's is the constant `SEED`; every other is built by
     its own constructor, and every statement is rendered from a policy file
     under `templates/`.
@@ -296,23 +296,24 @@ class Identity:
         )
 
     @classmethod
-    def metrics_reader(cls, *, compartment_id: str, namespace: str) -> Identity:
-        """The identity the metrics puller's key belongs to (§3): one metric namespace of one compartment, read.
+    def metrics_reader(cls, *, compartment_id: str, namespaces: Sequence[str]) -> Identity:
+        """The identity the metrics puller's key belongs to (§3): the given metric namespaces of one compartment, read.
 
-        `read metrics` is the lowest verb that covers `SummarizeMetricsData`,
-        and the condition narrows it to `namespace`, so the key reads the
-        series OCI publishes there and no others, and not the resources they
-        describe: a volume's series names it by OCID alone, and the key cannot
-        read the volume behind one. Nothing in the tenancy, and nothing its
-        policy lets it change anywhere: like every OCI user, it manages its own
-        API keys and other user credentials with no policy at all.
+        One statement: `read metrics`, the lowest verb that covers
+        `SummarizeMetricsData`, narrowed by a condition any one of
+        `namespaces` meets, so the key reads the series OCI publishes there
+        and no others, and not the resources they describe: a volume's or a
+        VNIC's series names it by OCID alone, and the key cannot read the
+        resource behind one. Nothing in the tenancy, and nothing its policy
+        lets it change anywhere: like every OCI user, it manages its own API
+        keys and other user credentials with no policy at all.
         """
         name = cls.name_for(METRICS_READER)
         statements = _statements(
             METRICS_READER_POLICY,
             group=name,
             compartment_id=compartment_id,
-            namespace=namespace,
+            namespaces=namespaces,
         )
         return cls(
             name=name,
@@ -1803,14 +1804,14 @@ def mint_api_key(
 def mint_metrics_reader(kit: KdbxStore, *, seed_entry: str, connect: Connect = identity_client) -> Delivery[ApiKey]:
     """Mint the metrics reader's API key from the seed, with the IAM objects under it.
 
-    The reader reads `conventions.providers.OCI_BLOCKSTORE_METRICS` in `physical`'s compartment
-    (`Identity.metrics_reader`), because that is where the volumes are.
+    The reader reads `conventions.OCI_PULLED_METRICS` in `physical`'s compartment
+    (`Identity.metrics_reader`), because that is where the volumes and the VNICs are.
     """
     return _mint_reader(
         kit,
         consumer=conventions.PHYSICAL,
         identity=lambda compartment: Identity.metrics_reader(
-            compartment_id=compartment, namespace=conventions.OCI_BLOCKSTORE_METRICS
+            compartment_id=compartment, namespaces=conventions.OCI_PULLED_METRICS
         ),
         seed_entry=seed_entry,
         connect=connect,

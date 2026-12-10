@@ -3,8 +3,9 @@
 A program names the stack by the census (`conventions.STACK_NAMES`) and gets
 the `StackReference` to it in the organization and project the run itself is
 in, so a stack of one installation never reads another installation's state.
-What it reads out of the reference goes through `kluster.lib.stack_addresses`
-or `kluster.lib.stack_volumes` where the output is an address or a volume map.
+What it reads out of the reference goes through `kluster.lib.stack_addresses`,
+`kluster.lib.stack_volumes` or `kluster.lib.stack_vnics` where the output is an
+address, a volume map or a VNIC map.
 """
 
 from __future__ import annotations

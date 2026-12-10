@@ -70,6 +70,13 @@ class _PhysicalOutputs(Name):
     is what turns a series back into a node and a volume that `conventions`
     names; a replaced volume gets a new OCID and keeps its names.
     """
+    vnic_ids = 'vnic_ids'
+    """Cloud node name → its primary VNIC's OCID.
+
+    OCI names a VNIC in its VNIC metrics by its OCID alone, so this is what
+    turns a series back into a node; a rebuilt node gets a new VNIC, and a
+    new OCID with it.
+    """
     kubeconfig = 'kubeconfig'
     """The cluster-admin kubeconfig, secret; `k8s-base` and `apps` are built on it."""
     talosconfig = 'talosconfig'
