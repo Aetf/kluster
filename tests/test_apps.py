@@ -84,9 +84,10 @@ POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 IPS = 'lbipam.cilium.io/ips'
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 
-NODE_PRIVATE_IPS = {'cp-1': '10.0.1.11', 'cp-2': '10.0.1.12'}
-NODE_GUAS = {'cp-1': '2001:db8:1::11', 'cp-2': '2001:db8:1::12'}
-DEDICATED_VIP = '10.0.1.99'
+#: The dedicated VIP's node is first, so a front that took every node's
+#: address, or another node's, shows.
+NODE_PRIVATE_IPS = {conventions.DEDICATED_VIP_NODE: '10.0.1.11', 'cp-2': '10.0.1.12'}
+NODE_GUAS = {conventions.DEDICATED_VIP_NODE: '2001:db8:1::11', 'cp-2': '2001:db8:1::12'}
 BALANCER_V4 = '203.0.113.10'
 BALANCER_V6 = '2001:db8::10'
 WORKER_GUA = '2001:db8:70::10'
@@ -100,7 +101,6 @@ FRONTS = Fronts(
     internet=InternetPoolMembers(
         node_private_ips=NODE_PRIVATE_IPS,
         node_guas=NODE_GUAS,
-        dedicated_vip=DEDICATED_VIP,
         balancer_v4=BALANCER_V4,
         balancer_v6=BALANCER_V6,
     ),
@@ -435,7 +435,7 @@ def test_an_exposure_with_ports_and_no_pods_named_is_refused(pods: dict[str, str
             [*NODE_PRIVATE_IPS.values(), *NODE_GUAS.values(), BALANCER_V4, BALANCER_V6],
             ['IPv4', 'IPv6'],
         ),
-        ('cache', conventions.POOL_INTERNET, [DEDICATED_VIP], ['IPv4']),
+        ('cache', conventions.POOL_INTERNET, [NODE_PRIVATE_IPS[conventions.DEDICATED_VIP_NODE]], ['IPv4']),
         ('torrent', conventions.POOL_WORKER, [str(conventions.HOMELAB_NODE_IPV4), WORKER_GUA], ['IPv4', 'IPv6']),
     ],
     ids=['balancer', 'dedicated', 'site-forward'],
@@ -446,7 +446,7 @@ def test_an_internet_front_is_a_cluster_service_at_its_fronts_addresses_with_no_
     """Each front's Service asks for its own addresses out of its own pool, under `Cluster`, with no node port.
 
     A `Balancer` front's addresses are the node members and the balancer's
-    two, a `Dedicated` front's the dedicated VIP's alone, and a `SiteForward`
+    two, a `Dedicated` front's the dedicated VIP's node's alone, and a `SiteForward`
     front's the worker's two, each in the pool that holds them. LB IPAM shares
     an address only between Services of one policy, and a node port is
     answered at a cloud node's public address ahead of its firewall.
@@ -504,6 +504,24 @@ def test_a_raw_home_port_shares_its_vip_with_its_gateway_under_one_sharing_key(
     assert found['metadata']['labels'] == {conventions.LB_POOL_LABEL: conventions.LAN_POOL.name}
     assert found['spec']['externalTrafficPolicy'] == 'Cluster'
     assert found['spec']['allocateLoadBalancerNodePorts'] is False
+
+
+def test_a_dedicated_front_shares_its_nodes_address_with_internet_gw_under_its_sharing_key(exposed: Recorder) -> None:
+    """`internet-gw` already sits at the node's address, and LB IPAM gives one address to a second Service only under one key.
+
+    Without the Gateway's key the Service's address is refused as taken, and
+    the port at the dedicated address answers nothing.
+    """
+    (declared,) = [
+        it.inputs for it in exposed.of_type(GATEWAY) if it.inputs['metadata']['name'] == conventions.GATEWAY_INTERNET
+    ]
+    held = declared['spec']['infrastructure']['annotations']
+    annotations = service(exposed, 'cache', 'internet')['metadata']['annotations']
+
+    assert annotations[IPS] == NODE_PRIVATE_IPS[conventions.DEDICATED_VIP_NODE]
+    assert annotations[IPS] in {it['value'] for it in declared['spec']['addresses']}
+    assert annotations[SHARING_KEY] == held[SHARING_KEY]
+    assert annotations['lbipam.cilium.io/sharing-cross-namespace'] == '*'
 
 
 def test_each_port_emits_one_allow_for_the_world_on_its_port_and_transports_alone(exposed: Recorder) -> None:

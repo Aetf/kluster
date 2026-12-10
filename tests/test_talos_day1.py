@@ -19,7 +19,7 @@ import json
 import logging
 import re
 import typing
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from ipaddress import IPv4Interface
 from pathlib import Path
@@ -35,7 +35,7 @@ from pulumiverse_talos.cluster import KubeconfigArgs, get_health_output
 from talos_secrets import declared_input_type, field_hint, generated_secrets, names_in, wire_names
 
 from kluster import conventions
-from kluster.components.talos import NodeAddresses, TalosCluster, TalosDay1, TalosNode
+from kluster.components.talos import TalosCluster, TalosDay1, TalosNode
 from kluster.stacks import physical
 
 #: The balancer in front of the control planes, in the two spellings the two
@@ -48,7 +48,6 @@ SECRETBOX = 'c2VjcmV0Ym94LWtleS1tYXRlcmlhbC0zMi1ieXRlcw=='
 KUBECONFIG = 'apiVersion: v1\nkind: Config\n'
 TALOSCONFIG = 'context: kluster\n'
 ADDRESSES = {'cp1': '10.20.0.11', 'cp2': '10.20.0.12', 'cp3': '10.20.0.13', 'homelab': '192.168.70.51'}
-SECONDARY = '10.20.0.42'
 #: Who may open a BGP session with a worker: its gateway, as a /32.
 BGP_PEER = '192.168.70.1/32'
 
@@ -152,16 +151,6 @@ def build_cluster(name: str = 'kluster', **kwargs: Any) -> TalosCluster:
     )
 
 
-def addressed(
-    addresses: Mapping[str, str] = ADDRESSES, secondary: Mapping[str, str] = {'cp1': SECONDARY}
-) -> dict[str, NodeAddresses]:
-    """Day 1's addresses: each node's own, and the secondary ones beside the nodes that hold them."""
-    return {
-        node: NodeAddresses(address=address, secondary_address=secondary.get(node))
-        for node, address in addresses.items()
-    }
-
-
 class Forward(pulumi.CustomResource):
     """A stand-in for what carries a call from the management address to apid: a listener and its backends."""
 
@@ -182,7 +171,7 @@ def build(name: str = 'kluster', **kwargs: Any) -> TalosDay1:
         kwargs['cluster'] = build_cluster()
     if 'forward' not in kwargs:
         kwargs['forward'] = [Forward(f'{name}-forward')]
-    kwargs.setdefault('addresses', addressed())
+    kwargs.setdefault('addresses', ADDRESSES)
     return TalosDay1(name, **kwargs)
 
 
@@ -244,9 +233,9 @@ async def test_day_one_takes_an_address_for_exactly_the_nodes_of_the_cluster(fak
     cluster = build_cluster()
     missing = {node: address for node, address in ADDRESSES.items() if node != 'homelab'}
     with pytest.raises(ValueError):
-        _ = build('kluster-missing', cluster=cluster, addresses=addressed(missing))
+        _ = build('kluster-missing', cluster=cluster, addresses=missing)
     with pytest.raises(ValueError):
-        _ = build('kluster-stranger', cluster=cluster, addresses=addressed({**ADDRESSES, 'nowhere': '10.20.0.99'}))
+        _ = build('kluster-stranger', cluster=cluster, addresses={**ADDRESSES, 'nowhere': '10.20.0.99'})
 
 
 @pytest.mark.asyncio
@@ -541,17 +530,6 @@ def links(patches: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 @pytest.mark.asyncio
-async def test_the_second_address_is_applied_and_never_booted_with(fake: Talos) -> None:
-    # The address is assigned by OCI to the VNIC of an instance whose user_data
-    # *is* the booted configuration. Naming it there would make the instance
-    # wait on an address that waits on the instance, so it arrives on day 1.
-    cluster = build_cluster()
-    day1 = build(cluster=cluster)
-    assert links(await patches_of(day1, 'cp1'))[0]['addresses'] == [{'address': f'{SECONDARY}/32'}]
-    assert not links(await patches_of(cluster, 'cp1'))
-
-
-@pytest.mark.asyncio
 async def test_the_worker_boots_with_the_address_the_gateway_was_told_about(fake: Talos) -> None:
     from kluster import conventions
     from kluster.components.talos import STATIC_ADDRESSES
@@ -576,17 +554,6 @@ async def test_the_worker_boots_with_the_address_the_gateway_was_told_about(fake
     assert not links(await patches_of(build_cluster('kluster-other-worker'), 'homelab'))
 
 
-@pytest.mark.asyncio
-async def test_only_the_node_holding_the_dedicated_vip_is_configured_twice(fake: Talos) -> None:
-    # Every other node is applied its day-0 rendering itself, rather than a
-    # second rendering of it that happens to come out the same.
-    cluster = build_cluster()
-    day1 = build(cluster=cluster)
-    for node in ('cp2', 'cp3', 'homelab'):
-        assert day1.configurations[node] is cluster.configurations[node]
-        assert not links(await patches_of(day1, node))
-
-
 def hostnames_in(patches: list[dict[str, Any]]) -> list[str]:
     """The hostnames a node's patches state, in the order they state them."""
     return [str(patch['hostname']) for patch in patches if patch.get('kind') == 'HostnameConfig']
@@ -594,15 +561,14 @@ def hostnames_in(patches: list[dict[str, Any]]) -> list[str]:
 
 @pytest.mark.asyncio
 async def test_every_node_is_named_what_the_declaration_names_it(fake: Talos) -> None:
-    """Each node's configuration names it as the rolls do, in both of its renderings.
+    """Each node's configuration names it as the rolls do, as it boots and as it is applied.
 
     The name is otherwise the platform's: the hostname OCI's VCN hands an
     instance whose label another instance still holds, or one Talos
     generates. A control plane joining with an empty etcd data directory
     removes the member of its own name, a live one included, so a rendering
     that gave one node's name to another would take that node out of etcd.
-    The rolls are the declaration's own, and the dedicated-VIP node is
-    rendered twice, once to boot with and once to be applied.
+    The rolls are the declaration's own.
     """
     from kluster import conventions
 
@@ -610,10 +576,7 @@ async def test_every_node_is_named_what_the_declaration_names_it(fake: Talos) ->
     cluster = build_cluster(nodes=roll(conventions.CLOUD_NODES, (conventions.HOMELAB_NODE,)))
     day1 = build(
         cluster=cluster,
-        addresses=addressed(
-            {node: f'10.20.0.{11 + index}' for index, node in enumerate(nodes)},
-            {conventions.DEDICATED_VIP_NODE: SECONDARY},
-        ),
+        addresses={node: f'10.20.0.{11 + index}' for index, node in enumerate(nodes)},
     )
     for node in nodes:
         assert hostnames_in(await patches_of(cluster, node)) == [node]
@@ -649,13 +612,12 @@ def installers_in(patches: list[dict[str, Any]]) -> list[str]:
 
 @pytest.mark.asyncio
 async def test_each_node_names_its_own_installer_and_no_other(fake: Talos) -> None:
-    """Each node's configuration names the installer it was handed, in both of its renderings.
+    """Each node's configuration names the installer it was handed, as it boots and as it is applied.
 
     The installers differ from node to node here, so a rendering that read
     another node's entry, or one node's for all of them, names the wrong one.
-    The node holding the dedicated VIP is rendered twice, and the rendering
-    day 1 applies is the one a running node holds, which the upgrade runbook
-    reads the installer from (operations.md §2.1).
+    The rendering day 1 applies is the one a running node holds, which the
+    upgrade runbook reads the installer from (operations.md §2.1).
     """
     day1 = build()
     for node in ('cp1', 'cp2', 'cp3', 'homelab'):
@@ -730,16 +692,12 @@ async def test_a_volume_that_follows_the_dedicated_vip_is_mounted_where_the_vip_
     # once the sentinel is resolved.
     following = conventions.NodeVolumeEntry(node=conventions.FOLLOWS_DEDICATED_VIP, size_gb=1)
     cluster = build_cluster(volumes={'cache': following})
-    day1 = build(cluster=cluster)
     assert volumes_in(await patches_of(cluster, conventions.DEDICATED_VIP_NODE)) == ['cache']
     # And only there: a second node carrying the label would let a `local`
     # PersistentVolume's pod schedule onto a node without the path.
     for node in sorted(set(cluster.nodes) - {conventions.DEDICATED_VIP_NODE}):
         assert not volumes_in(await patches_of(cluster, node)), node
         assert volume_label_in(await patches_of(cluster, node)) is None, node
-    # And the second rendering, which day 1 applies to that node with its
-    # extra address: applying it without the volume would unmount the disk.
-    assert volumes_in(await patches_of(day1, conventions.DEDICATED_VIP_NODE)) == ['cache']
 
 
 @pytest.mark.asyncio

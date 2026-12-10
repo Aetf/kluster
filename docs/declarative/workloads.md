@@ -291,16 +291,17 @@ per-app number:
 
 -   **Dedicated-VIP workload (hath)**: its row's one raw port at the
     `Dedicated` front, which `expose` declares as a LoadBalancer Service
-    at the dedicated VIP (§1, Exposure) + a claim of its cache volume's
+    at the dedicated VIP's node's own address, shared with `internet-gw`
+    (§1, Exposure) + a claim of its cache volume's
     class (`cloud-block-<row>`, storage.md §6) + strict CPU limits. All
     three pieces are in the one component (architecture.md §3.2), and
     none of them names a node: the volume's entry declares that it
     follows the dedicated VIP, so the volume's node label and the VIP
     are on the same machine by construction. The component declares no
-    egress: rfc-008 §5.4 puts the reserved address on the dedicated
-    node's primary private address, so the client leaves by its node's
-    own address, through the node's masquerading, as every pod on that
-    node does. The cache volume and its claim are `protect=True` and
+    egress: the reserved address is on the dedicated node's primary
+    private address (architecture.md §3.2), so the client leaves by its
+    node's own address, through the node's masquerading, as every pod on
+    that node does. The cache volume and its claim are `protect=True` and
     moved-never-recreated (storage.md §3.3).
 -   **Split-horizon app (immich)**: one set of pods and one name, a
     `Route` of its row that sets both `internet` and `lan`

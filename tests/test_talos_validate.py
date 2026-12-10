@@ -124,10 +124,9 @@ def plain_control_plane() -> str:
 #: Every node shape the component renders, with the inputs the physical stack
 #: gives it, each under the name of a node the fleet renders it for, which is
 #: the node's hostname. A plain control plane is a cloud node with nothing of
-#: its own; the dedicated-VIP control plane carries the secondary private IP
-#: the cloud assigns in the VCN, and, in the day-1 rendering it is applied,
-#: the volume that follows the VIP as well;
-#: the homelab worker states its own address and takes BGP from its gateway.
+#: its own; the dedicated-VIP control plane carries the volume that follows
+#: the VIP; the homelab worker states its own address and takes BGP from its
+#: gateway.
 SHAPES: dict[str, Shape] = {
     'control-plane': Shape(
         'controlplane', conventions.Site.CLOUD, image.CLOUD_PLATFORM, {'hostname': plain_control_plane()}
@@ -136,17 +135,7 @@ SHAPES: dict[str, Shape] = {
         'controlplane',
         conventions.Site.CLOUD,
         image.CLOUD_PLATFORM,
-        {'hostname': conventions.DEDICATED_VIP_NODE, 'secondary_address': str(conventions.VCN_CIDR[42])},
-    ),
-    'dedicated-vip-volume': Shape(
-        'controlplane',
-        conventions.Site.CLOUD,
-        image.CLOUD_PLATFORM,
-        {
-            'hostname': conventions.DEDICATED_VIP_NODE,
-            'secondary_address': str(conventions.VCN_CIDR[42]),
-            'volume': volume_on_the_dedicated_vip_node(),
-        },
+        {'hostname': conventions.DEDICATED_VIP_NODE, 'volume': volume_on_the_dedicated_vip_node()},
     ),
     'homelab-worker': Shape(
         'worker',

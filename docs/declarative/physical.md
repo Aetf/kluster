@@ -54,9 +54,8 @@ Stack outputs (the machine facts other stacks may reference,
 the stack's exports to: `kubeconfig`, `talosconfig`, each cloud
 node's private IP (`node_private_ips`, the name a Talos call gives
 the node, §2), each cloud node's GUA (`node_guas` — with the
-private IPv4s, `vip1_private` and the NLB's two addresses, the
-`internet` pool's members, which `k8s-base` and `apps` read; rfc-007
-§4.4), the worker's GUA (`worker_gua`, derived on every run from the
+private IPv4s and the NLB's two addresses, the `internet` pool's
+members, which `k8s-base` and `apps` read; rfc-007 §4.4), the worker's GUA (`worker_gua`, derived on every run from the
 cluster network's /64 of the site's delegated prefix, which the run
 reads off the gateway, §4, and so
 always present — the worker's own pool in `k8s-base` and a
@@ -73,7 +72,7 @@ VNIC by its OCID alone, and the map is what turns one back into a
 node; a reader takes it through `kluster.lib.stack_vnics`), both
 of the NLB's public addresses (IPv4 and IPv6 — the cluster anchor in
 `dns` carries an A and an AAAA), the
-dedicated-VIP addresses (reserved public + secondary private), the
+dedicated VIP's reserved public address (`vip1`), the
 backup bucket's name and S3 endpoint, the backup keys (one application
 key per scope, `backup_keys`), and each CI overlay member's join
 credential (`ci_zerotier_identity_physical`,
@@ -151,9 +150,14 @@ credential (`ci_zerotier_identity_physical`,
     is the baseline network policy (architecture.md §4.1,
     cluster-infra.md §2).
 -   **Two per-node capabilities, declared apart.** The **dedicated
-    VIP** — a **secondary private IP** on a VNIC plus the **reserved
-    public IP** assigned to it (architecture.md §3.2) — belongs to
-    exactly one node, named by `conventions.DEDICATED_VIP_NODE`.
+    VIP** — the **reserved public IP** assigned to the node's primary
+    private IP, which the program reads off the node's primary VNIC,
+    in place of an ephemeral one (architecture.md §3.2) — belongs to
+    exactly one node, named by `conventions.DEDICATED_VIP_NODE`. A
+    private IP carries one public IP, so that node alone launches with
+    no ephemeral address (`assign_public_ip` false), and the reserved
+    address is pointed at its private IP after the instance, whose
+    update releases any ephemeral one it holds.
     **Block volumes** are a list any node may draw from:
     `conventions.NODE_VOLUMES` gives each one a size and the node it
     attaches to, and its name is its mount — the node mounts it at
@@ -327,7 +331,6 @@ machine_secrets
     `terminated-pod-gc-threshold` (`TERMINATED_POD_GC_THRESHOLD`), held
     above what CronJob history keeps so that a failed run's pods are not
     the first collected;
-    the dedicated-VIP node's secondary private IP on its physical link;
     the **local-path volume** (`/var/mnt/storage`, storage.md §2 — the
     StorageClass's provisioner is k8s-base's, but the directory under
     it is machine config); and on a node a block volume
@@ -682,24 +685,21 @@ machine_secrets
         static hostname, with `auto: off` (the item on node names
         above).
     -   `LinkAliasConfig`, naming the node's one physical link
-        `uplink`, and a `LinkConfig` on that alias — on the two nodes
-        whose machine configuration states an address. The alias's
-        selector is shown physical links alone, so `true` matches each,
-        and an alias with a fixed name takes only where exactly one
+        `uplink`, and a `LinkConfig` on that alias — on the node whose
+        machine configuration states an address, the homelab worker. The
+        alias's selector is shown physical links alone, so `true` matches
+        each, and an alias with a fixed name takes only where exactly one
         matches: a machine with two physical links gets no `uplink`, and
         with its default DHCP off it boots with no address on any link,
-        reachable only on its console. So every node has exactly one
-        physical link, one VNIC per cloud instance and one interface on
-        the worker's domain, and the tests hold both kinds of node to it.
-        The dedicated-VIP node's `LinkConfig` carries the secondary
-        private IP, which OCI assigns to the VNIC without configuring the
-        guest, as a /32, a host route, since the subnet route already
-        arrives with the lease and a second route for the same prefix
-        would conflict. Beside the address, a `DHCPv4Config` keeps the node's
-        lease, since configuring a link switches off Talos' default DHCP,
-        and sends no client identifier (`clientIdentifier: none`), the
-        request a `machine.network.interfaces` entry with `dhcp: true`
-        makes, where the document's own default would be the MAC. The homelab worker's carries its static address with the
+        reachable only on its console. So the worker's domain has exactly
+        one interface (`test_homelab.py`). A cloud instance has exactly
+        one VNIC for the program's own lookups: every lookup of a node's
+        VNIC reads the first VNIC attachment listed
+        (`kluster.components.cloud.nodes`) — today the node's GUA, its
+        VNIC's OCID (`vnic_ids`), and the private IP the reserved address
+        follows — and `test_physical_links.py` holds the program to
+        declaring no second one.
+        The worker's `LinkConfig` carries its static address with the
         VLAN's prefix, which brings the subnet route a lease would have,
         and a default route via the gateway, and no lease. It therefore
         takes Talos' default resolvers, where a cloud node takes the
@@ -788,18 +788,14 @@ machine_secrets
     document, and it does not see what a node checks against its own
     running state on top of the document — at v1.13, the install disk
     in `metal` mode and the kubelet and control-plane image tags.
--   **Two renderings, one configuration.** What a machine boots with is
+-   **One rendering, booted and applied.** What a machine boots with is
     delivered before that machine exists (`user_data`, seed image), so
-    it cannot name anything the cloud assigns to the finished instance:
-    a configuration naming the dedicated-VIP node's secondary private IP
-    would wait on the instance that waits on it. That address arrives on
-    day 1 instead — the configuration applied over apid is the day-0
-    rendering plus the address — and every other node is applied its
-    day-0 rendering unchanged. A node launched before a configuration
-    change booted the older rendering, and the apply is what brings it
-    current. This is also why the chain is two
-    components: day 0 is knowable up front, day 1 needs the address each
-    machine's apid listens on.
+    it names nothing the cloud assigns to the finished instance, and day
+    1 applies every node that same rendering over apid. A node launched
+    before a configuration change booted the older rendering, and the
+    apply is what brings it current. The chain is two components because
+    day 0 is knowable up front and day 1 needs the address each machine's
+    apid listens on.
 -   **Reboot-requiring config changes**: `apply_mode:
     staged_if_needing_reboot`, and CI applies node-serially, so the
     quorum never reboots together.
@@ -835,56 +831,6 @@ machine_secrets
     call depends on the forward it is dialed through, the listener and
     the backends, because the address exists before they do, and no
     input carries that order.
--   **The dedicated-VIP node's Kubernetes address is its lease's.**
-    The kubelet takes, per family, the first of the node's routed
-    addresses inside `machine.kubelet.nodeIP.validSubnets`, in Talos'
-    default order, which compares addresses numerically. The VIP's
-    secondary private address sits on the uplink as a `/32` beside the
-    lease's, so unpinned it would be the node's address whenever OCI
-    assigned it the lower one, and the name day 1 gives the node would
-    match nothing Kubernetes reports. The rendering that adds the
-    secondary address therefore also renders the subnets, in the same
-    function so that one is never rendered without the other: the
-    whole of each family the service subnets give, which is Talos'
-    default, and a negation of the added address (`!<address>/32`). A
-    rendering with no added address sets no `nodeIP` at all.
--   **The dedicated-VIP node's etcd member advertises its lease's
-    address alone.** With `cluster.etcd.advertisedSubnets` set to the
-    node network, Talos advertises every address of the node inside
-    it, the secondary `/32` included, as a peer URL, and the health
-    gate requires each peer-URL host to be one of the control-plane
-    names day 1 gives it (`EtcdControlPlaneNodesAssertion`). The same function that adds the secondary
-    address therefore negates it there too, on a control plane, after
-    the node network: Talos appends the lists of later patches and
-    folds the result in order, so a negation listed ahead of the
-    subnet would remove nothing.
--   **Everything else that reads Talos' node addresses counts the
-    secondary address as the dedicated-VIP node's own**, until rfc-008
-    §5.4 removes it from the link. Talos v1.13 has no setting that
-    keeps one address out of a node's address list. Nothing that
-    advertises the node to Kubernetes or to etcd takes the address, by
-    the two pins above. What does take it:
-    -   the node's `default` address, which Talos writes into
-        `/etc/hosts` beside the hostname;
-    -   the node's discovery member addresses, and so everything built
-        from that list: KubePrism's upstreams on every node, Talos'
-        `discovery` endpoint list and the lists `trustd` and etcd's
-        clients dial from it, and the KubeSpan allowed IPs and endpoint
-        candidates its peers hold for it;
-    -   the `api` and `k8s` certificate SANs, which list every address
-        the node has held since it booted;
-    -   the source a pod on the node is masqueraded to when it calls
-        another node: that call leaves through `kubespan`, which carries
-        no IPv4 address, so the kernel takes the first primary address
-        of the physical link, and the secondary address is added ahead
-        of the lease's. The node's own sockets keep the lease's address,
-        which their route names.
-
-    Each works, as an address the node holds, and each follows the
-    address off the node when it leaves the link; the SANs drop it at
-    the first reboot after that. The item goes with rfc-008 §5.4's
-    slice. Readings and sources:
-    [Aetf/kluster-ops#799](https://github.com/Aetf/kluster-ops/issues/799).
 -   **What fails closed**: a change of the NLB's address leaves every
     certificate naming the old one, and every call fails verification.
     The same change breaks the cluster endpoint in every machine
@@ -1369,7 +1315,7 @@ Cilium and therefore run only after `k8s-base` is up — the gate's place
 in the sequence is
 migration.md §1): LB IPAM pool containing node primary IPs; NLB dual-stack listeners +
 source-preservation semantics; etcd fsync latency on OCI block volumes;
-A1 capacity at creation; reserved-IP↔secondary-private-IP NAT; Cilium's
+A1 capacity at creation; reserved-IP↔primary-private-IP NAT; Cilium's
 MTU, `conventions.KUBESPAN_MTU`, over the KubeSpan underlay; talosctl reaching the homelab node via the NLB's management address (apid
 proxy); the worker's uplink link-local being `conventions.HOMELAB_NODE_LINK_LOCAL`,
 the next hop the gateway routes the `lan` pool's IPv6 VIPs through.

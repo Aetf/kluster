@@ -268,15 +268,19 @@ def test_each_gateways_addresses_are_its_pools(applied: Run) -> None:
         assert spec['infrastructure']['labels'] == {conventions.LB_POOL_LABEL: pool}, name
 
 
-def test_internet_gws_addresses_are_all_in_its_pool(applied: Run) -> None:
-    """An address the pool does not hold is one LB IPAM never allocates, and the Service then holds none."""
+def test_the_internet_pool_is_exactly_internet_gws_addresses(applied: Run) -> None:
+    """An address the pool does not hold is one LB IPAM never allocates, and the Service then holds none.
+
+    Every other front on the pool shares `internet-gw`'s addresses, so the
+    pool holds nothing beside them.
+    """
     (pool,) = [
         it.inputs for it in applied.monitor.of_type(POOL) if it.inputs['metadata']['name'] == conventions.POOL_INTERNET
     ]
     blocks = {block['cidr'].split('/')[0] for block in pool['spec']['blocks']}
     asked = {address['value'] for address in _gateways(applied)[conventions.GATEWAY_INTERNET]['spec']['addresses']}
 
-    assert asked < blocks
+    assert asked == blocks
 
 
 def test_each_gateway_shares_its_addresses_with_other_namespaces_under_a_key_of_its_own(

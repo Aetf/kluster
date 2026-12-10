@@ -94,9 +94,8 @@ async def test_every_node_names_the_installer_of_the_schematic_it_boots(ran: Ins
     # The two classes boot different schematics, or a swap would pass below.
     assert booted['controlplane'].schematic != booted['worker'].schematic
 
-    # Every rendering, the day-1 one the dedicated-VIP node is applied
-    # included: each cloud node, the worker, and that second rendering.
-    assert len(ran.configurations) == len(conventions.CLOUD_NODES) + 2
+    # Every rendering: one per node the program declares.
+    assert len(ran.configurations) == len(conventions.ALL_NODES)
     for configuration in ran.configurations:
         role = str(configuration['machineType'])
         (named,) = installers_named(configuration)

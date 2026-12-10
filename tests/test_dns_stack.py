@@ -209,8 +209,8 @@ def test_the_anchors_live_only_in_the_primary_zone(stack: AppliedPhysical) -> No
 def test_the_vip_anchor_is_declared_and_is_v4_only(stack: AppliedPhysical) -> None:
     """The dedicated VIP has no IPv6 counterpart to publish.
 
-    It is a reserved public IPv4 that OCI 1:1-NATs onto a secondary private
-    address (architecture.md §3.2); no such mechanism exists for v6, so an
+    It is a reserved public IPv4 that OCI 1:1-NATs onto its node's primary
+    private address (architecture.md §3.2); no such mechanism exists for v6, so an
     AAAA here would name an address nothing answers on.
     """
     records = records_of(stack, conventions.ZONE_PRIMARY)

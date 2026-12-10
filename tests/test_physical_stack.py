@@ -1130,15 +1130,15 @@ def apid_sans(configuration: dict[str, Any]) -> set[str]:
 def test_every_address_a_talos_call_dials_is_in_every_control_planes_apid_certificate(ran: Run) -> None:
     """A call verifies apid's certificate against the address it dialed, on whichever control plane answers.
 
-    Every control-plane rendering of the run is read, the configurations the
-    nodes boot with and the one day 1 applies to the dedicated-VIP node alike.
-    The installation gives the balancer an address no other resource holds,
-    so a call dialed anywhere but the balancer fails here.
+    Every control-plane rendering of the run is read, which is what each
+    node boots with and day 1 applies. The installation gives the balancer an
+    address no other resource holds, so a call dialed anywhere but the
+    balancer fails here.
     """
     dialed = set(talos_dialed(ran.recorded))
     assert dialed, 'the run dialed no Talos call'
     control_planes = [it for it in ran.recorded.configurations if it['machineType'] == 'controlplane']
-    assert len(control_planes) > len(conventions.CLOUD_NODES), 'the day-1 rendering is missing'
+    assert len(control_planes) == len(conventions.CLOUD_NODES), 'a control plane rendering is missing'
     for configuration in control_planes:
         assert dialed <= apid_sans(configuration), dialed
 
@@ -1515,9 +1515,9 @@ def test_every_volume_the_program_attaches_is_mounted_by_a_machine_configuration
 
     A volume attached and mounted nowhere leaves the workload that expects the
     preserved dataset writing to the node's own disk instead, and nothing
-    fails at apply. Read off every configuration the run rendered, the second
-    rendering day 1 applies to the dedicated-VIP node included, and each one
-    mounts at most one volume and labels its node with that one.
+    fails at apply. Read off every configuration the run rendered, which is
+    what each node boots with and day 1 applies, and each one mounts at most
+    one volume and labels its node with that one.
     """
     assert conventions.NODE_VOLUMES
     mounted: set[str] = set()

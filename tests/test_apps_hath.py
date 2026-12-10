@@ -31,7 +31,7 @@ import process_sessions
 import pytest
 import pytest_asyncio
 from apps_hath import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, FINAL, IMAGE, SERVE
-from exposure_fronts import FRONTS
+from exposure_fronts import DEDICATED_NODE_ADDRESS, FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
@@ -301,7 +301,7 @@ def test_the_client_listens_on_the_port_its_service_at_the_dedicated_address_for
 
     assert environment(declared)['EXTRA_ARGS'].split() == [f'--port={SERVE.port}']
     assert {(it['containerPort'], it['protocol']) for it in client(declared)['ports']} == {(SERVE.port, 'TCP')}
-    assert service['metadata']['annotations'][LB_IPAM_IPS] == FRONTS.internet.dedicated_vip
+    assert service['metadata']['annotations'][LB_IPAM_IPS] == DEDICATED_NODE_ADDRESS
     assert service['spec']['selector'].items() <= labels.items()
     assert {(it['targetPort'], it['protocol']) for it in service['spec']['ports']} == {(SERVE.port, 'TCP')}
     assert allow['spec']['endpointSelector']['matchLabels'].items() <= labels.items()

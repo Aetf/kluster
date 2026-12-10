@@ -6,8 +6,9 @@ lives in one region, and the same machines terminate public traffic. They are
 spread across availability domains before fault domains, so losing one takes
 neither quorum nor ingress with it.
 
-One of them additionally carries the **dedicated VIP**: a secondary
-private IP and the reserved public IP that OCI 1:1-NATs onto it. Nothing about
+One of them additionally carries the **dedicated VIP**: the reserved public
+IP, which OCI 1:1-NATs onto that node's primary private IP in place of an
+ephemeral one, so every connection the node starts leaves by it. Nothing about
 the node is workload-specific, and a workload that needs the address finds the
 node through scheduling constraints declared beside the workload
 (architecture.md §3.2). Block volumes are a separate capability, attached per
@@ -113,6 +114,15 @@ class NotOneIpv6Address(ValueError):
         super().__init__(f'{node} holds {len(addresses)} IPv6 addresses on its primary VNIC, not one')
         self.node: str = node
         self.addresses: tuple[str, ...] = tuple(addresses)
+
+
+class NotOnePrimaryPrivateIp(ValueError):
+    """A VNIC read back marking other than one private IP primary; `primary` are the ones it marks."""
+
+    def __init__(self, *, vnic_id: str, primary: Sequence[str]) -> None:
+        super().__init__(f'{vnic_id} marks {len(primary)} private IPs primary, not one')
+        self.vnic_id: str = vnic_id
+        self.primary: tuple[str, ...] = tuple(primary)
 
 
 class DedicatedVipStranger(ValueError):
@@ -399,7 +409,11 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
                 ),
                 create_vnic_details=oci.core.InstanceCreateVnicDetailsArgs(
                     subnet_id=subnet_id,
-                    assign_public_ip='true',
+                    # A private IP carries one public IP, and the dedicated
+                    # VIP's node's is the reserved address below, so that node
+                    # takes no ephemeral one; every other node's public
+                    # address is ephemeral and changes with the instance.
+                    assign_public_ip='false' if node == dedicated_vip_node else 'true',
                     assign_ipv6ip=True,
                     display_name=f'{name}-{node}',
                 ),
@@ -451,15 +465,12 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
         # machine today (rfc-002 §10.5).
         self.dedicated_vip = self.instances[dedicated_vip_node]
 
-        # The dedicated VIP: a reserved address, so a node rebuild does not
-        # change it, 1:1-NAT'd onto a secondary private IP that a LoadBalancer
-        # Service can claim and an egress policy can source from.
-        self.secondary_ip = oci.core.PrivateIp(
-            f'{name}-vip1-private',
-            vnic_id=async_output(self._dedicated_vip_vnic_id),
-            display_name=f'{name}-vip1',
-            opts=self.child_opts(),
-        )
+        # The dedicated VIP: a reserved address on the node's primary private
+        # IP, so every pod on the node leaves by it through ordinary
+        # masquerading, and a LoadBalancer Service at the node's own address
+        # is reached at it. The private IP is read through the instance, so
+        # the address is pointed at it only once the instance exists and
+        # holds no public IP of its own.
         self.reserved_ip = oci.core.PublicIp(
             f'{name}-vip1',
             compartment_id=compartment_id,
@@ -468,7 +479,7 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
             # it is deleted itself, so a node rebuild leaves the workload's
             # address where it was.
             lifetime='RESERVED',
-            private_ip_id=self.secondary_ip.id,
+            private_ip_id=async_output(self._dedicated_vip_private_ip),
             display_name=f'{name}-vip1',
             # Identity-bearing: the address is registered with a third party.
             opts=self.child_opts(protect=True),
@@ -523,9 +534,25 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
         placements = await resolve(self._placements)
         return str(placements[position % len(placements)][half])
 
-    async def _dedicated_vip_vnic_id(self) -> str:
-        """The primary VNIC of the node that holds the dedicated VIP."""
-        return await self._primary_vnic_id(self.dedicated_vip)
+    async def _dedicated_vip_private_ip(self) -> str:
+        """The primary private IP of the dedicated VIP's node, the one its primary VNIC marks primary.
+
+        A VNIC reading back with none marked primary, or with more than one,
+        is refused rather than guessed at: the reserved address would follow
+        the guess.
+        """
+        vnic_id = await self._primary_vnic_id(self.dedicated_vip)
+        found = await resolve(
+            oci.core.get_private_ips_output(
+                vnic_id=vnic_id,
+                # Parented for the provider, as the attachment lookup is.
+                opts=pulumi.InvokeOptions(parent=self),
+            )
+        )
+        primary = [str(address.id) for address in found.private_ips if address.is_primary]
+        if len(primary) != 1:
+            raise NotOnePrimaryPrivateIp(vnic_id=vnic_id, primary=primary)
+        return primary[0]
 
     async def _ipv6_address(self, node: str) -> str:
         """The one IPv6 address `node` holds: the GUA its primary VNIC was created with.

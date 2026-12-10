@@ -364,10 +364,10 @@ def _selects_its_own_name(run: Run, name: str) -> bool:
     return selectors[name] == {'matchLabels': {key: name}}
 
 
-def test_the_internet_pool_is_the_node_addresses_the_vip_and_the_balancers_two(applied: Run) -> None:
+def test_the_internet_pool_is_the_node_addresses_and_the_balancers_two(applied: Run) -> None:
     """One single-address block per member, and no other address: a node's public IPv4 is never one.
 
-    The members are what `physical` published under the node, VIP and balancer
+    The members are what `physical` published under the node and balancer
     outputs; the published fixture also carries the nodes' public IPv4s and
     the reserved address, which a pool built from every address would hold.
     """
@@ -375,7 +375,6 @@ def test_the_internet_pool_is_the_node_addresses_the_vip_and_the_balancers_two(a
     expected = {
         *(f'{address}/32' for address in cast('dict[str, str]', published[OUTPUTS.node_private_ips]).values()),
         *(f'{address}/128' for address in cast('dict[str, str]', published[OUTPUTS.node_guas]).values()),
-        f'{published[OUTPUTS.vip1_private]}/32',
         f'{published[OUTPUTS.cluster_endpoint]}/32',
         f'{published[OUTPUTS.cluster_endpoint_v6]}/128',
     }
@@ -450,7 +449,6 @@ def test_what_the_operator_defines_waits_for_the_chart(applied: Run) -> None:
         (OUTPUTS.node_guas, None, False, conventions.POOL_INTERNET),
         (OUTPUTS.node_private_ips, {}, False, conventions.POOL_INTERNET),
         (OUTPUTS.cluster_endpoint_v6, '203.0.113.10', False, conventions.POOL_INTERNET),
-        (OUTPUTS.vip1_private, {}, False, conventions.POOL_INTERNET),
         # Unset until the bring-up reads it off the worker's advertisement.
         (OUTPUTS.worker_gua, None, False, conventions.POOL_WORKER),
         (OUTPUTS.worker_gua, '192.168.70.10', False, conventions.POOL_WORKER),
@@ -460,7 +458,6 @@ def test_what_the_operator_defines_waits_for_the_chart(applied: Run) -> None:
         'guas-absent',
         'node-ips-elided',
         'balancer-v6-wrong-family',
-        'vip-elided',
         'worker-gua-absent',
         'worker-gua-wrong-family',
     ],

@@ -528,13 +528,13 @@ replacement: §3.6, and §3.7 where no member is left.
 
     The program has no delete-first path for the node holding the
     **dedicated VIP**. A targeted destroy of that instance reaches its
-    dependents: the secondary private IP and, through it, the reserved
-    public IP. That address is protected because it is
-    identity-bearing, and lifting that protection to let the destroy
+    dependent, the reserved public IP, whose `private_ip_id` is the
+    instance's primary private IP. That address is protected because it
+    is identity-bearing, and lifting that protection to let the destroy
     through deletes it. OCI keeps a reserved IP whose private IP is
-    deleted, unassigned, so both paths below keep the address and
-    re-point it with one update of its `private_ip_id`
-    (`components/cloud/nodes.py`).
+    deleted, unassigned, and the primary private IP goes with the
+    instance, so both paths below keep the address and re-point it with
+    one update of its `private_ip_id` (`components/cloud/nodes.py`).
 
     Facts that shape both paths:
 
@@ -559,8 +559,8 @@ replacement: §3.6, and §3.7 where no member is left.
         backends name the instance or its GUA. A node carrying a
         **block volume** has it attached again by the program
         (declarative/physical.md §6). On the dedicated VIP's node the
-        secondary private IP lives on the instance's VNIC, and the
-        reserved IP's `private_ip_id` names it. The day-1 chain names
+        reserved IP's `private_ip_id` names the instance's primary
+        private IP, read off its primary VNIC. The day-1 chain names
         each node by its private address. A changed `node` updates the
         `Bootstrap` in state and bootstraps nothing: the pinned
         provider's update writes the plan into state and calls no node
@@ -618,29 +618,27 @@ replacement: §3.6, and §3.7 where no member is left.
     stack.
 
     On the dedicated VIP's node the targets add the
-    `oci:Core/privateIp:PrivateIp` and the `oci:Core/publicIp:PublicIp`
-    under `kluster:cloud:CloudNodes`, and the
-    `oci:Core/volumeAttachment:VolumeAttachment` under
+    `oci:Core/publicIp:PublicIp` under `kluster:cloud:CloudNodes`, and
+    the `oci:Core/volumeAttachment:VolumeAttachment` under
     `kluster:cloud:NodeVolume`: the pattern gains
-    `|::kluster:cloud:CloudNodes\$oci:Core/(privateIp:PrivateIp|publicIp:PublicIp)::|::kluster:cloud:NodeVolume\$oci:Core/volumeAttachment:VolumeAttachment::`
-    and the count is `$((4 + S))`. The refresh drops what reads back
-    without an ID: the instance and, on that node, the secondary private
-    IP and the attachment, the attachment whatever its `protect`
-    (declarative/physical.md §6, whose fallback applies if it stays).
-    The reserved IP stays, its `private_ip_id` reading empty. The
-    backends stay as well, because OCI keeps the backends of a
-    terminated instance. The preview plans the creates of what the
-    refresh dropped, the replacement of each of the node's backends, the
-    reserved IP's one update on that node, and changes to the day-1
-    resources that name the node's address. Any other plan, the volume
+    `|::kluster:cloud:CloudNodes\$oci:Core/publicIp:PublicIp::|::kluster:cloud:NodeVolume\$oci:Core/volumeAttachment:VolumeAttachment::`
+    and the count is `$((3 + S))`. The refresh drops what reads back
+    without an ID: the instance and, on that node, the attachment,
+    whatever its `protect` (declarative/physical.md §6, whose fallback
+    applies if it stays). The reserved IP stays, its `private_ip_id`
+    reading empty. The backends stay as well, because OCI keeps the
+    backends of a terminated instance. The preview plans the creates of
+    what the refresh dropped, the replacement of each of the node's
+    backends, on that node the reserved IP's one update naming the new
+    instance's primary private IP, and changes to the day-1 resources
+    that name the node's address. Any other plan, the volume
     itself above all, is a diff nobody expected, and nothing is applied
     until it has been read. The `up` ends on the Talos health gate,
     every node named. **The deploy chain follows it, dispatched as at
     the end of §3.4**: `plan-physical` finds no diff, `up-physical` is
     skipped, and `up-k8s-base` and `up-apps` run. OCI picks a
     re-created instance's addresses again, so the node's entries in the
-    `node_private_ips` and `node_guas` outputs move, and on the
-    dedicated VIP's node the `vip1_private` output besides (§3.5).
+    `node_private_ips` and `node_guas` outputs move (§3.5).
     `k8s-base` reads them for the `internet` pool's blocks and the
     Gateways' addresses (`components/cilium`), and `apps` for the
     addresses of the Services the balancer fronts (`components/apps`),
@@ -1021,9 +1019,9 @@ replacement: §3.6, and §3.7 where no member is left.
         opening the cluster.
 
     **What is lost, and created again.** The three instances with their
-    boot volumes; the balancer's backends; the VIP's secondary private
-    IP, whose address OCI picks again, so the `vip1_private` output
-    moves and `k8s-base` reads the new one at its first `up`; the
+    boot volumes and their primary private IPs, whose addresses OCI
+    picks again, so the `node_private_ips` output moves and `k8s-base`
+    reads the new one at its first `up`; the balancer's backends; the
     volume's attachment; the worker's image, disk, seed and domain, by
     §3.2's form; and the day-1 chain, one `ConfigurationApply` per node,
     the `Bootstrap` and the `Kubeconfig`, so that a fresh etcd is
@@ -1259,13 +1257,12 @@ replacement: §3.6, and §3.7 where no member is left.
     forward only.
 
     **Step 4: the state records the loss.** `drill rebuild 4` refreshes,
-    running the program, the three instances, the secondary private IP,
-    the reserved IP, the attachment, and each node's backend in each of
-    the backend sets (§3.1), once its list holds that count. Readings:
-    the instances, the secondary private IP and the attachment leave
-    state; the reserved IP stays, its `private_ip_id` empty; the
-    backends stay, because OCI keeps the backends of a terminated
-    instance, and step 5 replaces them; an attachment that stays takes
+    running the program, the three instances, the reserved IP, the
+    attachment, and each node's backend in each of the backend sets
+    (§3.1), once its list holds that count. Readings: the instances and
+    the attachment leave state; the reserved IP stays, its
+    `private_ip_id` empty; the backends stay, because OCI keeps the
+    backends of a terminated instance, and step 5 replaces them; an attachment that stays takes
     the fallback of declarative/physical.md §6. The refresh runs the
     program to its end with no control plane in existence.
 
@@ -1274,10 +1271,10 @@ replacement: §3.6, and §3.7 where no member is left.
     checks the same plan against the scope, and applies it with the same
     replacements once the check finds no planned step outside the scope.
     The check reads only what a preview that succeeded returned, so a
-    failed preview is no reading. The plan holds eleven creates: the
-    three instances, the secondary private IP, the attachment and the
-    six resources of the day-1 chain; one update, the reserved IP's
-    `private_ip_id`; replacements of every backend and of the worker's
+    failed preview is no reading. The plan holds ten creates: the three
+    instances, the attachment and the six resources of the day-1 chain;
+    one update, the reserved IP's `private_ip_id`, naming the new `cp1`'s
+    primary private IP; replacements of every backend and of the worker's
     image, disk, seed and domain; and the stack's outputs. Anything
     else, the node volume above all, is a diff nobody expected, and
     nothing is applied until it has been read: a plan with a step
@@ -1767,7 +1764,7 @@ replacement: §3.6, and §3.7 where no member is left.
         For one node the block is §3.1's as it stands. For two, `<node>`
         in the pattern of `T` is written as a group of the two names,
         `(cp2|cp3)`, in both of its places, and the refresh's count is
-        `$((2 * (1 + S)))`, or `$((5 + 2 * S))` where one of them is the
+        `$((2 * (1 + S)))`, or `$((4 + 2 * S))` where one of them is the
         dedicated VIP's node, whose pattern gains what §3.1 adds there. A
         node whose instance a §3.1 recovery already dropped from state
         takes no refresh, and the same `up` creates it. The chain that
@@ -1943,7 +1940,7 @@ replacement: §3.6, and §3.7 where no member is left.
             `up`, with the peak recorder around them, in one refresh,
             its pattern and count written for them as §3.6's step 8
             writes them for two nodes: `$((n * (1 + S)))` for `n` nodes,
-            three more where one of them is the dedicated VIP's node. Its
+            two more where one of them is the dedicated VIP's node. Its
             `kub delete node` cannot run, with no API to answer it, so
             the Node object of each such node comes back with the
             snapshot, under the name the new machine registers with. The

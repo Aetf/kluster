@@ -2,8 +2,8 @@
 
 The properties asserted here are the ones a later `pulumi diff` cannot show
 because they are structural -- that no two nodes share an availability
-domain, for instance, that the dedicated VIP is attached to a secondary
-private IP of its node rather than to the node's own address, that every port the
+domain, for instance, that the dedicated VIP is attached to its node's
+primary private IP, which carries no ephemeral address beside it, that every port the
 balancer forwards answers on both of its addresses, or that moving a
 management port renames nothing that state or the balancer keys on.
 """
@@ -40,6 +40,7 @@ from kluster.components.cloud.nodes import (
     NodeLoadBalancer,
     NoPublicAddress,
     NotOneIpv6Address,
+    NotOnePrimaryPrivateIp,
     management_ports,
     user_data,
 )
@@ -69,6 +70,16 @@ def gua_of(vnic_id: str) -> str:
     """
     interface = int.from_bytes(hashlib.sha256(vnic_id.encode()).digest()[:8])
     return str(GUA_PREFIX.network_address + interface)
+
+
+def primary_of(vnic_id: str) -> str:
+    """The primary private IP the account reads back for a VNIC: one of its own, so a lookup that crossed nodes shows."""
+    return f'ocid1.privateip.oc1.phx.{vnic_id}.primary'
+
+
+def secondary_of(vnic_id: str) -> str:
+    """A secondary private IP on the same VNIC, listed ahead of the primary so a lookup that ignored the flag picks it."""
+    return f'ocid1.privateip.oc1.phx.{vnic_id}.secondary'
 
 
 #: The instance id the mock answers the dedicated VIP's node with.
@@ -105,7 +116,10 @@ class Oci(Recorder):
     """What the account reads back: the balancer's addresses, the node's VNIC, and the region's domains."""
 
     def __init__(
-        self, availability_domains: list[str] = AVAILABILITY_DOMAINS, ipv6_addresses: list[str] | None = None
+        self,
+        availability_domains: list[str] = AVAILABILITY_DOMAINS,
+        ipv6_addresses: list[str] | None = None,
+        marked_primary: int = 1,
     ) -> None:
         super().__init__()
         #: The ADs the region offers, which a case narrows to stand in for a
@@ -116,6 +130,9 @@ class Oci(Recorder):
         self.ipv6_addresses: list[str] | None = ipv6_addresses
         #: Otherwise each VNIC's one GUA (`gua_of`), as each VNIC read it back.
         self.guas: dict[str, str] = {}
+        #: How many private IPs each VNIC marks primary, beside its one
+        #: secondary, where a case stands in for a VNIC that does not mark one.
+        self.marked_primary: int = marked_primary
 
     def computed(self, args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
         if args.typ == 'oci:NetworkLoadBalancer/networkLoadBalancer:NetworkLoadBalancer':
@@ -133,6 +150,15 @@ class Oci(Recorder):
                 gua = self.guas.setdefault(vnic_id, gua_of(vnic_id))
                 held = [gua] if self.ipv6_addresses is None else self.ipv6_addresses
                 return {'ipv6addresses': held}
+            case 'oci:Core/getPrivateIps:getPrivateIps':
+                vnic_id = str(cast('dict[str, Any]', args.args)['vnicId'])
+                primaries = [primary_of(vnic_id) + '-again' * count for count in range(self.marked_primary)]
+                return {
+                    'privateIps': [
+                        {'id': secondary_of(vnic_id), 'isPrimary': False},
+                        *({'id': primary, 'isPrimary': True} for primary in primaries),
+                    ]
+                }
             case 'oci:Identity/getAvailabilityDomains:getAvailabilityDomains':
                 return {'availabilityDomains': [{'name': name} for name in self.availability_domains]}
             case 'oci:Identity/getFaultDomains:getFaultDomains':
@@ -362,15 +388,41 @@ def test_user_data_is_standard_base64_of_the_utf8_bytes() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_vip_is_on_a_secondary_private_ip_of_its_node(nodes: CloudNodes) -> None:
-    """Pointing it at the node's primary address would tie it to the node.
+async def test_the_vip_is_the_primary_private_ip_of_its_node_which_launches_without_an_ephemeral_one(
+    monitor: Oci, nodes: CloudNodes
+) -> None:
+    """Every pod on the node leaves by the reserved address, and a Service at the node's own address is reached there.
 
-    The public address is mapped onto a second private IP on the VIP node's
-    own VNIC, which a LoadBalancer Service can claim and an egress policy can
-    source from, rather than onto the address the node itself answers on.
+    The address is mapped onto the private IP the node's primary VNIC marks
+    primary, read off that node's own VNIC; and since a private IP carries
+    one public IP, that node alone launches without an ephemeral one, which
+    OCI would refuse the reserved address beside.
     """
-    assert await nodes.secondary_ip.vnic_id.future() == vnic_of(VIP_NODE_ID)
-    assert await nodes.reserved_ip.private_ip_id.future() == await nodes.secondary_ip.id.future()
+    assert await nodes.reserved_ip.private_ip_id.future() == primary_of(vnic_of(VIP_NODE_ID))
+    launched_bare = {
+        node
+        for node in nodes.instances
+        if monitor.inputs_of(f'kluster-{node}', INSTANCE)['createVnicDetails']['assignPublicIp'] == 'false'
+    }
+    assert launched_bare == {'cp1'}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('marked', [0, 2], ids=['none', 'two'])
+async def test_a_vnic_without_exactly_one_primary_private_ip_is_refused(marked: int) -> None:
+    """Guessing would point the reserved address at a private IP the node may not answer on."""
+    _ = await run_with(Oci(marked_primary=marked), stack='physical')
+    nodes = build_nodes(await placements())
+
+    with pytest.raises(ValueError) as failed:
+        _ = await nodes.reserved_ip.private_ip_id.future()
+    # The output fails with the SDK's exception around the program's own,
+    # which names the dedicated VIP's node's VNIC and what it marks primary.
+    refusal = root_of(failed.value, NotOnePrimaryPrivateIp)
+    assert refusal.vnic_id == vnic_of(VIP_NODE_ID)
+    assert len(refusal.primary) == marked
+    # And the run fails on it, as the deployment would.
+    assert await the_run_failed_with(NotOnePrimaryPrivateIp) is refusal
 
 
 @pytest.mark.asyncio
@@ -407,8 +459,8 @@ async def test_a_vnic_lookup_the_engine_declines_leaves_the_vip_unknown_rather_t
 
     nodes = build_nodes(order)
 
-    assert await nodes.secondary_ip.vnic_id.is_known() is False
-    assert await nodes.secondary_ip.display_name.is_known() is True
+    assert await nodes.reserved_ip.private_ip_id.is_known() is False
+    assert await nodes.reserved_ip.display_name.is_known() is True
 
 
 def balancer_rows() -> list[Forwarded]:

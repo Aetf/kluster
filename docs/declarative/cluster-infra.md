@@ -23,8 +23,7 @@ that speaks the k8s API, consumed by `apps`.
     name in `conventions.PHYSICAL_OUTPUTS`, and they are of two kinds.
     The addresses the pools are made of: for the `internet` pool, each
     cloud node's primary private IPv4 (`node_private_ips`), each node's
-    GUA (`node_guas`), the dedicated VIP's secondary private address
-    (`vip1_private`) and the balancer's public IPv4 and IPv6
+    GUA (`node_guas`) and the balancer's public IPv4 and IPv6
     (`cluster_endpoint`, `cluster_endpoint_v6`), and for the worker's
     own pool, the worker's GUA (`worker_gua`), each read so that
     anything but an address of its family stops the run naming the
@@ -981,9 +980,9 @@ All decided behavior from architecture.md §3, expressed as config:
     it.
 -   **LB IPAM**: three `CiliumLoadBalancerIPPool`s — `internet` (the
     on-the-wire node addresses: the three primary **private** IPv4s +
-    the v6 GUAs + the dedicated-VIP node's secondary private IP — OCI
-    1:1-NATs a node's public v4 to its private one, so a node's public
-    v4 literal would never match (architecture.md §3.2) — and the
+    the v6 GUAs — OCI 1:1-NATs a node's public v4 to its private one,
+    the dedicated VIP's reserved address included, so a node's public v4
+    literal would never match (architecture.md §3.2) — and the
     balancer's public IPv4 and IPv6, a class of its own that no arriving
     traffic carries and that answers, on the caller's own node, a
     connection that starts in the cluster; all from physical outputs,
@@ -1063,15 +1062,16 @@ All decided behavior from architecture.md §3, expressed as config:
     `lbipam.cilium.io/ips`, and carrying in `spec.infrastructure` the
     labels and annotations it copies onto that Service, the pool label
     among them — `internet-gw` (the `internet` pool's node members and
-    the balancer's two addresses, never the dedicated VIP), `lan-gw` (the
+    the balancer's two addresses), `lan-gw` (the
     `lan` pool's default VIP, which the homelab worker announces), and
     `media-gw` (same shape as `lan-gw` on a **second,
     dedicated `lan`-pool VIP** — a `conventions` literal, because
     the UDM firewall's IoT→media allow names it,
     physical/gateway.md §4.2). **Each shares its addresses with the
     census's raw Services on its front**: `internet-gw` with the
-    `Balancer` ports', under `lbipam.cilium.io/sharing-key` set to the
-    pool's name, and `lan-gw` and `media-gw` with the home ports' at
+    `Balancer` ports' and the `Dedicated` ports', whose one address is
+    the dedicated VIP's node's own, under `lbipam.cilium.io/sharing-key`
+    set to the pool's name, and `lan-gw` and `media-gw` with the home ports' at
     their VIP, each under its own name as the key, so a raw home port
     adds no address and is never handed the other VIP. Every side of a
     share carries `lbipam.cilium.io/sharing-cross-namespace` set to `*`,

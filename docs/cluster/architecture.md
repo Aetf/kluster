@@ -216,10 +216,10 @@ Mechanics every pool shares:
     select the same pods; `internet-gw`'s Service is on those addresses
     and selects nothing, so a `Local` Service beside it would never be
     allocated (rfc-007 §4.4). The same holds at a Gateway's VIP, so a raw
-    port there takes `Cluster` too. `externalTrafficPolicy: Local` (client
-    IP preserved, no extra hop) is left to a Service that holds an address
-    alone — the dedicated VIP — and there only when its backends are pinned
-    to the VIP-owning node.
+    port there takes `Cluster` too, and so does a raw port at the
+    dedicated node's own address, which `internet-gw` holds as well
+    (§3.2). `externalTrafficPolicy: Local` (client IP preserved, no extra
+    hop) is open only to a Service that holds its addresses alone.
 
 ### 3.2 The internet side: NLB in front, primary IPs underneath
 
@@ -342,22 +342,20 @@ Caveats accepted knowingly, each with a cheap fallback:
 **Dedicated VIPs for same-IP workloads (hath).** Some protocols require
 inbound and *outbound* on one stable IP — no NLB can satisfy that
 (nothing can source traffic from the NLB's address). For these the
-`internet` pool carries a further address class: an OCI **reserved
-public IP** ($0, region-scoped, instance-independent) 1:1-NAT'd by OCI
-to a **secondary private IP** on the dedicated node's VNIC
+dedicated node's public address is an OCI **reserved public IP** ($0,
+region-scoped, instance-independent), 1:1-NAT'd by OCI to that node's
+**primary private IP** in place of an ephemeral one
 (`kluster.components.cloud.nodes`). Inbound: the workload's
-LoadBalancer Service requests that private IP from the pool — an
-ordinary Service, which `expose` declares for a raw port at the
-`Dedicated` front. Outbound is ordinary masquerading, with no Cilium
-feature involved, so the Egress Gateway stays off (§2.2: it needs BPF
-masquerading): rfc-008 §5.4 moves the reserved IP onto the dedicated
-node's primary private IP, in a `physical` change of its own made at
-hath's migration, so every pod on that node leaves through it, and
-hath's Service then claims the node's own address, already an
-`internet` pool member. hath is the only current user, and it is held
-to the dedicated node by its cache volume, which follows the dedicated
-VIP (`conventions.FOLLOWS_DEDICATED_VIP`). Bootstrap verification: the
-reserved-IP↔secondary-private-IP NAT semantics.
+LoadBalancer Service requests the node's own address, already an
+`internet` pool member that `internet-gw` holds, under `internet-gw`'s
+sharing key — an ordinary Service, which `expose` declares for a raw
+port at the `Dedicated` front. Outbound is ordinary masquerading, with
+no Cilium feature involved, so the Egress Gateway stays off (§2.2: it
+needs BPF masquerading): every pod on that node leaves through the
+reserved address. hath is the only current user, and it is held to the
+dedicated node by its cache volume, which follows the dedicated VIP
+(`conventions.FOLLOWS_DEDICATED_VIP`). Bootstrap verification: the
+reserved-IP↔primary-private-IP NAT semantics.
 
 **The management plane rides the same NLB**: listeners for 6443
 (kube-apiserver) and 50000 (Talos apid) across the three CP nodes give
@@ -556,7 +554,7 @@ questions: *which Gateway* is three peer fields, `internet`, `lan` and
 | --- | --- | --- | --- |
 | By name, HTTPS (`Route`: blog, authelia, immich) | HTTPRoute → `internet-gw` (via NLB), with the row's gate | HTTPRoute → `lan-gw`, ungated; a bare label redirects to the name | HTTPRoute → `media-gw`, the IoT-reachable VIP (§3.4) |
 | A website's apex (`Apex`: the blog) | HTTPRoute → `internet-gw`'s apex listener | — | — |
-| Raw TCP/UDP (`Port`: syncthing 22000, hath, qbittorrent's peer port) | LoadBalancer Service at its front: the NLB (+ its listener, `physical`'s), the dedicated VIP (+ its wave's egress mechanism, §3.2), or the worker's own address behind the site's forward | LoadBalancer Service at `lan-gw`'s VIP, sharing it | LoadBalancer Service at `media-gw`'s VIP, sharing it |
+| Raw TCP/UDP (`Port`: syncthing 22000, hath, qbittorrent's peer port) | LoadBalancer Service at its front: the NLB (+ its listener, `physical`'s), the dedicated node's own address, shared with `internet-gw` (§3.2), or the worker's own address behind the site's forward | LoadBalancer Service at `lan-gw`'s VIP, sharing it | LoadBalancer Service at `media-gw`'s VIP, sharing it |
 
 A `Passthrough` row, TLS the pod terminates on 443 by name, is refused:
 Cilium drops a passthrough listener together with the zone's wildcard

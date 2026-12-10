@@ -5,8 +5,9 @@ cluster PKI, a machine configuration per node, the configuration apply, the
 one-time bootstrap of the first control plane, the kubeconfig and client
 configuration, and the health check that gates everything downstream.
 `TalosCluster` is day 0, what a machine boots with and so knowable before the
-machine exists; `TalosDay1` is what needs a running machine's apid
-(declarative/physical.md §2, "Two renderings, one configuration"). Day 2 is
+machine exists; `TalosDay1` is what needs a running machine's apid, and it
+applies each node the configuration that node boots with
+(declarative/physical.md §2, "One rendering, booted and applied"). Day 2 is
 `talosctl`, outside this program (declarative/physical.md §2).
 
 A node's configuration is a list of patches rendered from Python dicts as
@@ -65,19 +66,6 @@ class TalosNode:
     #: node that takes none. It has no default: a row that lost it would boot a
     #: node that refuses its peer's session, and nothing else would object.
     bgp_peer: pulumi.Input[str] | None
-
-
-@dataclass(frozen=True, kw_only=True)
-class NodeAddresses:
-    """The addresses `TalosDay1` reaches one running node by, beside its name in the cluster's `nodes`."""
-
-    #: The address the node is *named* by in every call, one it holds on an
-    #: interface (`TalosDay1`).
-    address: pulumi.Input[str]
-    #: An extra address to put on the node's physical link (the node's
-    #: dedicated VIP), applied over apid and never booted with
-    #: (`TalosCluster.configuration`).
-    secondary_address: pulumi.Input[str] | None = None
 
 
 #: What the kubelet keeps outside the pods' control group on every node
@@ -593,52 +581,6 @@ def uplink_alias_document() -> dict[str, Any]:
     return {'apiVersion': 'v1alpha1', 'kind': 'LinkAliasConfig', 'name': UPLINK, 'selector': {'match': 'true'}}
 
 
-def kubelet_node_ip_patch(excluded: Sequence[str]) -> dict[str, Any]:
-    """Keep the kubelet's node address off each of `excluded`, each an IPv4 address.
-
-    The subnets are the whole of each family the service subnets give, the
-    set Talos takes when the field is unset (`nodeip_config.go`), and a host
-    negation of each excluded address, so the candidates are exactly the
-    default's less those (declarative/physical.md §2, "The dedicated-VIP
-    node's Kubernetes address is its lease's").
-    """
-    admitted = [str(type(subnet)((0, 0))) for subnet in SERVICE_SUBNETS]
-    negated = [f'!{address}/32' for address in excluded]
-    return {'machine': {'kubelet': {'nodeIP': {'validSubnets': [*admitted, *negated]}}}}
-
-
-def etcd_advertised_patch(excluded: Sequence[str]) -> dict[str, Any]:
-    """Keep each of `excluded` out of the addresses a control plane's etcd member advertises.
-
-    The patch carries the negations alone and has to follow the patch that
-    names the node network: Talos appends a later patch's list to the
-    earlier one's and folds the result in order (`controllers/etcd/spec.go`;
-    declarative/physical.md §2, "The dedicated-VIP node's etcd member
-    advertises its lease's address alone").
-    """
-    return {'cluster': {'etcd': {'advertisedSubnets': [f'!{address}/32' for address in excluded]}}}
-
-
-def secondary_address_documents(address: str, *, role: Role) -> list[dict[str, Any]]:
-    """Put an extra address on the node's physical link, and keep the kubelet and etcd off it.
-
-    The address goes on as a /32 beside the node's lease, which a
-    `DHCPv4Config` keeps, since a link document switches off Talos' default
-    DHCP. The kubelet's exclusion, and on a control plane etcd's, are
-    rendered here so that the address is never added without them
-    (architecture.md §3.2; declarative/physical.md §2).
-    """
-    documents = [
-        uplink_alias_document(),
-        {'apiVersion': 'v1alpha1', 'kind': 'LinkConfig', 'name': UPLINK, 'addresses': [{'address': f'{address}/32'}]},
-        {'apiVersion': 'v1alpha1', 'kind': 'DHCPv4Config', 'name': UPLINK, 'clientIdentifier': 'none'},
-        kubelet_node_ip_patch([address]),
-    ]
-    if role == 'controlplane':
-        documents.append(etcd_advertised_patch([address]))
-    return documents
-
-
 @dataclass(frozen=True)
 class StaticAddress:
     """A node's own addressing on a network that will not hand it out.
@@ -707,7 +649,6 @@ def patches(
     cert_sans: Sequence[str] = (),
     secretbox_secret: str | None = None,
     static_address: StaticAddress | None = None,
-    secondary_address: str | None = None,
     bgp_peer: str | None = None,
     volume: str | None = None,
 ) -> list[str]:
@@ -722,8 +663,7 @@ def patches(
     worker does not render. `volume` is the node volume attached to the node,
     if any. `bgp_peer` is a subnet, who may open a BGP session with the node.
     `static_address` is the node's own address where no platform assigns
-    one, and `secondary_address` one more beside its lease; no node has both,
-    and a node with neither is configured by its lease.
+    one; a node without it is configured by its lease.
     """
     documents: list[Mapping[str, Any]] = [
         node_patch(site),
@@ -743,8 +683,6 @@ def patches(
         documents.append(blockio_patch([]))
     if static_address is not None:
         documents += static_address_documents(static_address)
-    if secondary_address is not None:
-        documents += secondary_address_documents(secondary_address, role=role)
     if volume is not None:
         documents.append(node_volume_document(volume))
     extra = [
@@ -831,29 +769,7 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
 
     # -- configuration ------------------------------------------------------
 
-    def configuration(
-        self,
-        node: str,
-        *,
-        secondary_address: pulumi.Input[str] | None = None,
-    ) -> pulumi.Output[machine.GetConfigurationResult]:
-        """One node's machine configuration, optionally with an extra address.
-
-        Without `secondary_address` this is what the machine boots with,
-        rendered once. With one it is a second rendering that also puts that
-        address on the node's physical link, to be applied over apid
-        (declarative/physical.md §2, "Two renderings, one configuration").
-        """
-        if secondary_address is None:
-            return self.configurations[node]
-        return self._render(node, secondary_address=secondary_address)
-
-    def _render(
-        self,
-        node: str,
-        *,
-        secondary_address: pulumi.Input[str] | None = None,
-    ) -> pulumi.Output[machine.GetConfigurationResult]:
+    def _render(self, node: str) -> pulumi.Output[machine.GetConfigurationResult]:
         return machine.get_configuration_output(
             cluster_name=self.cluster_name,
             cluster_endpoint=self._endpoint,
@@ -862,11 +778,11 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
             talos_version=self._talos_version,
             # The patches read outputs, the installer and the management
             # address among them, so they are computed in an `async_output`.
-            config_patches=async_output(partial(self._patches, node, secondary_address)),
+            config_patches=async_output(partial(self._patches, node)),
             opts=pulumi.InvokeOutputOptions(parent=self),
         )
 
-    async def _patches(self, node: str, secondary_address: pulumi.Input[str] | None) -> list[str]:
+    async def _patches(self, node: str) -> list[str]:
         it = self.nodes[node]
         return patches(
             installer=str(await resolve(it.installer)),
@@ -877,7 +793,6 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
             cert_sans=[str(await resolve(self.management_address))],
             secretbox_secret=await self._secretbox_secret() if it.role == 'controlplane' else None,
             static_address=STATIC_ADDRESSES.get(node),
-            secondary_address=await _resolved_one(secondary_address),
             bgp_peer=await _resolved_one(it.bgp_peer),
             volume=self._volumes.get(node),
         )
@@ -921,11 +836,11 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
 
     :param cluster: the PKI and the day-0 configuration, whose management
         address every call is dialed at.
-    :param addresses: node name to the addresses of that running node
-        (`NodeAddresses`), keyed by exactly the names of the cluster's
-        `nodes`: every node needs one, since a cluster is not healthy because
-        the nodes somebody listed are, and a name the cluster does not have
-        is refused.
+    :param addresses: node name to the address that running node is named
+        by in every call, one it holds on an interface, keyed by exactly the
+        names of the cluster's `nodes`: every node needs one, since a cluster
+        is not healthy because the nodes somebody listed are, and a name the
+        cluster does not have is refused.
     :param forward: what carries a call from the management address to apid:
         the listener on 50000 and the backends behind it. Every call here
         depends on them explicitly: the management address exists before
@@ -938,7 +853,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         name: str,
         *,
         cluster: TalosCluster,
-        addresses: Mapping[str, NodeAddresses],
+        addresses: Mapping[str, pulumi.Input[str]],
         forward: Sequence[pulumi.Resource],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -955,13 +870,9 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         endpoint = cluster.management_address
         forward = list(forward)
 
-        # The current day-0 rendering plus the secondary address, which exists
-        # only now; the apply also brings current a node that booted an older
-        # rendering.
-        self.configurations = {
-            node: cluster.configuration(node, secondary_address=self._addresses[node].secondary_address)
-            for node in cluster.nodes
-        }
+        # The current day-0 rendering, which the apply also brings current on
+        # a node that booted an older one.
+        self.configurations = dict(cluster.configurations)
 
         # Every `_client_configuration_input` below is part of the workaround
         # layer at the end of this module.
@@ -975,7 +886,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         for node in cluster.nodes:
             applied = machine.ConfigurationApply(
                 f'{name}-{node}-config',
-                node=self._addresses[node].address,
+                node=self._addresses[node],
                 endpoint=endpoint,
                 client_configuration=client_configuration,
                 machine_configuration_input=self.configurations[node].machine_configuration,
@@ -997,7 +908,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         # a second control plane would try to start a second etcd cluster.
         self.bootstrap = machine.Bootstrap(
             f'{name}-bootstrap',
-            node=self._addresses[first].address,
+            node=self._addresses[first],
             endpoint=endpoint,
             client_configuration=client_configuration,
             opts=self.child_opts(depends_on=[*forward, self.applies[first]]),
@@ -1009,7 +920,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         # resource takes (`conventions.cluster.KUBECONFIG_ALERT_MARGIN`).
         self.kubeconfig_source = Kubeconfig(
             f'{name}-kubeconfig',
-            node=self._addresses[first].address,
+            node=self._addresses[first],
             endpoint=endpoint,
             client_configuration=_client_configuration_input(generated, KubeconfigClientConfigurationArgs),
             certificate_renewal_duration=_go_duration(conventions.KUBECONFIG_RENEWAL),
@@ -1051,7 +962,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         return str(raw)
 
     async def _addresses_of(self, nodes: Sequence[str]) -> list[str]:
-        return await _resolved([self._addresses[node].address for node in nodes])
+        return await _resolved([self._addresses[node] for node in nodes])
 
     # -- outputs ------------------------------------------------------------
 

@@ -521,7 +521,8 @@ class Fronts:
 
     internet: InternetPoolMembers
     """The `internet` pool's members: the node addresses and the balancer's
-    two for a `Balancer` front, the dedicated VIP's for a `Dedicated` one."""
+    two for a `Balancer` front, the dedicated VIP's node's private address for
+    a `Dedicated` one."""
     worker_gua: pulumi.Input[str]
     """The worker's GUA, beside its IPv4, for a `SiteForward` front."""
     zone_ids: pulumi.Input[Mapping[str, str]]
@@ -551,11 +552,15 @@ def _front(row: Port, gateway: str, fronts: Fronts) -> _Front:
                     sharing=sharing_annotations(gateway),
                 )
             case Dedicated():
+                # The node's own address, which `internet-gw` already holds,
+                # so the Service shares it under the Gateway's key.
                 return _Front(
                     pool=conventions.POOL_INTERNET,
-                    addresses=pulumi.Output.from_input(fronts.internet.dedicated_vip).apply(lambda vip: [vip]),
+                    addresses=pulumi.Output.from_input(fronts.internet.node_private_ips).apply(
+                        lambda addresses: [addresses[conventions.DEDICATED_VIP_NODE]]
+                    ),
                     families=_IPV4,
-                    sharing=None,
+                    sharing=sharing_annotations(gateway),
                 )
             case SiteForward():
                 return _Front(
@@ -610,8 +615,9 @@ def port(
     -   a `Balancer` front at the `internet` pool's node addresses and the
         balancer's two, both families required, under `internet-gw`'s
         sharing key; the balancer's listener for it is `physical`'s;
-    -   a `Dedicated` front at the dedicated VIP's private address alone,
-        which is IPv4;
+    -   a `Dedicated` front at the dedicated VIP's node's private address
+        alone, which is IPv4 and which OCI maps the reserved address onto,
+        under `internet-gw`'s sharing key, since the Gateway sits there too;
     -   a `SiteForward` front at the worker's own two addresses, in the
         worker's pool, where the site's forward and pinhole end;
     -   a home side, `Vip` or `Heard`, at its Gateway's VIP, under that

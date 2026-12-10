@@ -186,6 +186,8 @@ class Installation(Controller):
                 return {'vnicAttachments': [{'vnicId': VNIC_ID}]}
             case 'oci:Core/getVnic:getVnic':
                 return {'ipv6addresses': ['2603:c020:8000:1200::a']}
+            case 'oci:Core/getPrivateIps:getPrivateIps':
+                return {'privateIps': [{'id': 'ocid1.privateip.primary', 'isPrimary': True}]}
             case 'oci:Identity/getAvailabilityDomains:getAvailabilityDomains':
                 return {'availabilityDomains': [{'name': 'ZRbp:PHX-AD-1'}]}
             case 'oci:Identity/getFaultDomains:getFaultDomains':

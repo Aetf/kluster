@@ -39,8 +39,8 @@ alerts ahead of that date, after which the copy no longer opens the cluster
 reads nothing and generates what a component keeps in state, such as Grafana's
 admin password. The addresses the pools are made of are
 plain machine facts, and they do cross by StackReference: for the `internet`
-pool, the cloud nodes' private IPv4s and GUAs, the dedicated VIP's private
-address and the balancer's two public ones (rfc-007 §4.4,
+pool, the cloud nodes' private IPv4s and GUAs and the balancer's two public
+ones (rfc-007 §4.4,
 `kluster.components.cilium.internet_pool_members`), and for the worker's own
 pool, the worker's GUA beside its IPv4, which is a convention (rfc-008 §4.1);
 each is read so that anything but an address stops the run
