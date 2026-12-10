@@ -700,6 +700,16 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
 
 (Decisions from ci.md §1, 2026-08-24; this is the owning section now.)
 
+**This CA is an anchor the installation holds for clients of its own,
+and the constraints below are what admit it**
+([credentials.md](../credentials.md) §5). A client dials the box at an
+IP literal with no DNS dependency, a client certificate's CN is a
+Postgres role, which no public CA issues, and the box's configuration
+changes only by a replacement, which gives an ACME renewal no path onto
+it. Nor can one of the cluster's anchors stand in for it: the backend
+holds `physical`'s state, which holds the cluster's roots, so the
+backend's recovery comes first.
+
 -   **One single-purpose private CA** (~10-year validity), generated
     on the workstation; the CA key never reaches the micro, CI, or
     Pulumi state — the only processes that hold it are the commands

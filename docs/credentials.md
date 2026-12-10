@@ -2292,6 +2292,22 @@ the stack passphrase — so a passphrase that leaked out of a job
 is a state leak as well, and each state secret is then replaced with the
 resource that owns it.
 
+**A disclosed sealing key is a rotation of what it sealed, not a
+re-seal.** Every sealed value is a ciphertext committed in the clear to
+a public repository (§1 rule 6), so whoever holds the cluster's sealing
+key opens each ciphertext the history holds under it, and sealing a
+value again protects what is committed after it and nothing before.
+The order is the leaked passphrase's: a new sealing key first, made as
+§5.5 says, so that what is sealed next is sealed to a key the holder
+lacks; then every value sealed under the disclosed key issued again at
+its source and sealed by its own row's command: a minted row by its
+`mint`, a console-made row by a new value and its `record`, an escrowed
+row by a new generation and its `seal`. A ported ciphertext is no row,
+and its value is its owner's to replace. Sealing the old values again,
+as a rebuild's sealing sitting does ([operations.md](operations.md)
+§3.5), rescues none of them. The sealing keys' routine rotation, and
+what a rebuild costs them, are §5.5.
+
 Rotation cadence lives with the drill program (operations.md §4); the
 yearly offline day verifies the current kit against §2.
 
@@ -2462,3 +2478,298 @@ location — a client bundle under `~/.config/kluster/`, a
 and deleting it is the last step of moving that machine onto
 `.credentials/`. Both root-level names stay in `.gitignore` all the same,
 so that no `jj` command ever records a copy left there in a change.
+
+## 5. Trust anchors
+
+Which anchor each client verifies its peer against, and how every
+anchor the installation holds or chooses is renewed, rotated and
+watched. An anchor whose private half is a credential of this register
+keeps its custody in its row of §3, and this section names that row
+rather than restating its slot.
+
+### 5.1 What an anchor is
+
+**A trust anchor of the installation is a key, or a certificate
+carrying a key, that a verifier accepts a peer's identity or a signed
+statement against, where the installation holds the anchor's private
+half or chooses the public chain its certificates end in.** A verifier
+holds the anchor ahead of time, as a bundle, a pin or a trust store, or
+fetches it through another anchor it already trusts. A **leaf** is a
+certificate an anchor signs.
+
+Three kinds of key are outside the census, each recorded where it
+lives:
+
+-   **A key the installation presents to a third party that holds its
+    public half**, such as an OCI API key, a GitHub App key or the DKIM
+    selector's key. That is a credential, and a row of §3.
+-   **A platform's own peer authentication, with no verifier of the
+    installation's to configure.** KubeSpan's WireGuard keys are drawn
+    by Talos and distributed by its discovery service, and ZeroTier's
+    membership certificates are issued by Central.
+-   **A device's own self-signed certificate that the installation
+    dials.** The device chooses that anchor, and row 8 of §5.2 says how
+    such a dial is held.
+
+### 5.2 Which anchor a client trusts
+
+**A client trusts an anchor that already reaches it with nothing
+distributed.** Which anchor that is follows from the kind of client:
+
+| # | Client | Its anchor | How the anchor reaches it | Why |
+| --- | --- | --- | --- | --- |
+| 1 | **Anyone who dials a name the cluster serves**, from outside the cluster or from a workload in it: browsers, phones, Home Assistant, the homelab host's jobs, syncthing devices, a pod that dials a served name | The public roots: through the cluster's one issuer, and through the gateway's own issuance for its vhosts | The client's own trust store | Every client already carries the public roots, and some carry nothing else (row 6). Their renewal needs nobody (§1 rule 3). A served name is dialed through the resolvers already ([declarative/dns.md](declarative/dns.md) §4). |
+| 2 | **The operator's tools and CI when they open the platform**: `kubectl`, `talosctl`, a stack's providers, `kubeseal` | The platform's own CA: the Talos API CA, or the Kubernetes CA | Inside the credential that authenticates the tool, the talosconfig or the kubeconfig, and copied with it (§3) | The API is dialed at an address, and the balancer's IPv4 address is among the API certificate's names ([declarative/physical.md](declarative/physical.md) §2), so the API answers while DNS is under repair. Trust rotates with the credential, so there is no second thing to distribute. |
+| 3 | **A workload when it opens the platform**: a pod calling the API server, the etcd snapshot calling the Talos API, the scrape of the API server | The platform's own CA, which the platform mounts | The service account's `ca.crt`, or the Secret Talos writes for a granted service account (§1 rule 3) | The platform issues and renews it, with nobody acting (§1 rule 3). |
+| 4 | **A workload that calls another workload directly**, at its Service | None of the installation's. Whatever TLS a chart or an operator speaks inside itself is that chart's anchor (§5.4), and nothing here asks a workload to verify another. | — | Namespaces are isolated by network policy, and there is no service mTLS ([cluster/architecture.md](cluster/architecture.md) §4.1). |
+| 5 | **A client of the state backend**: the operator's tools, CI, the cluster's upkeep of the state table, the stack's own hooks | The state-backend CA | Inside every client bundle, beside the leaf it signs | The client dials an IP literal so that the backend does not depend on DNS, the CA's key is held offline, and the backend comes first in every recovery ([physical/state-backend.md](physical/state-backend.md) §3). |
+| 6 | **A device that carries only the public roots**: Home Assistant, a printer, a phone | Row 1's anchor, so a service such a device dials is served under the public roots | — | Home Assistant verifies against the public roots alone, and offers no setting for another anchor. An unverified session from such a device is accepted only as a residual whose finding fails the test of [threat-model.md](threat-model.md) §3. |
+| 7 | **A host the installation manages outside every stack**: the homelab host's jobs | Row 1's anchor | The host's own trust store, through its distribution's CA package | An anchor of the installation's on that host would be a hand edit under yadm or aconfmgr at every rotation, in a tracker that belongs to no stack and that no alert reaches ([sources-of-truth.md](sources-of-truth.md)). |
+| 8 | **The installation dialing a device's own self-signed certificate**: the UniFi controller, each node's kubelet, the appliances behind the gateway's proxied vhosts (`conventions.gateway.SelfSignedUpstream`) | None. The dial is unverified, or pinned where the client can pin, and it is recorded as a residual with its actor and the clause of the test it fails. | — | The device chooses its certificate ([cluster/architecture.md](cluster/architecture.md) §4.1, "Controller door"; [declarative/cluster-infra.md](declarative/cluster-infra.md) §1, on the kubelet). |
+
+What an actor gains under each row is bounded by the row. A key taken
+from a pod that serves a name under row 1 impersonates the names its
+leaf covers until the leaf expires, and nothing on any client changes. A
+leaked kubeconfig or talosconfig under row 2 is its role until its root
+rotates (§5.5). A leaked client leaf under row 5 is its role on the
+state backend until it expires. A host under row 7 holds nothing of the
+installation's to take.
+
+### 5.3 The rules that go with it
+
+**An anchor the installation holds is admitted only where no client of
+it can be served under rows 1 to 3.** The constraint that rules those
+rows out, whether of the client or of recovery's order, is written
+where the anchor is declared. Today's one instance is the state-backend
+CA, under the constraint of row 5. An anchor a chart or an operator
+brings for its own internals is admitted with its chart and stays the
+chart's (row 4): the census records it, and nobody operates it.
+
+**A leaf never outlives the anchor a client holds for it.** A chain
+whose anchor has expired is refused, a pinned anchor included, and
+neither Talos ([`ca.go`
+L65–73](https://github.com/siderolabs/talos/blob/v1.13.9/pkg/machinery/config/generate/secrets/ca.go#L65-L73)
+at v1.13.9) nor cert-manager's CA issuer bounds a leaf's expiry by its
+anchor's. So an anchor the installation holds outlives every leaf it
+signs while a client relies on it: one that rotates with an overlap
+starts its rotation at least one leaf lifetime before it expires, and
+one that rotates only by a cut, which issues every leaf again, is cut
+before it expires and is watched for its own date, since the dates of
+the leaves under it can run past its own. A client of an anchor that a
+platform renews under a new key holds the platform's current bundle,
+never a pinned copy.
+
+**A renewal made with nobody acting is watched for its failure, not for
+its date.** Its tripwire fires once the time to renew has passed and
+the leaf was not renewed, while the old leaf still serves. How each
+expiry is read, by where its certificate lives, is the tripwire rule of
+[operations.md](operations.md) §4.
+
+**An anchor's public half is delivered inside the credential that
+verifies against it, by that credential's row, and never as a value of
+its own.** The talosconfig and the kubeconfig each carry the CA they
+verify against, and a client bundle carries the state-backend CA's
+certificate, so delivering trust is the same act as delivering the
+credential, and a rotation's redistribution is that row filled again. An
+anchor under rows 1, 6 and 7 is delivered by nobody here: the client's
+trust store carries it.
+
+### 5.4 Today's anchors
+
+The census, as the installation stands. Each lifetime is the one its
+issuer declares, counted from the anchor's generation, so a rebuild that
+draws an anchor again moves its dates with no edit here. The dates in
+use are read live: a cert-manager `Certificate`'s with
+`mise x -- cmctl status certificate <name> -n <namespace>`, any other
+TLS Secret's with `mise x -- cmctl inspect secret <name> -n <namespace>`,
+and the Talos roots' off the CA certificate the workstation's kubeconfig
+and talosconfig carry. How each anchor rotates, with what is trusted
+while old and new both exist, is §5.5.
+
+| Anchor | What it signs | Lifetime | Watched by | Custody |
+| --- | --- | --- | --- | --- |
+| Public roots, through the cluster's issuer, `letsencrypt` (ACME over DNS-01) | Each served zone's apex and wildcard together, in the Gateways' namespace; each name a raw port that serves its own TLS is dialed at, the discovery server's and emailproxy's today | Leaves of 90 days, renewed at two thirds of their life with a new key | `CertificateRenewalOverdue` ([operations.md](operations.md) §14.1) | Let's Encrypt holds the roots. The ACME account key and every leaf key are Secrets cert-manager generates. The DNS-01 token is the row "Cloudflare token (DNS-01)". |
+| Public roots, through the gateway's caddy | `*.<zone>` alone, for the console and resolver vhosts ([declarative/dns.md](declarative/dns.md) §4) | Let's Encrypt's | The homelab host's daily check of the gateway, which requires 21 days left ([physical/gateway.md](physical/gateway.md) §1.6) | caddy's storage on the device. The DNS-01 token is the row "Cloudflare token (gateway ACME)". |
+| Public roots, at Cloudflare's edge | The proxied names | Cloudflare's | Cloudflare's | Cloudflare's |
+| Talos API CA | The Talos API's serving certificates and the etcd snapshot's `os:etcd:backup` certificate, which Talos renews; the talosconfig's `os:admin` client certificate, of one year | Ten years from the roots' generation (Talos' `CAValidityTime`) | **Nothing** (a gap, §5.5). The talosconfig's leaf: nothing (a gap, §5.5). | The row "Talos machine secrets + talosconfig" |
+| Kubernetes CA, with the service-account signing key | The API server's serving certificate and each kubelet's client certificate, which Talos renews; the kubeconfig's cluster-admin client certificate, of one year. Every pod is handed the CA as its service account's `ca.crt`. | Ten years from the roots' generation, as the Talos API CA. The signing key does not expire. | The kubeconfig's leaf: `KubeconfigCopyExpiring` ([operations.md](operations.md) §2.5). The CA: **nothing** (a gap, §5.5). | The rows "Talos machine secrets + talosconfig" and "kubeconfig" |
+| The etcd CA and the aggregator CA | etcd's own certificates, of ten years, which nothing renews on a timer; the front proxy's client certificate | Ten years from the roots' generation, as the Talos API CA | **Nothing** (a gap, §5.5) | The row "Talos machine secrets + talosconfig" |
+| State-backend CA | The box's server certificate; the `ci`, `operator` and `upkeep` client certificates | The key does not expire. Its certificate is rendered afresh at each issuance, valid for ten years, so no copy a client holds is older than the leaf beside it. Leaves last three years. | The server leaf: every run of the stack names it inside the renewal margin, and the hourly `state-backend-certificate` check is the backstop. A client leaf reports at its first use after its expiry ([physical/state-backend.md](physical/state-backend.md) §6). | The rows "State-backend CA" and "State-backend certificates (server, `ci`, `operator`, `upkeep`)" |
+| cert-manager's webhook CA | The webhook's serving certificate, of seven days, held in memory | One year, renewed with a new key when a third remains | Its component's own failure | The chart's |
+| CNPG's operator CA | The operator's webhook | CA and leaf of 90 days, renewed seven days ahead with their keys kept | Its component's own failure | The chart's |
+| CNPG's CA for each database, one per database | The database's server certificate, and its `streaming_replica` client certificate | 90 days, renewed seven days ahead with the keys kept | Its component's own failure | The operator's, in the database's namespace. **No client verifies what it signs**: every database is one instance, so the replication identity has no peer, and an application's connection string carries no `sslmode`. The operator has no mode without such a CA, so it stays. |
+| The barman-cloud plugin's self-signed pair | Each side's own certificate, which the other side pins | 90 days, renewed 15 days ahead with a new key | `CertificateRenewalOverdue` | The chart's |
+| The Intel device-plugin operator's self-signed issuer | Its webhook's serving certificate | 90 days, renewed at two thirds with a new key | `CertificateRenewalOverdue` | The chart's |
+| The VictoriaMetrics operator's webhook CA | Its webhook's serving certificate, which lasts as long as the CA | Ten years from the chart's first install, which draws it as the roots are drawn, at a cluster's creation. The chart discards the CA's key at render and keeps the Secret through `lookup`, so **nothing can renew it**. | Recorded and not watched: its webhook fails open, and any rebuild draws it again with the roots | The chart's |
+| Cilium's CA, and Hubble's server certificate | Hubble's server on 4244 | CA of three years; leaf of one year | **Nothing renews the leaf**: the chart renders both once and keeps them through `lookup`. Nothing verifies either, since Hubble Relay, the server's one client, is off. A gap. | The chart's |
+| The sealing keys: the cluster's own, and the legacy keys carried over | Nothing: each is an encryption key, listed for the certificate `kubeseal` encrypts to and for its cost at a rebuild | The controller adds a key every 30 days and keeps every earlier one; each certificate is valid for ten years | — | The controller's own namespace. The legacy keys are the row "Legacy sealing key". |
+| Application identities: syncthing's device certificates, the Matrix server's signing key, the portal's OpenID Connect signing key, the SSH host keys of the state backend and the gateway | Each application's own sessions, events or tokens | As long as the identity | — | Each application or device. The state backend's host key is the row "State-backend SSH host key". |
+| The legacy cluster's CA, `kluster-ca` | The legacy cluster's backend certificates, among them its emailproxy's | 90 days, with a new key at each renewal | Nothing here | The legacy cluster's. The homelab host's jobs pin its CA certificates in a file yadm holds, so a leaf can outlive the CA certificate the pin holds, and the pin gains each new CA certificate by hand while those jobs dial the legacy proxy. A gap, which goes with the legacy cluster. |
+
+### 5.5 How each anchor rotates
+
+Each anchor is given at a routine rotation, at a compromise and at a
+rebuild, with what a verifier trusts while old and new both exist:
+**overlap** where it accepts both, a **cut** where it does not, with
+what fails in between.
+
+**The public roots, through the cluster's issuer.** A leaf and its key
+are renewed at two thirds of the leaf's life. cert-manager writes the
+Secret, the Cilium agent hands Envoy the new pair over SDS while
+connections already open keep the old one, and `reloader` restarts the
+discovery server, which reads its certificate at start. Every client
+verifies both leaves, so the leaves overlap with nothing refused. Let's
+Encrypt and the root programs carry the overlap of the chain itself by
+cross-signing, and each client follows through its own trust store. A
+renewal that fails retries after an hour, and then at doubling intervals
+up to 32 hours, while the old leaf serves out its last third and
+`CertificateRenewalOverdue` reports it. A leaf's key that is disclosed
+is answered by `cmctl renew`, which issues a new key at once; **nothing
+here revokes the old leaf**, which stays valid until it expires, 90 days
+at most. That is a residual: its actor holds a leaf's key out of a pod,
+and the exposure ends at the leaf's expiry. A disclosed ACME account key
+is answered by deleting the `letsencrypt-account` Secret, which
+registers a new account under a new key, under which the certificates go
+on renewing. At a rebuild the account and every leaf go with etcd: the
+DNS-01 token is sealed again in the sealing sitting, and each served
+zone's pair is issued again under Let's Encrypt's limit of five a week
+for one set of names, with a Gateway serving no certificate for a zone
+until its pair is issued.
+
+**The public roots, through the gateway's caddy and at Cloudflare's
+edge.** caddy renews and swaps its own leaf on the device, as
+cert-manager does in the cluster, and a compromise or a lost device is
+answered on the device, on a weekly budget of its own
+([declarative/dns.md](declarative/dns.md) §4). The edge is Cloudflare's,
+and nothing here acts on it.
+
+**The Talos roots and the service-account key.** Talos accepts several
+CA certificates beside the issuing one for two roots alone, the Talos
+API CA and the Kubernetes CA, through `.machine.acceptedCAs` and
+`.cluster.acceptedCAs` ([`v1alpha1_types.go`
+L245–254](https://github.com/siderolabs/talos/blob/v1.13.9/pkg/machinery/config/types/v1alpha1/v1alpha1_types.go#L245-L254)
+at v1.13.9). The etcd CA, the aggregator CA and the service-account key
+are single values. So the roots rotate by two procedures, chosen by what
+was disclosed:
+
+-   **In place, for the Talos API CA and the Kubernetes CA: the answer
+    to a disclosed talosconfig or kubeconfig**, whose leaf no rotation
+    of the leaf revokes. Upstream's rotation is three patches on every
+    node, control planes before workers, with no reboot
+    ([CA rotation, Talos v1.13](https://docs.siderolabs.com/talos/v1.13/security/ca-rotation)).
+    *Accept*: the new CA joins the accepted list, and old and new client
+    leaves are both trusted. *Swap*: the new CA issues and the old one
+    stays accepted, so client leaves still overlap, while every server
+    presents a new-CA certificate. That is the procedure's one cut: a
+    client holding the old CA alone stops verifying the servers, which
+    is every kubeconfig and talosconfig copy and a pod that keeps the
+    old `ca.crt` in memory until it reads the file again. *Drop*: the
+    old CA leaves the list, and every leaf under it is refused from
+    then on, which is the revocation. A new kubeconfig and talosconfig,
+    their sync and a merge follow.
+-   **By a rebuild, for every root: the answer to a disclosed root and
+    to expiry.** A disclosure of `physical`'s state hands over every
+    root's key, and the roots that cannot overlap are rotated by a cut:
+    `physical`'s secrets resource is replaced, which draws every root,
+    the service-account key and the secret that encrypts the
+    cluster's Secrets at rest anew, and the
+    cluster is rebuilt by [operations.md](operations.md) §3.5 from
+    there. An etcd snapshot does not carry over a change of roots, since
+    the tokens in it were signed by the old key and its Secrets were
+    encrypted under the old secret, so both stacks apply from empty, and
+    the volumes and databases come back as
+    [operations.md](operations.md) §3.5 says. The sealed values turn on
+    the cause. At a disclosed root, whoever held it could read every
+    Secret, the sealing keys among them, so every sealed value is issued
+    again by §4.2's order. At an expiry nothing was disclosed, and the
+    sealing sitting seals them again. Expiry is this procedure before
+    the roots expire, at a date the operator chooses: etcd's own leaves
+    expire within days of the roots, and no in-place path reaches the
+    etcd CA, so the lead time is one rebuild.
+
+**Gap: neither procedure can be carried out today.** `physical` renders
+every node's configuration from the roots in its state, its provider's
+secrets resource can only be replaced, which draws every root at once,
+and `talosctl rotate-ca` draws a CA of its own, which the next
+`physical` apply would render back
+([`talos_machine_secrets_resource.go` L117–156](https://github.com/siderolabs/terraform-provider-talos/blob/v0.11.0/pkg/talos/talos_machine_secrets_resource.go#L117-L156)
+at v0.11.0). The replacement of that protected resource, the first step
+of the rebuild, is unproven as well. Until a procedure exists, a
+disclosed kubeconfig or talosconfig stays valid until its leaf expires,
+and §4.2's "issued again" does not revoke the copies a leaked
+passphrase disclosed. **Gap: no tripwire reads a root's expiry.**
+
+**The talosconfig's and the kubeconfig's leaves.** The provider issues
+each again from the CA in `physical`'s state: the talosconfig's at any
+plan in which it has under a month left, an expired one included, and
+the kubeconfig's in any apply inside its renewal window. The kubeconfig's
+copies follow by `credentials derived sync`, which
+`KubeconfigCopyExpiring` asks for ([operations.md](operations.md) §2.5).
+**Gap: the workstation's talosconfig, `~/.talos/kluster`, is no slot**:
+`drill rebuild` and the cutover ceremony write it, nothing writes it
+again after a renewal, and no tripwire reads its leaf's expiry.
+
+**The state-backend CA.** The CA itself does not rotate on a routine:
+its key does not expire, and its certificate is rendered afresh at every
+issuance. The server leaf rotates by `credentials derived
+state-backend-server issue`, a commit and the stack's replacement of the
+box, which dumps, replaces and restores; clients trust the CA and not
+the leaf, so every bundle verifies the new box at once, and the backend
+is down for the replacement. A client leaf rotates by being issued again
+by its slot's command, and the old one overlaps it until it expires. A
+compromise of any leaf or of the CA is **a cut, by design**: the box
+admits one CA, so a new CA is the revocation, and nothing under the old
+CA opens the new box ([physical/state-backend.md](physical/state-backend.md)
+§3, §7.1). At a rebuild the key is read from the escrow, each command
+issues again, and nothing else is owed. **Gap: the cut cannot run as the
+one replacement its playbook outlines.** The replacement's dump dials
+the old box and its restore dials the new one, both through the one
+`operator` bundle of the workstation's slot, and under a new CA no one
+bundle opens both boxes. The order that works today ends the run
+without its restore, writes the new bundle and finishes with
+`state-backend restore`, which is the recovery from a failed run.
+
+**The charts' anchors.** Each is issued and renewed with nobody acting.
+cert-manager's webhook CA overlaps in the webhooks' `caBundle`, to which
+cert-manager's CA injector appends a new CA and from which it removes
+one only once it has expired. The webhook signs under the new CA on the
+event the injector reacts to, so admission of cert-manager's objects can
+fail for that reaction time. The Intel operator's webhook overlaps the
+same way. CNPG writes its webhook's `caBundle` with the serving leaf
+itself, so the API server pins the leaf, and a renewal is a cut until
+the kubelet refreshes the mounted files. The two sides of the
+barman-cloud plugin's pair pin each other, which is a cut for the
+kubelet's delay at each renewal. A database's CA signs nothing a client
+verifies, so its renewal breaks nothing. The VictoriaMetrics operator's
+never rotates, and a rebuild, or deleting its Secret ahead of the next
+`k8s-base` apply, draws it again. **A chart's anchor has no compromise
+procedure of its own**: its key is a Secret in the cluster, so an actor
+who reads it reads that namespace's Secrets or holds a node, and
+[cluster/architecture.md](cluster/architecture.md) §4.1 already yields
+everything on a node to that actor. Where one anchor alone is drawn
+again, deleting its Secret draws it. The `caBundle` of cert-manager's
+webhooks and of the Intel operator's is emptied by hand as well, since
+the injector keeps a deleted CA until it expires, and a database's CA is
+deleted together with both of its leaves' Secrets, since CNPG signs
+existing leaves again only when they near their expiry. A rebuild draws
+every chart's anchor again.
+
+**The sealing keys.** Routinely, the controller adds a key every 30 days
+and keeps every earlier one, so every committed ciphertext still opens
+under the key it was sealed to, and `kubeseal` fetches the newest
+certificate through the API server and so trusts it through the
+Kubernetes CA. A key outside the routine is ordered early with the
+controller's `--key-cutoff-time`
+([`main.go` L36](https://github.com/bitnami-labs/sealed-secrets/blob/v0.39.1/cmd/controller/main.go#L36)
+at v0.39.1). A disclosed key is §4.2's. At a rebuild the keys go with
+etcd and the sealing sitting seals every row again
+([operations.md](operations.md) §3.5, step 9); a restore from an etcd
+snapshot keeps them ([operations.md](operations.md) §3.7).
+
+**The application identities.** Each rotates with its application, and
+its verifiers follow by a pin or by a fetch under the public roots. A
+pinned public half is a committed file written by its row's `generate`,
+as the state backend's host key is, so its rotation is a commit and a
+replacement. A fetched key, such as the portal's key set or the Matrix
+server's, reaches its verifiers with no distribution. **Gap: the portal's
+OpenID Connect signing key has no rotation procedure.**
