@@ -547,9 +547,8 @@ machine_secrets
     node exporter's 9100 (rfc-007 §4.3). Every other port Cilium listens
     on takes no opening: node-to-node traffic rides KubeSpan, the local
     ones bind `127.0.0.1` or `::1`, and the rest serve what this
-    installation does not use: the Hubble server, whose one client,
-    Relay, is off, and mutual authentication, Cilium's WireGuard and
-    `geneve`, which are off.
+    installation does not use: the Hubble server, mutual
+    authentication, Cilium's WireGuard and `geneve`, which are off.
 -   **Service ports.** A raw TCP/UDP LoadBalancer Service's traffic is
     intercepted by Cilium's BPF datapath at tc ingress *before* nftables
     and sent to a backend, so it serves with no firewall entry, while an undeclared
