@@ -56,7 +56,7 @@ from kluster.lib import Refused, config, stack_environment
 from kluster.lib.secret import Secret
 from kluster.lib.state_backend import settings as appliance_settings
 
-from . import age, entries, pki, workstation
+from . import age, entries, pki, sealing, workstation
 from .kdbx import KdbxStore
 
 log = logging.getLogger(__name__)
@@ -118,6 +118,14 @@ GATES_KEY = 'anthropic/gates-key'
 #: `credentials derived authelia-storage-key` as the Secret the server reads
 #: (`conventions.sealed.AUTHELIA_STORAGE_KEY`).
 AUTHELIA_STORAGE_KEY = 'authelia/storage-key'
+#: The sealed-secrets controller's sealing key, with its certificate, as one
+#: value (`sealing.SealingKey`). Escrowed because every SealedSecret
+#: `credentials` seals opens with it and with nothing else, as every ported one
+#: will once the decommission re-seals it, and nothing upstream makes it again;
+#: the cluster holds each generation as a Secret `credentials derived
+#: sealing-key restore` writes, and its certificate is committed
+#: (`conventions.SEALING_CERTIFICATE`).
+SEALING_KEY = 'sealing/key'
 
 #: Where the recovery key lives in the kit — the register's decision, not this
 #: module's (`entries.py`).
@@ -196,6 +204,11 @@ def _is_private_key(value: str) -> bool:
     return _PEM_PRIVATE_KEY.match(stripped) is not None and stripped.endswith('-----')
 
 
+def _is_sealing_key(value: str) -> bool:
+    stripped = value.strip()
+    return stripped.startswith('-----BEGIN CERTIFICATE-----') and _PEM_PRIVATE_KEY.search(stripped) is not None
+
+
 #: A password, a token: nothing to recognize beyond there being something.
 TEXT = Shape('a value', lambda value: bool(value.strip()))
 IDENTITY = Shape(f'an age identity, which starts {age.SECRET_PREFIX}', _is_identity)
@@ -204,6 +217,10 @@ PRIVATE_KEY = Shape('a PEM private key, which starts -----BEGIN and ends -----EN
 ANTHROPIC_API_KEY = Shape(
     'a Claude Console API key, which starts sk-ant-api', lambda value: value.strip().startswith('sk-ant-api')
 )
+#: A certificate and then a private key, as the controller keeps them in a
+#: key's Secret. Whether the one certifies the other is `sealing.SealingKey`'s
+#: to say, which every command that files one asks before it files it.
+SEALING_KEY_PAIR = Shape('a PEM certificate followed by the private key it certifies', _is_sealing_key)
 #: The length alone: Authelia refuses a shorter key and takes any longer one,
 #: whatever its characters. `generate` holds its own draw to it.
 AUTHELIA_KEY = Shape(
@@ -572,6 +589,16 @@ def register() -> dict[str, Label]:
             "Authelia's storage encryption key, which encrypts the second factors and OIDC data in its database",
             Generated(_authelia_key),
             shape=AUTHELIA_KEY,
+        ),
+        # Generation 1 of an installation that predates the row is the key its
+        # controller drew, taken in by `import`; a later one is drawn here, the
+        # kind of key the controller draws (`sealing.draw_key`).
+        Label(
+            SEALING_KEY,
+            "the sealed-secrets controller's sealing key with its certificate, which opens every SealedSecret "
+            'credentials seals',
+            Generated(sealing.draw_key),
+            shape=SEALING_KEY_PAIR,
         ),
         *(
             Label(

@@ -292,11 +292,18 @@ class SealedSecret:
 #:     device writes it from there; a reader of the register asking where the
 #:     value sits is owed the file on the device as much as the ciphertext in
 #:     git.
+#: -   `controller key Secret` -- a sealing key in the sealed-secrets
+#:     controller's own namespace, which the controller reads at its start,
+#:     written through the API server by the sealing key's `restore` and by
+#:     no stack, since a stack would hold the key where every pull request's
+#:     preview opens it (`sealing.Cluster`).
 #: -   `SealedSecret` -- a SealedSecret a component writes itself, carrying a
 #:     value it generates in the template of the Secret it seals beside a
 #:     sealed value, rather than one a seal writes from the stack's
 #:     configuration (`SealedSecret`, which a seal command fills).
-RecordedTerm = Literal['Pulumi state', 'escrow', 'on-box', 'desktop secret store', 'device secret', 'SealedSecret']
+RecordedTerm = Literal[
+    'Pulumi state', 'escrow', 'on-box', 'desktop secret store', 'device secret', 'controller key Secret', 'SealedSecret'
+]
 
 #: The terms whose place follows straight after them, a stack or a directory,
 #: as the listing prints them; the others set it off with a colon.
@@ -1446,6 +1453,20 @@ ROWS: dict[str, Row] = {
         # the server reads, sealed from the escrow by the row's own `seal`
         # rather than by `sync`: a seal is a delivery, not a copy.
         SealedSecret(conventions.sealed.AUTHELIA_STORAGE_KEY),
+    ),
+    derived.SEALING_KEY_ROW: _escrowed(
+        'Sealing key',
+        escrow.SEALING_KEY,
+        # The escrow copy is the recovery root. The cluster's copies are the
+        # Secrets the row's own `restore` writes into the controller's
+        # namespace, one per generation, through the API server and never
+        # through `sync` or a stack; the certificate is committed, and a public
+        # half is no delivery.
+        Recorded(
+            'controller key Secret',
+            f'{conventions.SEALING_NAMESPACE}: one per generation, written by '
+            f'`credentials derived {derived.SEALING_KEY_ROW} restore`',
+        ),
     ),
     'alert-webhook': _sealed_record('alert-webhook'),
     'dkim-exim': _sealed_record('dkim-exim'),

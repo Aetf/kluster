@@ -45,7 +45,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import NameOID
-from fake_kubeseal import sealed_as_marked
+from fake_kubeseal import recovery_unseal, sealed_as_marked, sealed_to
 from fake_pulumi import RecordedPulumi, Unanswering
 from k8s_base_installation import SEALED, applied
 from memory_kit import MemoryKit
@@ -2049,3 +2049,403 @@ def test_the_upkeep_seal_into_a_k8s_base_that_does_not_exist_opens_no_escrow() -
     with pytest.raises(SlotRefused):
         _ = derived.state_backend_upkeep(unopened, sealer=sealer)
     assert absent.runner(K8S_BASE).plain == {}
+
+
+# -- the sealing key -------------------------------------------------------------
+
+SEALING_LABEL = escrow.SEALING_KEY
+
+#: When generation 1 of the cases below starts. The cases are about the order
+#: of the keys' starts, so every other key is placed against this one.
+START = dt.datetime(2026, 11, 19, 9, 42, 54, tzinfo=dt.UTC)
+
+
+def _certificate(start: dt.datetime) -> str:
+    """A self-signed certificate that starts at `start`, over a key of its own: all a restore reads of a key."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'sealed-secret')])
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(start)
+        .not_valid_after(start + sealing.KEY_VALIDITY)
+        .sign(key, hashes.SHA256())
+    )
+    return certificate.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def _sealing_value(start: dt.datetime) -> str:
+    """A sealing key as a controller's Secret holds it, its certificate starting at `start`: the certificate, then the key."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'sealed-secret')])
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(start)
+        .not_valid_after(start + sealing.KEY_VALIDITY)
+        .sign(key, hashes.SHA256())
+    )
+    pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()
+    )
+    return f'{certificate.public_bytes(serialization.Encoding.PEM).decode()}{pem.decode()}'
+
+
+def _certificate_of(value: str) -> str:
+    return sealing.SealingKey.parse(value).certificate
+
+
+def test_restore_writes_a_missing_generation_retires_a_later_stray_and_leaves_an_earlier_legacy_key() -> None:
+    """The cluster after a controller started without the escrow's newest generation.
+
+    Generation 2 is missing, so it is written. The controller drew a key of
+    its own when it started, later than generation 2, which would take its
+    place as the key sealed to, so it is retired. A legacy key starts before
+    every generation and is left for the decommission. So is the
+    controller's own Secret of generation 1, the key imported as it, which
+    starts no later than generation 2.
+    """
+    first, second = _certificate(START), _certificate(START + dt.timedelta(days=21))
+    cluster = [
+        sealing.ClusterKey(sealing.key_secret_name(1), sealing.ACTIVE, first),
+        sealing.ClusterKey('sealed-secrets-keygn5br', sealing.ACTIVE, first),
+        sealing.ClusterKey(
+            'sealed-secrets-keylegcy', sealing.ACTIVE, _certificate(dt.datetime(2021, 6, 17, tzinfo=dt.UTC))
+        ),
+        sealing.ClusterKey('sealed-secrets-keystray', sealing.ACTIVE, _certificate(START + dt.timedelta(days=30))),
+    ]
+
+    plan = sealing.restore_plan({1: first, 2: second}, cluster)
+
+    assert plan == sealing.Restore(write=(2,), retire=('sealed-secrets-keystray',))
+
+
+def test_a_cluster_holding_every_generation_and_nothing_later_is_left_as_it_is() -> None:
+    """A second run changes nothing, and a generation someone retired stays retired.
+
+    A Secret named for a generation that holds another certificate is
+    written again: the name is the generation's, and what it holds has to be.
+    """
+    first, second, third = (_certificate(START + dt.timedelta(days=days)) for days in (0, 21, 42))
+    held = [
+        sealing.ClusterKey(sealing.key_secret_name(1), sealing.RETIRED, first),
+        sealing.ClusterKey(sealing.key_secret_name(2), sealing.ACTIVE, second),
+        sealing.ClusterKey(sealing.key_secret_name(3), sealing.ACTIVE, third),
+        sealing.ClusterKey(
+            'sealed-secrets-keylegcy', sealing.ACTIVE, _certificate(dt.datetime(2021, 6, 17, tzinfo=dt.UTC))
+        ),
+        sealing.ClusterKey('sealed-secrets-keyold', sealing.RETIRED, _certificate(START + dt.timedelta(days=60))),
+    ]
+
+    assert not sealing.restore_plan({1: first, 2: second, 3: third}, held).changes
+
+    replaced = [*held[:2], sealing.ClusterKey(sealing.key_secret_name(3), sealing.ACTIVE, _certificate(START))]
+    assert sealing.restore_plan({1: first, 2: second, 3: third}, replaced).write == (3,)
+
+
+def test_a_generation_the_escrow_here_lacks_refuses_the_restore_rather_than_being_retired() -> None:
+    """A checkout behind the escrow the cluster was restored from would otherwise retire the newest generation."""
+    first, second, third = (_certificate(START + dt.timedelta(days=days)) for days in (0, 21, 42))
+    cluster = [
+        sealing.ClusterKey(sealing.key_secret_name(number), sealing.ACTIVE, certificate)
+        for number, certificate in ((1, first), (2, second), (3, third))
+    ]
+
+    with pytest.raises(SlotRefused):
+        _ = sealing.restore_plan({1: first, 2: second}, cluster)
+
+
+@dataclass
+class Controller:
+    """The controller's namespace behind a stand-in `kubectl` and `kubeseal --fetch-cert`, holding state across calls.
+
+    Secrets are kept by name, each with its label's value and its
+    certificate. A rollout restart makes the served certificate the
+    latest-starting active key's, as the controller's start does; it can be
+    told to fail, or to take no effect. What a case reads afterwards is what
+    the cluster holds: the labels, the served certificate, and how many
+    restarts the API server accepted.
+    """
+
+    secrets: dict[str, tuple[str, str]] = field(default_factory=dict[str, tuple[str, str]])
+    served: str | None = None
+    installed: bool = True
+    fail_restart: int = 0
+    ignore_restart: bool = False
+    restarts: int = 0
+
+    def labels(self) -> dict[str, str]:
+        return {name: state for name, (state, _) in self.secrets.items()}
+
+    def kubectl(self, args: Sequence[str], *, stdin: str | None, timeout: float) -> str:
+        del timeout
+        argv = list(args)
+        assert argv[:4] == ['--kubeconfig', argv[1], '--namespace', conventions.SEALING_NAMESPACE], argv
+        match argv[4:]:
+            case ['get', 'secrets', '--selector', sealing.KEY_LABEL, '--output', _]:
+                return ''.join(
+                    f'{name} {state} {base64.b64encode(certificate.encode()).decode()}\n'
+                    for name, (state, certificate) in self.secrets.items()
+                )
+            case ['apply', '--server-side', '--field-manager', _, '--filename', '-']:
+                assert stdin is not None
+                manifest = cast('dict[str, dict[str, str]]', json.loads(stdin))
+                certificate = base64.b64decode(manifest['data']['tls.crt']).decode()
+                self.secrets[manifest['metadata']['name']] = (sealing.ACTIVE, certificate)
+                return ''
+            case ['label', 'secret', name, label, '--overwrite']:
+                assert label == f'{sealing.KEY_LABEL}={sealing.RETIRED}'
+                self.secrets[name] = (sealing.RETIRED, self.secrets[name][1])
+                return ''
+            case ['get', 'deployment', conventions.SEALING_CONTROLLER, '--ignore-not-found', '--output', 'name']:
+                return f'deployment.apps/{conventions.SEALING_CONTROLLER}\n' if self.installed else ''
+            case ['rollout', 'restart', _]:
+                if self.fail_restart:
+                    self.fail_restart -= 1
+                    raise sealing.ToolRefused('kubectl refused: the connection to the server was lost')
+                self.restarts += 1
+                if not self.ignore_restart:
+                    active = [certificate for state, certificate in self.secrets.values() if state == sealing.ACTIVE]
+                    self.served = max(active, key=sealing.not_before)
+                return ''
+            case ['rollout', 'status', *_]:
+                return ''
+            case _:
+                raise AssertionError(f'kubectl asked something the controller does not answer: {argv}')
+
+    def kubeseal(self, args: Sequence[str], *, stdin: str | None) -> str:
+        del stdin
+        assert '--fetch-cert' in args
+        if self.served is None:
+            raise sealing.ToolRefused('kubeseal refused: no endpoints available for service')
+        return self.served
+
+
+@pytest.fixture
+def escrowed_key(vault: escrow.Vault, stacks: Stacks, tmp_path: Path) -> tuple[str, Path]:
+    """Generation 1 escrowed and its certificate committed, and `physical` exporting a kubeconfig."""
+    stacks.runner(PHYSICAL).outputs[conventions.PHYSICAL_OUTPUTS.kubeconfig] = KUBECONFIG
+    committed = tmp_path / 'sealing-certificate.pem'
+    value = _sealing_value(START)
+    _ = derived.sealing_key_import(lambda: vault, value, certificate_file=committed)
+    return _certificate_of(value), committed
+
+
+def _restore(vault: escrow.Vault, stacks: Stacks, committed: Path, controller: Controller) -> sealing.Restore:
+    return derived.sealing_key_restore(
+        lambda: vault,
+        registry=vault.registry,
+        physical=stacks.open(PHYSICAL),
+        certificate_file=committed,
+        kubectl=controller.kubectl,
+        kubeseal=controller.kubeseal,
+    )
+
+
+def test_a_late_restore_writes_retires_restarts_and_confirms_and_one_cut_short_is_finished_by_the_next(
+    vault: escrow.Vault, stacks: Stacks, escrowed_key: tuple[str, Path]
+) -> None:
+    """The controller started first and drew a key of its own; the restore that follows is still right.
+
+    The first run's restart is lost, so the controller still serves its own
+    key. The second run has nothing left to write or retire, and restarts
+    because of what is served. A third run on the repaired cluster restarts
+    nothing.
+    """
+    first, committed = escrowed_key
+    stray = _certificate(START + dt.timedelta(days=21))
+    controller = Controller(
+        secrets={
+            'sealed-secrets-keylegcy': (sealing.ACTIVE, _certificate(dt.datetime(2021, 6, 17, tzinfo=dt.UTC))),
+            'sealed-secrets-keystray': (sealing.ACTIVE, stray),
+        },
+        served=stray,
+        fail_restart=1,
+    )
+
+    held = {
+        sealing.key_secret_name(1): sealing.ACTIVE,
+        'sealed-secrets-keylegcy': sealing.ACTIVE,
+        'sealed-secrets-keystray': sealing.RETIRED,
+    }
+
+    with pytest.raises(sealing.ToolRefused):
+        _ = _restore(vault, stacks, committed, controller)
+    assert controller.labels() == held
+    assert (controller.restarts, controller.served) == (0, stray)
+
+    assert not _restore(vault, stacks, committed, controller).changes
+    assert controller.labels() == held
+    assert controller.restarts == 1
+    assert controller.served is not None and sealing.same_certificate(controller.served, first)
+
+    _ = _restore(vault, stacks, committed, controller)
+    assert controller.labels() == held
+    assert controller.restarts == 1
+    assert controller.served is not None and sealing.same_certificate(controller.served, first)
+
+
+def test_a_restart_the_controller_does_not_take_refuses_the_restore(
+    vault: escrow.Vault, stacks: Stacks, escrowed_key: tuple[str, Path]
+) -> None:
+    _, committed = escrowed_key
+    stray = _certificate(START + dt.timedelta(days=21))
+    controller = Controller(
+        secrets={'sealed-secrets-keystray': (sealing.ACTIVE, stray)}, served=stray, ignore_restart=True
+    )
+
+    with pytest.raises(SlotRefused):
+        _ = _restore(vault, stacks, committed, controller)
+    assert controller.labels() == {
+        sealing.key_secret_name(1): sealing.ACTIVE,
+        'sealed-secrets-keystray': sealing.RETIRED,
+    }
+    assert (controller.restarts, controller.served) == (1, stray)
+
+
+def test_a_restore_before_the_controller_is_installed_writes_the_keys_and_restarts_nothing(
+    vault: escrow.Vault, stacks: Stacks, escrowed_key: tuple[str, Path]
+) -> None:
+    """A first install: the controller's first start reads what was written."""
+    first, committed = escrowed_key
+    controller = Controller(installed=False)
+
+    assert _restore(vault, stacks, committed, controller) == sealing.Restore(write=(1,), retire=())
+    assert controller.labels() == {sealing.key_secret_name(1): sealing.ACTIVE}
+    assert (controller.restarts, controller.served) == (0, None)
+    assert sealing.same_certificate(controller.secrets[sealing.key_secret_name(1)][1], first)
+
+
+def _stack_files(directory: Path, files: Mapping[str, Mapping[str, Mapping[str, str]]]) -> None:
+    """A checkout's project file and stack files, each stack's sealed values as `files` gives them."""
+    _ = (directory / 'Pulumi.yaml').write_text(json.dumps({'name': 'a-project'}))
+    for stack, held in files.items():
+        config = {f'a-project:{conventions.sealed.CONFIG_KEY}': held}
+        _ = (directory / f'Pulumi.{stack}.yaml').write_text(json.dumps({'config': config}))
+
+
+def test_check_says_which_generations_open_each_ciphertext_and_lists_a_ported_one_apart(
+    vault: escrow.Vault, tmp_path: Path
+) -> None:
+    """Each ciphertext a census row places is opened as that row's Secret under each generation, offline.
+
+    One opens under generation 1 alone and one, namespace-wide, under
+    generation 2 alone; one sealed to a key the escrow does not hold opens
+    under none. A value no row names is a ported one, listed apart rather
+    than opened.
+    """
+    first, second = _sealing_value(START), _sealing_value(START + dt.timedelta(days=21))
+    for value in (first, second):
+        _ = escrow.adopt(vault, SEALING_LABEL, value)
+    stranger = _certificate_of(_sealing_value(START))
+    dns01, bgp = conventions.sealed.DNS01_TOKEN, conventions.sealed.BGP_PASSWORD
+    writer = next(value for value in conventions.sealed.NAMESPACE_WRITER_KEYS if value.stack == dns01.stack)
+    _stack_files(
+        tmp_path,
+        {
+            dns01.stack: {
+                dns01.name: dict.fromkeys(dns01.keys, sealed_to(_certificate_of(first), dns01)),
+                bgp.name: dict.fromkeys(bgp.keys, sealed_to(stranger, bgp)),
+                writer.name: dict.fromkeys(writer.keys, sealed_to(_certificate_of(second), writer)),
+            },
+            conventions.STACK_NAMES.apps: {'immich': {'redis_pass': 'AgB-sealed-under-a-legacy-key'}},
+        },
+    )
+
+    found = derived.sealing_key_check(lambda: vault, registry=vault.registry, directory=tmp_path, run=recovery_unseal)
+
+    assert {(ciphertext.name, ciphertext.key): opened for ciphertext, opened in found.opened.items()} == {
+        **{(dns01.name, key): (1,) for key in dns01.keys},
+        **{(bgp.name, key): () for key in bgp.keys},
+        **{(writer.name, key): (2,) for key in writer.keys},
+    }
+    assert [(ciphertext.stack, ciphertext.name) for ciphertext in found.ported] == [
+        (conventions.STACK_NAMES.apps, 'immich')
+    ]
+    assert {ciphertext.name for ciphertext in found.unopened} == {bgp.name}
+    assert set(found.refused) == set(found.unopened)
+
+
+def test_a_ciphertext_opens_as_its_rows_secret_under_the_key_it_was_sealed_to_and_under_no_other(
+    sealer: sealing.Sealer, key_pair: KeyPair, tmp_path: Path
+) -> None:
+    """What `check` asks of the real tool: the SealedSecret it builds for a row is the one the ciphertext opens as.
+
+    A strict row and a namespace-wide one, since the scope's annotation is
+    part of what the ciphertext is bound to; under another key, the tool's
+    refusal is the answer no.
+    """
+    other = tmp_path / 'other.key'
+    _ = other.write_text(sealing.SealingKey.parse(_sealing_value(START)).key)
+    for value in (conventions.sealed.DNS01_TOKEN, conventions.sealed.NAMESPACE_WRITER_KEYS[0]):
+        for key, ciphertext in sealer.seal(value, dict.fromkeys(value.keys, 'a-value')).items():
+            held = sealing.Ciphertext(stack=value.stack, name=value.name, key=key, value=ciphertext)
+
+            assert sealing.refusal(held, value, key_pair.private_key) is None
+            assert sealing.refusal(held, value, other) is not None
+
+
+def test_import_files_a_key_once_and_commits_the_newest_generations_certificate(
+    vault: escrow.Vault, tmp_path: Path
+) -> None:
+    """Generation 1 is the cluster's own key; a re-run files nothing, and a later key is the next generation."""
+    committed = tmp_path / 'sealing-certificate.pem'
+    first, second = _sealing_value(START), _sealing_value(START + dt.timedelta(days=21))
+
+    assert derived.sealing_key_import(lambda: vault, first, certificate_file=committed) == 1
+    assert sealing.same_certificate(committed.read_text(), _certificate_of(first))
+    assert derived.sealing_key_import(lambda: vault, first, certificate_file=committed) == 1
+    assert vault.registry.generations(SEALING_LABEL) == [1]
+    assert derived.sealing_key_import(lambda: vault, second, certificate_file=committed) == 2
+    assert sealing.same_certificate(committed.read_text(), _certificate_of(second))
+    assert sealing.SealingKey.parse(vault.recover(SEALING_LABEL, 2)) == sealing.SealingKey.parse(second)
+
+
+def test_import_refuses_a_key_that_starts_no_later_than_the_newest_generation(
+    vault: escrow.Vault, tmp_path: Path
+) -> None:
+    """The controller seals to the key that starts latest, so an earlier one filed after the newest would never be it."""
+    committed = tmp_path / 'sealing-certificate.pem'
+    newest = _sealing_value(START)
+    _ = derived.sealing_key_import(lambda: vault, newest, certificate_file=committed)
+
+    with pytest.raises(escrow.EscrowError):
+        _ = derived.sealing_key_import(
+            lambda: vault, _sealing_value(START - dt.timedelta(days=30)), certificate_file=committed
+        )
+    assert vault.registry.generations(SEALING_LABEL) == [1]
+    assert sealing.same_certificate(committed.read_text(), _certificate_of(newest))
+
+
+def test_import_refuses_a_certificate_over_another_key_before_the_kit_is_opened(tmp_path: Path) -> None:
+    """A pair that does not belong together escrows nothing and asks for no kit."""
+    certificate = _certificate_of(_sealing_value(START))
+    key = sealing.SealingKey.parse(_sealing_value(START)).key
+
+    def unopened() -> escrow.Vault:
+        raise AssertionError('the kit was opened for a value refused on sight')
+
+    with pytest.raises(SlotRefused):
+        _ = derived.sealing_key_import(
+            unopened, f'{certificate}{key}', certificate_file=tmp_path / 'sealing-certificate.pem'
+        )
+
+
+def test_generate_files_a_drawn_key_after_the_newest_and_commits_its_certificate(
+    vault: escrow.Vault, tmp_path: Path
+) -> None:
+    """The drawn key is a pair `import` would take, starting later than the generation before it."""
+    committed = tmp_path / 'sealing-certificate.pem'
+    _ = derived.sealing_key_import(lambda: vault, _sealing_value(START), certificate_file=committed)
+
+    assert derived.sealing_key_generate(vault, certificate_file=committed) == 2
+
+    drawn = sealing.SealingKey.parse(vault.recover(SEALING_LABEL, 2))
+    assert sealing.same_certificate(committed.read_text(), drawn.certificate)
+    assert drawn.not_before > START

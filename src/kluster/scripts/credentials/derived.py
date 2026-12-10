@@ -86,6 +86,17 @@ generation's `generate` writes that generation's public half into the
 committed recipients file, which is how the box's recipients stop needing the
 kit (`backup_age_recipient`).
 
+**The sealing key's row is the cluster's own key, escrowed.** Its generations
+are filed by `import`, for a key a controller already drew, and by
+`generate`, which draws one of the same kind; each writes the newest
+generation's certificate into the committed file, the public half of the
+newest generation (`conventions.SEALING_CERTIFICATE`). `restore` makes a
+cluster hold the escrow's generations and its controller serve the newest,
+through the API server and by no stack, since a stack would hold the key
+where every pull request's preview opens it (`sealing.restore_plan`);
+`check` opens every ciphertext the stack files hold with the escrowed
+generations, offline, which is the property the row is for.
+
 The freshness key's row is the B2 half of that on its own, narrowed to a
 listing, and its one consumer is the cluster's dump-age check, which reads
 the dump prefix's age. It takes the key sealed, as every credential the
@@ -96,9 +107,11 @@ cluster consumes is, and lands after the ciphertext (credentials.md §1 rule
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import logging
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -254,6 +267,10 @@ STATE_BACKEND_UPKEEP_ROW = f'{conventions.STATE_BACKEND}-upkeep'
 #: its escrow label's (`escrow.row_name`), as every escrowed row's is.
 AUTHELIA_STORAGE_KEY_ROW = escrow.row_name(escrow.AUTHELIA_STORAGE_KEY)
 GITHUB_ALERTS_KEY_ROW = escrow.row_name(escrow.ALERTS_KEY)
+SEALING_KEY_ROW = escrow.row_name(escrow.SEALING_KEY)
+
+#: The sealing key's certificate, committed (`conventions.SEALING_CERTIFICATE`).
+SEALING_CERTIFICATE_FILE = conventions.SEALING_CERTIFICATE
 
 
 def _drill_slot(name: str) -> Slot:
@@ -708,6 +725,237 @@ def _seal_escrowed(
     (key,) = value.keys
     sealer.deliver(value, {key: vault.recover(label, generation)})
     return generation
+
+
+def _sealing_keys(vault: escrow.Vault, generations: Sequence[int]) -> dict[int, sealing.SealingKey]:
+    """The escrowed generations of the sealing key named, each opened with the kit."""
+    log.info('opening %d generation(s) of %s with the kit', len(generations), escrow.SEALING_KEY)
+    return {number: sealing.SealingKey.parse(vault.recover(escrow.SEALING_KEY, number)) for number in generations}
+
+
+def _write_certificate(path: Path, key: sealing.SealingKey, generation: int) -> None:
+    """Write generation `generation`'s certificate as the committed one."""
+    _ = path.write_text(key.certificate)
+    log.info(
+        '%s holds the certificate of generation %d; commit it with %s/%s/%d%s',
+        path,
+        generation,
+        escrow.DIRECTORY,
+        escrow.SEALING_KEY,
+        generation,
+        escrow.SUFFIX,
+    )
+
+
+def _nothing_escrowed(registry: escrow.Registry) -> list[int]:
+    """The sealing key's generations, refused by name while there are none."""
+    held = registry.generations(escrow.SEALING_KEY)
+    if not held:
+        raise escrow.EscrowError(
+            f'nothing escrowed for {escrow.SEALING_KEY}: `credentials derived {SEALING_KEY_ROW} import` takes in '
+            f"the key a cluster's controller already seals with, and `credentials derived {SEALING_KEY_ROW} "
+            'generate` draws one for an installation with no cluster yet'
+        )
+    return held
+
+
+def sealing_key_import(open_vault: Callable[[], escrow.Vault], value: str, *, certificate_file: Path) -> int:
+    """File a sealing key that already exists as the row's next generation, and commit its certificate; returns its generation.
+
+    `value` is the certificate and the key, as a controller's key Secret holds
+    them, and is refused before the kit is opened unless the one certifies
+    the other (`sealing.SealingKey`); the kit is opened by `open_vault`,
+    after that. A key the escrow already holds is filed
+    no second time, so a re-run changes nothing. A new one is refused unless
+    its certificate starts later than the newest generation's: the
+    controller seals to the key that starts latest, and that has to be the
+    newest generation, whose certificate is the committed one `restore`
+    holds the controller to. Either way the committed certificate is the
+    newest generation's afterwards.
+    """
+    key = sealing.SealingKey.parse(value)
+    label = escrow.SEALING_KEY
+    vault = open_vault()
+    held = vault.registry.generations(label)
+    escrowed = _sealing_keys(vault, held)
+    public = sealing.public_key(key.certificate)
+    already = next(
+        (number for number, found in escrowed.items() if sealing.public_key(found.certificate) == public), None
+    )
+    if already is not None:
+        log.info('%s already holds this key as generation %d; nothing to file', label, already)
+        _write_certificate(certificate_file, escrowed[held[-1]], held[-1])
+        return already
+    if held and key.not_before <= escrowed[held[-1]].not_before:
+        raise escrow.EscrowError(
+            f"this key's certificate starts at {key.not_before.isoformat()}, no later than generation {held[-1]}'s: "
+            'the controller seals to the key whose certificate starts latest, so filed as the next generation it '
+            'would never be the one sealed to'
+        )
+    generation = int(escrow.adopt(vault, label, key.value).stem)
+    _write_certificate(certificate_file, key, generation)
+    return generation
+
+
+def sealing_key_generate(vault: escrow.Vault, *, certificate_file: Path) -> int:
+    """Draw a new sealing key as the row's next generation, and commit its certificate; returns its generation.
+
+    The key is drawn and escrowed in one act (`escrow.generate`), so no run
+    holds a key the escrow lacks, and its certificate starts now, later than
+    every generation before it. A cluster takes it on with `restore`.
+    """
+    key = sealing.SealingKey.parse(escrow.generate(vault, escrow.SEALING_KEY))
+    generation = vault.registry.latest(escrow.SEALING_KEY)
+    _write_certificate(certificate_file, key, generation)
+    log.warning('no cluster holds it yet: `credentials derived %s restore` writes it there', SEALING_KEY_ROW)
+    return generation
+
+
+def _committed_certificate(path: Path) -> str:
+    """The committed certificate, refused by name where the checkout holds none."""
+    try:
+        certificate = path.read_text()
+    except FileNotFoundError:
+        raise escrow.EscrowError(
+            f'no {path}: `credentials derived {SEALING_KEY_ROW} import` or `generate` writes it beside the '
+            'generation it certifies, and it is committed with it'
+        ) from None
+    _ = sealing.not_before(certificate)
+    return certificate
+
+
+def sealing_key_restore(
+    open_vault: Callable[[], escrow.Vault],
+    *,
+    registry: escrow.Registry,
+    physical: pulumi_config.Stack,
+    certificate_file: Path,
+    kubectl: sealing.Kubectl = sealing.run_kubectl,
+    kubeseal: sealing.Kubeseal = sealing.run_kubeseal,
+) -> sealing.Restore:
+    """Make the cluster `physical` brought up hold every escrowed generation and seal to the newest; returns what it did.
+
+    Each generation is written where the cluster lacks it, every active key
+    that starts later than the newest generation is retired
+    (`sealing.restore_plan`), and the controller, which reads its keys at its
+    start, is restarted where this run changed anything or where it does not
+    serve the committed certificate, so a run that stopped between its writes
+    and the restart is finished by the next. Then the certificate it serves
+    is held to the committed one. A namespace with no controller yet is
+    written and left for the controller's first start to read. On a cluster
+    that already holds the generations and serves the newest, a run changes
+    nothing.
+
+    Every refusal that needs no kit comes first: nothing escrowed, no
+    committed certificate, and no cluster. The committed certificate has to
+    be the newest generation's, the one the controller is confirmed to
+    serve.
+    """
+    held = _nothing_escrowed(registry)
+    committed = _committed_certificate(certificate_file)
+    kubeconfig = sealing.cluster_kubeconfig(physical)
+    keys = _sealing_keys(open_vault(), held)
+    newest = held[-1]
+    if not sealing.same_certificate(committed, keys[newest].certificate):
+        raise escrow.EscrowError(
+            f'{certificate_file} is not the certificate of generation {newest}, the newest the escrow holds: a '
+            f'checkout behind the escrow, or a certificate written by hand; `credentials derived {SEALING_KEY_ROW} '
+            "import` with the newest generation's key writes it again"
+        )
+    with sealing.private_file('kubeconfig', kubeconfig) as path:
+        cluster = sealing.Cluster(path, run=kubectl)
+        plan = sealing.restore_plan({number: key.certificate for number, key in keys.items()}, cluster.keys())
+        for number in plan.write:
+            cluster.write(sealing.key_secret_name(number), keys[number])
+        for name in plan.retire:
+            cluster.retire(name)
+        if not plan.changes:
+            log.info('the cluster holds every escrowed generation, and no key that starts later')
+        if not cluster.controller_runs():
+            log.info('no controller runs yet; it reads the keys at its first start')
+            return plan
+        if plan.changes or not _serves(path, committed, kubeseal):
+            cluster.restart_controller()
+        served = sealing.served_certificate(path, run=kubeseal)
+    if not sealing.same_certificate(served, committed):
+        raise pulumi_config.SlotRefused(
+            f'the controller serves another certificate than {certificate_file} after its restart: a rollout '
+            'the service had not reached yet, or a key that appeared since the keys were listed; running this '
+            'again restarts it where it still does, and confirms'
+        )
+    log.info('the controller serves the certificate of generation %d, the committed one', newest)
+    return plan
+
+
+def _serves(kubeconfig: Path, certificate: str, kubeseal: sealing.Kubeseal) -> bool:
+    """Whether the controller serves `certificate` now; a controller that does not answer serves nothing."""
+    try:
+        served = sealing.served_certificate(kubeconfig, run=kubeseal)
+    except sealing.ToolRefused:
+        return False
+    return sealing.same_certificate(served, certificate)
+
+
+@dataclass(frozen=True)
+class SealingCheck:
+    """What `sealing_key_check` found: each ciphertext a census row places, with the generations that open it, and the rest."""
+
+    #: Every ciphertext a row of `conventions.sealed` places in its stack's
+    #: file, with the escrowed generations it opens under, in order; none
+    #: where it opens under none.
+    opened: Mapping[sealing.Ciphertext, tuple[int, ...]]
+    #: Every ciphertext no row places, which is one ported from the legacy
+    #: cluster: it opens under a legacy key, bound to a namespace only the
+    #: component that declares it names, so it is not opened here.
+    ported: tuple[sealing.Ciphertext, ...]
+    #: Why each ciphertext that opens under no generation did not, one reason
+    #: per kind `kubeseal` gave.
+    refused: Mapping[sealing.Ciphertext, tuple[str, ...]]
+
+    @property
+    def unopened(self) -> tuple[sealing.Ciphertext, ...]:
+        return tuple(ciphertext for ciphertext, generations in self.opened.items() if not generations)
+
+
+def sealing_key_check(
+    open_vault: Callable[[], escrow.Vault],
+    *,
+    registry: escrow.Registry,
+    directory: Path,
+    run: sealing.Kubeseal = sealing.run_kubeseal,
+) -> SealingCheck:
+    """Open every ciphertext the stack files in `directory` hold with each escrowed generation, with no cluster.
+
+    The test of the row's property: what `main` holds opens under a key the
+    escrow holds. Each ciphertext a census row places is opened as the
+    Secret that row names (`sealing.refusal`) under each generation's key,
+    written for the run to a file only this user can read; the rest are
+    ported ones, listed apart. No plaintext is kept or printed.
+    """
+    held = _nothing_escrowed(registry)
+    ciphertexts = sealing.committed_ciphertexts(directory)
+    rows = conventions.sealed.VALUES
+    placed = [
+        ciphertext for ciphertext in ciphertexts if (row := rows.get(ciphertext.name)) and row.stack == ciphertext.stack
+    ]
+    ported = tuple(ciphertext for ciphertext in ciphertexts if ciphertext not in placed)
+    keys = _sealing_keys(open_vault(), held)
+    opened: dict[sealing.Ciphertext, tuple[int, ...]] = {}
+    refused: dict[sealing.Ciphertext, tuple[str, ...]] = {}
+    with contextlib.ExitStack() as files:
+        key_files = {
+            number: files.enter_context(sealing.private_file('tls.key', key.key)) for number, key in keys.items()
+        }
+        log.info('opening %d ciphertext(s) under %d generation(s)', len(placed), len(held))
+        for ciphertext in placed:
+            answers = {
+                number: sealing.refusal(ciphertext, rows[ciphertext.name], key_files[number], run=run)
+                for number in held
+            }
+            opened[ciphertext] = tuple(number for number, reason in answers.items() if reason is None)
+            if not opened[ciphertext]:
+                refused[ciphertext] = tuple(dict.fromkeys(reason for reason in answers.values() if reason is not None))
+    return SealingCheck(opened=opened, ported=ported, refused=refused)
 
 
 def _push_api_key(stack: pulumi_config.Stack, key: oci_iam.ApiKey, *, holds: str) -> None:
@@ -1374,8 +1622,8 @@ def etcd_drill_age_identity(*, sealer: sealing.Sealer, recipient_file: Path) -> 
     (`conventions.sealed.ETCD_DRILL_IDENTITY`), and its value is the identity
     line as an identity file holds it.
 
-    **Re-running is the rotation**, and it is the seal again after a rebuild
-    of the cluster, whose new sealing key no earlier ciphertext opens under:
+    **Re-running is the rotation**, and it is the seal again for a cluster
+    that does not hold the key the committed ciphertext was sealed to:
     the private half cannot be read back out of the cluster, so each run
     draws a fresh identity over both halves. The run writes both, and they
     are committed together, so `main` never holds one half without the
