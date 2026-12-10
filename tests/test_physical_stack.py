@@ -898,17 +898,17 @@ async def test_the_workers_gua_is_exported_as_the_run_derives_it(ran: Run) -> No
 
 
 @pytest.mark.asyncio
-async def test_every_cloud_nodes_gua_is_exported_under_its_name(
+async def test_every_cloud_nodes_vnic_and_gua_are_exported_under_its_name(
     setup: Installation, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The `internet` pool's IPv6 members, which `k8s-base` reads across the reference (rfc-007 §4.4).
+    """The `internet` pool's IPv6 members (rfc-007 §4.4), and the VNICs OCI's VNIC series are named by.
 
-    One per cloud node, keyed by the node and carrying the address that
-    node's own VNIC reads back with; the worker holds no member of that pool.
-    The installation answers one VNIC, and one GUA, for every instance, so
-    this case gives each instance a VNIC of its own and each VNIC a GUA of its
-    own: an export that handed every node one node's address, or crossed two,
-    fails on the node that carries it.
+    One of each per cloud node, keyed by the node and carrying that node's own
+    primary VNIC and the address it reads back with; the worker holds no
+    member of that pool. The installation answers one VNIC, and one GUA, for
+    every instance, so this case gives each instance a VNIC of its own and
+    each VNIC a GUA of its own: an export that handed every node one node's
+    VNIC or address, or crossed two, fails on the node that carries it.
     """
     guas = {
         f'ocid1.vnic.{conventions.CLUSTER_NAME}-{node}_id': f'2001:db8:1::{index + 1:x}'
@@ -939,6 +939,10 @@ async def test_every_cloud_nodes_gua_is_exported_under_its_name(
     exports = cast('dict[str, pulumi.Output[str]]', exported[conventions.PHYSICAL_OUTPUTS.node_guas])
     assert {node: await gua.future() for node, gua in exports.items()} == {
         node: guas[f'ocid1.vnic.{conventions.CLUSTER_NAME}-{node}_id'] for node in conventions.CLOUD_NODES
+    }
+    vnics = cast('dict[str, pulumi.Output[str]]', exported[conventions.PHYSICAL_OUTPUTS.vnic_ids])
+    assert {node: await vnic.future() for node, vnic in vnics.items()} == {
+        node: f'ocid1.vnic.{conventions.CLUSTER_NAME}-{node}_id' for node in conventions.CLOUD_NODES
     }
 
 

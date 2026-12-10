@@ -509,6 +509,11 @@ async def main() -> None:
     # `conventions` declares; a reader takes it through
     # `kluster.lib.stack_volumes`, which refuses anything but such a map.
     pulumi.export(outputs.volume_ids, _volume_ids(nodes.instances, volumes, conventions.NODE_VOLUMES))
+    # Every cloud node's primary VNIC, to the OCID OCI generated for it. OCI's
+    # VNIC metrics name a VNIC by that OCID alone, and this map is what turns
+    # one back into a node; a reader takes it through `kluster.lib.stack_vnics`,
+    # which refuses anything but such a map.
+    pulumi.export(outputs.vnic_ids, nodes.vnic_ids)
 
     # Both are cluster-admin credentials, and both are marked secret at the
     # source; `k8s-base` and `apps` read them from here rather than from a file

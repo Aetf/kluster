@@ -1355,9 +1355,11 @@ def test_a_recorded_series_is_read_from_the_jobs_its_recording_rule_reads() -> N
 
 def test_an_imported_series_is_read_from_no_scrape_job() -> None:
     """OCI's series are written by the pull, which its own scheduled-job rows watch, and no target stands for them."""
-    metric = f'{conventions.OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs'
+    from kluster.components.monitoring import oci_pull
 
-    assert inputs(f'{metric} > 0', _scrape_jobs()) == frozenset()
+    for namespace, metrics in oci_pull.METRICS.items():
+        for metric in metrics:
+            assert inputs(f'{namespace}_{metric} > 0', _scrape_jobs()) == frozenset(), metric
 
 
 def test_every_job_an_alerting_rule_reads_has_a_target_alert_and_no_other_job_has_one(
@@ -3576,7 +3578,7 @@ def test_a_starting_deadline_takes_its_share_of_the_slack_and_one_that_starts_no
             _ = _row(period=period, deadline=deadline, starting_deadline=starting)
 
 
-# -- The pull of OCI's block-volume series ------------------------------------------
+# -- The pull of OCI's volume and VNIC series ---------------------------------------
 
 OCI_KEY = conventions.sealed.OCI_METRICS
 
@@ -3655,24 +3657,34 @@ def test_the_key_is_declared_where_the_pull_reads_it_as_the_files_the_program_op
     assert not [arg for arg in container['command'] if 'AgB-sealed' in arg]
 
 
-def _census() -> set[tuple[str, str]]:
-    """Every volume the census declares: each cloud node's boot volume, and each node volume on its node."""
+def _census() -> set[tuple[str, str, str | None]]:
+    """Every resource the census declares: each cloud node's boot volume and VNIC, and each node volume on its node."""
     return {
-        *((node, conventions.BOOT_VOLUME) for node in conventions.CLOUD_NODES),
-        *((entry.attached_node, name) for name, entry in conventions.NODE_VOLUMES.items()),
+        *((conventions.OCI_BLOCKSTORE_METRICS, node, conventions.BOOT_VOLUME) for node in conventions.CLOUD_NODES),
+        *(
+            (conventions.OCI_BLOCKSTORE_METRICS, entry.attached_node, name)
+            for name, entry in conventions.NODE_VOLUMES.items()
+        ),
+        *((conventions.OCI_VCN_METRICS, node, None) for node in conventions.CLOUD_NODES),
     }
 
 
-def test_the_pulls_targets_are_every_declared_volume_by_the_ocid_physical_published(
+def _published(target: Any) -> str:
+    """The OCID `physical` published for a target as the program reads it: a volume's, or a node's VNIC's."""
+    outputs = conventions.PHYSICAL_OUTPUTS
+    if target.volume is None:
+        return cast('dict[str, str]', PUBLISHED[outputs.vnic_ids])[target.node]
+    return cast('dict[str, dict[str, str]]', PUBLISHED[outputs.volume_ids])[target.node][target.volume]
+
+
+def test_the_pulls_targets_are_every_declared_resource_by_the_ocid_physical_published(
     applied: Run, tmp_path: Path
 ) -> None:
-    """OCI names a volume by its OCID alone, so the settings carry the node and the name `conventions` gives it."""
-    published = cast('dict[str, dict[str, str]]', PUBLISHED[conventions.PHYSICAL_OUTPUTS.volume_ids])
-
+    """OCI names a volume and a VNIC by its OCID alone, so the settings carry the node, and a volume's name too."""
     targets = _settings(applied, tmp_path).targets
 
-    assert {(it.node, it.volume) for it in targets.values()} == _census()
-    assert all(published[it.node][it.volume] == ocid for ocid, it in targets.items())
+    assert {(it.namespace, it.node, it.volume) for it in targets.values()} == _census()
+    assert all(_published(it) == ocid for ocid, it in targets.items())
 
 
 def test_the_pull_reads_the_history_store_and_writes_through_vmagent_in_physicals_compartment(
@@ -3698,13 +3710,44 @@ def test_every_series_the_pull_writes_is_kept_by_the_history_store(applied: Run)
 
     relabeling = _history_write(applied)['inlineUrlRelabelConfig']
 
-    for metric in oci_pull.METRICS:
-        series = {
-            '__name__': f'{conventions.OCI_BLOCKSTORE_METRICS}_{metric}',
-            'node': 'cp1',
-            'volume': conventions.BOOT_VOLUME,
+    for namespace, metrics in oci_pull.METRICS.items():
+        volume = conventions.BOOT_VOLUME if namespace == conventions.OCI_BLOCKSTORE_METRICS else None
+        target = oci_pull.Target(namespace, 'cp1', volume)
+        for metric in metrics:
+            series = {'__name__': f'{namespace}_{metric}', **target.labels()}
+            assert _relabel(series, relabeling) is not None, series
+
+
+def _all_volumes() -> dict[str, dict[str, str]]:
+    """A volume map holding every volume the census declares."""
+    return {
+        node: {
+            conventions.BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}',
+            **{
+                name: f'ocid1.volume.oc1.phx.{name}'
+                for name, entry in conventions.NODE_VOLUMES.items()
+                if entry.attached_node == node
+            },
         }
-        assert _relabel(series, relabeling) is not None, metric
+        for node in conventions.CLOUD_NODES
+    }
+
+
+def _all_vnics() -> dict[str, str]:
+    """A VNIC map holding every cloud node's."""
+    return {node: f'ocid1.vnic.oc1.phx.{node}' for node in conventions.CLOUD_NODES}
+
+
+def _targets(volumes: dict[str, dict[str, str]], vnics: dict[str, str]) -> Any:
+    from kluster.components.monitoring import oci_metrics
+
+    return oci_metrics.targets(
+        volumes,
+        vnics,
+        nodes=conventions.CLOUD_NODES,
+        boot_volume=conventions.BOOT_VOLUME,
+        node_volumes=conventions.NODE_VOLUMES,
+    )
 
 
 def test_a_declared_volume_physical_published_no_ocid_for_is_refused_by_name() -> None:
@@ -3716,44 +3759,40 @@ def test_a_declared_volume_physical_published_no_ocid_for_is_refused_by_name() -
         node: {conventions.BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}'} for node in conventions.CLOUD_NODES
     }
 
-    with pytest.raises(oci_metrics.VolumeUnpublished) as refused:
-        _ = oci_metrics.targets(
-            published,
-            nodes=conventions.CLOUD_NODES,
-            boot_volume=conventions.BOOT_VOLUME,
-            node_volumes=conventions.NODE_VOLUMES,
-        )
+    with pytest.raises(oci_metrics.TargetUnpublished) as refused:
+        _ = _targets(published, _all_vnics())
 
-    assert refused.value.target == oci_metrics.Target(entry.attached_node, name)
+    assert refused.value.target == oci_metrics.Target(conventions.OCI_BLOCKSTORE_METRICS, entry.attached_node, name)
     assert repr(name) in str(refused.value)
     assert entry.attached_node in str(refused.value)
+    assert repr(conventions.PHYSICAL_OUTPUTS.volume_ids) in str(refused.value)
 
 
-def test_a_volume_physical_published_that_the_census_does_not_declare_is_not_pulled() -> None:
-    """Only what the census declares is a target; the map's other entries are ignored."""
+def test_a_cloud_node_physical_published_no_vnic_for_is_refused_by_name() -> None:
+    """A node whose VNIC the map lacks would otherwise have its network's series pulled by nothing, silently."""
     from kluster.components.monitoring import oci_metrics
 
-    published = {
-        node: {
-            conventions.BOOT_VOLUME: f'ocid1.bootvolume.oc1.phx.{node}',
-            'undeclared': f'ocid1.volume.oc1.phx.undeclared-{node}',
-            **{
-                name: f'ocid1.volume.oc1.phx.{name}'
-                for name, entry in conventions.NODE_VOLUMES.items()
-                if entry.attached_node == node
-            },
-        }
-        for node in conventions.CLOUD_NODES
-    }
+    unpublished, *_ = conventions.CLOUD_NODES
+    vnics = {node: ocid for node, ocid in _all_vnics().items() if node != unpublished}
 
-    targets = oci_metrics.targets(
-        published,
-        nodes=conventions.CLOUD_NODES,
-        boot_volume=conventions.BOOT_VOLUME,
-        node_volumes=conventions.NODE_VOLUMES,
-    )
+    with pytest.raises(oci_metrics.TargetUnpublished) as refused:
+        _ = _targets(_all_volumes(), vnics)
 
-    assert {(it.node, it.volume) for it in targets.values()} == _census()
+    assert refused.value.target == oci_metrics.Target(conventions.OCI_VCN_METRICS, unpublished)
+    assert unpublished in str(refused.value)
+    assert repr(conventions.PHYSICAL_OUTPUTS.vnic_ids) in str(refused.value)
+
+
+def test_a_resource_physical_published_that_the_census_does_not_declare_is_not_pulled() -> None:
+    """Only what the census declares is a target; the maps' other entries are ignored."""
+    volumes = _all_volumes()
+    for node in volumes:
+        volumes[node]['undeclared'] = f'ocid1.volume.oc1.phx.undeclared-{node}'
+    vnics = _all_vnics() | {'not-a-cloud-node': 'ocid1.vnic.oc1.phx.undeclared'}
+
+    targets = _targets(volumes, vnics)
+
+    assert {(it.namespace, it.node, it.volume) for it in targets.values()} == _census()
 
 
 # -- The state backend's checks -------------------------------------------------------

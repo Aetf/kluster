@@ -474,6 +474,12 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
             opts=self.child_opts(protect=True),
         )
 
+        #: Node → its primary VNIC's OCID, the id OCI's VNIC metrics name the
+        #: node's series by.
+        self.vnic_ids: dict[str, pulumi.Output[str]] = {
+            node: async_output(lambda instance=instance: self._primary_vnic_id(instance))
+            for node, instance in self.instances.items()
+        }
         #: Node → the one GUA its primary VNIC holds: what every IPv6 backend
         #: on it names, and what `physical` exports for the `internet` pool
         #: (rfc-007 §4.4). One lookup per node.

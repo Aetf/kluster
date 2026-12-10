@@ -65,6 +65,7 @@ PUBLISHED: dict[str, object] = {
         }
         for node in conventions.CLOUD_NODES
     },
+    OUTPUTS.vnic_ids: {node: f'ocid1.vnic.oc1.phx.{node}' for node in conventions.CLOUD_NODES},
     OUTPUTS.kubeconfig: {},
 }
 

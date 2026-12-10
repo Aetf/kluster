@@ -1,17 +1,18 @@
-"""The pull of OCI's block-volume series, run against OCI's SDK and two stand-ins on the wire.
+"""The pull of OCI's volume and VNIC series, run against OCI's SDK and two stand-ins on the wire.
 
 OCI is the SDK's own Monitoring client, signing with a key generated here,
 whose HTTP session answers `SummarizeMetricsData` from
 `data/oci-summarize-metrics-data.json`: responses in the API reference's wire
 shape, written rather than recorded (the file says so), served for the window
-each request asks for. So a request is serialized, and a response
+each request asks for, of the namespace it names. So a request is serialized, and a response
 deserialized, by the SDK the image carries. The stores are a local HTTP
 server answering VictoriaMetrics' instant query for the newest sample of a
 series, with the semantics of the one matcher the query carries, and
 recording what is written to the import endpoint.
 
 Literals written here are OCI's and VictoriaMetrics' contracts: the request's
-field names, the dimension a series names its volume by, the import format.
+field names, the metric namespaces, the dimension a series names its volume
+or its VNIC by, the import format.
 """
 
 from __future__ import annotations
@@ -41,22 +42,37 @@ from kluster.components.monitoring.oci_pull import Target
 
 RESPONSES = json.loads((Path(__file__).parent / 'data' / 'oci-summarize-metrics-data.json').read_text())
 
-NAMESPACE = 'oci_blockstore'
+BLOCKSTORE = 'oci_blockstore'
+VCN = 'oci_vcn'
 COMPARTMENT: str = RESPONSES['compartmentId']
 TENANCY = 'ocid1.tenancy.oc1..exampletenancy'
 
-#: The volumes the responses hold a series of, and the one among them no
-#: census declares: a replaced volume's.
+#: The volumes and VNICs the responses hold a series of, and the ones among
+#: them no census declares: a replaced volume's, and a rebuilt node's old VNIC.
 BOOT1 = 'ocid1.bootvolume.oc1.phx.exampleboot1'
 BOOT2 = 'ocid1.bootvolume.oc1.phx.exampleboot2'
 CACHE = 'ocid1.volume.oc1.phx.examplecache'
 RETIRED = 'ocid1.bootvolume.oc1.phx.exampleretired'
+VNIC1 = 'ocid1.vnic.oc1.phx.examplecp1'
+VNIC2 = 'ocid1.vnic.oc1.phx.examplecp2'
+RETIRED_VNIC = 'ocid1.vnic.oc1.phx.exampleretired'
 
 TARGETS = {
-    BOOT1: Target(node='cp1', volume='boot'),
-    BOOT2: Target(node='cp2', volume='boot'),
-    CACHE: Target(node='cp1', volume='hath-cache'),
+    BOOT1: Target(BLOCKSTORE, node='cp1', volume='boot'),
+    BOOT2: Target(BLOCKSTORE, node='cp2', volume='boot'),
+    CACHE: Target(BLOCKSTORE, node='cp1', volume='hath-cache'),
+    VNIC1: Target(VCN, node='cp1'),
+    VNIC2: Target(VCN, node='cp2'),
 }
+
+#: Every series a run pulls: each metric of each namespace, by namespace and metric.
+SERIES = [(namespace, metric) for namespace, metrics in oci_pull.METRICS.items() for metric in metrics]
+
+
+def _of(namespace: str) -> dict[str, Target]:
+    """The targets of `namespace`, by OCID."""
+    return {ocid: target for ocid, target in TARGETS.items() if target.namespace == namespace}
+
 
 #: The run's clock: a little after the responses' last minute.
 NOW = dt.datetime(2026, 11, 17, 9, 5, 30, tzinfo=dt.UTC)
@@ -70,7 +86,7 @@ def _stamp(text: str) -> dt.datetime:
 
 
 class Telemetry(BaseAdapter):
-    """OCI's Monitoring endpoint: each `SummarizeMetricsData` answered from the responses, inside the asked window.
+    """OCI's Monitoring endpoint: each `SummarizeMetricsData` answered from the responses, of its namespace and window.
 
     `responses` stands in for the file's, by metric. A request `refused` names
     is answered as OCI refuses a parameter it does not accept: a 400 with the
@@ -104,6 +120,7 @@ class Telemetry(BaseAdapter):
                 ]
             }
             for stream in self.responses.get(metric, [])
+            if stream['namespace'] == body['namespace']
         ]
         return _response(request, 200, [it for it in answer if it['aggregatedDatapoints']])
 
@@ -145,7 +162,7 @@ def key() -> tuple[str, str]:
 
 @dataclass
 class History:
-    """What the stores hold and were written: the newest sample per series, node and volume, and the imports."""
+    """What the stores hold and were written: the newest sample per series and labels, and the imports."""
 
     #: series → (labels, newest sample's time in seconds), the labels as the
     #: store keeps them: a series imported from another cluster carries `cluster`.
@@ -159,6 +176,8 @@ class History:
     def answer(self, query: str) -> list[dict[str, Any]]:
         """The instant query's answer, in `shape`: the newest time per node and volume of the series the selector names.
 
+        A series without a `volume` label answers without one, as `max by` does.
+
         `cluster=""` matches a series without the label, as in Prometheus and
         VictoriaMetrics; a selector without it matches every series of the name.
         """
@@ -166,27 +185,29 @@ class History:
         assert found, query
         series, matchers = found.groups()
         this_cluster = 'cluster=""' in matchers
-        best: dict[tuple[str, str], float] = {}
+        best: dict[tuple[str, str | None], float] = {}
         for labels, seconds in self.newest.get(series, []):
             if this_cluster and labels.get('cluster'):
                 continue
-            key = (labels['node'], labels['volume'])
+            key = (labels['node'], labels.get('volume'))
             best[key] = max(best.get(key, 0.0), seconds)
         rows = [
-            ({'node': node, 'volume': volume}, [NOW.timestamp(), str(seconds)])
+            ({'node': node} | ({} if volume is None else {'volume': volume}), [NOW.timestamp(), str(seconds)])
             for (node, volume), seconds in best.items()
         ]
         if self.shape == 'matrix':
             return [{'metric': labels, 'values': [sample]} for labels, sample in rows]
         return [{'metric': labels, 'value': sample} for labels, sample in rows]
 
-    def written(self, series: str) -> dict[Target, dict[int, float]]:
-        """The samples imported of `series`, per target, by time in milliseconds."""
+    def written(self, namespace: str, metric: str) -> dict[Target, dict[int, float]]:
+        """The samples imported of the series `<namespace>_<metric>`, per target, by time in milliseconds."""
         found: dict[Target, dict[int, float]] = {}
         for line in self.imported:
-            metric = line['metric']
-            if metric['__name__'] == series:
-                samples = found.setdefault(Target(node=metric['node'], volume=metric['volume']), {})
+            labels = line['metric']
+            if labels['__name__'] == f'{namespace}_{metric}':
+                assert set(labels) <= {'__name__', 'node', 'volume'}, labels
+                target = Target(namespace, node=labels['node'], volume=labels.get('volume'))
+                samples = found.setdefault(target, {})
                 samples.update(zip(line['timestamps'], line['values'], strict=True))
         return found
 
@@ -237,12 +258,14 @@ def history() -> Generator[tuple[History, str]]:
 
 
 def _settings(address: str, targets: Mapping[str, Target]) -> dict[str, Any]:
+    by_namespace: dict[str, dict[str, dict[str, str]]] = {}
+    for ocid, it in targets.items():
+        by_namespace.setdefault(it.namespace, {})[ocid] = it.labels()
     return {
-        'namespace': NAMESPACE,
         'compartment': COMPARTMENT,
         'tenancy': TENANCY,
         'region': 'us-phoenix-1',
-        'targets': {ocid: {'node': it.node, 'volume': it.volume} for ocid, it in targets.items()},
+        'targets': by_namespace,
         'history': address,
         'importer': address,
     }
@@ -295,49 +318,111 @@ def _recorded(ocid: str, metric: str) -> dict[int, float]:
     return {int(_stamp(it['timestamp']).timestamp() * 1000): it['value'] for it in stream['aggregatedDatapoints']}
 
 
-def test_each_series_is_written_under_its_volumes_node_and_name(
+def test_each_series_is_written_under_its_resources_node_and_a_volumes_name(
     tmp_path: Path, key: tuple[str, str], history: tuple[History, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A series OCI names by its OCID alone reaches the stores as `<namespace>_<metric>{node, volume}`."""
+    """A series OCI names by its OCID alone reaches the stores as `<namespace>_<metric>`, labeled by node.
+
+    A volume's carries its name on the node as `volume` too; a VNIC's carries
+    the node alone, the node's one VNIC.
+    """
     held, address = history
 
     run = _run(tmp_path, key, address, monkeypatch)
 
     assert run.status == 0
-    for metric in oci_pull.METRICS:
-        assert held.written(f'{NAMESPACE}_{metric}') == {
-            target: _recorded(ocid, metric) for ocid, target in TARGETS.items()
+    for namespace, metric in SERIES:
+        assert held.written(namespace, metric) == {
+            target: _recorded(ocid, metric) for ocid, target in _of(namespace).items()
         }, metric
+    assert {tuple(sorted(it['metric'])) for it in held.imported if it['metric']['__name__'].startswith(VCN)} == {
+        ('__name__', 'node')
+    }
 
 
-def test_a_series_of_a_volume_the_census_does_not_declare_is_skipped(
+def test_a_series_of_a_resource_the_census_does_not_declare_is_skipped(
     tmp_path: Path, key: tuple[str, str], history: tuple[History, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A replaced volume's last days come back under its old OCID; they are written nowhere and fail nothing."""
+    """A replaced volume's last days, and a rebuilt node's old VNIC's, come back under the old OCID.
+
+    They are written nowhere and fail nothing.
+    """
     held, address = history
 
     run = _run(tmp_path, key, address, monkeypatch)
 
     assert run.status == 0
-    written = {(it['metric']['node'], it['metric']['volume']) for it in held.imported}
+    written = {(it['metric']['node'], it['metric'].get('volume')) for it in held.imported}
     assert written == {(it.node, it.volume) for it in TARGETS.values()}
 
 
-def test_a_declared_volume_with_no_series_fails_the_run_after_the_rest_is_written(
-    tmp_path: Path, key: tuple[str, str], history: tuple[History, str], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    'unseen',
+    [Target(BLOCKSTORE, node='cp3', volume='boot'), Target(VCN, node='cp3')],
+    ids=['a volume', 'a VNIC'],
+)
+def test_a_declared_target_with_no_series_fails_the_run_after_the_rest_is_written(
+    tmp_path: Path,
+    key: tuple[str, str],
+    history: tuple[History, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    unseen: Target,
 ) -> None:
-    """The CronJob's last success stops moving, which is what the freshness rule reads, and nothing else is lost."""
-    held, address = history
-    unseen = Target(node='cp3', volume='boot')
+    """The CronJob's last success stops moving, which is what the freshness rule reads, and nothing else is lost.
 
-    run = _run(tmp_path, key, address, monkeypatch, targets={**TARGETS, 'ocid1.bootvolume.oc1.phx.unseen': unseen})
+    Whichever namespace the target is in: the run is one, and so is its last success.
+    """
+    held, address = history
+
+    with caplog.at_level(logging.INFO, logger='oci-pull'):
+        run = _run(tmp_path, key, address, monkeypatch, targets={**TARGETS, 'ocid1.unseen': unseen})
 
     assert run.status == 1
-    for metric in oci_pull.METRICS:
-        assert set(held.written(f'{NAMESPACE}_{metric}')) == set(TARGETS.values()), metric
+    for namespace, metric in SERIES:
+        assert set(held.written(namespace, metric)) == set(_of(namespace).values()), metric
+    assert [
+        record for record in caplog.records if record.levelno >= logging.ERROR and str(unseen) in record.getMessage()
+    ]
 
 
-def test_every_request_names_the_metric_namespace_and_the_compartment(
+#: The VNIC drop counters, which OCI may post for a VNIC only when it dropped something.
+DROPS = [metric for metric in oci_pull.METRICS[VCN] if 'Drops' in metric]
+
+
+@pytest.mark.parametrize('answered', [set[str](), {VNIC1}], ids=['for no VNIC', 'for one VNIC'])
+def test_a_metric_with_no_series_of_a_target_fails_nothing_where_another_metric_carries_it(
+    tmp_path: Path,
+    key: tuple[str, str],
+    history: tuple[History, str],
+    monkeypatch: pytest.MonkeyPatch,
+    answered: set[str],
+) -> None:
+    """A target fails the run only where no metric of its namespace has a sample of it.
+
+    The drop counters answered for `answered` alone: the run succeeds, writes
+    every other series whole, and writes the drops it was given.
+    """
+    held, address = history
+    responses = {
+        metric: [stream for stream in streams if metric not in DROPS or stream['dimensions']['resourceId'] in answered]
+        for metric, streams in RESPONSES['responses'].items()
+    }
+
+    run = _run(tmp_path, key, address, monkeypatch, telemetry=Telemetry(responses))
+
+    assert run.status == 0
+    assert DROPS
+    for namespace, metric in SERIES:
+        expected = {
+            target: _recorded(ocid, metric)
+            for ocid, target in _of(namespace).items()
+            if metric not in DROPS or ocid in answered
+        }
+        assert held.written(namespace, metric) == expected, metric
+
+
+def test_every_request_names_its_metrics_namespace_and_the_compartment(
     tmp_path: Path, key: tuple[str, str], history: tuple[History, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The reader's policy is conditioned on the namespace, and declines a request that does not carry it."""
@@ -345,10 +430,11 @@ def test_every_request_names_the_metric_namespace_and_the_compartment(
 
     run = _run(tmp_path, key, address, monkeypatch)
 
-    assert run.telemetry.requests
+    asked: set[tuple[str, str]] = set()
     for query, body in run.telemetry.requests:
-        assert body['namespace'] == NAMESPACE
+        asked.add((body['namespace'], body['query'].split('[', 1)[0]))
         assert query['compartmentId'] == [COMPARTMENT]
+    assert asked == set(SERIES)
 
 
 def test_a_store_holding_nothing_is_read_seven_days_back_a_day_at_a_time(
@@ -359,7 +445,7 @@ def test_a_store_holding_nothing_is_read_seven_days_back_a_day_at_a_time(
 
     run = _run(tmp_path, key, address, monkeypatch)
 
-    for metric in oci_pull.METRICS:
+    for _, metric in SERIES:
         windows = [
             (_stamp(body['startTime']), _stamp(body['endTime']))
             for _, body in run.telemetry.requests
@@ -375,36 +461,39 @@ def test_a_store_holding_nothing_is_read_seven_days_back_a_day_at_a_time(
 def test_a_run_writes_only_what_is_newer_than_the_newest_sample_the_history_holds(
     tmp_path: Path, key: tuple[str, str], history: tuple[History, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Each volume's window starts after its own newest sample, so nothing is written twice and nothing is skipped.
+    """Each target's window starts after its own newest sample, so nothing is written twice and nothing is skipped.
 
-    One request covers every volume from the oldest of their newest samples,
-    so the volumes stored further along are held to their own.
+    One request covers every target of a namespace from the oldest of their
+    newest samples, so the targets stored further along are held to their own.
+    A VNIC's newest sample is read by its node alone.
     """
     held, address = history
     stored = {
         BOOT1: dt.datetime(2026, 11, 17, 9, 2, tzinfo=dt.UTC),
         BOOT2: dt.datetime(2026, 11, 17, 9, 0, tzinfo=dt.UTC),
         CACHE: dt.datetime(2026, 11, 17, 9, 1, tzinfo=dt.UTC),
+        VNIC1: dt.datetime(2026, 11, 17, 9, 2, tzinfo=dt.UTC),
+        VNIC2: dt.datetime(2026, 11, 17, 9, 1, tzinfo=dt.UTC),
     }
-    for metric in oci_pull.METRICS:
-        held.newest[f'{NAMESPACE}_{metric}'] = [
-            ({'node': TARGETS[ocid].node, 'volume': TARGETS[ocid].volume}, at.timestamp())
-            for ocid, at in stored.items()
+    for namespace, metric in SERIES:
+        held.newest[f'{namespace}_{metric}'] = [
+            (TARGETS[ocid].labels(), at.timestamp()) for ocid, at in stored.items() if ocid in _of(namespace)
         ]
 
     run = _run(tmp_path, key, address, monkeypatch)
 
     assert run.status == 0
-    for metric in oci_pull.METRICS:
-        assert held.written(f'{NAMESPACE}_{metric}') == {
+    for namespace, metric in SERIES:
+        assert held.written(namespace, metric) == {
             target: {
                 at: value for at, value in _recorded(ocid, metric).items() if at > int(stored[ocid].timestamp() * 1000)
             }
-            for ocid, target in TARGETS.items()
+            for ocid, target in _of(namespace).items()
         }, metric
-    assert {_stamp(body['startTime']) for _, body in run.telemetry.requests} == {
-        min(stored.values()) + dt.timedelta(minutes=1)
-    }
+    for namespace in oci_pull.METRICS:
+        assert {_stamp(body['startTime']) for _, body in run.telemetry.requests if body['namespace'] == namespace} == {
+            min(at for ocid, at in stored.items() if ocid in _of(namespace)) + dt.timedelta(minutes=1)
+        }, namespace
 
 
 def test_another_clusters_series_does_not_move_this_ones_window(
@@ -414,21 +503,18 @@ def test_another_clusters_series_does_not_move_this_ones_window(
     held, address = history
     stored = dt.datetime(2026, 11, 17, 9, 1, tzinfo=dt.UTC)
     imported = dt.datetime(2026, 11, 17, 9, 3, tzinfo=dt.UTC)
-    for metric in oci_pull.METRICS:
-        held.newest[f'{NAMESPACE}_{metric}'] = [
-            *(({'node': it.node, 'volume': it.volume}, stored.timestamp()) for it in TARGETS.values()),
-            *(
-                ({'node': it.node, 'volume': it.volume, 'cluster': 'legacy'}, imported.timestamp())
-                for it in TARGETS.values()
-            ),
+    for namespace, metric in SERIES:
+        held.newest[f'{namespace}_{metric}'] = [
+            *((it.labels(), stored.timestamp()) for it in _of(namespace).values()),
+            *((it.labels() | {'cluster': 'legacy'}, imported.timestamp()) for it in _of(namespace).values()),
         ]
 
     _ = _run(tmp_path, key, address, monkeypatch)
 
     after = int(stored.timestamp() * 1000)
-    assert held.written(f'{NAMESPACE}_VolumeReadOps') == {
+    assert held.written(BLOCKSTORE, 'VolumeReadOps') == {
         target: {at: value for at, value in _recorded(ocid, 'VolumeReadOps').items() if at > after}
-        for ocid, target in TARGETS.items()
+        for ocid, target in _of(BLOCKSTORE).items()
     }
 
 
@@ -445,9 +531,20 @@ ABSENT = object()
         ({'compartment': ABSENT}, "'compartment'"),
         ({'history': ''}, "'history'"),
         ({'targets': {}}, "'targets'"),
-        ({'targets': {BOOT1: {'node': 'cp1'}}}, repr(BOOT1)),
+        ({'targets': {BLOCKSTORE: {}}}, repr(BLOCKSTORE)),
+        ({'targets': {'oci_computeagent': {BOOT1: {'node': 'cp1'}}}}, "'oci_computeagent'"),
+        ({'targets': {VCN: {VNIC1: {'volume': 'boot'}}}}, repr(VNIC1)),
+        ({'targets': {BLOCKSTORE: {BOOT1: {'node': 'cp1'}, CACHE: {'node': 'cp1'}}}}, repr(CACHE)),
     ],
-    ids=['no compartment', 'an empty address', 'no target', 'a target with no volume'],
+    ids=[
+        'no compartment',
+        'an empty address',
+        'no target',
+        'a namespace with no target',
+        'a namespace no metric is read of',
+        'a target with no node',
+        'two targets one series would carry',
+    ],
 )
 def test_settings_a_run_cannot_read_are_refused_by_the_field(
     tmp_path: Path, edit: dict[str, object], named: str
@@ -488,16 +585,16 @@ def test_a_metric_oci_refuses_stops_alone_and_fails_the_run(
 ) -> None:
     """Every other metric is written; the refused one leaves the CronJob's last success where it was."""
     held, address = history
-    refused = 'VolumeWriteOps'
+    refused = 'VnicIngressDropsThrottle'
 
     run = _run(tmp_path, key, address, monkeypatch, telemetry=Telemetry(refused=lambda metric, _: metric == refused))
 
     assert run.status == 1
-    assert held.written(f'{NAMESPACE}_{refused}') == {}
-    for metric in oci_pull.METRICS:
+    assert held.written(VCN, refused) == {}
+    for namespace, metric in SERIES:
         if metric != refused:
-            assert held.written(f'{NAMESPACE}_{metric}') == {
-                target: _recorded(ocid, metric) for ocid, target in TARGETS.items()
+            assert held.written(namespace, metric) == {
+                target: _recorded(ocid, metric) for ocid, target in _of(namespace).items()
             }, metric
 
 
@@ -535,7 +632,7 @@ def test_a_refused_span_ends_its_metric_and_what_came_before_it_is_written(
     )
 
     assert run.status == 1
-    written = held.written(f'{NAMESPACE}_VolumeReadOps')
+    written = held.written(BLOCKSTORE, 'VolumeReadOps')
     stamps = [at for samples in written.values() for at in samples]
     assert stamps
     assert max(stamps) < refused_from.timestamp() * 1000
@@ -545,9 +642,9 @@ def test_a_refused_span_ends_its_metric_and_what_came_before_it_is_written(
     assert [start for start in asked if start >= refused_from] == [
         min(start for start in asked if start >= refused_from)
     ]
-    after = held.written(f'{NAMESPACE}_VolumeWriteOps')
-    assert set(after) == set(TARGETS.values())
-    assert all(set(_recorded(ocid, 'VolumeWriteOps')) <= set(after[target]) for ocid, target in TARGETS.items())
+    after = held.written(BLOCKSTORE, 'VolumeWriteOps')
+    assert set(after) == set(_of(BLOCKSTORE).values())
+    assert all(set(_recorded(ocid, 'VolumeWriteOps')) <= set(after[target]) for ocid, target in _of(BLOCKSTORE).items())
 
 
 def test_a_series_that_names_no_volume_is_an_error_of_its_own(
@@ -557,7 +654,7 @@ def test_a_series_that_names_no_volume_is_an_error_of_its_own(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """An answer of another shape than the query asks for fails the run, naming what it carried, and is no skipped volume."""
+    """An answer of another shape than the query asks for fails the run, naming what it carried; it is no skipped resource."""
     held, address = history
     shapeless = 'VolumeThrottledIOs'
     responses = {
@@ -574,11 +671,11 @@ def test_a_series_that_names_no_volume_is_an_error_of_its_own(
         run = _run(tmp_path, key, address, monkeypatch, telemetry=Telemetry(responses))
 
     assert run.status == 1
-    assert held.written(f'{NAMESPACE}_{shapeless}') == {}
+    assert held.written(BLOCKSTORE, shapeless) == {}
     named = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
     assert [message for message in named if shapeless in message and 'attachmentId' in message]
     undeclared = [record.getMessage() for record in caplog.records if 'census does not declare' in record.getMessage()]
-    assert all(RETIRED in message for message in undeclared), undeclared
+    assert all(RETIRED in message or RETIRED_VNIC in message for message in undeclared), undeclared
 
 
 def test_an_answer_of_a_shape_the_program_does_not_read_ends_the_run_with_its_traceback(
@@ -594,10 +691,8 @@ def test_an_answer_of_a_shape_the_program_does_not_read_ends_the_run_with_its_tr
     held, address = history
     held.shape = 'matrix'
     stored = dt.datetime(2026, 11, 17, 9, 1, tzinfo=dt.UTC)
-    for metric in oci_pull.METRICS:
-        held.newest[f'{NAMESPACE}_{metric}'] = [
-            ({'node': it.node, 'volume': it.volume}, stored.timestamp()) for it in TARGETS.values()
-        ]
+    for namespace, metric in SERIES:
+        held.newest[f'{namespace}_{metric}'] = [(it.labels(), stored.timestamp()) for it in _of(namespace).values()]
 
     with pytest.raises(Exception):  # noqa: B017 -- the program promises a traceback, not which exception carries it
         _ = _run(tmp_path, key, address, monkeypatch)

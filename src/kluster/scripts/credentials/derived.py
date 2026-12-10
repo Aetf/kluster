@@ -30,7 +30,7 @@ which the `state-backend` stack builds its OCI provider from. A credential the
 cluster consumes is sealed to the cluster instead and its ciphertext written
 in the clear into the configuration of the stack that declares it
 (`sealing.py`): the DNS-01 token cert-manager answers challenges with, the
-OCI key the block-volume metrics pull reads with (`oci_metrics`), the
+OCI key the pull of OCI's volume and VNIC metrics reads with (`oci_metrics`), the
 OCI key the state backend's address is read with (`oci_address_reader`),
 and the backup bucket's writer keys, which `physical` mints and this side seals
 out of that stack's state into `apps`, or into `k8s-base` for a namespace
@@ -1085,7 +1085,7 @@ def oci_metrics(
 ) -> str:
     """Mint the metrics reader's OCI user and key, and seal them for the pull. Returns the user OCID.
 
-    The key reads the block-volume metrics of `physical`'s compartment and
+    The key reads the volume and VNIC metrics of `physical`'s compartment and
     nothing else (`oci_iam.mint_metrics_reader`). It is sealed for the Secret
     `conventions.sealed.OCI_METRICS` names (`_sealed_reader`).
     """

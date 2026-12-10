@@ -44,10 +44,10 @@ address and the balancer's two public ones (rfc-007 §4.4,
 `kluster.components.cilium.internet_pool_members`), and for the worker's own
 pool, the worker's GUA beside its IPv4, which is a convention (rfc-008 §4.1);
 each is read so that anything but an address stops the run
-(`kluster.lib.stack_addresses`). The OCIDs of the cloud nodes' volumes cross
-the same way, which the pull of OCI's block-volume series names its series
-by; they are read so that anything but a map of OCIDs stops the run
-(`kluster.lib.stack_volumes`). The age recipients the etcd snapshots are
+(`kluster.lib.stack_addresses`). The OCIDs of the cloud nodes' volumes and of
+their primary VNICs cross the same way, which the pull of OCI's volume and
+VNIC series names its series by; they are read so that anything but a map of
+OCIDs stops the run (`kluster.lib.stack_volumes`, `kluster.lib.stack_vnics`). The age recipients the etcd snapshots are
 encrypted to are the escrowed backup generations' committed file, the one the
 state backend's dumps are encrypted to (`kluster.lib.state_backend.committed`),
 and after them the restore-verify's committed recipient
@@ -97,7 +97,7 @@ from kluster.components.reloader import Reloader
 from kluster.components.scheduling import HeldPriority
 from kluster.components.sealing import SealedSecretsController
 from kluster.components.state_upkeep import StateUpkeep
-from kluster.lib import etcd_backup, stack_addresses, stack_volumes, stacks
+from kluster.lib import etcd_backup, stack_addresses, stack_vnics, stack_volumes, stacks
 from kluster.lib.k8s import KUBECONFIG_KEY, client_certificate_expiry, kubeconfig_from, sealed_ciphertext
 from kluster.lib.release_assets import fetch_manifest
 from kluster.lib.source_files import fetch_source_files
@@ -219,6 +219,7 @@ async def main() -> None:
         snapshot_image=versions.image['metrics-snapshot'],
         oci_metrics_key=sealed_ciphertext(conventions.sealed.OCI_METRICS, sealed),
         volume_ids=stack_volumes.volume_ids(physical, conventions.PHYSICAL_OUTPUTS.volume_ids),
+        vnic_ids=stack_vnics.vnic_ids(physical, conventions.PHYSICAL_OUTPUTS.vnic_ids),
         oci_sdk_image=versions.image['oci-sdk'],
         dumps_image=versions.image['state-backend-dumps'],
         freshness_key=sealed_ciphertext(conventions.sealed.B2_FRESHNESS_DUMPS, sealed),

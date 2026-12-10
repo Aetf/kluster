@@ -29,14 +29,9 @@ from kluster import conventions
 from kluster.lib import stack_outputs
 
 __all__ = (
-    'OCID_PREFIX',
     'usable_volume_ids',
     'volume_ids',
 )
-
-#: What every OCID starts with: the version of its format, which is the only one
-#: OCI issues (`ocid1.<resource type>.<realm>.[region].<unique id>`).
-OCID_PREFIX = 'ocid1.'
 
 
 def volume_ids(reference: pulumi.StackReference, output: str) -> pulumi.Output[dict[str, dict[str, str]]]:
@@ -76,7 +71,7 @@ def _not_volume_ids(value: object) -> str | None:
             said = stack_outputs.not_a_name(volume)
             if said is not None:
                 return f'a mapping whose {node!r} entry has {said}'
-            said = _not_an_ocid(ocid)
+            said = stack_outputs.not_an_ocid(ocid)
             if said is not None:
                 return f'a mapping whose {node!r} entry maps {volume!r} to {said}'
         if conventions.BOOT_VOLUME not in cast('Mapping[object, object]', volumes):
@@ -85,11 +80,3 @@ def _not_volume_ids(value: object) -> str | None:
                 'reads back a null: the producing stack holds no OCID for that boot volume'
             )
     return None
-
-
-def _not_an_ocid(value: object) -> str | None:
-    """What `value` is, if it is not an OCID; `None` if it is one."""
-    said = stack_outputs.not_a_string(value)
-    if said is not None:
-        return said
-    return None if cast('str', value).startswith(OCID_PREFIX) else 'a string that is not an OCID'

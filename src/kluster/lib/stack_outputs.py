@@ -29,7 +29,8 @@ reader's check unknowns included (`run_with_unknowns`), so a preview refuses
 what an update would; and the classification that finds, whatever the value's
 shape, what stands in its place, and says it in words for the reader's
 refusal -- `not_a_mapping` where a mapping goes, `not_a_string` where a string
-goes, `not_a_name` where a mapping's key goes. Each answers with that
+goes, `not_an_ocid` where an OCI resource's OCID goes, `not_a_name` where a
+mapping's key goes. Each answers with that
 sentence, or `None` for a value of its shape, and the reader raises its own
 refusal with the sentence in it. A missing key is caught only where the
 reader knows to expect it, so that check stays with each reader.
@@ -44,11 +45,17 @@ import pulumi
 from pulumi.output import Unknown
 
 __all__ = (
+    'OCID_PREFIX',
     'not_a_mapping',
     'not_a_name',
     'not_a_string',
+    'not_an_ocid',
     'read',
 )
+
+#: What every OCID starts with: the version of its format, which is the only one
+#: OCI issues (`ocid1.<resource type>.<realm>.[region].<unique id>`).
+OCID_PREFIX = 'ocid1.'
 
 #: Why a value can be absent or unknown, said once for every refusal that finds one.
 _UNAPPLIED = (
@@ -92,6 +99,14 @@ def not_a_string(value: object) -> str | None:
             "cannot open the producing stack's secrets"
         )
     return _absent_or_other(value)
+
+
+def not_an_ocid(value: object) -> str | None:
+    """What `value` is, in words, if it is not an OCID; `None` if it is one."""
+    said = not_a_string(value)
+    if said is not None:
+        return said
+    return None if cast('str', value).startswith(OCID_PREFIX) else 'a string that is not an OCID'
 
 
 def not_a_name(key: object) -> str | None:
