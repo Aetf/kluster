@@ -102,9 +102,9 @@ from kluster.lib.k8s import (
     Constraints,
     Cpu,
     Estimate,
-    Legacy,
-    LegacyNode,
+    Measured,
     Memory,
+    NodeClass,
     Resources,
     SecretTemplate,
     restricted_container,
@@ -188,14 +188,19 @@ DRILL_PLAYBOOK = Playbook('docs/operations.md', '9.1')
 #: the wait for the recovered cluster.
 _DRILL_CHECKS = dt.timedelta(minutes=10)
 
+#: Where and over what the readings the bases below state, and quote, were
+#: taken.
+_READ_IN = "this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`"
+_READ_OVER = '2026-12-06 08:17Z to 2026-12-09 08:17Z'
+
 #: What the drill's pod asks for and is held to: one `kubectl` at a time,
 #: under the interpreter that runs the drill.
 _DRILL_RESOURCES = Resources(
     Memory(request=64, limit=256),
     Cpu(request=50, limit=500),
     Estimate(
-        'no drill has run on either cluster: the figures bound one `kubectl` and the interpreter, and the first '
-        "drill's run is their reading"
+        f'no drill has run on either cluster: it runs on the first of a month, which {_READ_OVER} does not hold. '
+        "The figures bound one `kubectl` and the interpreter, and the first drill's run is their reading"
     ),
 )
 
@@ -257,22 +262,39 @@ _IDENTIFIER = re.compile(r'[a-z_][a-z0-9_]*', re.IGNORECASE)
 _DRILL_PY = templates.load('kluster.components.apps', 'restore_drill.py')
 
 #: What the Barman Cloud plugin's sidecar asks for and is held to, in every
-#: instance and every recovery. It runs at about 64 MiB, and a base backup
-#: raises its resident memory to about 142 MiB, under the limit. Its CPU is
-#: light between uploads; the limit bounds an upload, which the first base
-#: backup on this cluster reads.
+#: instance and every recovery. It runs at about 12 MiB, and a base backup
+#: raises its resident memory to about 155 MiB, under the limit. The request
+#: is its working set's p99 over the soak, 15.7 MiB rounded up, what it runs
+#: at; the limit covers a base backup's burst, whose working set peaked at
+#: 163.0 MiB. Its CPU is light between uploads; the limit bounds an upload.
 SIDECAR_RESOURCES = Resources(
-    Memory(request=64, limit=256),
-    Cpu(request=10, limit=250),
-    Legacy(
-        declared='`splitpro/plugin-barman-cloud`, declared with no requests and no limits',
-        working_set=209.7,
-        cpu=0.0178,
-        throttled=None,
+    Memory(request=16, limit=256),
+    Cpu(
+        request=10,
+        limit=250,
+        reason=(
+            "its throttled periods are its uploads' bursts, of WAL and of base backups. Its busiest five minutes "
+            'averaged 0.0098 cores, under 3 CPU-seconds, which at the 250m limit take at most 12 of those 300 '
+            'seconds, so an upload is stretched by seconds, and the throttling is no reason for a higher limit'
+        ),
+    ),
+    Measured(
+        working_set=163.0,
+        memory_limit=256,
+        cpu=0.0098,
+        cpu_limit=250,
+        throttled=38.4,
         kills=0,
-        node=LegacyNode.HOMELAB,
-        window='the 30 days to 2026-12-05 11:03Z',
-        source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+        nodes=(NodeClass.WORKER,),
+        window=_READ_OVER,
+        source=_READ_IN,
+        note=(
+            'the reading is the sidecar of the instance in the `splitpro` namespace, whose claim keeps it to the '
+            "worker. A claim made afresh binds where an instance is next placed, as the drill's recovered "
+            "instance's does on each run, which may be a control plane, where no reading covers its CPU and its "
+            "250m limit is an eighth of the two cores. No reading covers a recovery's, which fetches the WAL it "
+            'replays through the sidecar'
+        ),
     ),
 )
 

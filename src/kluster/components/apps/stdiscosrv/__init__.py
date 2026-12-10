@@ -75,9 +75,9 @@ from kluster.conventions.routes import Exposure, Port, PortRedirect, unwrapped
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Cpu,
-    Legacy,
-    LegacyNode,
+    Measured,
     Memory,
+    NodeClass,
     Resources,
     application_namespace,
     restricted_container,
@@ -192,21 +192,27 @@ def _container(image: ImagePin, row: Port) -> k8s.core.v1.ContainerArgs:
         readiness_probe=probe,
         liveness_probe=probe,
         # Its TLS handshakes and its garbage collection come in bursts that a
-        # five-minute rate averages away, and the legacy server's 20m limit
-        # throttled more than a quarter of its periods. Its working set above
-        # its resident memory is its database's page cache, under the limit.
+        # five-minute rate averages away, which the CPU limit lets through: the
+        # soak read 1.48 % of its periods throttled at it. Its working set
+        # above its resident memory is its database's page cache, under the
+        # limit.
         resources=Resources(
             Memory(request=16, limit=64),
             Cpu(request=10, limit=100),
-            Legacy(
-                declared='`syncthing/stdiscosrv`: requests cpu 10m, memory 32Mi; limits cpu 20m, memory 64Mi',
-                working_set=38.0,
-                cpu=0.0018,
-                throttled=28.2,
+            Measured(
+                working_set=17.8,
+                memory_limit=64,
+                cpu=0.0069,
+                cpu_limit=100,
+                throttled=1.48,
                 kills=0,
-                node=LegacyNode.VPS,
-                window='the 30 days to 2026-12-05 11:03Z',
-                source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+                nodes=(NodeClass.WORKER,),
+                window='2026-12-06 08:17Z to 2026-12-09 08:17Z',
+                source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+                note=(
+                    'its database is an `emptyDir`, so the scheduler places it on any node; no reading covers a '
+                    'control plane, where its 100m limit is a twentieth of the two cores'
+                ),
             ),
         ).requirements(),
         security_context=restricted_container(),

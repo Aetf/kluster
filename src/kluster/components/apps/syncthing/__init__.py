@@ -131,9 +131,9 @@ from kluster.lib.k8s import (
     Ciphertext,
     Cpu,
     Estimate,
-    Legacy,
-    LegacyNode,
+    Measured,
     Memory,
+    NodeClass,
     Resources,
     application_namespace,
     immutable_config_map,
@@ -307,6 +307,11 @@ def _retired(devices: Sequence[str]) -> tuple[str, ...]:
 #: endpoint until the liveness probe kills the pod.
 _GOMEMLIMIT = '256MiB'
 
+#: Where and over what the readings the bases below state, and quote, were
+#: taken.
+_READ_IN = "this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`"
+_READ_OVER = '2026-12-06 08:17Z to 2026-12-09 08:17Z'
+
 #: What the instance asks for and is held to. These figures, `_GOMEMLIMIT`
 #: with them, hold for an image whose SQLite allocates from an allocator that
 #: returns memory: the build `versions:image-syncthing` names, linked with
@@ -320,25 +325,25 @@ _GOMEMLIMIT = '256MiB'
 #: SQLite's default 2000 KiB, about 12 MiB a folder. The limit has room for the Go
 #: heap at `_GOMEMLIMIT`, those caches and the runtime, about 400 to 450 MiB
 #: at worst, and keeps the rest for the index's own pages, so they are not
-#: refaulted from disk. The request is what the legacy instance ran at once
-#: warm, with room. The CPU limit is the burst of each restart's index
-#: exchange, which the legacy instance was throttled through at one core, and
-#: the runtime sizes `GOMAXPROCS` from it.
+#: refaulted from disk. The request is what the instance runs at once its
+#: index is settled: the working set's p99 of the pod that ran the soak's last
+#: 49.5 hours, 69.0 MiB rounded up, at a 59.9 MiB median. The limit covers the
+#: first pod after the cut, which ran at a 187 MiB median over 12.6 hours, and
+#: the soak's 313.2 MiB peak. The CPU limit is the burst of each restart's
+#: index exchange, and the runtime sizes `GOMAXPROCS` from it.
 _RESOURCES = Resources(
-    Memory(request=256, limit=768),
+    Memory(request=72, limit=768),
     Cpu(request=100, limit=1000),
-    Legacy(
-        declared=(
-            '`syncthing-nas/syncthing-nas`: requests cpu 10m, memory 96Mi; limits cpu 1, memory 512Mi, and memory '
-            '256Mi before 2026-11-26; `GOMEMLIMIT` 400MiB since 2026-11-26'
-        ),
-        working_set=252.5,
-        cpu=0.299,
-        throttled=5.4,
-        kills=2,
-        node=LegacyNode.HOMELAB,
-        window='the 30 days to 2026-12-05 11:03Z',
-        source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+    Measured(
+        working_set=313.2,
+        memory_limit=768,
+        cpu=0.380,
+        cpu_limit=1000,
+        throttled=0.54,
+        kills=0,
+        nodes=(NodeClass.WORKER,),
+        window=_READ_OVER,
+        source=_READ_IN,
     ),
 )
 
@@ -476,9 +481,9 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                         Memory(request=16, limit=64),
                         Cpu(request=10, limit=100),
                         Estimate(
-                            'yq merging one configuration file. A run is shorter than a scrape, so no store reads '
-                            "it, and the legacy init container was never scraped; a run is read from its pod's "
-                            'events and its kills'
+                            'yq merging one configuration file. A run is shorter than a scrape, and no scrape over '
+                            f'{_READ_OVER} caught one, as none caught the legacy init container. Over that window '
+                            'its runs ended `Completed`, and one `Error`, none killed for memory'
                         ),
                     ).requirements(),
                     security_context=restricted_container(read_only=False),

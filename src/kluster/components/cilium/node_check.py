@@ -46,8 +46,9 @@ from kluster.components.cilium.gateways import HTTP_LISTENER
 from kluster.lib.k8s import (
     INGRESS_ENTITY,
     Cpu,
-    Estimate,
+    Measured,
     Memory,
+    NodeClass,
     Resources,
     at_home,
     immutable_config_map,
@@ -92,13 +93,22 @@ _CONSTRAINTS = at_home(
     "the node check's far end: a cloud node's Gateway answers it only across that node's path to the home site"
 )
 
+#: What the responder asks for and is held to: one server answering a health
+#: check several times a second, each from its configuration alone.
 _RESOURCES = Resources(
     Memory(request=16, limit=32),
     Cpu(request=5, limit=50),
-    Estimate(
-        "the canary's target, the same server in the same image, read a 12.7 MiB working set and no measurable CPU "
-        'on the worker. This one answers a health check several times a second, each from its configuration '
-        'alone, which no reading covers'
+    Measured(
+        working_set=15.2,
+        memory_limit=32,
+        cpu=0.0044,
+        cpu_limit=50,
+        throttled=0.02,
+        kills=0,
+        nodes=(NodeClass.WORKER,),
+        window='2026-12-06 08:17Z to 2026-12-09 08:17Z',
+        source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+        note='its pods first ran at 2026-12-06 11:27Z, inside the window, so the reading starts there',
     ),
 )
 

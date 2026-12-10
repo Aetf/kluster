@@ -60,9 +60,9 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Cpu,
-    Legacy,
-    LegacyNode,
+    Measured,
     Memory,
+    NodeClass,
     PortedSecret,
     Resources,
     application_namespace,
@@ -264,24 +264,32 @@ def _server(
         # limit: the database's cache is 128 MiB and 64 more per CPU, 1152 MiB
         # on the worker and 256 on a control plane, and its other caches scale
         # by CPUs too. A cache fills only with what the server reads, and the
-        # database is tens of MB, so the legacy working set, read under a larger
-        # ceiling, is the shape of its need; the memory limit leaves the caches
-        # room to grow with the database. Its CPU is a few millicores, and the
-        # limit is for a start that migrates or compacts the database within the
-        # startup probe's ten minutes.
+        # database is tens of MB, so its working set is the shape of its need:
+        # the request is its peak over the soak, and the memory limit leaves
+        # the caches room to grow with the database.
+        # Its CPU is a few millicores, and the limit is for a start that
+        # migrates or compacts the database within the startup probe's ten
+        # minutes.
         resources=Resources(
-            Memory(request=160, limit=512),
+            Memory(request=80, limit=512),
             # Raising this changes no cache: they follow the node's CPUs.
             Cpu(request=10, limit=1000),
-            Legacy(
-                declared='`matrix/matrix`: requests cpu 100m, memory 512Mi; limits memory 2Gi; no CPU limit',
-                working_set=205.1,
-                cpu=0.1034,
-                throttled=None,
+            Measured(
+                working_set=79.5,
+                memory_limit=512,
+                cpu=0.0068,
+                cpu_limit=1000,
+                throttled=0,
                 kills=0,
-                node=LegacyNode.HOMELAB,
-                window='the 30 days to 2026-12-05 11:03Z',
-                source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+                nodes=(NodeClass.WORKER,),
+                window='2026-12-06 08:17Z to 2026-12-09 08:17Z',
+                source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+                note=(
+                    'its claim keeps it to the worker, where it was read. A claim made afresh binds where the pod '
+                    'is next placed, which may be a control plane, where no reading covers its CPU and its 1000m '
+                    'limit is half the two cores. It restarted twice in one pod over the window, each time exiting '
+                    'with code 1, neither a kill for memory'
+                ),
             ),
         ).requirements(),
         security_context=restricted_container(),
