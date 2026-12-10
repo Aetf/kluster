@@ -2053,7 +2053,7 @@ state-backend.md §7.3.1, and the whole-cluster rebuild's is §3.5.
 | VolSync spot-restore — each backed claim's newest copy restored by VolSync's own restic mover into its pod, with `--verify`, and each declared database judged by its engine, the copy before's databases beside it (the rules below) | Weekly, per claim | In-cluster CronJob per claim, declared by `claim`, alert on failure (§12.1) |
 | Metrics-history restore — both stores restore themselves on the rebuilt cluster, and the history's earliest sample and rows match the baseline (§3.5, pass condition 5) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
 | Orphan-volume audit, target zero (storage.md §3.3) | Quarterly | In-cluster CronJob, alert only on findings |
-| Credential expiry tripwires (credentials.md §4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census); a `routine` alert when an expiry approaches |
+| Credential expiry tripwires (credentials.md §4; each trust anchor's watch, credentials.md §5.4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census), and read by the tripwire rule below; a `routine` alert when an expiry approaches, or when a renewal nobody makes has not happened |
 | **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + anything the probes can't reach | Yearly | One issue, human-run |
 
 **The peak recorder runs around every run that creates nodes or
@@ -2234,7 +2234,7 @@ reads it from outside.
 | State-backend server certificate's expiry, hourly | The cluster: the CronJob `state-backend-certificate` in `monitoring`, reading the leaf off a Postgres STARTTLS handshake with the appliance (state-backend.md §6) | None: the box sends its certificate before anything authenticates | The family's rules (state-backend.md §6), then the cluster's check-in |
 | State-backend box against the checkpoint on `main`, hourly | The cluster: the CronJob `state-backend-checkpoint` in `monitoring`, reading which box OCI has the appliance's address assigned to against the box the checkpoint on the forge's `main` records, which it fetches as a public file (state-backend.md §6). It acts on nothing on GitHub, and its key reads identifiers the committed checkpoint already publishes | The `OCI API key (address reader)`, sealed (credentials.md §3) | The family's rules (state-backend.md §6), then the cluster's check-in |
 | The kubeconfig copies' expiry, `KubeconfigCopyExpiring` | The cluster: a rule vmalert evaluates against the expiry `k8s-base` reads off its own copy, `conventions.cluster.KUBECONFIG_ALERT_MARGIN` ahead of it. It holds no credential, and it watches a date in `k8s-base`'s configuration rather than the cluster it runs on (§2.5) | None: the date is the certificate's public half | The cluster's check-in |
-| The other credential expiry tripwires | Each placed by the same rule. Two are checked in the cluster: the state backend's server certificate, by the CronJob above, and the kubeconfig copies' client certificate, by the rule above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates stay with the offline day | — | — |
+| The other credential expiry tripwires | Each placed by the same rule. In the cluster, the state backend's server certificate is checked by the CronJob above, the kubeconfig copies' client certificate by the rule above, and every certificate cert-manager issues by the cert-manager row above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates stay with the offline day | — | — |
 | etcd restore-verify, daily | The cluster: the CronJob `etcd-restore-verify` in `etcd-backup`, a free pod (storage.md §5) | The snapshots' read-only key, `reader-etcd`, which lists and downloads and writes nothing, and an age identity of its own, `etcd-drill`, both sealed | The family's rules (§7.2), then the cluster's check-in |
 | CNPG restore, monthly, one per database | The cluster: the CronJob `<database>-restore-drill`, which each database's component declares with the family's rules over it, in the database's namespace; it recovers a throwaway cluster from the database's archive, checks it and removes it (§9.1) | The namespace's writer key, which reads the archive it was written with, sealed; a role in the namespace that drives the throwaway cluster | The family's rules (§9.1), then the cluster's check-in |
 | VolSync spot-restore, weekly, one per backed claim | The cluster: the CronJob `<claim>-spot-restore`, which `claim` declares with the family's rules over it, in the claim's namespace, held at home (the rule above); it restores the claim's copies with VolSync's own mover and opens its databases (§12.1) | Each claim's repository Secret, which its restic source reads; the judge holds none | The family's rules (§12.1), then the cluster's check-in |
@@ -2290,6 +2290,35 @@ timer per job would need every job to post to Home Assistant itself,
 which duplicates alertmanager. What notices a cluster that can no
 longer report a stopped job is the cluster's check-in, a timer outside
 it (the alert contract below).
+
+**Rule: a renewal made with nobody acting is watched for its failure,
+not for its date, and a certificate's date is read where the certificate
+lives.** A certificate that a platform renews by itself raises its
+tripwire once the renewal time has passed with no renewal, which says
+that the renewal failed while the old leaf still serves; a countdown to
+its expiry would be moved by every renewal and say nothing until the
+last one had failed. A renewal an operator makes is asked for by its
+date instead, far enough ahead for the act. Where the certificate lives
+decides how its date is read, in one of three shapes:
+
+-   **A certificate a stack holds is read at apply and set as a rule's
+    threshold.** `KubeconfigCopyExpiring` reads the expiry off
+    `k8s-base`'s kubeconfig copy (§2.5). Another certificate a stack
+    holds is another row of that family, never a rule with plumbing of
+    its own.
+-   **A certificate a platform reports is read from its status.**
+    `CertificateRenewalOverdue` reads each cert-manager `Certificate`'s
+    renewal time and `Ready` condition (§14.1).
+-   **A certificate something outside the stacks serves is read off a
+    handshake**: the state backend's server certificate, by the hourly
+    CronJob of the census above, and the gateway's, by the homelab
+    host's daily check (physical/gateway.md §1.6). The state backend's
+    is watched twice on purpose, since every run of its stack names it
+    inside the renewal margin and the handshake is the backstop for
+    when nobody runs (state-backend.md §3).
+
+Which anchor each certificate chains to, and each anchor's watch, is
+credentials.md §5.
 
 **The alert contract.** Every ops-repo drill and probe above, and
 every workflow here that fails on `main` (framework/ci.md §3 names

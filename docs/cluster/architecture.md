@@ -598,6 +598,10 @@ belongs to — this section holds the cluster-level statements).
     its legitimate access. Therefore, we use Cilium Network Policies (eBPF
     L3/L4/L7 rules) to strictly isolate namespaces and pods, which is
     superior to complex sidecar-based mTLS.
+-   **Trust anchors**: which anchor each kind of client verifies its
+    peer against, the public roots for a name the cluster serves among
+    them, and how each anchor rotates and is watched, is
+    [credentials.md](../credentials.md) §5.
 -   **Pod → cloud metadata, closed by policy**: the machine config —
     cluster PKI, etcd encryption key — is delivered via OCI instance
     metadata (physical.md §1), and `169.254.169.254` is reachable from

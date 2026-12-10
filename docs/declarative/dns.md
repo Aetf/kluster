@@ -732,6 +732,9 @@ plane names:
     those public names, so the way to keep the two sets apart is for
     it to ask for less.
 
+Which anchor a client of these names verifies against, the gateway's
+vhosts included, is [credentials.md](../credentials.md) §5.
+
 ## 5. The exposure declaration, and its one helper
 
 > **The declaration, its helper and the records are built.**
