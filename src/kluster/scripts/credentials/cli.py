@@ -1900,6 +1900,38 @@ def build_parser() -> argparse.ArgumentParser:
     def recover_escrowed(args: argparse.Namespace, context: _Context) -> int:
         return _recover(args, context.vault)
 
+    # The sealing key's row: each verb that files a generation writes its
+    # certificate into the committed file, and two verbs serve the key itself,
+    # one making the cluster hold it and one proving what it opens.
+    def generate_sealing_key(_args: argparse.Namespace, context: _Context) -> None:
+        target = derived.committed_target(derived.SEALING_CERTIFICATE_FILE)
+        _ = derived.sealing_key_generate(context.vault, certificate_file=target)
+
+    def import_sealing_key(args: argparse.Namespace, context: _Context) -> None:
+        target = derived.committed_target(derived.SEALING_CERTIFICATE_FILE)
+        _ = derived.sealing_key_import(lambda: context.vault, _piped_in(args.label), certificate_file=target)
+
+    def restore_sealing_key(_args: argparse.Namespace, context: _Context) -> None:
+        _ = derived.sealing_key_restore(
+            lambda: context.vault,
+            registry=context.registry,
+            physical=context.stack(derived.PHYSICAL_STACK),
+            certificate_file=derived.SEALING_CERTIFICATE_FILE,
+        )
+
+    def check_sealing_key(_args: argparse.Namespace, context: _Context) -> int:
+        found = derived.sealing_key_check(
+            lambda: context.vault, registry=context.registry, directory=pulumi_config.project_dir()
+        )
+        for ciphertext, generations in found.opened.items():
+            if generations:
+                log.info('%s opens under generation %s', ciphertext, ', '.join(map(str, generations)))
+            else:
+                log.error('%s opens under no escrowed generation: %s', ciphertext, '; '.join(found.refused[ciphertext]))
+        for ciphertext in found.ported:
+            log.info('%s is ported from the legacy cluster and opens under a legacy key; not opened here', ciphertext)
+        return 1 if found.unopened else 0
+
     # `physical`'s row has a verb of its own: the stack is moved off the stack
     # passphrase once, and onto each rotation of its own, from a workstation
     # holding the kit that recovers both.
@@ -1938,7 +1970,13 @@ def build_parser() -> argparse.ArgumentParser:
             _ = _leaf(
                 escrow_verbs,
                 'generate',
-                generate_backup_generation if label.single else generate_escrowed,
+                (
+                    generate_sealing_key
+                    if label.name == escrow.SEALING_KEY
+                    else generate_backup_generation
+                    if label.single
+                    else generate_escrowed
+                ),
                 help="draw this row's next generation and escrow it",
                 description=(
                     'Draw a fresh random secret, check it against the shape this row is supposed to hold, and '
@@ -1947,12 +1985,38 @@ def build_parser() -> argparse.ArgumentParser:
                     'still what production holds until whatever consumes this row is re-run against the new '
                     'one, which is what makes rotating a credential a decision rather than a side effect. '
                     'The new ciphertext is a file to commit.'
+                    + (
+                        ' The sealing key is drawn as the controller draws its own, an RSA key of 4096 bits under a '
+                        'self-signed certificate valid for ten years from now, and its certificate is written into '
+                        'the committed certificate file, the public half of the newest generation, a file to commit '
+                        "with the ciphertext; restore is what puts it in the cluster. A disclosed key's successor is drawn "
+                        'this way.'
+                        if label.name == escrow.SEALING_KEY
+                        else ''
+                    )
                 ),
             )
             # Authelia's storage key takes no `import`: its generations are drawn
             # by `generate`, and its database opens only with the key it was
             # encrypted under, which the escrow holds.
-            if label.name != escrow.AUTHELIA_STORAGE_KEY:
+            if label.name == escrow.SEALING_KEY:
+                _ = _leaf(
+                    escrow_verbs,
+                    'import',
+                    import_sealing_key,
+                    help='escrow a sealing key a controller already seals with as the next generation',
+                    description=(
+                        "Take the key a cluster's sealed-secrets controller already seals with -- its certificate "
+                        'and then its private key, as the Secret the controller keeps it in holds them -- from '
+                        'standard input, and file it as the next generation, so nothing sealed to it has to be '
+                        'sealed again. Refused before the kit is opened unless the certificate certifies the key '
+                        'beside it, and refused when its certificate starts no later than the newest '
+                        "generation's, since the controller seals to the key whose certificate starts latest. A key "
+                        "already escrowed is filed no second time. The newest generation's certificate is written "
+                        'into the committed certificate file; it and the new ciphertext are files to commit.'
+                    ),
+                )
+            elif label.name != escrow.AUTHELIA_STORAGE_KEY:
                 adopt = _leaf(
                     escrow_verbs,
                     'import',
@@ -2035,6 +2099,42 @@ def build_parser() -> argparse.ArgumentParser:
             '--generation', type=int, default=None, metavar='<n>', help='which generation to open (default: the newest)'
         )
         _ = recover.add_argument('--stdout', action='store_true', help='print it instead of writing the slot it has')
+        if label.name == escrow.SEALING_KEY:
+            restore = _leaf(
+                escrow_verbs,
+                'restore',
+                restore_sealing_key,
+                help='make the cluster hold every escrowed generation and seal to the newest',
+                description=(
+                    "Open every generation with the kit and, with the kubeconfig in the physical stack's state, "
+                    "write each one the controller's namespace lacks as a Secret of its own, labelled active; label "
+                    'retired every active key whose certificate starts later than the newest generation, which a '
+                    'controller that started without the escrowed key drew for itself, and leave an earlier one, '
+                    "the legacy cluster's, as it is. A Secret named for a generation this checkout's escrow lacks "
+                    'refuses the run: the checkout is behind. The controller reads its keys at its start, so it is '
+                    'restarted where this run changed anything or where it does not serve the committed '
+                    'certificate, and the certificate it then serves is held to the committed one; a run that '
+                    'stopped before its restart is finished by the next. Before the controller is installed, the '
+                    'keys are written and its first start reads them. It writes through the API server and '
+                    'through no stack, and a run on a cluster that already holds the generations and serves the '
+                    'newest changes nothing.'
+                ),
+            )
+            _add_bundle_dir(restore)
+            _ = _leaf(
+                escrow_verbs,
+                'check',
+                check_sealing_key,
+                help='open every sealed ciphertext in the stack files with the escrowed generations',
+                description=(
+                    "Open every generation with the kit and try each sealed ciphertext the checkout's stack files "
+                    'hold against each, offline, with kubeseal --recovery-unseal, as the Secret its census row '
+                    'names: it prints which generations open each one, and which open under none, which fails '
+                    'the run. A ciphertext no census row names is one ported from the legacy cluster, sealed to a '
+                    'legacy key in a namespace only its component names; it is listed apart and not opened. No '
+                    'plaintext is kept or printed, and no cluster is reached.'
+                ),
+            )
         if label.name == escrow.AUTHELIA_STORAGE_KEY:
             storage_seal = _leaf(
                 escrow_verbs,

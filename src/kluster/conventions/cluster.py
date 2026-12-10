@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum, StrEnum
 from ipaddress import IPv4Network, IPv6Network
+from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
@@ -217,6 +218,12 @@ GATEWAY_UPSTREAM_IDLE_TIMEOUT = dt.timedelta(seconds=60)
 #: them.
 SEALING_CONTROLLER = 'sealed-secrets-controller'
 SEALING_NAMESPACE = 'kube-system'
+#: The sealing key's certificate: the public half of the escrow's newest
+#: generation of `sealing/key` (credentials.md §3), committed beside the
+#: generation it certifies, and the certificate a restore of the key holds the
+#: controller to serving. A file of this package, beside the controller's name
+#: and namespace, so it is found with no checkout around it.
+SEALING_CERTIFICATE = Path(__file__).with_name('sealing-certificate.pem')
 #: cert-manager's own: a cluster issuer's credentials are read from the
 #: controller's namespace under the chart's defaults (rfc-007 §5.2).
 CERT_MANAGER_NAMESPACE = 'cert-manager'

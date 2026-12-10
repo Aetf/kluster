@@ -90,10 +90,14 @@ facts about them.
     **workstation slot** · on-box
     (delivered onto a box, e.g. Butane-embedded) · device secret
     (pushed to the gateway as a file beside its nspawn units,
-    physical/gateway.md §1). A row names its channel(s); a
-    credential living anywhere else is misplaced. A credential the
-    platform issues and renews itself has no row, and lives where the
-    platform writes it (rule 3).
+    physical/gateway.md §1) · controller key Secret (a Secret
+    `credentials derived sealing-key restore` writes into the
+    sealed-secrets controller's namespace, one per escrowed generation,
+    which the controller reads at its start; a key the controller draws
+    for itself, or one carried by hand, is not one, §3). A row names its
+    channel(s); a credential living anywhere else is misplaced. A
+    credential the platform issues and renews itself has no row, and
+    lives where the platform writes it (rule 3).
 
     A **workstation slot** is the local half of a credential: a file a
     workstation keeps, under the checkout's git-ignored `.credentials/`
@@ -578,6 +582,7 @@ issued under a superseded CA.
 | Bearer token the issue-sync poller presents (§3) | `alertmanager/read` | Generated |
 | Authelia's storage encryption key, which encrypts the second factors and OIDC data in its database (§3) | `authelia/storage-key` | Generated |
 | State-backend CA private key | `state-backend/ca` | Generated |
+| The sealed-secrets controller's sealing key, with its certificate (§3) | `sealing/key` | Generated |
 | age identity for pg_dump encryption | `backup/age/<generation>` | Generated |
 | Private key of the dispatch App (§3) | `github/dispatch-key` | Console |
 | Private key of the trigger App (§3) | `github/trigger-key` | Console |
@@ -704,19 +709,32 @@ Consequences, all deliberate:
     state-backend PKI's curve and age's X25519 are each their own
     design's choice (state-backend.md) rather than a consequence of how
     the kit stores them.
--   **The sealed-secrets sealing key is not a recovery root for what
-    `credentials` seals.** It is the controller's own generated RSA key,
-    and a value `credentials` seals is held where it came from too —
-    escrowed, re-mintable, in the stack configuration or state it was
-    recorded or generated into, or in the console that made it — so
-    losing the key costs a re-seal of it, not data. Re-sealing is a
-    command, not an archaeology project — which is why no offline export
-    of it exists. The mail relay's DKIM key is the value `credentials`
-    seals that is held nowhere else once the legacy cluster is gone,
-    and it is escrowed nowhere on purpose: losing it, with the sealing
-    key or alone, costs a rotation and no data, since it guards none.
-    The rotation is a new key minted in the cluster under a new
-    selector, published beside `k8s` before any mail is signed with it
+-   **The sealed-secrets sealing key is escrowed, and the cluster
+    holds what the escrow holds.** It is an RSA key under a
+    self-signed certificate, filed with that certificate as one value
+    under `sealing/key` (§3), and the controller's own renewal is off
+    ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1),
+    so the key changes only when a generation is filed here. Every
+    SealedSecret `credentials` seals opens with it and with nothing
+    else, and every ported one will once the decommission re-seals it
+    (the bullet below); nothing upstream makes it again, which is the
+    test above.
+    Its certificate is committed beside the generation it certifies, and
+    `credentials derived sealing-key check` proves from a checkout and
+    the kit, with no cluster, that every ciphertext a census row places
+    on `main` opens under an escrowed generation. A cluster is given the
+    generations by `credentials derived sealing-key restore`, which also
+    holds the certificate its controller serves to the committed one, so
+    a rebuilt cluster opens every ciphertext `credentials` sealed without
+    anything being sealed again. A value `credentials` seals is held where it came from
+    too — escrowed, re-mintable, in the stack configuration or state it
+    was recorded or generated into, or in the console that made it — so
+    the sealing key is not its only root. The mail relay's DKIM key is
+    the value `credentials` seals that is held nowhere else once the
+    legacy cluster is gone, and it is escrowed nowhere on purpose:
+    losing it costs a rotation and no data, since it guards none. The
+    rotation is a new key minted in the cluster under a new selector,
+    published beside `k8s` before any mail is signed with it
     ([declarative/workloads.md](declarative/workloads.md) §5).
 -   **For a ciphertext ported from the legacy cluster, the sealing key
     is the only root once the legacy cluster is gone.** Each opens with
@@ -728,9 +746,9 @@ Consequences, all deliberate:
     rebuild of the cluster carries the key again, and every ported
     ciphertext opens as it did (operations.md §3.5 step 9). After the
     decommission, the plaintext is held by nothing but the ciphertext
-    and the cluster's own sealing key, which the decommission's rotation
-    re-seals it under (rfc-008 §5.8), and both sit in the same etcd.
-    What losing them costs is set by the value's class:
+    and the escrowed sealing key the decommission's rotation re-seals it
+    under (rfc-008 §5.8; the bullet above). What losing that key's every
+    copy would cost is set by the value's class:
     -   **Issued by an account**: a value an account outside this
         system made, and makes again. That account is its second home,
         and a loss costs a visit to it. Today: the mail relay's Gmail
@@ -755,11 +773,12 @@ Consequences, all deliberate:
         its application's secrets. Today: Authelia's storage
         encryption key, `authelia/storage-key`.
 
-    A rebuild of the cluster after the decommission therefore obtains
-    the first two classes again, by a visit or a redraw; the third opens
-    from the escrow at any rebuild, with
-    `credentials derived authelia-storage-key seal`. The sealing
-    key is not exported, for the reason the bullet above gives.
+    A rebuild of the cluster after the decommission is given the
+    escrowed sealing key by `credentials derived sealing-key restore`,
+    so every re-sealed ciphertext opens as it did. Without that key, the
+    first two classes are obtained again, by a visit or a redraw, and
+    the third opens from its own label at any rebuild, with
+    `credentials derived authelia-storage-key seal`.
 -   **A retired recovery key owes nothing forward.** Rotating the kit
     re-encrypts every generation in the registry to the successor
     identity (§4.2), and no secret is a function of the key that
@@ -836,6 +855,7 @@ column to the map lists it as one the map does not carry.
 | Alertmanager read token | generated, escrowed as `alertmanager/read` | `GET /api/v2/alerts` only, by HTTPRoute method+path+header match | escrow · ops-repo secret (pending) · Pulumi config secret (the HTTPRoute's match, rendered with that route; pending) | Issue-sync poller |
 | HA webhook URL/ID | Home Assistant | One notify endpoint, the automation that takes the ops repository's payload | ops-repo secret (`HA_WEBHOOK_URL`) | the ops repo's dispatch handler. Until `deploy.yml`'s `notify-failure` job becomes a caller of the alert producer it reads the legacy `kluster` repository secret `HAOS_DEPLOY_WEBHOOK_URL`, which this register no longer claims and `sync` does not touch; the operator deletes it from the repository with that job's conversion |
 | Alertmanager webhook ID | Home Assistant (`credentials derived alert-webhook record`) | One notify endpoint, a second automation that reads alertmanager's fixed body — the tier, the summary and the playbook off each alert — and pushes an `urgent` one (operations.md §4). Only the id is sealed: the SealedSecret renders the URL from `conventions.HOME_ASSISTANT`'s address, Home Assistant's port and webhook path, and the id, a direct post to Home Assistant's own address, never its name or a relay (operations.md §4), so a moved address is a change to the convention and no new seal | SealedSecret (`k8s-base`, `sealedSecrets.alert-webhook`, in the monitoring namespace) | alertmanager, through the VictoriaMetrics operator's `url_secret` |
+| Sealing key | The escrow, as `sealing/key`. Generation 1 is the cluster's own key, which its controller drew, taken in by `credentials derived sealing-key import`; a later generation is drawn by `generate`, of the kind the controller draws for itself | Opens every SealedSecret `credentials` seals, at whatever scope it was sealed, and every ported one once the decommission re-seals it (§2.2). Its certificate, the public half, is committed as `src/kluster/conventions/sealing-certificate.pem`: it expires ten years after its generation was drawn, and `kubeseal` refuses to seal to it after that | escrow as `sealing/key`, the certificate and the key as one value · controller key Secret (one per generation, in the controller's namespace, written by `credentials derived sealing-key restore`) | the sealed-secrets controller, which reads each generation at its start; and `credentials derived sealing-key check`, which opens with it every ciphertext a census row places on `main` |
 | Legacy sealing key | The legacy cluster's sealed-secrets controller, carried by hand at the hand-over to the first wave ([cluster/migration.md](cluster/migration.md) §1 item 5), and again at each rebuild of the cluster before the decommission, whose loss of etcd takes it ([operations.md](operations.md) §3.5 step 9), each time by a pipe between the two clusters' API servers that writes it to no file | Opens every ciphertext ported from the legacy cluster ([declarative/workloads.md](declarative/workloads.md) §5); a controller holding it can seal to it, so the certificate the controller serves is confirmed as the cluster's own after the carry | none (the controller's own namespace, beside the cluster's own key; deleted by the decommission's re-sealing) | the sealed-secrets controller |
 | Authelia storage encryption key | The escrow, as `authelia/storage-key`; a new generation is drawn by `generate` only for an Authelia with no database yet | Encrypts the second factors and the OIDC data in Authelia's database, so a backup of that database opens with it and nothing else | escrow as `authelia/storage-key` · SealedSecret (`apps`, `sealedSecrets.authelia-storage-key`, in the serving-system namespace, sealed from the escrow) | the Authelia server |
 | DKIM private key (exim) | The legacy cluster's `cert-dkim-exim` Secret, carried rather than minted (`credentials derived dkim-exim record`) | Signs mail as every mail zone's `k8s` selector, whose published public half is `conventions.DKIM_K8S` | SealedSecret (`apps`, `sealedSecrets.dkim-exim`, in the mail-system namespace) | exim |
@@ -1258,7 +1278,9 @@ What differs between §3's rows is the verb, because what differs between
 them is how the value comes into being: `mint` for a row a seed mints,
 `generate` / `import` / `recover` for a row generated here and escrowed
 (§2.2), `generate` / `recover` / `seal` for the one such row the cluster
-consumes, Authelia's storage encryption key, and `record` for a row a
+consumes sealed, Authelia's storage encryption key, `generate` /
+`import` / `recover` / `restore` / `check` for the one it holds as it
+is, the sealing key, and `record` for a row a
 person makes — in a console, where no
 API of that platform makes one, or by drawing it, where no console does
 — into the stack that authenticates with it, or into
@@ -1319,6 +1341,10 @@ name.
 | `credentials derived b2-writer seal [--only <value>]` | Once, at the hand-over to the first wave (§4.1 stage 12), after the legacy sealing key is carried and the certificate the controller serves is confirmed as the cluster's own; and again after a `physical` apply that mints a writer key for a newly backed namespace. `--only writer-etcd` and `--only writer-vm-monitoring` earlier, at the sitting that seals the cluster's own values (§4.1 stage 11), and again after a rebuild. Fetches the cluster's sealing certificate with the kubeconfig in `physical`'s state, reads every writer key `physical` exports under `backup_keys` out of that state under `physical`'s passphrase, or the one `--only` names: the etcd snapshots', and one per family of each namespace in `conventions.backup.BACKED_NAMESPACES`. It seals a backed namespace's key with `kubeseal` namespace-wide and the etcd snapshots' strict, and writes the ciphertexts in the clear at their rows' paths in the config of the stack each row names, `apps`'s or, for `monitoring` and the etcd snapshots, `k8s-base`'s, reading each back; `Pulumi.apps.yaml` and `Pulumi.k8s-base.yaml` are then committed. A declaring stack that does not exist, or a key `physical` does not export yet refuses the run before anything is written, and a `--only` that names no writer key refuses it before anything is read. |
 | `credentials derived b2-reader seal [--only <value>]` | At the sitting that seals the cluster's own values (§4.1 stage 11), and again after a rebuild; and once, ahead of its reader's merge, on an installation past that stage when the read-only key is first declared (§1 rule 6). Fetches the cluster's sealing certificate with the kubeconfig in `physical`'s state, reads every read-only key `physical` exports under `backup_keys` out of that state under `physical`'s passphrase, with no kit, or the one `--only` names: today the etcd snapshots' reader, `listFiles + readFiles` on `etcd/`. It seals each strict, for the one Secret that reads it, and writes the ciphertext in the clear at its row's path in `k8s-base`'s config, reading it back; `Pulumi.k8s-base.yaml` is then committed. A declaring stack that does not exist, or a key `physical` does not export yet, refuses the run before anything is written, and a `--only` that names no read-only key refuses it before anything is read. |
 | `credentials derived authelia-storage-key seal` | At the hand-over to the first wave (§4.1 stage 12), after a rebuild of the cluster, which is the whole of that key's recovery, and after a `generate` on an installation whose Authelia has no database yet. Opens the newest escrowed generation with the kit, seals it to the cluster's certificate strict for the Secret the server reads, and writes the ciphertext into `apps`'s config, reading it back; `Pulumi.apps.yaml` is then committed. While the escrow holds no generation it refuses, naming `generate`, and writes nothing. |
+| `credentials derived sealing-key import` | Once per installation that predates the row: generation 1 is the key the cluster's controller already seals with, piped in from the Secret it keeps it in — its `tls.crt` and then its `tls.key` — by a pipe that writes no file, so nothing sealed to it is sealed again. Refuses, before the kit is opened, a value that is not one certificate and the RSA key it certifies; refuses a key whose certificate starts no later than the newest generation's, since the controller seals to the key whose certificate starts latest; and files a key the escrow already holds no second time. Writes the newest generation's certificate into `src/kluster/conventions/sealing-certificate.pem`, which is committed with the ciphertext under `escrow/sealing/key/`. |
+| `credentials derived sealing-key generate` | Once on a first install, after `physical` has brought the cluster up and before `k8s-base`'s first `up`; and first in the response to a disclosed key (§4.2). Draws a key of the kind the controller draws for itself — RSA of 4096 bits under a self-signed certificate valid for ten years — escrows it as the next generation, and writes its certificate as `import` does. No cluster holds it until `restore` runs. |
+| `credentials derived sealing-key restore [--bundle-dir <path>]` | On a first install after `generate`, and on a rebuild of the cluster before its controller starts; a run after the controller has started is right where nothing was sealed to the key that controller drew. Opens every generation with the kit and, with the kubeconfig in `physical`'s state, through the API server, writes each one the controller's namespace lacks as a Secret named for its generation, labelled `active`; labels `retired` every active key whose certificate starts later than the newest generation's, which a controller that started without the escrowed key drew for itself; and leaves a key that starts earlier, the legacy cluster's, as it is. A Secret named for a generation that holds its certificate is left as it is whatever its label, so a generation retired by hand stays retired. A Secret named for a generation the escrow in this checkout lacks refuses the run, since the checkout is behind the escrow the cluster was restored from. A running controller is restarted where the run changed anything or where it does not serve the committed certificate, since it reads its keys at its start, so a run that stopped before its restart is finished by the next; the certificate it serves is then held to the committed one. Refuses, before the kit is opened, while nothing is escrowed, while the checkout holds no committed certificate, and while there is no cluster; and refuses a committed certificate that is not the newest generation's. On a cluster that already holds the generations and serves the newest, it changes nothing. The key reaches the cluster by this command and by no stack, since a stack would hold it in configuration or state that every pull request's preview opens (§1 rule 6). |
+| `credentials derived sealing-key check` | Any time with the kit, and with no cluster: the test of what the row is for. Opens every generation and tries every sealed ciphertext the checkout's stack files hold against each, offline, with `kubeseal --recovery-unseal` over the SealedSecret its census row in `conventions.sealed` names, and prints which generations open each; one that opens under none fails the run. A ciphertext no census row names is one ported from the legacy cluster, which opens under a legacy key in a namespace only the component that declares it names, so it is listed apart and not opened. It prints no value. |
 | `credentials derived github-admin record` | Once per installation, and again on each rotation, for the GitHub admin token — into the `github` stack's config, which is where the stack and every command that pushes a GitHub secret read it. Nothing in this repository can create the value: GitHub publishes no API that makes a personal access token, so a token generated on the account's settings page and recorded here is the whole of a rotation, and the superseded one is deleted on the same page. It runs before `derived sync`, which authenticates as it. |
 | `credentials derived github-dispatch-key record` / `credentials derived github-trigger-key record` | After the kit exists, and after the App's page has generated a private key — which the command prints the steps for. Takes the key on standard input, or from the file `--from-file <path>` names, and escrows it as the row's next generation, so a re-run with a key already on file changes nothing and a re-run with a fresh one is the rotation. `--from-kit` reads it out of the entry a kit that still carries the key as a seed row holds, instead. A new generation is held to the recipients file as `generate`'s is (§2.2). |
 | `credentials derived github-alerts-key record [--from-file <path>]` | After `physical` has brought the cluster up and `k8s-base` runs the sealed-secrets controller, and after the alerts App's page has generated a private key — which the command prints the steps for. Fetches the cluster's sealing certificate before it asks for the key, takes the key on standard input or from the file `--from-file` names, and holds `k8s-base` to exist; then escrows the key as the App keys' `record` does, and seals the generation that holds it with `kubeseal` strict for the Secret it is read from in the monitoring namespace, writing the ciphertext in the clear at `sealedSecrets["github-alerts-key"]["private-key"]` in `k8s-base`'s config and reading it back. The new ciphertext under `escrow/github/alerts-key/` and `Pulumi.k8s-base.yaml` are then committed together. A value that is not a PEM private key, a cluster that cannot be sealed to and a `k8s-base` stack that does not exist each refuse before anything is written. A fresh key and this command again is the rotation. |
@@ -1572,7 +1598,8 @@ it lands in, spelled as the closed set of channels §1 rule 6 lists:
 GitHub secret (repository, Environment, name), Pulumi config secret (per
 stack and key), Pulumi state, escrow ciphertext, SealedSecret (its row
 in `conventions.sealed`), on-box,
-workstation slot, device secret. The CI Environment secret, the
+workstation slot, desktop secret store, device secret, controller key
+Secret. The CI Environment secret, the
 ops-repo secret and the `kluster` repository secret are one channel there,
 differing in which repository they name and whether they name an
 Environment. The Pulumi config channel is the **secret** one alone:
@@ -2308,6 +2335,12 @@ as a rebuild's sealing sitting does ([operations.md](operations.md)
 §3.5), rescues none of them. The sealing keys' routine rotation, and
 what a rebuild costs them, are §5.5.
 
+A disclosed generation of `sealing/key` stays in the cluster until
+`credentials derived sealing-key check` shows that no ciphertext on
+`main` opens under it alone, and its Secret is then labelled `retired`.
+It stays in the escrow, since a ciphertext in the history still opens
+under it.
+
 Rotation cadence lives with the drill program (operations.md §4); the
 yearly offline day verifies the current kit against §2.
 
@@ -2602,7 +2635,7 @@ rotates, with what is trusted while old and new both exist, is §5.5.
 | The barman-cloud plugin's self-signed pair | Each side's own certificate, which the other side pins | 90 days, renewed 15 days ahead with a new key | `CertificateRenewalOverdue` | The chart's |
 | The Intel device-plugin operator's self-signed issuer | Its webhook's serving certificate | 90 days, renewed at two thirds with a new key | `CertificateRenewalOverdue` | The chart's |
 | The VictoriaMetrics operator's webhook CA | Its webhook's serving certificate, which lasts as long as the CA | Ten years from the chart's first install, which draws it as the roots are drawn, at a cluster's creation. The chart discards the CA's key at render and keeps the Secret through `lookup`, so **nothing can renew it**. | Recorded and not watched: its webhook fails open, and any rebuild draws it again with the roots | The chart's |
-| The sealing keys: the cluster's own, and the legacy keys carried over | Nothing: each is an encryption key, listed for the certificate `kubeseal` encrypts to and for its cost at a rebuild | The controller adds a key every 30 days and keeps every earlier one; each certificate is valid for ten years | — | The controller's own namespace. The legacy keys are the row "Legacy sealing key". |
+| The sealing keys: the cluster's own, and the legacy keys carried over | Nothing: each is an encryption key, listed for the certificate `kubeseal` encrypts to and for its cost at a rebuild | The cluster's own changes only when a generation is filed, the controller's renewal being off, and every earlier generation is kept; each certificate is valid for ten years | — | The controller's own namespace; and from the first `credentials derived sealing-key import`, the escrow as `sealing/key`, with each generation a Secret `restore` writes (§3). The legacy keys are the row "Legacy sealing key". |
 | Application identities: syncthing's device certificates, the Matrix server's signing key, the portal's OpenID Connect signing key, the SSH host keys of the state backend and the gateway | Each application's own sessions, events or tokens | As long as the identity | — | Each application or device. The state backend's host key is the row "State-backend SSH host key". |
 | The legacy cluster's CA, `kluster-ca` | The legacy cluster's backend certificates, among them its emailproxy's | 90 days, with a new key at each renewal | Nothing here | The legacy cluster's. The homelab host's jobs pin its CA certificates in a file yadm holds, so a leaf can outlive the CA certificate the pin holds, and the pin gains each new CA certificate by hand while those jobs dial the legacy proxy. A gap, which goes with the legacy cluster. |
 
@@ -2754,14 +2787,13 @@ deleted together with both of its leaves' Secrets, since CNPG signs
 existing leaves again only when they near their expiry. A rebuild draws
 every chart's anchor again.
 
-**The sealing keys.** Routinely, the controller adds a key every 30 days
-and keeps every earlier one, so every committed ciphertext still opens
-under the key it was sealed to, and `kubeseal` fetches the newest
-certificate through the API server and so trusts it through the
-Kubernetes CA. A key outside the routine is ordered early with the
-controller's `--key-cutoff-time`
-([`main.go` L36](https://github.com/bitnami-labs/sealed-secrets/blob/v0.39.1/cmd/controller/main.go#L36)
-at v0.39.1). A disclosed key is §4.2's. At a rebuild the keys go with
+**The sealing keys.** The controller's renewal is off, so the cluster's
+key changes only when a generation of `sealing/key` is filed (§2.2):
+`credentials derived sealing-key generate` draws one and `restore` puts
+it in the cluster, which then seals to it. Every earlier generation stays, so every committed
+ciphertext still opens under the key it was sealed to, and `kubeseal`
+fetches the newest certificate through the API server and so trusts it
+through the Kubernetes CA. A disclosed key is §4.2's. At a rebuild the keys go with
 etcd and the sealing sitting seals every row again
 ([operations.md](operations.md) §3.5, step 9); a restore from an etcd
 snapshot keeps them ([operations.md](operations.md) §3.7).

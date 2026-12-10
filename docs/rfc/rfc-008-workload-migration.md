@@ -360,6 +360,15 @@
     serves its own TLS is issued per name, which
     [declarative/dns.md](../declarative/dns.md) §4 item 2 states as the
     exception to its wildcard rule.
+*   **Updated:** 2026-12-10. §4.6's "The sealing key is not exported"
+    no longer holds: a key held only in etcd made every rebuild of the
+    cluster a sitting that sealed every value again. The cluster's
+    sealing key is escrowed as
+    `sealing/key`, the controller's renewal is off, and
+    `credentials derived sealing-key restore` gives a cluster the escrowed
+    generations ([credentials.md](../credentials.md) §2.2, §3). So a
+    ported value re-sealed at the decommission has the escrowed key as
+    its root, not a key held only in etcd.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
