@@ -3,6 +3,7 @@
     operator-stack github plan
     operator-stack github up
     operator-stack state-backend up --force --issue 1020
+    operator-stack state-backend up --force --issue 1020 --dump-bundle <directory>
     operator-stack state-backend land --issue 1020
     operator-stack github pulumi config get githubAdminToken
 
@@ -17,7 +18,9 @@ or a backend that does not answer one in time, is a refusal. Exit codes are `dri
 and 1 when something is, and 2 is a refusal or a failed check. The
 `state-backend` stack's `plan` and `up` answer 3 while the estate's backend
 serves no stack and 4 while it does not answer, and its `up` holds a
-replacement of the box for `--force` (`appliance`).
+replacement of the box for `--force` (`appliance`), whose dump connects with
+the bundle `--dump-bundle` names where the slot's no longer opens the outgoing
+box.
 
 A stack whose state is committed is given `--issue N`, the ledger issue the
 run is made under, on every command that can write, and that command lands
@@ -29,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+from pathlib import Path
 
 from kluster import conventions
 from kluster.lib import Refused, workstation
@@ -72,6 +76,14 @@ def build_parser() -> argparse.ArgumentParser:
         '--replace',
         action='store_true',
         help=f'{appliance.STACK} alone: replace the box whether or not anything moved, as --force does',
+    )
+    _ = up.add_argument(
+        '--dump-bundle',
+        type=Path,
+        metavar='DIRECTORY',
+        help=f'{appliance.STACK} alone, with --force or --replace: the client bundle the dump of the outgoing box '
+        "connects with, such as the slot's copy from before a CA regeneration; the restore and every other read "
+        "use the slot's",
     )
     passthrough = commands.add_parser(
         'pulumi', help='any other pulumi command against the stack, as in `pulumi config get <key>`'
@@ -124,7 +136,12 @@ def main(argv: list[str] | None = None) -> int:
                 case 'plan':
                     return run.plan()
                 case 'up':
-                    return run.up(yes=bool(args.yes), force=bool(args.force), replace=bool(args.replace))
+                    return run.up(
+                        yes=bool(args.yes),
+                        force=bool(args.force),
+                        replace=bool(args.replace),
+                        dump_bundle=args.dump_bundle,
+                    )
                 case 'land':
                     return run.land()
                 case _:

@@ -273,8 +273,9 @@ class StateBackend(Component, pulumi_type='kluster:state_backend:StateBackend'):
 
         `keys` are the stable keys of rfc-006 §5, `dump_key_generation` the
         dump key's generation, `bundle_dir` the `operator` client bundle the
-        hooks connect with and `dump_directory` where a replacement's dump is
-        written. The OCI and B2 providers come in on `opts`.
+        hooks connect with, but for a dump the run names another for
+        (`hooks.Replacement`), and `dump_directory` where a replacement's dump
+        is written. The OCI and B2 providers come in on `opts`.
         """
         refuse_out_of_step(keys)
         recipients = committed.age_recipients()

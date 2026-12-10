@@ -2810,6 +2810,43 @@ def test_force_grants_the_permission_on_the_up_alone(repository: Repository) -> 
     assert granted == [None, permission.GRANTED]
 
 
+def _dump_bundle(directory: Path) -> Path:
+    """A client bundle in `directory`, as far as the driver reads one: its URL file."""
+    directory.mkdir(parents=True)
+    _ = (directory / bundle.URL_FILE).write_text(SLOT_URL + '\n')
+    return directory
+
+
+def test_the_dump_bundle_rides_the_up_alone_beside_the_permission(repository: Repository, tmp_path: Path) -> None:
+    outgoing = _dump_bundle(tmp_path / 'outgoing')
+    fake = FakePulumi(printed=_planned(*_replacement(), *_address('ocid1.privateip.box')))
+
+    assert _appliance(repository, fake).up(yes=True, force=True, dump_bundle=outgoing) == driver.NOTHING_PLANNED
+
+    assert [env.get(permission.DUMP_BUNDLE_ENV) for env in fake.envs] == [None, str(outgoing.resolve())]
+    assert fake.envs[-1][permission.ENV] == permission.GRANTED
+
+
+@pytest.mark.parametrize(
+    ('holds', 'flags', 'refusal'),
+    [(False, {'force': True}, table.StateError), (True, {}, Refused)],
+    ids=['no-bundle', 'no-replacement'],
+)
+def test_a_dump_bundle_is_refused_without_a_bundle_in_it_or_a_replacement_to_dump_for(
+    repository: Repository,
+    tmp_path: Path,
+    holds: bool,
+    flags: dict[str, bool],
+    refusal: type[Exception],
+) -> None:
+    named = _dump_bundle(tmp_path / 'outgoing') if holds else tmp_path
+    fake = FakePulumi(printed=_planned(*_replacement(), *_address('ocid1.privateip.box')))
+
+    with pytest.raises(refusal):
+        _ = _appliance(repository, fake).up(yes=True, dump_bundle=named, **flags)
+    assert fake.streamed == []
+
+
 def test_replace_passes_the_instance_urn_and_grants_the_permission(repository: Repository) -> None:
     # Nothing moved: `--replace` is the replacement asked for regardless.
     fake = FakePulumi(
@@ -3040,7 +3077,7 @@ def test_the_callers_permission_never_reaches_a_run(repository: Repository) -> N
         STATE_BACKEND,
         repository.checkout,
         pulumi=fake,
-        base=AMBIENT | {permission.ENV: permission.GRANTED},
+        base=AMBIENT | {permission.ENV: permission.GRANTED, permission.DUMP_BUNDLE_ENV: '/elsewhere'},
         gate=gate,
     )
 
@@ -3050,6 +3087,7 @@ def test_the_callers_permission_never_reaches_a_run(repository: Repository) -> N
 
     assert len(fake.ups()) == 2
     assert [env.get(permission.ENV) for env in fake.envs] == [None] * len(fake.envs)
+    assert [env.get(permission.DUMP_BUNDLE_ENV) for env in fake.envs] == [None] * len(fake.envs)
 
 
 def test_force_and_replace_are_the_appliances_alone(tmp_path: Path) -> None:
@@ -3058,7 +3096,8 @@ def test_force_and_replace_are_the_appliances_alone(tmp_path: Path) -> None:
     fake = FakePulumi()
     run = _open('github', checkout, pulumi=fake, base=AMBIENT)
 
-    for flags in ({'force': True}, {'replace': True}):
+    flagged: list[dict[str, Any]] = [{'force': True}, {'replace': True}]
+    for flags in flagged:
         with pytest.raises(Refused) as refused:
             _ = run.up(yes=True, **flags)
         assert 'github' in str(refused.value)
@@ -3103,8 +3142,8 @@ def test_the_command_line_carries_its_flags_and_the_issue_to_the_run(
     seen: dict[str, object] = {}
 
     class Recorded:
-        def up(self, *, yes: bool, force: bool, replace: bool) -> int:
-            seen.update(yes=yes, force=force, replace=replace)
+        def up(self, *, yes: bool, force: bool, replace: bool, dump_bundle: Path | None) -> int:
+            seen.update(yes=yes, force=force, replace=replace, dump_bundle=dump_bundle)
             return 0
 
         def passthrough(self, args: Sequence[str]) -> int:
@@ -3124,9 +3163,11 @@ def test_the_command_line_carries_its_flags_and_the_issue_to_the_run(
     monkeypatch.setattr(driver.Run, 'open', classmethod(opened))
 
     assert cli.main([STATE_BACKEND, 'up', '--force']) == 0
-    assert seen == {'issue': None, 'yes': False, 'force': True, 'replace': False}
+    assert seen == {'issue': None, 'yes': False, 'force': True, 'replace': False, 'dump_bundle': None}
     assert cli.main([STATE_BACKEND, 'up', '--replace', '--yes', '--issue', str(ISSUE)]) == 0
-    assert seen == {'issue': ISSUE, 'yes': True, 'force': False, 'replace': True}
+    assert seen == {'issue': ISSUE, 'yes': True, 'force': False, 'replace': True, 'dump_bundle': None}
+    assert cli.main([STATE_BACKEND, 'up', '--force', '--dump-bundle', 'outgoing']) == 0
+    assert seen == {'issue': None, 'yes': False, 'force': True, 'replace': False, 'dump_bundle': Path('outgoing')}
     assert cli.main([STATE_BACKEND, 'pulumi', '--issue', str(ISSUE), 'state', 'unprotect', 'urn:box']) == 0
     assert seen == {'issue': ISSUE, 'args': ['state', 'unprotect', 'urn:box']}
     assert cli.main([STATE_BACKEND, 'land', '--issue', str(ISSUE)]) == 0

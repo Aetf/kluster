@@ -197,8 +197,21 @@ oraclecloud`, x86_64), the qcow2 imports as a custom image
     delete, and the old box keeps serving. The new box answers on the
     reserved address once the readiness resource is created, and its
     `after_create` hook restores that plaintext and verifies it with
-    `pulumi stack ls`. **Neither flag stands in front of a prompt** for
-    the replacement — `--yes` skips the confirmation `up` asks before it
+    `pulumi stack ls`. **The dump connects with the `operator` client
+    bundle in the slot, as the restore does, unless the run names
+    another** with `--dump-bundle <directory>`, which goes with `--force`
+    or `--replace` and is refused where the directory holds no bundle, or
+    one for another backend: the driver refuses it before the run, and the
+    delete hook again before it dumps.
+    The slot holds the bundle for the box the configuration describes,
+    and the flag names the bundle for the box that is going: across a CA
+    regeneration the old box admits only the old CA's leaves (§3), so
+    its dump runs over a copy of the slot taken before the regeneration,
+    and the restore, and the driver's read of the backend after the run,
+    over the slot's new bundle. The driver hands the directory to the run
+    as it hands the permission, on that one process alone. **Neither
+    `--force` nor `--replace` stands in front of a prompt** for the
+    replacement — `--yes` skips the confirmation `up` asks before it
     applies anything — so the flags mean the same thing in a playbook
     as by hand.
 -   **A run that leaves the backend empty does not report success.** A

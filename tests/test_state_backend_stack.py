@@ -58,7 +58,7 @@ from oci.exceptions import ServiceError  # pyright: ignore[reportMissingTypeStub
 from kluster import conventions
 from kluster.components import state_backend as component
 from kluster.components.state_backend import hooks
-from kluster.lib import stack_environment
+from kluster.lib import bundle, stack_environment
 from kluster.lib.state_backend import committed, permission, render, settings, state, table
 from kluster.providers import oci_objects, postgres_tls
 from kluster.scripts.credentials import derived, escrow, pki
@@ -856,8 +856,19 @@ class Tools:
     verify_fails: bool = False
     #: A restore that lands and leaves the backend listing no stack.
     restore_lists_nothing: bool = False
-    #: The bundle directory every connection was built from.
-    bundles: list[Path] = dataclasses.field(default_factory=list[Path])
+    #: Each tool that reached the backend, and the bundle directory its
+    #: connection was built from.
+    connected: list[tuple[str, Path]] = dataclasses.field(default_factory=list[tuple[str, Path]])
+    #: Bundle directories whose connection string names another backend.
+    elsewhere: set[Path] = dataclasses.field(default_factory=set[Path])
+
+    def over(self, tool: str) -> list[Path]:
+        """The bundle directory each call of `tool` connected with."""
+        return [directory for called, directory in self.connected if called == tool]
+
+    def reached(self, target: table.Connection, tool: str) -> None:
+        # The connection names its bundle's files, as `state.connection` does.
+        self.connected.append((tool, Path(target.env[bundle.CA_ENV]).parent))
 
 
 @pytest.fixture
@@ -865,11 +876,12 @@ def tools(monkeypatch: pytest.MonkeyPatch) -> Tools:
     found = Tools()
 
     def connection(bundle_dir: Path) -> table.Connection:
-        found.bundles.append(bundle_dir)
-        return table.Connection(url=f'postgres://box/{bundle_dir.name}', env={})
+        host = 'elsewhere' if bundle_dir in found.elsewhere else 'box'
+        return table.Connection(url=f'postgres://operator@{host}:5432/pulumi_state', env=bundle.ssl_env(bundle_dir))
 
-    def pg_dump(_target: table.Connection, destination: Path) -> None:
+    def pg_dump(target: table.Connection, destination: Path) -> None:
         found.calls.append('pg_dump')
+        found.reached(target, 'pg_dump')
         if found.dump_fails:
             raise table.StateError('pg_dump against postgres://box failed: connection refused')
         _ = destination.write_bytes(b'PGDMP the archive')
@@ -884,13 +896,15 @@ def tools(monkeypatch: pytest.MonkeyPatch) -> Tools:
         found.calls.append(f'encrypt to {len(recipients)}')
         _ = destination.write_bytes(b'age-encryption.org/' + source.read_bytes())
 
-    def pg_restore(_target: table.Connection, archive: Path) -> None:
+    def pg_restore(target: table.Connection, archive: Path) -> None:
         found.calls.append(f'pg_restore {archive.read_bytes().decode()}')
+        found.reached(target, 'pg_restore')
         if not found.restore_lists_nothing:
             found.served.append('organization/kluster-py/physical')
 
-    def stacks(_target: table.Connection) -> list[str]:
+    def stacks(target: table.Connection) -> list[str]:
         found.calls.append('stacks')
+        found.reached(target, 'stacks')
         return list(found.served)
 
     for name, replacement in {
@@ -1030,6 +1044,23 @@ def test_the_permission_is_the_one_value_in_the_one_variable() -> None:
     assert not permission.granted({})
 
 
+def test_a_dump_bundle_for_another_backend_than_the_slots_is_refused_before_anything_is_dumped(
+    tools: Tools, tmp_path: Path
+) -> None:
+    # A bundle for a scratch box carries the scratch box's address, and a dump
+    # over it would restore the scratch box's state into the new one.
+    scratch = tmp_path / 'scratch'
+    tools.elsewhere.add(scratch)
+    replacement = dataclasses.replace(_replacement(tmp_path, granted=True), dump_bundle=lambda: scratch)
+
+    with pytest.raises(table.StateError):
+        _ = replacement.dump_now()
+
+    assert 'pg_dump' not in tools.calls
+    assert replacement.archive is None
+    assert not list(tmp_path.glob('*.dump.age'))
+
+
 # --------------------------------------------------------------------------
 # The hooks the engine calls: the ones the program registers.
 # --------------------------------------------------------------------------
@@ -1053,6 +1084,7 @@ async def wired(tools: Tools, tmp_path: Path, credential_files: Path, monkeypatc
     work.mkdir()
     monkeypatch.chdir(work)
     monkeypatch.delenv(permission.ENV, raising=False)
+    monkeypatch.delenv(permission.DUMP_BUNDLE_ENV, raising=False)
     with _files_in(monkeypatch, machine.directory):
         run = await _run(Appliance(), machine)
     assert tools.calls == []
@@ -1080,10 +1112,15 @@ async def test_without_the_permission_the_registered_instance_hooks_refuse_and_d
 
 
 @pytest.mark.asyncio
-async def test_with_the_permission_the_registered_hooks_dump_and_restore_through_the_operator_bundle(
-    wired: Wired, tools: Tools, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize('named', [False, True], ids=['slot', 'dump-bundle'])
+async def test_with_the_permission_the_registered_hooks_dump_over_the_runs_dump_bundle_and_restore_over_the_slot(
+    wired: Wired, tools: Tools, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, named: bool
 ) -> None:
+    """The dump connects with the bundle the run names, and with the slot's where it names none; the restore and its reads, with the slot's."""
+    outgoing = tmp_path / 'outgoing'
     monkeypatch.setenv(permission.ENV, permission.GRANTED)
+    if named:
+        monkeypatch.setenv(permission.DUMP_BUNDLE_ENV, str(outgoing))
 
     await _call(wired, 'permit', INSTANCE)
     assert tools.calls == []
@@ -1094,7 +1131,8 @@ async def test_with_the_permission_the_registered_hooks_dump_and_restore_through
 
     await _call(wired, 'restore', READINESS)
     assert [call for call in tools.calls if call.startswith('pg_restore')]
-    assert set(tools.bundles) == {wired.bundle}
+    assert tools.over('pg_dump') == [(outgoing if named else wired.bundle).resolve()]
+    assert {directory for tool, directory in tools.connected if tool != 'pg_dump'} == {wired.bundle.resolve()}
 
 
 @pytest.mark.asyncio

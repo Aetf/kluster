@@ -37,7 +37,8 @@ What every run shares (framework/pulumi.md §3.3):
     `--force` and reads the estate's backend after every run (`appliance`).
     The replacement permission the gate grants is set on the one `pulumi`
     process `up --force` starts, and removed from every other `pulumi` run of
-    the stack, so a caller's shell that carries it grants nothing.
+    the stack, so a caller's shell that carries it grants nothing; so is the
+    bundle `--dump-bundle` names for that replacement's dump.
 """
 
 from __future__ import annotations
@@ -298,10 +299,13 @@ class Run:
         (`_write`); a caller's shell that exported it grants nothing, to a
         passed-through `up` least of all. The backend read and the `git` and
         `jj` checks start processes of their own environment, which run no
-        program and so act on no permission.
+        program and so act on no permission. The dump's bundle goes the same
+        way: `up --force --dump-bundle` names it on that one `pulumi up`, and a
+        caller's shell steers no dump.
         """
         env = manual_run.ci_helm(stack_environment.process(self.base, self.variables), self.helm_homes)
         _ = env.pop(permission.ENV, None)
+        _ = env.pop(permission.DUMP_BUNDLE_ENV, None)
         return env
 
     @property
@@ -336,7 +340,7 @@ class Run:
             self.gate.report(preview)
         return self._settle(PLANNED if preview.stepped or self._unrefreshed() else NOTHING_PLANNED)
 
-    def up(self, *, yes: bool, force: bool = False, replace: bool = False) -> int:
+    def up(self, *, yes: bool, force: bool = False, replace: bool = False, dump_bundle: Path | None = None) -> int:
         """Preview as `plan` does, and apply what is planned once the operator agrees.
 
         With nothing planned no `up` runs, and the answer is `plan`'s — unless
@@ -351,10 +355,26 @@ class Run:
         anything moved, and grants the permission as `force` does. The
         preview `replace` makes again plans that replacement, so it is made
         with no preview without a refresh.
+
+        `dump_bundle` is the client bundle the replacement's dump connects
+        with, in place of the slot's, which the restore and the backend read
+        after the run still use. It goes with `force` or `replace`, is refused
+        where the directory holds no bundle or one for another backend than the
+        slot's (`permission.refuse_another_backend`, which the dump hook runs
+        again), and is handed to the run beside the permission.
         """
-        if (force or replace) and self.gate is None:
+        if (force or replace or dump_bundle is not None) and self.gate is None:
             raise Refused(
-                f'--force and --replace hold a replacement of the state-backend box; the {self.stack} stack has none'
+                '--force, --replace and --dump-bundle hold a replacement of the state-backend box; '
+                f'the {self.stack} stack has none'
+            )
+        if dump_bundle is not None:
+            if not (force or replace):
+                raise Refused(
+                    '--dump-bundle names the bundle a replacement dumps over, and goes with --force or --replace'
+                )
+            permission.refuse_another_backend(
+                workstation.slots(self.checkout) / stack_environment.BUNDLE_SLOT, dump_bundle
             )
         self._require_current(writes=True)
         if self.gate is not None:
@@ -384,6 +404,8 @@ class Run:
         doing = f'applying the {self.stack} stack'
         log.info('%s', doing)
         granted = {permission.ENV: permission.GRANTED} if force or replace else {}
+        if dump_bundle is not None:
+            granted[permission.DUMP_BUNDLE_ENV] = str(dump_bundle.resolve())
         replacing = ['--replace', urn] if urn is not None else []
         command = ' '.join(['up', *(['--force'] if force else []), *(['--replace'] if replace else [])])
         return self._finish(
