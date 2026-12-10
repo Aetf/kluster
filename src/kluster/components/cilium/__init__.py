@@ -214,6 +214,20 @@ def chart_values() -> dict[str, Any]:
             'metrics': {'enabled': list(HUBBLE_METRICS)},
             'relay': {'enabled': False},
             'ui': {'enabled': False},
+            # No TCP server for Hubble: its one client is Relay, which is off
+            # (rfc-007 §4.3). An empty address opens no listener
+            # (`pkg/hubble/cell/hubbleintegration.go` L323–324 at v1.20.4), so
+            # TLS off leaves no plaintext port behind it, and with TLS off the
+            # chart renders neither its CA (`cilium-ca`) nor the server's
+            # certificate (`hubble-server-certs`), a certificate nothing renews
+            # (`cilium-ca-secret.yaml` L1–5, `hubble/tls-helm/server-secret.yaml`
+            # L1, at 1.20.4). The agent's local socket stays, which `hubble
+            # observe` inside the agent's pod reads (`hubbleintegration.go`
+            # L286–291; `HUBBLE_SERVER` in `images/cilium/Dockerfile` L105), and
+            # so does the metrics server, whose address and TLS are settings of
+            # their own.
+            'listenAddress': '',
+            'tls': {'enabled': False},
         },
     }
 

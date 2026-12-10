@@ -2581,10 +2581,11 @@ issuer declares, counted from the anchor's generation, so a rebuild that
 draws an anchor again moves its dates with no edit here. The dates in
 use are read live: a cert-manager `Certificate`'s with
 `mise x -- cmctl status certificate <name> -n <namespace>`, any other
-TLS Secret's with `mise x -- cmctl inspect secret <name> -n <namespace>`,
-and the Talos roots' off the CA certificate the workstation's kubeconfig
-and talosconfig carry. How each anchor rotates, with what is trusted
-while old and new both exist, is §5.5.
+`kubernetes.io/tls` Secret's with
+`mise x -- cmctl inspect secret <name> -n <namespace>`, which reads the
+Secret's `tls.crt` alone, and the Talos roots' off the CA certificate
+the workstation's kubeconfig and talosconfig carry. How each anchor
+rotates, with what is trusted while old and new both exist, is §5.5.
 
 | Anchor | What it signs | Lifetime | Watched by | Custody |
 | --- | --- | --- | --- | --- |
@@ -2601,7 +2602,6 @@ while old and new both exist, is §5.5.
 | The barman-cloud plugin's self-signed pair | Each side's own certificate, which the other side pins | 90 days, renewed 15 days ahead with a new key | `CertificateRenewalOverdue` | The chart's |
 | The Intel device-plugin operator's self-signed issuer | Its webhook's serving certificate | 90 days, renewed at two thirds with a new key | `CertificateRenewalOverdue` | The chart's |
 | The VictoriaMetrics operator's webhook CA | Its webhook's serving certificate, which lasts as long as the CA | Ten years from the chart's first install, which draws it as the roots are drawn, at a cluster's creation. The chart discards the CA's key at render and keeps the Secret through `lookup`, so **nothing can renew it**. | Recorded and not watched: its webhook fails open, and any rebuild draws it again with the roots | The chart's |
-| Cilium's CA, and Hubble's server certificate | Hubble's server on 4244 | CA of three years; leaf of one year | **Nothing renews the leaf**: the chart renders both once and keeps them through `lookup`. Nothing verifies either, since Hubble Relay, the server's one client, is off. A gap. | The chart's |
 | The sealing keys: the cluster's own, and the legacy keys carried over | Nothing: each is an encryption key, listed for the certificate `kubeseal` encrypts to and for its cost at a rebuild | The controller adds a key every 30 days and keeps every earlier one; each certificate is valid for ten years | — | The controller's own namespace. The legacy keys are the row "Legacy sealing key". |
 | Application identities: syncthing's device certificates, the Matrix server's signing key, the portal's OpenID Connect signing key, the SSH host keys of the state backend and the gateway | Each application's own sessions, events or tokens | As long as the identity | — | Each application or device. The state backend's host key is the row "State-backend SSH host key". |
 | The legacy cluster's CA, `kluster-ca` | The legacy cluster's backend certificates, among them its emailproxy's | 90 days, with a new key at each renewal | Nothing here | The legacy cluster's. The homelab host's jobs pin its CA certificates in a file yadm holds, so a leaf can outlive the CA certificate the pin holds, and the pin gains each new CA certificate by hand while those jobs dial the legacy proxy. A gap, which goes with the legacy cluster. |

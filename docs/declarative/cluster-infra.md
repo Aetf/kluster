@@ -1293,7 +1293,14 @@ All decided behavior from architecture.md §3, expressed as config:
 -   **Hubble**: enabled with relay + UI off (its flow metrics — drops,
     TCP, flows, ICMP — into VictoriaMetrics; the UI is a port-forward
     away when needed — no standing dashboard, per the standing-rent
-    rule).
+    rule). **Hubble's TCP server is off**, its listen address empty and
+    its TLS off: its one client is Relay, which is off (rfc-007 §4.3).
+    So the chart renders no CA and no server certificate for it, and
+    the agent opens no listener on 4244, in plaintext or otherwise.
+    What stays is the agent's local socket, which `hubble observe` reads
+    from inside the agent's pod, and the metrics server on 9965, which
+    the listen address and its TLS do not reach. Turning Relay on brings
+    both settings back, beside the firewall opening rfc-007 §4.3 names.
 -   **Network policy stance** (architecture.md §4.1): default-deny is a
     per-namespace app concern; this stack ships only the cluster-wide
     baseline, a `CiliumClusterwideNetworkPolicy` selecting every pod that
