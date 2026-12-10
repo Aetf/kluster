@@ -28,8 +28,8 @@ from __future__ import annotations
 
 import datetime as dt
 import ipaddress
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
 
 import pulumi
 import pulumi_crds as crds
@@ -59,6 +59,7 @@ __all__ = (
     'NodeCheck',
     'chart_values',
     'internet_pool_members',
+    'replace_hubble_peer',
 )
 
 #: The one `GatewayClass` every Gateway names (rfc-007 §5.1), declared here
@@ -106,6 +107,9 @@ CGROUP_ROOT = '/sys/fs/cgroup'
 #: The Hubble metrics this installation exports: the flow-level ones, which
 #: need no L7 visibility a policy would have to switch on.
 HUBBLE_METRICS = ('drop', 'tcp', 'flow', 'icmp')
+
+#: The Service the chart renders for Hubble's peers, whose one client is Relay.
+HUBBLE_PEER_SERVICE = 'hubble-peer'
 
 #: The link-local range the cloud's metadata service answers in, which serves
 #: every cloud node its machine configuration (security-audit.md H1).
@@ -232,6 +236,41 @@ def chart_values() -> dict[str, Any]:
     }
 
 
+def replace_hubble_peer(args: pulumi.ResourceTransformArgs) -> pulumi.ResourceTransformResult | None:
+    """The transform the chart is installed with: `hubble-peer` is replaced, deleted first, when its ports change.
+
+    A detour around `pulumi-kubernetes`. The whole of it is this function,
+    `HUBBLE_PEER_SERVICE`, the one `transforms` entry that installs it on the
+    chart, and the sentence on it in cluster-infra.md §2's Hubble entry.
+
+    The provider creates an object with a plain create, so the fields it sets
+    belong to its manager under the `Update` operation, and an update first
+    hands them to the manager it applies with -- but a preview skips that step
+    (`fixCSAFieldManagers` in `provider/pkg/await/await.go` L874 at v4.34.2),
+    so the preview's dry-run apply owns none of them. A list the API server
+    merges by key then keeps the entry the new render drops. The chart serves
+    the peer port on 443 with Hubble's TLS on and on 80 with it off, under one
+    port name, so a preview of that change keeps 443 beside 80, and the API
+    server refuses the pair for the duplicate name, which stops the update
+    before anything applies. A replacement previews as a create instead, which
+    the provider lets pass where the object exists (`Create` in
+    `provider/pkg/provider/provider.go` L1811). Relay is off, so the Service
+    has no client, and deleting it first costs nothing.
+
+    It goes once a preview of an update to an object the provider created
+    applies under the ownership the update itself applies under, so that a
+    port the chart drops is dropped in the preview as well. Every other object
+    the chart renders passes through unchanged.
+    """
+    metadata = args.props.get('metadata')
+    if args.type_ != 'kubernetes:core/v1:Service' or not isinstance(metadata, Mapping):
+        return None
+    if cast('Mapping[str, Any]', metadata).get('name') != HUBBLE_PEER_SERVICE:
+        return None
+    replaced = pulumi.ResourceOptions(replace_on_changes=['spec.ports'], delete_before_replace=True)
+    return pulumi.ResourceTransformResult(props=args.props, opts=pulumi.ResourceOptions.merge(args.opts, replaced))
+
+
 def internet_pool_members(physical: pulumi.StackReference) -> InternetPoolMembers:
     """The `internet` pool's members, out of the physical stack, each refused unless it is an address.
 
@@ -285,7 +324,7 @@ class Cilium(Component, pulumi_type='kluster:cilium:Cilium'):
             pin=chart,
             namespace=conventions.CILIUM_NAMESPACE,
             values=chart_values(),
-            opts=self.child_opts(depends_on=[self.gateway_api]),
+            opts=self.child_opts(depends_on=[self.gateway_api], transforms=[replace_hubble_peer]),
         )
         # Everything below is an instance of a definition the operator
         # registers once elected, rather than one the chart carries. Waiting
