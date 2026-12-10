@@ -352,6 +352,14 @@
     and `heartbeat` ([cluster/architecture.md](../cluster/architecture.md)
     §4.3), and an alert a workflow raises is `routine`, an issue with no
     push, so slice 47's "a `notify` dispatch" names a tier that is gone.
+*   **Updated:** 2026-12-10. In §5.5, emailproxy's certificate is from
+    the cluster's issuer, for `imap.<zone>`, and each client verifies it
+    ([Aetf/kluster-ops#1159](https://github.com/Aetf/kluster-ops/issues/1159)).
+    "Since its clients do not verify it" was false: the host jobs verify
+    the legacy proxy's certificate against a pinned CA. A raw port that
+    serves its own TLS is issued per name, which
+    [declarative/dns.md](../declarative/dns.md) §4 item 2 states as the
+    exception to its wildcard rule.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -2452,9 +2460,13 @@ requests that fit the worker as it booted, so the wave needs no window.
 *   **emailproxy**: its configuration ported (§4.6), and the `imap` row,
     which Home Assistant's mail integration and the two host jobs are
     pointed at in the same window, on the LAN VIP. It
-    serves TLS itself, as it does today, on a certificate from a
-    self-signed issuer of its own namespace, since its clients do not
-    verify it and the name is not one to publish in certificate logs.
+    serves TLS itself, as it does today, on a certificate from the
+    cluster's issuer for the name it is dialed at, `imap.<zone>`, as the
+    discovery server's is
+    ([declarative/dns.md](../declarative/dns.md) §4 item 2). Each
+    client is pointed at it with verification on, against the public
+    roots: Home Assistant's integration with `verify_ssl`, and the host
+    jobs with the name checked.
     **Data**: the token cache through the NAS, so the account needs no
     fresh consent. **Verified** by Home Assistant reading the mailbox
     through it. **Cut**: none in DNS — the name is new. **Rollback**

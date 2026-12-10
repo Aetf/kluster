@@ -31,6 +31,7 @@ from mock_monitor import Recorder, declaring, run_with
 from kluster import conventions
 from kluster.components.apps import emailproxy as emailproxy_app
 from kluster.components.apps.emailproxy import EmailProxy
+from kluster.components.certificates import ISSUER
 from kluster.conventions.routes import REWRITE, Dedicated, Exposure, Port, Route, Vip
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
@@ -41,7 +42,6 @@ CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 SEALED = 'crds:bitnami.com/v1alpha1:SealedSecret'
-ISSUER = 'crds:cert-manager.io/v1:Issuer'
 CERTIFICATE = 'crds:cert-manager.io/v1:Certificate'
 
 ROOT = Path(__file__).parent.parent
@@ -244,17 +244,14 @@ def test_only_the_rendered_file_of_the_secret_reaches_the_container(declared: Re
 
 
 def test_the_proxy_serves_tls_on_the_certificate_issued_for_each_name_it_is_dialed_at(declared: Recorder) -> None:
-    """Its section names the certificate and key where the certificate's Secret is mounted, from the namespace's issuer."""
+    """Its section names the certificate and key where the certificate's Secret is mounted, from the cluster's issuer."""
     section = rendered_config(declared)[f'IMAP-{MAIL.port}']
     (certificate,) = in_namespace(declared, CERTIFICATE)
-    (issuer,) = in_namespace(declared, ISSUER)
     certificate_volume, certificate_file = file_at(declared, section['local_certificate_path'])
     key_volume, key_file = file_at(declared, section['local_key_path'])
 
     assert certificate['spec']['dnsNames'] == [f'ep-mail.{conventions.ZONE_PRIMARY}']
-    assert certificate['spec']['issuerRef']['kind'] == 'Issuer'
-    assert certificate['spec']['issuerRef']['name'] == issuer['metadata']['name']
-    assert 'selfSigned' in issuer['spec']
+    assert certificate['spec']['issuerRef'] == {'name': ISSUER, 'kind': 'ClusterIssuer', 'group': 'cert-manager.io'}
     for volume in (certificate_volume, key_volume):
         assert volume['secret']['secretName'] == certificate['spec']['secretName']
     assert (certificate_file, key_file) == ('tls.crt', 'tls.key')

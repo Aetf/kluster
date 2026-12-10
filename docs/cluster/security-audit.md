@@ -422,6 +422,12 @@ merge only with the canary green. *Lives in* cluster-infra.md §2.
 Per-name DNS-01 issuance publishes every rewrite-only LAN service into
 Certificate Transparency, undoing the NXDOMAIN hiding. Fix: per-zone
 **wildcard** certificates. *Lives in* dns.md §4.
+*Amended 2026-12-10* (dns.md §4 item 2): a raw port that serves its own
+TLS is issued per name, since no Gateway terminates its TLS and the
+zone's wildcard key stays with the Gateways. So its names are in the
+logs, a home-only one included. Accepted under threat-model.md §4: the
+actor is anyone on the internet (threat-model.md §2.8), and what it
+learns is a name with no public record and no address.
 
 ### L3 — CAA + DNSSEC
 

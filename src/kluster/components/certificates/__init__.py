@@ -1,4 +1,4 @@
-"""cert-manager: the controller every certificate in the cluster is issued through, its issuer and the Gateways' certificates.
+"""cert-manager: its controller, the one issuer for names in a zone, and the Gateways' certificates.
 
 Installed after the sealing controller (declarative/cluster-infra.md §1, item
 4), because the credential its ACME solver answers DNS-01 challenges with is a
@@ -42,7 +42,10 @@ from putils import Component
 
 __all__ = ('ACME_DIRECTORY', 'ISSUER', 'CertManager', 'chart_values')
 
-#: The one issuer every certificate names.
+#: The one issuer of every cert-manager certificate the program declares for a
+#: name in a zone: each served zone's, and each raw port's that serves its own
+#: TLS (dns.md §4 item 2). A certificate a chart declares for TLS that only the
+#: cluster speaks is from that chart's own issuer.
 ISSUER = 'letsencrypt'
 
 #: Let's Encrypt's production directory, the only certificate authority the

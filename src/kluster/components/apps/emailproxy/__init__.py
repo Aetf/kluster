@@ -7,10 +7,13 @@ raw port on TCP, the `imap` row at the LAN VIP, whose allow admits clients on
 that port alone.
 
 **It serves TLS itself**, since Home Assistant's integration speaks IMAP over
-TLS and nothing else, on a certificate from a self-signed issuer of its own
-namespace for each name the port is dialed at (`dialed_names`). Its clients do
-not verify the certificate, and a name of the home's is not one to publish in
-certificate logs, so no public issuer is asked.
+TLS and nothing else, on a certificate from the cluster's issuer
+(`kluster.components.certificates.ISSUER`) for each name the port is dialed at
+(`dialed_names`), as the discovery server's is. A client checks it against the
+public roots, as it would any server's, so it needs no anchor of this
+installation's. That certificate is issued per name and logged, so the names
+such a port is dialed at are public, home-only ones included
+(declarative/dns.md §4 item 2).
 
 **The configuration is the ported Secret's**, `PORTED`: the legacy Secret's
 ciphertext, sealed namespace-wide to the legacy proxy's namespace, which the
@@ -22,14 +25,19 @@ namespace is the legacy proxy's.
 
 **The token cache is the claim's**, backed up under `STANDARD`, so the account
 needs no fresh consent after a move or a restore. The proxy encrypts each token
-with the password the client presents. One process writes it, so a rollout
-stops the old pod before it starts the new one. The pod declares nothing that
-holds it to a site, so the scheduler places it wherever it fits
-(`kluster.lib.k8s.UNCONSTRAINED`); its claim keeps it to the claim's node
-once bound, and it writes in the claim's blockio class.
+with the password the client presents, and a login whose password does not open
+the cache is refused with the cache left as it was (the template's
+`[emailproxy]` section), so the clients' password changes only with no proxy
+running: the account's tokens are removed from the cache and the account is
+authorized afresh (below), since a running proxy writes the cache back whole
+from memory, when it exits as well. One process writes the cache, so a rollout
+stops the old pod before it starts the new one.
+The pod declares nothing that holds it to a site, so the scheduler places it
+wherever it fits (`kluster.lib.k8s.UNCONSTRAINED`); its claim keeps it to the
+claim's node once bound, and it writes in the claim's blockio class.
 
-**Authorizing the account afresh**, when its refresh token is revoked, is a
-browser's. The proxy serves its authorization page in the pod on
+**Authorizing the account afresh**, when its refresh token is revoked or its
+tokens are removed, is a browser's. The proxy serves its authorization page in the pod on
 `AUTHORIZATION_PORT`, at the loopback address the OAuth client allows, and the
 browser is redirected to `localhost` on that same port: a port-forward to the
 pod binds that port locally too, or the redirect reaches nothing. A client then
@@ -59,6 +67,7 @@ from kluster import conventions
 from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
+from kluster.components.certificates import ISSUER
 from kluster.conventions.routes import Exposure, Port
 from kluster.lib import templates
 from kluster.lib.k8s import (
@@ -122,9 +131,6 @@ AUTHORIZATION_PORT = 8080
 #: proxy writes nothing of its image's, so any user that is not root serves.
 USER = 65532
 
-#: The self-signed issuer the certificate is from, in the namespace.
-_ISSUER = 'self-signed'
-
 #: The claim of the cache, in GiB, the least a claim takes: the cache runs to
 #: kilobytes.
 _CACHE_SIZE = 1
@@ -172,7 +178,6 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
 
     namespace: ApplicationNamespace
     config: crds.bitnami.v1alpha1.SealedSecret
-    issuer: crds.cert_manager.v1.Issuer
     certificate: crds.cert_manager.v1.Certificate
     cache: Claim
     deployment: k8s.apps.v1.Deployment
@@ -214,26 +219,17 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
         self.config = sealed_value(
             f'{name}-config', PORTED, ciphertext=config, rendered={config_file.name: rendered}, opts=in_namespace
         )
-        self.issuer = crds.cert_manager.v1.Issuer(
-            f'{name}-issuer',
-            metadata=k8s.meta.v1.ObjectMetaArgs(name=_ISSUER, namespace=namespace),
-            spec=crds.cert_manager.v1.IssuerSpecArgs(self_signed=crds.cert_manager.v1.IssuerSpecSelfSignedArgs()),
-            opts=self.child_opts(),
-        )
         self.certificate = crds.cert_manager.v1.Certificate(
             f'{name}-certificate',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=NAME, namespace=namespace),
             spec=crds.cert_manager.v1.CertificateSpecArgs(
-                # A self-signed certificate's issuer is its own subject, which
-                # the names alone leave empty.
-                common_name=names[0],
                 dns_names=list(names),
                 secret_name=TLS_SECRET,
                 issuer_ref=crds.cert_manager.v1.CertificateSpecIssuerRefArgs(
-                    name=_ISSUER, kind='Issuer', group='cert-manager.io'
+                    name=ISSUER, kind='ClusterIssuer', group='cert-manager.io'
                 ),
             ),
-            opts=self.child_opts(depends_on=[self.issuer]),
+            opts=self.child_opts(),
         )
         self.cache = claim(
             f'{name}-cache',
