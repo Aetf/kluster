@@ -55,9 +55,9 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Cpu,
-    Legacy,
-    LegacyNode,
+    Measured,
     Memory,
+    NodeClass,
     PortedSecret,
     Resources,
     application_namespace,
@@ -178,28 +178,37 @@ _UPLOADS = f'{_WORKDIR}/uploads'
 _NEXT_CACHE = f'{_WORKDIR}/.next/cache'
 _TMP = '/tmp'
 
-#: Where the legacy readings the bases below cite were taken.
-_LEGACY_OVER = 'the 30 days to 2026-12-05 11:03Z'
-_LEGACY_IN = "the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`"
+#: Where and over what the readings the bases below state were taken.
+_READ_IN = "this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`"
+_READ_OVER = '2026-12-06 08:17Z to 2026-12-09 08:17Z'
 
 #: What the database's instance asks for and is held to, in the instance and
-#: the drill's recovered one alike. Its working set is PostgreSQL's default
-#: 128 MB of `shared_buffers`, shared memory the kernel does not reclaim, and
-#: about 60 MiB of backends above it, so the request is the working set rather
-#: than the resident memory. Its CPU is a few millicores; the limit is for the
-#: replay of WAL, in the drill's recovery and in a crash recovery.
+#: the drill's recovered one alike. PostgreSQL's default 128 MB of
+#: `shared_buffers` is shared memory the kernel does not reclaim, charged to
+#: the container as the database's pages are read into it, so the working set
+#: grows with the database, and the request is the working set's peak over
+#: the soak rather than the resident memory. Its CPU is a few millicores; the
+#: limit is for the replay of WAL, in the drill's recovery and in a crash
+#: recovery.
 _DATABASE_RESOURCES = Resources(
-    Memory(request=192, limit=384),
+    Memory(request=72, limit=384),
     Cpu(request=10, limit=500),
-    Legacy(
-        declared='`splitpro/postgres`: requests cpu 100m, memory 256Mi; limits memory 512Mi; no CPU limit',
-        working_set=188.0,
-        cpu=0.1014,
-        throttled=None,
+    Measured(
+        working_set=71.2,
+        memory_limit=384,
+        cpu=0.0113,
+        cpu_limit=500,
+        throttled=0.02,
         kills=0,
-        node=LegacyNode.HOMELAB,
-        window=_LEGACY_OVER,
-        source=_LEGACY_IN,
+        nodes=(NodeClass.WORKER,),
+        window=_READ_OVER,
+        source=_READ_IN,
+        note=(
+            'its claim keeps the instance to the worker, where it was read. A claim made afresh binds where the '
+            "instance is next placed, as the drill's recovered instance's does on each run, which may be a control "
+            'plane, where no reading covers its CPU and its 500m limit is a quarter of the two cores. No reading '
+            'covers a recovery, whose replay of WAL the CPU limit is for'
+        ),
     ),
 )
 
@@ -303,15 +312,21 @@ def _server(
         resources=Resources(
             Memory(request=192, limit=640),
             Cpu(request=10, limit=1000),
-            Legacy(
-                declared='`splitpro/splitpro`: requests cpu 50m, memory 384Mi; limits memory 768Mi; no CPU limit',
-                working_set=269.9,
-                cpu=0.0328,
-                throttled=None,
+            Measured(
+                working_set=190.0,
+                memory_limit=640,
+                cpu=0.0160,
+                cpu_limit=1000,
+                throttled=0.44,
                 kills=0,
-                node=LegacyNode.HOMELAB,
-                window=_LEGACY_OVER,
-                source=_LEGACY_IN,
+                nodes=(NodeClass.WORKER,),
+                window=_READ_OVER,
+                source=_READ_IN,
+                note=(
+                    'its claim keeps it to the worker, where it was read. A claim made afresh binds where the pod '
+                    'is next placed, which may be a control plane, where no reading covers its CPU and its 1000m '
+                    'limit is half the two cores'
+                ),
             ),
         ).requirements(),
         security_context=restricted_container(),

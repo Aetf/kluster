@@ -66,10 +66,9 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Constraints,
     Cpu,
-    Estimate,
-    Legacy,
-    LegacyNode,
+    Measured,
     Memory,
+    NodeClass,
     Resources,
     application_namespace,
     immutable_config_map,
@@ -341,6 +340,13 @@ def documents_route(
     )
 
 
+#: Where and over what the readings that the server's basis and git-sync's
+#: state were taken, and when the pods they read first ran, inside that
+#: window.
+_READ_IN = "this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`"
+_READ_OVER = '2026-12-06 08:17Z to 2026-12-09 08:17Z'
+_READ_FROM = 'the pods first ran at 2026-12-06 11:45Z, inside the window, so the reading starts there'
+
 #: What git-sync asks for and is held to, once before the server starts and
 #: as the sidecar alike. The request covers a clone's anonymous memory, since
 #: the first sync's request sets the pod's at its start. The limit covers a
@@ -348,13 +354,34 @@ def documents_route(
 #: it and is reclaimable.
 _SYNC_RESOURCES = Resources(
     Memory(request=64, limit=192),
-    Cpu(request=5, limit=250),
-    Estimate(
-        'the legacy sites were deployed by rsync, so no legacy container reads it. A depth-1 checkout of the blog '
-        "repository's `develop`, the source its built branch is generated from, in the pinned image peaked at "
-        '93 MiB in its cgroup, at least 51 MiB of it anonymous; its CPU was not read, and neither was a checkout '
-        'of the built branch, which also holds the generated images. A clone at 50m stretches the first start, '
-        'and the pods may run on a control plane'
+    Cpu(
+        request=5,
+        limit=250,
+        reason=(
+            "its throttled periods are the sidecar's fetches, one each `_SYNC_PERIOD`; no reading covers the clone "
+            'before the server starts. Its busiest five minutes averaged 0.0186 cores, under 5.6 '
+            'CPU-seconds, which at the 250m limit take at most 23 of those 300 seconds, so a sync is stretched by '
+            'seconds, inside its period, and on a control plane the limit leaves the rest of its two cores to etcd: '
+            'the throttling is no reason for a higher limit'
+        ),
+    ),
+    Measured(
+        working_set=67.3,
+        memory_limit=192,
+        cpu=0.0186,
+        cpu_limit=250,
+        throttled=35.7,
+        kills=0,
+        nodes=(NodeClass.CONTROL_PLANE, NodeClass.WORKER),
+        window=_READ_OVER,
+        source=_READ_IN,
+        note=(
+            f"{_READ_FROM}. The working set and the CPU peak are a control plane's, and the worker's were 32.2 MiB "
+            "and 0.0101 cores; the throttled share is the worker's, and a control plane's was 7.3 %. The reading "
+            "is the sidecar's: a scrape caught 3 of the window's 8 first syncs, once each, so no reading covers a "
+            "clone. The request rests on a depth-1 checkout of the blog repository's `develop` in the pinned "
+            'image, 93 MiB in its cgroup and at least 51 MiB of it anonymous, read under podman'
+        ),
     ),
 )
 
@@ -436,27 +463,31 @@ def _pod(
         image=str(image),
         ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=probe, period_seconds=10),
-        # The legacy server, serving these sites and more, ran into both of
-        # its limits. The image's `worker_processes auto` forks one worker
-        # per CPU of the node, whatever the CPU limit: at rest on 24 CPUs the
-        # master and its workers held 14.8 MiB of anonymous memory, about
-        # 10 MiB on the worker node's 16 CPUs and 2 on a control plane's 2.
-        # The CPU limit is
-        # twice the one the legacy server was throttled at.
+        # The image's `worker_processes auto` forks one worker per CPU of the
+        # node, whatever the CPU limit: at rest on 24 CPUs the master and its
+        # workers held 14.8 MiB of anonymous memory, about 10 MiB on the
+        # worker node's 16 CPUs and 2 on a control plane's 2. The soak read
+        # under 0.2 % of its periods throttled at the CPU limit.
         resources=Resources(
             Memory(request=16, limit=64),
             # Raising this adds no worker, since the workers count the
             # node's CPUs: it only lets their bursts through sooner.
             Cpu(request=5, limit=100),
-            Legacy(
-                declared=('`nginx/nginx`, bitnami nginx: requests cpu 10m, memory 8Mi; limits cpu 50m, memory 16Mi'),
-                working_set=15.2,
-                cpu=0.0195,
-                throttled=8.4,
+            Measured(
+                working_set=16.4,
+                memory_limit=64,
+                cpu=0.0017,
+                cpu_limit=100,
+                throttled=0.18,
                 kills=0,
-                node=LegacyNode.VPS,
-                window='the 30 days to 2026-12-05 11:03Z',
-                source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+                nodes=(NodeClass.CONTROL_PLANE, NodeClass.WORKER),
+                window=_READ_OVER,
+                source=_READ_IN,
+                note=(
+                    f"{_READ_FROM}. The reading is the blog's instance's, the one instance that has run on this "
+                    "cluster. The working set and the CPU peak are the worker's, and a control plane's were 4.4 MiB "
+                    "and 0.0008 cores; the throttled share is a control plane's, and the worker's was 0.15 %"
+                ),
             ),
         ).requirements(),
         security_context=restricted_container(user=SERVER_USER),

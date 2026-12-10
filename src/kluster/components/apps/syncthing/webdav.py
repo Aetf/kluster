@@ -38,9 +38,9 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Cpu,
-    Legacy,
-    LegacyNode,
+    Measured,
     Memory,
+    NodeClass,
     Resources,
     application_namespace,
     restricted_container,
@@ -51,21 +51,23 @@ from putils import Component
 
 __all__ = ('FILES', 'LABELS', 'NAME', 'PORT', 'STUFF_MOUNT', 'USER', 'WebDav')
 
-#: What the server asks for and is held to. Its anonymous memory is a few
-#: MiB; serving a file from the NAS fills the page cache, which the memory
-#: limit counts.
+#: What the server asks for and is held to. Its resident memory peaked at
+#: 0.48 MiB over the soak and its working set at 2.0 MiB, which the request is
+#: to the MiB; serving a file from the NAS fills the page cache, which the
+#: memory limit counts.
 _RESOURCES = Resources(
-    Memory(request=16, limit=128),
+    Memory(request=2, limit=128),
     Cpu(request=10, limit=500),
-    Legacy(
-        declared='`dav/dav`: requests cpu 10m, memory 32Mi; limits cpu 500m, memory 128Mi',
-        working_set=7.1,
-        cpu=0.0100,
-        throttled=0.8,
+    Measured(
+        working_set=2.0,
+        memory_limit=128,
+        cpu=0.0005,
+        cpu_limit=500,
+        throttled=0,
         kills=0,
-        node=LegacyNode.VPS,
-        window='the 30 days to 2026-12-05 11:03Z',
-        source="the legacy cluster's Prometheus, `prometheus-prometheus-prometheus-0`",
+        nodes=(NodeClass.WORKER,),
+        window='2026-12-06 08:17Z to 2026-12-09 08:17Z',
+        source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
     ),
 )
 

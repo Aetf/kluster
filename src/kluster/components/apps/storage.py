@@ -211,15 +211,26 @@ __all__ = (
 MOVER_LABEL = f'{conventions.LABEL_DOMAIN}/volsync-mover'
 
 
-#: What every mover asks for and is held to, restic's and rsync-tls's alike.
+#: The window the readings the bases below quote were taken over.
+_READ_OVER = '2026-12-06 08:17Z to 2026-12-09 08:17Z'
+
+#: What every mover asks for and is held to, restic's and rsync-tls's alike,
+#: and a spot-restore's restores.
 MOVER_RESOURCES = Resources(
     Memory(request=256, limit=1024),
     Cpu(request=100, limit=500),
     Estimate(
-        "no mover's run has been read: a restic run lasts about 11 s, shorter than two scrapes, and no rsync-tls "
-        "move has run on either cluster. restic's memory grows with the repository's index and the claim's files, "
-        'and the claims still to land are larger than the ones backed today, so their first backups and moves, '
-        'longer than a scrape, are the reading'
+        f'most restic runs span fewer than two of the 30-second scrapes, which a rate needs: over {_READ_OVER}, a '
+        "scrape caught 5 runs, and two scrapes one of them, the WebDAV claim's, which used 7.2 CPU-seconds in the "
+        '30 seconds between them, 0.238 cores, and was throttled in 118 of its 301 CFS periods at the 500m limit. '
+        'That stretches a backup that its retention class runs daily or weekly (`conventions.backup`), and on a '
+        "control plane the limit leaves the rest of that node's two cores to etcd, so the throttling is no reason "
+        'for a higher limit. All ran on the worker, their working set peaked at 277.8 MiB, and none was killed for '
+        'memory. No rsync-tls move has run on this cluster and no spot-restore ran in the window, so no reading '
+        "covers a move, whose workload is down for the copy, or a restore: the first move's throttled share "
+        "decides whether the limit stands for it. restic's memory grows with the repository's index and the "
+        "claim's files, and the claims still to land are larger than the ones backed today, so their first "
+        'backups and moves are the reading'
     ),
 )
 
@@ -274,7 +285,10 @@ _TMP_SIZE_MIB = 64
 _JUDGE_RESOURCES = Resources(
     Memory(request=64, limit=256),
     Cpu(request=50, limit=500),
-    Estimate("no spot-restore has run yet, and the first weekly run's judge is the reading"),
+    Estimate(
+        f'no spot-restore ran over {_READ_OVER}: the weekly run before it ran at 2026-12-06 05:00Z, so no reading '
+        "covers the judge, and a later run's is the reading"
+    ),
 )
 #: Where VolSync's restic mover reads and writes the claim, its cache and its
 #: temporary files (`mountPath`, `resticCacheMountPath` and the `tempdir`

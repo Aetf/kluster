@@ -179,22 +179,28 @@ _TALOS_HOME = '/.talos'
 _WORK_SIZE_MIB = 512
 WORK_SIZE = f'{_WORK_SIZE_MIB}Mi'
 
+#: The window the readings the figures below quote were taken over, and the
+#: earlier one the run's and the restore-verify's lengths were read over.
+_READ_OVER = '2026-12-06 08:17Z to 2026-12-09 08:17Z'
+_LENGTHS_OVER = 'the seven days to 2026-12-05 11:02Z'
+
 #: The processes' memory beside the working directory, in MiB. The snapshot
 #: and the encryption stream from file to file (`pkg/talos`, `pkg/encryption`
 #: at v0.1.0). The upload buffers its parts: up to 16 MiB read ahead, then six
 #: parts of 8 MiB (`feature/s3/transfermanager` v0.5.2, `UploadObject`), so
 #: the processes' memory is bounded whatever the database's size. The
-#: container's working set peaked at 134.7 MiB over the seven days to
-#: 2026-12-05 11:02Z, and that peak counts the directory's two copies as well,
-#: since the directory is charged to the container that writes it; the term
-#: holds the buffers and the runtime with room above them.
+#: container's working set peaked at 145.6 MiB over `_READ_OVER`, and that
+#: peak counts the directory's two copies as well, since the directory is
+#: charged to the container that writes it; the term holds the buffers and
+#: the runtime with room above them.
 PROCESS_MEMORY_MIB = 128
 
 #: The pod's memory. The request is the working set's peak, which grows with
-#: etcd's database. The limit is the working directory's bound and the
-#: processes' term, so a database that outgrows the directory fails on the
-#: directory, with an error that names it, rather than on the limit.
-MEMORY = Memory(request=144, limit=_WORK_SIZE_MIB + PROCESS_MEMORY_MIB)
+#: etcd's database, rounded up to a multiple of 8 MiB. The limit is the
+#: working directory's bound and the processes' term, so a database that
+#: outgrows the directory fails on the directory, with an error that names
+#: it, rather than on the limit.
+MEMORY = Memory(request=152, limit=_WORK_SIZE_MIB + PROCESS_MEMORY_MIB)
 
 #: How many times `talos-backup`'s S3 client tries each call of the upload,
 #: the first among them, which its SDK reads from `AWS_MAX_ATTEMPTS`
@@ -216,12 +222,13 @@ _RESOURCES = Resources(
     MEMORY,
     Cpu(request=50, limit=250),
     Estimate(
-        'a run lasts 9 to 114 s, 12 at the median, so few span two of the 30-second scrapes and no rate of its '
-        'CPU is read: a scrape caught about 40 of its 171 runs over the seven days to 2026-12-05 11:02Z, all on '
-        'the worker, at most 1.46 CPU-seconds in a scrape. 38.3 % of its CFS periods were throttled at the 250m '
-        'limit, which stretches a run that still ends within 114 s of its 15-minute deadline '
-        '(`conventions.schedule.ETCD_SNAPSHOT`), so the throttling is no reason for a higher limit. No reading '
-        'covers a control plane'
+        f'a run lasted 9 to 114 s over {_LENGTHS_OVER}, 12 at the median, so few span two of the 30-second '
+        f'scrapes, which a rate needs: over {_READ_OVER}, a scrape caught 21 runs, all on the worker, and two '
+        'scrapes one of them, at 0.0192 cores between them. 8.3 % of the CFS periods of the 8 runs whose counters '
+        "a scrape caught were throttled at the 250m limit, by each run's own counters, which stretches a run that "
+        'ended within 114 s, against its 15-minute deadline (`conventions.schedule.ETCD_SNAPSHOT`), so the '
+        'throttling is no reason for a higher limit. Their working set peaked at 145.6 MiB, and none was killed '
+        'for memory. No reading covers a control plane'
     ),
 )
 
@@ -319,17 +326,19 @@ _FETCH_RESOURCES = Resources(
     FETCH_MEMORY,
     VERIFY_CPU,
     Estimate(
-        'none of its ten runs over the seven days to 2026-12-05 11:02Z was caught by a scrape, so the figures '
-        "rest on rclone's resident peak read in its image and today's ciphertext"
+        f'one scrape over {_READ_OVER} caught one of its runs, on the worker, at a working set of 56.1 MiB and '
+        "0.31 CPU-seconds, so no rate of its CPU and no throttled share is read; the figures rest on rclone's "
+        "resident peak read in its image and today's ciphertext, and no run was killed for memory"
     ),
 )
 _VERIFY_RESOURCES = Resources(
     VERIFY_MEMORY,
     VERIFY_CPU,
     Estimate(
-        'a run lasts 11 to 14 s, so no rate of its CPU is read; one scrape over the seven days to 2026-12-05 11:02Z '
-        'caught one of its ten runs, on the worker, at a working set of 178.8 MiB and 0.69 CPU-seconds, one moment '
-        'under the request, which was read under podman on a larger snapshot'
+        f'a run lasted 11 to 14 s over {_LENGTHS_OVER}, so no rate of its CPU is read, and no scrape over '
+        f'{_READ_OVER} caught one, nor was one killed for memory. One scrape over {_LENGTHS_OVER} caught one run, '
+        'on the worker, at a working set of 178.8 MiB and 0.69 CPU-seconds, one moment under the request, which was '
+        'read under podman on a larger snapshot'
     ),
 )
 
