@@ -299,7 +299,9 @@ machine_secrets
     cluster secrets in a $0-trust tenancy); on the control planes,
     **etcd's metrics listener**, plain HTTP on port
     `ETCD_METRICS_PORT` (2381) at every address of the node, both
-    families, which serves the fsync histogram §6 reads; the kubelet's
+    families, which serves the fsync histogram §6 reads; on the control
+    planes, **etcd's heartbeat and election timeout** (an item below);
+    the kubelet's
     `systemReserved`, without which eviction does not work (the legacy
     CP-starvation lesson, architecture.md §6.5), and on the control
     planes **the control plane's reservation**: enough CPU to keep
@@ -424,6 +426,82 @@ machine_secrets
     replaced on each control plane, and where the replaced manager held
     the leader lease the workload controllers pause until another
     manager takes it.
+-   **etcd's heartbeat and election timeout are 100 ms and 5 s** on
+    every control plane (`ETCD_HEARTBEAT_INTERVAL_MS` and
+    `ETCD_ELECTION_TIMEOUT_MS`, in `cluster.etcd.extraArgs`), where
+    Talos leaves etcd's defaults, 100 ms and 1 s. A member that hears
+    nothing from the leader for an election timeout stands for
+    election, so under the defaults a stall of 2 s on the leader's path
+    to one member cost that member its leader, and its API server served
+    nothing until the member heard from the leader again. Five seconds
+    absorbs stalls up to about that length, and not a stall of ten,
+    which is a fault to find rather than one to ride out. etcd's
+    [tuning guide](https://etcd.io/docs/v3.6/tuning/) puts the heartbeat
+    near the round trip between members and the election timeout at ten
+    round trips or more. Both values here lie far above the members'
+    steady round trip, so the guide bounds neither from below, and the
+    timeout is set by the stalls it absorbs. The heartbeat is etcd's
+    default, stated because the timeout is read against it and because
+    etcd counts a heartbeat as failed when it leaves more than two
+    intervals after the last, which resolves the perf gate's reading of
+    those failures (cluster/migration.md §0) to 200 ms. etcd refuses to
+    start with a timeout under five heartbeats or over 50 s, and the
+    guide warns that members carrying different values disturb the
+    cluster. Neither flag is one Talos' merge policy denies
+    (`internal/app/machined/pkg/system/services/etcd.go`, Talos
+    v1.13.9, which runs etcd v3.6.12).
+
+    What the longer timeout costs, read from etcd v3.6.12
+    (`server/etcdserver/server.go`, `server/config/config.go`) and the
+    raft it builds on (`raft.go` at raft v3.6.0):
+
+    -   **A leader that dies leaves the cluster without one for 5 to
+        10 s.** A member waits an election timeout, drawn afresh between
+        one and two timeouts, before it stands, and no write commits
+        until a leader is elected. A leader cut off from the other two
+        keeps its role for one to two timeouts before its check of the
+        quorum steps it down.
+    -   **A request waits up to 15 s before it fails**, against 7 s
+        under the defaults: etcd's request timeout is 5 s and two
+        election timeouts.
+    -   **A lease lives at least 8 s**: etcd raises a lease asked for
+        under one and a half election timeouts, rounded up to the
+        second, to that, and a new leader extends every lease by one
+        election timeout, so none expires across an election.
+    -   **A leader lost without a handover can cost the controllers
+        their leases.** Writes wait out the 5 to 10 s election, and a
+        controller's leader election renews within 10 s of its last
+        renewal (`renewDeadline`, the default of `kube-controller-manager`,
+        `kube-scheduler` and controller-runtime), so the long end of an
+        election reaches it; under the defaults an election took 1 to
+        2 s. A crash or an unplanned reboot of the leader is the case;
+        a planned one hands over first (the next item). A controller
+        that loses its lease restarts. The cost is accepted: the stalls
+        of 1 to 5 s that the timeout absorbs are the ones that cost
+        leases under the defaults, and a leader that dies unplanned is
+        the rarer case.
+    -   **A clean stop hands over leadership, but late.** etcd moves
+        its leadership to another member as it stops, after it has
+        closed its client listeners, which it allows up to its request
+        timeout, and Talos kills etcd 10 s after asking it to stop (its
+        runner's default `GracefulShutdownTimeout`). So every runbook
+        that reboots or replaces a control plane that answers moves
+        etcd's leadership off it first (operations.md §2.1, §2.7, §3.1,
+        §3.4). The others have no leader to hand over: a reset of a
+        machine that does not answer (operations.md §3, step 5) cannot
+        reach it, and the rebuilds (operations.md §3.5, §3.6, §3.7) take
+        every member down together or start where quorum is already
+        gone, so no member is left to take the lead.
+
+    **A change to `cluster.etcd` reaches a member only when its etcd
+    starts again.** `cluster` is among the fields Talos applies
+    immediately, so the apply (`staged_if_needing_reboot`, below)
+    applies it with no reboot and restarts no member: Talos turns the
+    document into etcd's arguments as its etcd service starts
+    (`PreFunc`), no controller restarts that service on a change, and
+    the service refuses `talosctl service etcd restart`. Each member
+    takes the change at its node's next boot, and the reboots that bring
+    it are operations.md §2.7's, one control plane at a time.
 -   **Every node carries containerd's `blockio` class
     `etcd-disk-writer`** (`conventions.ETCD_DISK_WRITER`;
     cluster/nodes.md §1.2, which sizes it), as two `machine.files`

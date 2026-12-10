@@ -585,10 +585,12 @@ def _etcd() -> tuple[Reading, ...]:
                 stated='heartbeat send failures not increasing',
                 source=_GATE,
                 # A burst of failures up to 5 minutes long, `lasting` less the
-                # window. etcd sends each peer a heartbeat every tick, 100 ms
-                # (`TickMs`, `server/embed/config.go` at etcd v3.6.12), so a
-                # burst's count is bounded by its length, and the limit stays
-                # 0. A leader change is a budget of its own, which binds
+                # window. etcd sends each peer a heartbeat every heartbeat
+                # interval, 100 ms (`components.talos.ETCD_HEARTBEAT_INTERVAL_MS`),
+                # and counts one failed when it leaves more than two intervals
+                # after the last (`server/etcdserver/raft.go` at etcd v3.6.12),
+                # so a burst's count is bounded by its length, and the limit
+                # stays 0. A leader change is a budget of its own, which binds
                 # through the peaks whatever the spell.
                 glitch=Glitch(
                     lasting=_TEN,
@@ -707,9 +709,10 @@ def _memory() -> tuple[Reading, ...]:
             resource=Resource.MEMORY,
             per=node,
             # 0.1 % of 5 minutes is 300 ms of full stall in a window, under
-            # etcd's election timeout of 1 s (`ElectionMs`,
-            # `server/embed/config.go` at etcd v3.6.12), so no window inside
-            # the limit holds a stall that alone outlasts it.
+            # etcd's election timeout of 5 s
+            # (`components.talos.ETCD_ELECTION_TIMEOUT_MS`,
+            # declarative/physical.md §2), so no window inside the limit
+            # holds a stall that alone outlasts it.
             budget=Budget(
                 limit=0.001,
                 bound=Bound.AT_MOST,
