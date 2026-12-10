@@ -91,6 +91,7 @@ from kluster.components.monitoring.rules import (
     target_down,
 )
 from kluster.conventions import schedule
+from kluster.conventions.alert import Tier
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import (
@@ -675,13 +676,17 @@ def workloads(group: Group) -> Iterator[Case]:
     first = _minutes(30)
     second = first + window / 2
     until = first + window + _minutes(10)
+    # A platform container's restarts are a diagnostic: recorded, and no alert.
+    platform = {'namespace': conventions.CILIUM_NAMESPACE, 'pod': 'cilium-operator-6d5f', 'container': CONTAINER}
     looping = [
         _restarts('once-7c9f2', {start: 0, first: 1}, until),
         _restarts('twice-7c9f2', {start: 0, first: 1, second: 2}, until),
         _restarts('steady-7c9f2', {start: 0}, until),
+        series('kube_pod_container_status_restarts_total', {**platform, **KSM}, {start: 0, first: 1, second: 2}, until),
     ]
     yield Case(
-        'one container restarts once within two hours, another twice, and a third never',
+        "one application's container restarts once within two hours, another twice, a third never, and a "
+        'platform container twice',
         looping,
         [
             Check(second - MARGIN, restart['alert']),
@@ -692,7 +697,7 @@ def workloads(group: Group) -> Iterator[Case]:
             Sample(
                 second + MARGIN,
                 group.record('container_restarts'),
-                [(_held('once-7c9f2'), 1), (_held('twice-7c9f2'), 2), ({}, 0)],
+                [(_held('once-7c9f2'), 1), (_held('twice-7c9f2'), 2), (platform, 2), ({}, 0)],
             ),
         ],
     )
@@ -1556,10 +1561,8 @@ def _histogram(
     return out
 
 
-def _member(
-    node: str, index: int, slow: dt.timedelta | None, until: dt.timedelta, recovered: dt.timedelta | None = None
-) -> list[Series]:
-    """An etcd member, healthy, and from `slow` on, where given, outside every budget etcd's readings carry.
+def _member(node: str, index: int, slow: dt.timedelta | None, until: dt.timedelta) -> list[Series]:
+    """An etcd member, healthy, and from `slow` on, where given, slow and without a leader.
 
     Healthy, every fsync, commit and peer round trip takes under 8 ms, and
     every apply between 32 and 64 ms, 50 ms on average. Slow, every fsync
@@ -1568,7 +1571,6 @@ def _member(
     commit 32 to 64 ms, every apply 128 to 256 ms, 200 ms on average, every
     round trip 64 to 128 ms; one heartbeat and one proposal fail a step, the
     leader changes once at `slow`, and the member has no leader from then on.
-    From `recovered` on, where given, it is healthy again.
     """
     labels = {JOB_LABEL: ETCD_JOB, 'node': node, 'instance': f'10.0.1.{index}:2381'}
     start = dt.timedelta(0)
@@ -1577,8 +1579,6 @@ def _member(
         changes = {start: healthy}
         if slow is not None:
             changes[slow] = degraded
-        if recovered is not None:
-            changes[recovered] = healthy
         return changes
 
     def phases(healthy: Mapping[str, float], degraded: Mapping[str, float]) -> dict[dt.timedelta, Mapping[str, float]]:
@@ -1615,11 +1615,11 @@ def _member(
 
 
 def etcd(group: Group) -> Iterator[Case]:
-    """Two members healthy; one turning slow beside a healthy one; and the legacy cluster's series alone.
+    """Three members healthy; one turning slow beside two healthy; two turning slow; and the legacy cluster's series alone.
 
-    Each budget alert is silent before the member turns, and fires on that
-    member once its reading has crossed and its pending has passed, which a
-    check inside the pending holds back.
+    A member's stall over a second raises `EtcdDiskStall` on it; one member
+    without a leader raises the routine `EtcdNoLeader` on it, and two of the
+    three, which is quorum lost, the urgent one alone.
     """
     until = _minutes(40)
     at = _minutes(20)
@@ -1634,68 +1634,76 @@ def etcd(group: Group) -> Iterator[Case]:
         'etcd_heartbeat_send_failures': 0,
         'etcd_proposals_failed': 0,
     }
+    nodes = conventions.CLOUD_NODES
 
     def node(name: str) -> dict[str, str]:
         return {'node': name}
 
+    def members(*slow: str, at_minute: dt.timedelta | None = None) -> list[Series]:
+        return [
+            series
+            for index, name in enumerate(nodes)
+            for series in _member(name, 11 + index, at_minute if name in slow else None, until)
+        ]
+
     yield Case(
         'every member healthy',
-        [*_member('cp1', 11, None, until), *_member('cp2', 12, None, until)],
+        members(),
         _quiet(group, at),
         samples=[
-            *(
-                Sample(at, group.record(name), [(node('cp1'), value), (node('cp2'), value)])
-                for name, value in healthy.items()
-            ),
+            *(Sample(at, group.record(name), [(node(one), value) for one in nodes]) for name, value in healthy.items()),
             Sample(
                 at,
                 group.record('etcd_peer_round_trip_p99'),
-                [({'node': 'cp1', 'To': 'peer'}, _p99(0, 0.008)), ({'node': 'cp2', 'To': 'peer'}, _p99(0, 0.008))],
+                [({'node': one, 'To': 'peer'}, _p99(0, 0.008)) for one in nodes],
             ),
         ],
     )
     slow = _minutes(10)
-    inputs = [*_member('cp1', 11, slow, until), *_member('cp2', 12, None, until)]
     late = slow + _minutes(10)
-    sustained = {'EtcdWalFsyncSlow', 'EtcdBackendCommitSlow'}
-
-    def fire(alert: str) -> Check:
-        rule = group.rule(alert)
-        kept = (
-            {JOB_LABEL: ETCD_JOB, 'node': 'cp1', 'instance': '10.0.1.11:2381'}
-            if alert == 'EtcdNoLeader'
-            else node('cp1')
-        )
-        pending = _pending(rule)
-        return Check(slow + max(pending, _minutes(5)) + 2 * MARGIN, alert, [Alert(rule, kept)])
-
+    stall = group.rule('EtcdDiskStall')
+    lost = group.rule('EtcdNoLeader', tier=Tier.URGENT.value)
+    alone = group.rule('EtcdNoLeader', tier=Tier.ROUTINE.value)
+    fired = slow + _minutes(5) + 2 * MARGIN
+    first = nodes[0]
+    kept = {JOB_LABEL: ETCD_JOB, 'node': first, 'instance': '10.0.1.11:2381'}
+    inputs = members(first, at_minute=slow)
     yield Case(
         'one member turns slow',
         inputs,
         [
             *_quiet(group, slow - MARGIN),
-            *(Check(slow + _pending(group.rule(alert)) - MARGIN, alert) for alert in sorted(sustained)),
-            *(fire(alert) for alert in sorted(group.alerts)),
+            Check(fired, stall['alert'], [Alert(stall, node(first))]),
+            Check(fired, alone['alert'], [Alert(alone, kept)]),
         ],
         samples=[
-            Sample(late, group.record('etcd_wal_fsyncs_over_1s'), [(node('cp1'), 10), (node('cp2'), 0)]),
+            Sample(
+                late,
+                group.record('etcd_wal_fsyncs_over_1s'),
+                [(node(first), 10), *((node(one), 0) for one in nodes[1:])],
+            ),
             Sample(
                 late,
                 group.record('etcd_backend_commit_p99'),
-                [(node('cp1'), _p99(0.032, 0.064)), (node('cp2'), _p99(0, 0.008))],
+                [(node(first), _p99(0.032, 0.064)), *((node(one), _p99(0, 0.008)) for one in nodes[1:])],
             ),
-            Sample(late, group.record('etcd_apply_mean'), [(node('cp1'), 0.2), (node('cp2'), 0.05)]),
-            Sample(late, group.record('etcd_leader_changes'), [(node('cp1'), 1), (node('cp2'), 0)]),
-            Sample(late, group.record('etcd_heartbeat_send_failures'), [(node('cp1'), 10), (node('cp2'), 0)]),
+            Sample(
+                late, group.record('etcd_apply_mean'), [(node(first), 0.2), *((node(one), 0.05) for one in nodes[1:])]
+            ),
+            Sample(
+                late, group.record('etcd_leader_changes'), [(node(first), 1), *((node(one), 0) for one in nodes[1:])]
+            ),
+            Sample(
+                late,
+                group.record('etcd_heartbeat_send_failures'),
+                [(node(first), 10), *((node(one), 0) for one in nodes[1:])],
+            ),
         ],
     )
-    # Elevated for the spell and a window after it: less than the pending a
-    # latency's p99 is held for.
-    spell = _minutes(2)
     yield Case(
-        'one member slow for two minutes',
-        [*_member('cp1', 11, slow, until, slow + spell), *_member('cp2', 12, None, until)],
-        [Check(slow + _minutes(m), alert) for m in (3, 6, 9, 12, 15) for alert in sorted(sustained)],
+        'two members of three turn slow',
+        members(*nodes[:2], at_minute=slow),
+        [Check(slow + _pending(lost) - MARGIN, lost['alert']), Check(fired, lost['alert'], [Alert(lost, {})])],
     )
     yield Case(
         "the legacy cluster's members alone",
@@ -1709,9 +1717,8 @@ def etcd(group: Group) -> Iterator[Case]:
 def _etcd_gap(group: Group) -> Iterator[Case]:
     """A member's slow counters, standing above 0, read again after a scrape gap longer than their windows.
 
-    No counter moves, so no record rises above 0, and the leader-change alert
-    stays silent: a window that starts in the gap is not read at all until
-    the counter has been read at its start again.
+    No counter moves, so no record rises above 0: a window that starts in the
+    gap is not read at all until the counter has been read at its start again.
     """
     read, gap, after = 60, 40, 100
     resumed = SCRAPE_INTERVAL * (read + gap + 1)
@@ -1725,11 +1732,9 @@ def _etcd_gap(group: Group) -> Iterator[Case]:
         'etcd_heartbeat_send_failures': standing('etcd_server_heartbeat_send_failures_total', 5),
         'etcd_proposals_failed': standing('etcd_server_proposals_failed_total', 2),
     }
-    leader = group.rule('EtcdLeaderChanged')
     yield Case(
         "a member's counters read again after a scrape gap",
         [*counters.values(), standing('etcd_server_has_leader', 1)],
-        [Check(resumed + _minutes(m), leader['alert']) for m in (1, 3, 5, 10, 14, 16, 20)],
         samples=[
             *(Sample(resumed + _minutes(3), group.record(name)) for name in counters),
             *(Sample(resumed + _minutes(20), group.record(name), [({'node': 'cp1'}, 0)]) for name in counters),
@@ -1748,31 +1753,29 @@ CONTROL = conventions.CLOUD_NODES[0]
 WORKER = conventions.HOMELAB_NODE
 
 
-def _cpu_inputs(pressured: dt.timedelta | None, until: dt.timedelta) -> list[Series]:
-    """A control plane using a core and its CPU pressure at 10 %, 30 % from `pressured` on; the worker pressured at 50 %."""
+def _cpu_inputs(until: dt.timedelta) -> list[Series]:
+    """A control plane using a core and its CPU pressure at 10 %; the worker pressured at 50 %."""
     start = dt.timedelta(0)
     modes = {'user': 15.0, 'system': 15.0, 'idle': 15.0, 'iowait': 15.0}
-    pressure = {start: 3.0} if pressured is None else {start: 3.0, pressured: 9.0}
     return [
         *(
             counter('node_cpu_seconds_total', {**_exporter(CONTROL), 'cpu': '0', 'mode': mode}, {start: slope}, until)
             for mode, slope in modes.items()
         ),
         counter('node_cpu_seconds_total', {**_exporter(WORKER), 'cpu': '0', 'mode': 'user'}, {start: 6.0}, until),
-        counter('node_pressure_cpu_waiting_seconds_total', _exporter(CONTROL), pressure, until),
+        counter('node_pressure_cpu_waiting_seconds_total', _exporter(CONTROL), {start: 3.0}, until),
         counter('node_pressure_cpu_waiting_seconds_total', _exporter(WORKER), {start: 15.0}, until),
     ]
 
 
 def cpu(group: Group) -> Iterator[Case]:
-    """A control plane's CPU pressure rising past its budget over ten minutes, beside a worker past it throughout."""
-    rule = group.rule('ControlPlaneCpuPressure')
+    """A control plane's CPU and its pressure beside a worker's; and the legacy cluster's alone."""
     until = _minutes(40)
     at = _minutes(20)
+    inputs = _cpu_inputs(until)
     yield Case(
         'steady',
-        _cpu_inputs(None, until),
-        [Check(at, rule['alert'])],
+        inputs,
         samples=[
             Sample(at, group.record('node_cpu_used'), [({'node': CONTROL}, 1.0), ({'node': WORKER}, 0.2)]),
             *(
@@ -1782,19 +1785,7 @@ def cpu(group: Group) -> Iterator[Case]:
             ),
         ],
     )
-    pressured = _minutes(15)
-    inputs = _cpu_inputs(pressured, until)
-    # Ten minutes' mean: 10 % before, 30 % after, so 20 % five minutes in.
-    yield Case(
-        'a control plane pressured',
-        inputs,
-        [
-            Check(pressured - MARGIN, rule['alert']),
-            Check(pressured + _minutes(4), rule['alert']),
-            Check(pressured + _minutes(7), rule['alert'], [Alert(rule, {'node': CONTROL})]),
-        ],
-    )
-    yield Case("the legacy cluster's nodes alone", _legacy(inputs), _quiet(group, at), samples=_empty(group, at))
+    yield Case("the legacy cluster's nodes alone", _legacy(inputs), samples=_empty(group, at))
 
 
 def memory(group: Group) -> Iterator[Case]:
@@ -1838,14 +1829,13 @@ def memory(group: Group) -> Iterator[Case]:
     yield Case("the legacy cluster's nodes alone", _legacy(inputs), samples=_empty(group, dip))
 
 
-def _disk_inputs(pressured: dt.timedelta | None, until: dt.timedelta) -> list[Series]:
-    """A control plane's boot volume and its second volume written, and its I/O pressure at 5 %, 20 % from `pressured` on.
+def _disk_inputs(until: dt.timedelta) -> list[Series]:
+    """A control plane's boot volume and its second volume written, and its I/O pressure at 5 %.
 
     The worker's pressure is 20 % throughout.
     """
     start = dt.timedelta(0)
     boot, other = {**_exporter(CONTROL), 'device': 'sda'}, {**_exporter(CONTROL), 'device': 'sdb'}
-    pressure = {start: 1.5} if pressured is None else {start: 1.5, pressured: 6.0}
     return [
         counter('node_disk_writes_completed_total', boot, {start: 1500.0}, until),
         counter('node_disk_writes_completed_total', other, {start: 3000.0}, until),
@@ -1855,7 +1845,7 @@ def _disk_inputs(pressured: dt.timedelta | None, until: dt.timedelta) -> list[Se
         counter('node_disk_write_time_seconds_total', other, {start: 30.0}, until),
         counter('node_disk_io_time_weighted_seconds_total', boot, {start: 15.0}, until),
         counter('node_disk_io_time_weighted_seconds_total', other, {start: 30.0}, until),
-        counter('node_pressure_io_waiting_seconds_total', _exporter(CONTROL), pressure, until),
+        counter('node_pressure_io_waiting_seconds_total', _exporter(CONTROL), {start: 1.5}, until),
         counter('node_pressure_io_waiting_seconds_total', _exporter(WORKER), {start: 6.0}, until),
         counter('node_pressure_io_stalled_seconds_total', _exporter(CONTROL), {start: 0.75}, until),
         # etcd's own: ten WAL fsyncs and five commits a second, and 0.2 MB/s
@@ -1894,20 +1884,17 @@ def _oci_inputs(throttled: dt.timedelta, until: dt.timedelta) -> list[Series]:
 
 
 def disk(group: Group) -> Iterator[Case]:
-    """The boot volume read apart from the node's other volumes; I/O pressure rising past its budget; OCI's throttling.
+    """The boot volume read apart from the node's other volumes, and its writes other than etcd's; OCI's throttling.
 
-    The throttled minute raises the alert for as long as the window holds it,
-    and a volume other than a boot volume raises nothing.
+    The throttled minute is read for as long as the window holds it, and a
+    volume other than a boot volume is read on its own.
     """
-    pressure = group.rule('ControlPlaneIoPressure')
-    throttle = group.rule('BootVolumeThrottled')
     until = _minutes(40)
     at = _minutes(20)
     node = {'node': CONTROL}
     yield Case(
         'steady',
-        _disk_inputs(None, until),
-        [Check(at, pressure['alert'])],
+        _disk_inputs(until),
         samples=[
             Sample(at, group.record('boot_volume_write_iops'), [(node, 50)]),
             Sample(at, group.record('boot_volume_write_bytes'), [(node, 1e6)]),
@@ -1919,46 +1906,27 @@ def disk(group: Group) -> Iterator[Case]:
             Sample(at, group.record('boot_volume_other_write_bytes'), [(node, 0.8e6)]),
         ],
     )
-    pressured = _minutes(15)
-    # Ten minutes' mean: 5 % before, 20 % after, so 10 % three minutes and
-    # twenty seconds in.
-    yield Case(
-        'a control plane pressured',
-        _disk_inputs(pressured, until),
-        [
-            Check(pressured - MARGIN, pressure['alert']),
-            Check(pressured + _minutes(2), pressure['alert']),
-            Check(pressured + _minutes(6), pressure['alert'], [Alert(pressure, node)]),
-        ],
-    )
     window = readings.OCI_WINDOW
     throttled = window + _minutes(10)
     oci_until = throttled + window + _minutes(10)
     boot = {'node': CONTROL, 'volume': conventions.BOOT_VOLUME}
+    hath = {'node': CONTROL, 'volume': 'hath-cache'}
+    held = 7 * (window // OCI_STEP)
     yield Case(
         'a boot volume throttled for a minute',
         _oci_inputs(throttled, oci_until),
-        [
-            Check(throttled - MARGIN, throttle['alert']),
-            Check(throttled + MARGIN, throttle['alert'], [Alert(throttle, boot)]),
-            Check(throttled + window - MARGIN, throttle['alert'], [Alert(throttle, boot)]),
-            Check(throttled + window + 2 * MARGIN, throttle['alert']),
-        ],
-        OCI_STEP,
+        interval=OCI_STEP,
         samples=[
-            Sample(
-                throttled + _minutes(10),
-                group.record('volume_throttled_ios'),
-                [(boot, 5), ({'node': CONTROL, 'volume': 'hath-cache'}, 7 * (window // OCI_STEP))],
-            ),
+            Sample(throttled - MARGIN, group.record('volume_throttled_ios'), [(boot, 0), (hath, held)]),
+            Sample(throttled + _minutes(10), group.record('volume_throttled_ios'), [(boot, 5), (hath, held)]),
+            Sample(throttled + window + 2 * MARGIN, group.record('volume_throttled_ios'), [(boot, 0), (hath, held)]),
             Sample(throttled, group.record('volume_guaranteed_iops'), [(boot, 3000)]),
             Sample(throttled, group.record('volume_guaranteed_throughput'), [(boot, 24)]),
         ],
     )
     yield Case(
         "the legacy cluster's nodes and volumes alone",
-        _legacy([*_disk_inputs(pressured, until), *_oci_inputs(_minutes(30), until)]),
-        _quiet(group, at, _minutes(31)),
+        _legacy([*_disk_inputs(until), *_oci_inputs(_minutes(30), until)]),
         samples=_empty(group, _minutes(31)),
     )
 

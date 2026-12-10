@@ -1080,13 +1080,18 @@ _SLO = re.compile(r'^(?P<record>[\w:]+)\{(?P<scope>[^}]*)\} (?P<bound>[<>]) (?P<
 
 
 def test_each_slo_alert_fires_where_its_reading_leaves_its_budget(applied: Run) -> None:
-    """The threshold of an alert over a reading is the reading's budget, on the series the budget binds."""
+    """The threshold of an alert over a reading with a budget is that budget, on the series the budget binds.
+
+    A reading with no budget is a diagnostic, which the gate does not judge,
+    so an alert over its record has no budget to agree with.
+    """
     by_record = {reading.record: reading for reading in readings.READINGS}
     prefix = f'{readings.RECORD_PREFIX}:'
     over_readings = [rule for rule in _declared_rules(applied) if rule['expr'].startswith(prefix)]
+    budgeted = [rule for rule in over_readings if by_record[rule['expr'].partition('{')[0]].budget is not None]
 
-    assert over_readings
-    for rule in over_readings:
+    assert budgeted
+    for rule in budgeted:
         match = _SLO.match(rule['expr'])
         assert match, rule['expr']
         budget = by_record[match['record']].budget
@@ -1142,19 +1147,14 @@ def _limit(stated: str, bound: readings.Bound) -> float:
 
 
 def test_each_budget_is_the_one_its_source_states(applied: Run) -> None:
-    """A budget's or a summary's limit is the number of the canon's phrase, and the phrase stands in the section it names.
+    """A budget's limit is the number of the canon's phrase, and the phrase stands in the section it names.
 
     Where the phrase states the window the budget holds over, that is the
     reading's window. A glitch's phrase stands there too, and its minutes
     and hours are the glitch's `lasting` and `apart`.
     """
     _ = applied
-    bounded = [
-        (reading, budget)
-        for reading in readings.READINGS
-        for budget in (reading.budget, *reading.summaries)
-        if budget is not None
-    ]
+    bounded = [(reading, reading.budget) for reading in readings.READINGS if reading.budget is not None]
 
     assert bounded
     for reading, budget in bounded:
@@ -1164,7 +1164,7 @@ def test_each_budget_is_the_one_its_source_states(applied: Run) -> None:
         if window := _STATED_WINDOW.search(budget.stated):
             stated = dt.timedelta(hours=1) if window['hour'] else dt.timedelta(minutes=int(window['minutes']))
             assert stated == reading.window, reading.record
-        glitch = budget.glitch if isinstance(budget, readings.Budget) else None
+        glitch = budget.glitch
         if glitch is not None:
             assert glitch.stated in text, f'{reading.record}: {budget.source} does not say {glitch.stated!r}'
             spells = _STATED_GLITCH.fullmatch(glitch.stated)

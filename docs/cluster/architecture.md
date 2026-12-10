@@ -782,8 +782,10 @@ delivery.** The payload convention carries it, as
     nor an issue.
 
 **An alert is `urgent` only by the operator's ruling**, and these are
-the tier's members, by name: `NodeNotReady`, `EtcdNoLeader`,
-`WorkloadShort`, `GateCheckErrors` and `ScraperDown`. **Every
+the tier's members, by name: `NodeNotReady`; `EtcdNoLeader` where too
+few of etcd's members have a leader to make a quorum, which is `routine`
+for one member without one; `WorkloadShort`, `GateCheckErrors` and
+`ScraperDown`. **Every
 alert that is neither `urgent` nor `heartbeat` is delivered as an
 issue.** That sentence is a definition, not a list: a rule is
 `routine` unless the operator has ruled it `urgent`, and nothing

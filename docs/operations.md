@@ -2633,7 +2633,9 @@ scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
 `ContainerOomKilled`, by the alert's `namespace`, `pod` and
 `container`; `WorkloadShort`, by its `namespace` and its `deployment`,
 `statefulset` or `daemonset`; `CertificateRenewalOverdue`, by the
-certificate's `namespace` and `name`. A `heartbeat` names a section that says
+certificate's `namespace` and `name`. `EtcdNoLeader` is raised at two
+tiers, told apart by its `tier`, and its `routine` one by the member's
+`node`. A `heartbeat` names a section that says
 what it means. The alerts a workflow raises through
 the dispatch intake name a section of their own document, which
 `tests/test_conventions.py` holds to one that exists.
@@ -2649,10 +2651,8 @@ the dispatch intake name a section of their own document, which
 | §6.4 here, an entry each | `ScrapeTargetDown`; `ScraperDown` |
 | §7.1 here | `EtcdSnapshotStale`, `EtcdSnapshotFailed` |
 | §7.2 here | `EtcdRestoreVerifyStale`, `EtcdRestoreVerifyFailed` |
-| §8.1 here, an entry each | `EtcdWalFsyncSlow`; `EtcdBackendCommitSlow`; `EtcdApplySlow`; `EtcdDiskStall` |
-| §8.2 here, an entry each | `EtcdLeaderChanged`; `EtcdNoLeader` |
-| §8.3 here, an entry each | `ControlPlaneCpuPressure`; `ControlPlaneIoPressure` |
-| §8.4 here | `BootVolumeThrottled` |
+| §8.1 here | `EtcdDiskStall` |
+| §8.2 here | `EtcdNoLeader` |
 | §9.1 here | `DatabaseRestoreDrillStale`, `DatabaseRestoreDrillFailed` |
 | §10.1 here | `ImmichJobSlotWatchdogStale`, `ImmichJobSlotWatchdogFailed` |
 | §10.2 here | `AuthCanaryStale`, `AuthCanaryFailed` |
@@ -3390,8 +3390,13 @@ restore.
 
 ## 8. The control planes' playbooks
 
-What to do when a reading of the control planes leaves the budget
-[cluster/nodes.md](cluster/nodes.md) §1.1–1.2 gives it. The readings,
+What to do when the control plane's objective is breached, or an
+objective's breach sends someone to the control planes' readings for its
+cause ([cluster/nodes.md](cluster/nodes.md) §1). Those readings are
+diagnostics: each explains a breach and none is held to a budget, so a
+reading that moved is read beside its baseline rather than repaired on
+its own. Two alerts stand over them, `EtcdDiskStall` (§8.1) and
+`EtcdNoLeader` (§8.2). The readings,
 the rules that record them and the alerts over them are
 `kluster.lib.monitoring.readings` and `kluster.components.monitoring.rules`
 ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
@@ -3402,41 +3407,32 @@ back, the dashboard's variable setting how far:
 then `http://localhost:3000`. The commands below run from the root of
 the checkout, and `<node>` is the node the alert carries.
 
-A planned peak produces most of these alerts once: a bring-up or a
-rebuild (§3), a Talos upgrade (§2), a wave's land
+A planned peak moves most of these readings: a bring-up or a rebuild
+(§3), a Talos upgrade (§2), a wave's land
 ([cluster/migration.md](cluster/migration.md) §0 rule 6), hath's warm
-copy, VolSync's movers at 03:00. One that comes during such a peak and
-resolves after it is recorded on the work's issue with the reading
-beside it, which is what the per-wave gate reads; one that comes
-outside any is what the steps below are for. §8.5 is how the peak of a
+copy, VolSync's movers at 03:00. A stall that comes during such a peak
+is recorded on the work's issue with the reading beside it; one that
+comes outside any is what the steps below are for. §8.5 is how the peak of a
 bring-up or a rebuild, which no store in the cluster sees, reaches the
 history all the same.
 
 ### 8.1 etcd is slow
 
-**Trigger**: one of four alerts, each naming the member by its `node`.
+**Trigger: `EtcdDiskStall`**, `routine`, naming the member by its
+`node`: a WAL fsync took over a second in the last 5 minutes, which is
+what etcd's own `slow fdatasync` warning reports
+([declarative/physical.md](declarative/physical.md) §6). Step 2 names
+each stall with its time, then steps 1 and 3 find the writer. **Also
+when** an objective's breach points at etcd's latency: the member's WAL
+fsync and backend commit p99 and its mean apply, on the dashboard's etcd
+row, are read beside their baselines.
 
--   **`EtcdWalFsyncSlow`**, `routine`: the member's WAL fsync p99
-    over 5 minutes is over 10 ms, and has been for 10 minutes. A fsync
-    waits on the boot volume: step 1, the disk, then step 3, its
-    writer.
--   **`EtcdBackendCommitSlow`**, `routine`: its backend commit p99
-    is over 25 ms, and has been for 10 minutes. A commit waits on the
-    boot volume too: steps 1 and 3, as for the fsync.
--   **`EtcdApplySlow`**, `routine`: its mean apply over 5 minutes
-    is over 100 ms. An apply waits on the member's CPU as well as its
-    disk: step 1, and where the disk is quiet, §8.3's CPU reading.
--   **`EtcdDiskStall`**, `routine`: a WAL fsync took over a second in the
-    last 5 minutes, which is what etcd's own `slow fdatasync` warning
-    reports ([declarative/physical.md](declarative/physical.md) §6).
-    Step 2 names each stall with its time, then steps 1 and 3, as for
-    the fsync.
-
-The first three are the targets of etcd's FAQ, which bind at every
-moment, peaks included (nodes.md §1.2 rule 1). A fsync and a commit wait
-on the boot volume, which etcd shares with the images, the logs and
-the claims of the pods the scheduler places on the node; an apply waits
-on the member's CPU as well.
+The fsync and commit p99s are diagnostics against the targets of
+etcd's FAQ (nodes.md §1.2 rule 1). A fsync and a commit wait on the boot
+volume, which etcd shares with the images, the logs and the claims of
+the pods the scheduler places on the node; an apply waits on the
+member's CPU as well, so where the disk is quiet it is §8.3's CPU
+reading.
 
 **Gist**:
 
@@ -3462,29 +3458,39 @@ on the member's CPU as well.
 4.  **Repair**: a peak that was not planned is shaped as nodes.md §1.2
     shapes a planned one, by the pulls the kubelet runs at once and the
     resource operations an apply runs at once. A steady writer past the
-    budget nodes.md §1.2 rule 2 gives writers other than etcd, which the
+    figures nodes.md §1.2 rule 2 gives writers other than etcd, which the
     Disk row reads as an upper bound over the hour, goes to the operator
     with the reading, which is how the canon handles a reading that
-    contradicts the budget (nodes.md §1.1).
-5.  **Confirm**: the reading is back inside its budget on the
-    dashboard, and the alert resolves at the next evaluation after.
+    contradicts the budget (nodes.md §1.1). A stall that lost quorum or
+    failed a deploy run is the control plane's objective breached and
+    traced to the boot volume, which goes to the operator as the
+    decision to buy disk performance (nodes.md §1.2).
+5.  **Confirm**: no fsync over a second on the dashboard's etcd row, and
+    the alert resolves at the next evaluation after.
 
 ### 8.2 etcd's leader changed or is gone
 
-**Trigger**: one of two alerts, each naming the member by its `node`.
+**Trigger: `EtcdNoLeader`**, at one of two tiers.
 
--   **`EtcdLeaderChanged`**, `routine`: the member saw the leader change in
-    the last 15 minutes. Steps 1 and 2 read it.
--   **`EtcdNoLeader`**, `urgent`: the member has had no leader for
-    a minute, which stops every write the cluster makes through it.
-    Step 2 reads what each member sees, and step 3 why one is cut off.
+-   **`urgent`**: fewer members have had a leader than make a quorum,
+    for a minute, a member that reports nothing counted as one
+    without: every write the cluster makes has stopped, which is the
+    control plane's objective breached (nodes.md §1). Step 3 reads why,
+    and two members down is §3.6's.
+-   **`routine`**, naming the member by its `node`: the member has had
+    no leader for a minute, while its peers keep the cluster writing.
+    The requests its own API server takes fail meanwhile. Step 2 reads
+    what each member sees, and step 3 why one is cut off.
+
+A leader change is a diagnostic: the dashboard's etcd row counts each
+member's, and steps 1 and 2 read them.
 
 **Gist**:
 
 1.  **A planned move.** A Talos upgrade (§2.1), a change to etcd's
     configuration (§2.7) or a node replacement (§3) moves the leader
-    as it restarts each member, and the alert
-    resolves 15 minutes after the last move.
+    as it restarts each member, and the leader changes it counts are
+    expected.
 2.  **Read the members.** `mise x -- talosctl -n <node> etcd status`,
     run against each control plane, reports the leader that member
     sees and its raft term, and
@@ -3506,16 +3512,13 @@ on the member's CPU as well.
 
 ### 8.3 A control plane under pressure
 
-**Trigger**: one of two alerts, each naming the node by its `node`,
-both over the per-wave gate's own windows (migration.md §0 rule 6).
-
--   **`ControlPlaneCpuPressure`**, `routine`: the node's CPU
-    pressure (some) averaged over 10 minutes is over 20 %, the state in
-    which etcd missed its deadlines (nodes.md §1). Step 1 finds the
-    class, and step 2 what to correct in it.
--   **`ControlPlaneIoPressure`**, `routine`: its I/O pressure (some)
-    over 10 minutes is over 10 %. Step 1 finds the class, and step 3
-    the writer.
+**When**: an objective's breach, or §8.1, points at a control plane's
+CPU or its I/O. The node's CPU pressure (some) and I/O pressure (some),
+each averaged over 10 minutes on the dashboard's CPU and Disk rows, are
+diagnostics (nodes.md §1), read beside their baselines. CPU pressure of
+20 % or more is the state in which etcd missed its deadlines (nodes.md
+§1). Step 1 finds the class, step 2 what to correct in its CPU, and step
+3 the writer.
 
 **Gist**:
 
@@ -3533,17 +3536,16 @@ both over the per-wave gate's own windows (migration.md §0 rule 6).
     controllers among it.
 3.  **I/O.** As §8.1 steps 1 and 3: the boot volume's readings say how
     hard it was written, and the node's events what wrote it.
-4.  **Confirm**: the reading is back inside its budget and the alert
-    resolves.
+4.  **Confirm**: the reading is back near its baseline.
 
 ### 8.4 A boot volume throttled
 
-**Trigger: `BootVolumeThrottled`**, `routine`: OCI's
-`VolumeThrottledIOs` for a node's boot volume is above 0 in the last
-90 minutes, an hour and a half: OCI refused I/O to hold the volume to
-its performance level. OCI's series reach the stores through the hourly
-pull, up to an hour after the minute they describe (§6.3), so the alert
-follows the throttling by up to that.
+**When**: OCI's `VolumeThrottledIOs` for a node's boot volume is above
+0 on the dashboard's Disk row, read for the cause of a breach (§8.1):
+OCI refused I/O to hold the volume to its performance level. The
+throttle is a diagnostic (nodes.md §1.2 rule 3). OCI's series reach the
+stores through the hourly pull, up to an hour after the minute they
+describe (§6.3), so the reading follows the throttling by up to that.
 
 **Gist**:
 
@@ -3561,8 +3563,7 @@ follows the throttling by up to that.
     and a peak that exceeds the throttle with that shaping in place
     goes to the operator with the reading, as every reading that
     contradicts the budget does (nodes.md §1.1).
-4.  **Confirm**: throttled I/O is 0 for an hour and a half, and the
-    alert resolves.
+4.  **Confirm**: throttled I/O is 0 for an hour and a half.
 
 ### 8.5 The peaks the cluster cannot see
 
@@ -3675,37 +3676,47 @@ disk and etcd rows of every control plane.
 next wave's head, and once before Wave A1 over 24 hours of the empty
 cluster after the verification gate, which is Wave A1's baseline
 ([cluster/migration.md](cluster/migration.md) §0 rule 6). `perf gate`
-(`kluster.scripts.perf.gate`) is the reading of that rule's bounds, and
-§8.7 the reading of the logs it names.
+(`kluster.scripts.perf.gate`) is the reading of that rule's workload,
+memory and scheduling bounds, items 2, 5 and 6; the routes, the backups
+and the control plane, items 1, 3 and 4, are read beside it (below);
+and §8.7 is the reading of the logs it names.
 
 **What the wave's issue records as the wave runs**, each time in RFC
 3339 with its zone, such as `2026-12-01T09:30:00Z`:
 
--   the first land: when the deploy run of its merge begins to apply;
+-   the first land: when the deploy run of its merge begins to apply,
+    which is where §8.7 reads the logs from;
 -   the cut: when the deploy of the cut's merge ended, which starts the
     window, and the end of the soak, which ends it;
 -   each planned peak inside the window that the gate leaves out, from
     its start to its end: another land's image pulls, a claim streamed
-    through the API server, hath's warm copy.
+    through the API server, hath's warm copy;
+-   each planned stop of a moved application, such as a move of its
+    data, from its start to its end, which the gate leaves out as it
+    does a peak;
+-   each deploy run of the wave that failed, with its cause: a fault of
+    the control plane, which stops the next wave (rule 6 item 4), or
+    another.
 
 **Run**, from the root of the checkout, once an hour and a half has
 passed since the soak ended, which is as late as OCI's throttle series
 lands in the history (`readings.OCI_WINDOW`):
 
-    mise x uv -- uv run perf gate --wave <first land> \
+    mise x uv -- uv run perf gate \
         --window <cut>/<soak end> [--exclude <start>/<end>]... \
         --baseline <start>/<end> [--baseline-exclude <start>/<end>]...
 
 An interval is two times joined by `/`. `--baseline` and
 `--baseline-exclude` are the previous wave's `--window` and
-`--exclude`, which the first line of its run printed. The empty
+`--exclude`, which the first line of its run printed. An `--exclude`
+is a planned peak or a planned stop the wave's issue records. The empty
 cluster's reading has no soak before it, so it names its own window as
-`--baseline` and its own start as `--wave`.
+`--baseline`.
 
 -   **It refuses**, exiting 1 with nothing judged, an exclusion that
-    does not overlap its window, a first land after the cut, a window
-    or baseline that ended less than an hour and a half before, and an
-    API server or a store that does not answer.
+    does not overlap its window, a window or baseline that ended less
+    than an hour and a half before, and an API server or a store that
+    does not answer.
 -   **It reads the history store** through the API server's service
     proxy, under the workstation's kubeconfig, and logs each query
     before it runs it: one or more for each reading and each stretch of
@@ -3714,16 +3725,12 @@ cluster's reading has no soak before it, so it names its own window as
 -   **Each bound holds as `kluster.lib.monitoring.readings` says it
     holds over a window**: in every window of the reading inside a
     stretch, the worst one judged, a window that reaches into an
-    excluded peak counting for neither side; as an absence over the
-    whole of each stretch, for a count; as the mean over the stretches;
-    or as the 99th percentile of the reading's windows laid end to end.
-    A bound that rule 6's peak clause names holds from the first land to
-    the end of the soak, the excluded peaks included. A bound that passes
-    a glitch is judged by its spells, each run of its windows outside
-    the limit, and breaches on a spell longer than the glitch allows, on
-    a second spell starting within the glitch's time of the one before
-    it on the same control plane, or across the cluster for a bound read
-    there, or on a spell still open where the window ends
+    exclusion counting for neither side. A count holds as an absence
+    over the whole of each stretch. A bound that passes a glitch is
+    judged by its spells, each run of its windows outside the limit, and
+    breaches on a spell longer than the glitch allows, on a second spell
+    starting within the glitch's time of the one before it on the same
+    member, or on a spell still open where the window ends
     ([cluster/migration.md](cluster/migration.md) §0 rule 6).
 -   **A bound with no value on a control plane**, over any part of a
     stretch, is unread there, and an unread bound fails as a breach
@@ -3732,27 +3739,59 @@ cluster's reading has no soak before it, so it names its own window as
     across, between two values inside the limit, is not unread; a gap
     beside a value outside the limit, or at a stretch's start or end,
     is. Rule 6's bounds across the cluster are read there rather than
-    per control plane: the pods left unscheduled, and item 7's
-    workload readings, which are each container's restarts within 2
-    hours and its kills for memory, each Deployment, StatefulSet and
-    DaemonSet short of its ready replicas, and the errors of the gate's
-    ExternalAuth check. Each series is judged by its own values,
+    per control plane: the pods left unscheduled, and item 2's
+    workload readings, which are each application's container's
+    restarts within 2 hours, each container's kills for memory, each
+    Deployment, StatefulSet and DaemonSet short of its ready replicas,
+    and the errors of the gate's ExternalAuth check. Each series is judged by its own values,
     a reading is unread only where none of its series has a value, and
     a series that only the baseline holds decides nothing.
 
 **What it prints**: the run's command line first, then a line per bound
-per control plane, with the reading's record, the member, how it is
-taken, the value and when, the baseline's value, the limit with the
-canon's phrase, and `held`, `BREACHED` or `UNREAD` with the times it has
-no value. A bound that passes a glitch prints each spell, the window's
-and the baseline's, and a breach names the spell it is at. A line per
-reading with no bound follows, its mean and its maximum beside the
-baseline's, which decides nothing. It exits 0 where every bound held,
-and 3 where any was breached or unread.
+per member, with the reading's record, the member, how it is taken, the
+value and when, the baseline's value, the limit with the canon's phrase,
+and `held`, `BREACHED` or `UNREAD` with the times it has no value. A
+bound that passes a glitch prints each spell, the window's and the
+baseline's, and a breach names the spell it is at. A line per series of
+each diagnostic follows, its mean and its maximum beside the baseline's,
+which decides nothing, and so does a line per series a budget does not
+bind, such as a platform container's restarts. It exits 0 where every
+bound held, and 3 where any was breached or unread.
 
-**Record** the output whole on the wave's issue. A breach or an unread
-bound stops the next wave and goes to the operator with its line; the
-baseline's lines decide nothing.
+**Read beside it**, while the home uplink was up, over the same window:
+the routes and the backups less the same exclusions, and the control
+plane over the whole window, its excluded peaks and planned stops
+included, since its objective holds at every moment:
+
+-   **The routes, item 1**: each interactive route's responses by
+    code and its upstream latency, from Envoy's per-route series in the
+    recent store, `envoy_cluster_upstream_rq` by its
+    `envoy_response_code`, which tells a `501` from the other `5xx`, and
+    `envoy_cluster_upstream_rq_time`. The history keeps neither, so they
+    are read within the 31 days the recent store keeps them. A
+    spell of `5xx` other than `501` past 10 minutes, a second within 2
+    hours, and a 99th percentile over 1 s in any 5 minutes of a route
+    of single requests and answers are each a breach
+    ([declarative/workloads.md](declarative/workloads.md) §1).
+-   **The backups, item 3**: the alert issues of the backup-freshness
+    and scheduled-job families in the ops repository, which hold where
+    none was opened over the window; and each database's `Cluster` at
+    the soak's end, whose `ContinuousArchiving` condition reads `True`
+    where its WAL archive is current.
+-   **The control plane, item 4**, over the whole window:
+    `etcd_server_has_leader` in the recent store, which holds where a
+    quorum of members had a leader at every point;
+    `max(up{job="apiserver"})` beside it, which holds where at least
+    one API server answered its scrape at every point, and which reads
+    the servers rather than the balancer, since no store holds the
+    balancer's view; and the failed deploy runs the wave's issue
+    records, which hold where none failed on a fault of the control
+    plane.
+
+**Record** the output whole on the wave's issue, and what was read
+beside it. A breach or an unread bound stops the next wave and goes to
+the operator with its line; the baseline's lines and the diagnostics'
+decide nothing.
 
 ### 8.7 A wave's logs
 
@@ -4548,7 +4587,13 @@ records and alerts on in its `workloads` group
 item 6). They read the series kube-state-metrics publishes for every
 pod, Deployment, StatefulSet and DaemonSet in the cluster, whatever
 program or chart declared it, and the errors of the gate's ExternalAuth
-check that every Envoy counts. Each alert's threshold is its reading's
+check that every Envoy counts. The restarts' alert reads an
+application's containers alone, those in a namespace outside the
+platform's. A platform container's restarts are a diagnostic, drawn in
+the same row: one that reaches an objective, as Envoy's does, is read
+where that objective is read, at the front door, in the backups'
+freshness, at the check-in, and a controller that holds a lease reaches
+none. Each alert's threshold is its reading's
 budget, the bound [cluster/migration.md](cluster/migration.md) §0 rule
 6 holds each wave to, so an alert here between soaks is what would stop
 the next wave, and the soak's end reads the same readings again (§8.6).
@@ -4558,8 +4603,8 @@ commands below run from the root of the checkout, with `<namespace>`,
 
 ### 13.1 A container keeps restarting
 
-**Trigger: `ContainerRestartLoop`**, `routine`. A container
-restarted twice within 2 hours, its reading
+**Trigger: `ContainerRestartLoop`**, `routine`. An application's
+container restarted twice within 2 hours, its reading
 `kluster:container_restarts:2h` over its budget. The alert's
 `namespace`, `pod` and `container` name it. It fires at the evaluation
 that reads the second restart, and resolves when the first of the two

@@ -17,7 +17,7 @@ run, and `perf import` once the history store is back:
     scraped one.
 
 `gate` (`perf.gate`) judges a wave's window in the history store against
-every reading's budgets and summaries, beside the previous soak's
+every reading's budgets, beside the previous soak's
 (cluster/migration.md §0 rule 6), and exits non-zero where one was breached or
 had no value on a control plane, but for a short gap in the history, which it
 reads across.

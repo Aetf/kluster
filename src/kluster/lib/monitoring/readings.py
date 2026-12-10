@@ -1,28 +1,27 @@
 """The readings: what the control planes and the workloads are measured by, each defined once, as data (Aetf/kluster-ops#790 §5).
 
-**A reading is a name, a window, an expression of its window, a unit, and the
-bounds the canon gives it.** The expression is PromQL over the history store's
-series (`components.monitoring.stores.HISTORY_CLASS`), a function of the window
-it computes over (`Reading.compute`), and `Reading.expr` is that function at the
-reading's own window. The history keeps a reading's inputs rather than its
-result, so a reading whose definition changes is computed again, the same way,
-over every period on record, and two periods always compare under one
-definition. The bounds are the canon's (cluster/nodes.md §1.1 and §1.2, and the
-per-wave gate of cluster/migration.md §0 rule 6), each with the phrase that
-states it and where, in one of two kinds:
+**A reading is a name, a window, an expression of its window, a unit, and
+the budget the canon gives it, where it has one.** The expression is PromQL
+over the history store's series (`components.monitoring.stores.HISTORY_CLASS`),
+a function of the window it computes over (`Reading.compute`), and
+`Reading.expr` is that function at the reading's own window. The history keeps
+a reading's inputs rather than its result, so a reading whose definition
+changes is computed again, the same way, over every period on record, and two
+periods always compare under one definition.
 
-- **a `Budget`** holds at every point of the reading, so a single window can
-  breach it (`Budget.breach`). It says how it holds over a wave's window
-  (`Over`): in `EVERY` window of the reading, or, for an absence of what the
-  reading counts, over the `WHOLE` of the window; whether it binds through
-  the peaks the window excludes (`Budget.peaks`), which rule 6's peak clause
-  states budget by budget; and what glitch past its limit the per-wave gate
-  lets pass (`Budget.glitch`): spells of the reading outside it, each no
-  longer than it allows and none soon after another, which rule 6 states
-  beside the budget's own phrase;
-- **a `Summary`** holds over a wave's window as a whole, the mean over it or
-  the 99th percentile of the reading's windows (`Statistic`), and no single
-  window breaches it, so it has no breach to alert or draw on.
+**A budget is a bound of the per-wave gate** (cluster/migration.md §0 rule 6),
+with the phrase that states it there. It holds at every point of the reading,
+so a single window can breach it (`Budget.breach`). It says how it holds over
+a wave's window (`Over`): in `EVERY` window of the reading, or, for an absence
+of what the reading counts, over the `WHOLE` of the window; and what glitch
+past its limit the gate lets pass (`Budget.glitch`): spells of the reading
+outside it, each no longer than it allows and none soon after another, which
+rule 6 states beside the budget's own phrase.
+
+**A reading with no budget is a diagnostic** (cluster/nodes.md §1): it is
+recorded, drawn and printed beside its baseline, it explains a breach of an
+objective when one comes, and it stops nothing. etcd's readings, the boot
+volume's and OCI's, CPU and I/O pressure, and the network's are diagnostics.
 
 Everything else reads this table:
 
@@ -31,16 +30,15 @@ Everything else reads this table:
   vmagent to both stores, and which the history keeps by its prefix;
 - **the SLO alerts** (`components.monitoring.rules`): each compares a
   reading's recorded series with the reading's budget, so an alert's
-  threshold is its budget by construction, and none can be written over a
-  summary;
+  threshold is its budget by construction;
 - **the dashboard** (`components.monitoring.dashboard`): a row per
   `Resource`, a panel per reading, each drawing `Reading.history_query` over
   the history, so it draws every period the history holds, imported ones
   among them, under one definition;
 - **the per-wave gate** of rule 6, which reads the same series over a wave's
-  window: each budget by its `Over`, its `peaks` and its `glitch`, each
-  summary by its statistic, and the reading over a whole stretch of the
-  window as `Reading.compute` at the stretch's length.
+  window: each budget by its `Over` and its `glitch`, the reading over a
+  whole stretch of the window as `Reading.compute` at the stretch's length,
+  and each diagnostic beside its baseline.
 
 **Every selector names its scrape job and selects this cluster** (`series`):
 the job, so that a reading reads one exporter's series of a name and the
@@ -75,8 +73,9 @@ etcd's own series give its CPU and its memory whole, and of its I/O its
 WAL's bytes alone: no count of its backend's bytes exists, so its I/O is a
 lower bound and the platform's, the rest of the boot volume's writes, takes
 the difference. The same sources bound the boot volume's writes other than
-etcd's from above (nodes.md §1.2 rule 2), which is the side a budget can be
-held on: every WAL fsync and backend commit is at least one write of etcd's.
+etcd's from above (nodes.md §1.2 rule 2), which is the side that rule's
+figures are read on: every WAL fsync and backend commit is at least one write
+of etcd's.
 
 **A pod left unscheduled is read from kube-state-metrics' `PodScheduled`
 condition**, whatever holds it there: a node short of CPU or memory, an
@@ -85,10 +84,15 @@ its message is kept anywhere, and the condition says only that the pod is
 unscheduled, not why, so the cause is read off the pod the reading names.
 
 **The workloads are read across the cluster, from kube-state-metrics and
-Envoy**, each reading a budget of rule 6's item 7 over every namespace, the
-platform's among them: a container's restarts and its kills for memory,
-each Deployment, StatefulSet and DaemonSet short of its ready replicas, and
-the errors of the gate's ExternalAuth check that each Envoy counts. Where a
+Envoy**, each over every namespace, the platform's among them: a container's
+restarts and its kills for memory, each Deployment, StatefulSet and DaemonSet
+short of its ready replicas, and the errors of the gate's ExternalAuth check
+that each Envoy counts. Each carries a budget of rule 6's workload item, and
+the restarts' binds an application's containers alone (`APPLICATIONS`). A
+platform container's restarts are a diagnostic: one that reaches an
+objective, as Envoy's does, is read where that objective is read, at the
+front door, in the backups' freshness, at the check-in, and a controller that
+holds a lease reaches none. Where a
 reading counts what is wrong, a series of 0 stands beside it while its
 exporter reports, so an exporter gone silent reads as no value rather than
 as nothing wrong.
@@ -97,7 +101,8 @@ as nothing wrong.
 exports no peer's state as a series: between control planes, each etcd member's connected peers;
 from each node to every other, its Cilium agent's health probes of every
 node's host. A member that is down, or an agent whose scrape fails or that
-publishes no count, reads as its paths down, which is the side a gate errs on.
+publishes no count, reads as its paths down, which errs on the side of a path
+lost.
 
 **Two readings' inputs the history does not keep** (`inputs_kept`): the API
 server's latency, whose duration histogram is the largest family the store
@@ -105,7 +110,7 @@ holds, and each node's paths to every other, which read the Cilium agent's
 probe counts and its `up`. The history keeps their recorded results alone, so
 a change to either's definition applies from the change on, and a reading over
 a stretch, which computes the expression again, is held off them: neither
-takes a `WHOLE` budget or a mean.
+takes a `WHOLE` budget.
 """
 
 from __future__ import annotations
@@ -129,6 +134,7 @@ from kluster.lib.monitoring.jobs import (
 )
 
 __all__ = (
+    'APPLICATIONS',
     'APPLY_SECOND',
     'BOND',
     'BOOT_DEVICE',
@@ -155,8 +161,6 @@ __all__ = (
     'Over',
     'Reading',
     'Resource',
-    'Statistic',
-    'Summary',
     'series',
 )
 
@@ -198,6 +202,10 @@ PLATFORM_NAMESPACES: tuple[str, ...] = (
     conventions.STATE_UPKEEP_NAMESPACE,
     conventions.VOLSYNC_NAMESPACE,
 )
+
+#: The applications' namespaces, as a matcher of the `namespace` label: every
+#: namespace outside the platform's, where `apps` places each application.
+APPLICATIONS = f'namespace!~"{"|".join(PLATFORM_NAMESPACES)}"'
 
 #: The label a reading by load class carries its class under.
 CLASS_LABEL = 'class'
@@ -255,29 +263,6 @@ class Over(StrEnum):
     window of it is too."""
 
 
-class Statistic(StrEnum):
-    """What a summary takes of a reading over a wave's window."""
-
-    MEAN = 'mean'
-    """The reading over the whole of the window."""
-    P99 = 'p99'
-    """The 99th percentile of the reading's windows, laid end to end."""
-
-
-@dataclass(frozen=True, kw_only=True)
-class _Bounded:
-    """A limit the canon gives a reading: the limit, the phrase stating it and where, and the series it binds."""
-
-    limit: float
-    bound: Bound
-    stated: str
-    """The canon's own phrase, in the section `source` names, with the window
-    it states the limit over where it states one beside the number."""
-    source: Citation
-    scope: str = CONTROL_PLANE
-    """A matcher selecting the reading's series the limit binds."""
-
-
 @dataclass(frozen=True, kw_only=True)
 class Glitch:
     """What a budget lets past its limit over a wave's window: spells of the reading outside it, each short, none soon after another.
@@ -297,13 +282,18 @@ class Glitch:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Budget(_Bounded):
-    """A bound that holds at every point of the reading: how it holds over a wave's window, through its peaks, and past a glitch."""
+class Budget:
+    """A bound the canon gives a reading, which holds at every point of it: its limit, the phrase stating it and where, the series it binds, and how it holds over a wave's window."""
 
+    limit: float
+    bound: Bound
+    stated: str
+    """The canon's own phrase, in the section `source` names, with the window
+    it states the limit over where it states one beside the number."""
+    source: Citation
+    scope: str = CONTROL_PLANE
+    """A matcher selecting the reading's series the limit binds."""
     over: Over = Over.EVERY
-    peaks: bool = False
-    """Whether it holds over the wave's whole span, the windows the gate
-    excludes from it included: rule 6's peak clause names each such budget."""
     glitch: Glitch | None = None
     """What the per-wave gate lets past the limit; `None` passes nothing. The
     limit stays what a single window breaches (`breach`), which no glitch
@@ -323,13 +313,6 @@ class Budget(_Bounded):
 
 
 @dataclass(frozen=True, kw_only=True)
-class Summary(_Bounded):
-    """A bound over a wave's window as a whole, which no single window of the reading breaches."""
-
-    statistic: Statistic
-
-
-@dataclass(frozen=True, kw_only=True)
 class Reading:
     """One reading: what it is called, over what window, how it is computed, and what bounds it."""
 
@@ -345,7 +328,7 @@ class Reading:
     per: tuple[str, ...]
     """The labels that tell the reading's series apart."""
     budget: Budget | None = None
-    summaries: tuple[Summary, ...] = ()
+    """The per-wave gate's bound on the reading; `None` makes it a diagnostic."""
     inputs_kept: bool = True
     """Whether the history keeps the series the expression reads."""
     note: str = ''
@@ -354,8 +337,7 @@ class Reading:
 
     def __post_init__(self) -> None:
         whole = self.budget is not None and self.budget.over is Over.WHOLE
-        mean = any(summary.statistic is Statistic.MEAN for summary in self.summaries)
-        if not self.inputs_kept and (whole or mean):
+        if not self.inputs_kept and whole:
             raise ValueError(f'{self.record}: the history keeps none of its inputs to compute it over a stretch')
         glitch = self.budget.glitch if self.budget is not None else None
         if glitch is not None and glitch.lasting <= self.window:
@@ -426,13 +408,12 @@ _FIVE = dt.timedelta(minutes=5)
 _TEN = dt.timedelta(minutes=10)
 _HOUR = dt.timedelta(hours=1)
 
-#: How far apart two spells of one budget on one control plane start for the
-#: second to be a glitch of its own rather than a repeat: wider than the
-#: platform's hourly jobs, so a glitch that rides one of them repeats.
+#: How far apart two spells of one budget on one member start for the second
+#: to be a glitch of its own rather than a repeat: wider than the platform's
+#: hourly jobs, so a glitch that rides one of them repeats.
 _GLITCHES_APART = dt.timedelta(hours=2)
 
-#: Where nodes.md and migration.md state the budgets.
-_NODES_DISK = Citation('docs/cluster/nodes.md', '1.2')
+#: Where migration.md states the budgets.
 _GATE = Citation('docs/cluster/migration.md', '0')
 
 # -- etcd ---------------------------------------------------------------------------
@@ -480,13 +461,6 @@ def _etcd() -> tuple[Reading, ...]:
             title='WAL fsync, p99',
             resource=Resource.ETCD,
             per=member,
-            budget=Budget(
-                limit=0.010,
-                bound=Bound.AT_MOST,
-                stated='WAL fsync p99 under 10 ms in every 5 minutes',
-                source=_GATE,
-                peaks=True,
-            ),
         ),
         Reading(
             name='etcd_wal_fsyncs_over_1s',
@@ -496,14 +470,6 @@ def _etcd() -> tuple[Reading, ...]:
             title='WAL fsyncs over 1 s',
             resource=Resource.ETCD,
             per=member,
-            budget=Budget(
-                limit=0,
-                bound=Bound.AT_MOST,
-                stated='no WAL fsync over 1 s',
-                source=_NODES_DISK,
-                over=Over.WHOLE,
-                peaks=True,
-            ),
         ),
         Reading(
             name='etcd_backend_commit_p99',
@@ -513,13 +479,6 @@ def _etcd() -> tuple[Reading, ...]:
             title='Backend commit, p99',
             resource=Resource.ETCD,
             per=member,
-            budget=Budget(
-                limit=0.025,
-                bound=Bound.AT_MOST,
-                stated='backend commit p99 under 25 ms over every 5 minutes',
-                source=_NODES_DISK,
-                peaks=True,
-            ),
         ),
         Reading(
             name='etcd_apply_mean',
@@ -532,7 +491,6 @@ def _etcd() -> tuple[Reading, ...]:
             title='Apply, mean',
             resource=Resource.ETCD,
             per=member,
-            budget=Budget(limit=0.1, bound=Bound.AT_MOST, stated='mean apply at most 100 ms', source=_GATE),
         ),
         Reading(
             name='etcd_apply_p99',
@@ -551,9 +509,6 @@ def _etcd() -> tuple[Reading, ...]:
             title='Applies over 1 s (at most)',
             resource=Resource.ETCD,
             per=member,
-            budget=Budget(
-                limit=0, bound=Bound.AT_MOST, stated='no apply over 1 s', source=_GATE, over=Over.WHOLE, peaks=True
-            ),
             note=(
                 f"An upper bound: the applies past {APPLY_SECOND} s, the edge of etcd's bucket nearest under a"
                 ' second, so some under a second are counted too.'
@@ -567,9 +522,6 @@ def _etcd() -> tuple[Reading, ...]:
             title='Leader changes',
             resource=Resource.ETCD,
             per=member,
-            budget=Budget(
-                limit=0, bound=Bound.AT_MOST, stated='no leader change', source=_GATE, over=Over.WHOLE, peaks=True
-            ),
         ),
         Reading(
             name='etcd_heartbeat_send_failures',
@@ -579,25 +531,6 @@ def _etcd() -> tuple[Reading, ...]:
             title='Heartbeat send failures',
             resource=Resource.ETCD,
             per=member,
-            budget=Budget(
-                limit=0,
-                bound=Bound.AT_MOST,
-                stated='heartbeat send failures not increasing',
-                source=_GATE,
-                # A burst of failures up to 5 minutes long, `lasting` less the
-                # window. etcd sends each peer a heartbeat every heartbeat
-                # interval, 100 ms (`components.talos.ETCD_HEARTBEAT_INTERVAL_MS`),
-                # and counts one failed when it leaves more than two intervals
-                # after the last (`server/etcdserver/raft.go` at etcd v3.6.12),
-                # so a burst's count is bounded by its length, and the limit
-                # stays 0. A leader change is a budget of its own, which binds
-                # through the peaks whatever the spell.
-                glitch=Glitch(
-                    lasting=_TEN,
-                    apart=_GLITCHES_APART,
-                    stated='for at most 10 minutes at a stretch and at most once in any 2 hours',
-                ),
-            ),
         ),
         Reading(
             name='etcd_proposals_failed',
@@ -637,7 +570,7 @@ def _node_cpu(window: dt.timedelta, *matchers: str) -> str:
 def _cpu() -> tuple[Reading, ...]:
     node = ('node',)
 
-    def pressure(window: dt.timedelta, budget: Budget | None, *summaries: Summary) -> Reading:
+    def pressure(window: dt.timedelta) -> Reading:
         return Reading(
             name='node_cpu_pressure_some',
             window=window,
@@ -648,8 +581,6 @@ def _cpu() -> tuple[Reading, ...]:
             title=f'CPU pressure (some), {conventions.duration(window)}',
             resource=Resource.CPU,
             per=node,
-            budget=budget,
-            summaries=summaries,
         )
 
     return (
@@ -662,23 +593,8 @@ def _cpu() -> tuple[Reading, ...]:
             resource=Resource.CPU,
             per=node,
         ),
-        pressure(dt.timedelta(minutes=1), None),
-        pressure(
-            _TEN,
-            Budget(
-                limit=0.2,
-                bound=Bound.AT_MOST,
-                stated='CPU pressure (some) at most 20 % in every 10 minutes',
-                source=_GATE,
-            ),
-            Summary(
-                statistic=Statistic.MEAN,
-                limit=0.1,
-                bound=Bound.AT_MOST,
-                stated='at most 10 % over the window',
-                source=_GATE,
-            ),
-        ),
+        pressure(dt.timedelta(minutes=1)),
+        pressure(_TEN),
     )
 
 
@@ -750,7 +666,7 @@ def _disk() -> tuple[Reading, ...]:
     node = ('node',)
     volume = ('node', 'volume')
 
-    def io_pressure(kind: str, metric: str, budget: Budget | None) -> Reading:
+    def io_pressure(kind: str, metric: str) -> Reading:
         return Reading(
             name=f'node_io_pressure_{kind}',
             window=_TEN,
@@ -759,7 +675,6 @@ def _disk() -> tuple[Reading, ...]:
             title=f'I/O pressure ({kind})',
             resource=Resource.DISK,
             per=node,
-            budget=budget,
         )
 
     return (
@@ -818,12 +733,6 @@ def _disk() -> tuple[Reading, ...]:
             title="Boot volume, writes other than etcd's (at most)",
             resource=Resource.DISK,
             per=node,
-            budget=Budget(
-                limit=300,
-                bound=Bound.AT_MOST,
-                stated='300 IOPS and 2.4 MB/s, averaged over an hour',
-                source=_NODES_DISK,
-            ),
             note="An upper bound: every WAL fsync and backend commit is counted as one write of etcd's, the least it takes.",
         ),
         Reading(
@@ -840,22 +749,10 @@ def _disk() -> tuple[Reading, ...]:
             title="Boot volume, bytes other than etcd's (at most)",
             resource=Resource.DISK,
             per=node,
-            budget=Budget(
-                limit=2.4e6, bound=Bound.AT_MOST, stated='2.4 MB/s, averaged over an hour', source=_NODES_DISK
-            ),
             note="An upper bound: only the WAL's bytes are etcd's here; its backend's, which etcd counts nowhere, are not.",
         ),
-        io_pressure(
-            'some',
-            'node_pressure_io_waiting_seconds_total',
-            Budget(
-                limit=0.1,
-                bound=Bound.AT_MOST,
-                stated='I/O pressure (some) at most 10 % in every 10 minutes',
-                source=_GATE,
-            ),
-        ),
-        io_pressure('full', 'node_pressure_io_stalled_seconds_total', None),
+        io_pressure('some', 'node_pressure_io_waiting_seconds_total'),
+        io_pressure('full', 'node_pressure_io_stalled_seconds_total'),
         Reading(
             name='volume_throttled_ios',
             window=OCI_WINDOW,
@@ -864,15 +761,6 @@ def _disk() -> tuple[Reading, ...]:
             title='Throttled I/O (OCI)',
             resource=Resource.DISK,
             per=volume,
-            budget=Budget(
-                limit=0,
-                bound=Bound.AT_MOST,
-                stated="OCI's throttled I/O is 0 on every boot volume",
-                source=_GATE,
-                scope='volume="boot"',
-                over=Over.WHOLE,
-                peaks=True,
-            ),
         ),
         Reading(
             name='volume_guaranteed_iops',
@@ -951,33 +839,6 @@ def _active_peers(window: dt.timedelta) -> str:
     )
 
 
-#: Rule 6's KubeSpan budget, which each of its two readings holds at 1: a path
-#: up, a peer connected. Each reading turns a loss of any length into that
-#: length plus its 5-minute window of 0, so one glitch serves both. It passes
-#: a loss of up to two of the Cilium agent's probe rounds and stops one of
-#: three. The agent probes each address once a round, and a round is
-#: `(10 + 100 * ratio) s * ln(1 + n)` for the `n` addresses it probes, at the
-#: default ratio of 0.5, which `components.cilium` leaves alone
-#: (`setProbeInterval`, `pkg/health/server/prober.go`, and
-#: `ClusterSizeDependantInterval`, `pkg/backoff/backoff.go`, at Cilium
-#: v1.20.4): 132 to 170 s for the 8 to 16 host and health addresses of four
-#: dual-stack nodes. A lost probe holds its path unreachable until the next
-#: round. A state of `d` seconds is seen at no more than `⌈d / 30⌉` scrapes
-#: and no fewer than `⌊d / 30⌋`, so two rounds of 170 s read as a spell of at
-#: most 10.5 minutes and three of 132 s as one of at least 11.
-_NO_PEER_DOWN = Budget(
-    limit=1,
-    bound=Bound.AT_LEAST,
-    stated='no KubeSpan peer down',
-    source=_GATE,
-    glitch=Glitch(
-        lasting=dt.timedelta(minutes=10.5),
-        apart=_GLITCHES_APART,
-        stated='for at most 10.5 minutes at a stretch and at most once in any 2 hours',
-    ),
-)
-
-
 def _network() -> tuple[Reading, ...]:
     link = ('node', 'device')
     every_link = f'{BOND}|{ETHERNET}|{KUBESPAN}'
@@ -996,15 +857,6 @@ def _network() -> tuple[Reading, ...]:
             title='Network, public link and KubeSpan',
             resource=Resource.NETWORK,
             per=('node',),
-            summaries=(
-                Summary(
-                    statistic=Statistic.P99,
-                    limit=62.5e6,
-                    bound=Bound.AT_MOST,
-                    stated='at most 62.5 MB/s at the 99th percentile of 5-minute rates',
-                    source=_GATE,
-                ),
-            ),
         ),
         Reading(
             name='node_link_bytes',
@@ -1032,7 +884,6 @@ def _network() -> tuple[Reading, ...]:
             title='etcd peers connected, between control planes',
             resource=Resource.NETWORK,
             per=('node', 'Remote'),
-            budget=_NO_PEER_DOWN,
             note='Stands for KubeSpan between control planes: a member down reads as its path down.',
         ),
         Reading(
@@ -1066,7 +917,6 @@ def _network() -> tuple[Reading, ...]:
             title="Every node's host reachable from the node",
             resource=Resource.NETWORK,
             per=('node',),
-            budget=_NO_PEER_DOWN,
             inputs_kept=False,
             note=(
                 'Stands for KubeSpan from the node to every other: 0 where a path to any node missed a probe of its '
@@ -1109,15 +959,12 @@ def _by_class(metric: str, function: str, etcd: str, node: str, window: dt.timed
     pods are Envoy's pods and every pod outside the platform's namespaces,
     nothing where none runs; the platform is the node's total less the two.
     """
-    platform = '|'.join(PLATFORM_NAMESPACES)
     control_plane = (
         f'sum by (node) ({function}({series(etcd, CONTROL_PLANE, job=ETCD_JOB)}[{conventions.duration(window)}]))'
         f' + sum by (node) ({_pods(metric, function, window, 'namespace="kube-system"', f'pod=~"{CONTROL_PLANE_PODS}"')})'
     )
     envoy = _pods(metric, function, window, f'namespace="{conventions.CILIUM_NAMESPACE}"', f'pod=~"{ENVOY_PODS}"')
-    workloads = (
-        f'(sum by (node) ({_pods(metric, function, window, f'namespace!~"{platform}"')} or {envoy}) or 0 * {node})'
-    )
+    workloads = f'(sum by (node) ({_pods(metric, function, window, APPLICATIONS)} or {envoy}) or 0 * {node})'
     classes = {
         LoadClass.CONTROL_PLANE: control_plane,
         LoadClass.WORKLOADS: workloads,
@@ -1135,12 +982,11 @@ def _limits(resource: str, window: dt.timedelta) -> str:
     A pod a rollout replaced counts until its series ends, not for a window
     after.
     """
-    platform = '|'.join(PLATFORM_NAMESPACES)
     limits = series(
         'kube_pod_container_resource_limits',
         f'resource="{resource}"',
         CONTROL_PLANE,
-        f'namespace!~"{platform}"',
+        APPLICATIONS,
         job=KUBE_STATE_METRICS_JOB,
     )
     holding = series('kube_pod_status_phase', 'phase=~"Pending|Running"', job=KUBE_STATE_METRICS_JOB)
@@ -1418,13 +1264,14 @@ def _workloads() -> tuple[Reading, ...]:
             budget=Budget(
                 limit=1,
                 bound=Bound.AT_MOST,
-                stated='no container restarted twice within 2 hours',
+                stated='no container of an application restarted twice within 2 hours',
                 source=_GATE,
-                scope='',
+                scope=APPLICATIONS,
             ),
             note=(
                 'Any container: its restarts within two hours where it restarted, and one series of 0 beside them '
-                'while kube-state-metrics reports a container.'
+                "while kube-state-metrics reports a container. The budget binds an application's containers alone; "
+                "a platform container's restarts are a diagnostic."
             ),
         ),
         Reading(
@@ -1438,7 +1285,7 @@ def _workloads() -> tuple[Reading, ...]:
             budget=Budget(
                 limit=0,
                 bound=Bound.AT_MOST,
-                stated='none killed for exceeding its memory limit',
+                stated='no container killed for exceeding its memory limit',
                 source=_GATE,
                 scope='',
                 over=Over.WHOLE,

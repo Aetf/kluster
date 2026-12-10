@@ -151,35 +151,68 @@ owns sequencing, data movement, and teardown.
     is ported (§1 item 5); it is regenerated, and the legacy key
     deleted at decommission (§4, Wave F) — carry-for-continuity,
     rotate-for-hygiene.
-6.  **Rule: every wave passes a gate on the control planes and the
-    workloads before the next one starts**, judged against the budget
-    of nodes.md §1.1–1.2, the bounds below and the moved applications'
-    logs.
+6.  **Rule: every wave passes a gate on the workloads' objectives
+    before the next one starts**: the objectives
+    [declarative/workloads.md](../declarative/workloads.md) §1 gives the
+    workloads and [nodes.md](nodes.md) §1 the control plane, the bounds
+    below, and the moved applications' logs. The platform's own
+    readings, etcd's, the boot volume's, CPU and I/O pressure and the
+    network's, are diagnostics (nodes.md §1): each is recorded beside the
+    previous soak's value, and none stops a wave.
     -   **The window** runs from the wave's cut to the end of its soak
         (rfc-008 §5.9), less the peak windows the wave's issue records:
         another land's image pulls, a claim streamed through the API
         server, hath's warm copy. Each reading over it is recorded beside the
         previous soak's value. Wave A1's baseline is 24 hours of the
-        empty cluster after the verification gate (§1 item 4).
-    -   **A wave moves on only when, on every control plane:**
-        1.  **etcd**: WAL fsync p99 under 10 ms in every 5 minutes, and
-            no fsync over 1 s; backend commit p99 under 25 ms; mean
-            apply at most 100 ms; no leader change; heartbeat send
-            failures not increasing, but for a burst outside the bound
-            for at most 10 minutes at a stretch and at most once in any
-            2 hours.
-        2.  **Disk**: OCI's throttled I/O is 0 on every boot volume;
-            writes other than etcd's within 300 IOPS and 2.4 MB/s,
-            hourly; I/O pressure (some) at most 10 % in every 10
-            minutes.
-        3.  **CPU**: CPU pressure (some) at most 20 % in every 10
-            minutes and at most 10 % over the window.
-        4.  **Memory**: available memory at least 1 GiB at its lowest;
-            memory pressure (full) at most 0.1 % in every 5 minutes.
-        5.  **Network**: public and KubeSpan traffic at most 62.5 MB/s
-            at the 99th percentile of 5-minute rates; no KubeSpan peer
-            down, but for a loss outside the bound for at most 10.5
-            minutes at a stretch and at most once in any 2 hours.
+        empty cluster after the verification gate (§1 item 4). An
+        objective is judged over the time the home uplink is up, and a
+        stretch the operator rules out counts for neither side.
+    -   **A planned stop of a moved application is left out as a peak
+        is**: a stop made on purpose, such as a move of its data, and
+        recorded on its issue with its start and its end, joins the
+        window's exclusions.
+    -   **A wave moves on only when, over its window:**
+        1.  **Routes**: every interactive route holds its objective at
+            the front door (declarative/workloads.md §1): no spell of
+            errors, a `5xx` other than `501`, longer than 10 minutes, and
+            no second spell within 2 hours; and a route of single
+            requests and answers within 1 s at the 99th percentile over
+            every 5 minutes.
+        2.  **Workloads**, across the cluster: no container of an
+            application restarted twice within 2 hours, and no
+            container killed for exceeding its memory limit; no Deployment, StatefulSet
+            or DaemonSet short of its ready replicas for 10 minutes; and
+            no error of the gate's ExternalAuth check, but for a spell of
+            errors for at most 10 minutes at a stretch and at most once
+            in any 2 hours. The 2 hours are this rule's repeat. A
+            platform container's restarts are a diagnostic: one that
+            reaches an objective, as Envoy's does, is read where that
+            objective is read, at the front door, in the backups'
+            freshness, at the check-in, and a controller that holds a
+            lease reaches none. The 10 minutes on the replicas are a
+            Deployment's default progress deadline, the controller's own
+            bound on a rollout that has stopped progressing, and a spell
+            of check errors that short is the portal's own rollout, which
+            replaces its one server and waits at most a minute for the
+            next to start. An OOM kill is a limit under what its
+            container needed, which rule 7 does not allow. The readings
+            are kube-state-metrics' restart, termination and replica
+            series and the ExternalAuth errors Envoy counts, and the
+            `k8s-base` alerts read the same readings at the same bounds,
+            so what stops a wave also alerts between waves.
+        3.  **Backups**: every backup is fresh: no alert of the
+            backup-freshness or scheduled-job families held over the
+            window, and each database's WAL archive current.
+        4.  **The control plane** holds its objective (nodes.md §1):
+            quorum and an API server answering through the balancer at
+            every moment, read over the whole window, its excluded
+            peaks and planned stops included, since the objective holds
+            through them; and no deploy run of the wave failed on a
+            fault of the control plane, which the wave's issue records
+            with each failed run's cause.
+        5.  **Memory**, on every control plane: available memory at
+            least 1 GiB at its lowest; memory pressure (full) at most
+            0.1 % in every 5 minutes.
         6.  **Scheduling**, across the cluster: no pod left unscheduled
             for 5 minutes over the window, for any cause. A pod short of
             CPU or memory is one such pod, and so is one held by an
@@ -187,71 +220,45 @@ owns sequencing, data movement, and teardown.
             is `kube_pod_status_scheduled` from kube-state-metrics, which
             says that a pod is unscheduled and not why, so the cause is
             read off the pod it names.
-        7.  **Workloads**, across the cluster: no container restarted
-            twice within 2 hours, and none killed for exceeding its
-            memory limit; no Deployment, StatefulSet or DaemonSet short
-            of its ready replicas for 10 minutes; and no error of the
-            gate's ExternalAuth check, but for a spell of errors for at
-            most 10 minutes at a stretch and at most once in any 2
-            hours. The 2 hours are this rule's repeat. The 10 minutes
-            on the replicas are a Deployment's default progress
-            deadline, the controller's own bound on a rollout that has
-            stopped progressing, and a spell of check errors that short
-            is the portal's own rollout, which replaces its one server
-            and waits at most a minute for the next to start. An OOM
-            kill is a limit under what its container needed, which rule
-            7 does not allow. The readings are kube-state-metrics'
-            restart, termination and replica series and the
-            ExternalAuth errors Envoy counts, and the `k8s-base` alerts
-            read the same readings at the same bounds, so what stops a
-            wave also alerts between waves.
     -   **A glitch passes, and a sustained or repeated one does
-        not.** A bound that passes a burst or a loss is judged by its
+        not.** A bound that passes a spell of errors is judged by its
         spells: each run of its 5-minute windows outside it, from the
         first to the last. A window holds an event for as long as the
         event lies in it, so an event reads as a spell of its own
-        length plus 5 minutes. So 10 minutes is a burst of heartbeat
-        send failures, or of the gate's check errors, up to 5 minutes
-        long. 10.5 minutes is a loss of up
-        to two of the probe rounds the Cilium agent reads a path by,
-        each 2 to 3 minutes on the cluster's four nodes. A spell longer
-        than its bound allows stops the wave, and so do a second spell
-        on the same control plane, or across the cluster for a bound
-        read there, within 2 hours of the first, as a contention riding
-        an hourly job would make, and a spell still
-        open where the window ends. A leader change stops it whatever
-        the spell.
-    -   **Every peak inside the wave**, the excluded windows included,
-        holds on every member: WAL fsync p99 under 10 ms and backend
-        commit p99 under 25 ms in every 5 minutes, no leader change,
-        and no fsync and no apply over 1 s; and OCI's throttled I/O is
-        0 on every boot volume. The p99s, the fsync and the throttle are
-        nodes.md §1.2's rules 1 and 3, which bind peaks included. The
-        wave runs from its first land to the end of its soak: the land
-        comes before the cut (rule 1), so its image pulls fall inside
-        the wave and outside its window.
+        length plus 5 minutes, and 10 minutes is a burst of the gate's
+        check errors up to 5 minutes long. A spell longer than its bound
+        allows stops the wave, and so do a second spell within 2 hours
+        of the first, as a contention riding an hourly job would make,
+        and a spell still open where the window ends.
     -   **A breach stops the next wave** and goes to the operator with
-        the reading. A reading that moved but stays inside the budget is
-        reported beside its baseline and decides nothing.
+        the reading. A reading that moved but stays inside the budget,
+        and every diagnostic, is reported beside its baseline and
+        decides nothing.
     -   **The bounds' reading is `perf gate`** (`kluster.scripts.perf.gate`),
         run once the soak has ended. It reads every reading over the
-        window from the history store, judges each bound on every
-        control plane, and the scheduling and workload bounds across
-        the cluster, and prints each beside the previous soak's value.
-        A bound with no value on a control plane over part of the
-        window, or a bound across the cluster with none at all, fails
-        as a breach does, but for a gap of at most 2 minutes between
-        two values inside the bound, which the gate reads across: the window of the value
+        window from the history store, judges items 2, 5 and 6, each
+        memory bound on every control plane and the workload and
+        scheduling bounds across the cluster, and prints each, and each
+        diagnostic, beside the previous soak's value. A bound with no
+        value on a control plane over part of the window, or a bound
+        across the cluster with none at all, fails as a breach does, but
+        for a gap of at most 2 minutes between two values inside the
+        bound, which the gate reads across: the window of the value
         after it holds what the scrape took inside the gap. The
-        readings come from the control-plane series the monitoring
-        component keeps (Aetf/kluster-ops#790), from OCI's block-volume
-        series for throttling, from the series kube-state-metrics
-        publishes for scheduling and for item 7's restarts, kills for
+        readings come from the series the monitoring component keeps
+        (Aetf/kluster-ops#790), from the series kube-state-metrics
+        publishes for scheduling and for item 2's restarts, kills for
         memory and replicas, and from Envoy's count of the ExternalAuth
         check's errors, and every bound it judges is one of
-        `kluster.lib.monitoring.readings`. How it runs, and what the
-        wave's issue records for it — the first land, the window, each
-        excluded peak and the run's output — is
+        `kluster.lib.monitoring.readings`. Items 1, 3 and 4 are read
+        beside it: the routes from Envoy's per-route series, which the
+        recent store keeps and the history does not, the backups from
+        their alerts and their databases, and the control plane from
+        etcd's own series and the API servers' `up`, with the deploy
+        runs the wave's issue records. How each
+        is read, and what the wave's issue records for it — the first
+        land, the window, each excluded peak and planned stop, each
+        failed deploy run and the run's output — is
         [operations.md](../operations.md) §8.6.
     -   **The moved applications' logs read clean before the next
         head.** An application can answer every reading of its
