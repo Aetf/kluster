@@ -3449,7 +3449,9 @@ def test_every_source_the_program_declares_yields_the_series_its_class_reads_its
     of the most recent successful synchronization" (the definition's
     description, `pulumi_crds.volsync.v1alpha1`): a synced source's sync time
     stands beside its creation, and a source that has never synced has no
-    `lastSyncTime`, its creation alone standing for it.
+    `lastSyncTime`, its creation alone standing for it. A restic source is read
+    by its class's rule alone; a source that backs nothing up, a seed's,
+    carries no class and yields series no class's rule reads.
     """
     sources = [declared.inputs for declared in wired.of_type(REPLICATION_SOURCE)]
     assert sources
@@ -3458,7 +3460,8 @@ def test_every_source_the_program_declares_yields_the_series_its_class_reads_its
 
     for source in sources:
         metadata: dict[str, Any] = {**source['metadata'], 'creationTimestamp': created}
-        retention = metadata['labels'][conventions.RETENTION_LABEL]
+        held = metadata.get('labels', {})
+        expected = [held[conventions.RETENTION_LABEL]] if 'restic' in source['spec'] else []
         never = _scraped_series(applied, {**source, 'metadata': metadata})
         published = _scraped_series(applied, {**source, 'metadata': metadata, 'status': {'lastSyncTime': synced}})
 
@@ -3469,7 +3472,7 @@ def test_every_source_the_program_declares_yields_the_series_its_class_reads_its
         for name, (labels, _) in published.items():
             assert (labels['namespace'], labels['name']) == (metadata['namespace'], metadata['name']), name
             reading = [rule['labels'][rules.CLASS_LABEL] for rule in freshness if _selects(rule, name, labels)]
-            assert reading == [retention], name
+            assert reading == expected, name
 
 
 #: The type the certificates component declares a served zone's certificate under.

@@ -432,6 +432,7 @@ APPS_WORKLOAD_PINS = (
     'stdiscosrv',
     'static-site',
     'static-site-git-sync',
+    'hath',
 )
 
 
