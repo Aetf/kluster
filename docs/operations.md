@@ -192,7 +192,11 @@ preview with `denydefaultprovider not registered`.
     settle), then the remaining nodes serially — never two quorum
     members at once (the CI-serialization rule,
     declarative/physical.md §2);
-    homelab worker last; `upgrade-k8s` afterward as its own step.
+    homelab worker last; `upgrade-k8s` afterward as its own step. A
+    control plane that leads etcd is upgraded after the other two, once
+    `mise x -- talosctl -n <node> etcd forfeit-leadership` has moved the
+    leadership off it and §2.7 step 1's `etcd status` names another
+    leader (§2.7 step 3 says why).
 
     **Each node is upgraded to the installer its own configuration
     names, never with a bare `talosctl upgrade`.** A bare one installs
@@ -389,6 +393,55 @@ preview with `denydefaultprovider not registered`.
     copies the entries, that constraint is removed with its statements:
     this paragraph, that comment's paragraph on it, and the sentence on
     the filter in the component's docstring.
+-   **§2.7 A change to etcd's configuration.** Trigger: a change to
+    `cluster.etcd` in the control planes' patch
+    (`components.talos.control_plane_patch`) that `physical` has
+    applied. Gist: the apply restarts no member, and each takes the
+    change at its node's next boot (declarative/physical.md §2, "etcd's
+    heartbeat and election timeout"), so the control planes are
+    rebooted one at a time, the leader last, and only once it has
+    handed its role to a member already on the new configuration. While
+    the reboots run, the members carry different values, which etcd's
+    tuning guide warns against, so they run back to back. Each command
+    runs from the root of the checkout and names a control plane by the
+    address `talosctl` names it by.
+
+    1.  **Read the members.**
+        `mise x -- talosctl -n <cp1>,<cp2>,<cp3> etcd status` lists
+        three rows, each naming the same `LEADER` and no `ERRORS`, and
+        the leader is the row whose `MEMBER` and `LEADER` match.
+        Anything else stops the run.
+    2.  **Reboot each control plane that does not lead, in turn**:
+        `mise x -- talosctl -n <cp> reboot --drain`, which cordons the
+        node, evicts its pods, reboots it and lifts the cordon. It returns
+        once the node is up and ready, which Talos reads with etcd
+        running but not necessarily past its first quorum check, so
+        `mise x -- talosctl -n <cp> service etcd` then reads
+        `HEALTH OK`, and step 1 passes again and names the leader,
+        before the next reboot. `HEALTH OK` can take a check or two,
+        20 s apart: `?` is a check not yet finished and is read again,
+        and a `Fail` that persists stops the run. A control plane that
+        has taken the lead meanwhile is the one step 3 moves and reboots
+        last. A reboot that does not come back ready stops the run, with
+        the other two members holding quorum. A drain that fails exits
+        before the reboot and leaves the node cordoned: the run stops
+        there, and `mise x -- kubectl uncordon <node>` lifts the cordon,
+        with `<node>` the node's Kubernetes name.
+    3.  **Move the leader off, then reboot it**:
+        `mise x -- talosctl -n <leader> etcd forfeit-leadership`, which
+        prints nothing. Step 1's `etcd status` then names another
+        member as the leader on every row; a row still naming
+        `<leader>` means the move did not take, and the command is run
+        again. Then `mise x -- talosctl -n <leader> reboot --drain`, and
+        the checks of step 2 after it. etcd hands over by itself as it
+        stops, but only after closing its client listeners, which can
+        outlast the 10 s Talos gives it before killing it, and a leader
+        killed that way leaves the cluster with none for an election
+        timeout or more.
+    4.  **Read what each member runs.** For each control plane,
+        `mise x -- talosctl -n <cp> processes | grep -- '/usr/local/bin/etcd'`
+        prints etcd's command line, which carries every flag of
+        `cluster.etcd.extraArgs` as `--<flag>=<value>`.
 
 ## 3. Node replacement and resize runbooks (census)
 
@@ -883,7 +936,12 @@ replacement: §3.6, and §3.7 where no member is left.
         physical up "${Q[@]/#/--target=}"
 
     Then, for each node in turn, with `<node>` its name (`cp1`), never
-    two at once:
+    two at once. The control plane that leads etcd, the row of
+    `tal -n "$CPS" etcd status` whose `MEMBER` and `LEADER` match, goes
+    last, once `tal -n "$(ip_of <node>)" etcd forfeit-leadership` has
+    moved the leadership off it and `etcd status` names another leader
+    on every row (§2.7 step 3 says why); the status read before each
+    node is what names the leader at that moment:
 
         U=($(urns '\$oci:Core/instance:Instance::kluster-<node>$')); printf '%s\n' "${U[@]}"
         [ ${#U[@]} -eq 1 ] && physical preview --diff "${U[@]/#/--target=}"    # one update: shapeConfig
@@ -3410,8 +3468,9 @@ on the member's CPU as well.
 
 **Gist**:
 
-1.  **A planned move.** A Talos upgrade (§2) or a node replacement
-    (§3) moves the leader as it restarts each member, and the alert
+1.  **A planned move.** A Talos upgrade (§2.1), a change to etcd's
+    configuration (§2.7) or a node replacement (§3) moves the leader
+    as it restarts each member, and the alert
     resolves 15 minutes after the last move.
 2.  **Read the members.** `mise x -- talosctl -n <node> etcd status`,
     run against each control plane, reports the leader that member

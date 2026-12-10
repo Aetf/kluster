@@ -136,6 +136,24 @@ CONTROL_PLANE_RESERVATION = ControlPlaneReservation(
 #: controller manager keeps terminated pods past job history").
 TERMINATED_POD_GC_THRESHOLD = 200
 
+#: How often, in milliseconds, etcd's leader tells each member it still leads
+#: (`--heartbeat-interval`): etcd's default, stated because the election
+#: timeout below is read against it, and because etcd counts a heartbeat as
+#: failed when it leaves more than two intervals after the last, which the
+#: perf gate reads (cluster/migration.md §0).
+ETCD_HEARTBEAT_INTERVAL_MS = 100
+
+#: How long, in milliseconds, an etcd member goes without the leader's word
+#: before it stands for election, and a leader without word from a quorum
+#: before it steps down (`--election-timeout`). Under etcd's default, 1,000,
+#: a stall of 2 s on the leader's path to a member cost that member its
+#: leader; 5 s absorbs stalls up to about that length. etcd's tuning guide
+#: asks for ten round trips between members or more, which both this and
+#: the default exceed many times over. What the longer timeout costs and how
+#: a change reaches the members are declarative/physical.md §2, "etcd's
+#: heartbeat and election timeout".
+ETCD_ELECTION_TIMEOUT_MS = 5000
+
 #: The write rate, in MB/s, a control plane's boot volume takes beside etcd
 #: with etcd's syncs intact (cluster/nodes.md §1.2).
 BOOT_VOLUME_SAFE_WRITE_MBPS = 12.0
@@ -370,7 +388,8 @@ def control_plane_patch(*, cert_sans: Sequence[str], secretbox_secret: str | Non
     cluster/nodes.md §1.1), the terminated-pod threshold
     (`TERMINATED_POD_GC_THRESHOLD`), no CNI and no kube-proxy from the first
     boot, the Talos grant to `conventions.ETCD_SNAPSHOT_GRANT` alone, and
-    etcd's encryption key and metrics listener.
+    etcd's encryption key, its metrics listener, and its heartbeat and
+    election timeout.
 
     `cert_sans` go into the API server's certificate and apid's: an address
     the cloud maps onto the node from outside, the management address among
@@ -379,7 +398,9 @@ def control_plane_patch(*, cert_sans: Sequence[str], secretbox_secret: str | Non
     `machine.kubelet`, the Talos grant and the whole of `cluster` apply to a
     running node without a reboot (`CanApplyImmediate`); a changed
     `cluster.apiServer` or `cluster.controllerManager` replaces that static
-    pod on each control plane.
+    pod on each control plane. A changed `cluster.etcd` restarts nothing:
+    etcd reads it only when it starts, which on a running node is the node's
+    next boot.
     """
     config: dict[str, Any] = {
         'machine': {
@@ -419,8 +440,13 @@ def control_plane_patch(*, cert_sans: Sequence[str], secretbox_secret: str | Non
             },
             'etcd': {
                 'advertisedSubnets': [str(conventions.VCN_CIDR)],
-                # etcd's metrics listener (`etcd_metrics_url`).
-                'extraArgs': {'listen-metrics-urls': etcd_metrics_url()},
+                # etcd's metrics listener (`etcd_metrics_url`), and its
+                # heartbeat and election timeout.
+                'extraArgs': {
+                    'listen-metrics-urls': etcd_metrics_url(),
+                    'heartbeat-interval': str(ETCD_HEARTBEAT_INTERVAL_MS),
+                    'election-timeout': str(ETCD_ELECTION_TIMEOUT_MS),
+                },
             },
         },
     }
