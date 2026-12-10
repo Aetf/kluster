@@ -71,6 +71,19 @@ watch instead (`IMPORTED`). A recording rule no alert reads adds no job.
 at all, and while it holds the per-job alerts hold back
 (operations.md §6.4).
 
+**Every certificate cert-manager issues is watched by
+`CertificateRenewalOverdue`** (`CERTIFICATE_RENEWAL_OVERDUE`), whatever
+program or chart declares it: kube-state-metrics publishes each
+`Certificate`'s renewal time and its `Ready` condition (`custom_resources`),
+and the rule fires on one whose renewal time has passed by more than
+`CERTIFICATE_RENEWAL_GRACE`, or whose `Ready` condition has stood at anything
+but `True` for longer than `CERTIFICATE_NOT_READY_BOUND`. It watches the
+renewal for its failure rather than the leaf for its date: a renewal that
+fails leaves the renewal time where it was, and so does a controller that
+stopped, so either is reported a grace after the renewal fell due, inside
+what is left of the leaf's life at that time. It is `routine`, and its
+playbook is operations.md §14.1.
+
 **The kubeconfig copy's expiry is the one rule built from a value the
 program reads** (`kubeconfig_copy`): `KubeconfigCopyExpiring` fires from
 `conventions.cluster.KUBECONFIG_ALERT_MARGIN` before the client certificate
@@ -106,6 +119,12 @@ __all__ = (
     'BACKUP_SYNC_TIME',
     'BASE_BACKUP_STORE_CREATED',
     'BASE_BACKUP_TIME',
+    'CERTIFICATE_NOT_READY_BOUND',
+    'CERTIFICATE_READY',
+    'CERTIFICATE_READY_TRANSITION_TIME',
+    'CERTIFICATE_RENEWAL_GRACE',
+    'CERTIFICATE_RENEWAL_OVERDUE',
+    'CERTIFICATE_RENEWAL_TIME',
     'CLASS_LABEL',
     'HEARTBEAT',
     'HEARTBEAT_REPEAT',
@@ -234,6 +253,30 @@ SERVER_LABEL = 'server'
 #: kube-state-metrics v2.19.1): what keeps a volume's source and a database's
 #: store of one namespace and name apart.
 KIND_LABEL = 'customresource_kind'
+
+#: The series a certificate's renewal is watched by: the time cert-manager
+#: renews each `Certificate` at, `.status.renewalTime`, two thirds of the way
+#: through its leaf's life where the certificate sets neither `renewBefore`
+#: nor `renewBeforePercentage` (`pkg/util/pki/renewaltime.go` at cert-manager
+#: v1.21.1). A renewal that succeeds moves it forward; one that fails leaves
+#: it where it was. One series per certificate, under its `namespace` and `name`; a certificate never
+#: issued has none. kube-state-metrics publishes it off the certificate
+#: (`custom_resources`).
+CERTIFICATE_RENEWAL_TIME = 'kube_customresource_certmanager_certificate_renewal_time_seconds'
+
+#: Each certificate's `Ready` condition, under the same labels: 1 where its
+#: status is `True`, and 0 where it is `False` or `Unknown`. cert-manager holds
+#: it `True` while the Secret holds a certificate that matches the spec and has
+#: not expired, a renewal under way included, so a certificate that is not
+#: ready is one whose clients are served a missing, mismatched or expired
+#: certificate (`NewReadinessPolicyChain` in
+#: `internal/controller/certificates/policies/policies.go` at v1.21.1).
+CERTIFICATE_READY = 'kube_customresource_certmanager_certificate_ready'
+
+#: When each certificate's `Ready` condition last changed its status, under the
+#: same labels: with `CERTIFICATE_READY`, how long a certificate has stood not
+#: ready, read off the condition rather than off how long a rule has held.
+CERTIFICATE_READY_TRANSITION_TIME = 'kube_customresource_certmanager_certificate_ready_transition_time_seconds'
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -516,9 +559,8 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
 #: scrape intervals and an evaluation.
 TARGET_DOWN_PENDING = dt.timedelta(minutes=5)
 
-#: How far back a rule of the scheduled-job family reads each of
-#: kube-state-metrics' series, so that a gap in them leaves the rule's
-#: verdict standing:
+#: How far back a rule reads each of kube-state-metrics' series, so that a
+#: gap in them leaves its verdict standing:
 #: `TARGET_DOWN_PENDING` and a scrape interval. A scrape of
 #: kube-state-metrics that fails, as each scrape does while it restarts,
 #: writes a stale marker on every series its last scrape held
@@ -611,6 +653,61 @@ def scheduled_job_rules(job: ScheduledJob) -> tuple[AlertRule, AlertRule]:
     return stale(job), failed(job)
 
 
+# -- The certificates --------------------------------------------------------------
+
+#: How far past its renewal time a certificate may stand before
+#: `CertificateRenewalOverdue` fires. Let's Encrypt's shortest leaf lives 160
+#: hours (the `shortlived` profile, <https://letsencrypt.org/docs/profiles/>),
+#: and a renewal falls due with a third of a leaf's life left where the
+#: certificate sets neither `renewBefore` nor `renewBeforePercentage`, so a
+#: day's grace leaves more than a day to act on that leaf, and more on any
+#: longer one: a constant set from the shortest lifetime holds as Let's
+#: Encrypt shortens its lifetimes towards it. A certificate that renews closer
+#: to its expiry than the grace and the time to act is reported by the
+#: not-ready form alone, once it has expired. It is past cert-manager's first four retries of a
+#: failed issuance, an hour after the failure and then at doubling intervals
+#: (`shouldBackoffReissuingOnFailure` in
+#: `pkg/controller/certificates/trigger/trigger_controller.go` and its
+#: defaults in `internal/apis/config/controller/v1alpha1/defaults.go` at
+#: v1.21.1), so a failure one of them repairs does not fire.
+CERTIFICATE_RENEWAL_GRACE = dt.timedelta(days=1)
+
+#: How long a certificate may stand not ready before `CertificateRenewalOverdue`
+#: fires: past cert-manager's first retry of a failed issuance, an hour after
+#: the failure, with the minutes an issuance over DNS-01 takes beside it. An
+#: issuance that the first retry completes does not fire, and a certificate
+#: never issued, or whose Secret is gone or no longer matches its spec, is
+#: reported within hours rather than at its renewal time.
+CERTIFICATE_NOT_READY_BOUND = dt.timedelta(hours=2)
+
+
+def _certificate(metric: str) -> str:
+    """One series per certificate of `metric`, read across a gap in kube-state-metrics' series (`_SERIES_BRIDGE`).
+
+    Across a move of kube-state-metrics, `max by` reads the two pods' series
+    of a certificate as one: the later of two times, and ready where either
+    reads it so, which delays the alert by no more than the window.
+    """
+    return f'max by (namespace, name) (last_over_time({metric}[{conventions.duration(_SERIES_BRIDGE)}]))'
+
+
+#: A certificate past its renewal time by more than the grace, or not ready
+#: for longer than the bound: one alert per certificate, under its `namespace`
+#: and `name`, which a certificate both overdue and not ready raises once.
+CERTIFICATE_RENEWAL_OVERDUE = AlertRule(
+    alert='CertificateRenewalOverdue',
+    expr=(
+        f'time() - {_certificate(CERTIFICATE_RENEWAL_TIME)} > {conventions.duration(CERTIFICATE_RENEWAL_GRACE)}'
+        f' or (time() - {_certificate(CERTIFICATE_READY_TRANSITION_TIME)}'
+        f' > {conventions.duration(CERTIFICATE_NOT_READY_BOUND)}'
+        f' and on (namespace, name) {_certificate(CERTIFICATE_READY)} == 0)'
+    ),
+    tier=Tier.ROUTINE,
+    summary='A certificate cert-manager renews is overdue for renewal, or has stayed not ready',
+    playbook=Playbook('docs/operations.md', '14.1'),
+)
+
+
 def rule_group_spec(group: RuleGroup) -> dict[str, object]:
     """One rule group as a `VMRule` spells it, every alert labeled with its tier and annotated with the rest."""
     return {'name': group.name, 'rules': [_rule_spec(rule) for rule in group.rules]}
@@ -680,6 +777,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
         ),
     ),
     RuleGroup('backup-freshness', tuple(_freshness(retention) for retention in conventions.RETENTION_CLASSES)),
+    RuleGroup('certificates', (CERTIFICATE_RENEWAL_OVERDUE,)),
     RuleGroup(
         'metrics-store',
         (

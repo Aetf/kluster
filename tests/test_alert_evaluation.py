@@ -70,6 +70,11 @@ from kluster.components.monitoring.rules import (
     BACKUP_SYNC_TIME,
     BASE_BACKUP_STORE_CREATED,
     BASE_BACKUP_TIME,
+    CERTIFICATE_NOT_READY_BOUND,
+    CERTIFICATE_READY,
+    CERTIFICATE_READY_TRANSITION_TIME,
+    CERTIFICATE_RENEWAL_GRACE,
+    CERTIFICATE_RENEWAL_TIME,
     CLASS_LABEL,
     HEARTBEAT,
     HEARTBEAT_REPEAT,
@@ -927,6 +932,129 @@ def backup_freshness(group: Group) -> Iterator[Case]:
             BACKUP_CLOCK,
             evaluation=BACKUP_CLOCK,
         )
+
+
+# -- certificates -------------------------------------------------------------------
+
+#: The labels kube-state-metrics gives each series it publishes off a
+#: cert-manager certificate, beside those of its configuration
+#: (`components.monitoring.custom_resources.CERTIFICATE`).
+CERTIFICATE = {
+    'customresource_group': 'cert-manager.io',
+    'customresource_version': 'v1',
+    KIND_LABEL: 'Certificate',
+}
+
+#: How far ahead of a renewal a renewed certificate's next one falls.
+RENEWAL_AHEAD = dt.timedelta(days=60)
+
+
+def _certificate(
+    name: str,
+    until: dt.timedelta,
+    *,
+    renewal: Mapping[dt.timedelta, float],
+    ready: Mapping[dt.timedelta, tuple[bool, dt.timedelta]],
+    stops: dt.timedelta | None = None,
+    publisher: Labels = KSM,
+) -> list[Series]:
+    """kube-state-metrics' series for the certificate `name`, in the namespace `gateways`, as `publisher` scrapes it.
+
+    `renewal` is its renewal time from each of its times on, and none before
+    the first: a certificate not yet issued has none, and no series of it. `ready` is its `Ready`
+    condition from each of its times on: its status, and the time that status
+    began, written as an offset from `T0`. Where `stops` is given, each series
+    gets a stale marker there and no sample after it.
+    """
+    labels = {'namespace': 'gateways', 'name': name, **CERTIFICATE, **publisher}
+    published: list[tuple[str, dict[dt.timedelta, Point]]] = [
+        (CERTIFICATE_RENEWAL_TIME, dict[dt.timedelta, Point](renewal)),
+        (CERTIFICATE_READY, {at: float(status) for at, (status, _) in ready.items()}),
+        (CERTIFICATE_READY_TRANSITION_TIME, {at: timestamp(since) for at, (_, since) in ready.items()}),
+    ]
+    published = [(metric, points) for metric, points in published if points]
+    if stops is not None:
+        for _, points in published:
+            points[stops] = STALE
+    return [series(metric, labels, points, until) for metric, points in published]
+
+
+def certificates(group: Group) -> Iterator[Case]:
+    """A certificate past its renewal time and one not ready, each crossing its threshold both ways; and a restart.
+
+    Each threshold lies `crosses` into its case: the renewal time, and the
+    time the condition turned, are written that far short of the grace and of
+    the bound before the case starts, so a case of minutes holds a threshold
+    of a day. A renewal moves the renewal time ahead, and an issuance turns the
+    condition ready, each clearing the alert at the scrape that publishes it.
+    Beside each, a certificate ahead of its renewal whose condition turned
+    ready long ago is silent. A restart of kube-state-metrics that moves it to
+    a new pod leaves both alerts firing through the gap in its series.
+    """
+    rule = group.rule('CertificateRenewalOverdue')
+    alert = rule['alert']
+    start = dt.timedelta(0)
+    crosses = _minutes(10)
+    until = _minutes(30)
+    overdue = timestamp(crosses - CERTIFICATE_RENEWAL_GRACE)
+    ready = {start: (True, -RENEWAL_AHEAD)}
+    stuck = {start: (False, crosses - CERTIFICATE_NOT_READY_BOUND)}
+
+    def kept(name: str) -> Alert:
+        return Alert(rule, {'namespace': 'gateways', 'name': name})
+
+    healthy = _certificate('healthy', until, renewal={start: timestamp(RENEWAL_AHEAD)}, ready=ready)
+    renewed = _minutes(20)
+    yield Case(
+        'a certificate stays past its renewal time, and is then renewed',
+        [
+            *healthy,
+            *_certificate(
+                'overdue', until, renewal={start: overdue, renewed: timestamp(renewed + RENEWAL_AHEAD)}, ready=ready
+            ),
+        ],
+        [
+            Check(crosses - MARGIN, alert),
+            Check(crosses + MARGIN, alert, [kept('overdue')]),
+            Check(renewed - MARGIN, alert, [kept('overdue')]),
+            Check(renewed + MARGIN, alert),
+        ],
+    )
+    issued = _minutes(20)
+    yield Case(
+        'a certificate never issued stays not ready, and is then issued',
+        [
+            *healthy,
+            *_certificate(
+                'unissued',
+                until,
+                renewal={issued: timestamp(issued + RENEWAL_AHEAD)},
+                ready={**stuck, issued: (True, issued)},
+            ),
+        ],
+        [
+            Check(crosses - MARGIN, alert),
+            Check(crosses + MARGIN, alert, [kept('unissued')]),
+            Check(issued - MARGIN, alert, [kept('unissued')]),
+            Check(issued + MARGIN, alert),
+        ],
+    )
+    restarts = crosses + _minutes(5)
+    back = restarts + RESTART
+    yield Case(
+        'kube-state-metrics moves to a new pod while one certificate is overdue and another not ready',
+        [
+            *healthy,
+            *_certificate('overdue', until, renewal={start: overdue}, ready=ready, stops=restarts),
+            *_certificate('unissued', until, renewal={}, ready=stuck, stops=restarts),
+            *_certificate('overdue', until, renewal={back: overdue}, ready={back: ready[start]}, publisher=MOVED),
+            *_certificate('unissued', until, renewal={}, ready={back: stuck[start]}, publisher=MOVED),
+        ],
+        [
+            Check(restarts + EVALUATION_INTERVAL * k, alert, [kept('overdue'), kept('unissued')])
+            for k in range((RESTART + 2 * SCRAPE_INTERVAL) // EVALUATION_INTERVAL + 1)
+        ],
+    )
 
 
 # -- metrics-store ------------------------------------------------------------------
@@ -2399,6 +2527,7 @@ FAMILIES: Mapping[str, Family] = {
     'nodes': Family(nodes),
     'workloads': Family(workloads),
     'backup-freshness': Family(backup_freshness),
+    'certificates': Family(certificates),
     'metrics-store': Family(metrics_store),
     SCHEDULED_JOBS_GROUP: Family(scheduled_jobs, parts=SCHEDULED_JOB_PARTS),
     'scrape-targets': Family(scrape_targets),
