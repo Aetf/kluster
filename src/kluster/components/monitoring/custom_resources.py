@@ -1,4 +1,4 @@
-"""What kube-state-metrics publishes off custom resources: the series the backup-freshness family reads.
+"""What kube-state-metrics publishes off custom resources: a row per resource, and the chart values that publish them.
 
 kube-state-metrics reads a custom resource's fields into series by a
 configuration of its own, its custom-resource state, which the chart renders
@@ -18,8 +18,9 @@ its running collection and starts another on the new content three seconds
 later, the process and its container staying (`internal/wrapper.go` and
 `pkg/app/server.go` at v2.19.1): a reader that follows its object, which
 needs no roll (style/pulumi.md, "Resources and their contents"). Its series
-break across that restart as across a restart of its pod, which the
-scheduled-job rules read across (`rules._SERIES_BRIDGE`). A configuration
+break across that restart as across a restart of its pod; a rule whose
+verdict must stand through the break reads them through
+`rules._SERIES_BRIDGE`. A configuration
 it refuses ends the process, and the container then fails again on each
 restart against the same file, so every series of kube-state-metrics stops
 and `ScrapeTargetDown` fires for its job, after the run has ended green.
@@ -43,6 +44,16 @@ reported as one whose syncs stopped (`rules.BACKUP_SYNC_TIME`,
 `rules.BACKUP_SOURCE_CREATED`). A source labelled with no class yields
 series no class's rule reads.
 
+**A certificate's renewal is read off its cert-manager `Certificate`**
+(`CERTIFICATE`): the time cert-manager renews it at, `.status.renewalTime`;
+when the certificate in its Secret expires, `.status.notAfter`; and its
+`Ready` condition, as its status and the time that status last changed,
+each labelled with the certificate's namespace and name. Every `Certificate`
+in the cluster is read, whatever program or chart declares it
+(`rules.CERTIFICATE_RENEWAL_TIME`, `rules.CERTIFICATE_READY`,
+`rules.CERTIFICATE_READY_TRANSITION_TIME`). A certificate never issued has
+no renewal time and no expiry, and its condition alone stands for it.
+
 The semantics the rows rely on are kube-state-metrics' at v2.19.1, the
 release the chart runs (`pkg/customresourcestate/registry_factory.go` and
 `config.go`, and `docs/metrics/extend/customresourcestate-metrics.md`): a
@@ -50,7 +61,11 @@ release the chart runs (`pkg/customresourcestate/registry_factory.go` and
 entry's key under `labelFromKey`, and its value read at `valueFrom` inside
 the entry, an entry without that field yielding none; a `path` that reaches
 a field yields one series of its value, and one that reaches nothing yields
-none; an RFC 3339 string is read as its Unix time (`toFloat64`); the resource's `labelsFromPath` are read from the
+none; a segment `[key=value]` of a path reaches the first entry of a list whose
+`key` holds `value`, so `[type=Ready]` reaches a condition by its type, and a
+list holding none reaches nothing (`compilePath`); an RFC 3339 string is read
+as its Unix time, and a condition's status `True` as 1 and `False` or
+`Unknown` as 0 (`toFloat64`); the resource's `labelsFromPath` are read from the
 object's root onto every series of it, and a path that reaches nothing adds
 no label; and `metricNamePrefix` set empty names each series by its row's
 `name` alone, so the names the rules read are spelled once, in `rules`.
@@ -67,11 +82,22 @@ from kluster.components.monitoring.rules import (
     BACKUP_SYNC_TIME,
     BASE_BACKUP_STORE_CREATED,
     BASE_BACKUP_TIME,
+    CERTIFICATE_READY,
+    CERTIFICATE_READY_TRANSITION_TIME,
+    CERTIFICATE_RENEWAL_TIME,
     CLASS_LABEL,
     SERVER_LABEL,
 )
 
-__all__ = ('OBJECT_STORE', 'REPLICATION_SOURCE', 'RESOURCES', 'Resource', 'values')
+__all__ = (
+    'CERTIFICATE',
+    'CERTIFICATE_NOT_AFTER',
+    'OBJECT_STORE',
+    'REPLICATION_SOURCE',
+    'RESOURCES',
+    'Resource',
+    'values',
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -161,8 +187,49 @@ REPLICATION_SOURCE = Resource(
     ),
 )
 
+#: When the certificate in each cert-manager `Certificate`'s Secret expires,
+#: `.status.notAfter`, under the certificate's namespace and name: the
+#: deadline a renewal that fails leaves.
+CERTIFICATE_NOT_AFTER = 'kube_customresource_certmanager_certificate_not_after_seconds'
+
+#: A certificate's `Ready` condition, the entry of its conditions whose type is
+#: `Ready`, which cert-manager keeps on every certificate it has reconciled.
+_READY_CONDITION = ('status', 'conditions', '[type=Ready]')
+
+#: A certificate cert-manager issues, its `Certificate`, at the version the
+#: certificates component declares it (`pulumi_crds.cert_manager.v1`).
+CERTIFICATE = Resource(
+    group='cert-manager.io',
+    version='v1',
+    kind='Certificate',
+    plural='certificates',
+    labels={'namespace': ['metadata', 'namespace'], 'name': ['metadata', 'name']},
+    metrics=(
+        {
+            'name': CERTIFICATE_RENEWAL_TIME,
+            'help': 'The time cert-manager renews the certificate at, as a Unix time',
+            'each': {'type': 'Gauge', 'gauge': {'path': ['status', 'renewalTime']}},
+        },
+        {
+            'name': CERTIFICATE_NOT_AFTER,
+            'help': 'The time the certificate in the Secret expires, as a Unix time',
+            'each': {'type': 'Gauge', 'gauge': {'path': ['status', 'notAfter']}},
+        },
+        {
+            'name': CERTIFICATE_READY,
+            'help': "1 where the certificate's Ready condition is True, and 0 where it is False or Unknown",
+            'each': {'type': 'Gauge', 'gauge': {'path': [*_READY_CONDITION, 'status']}},
+        },
+        {
+            'name': CERTIFICATE_READY_TRANSITION_TIME,
+            'help': "The time the certificate's Ready condition last changed its status, as a Unix time",
+            'each': {'type': 'Gauge', 'gauge': {'path': [*_READY_CONDITION, 'lastTransitionTime']}},
+        },
+    ),
+)
+
 #: Every custom resource kube-state-metrics publishes series off.
-RESOURCES: Sequence[Resource] = (OBJECT_STORE, REPLICATION_SOURCE)
+RESOURCES: Sequence[Resource] = (OBJECT_STORE, REPLICATION_SOURCE, CERTIFICATE)
 
 
 def values() -> dict[str, object]:

@@ -2225,6 +2225,7 @@ reads it from outside.
 | Age of the newest object under `etcd/` | No job of its own: the snapshot job's stale rule stands in for it, since a run that succeeded is an object uploaded, and the daily restore-verify reads the newest object's age off the bucket as a second, independent reading | None | The snapshot job's rules, and the restore-verify's (§7.2) |
 | VolSync backups, one `ReplicationSource` per backed claim | The cluster: VolSync's own schedule, the claim's retention class (`conventions.backup.RETENTION_CLASSES`, storage.md §5) | The namespace's writer key and each repository's password, sealed | The backup-freshness family (declarative/workloads.md §3), then the cluster's check-in |
 | CNPG barman backups, per database cluster | The cluster: the operator's own schedule, its retention class's, beside continuous WAL archiving (storage.md §5) | The namespace's writer key, sealed | The backup-freshness family, which reads each database's last successful base backup, as kube-state-metrics publishes it off the database's `ObjectStore` under its retention class (`components.monitoring.custom_resources`), and the store's creation where it holds none; then the cluster's check-in |
+| cert-manager's renewal of each certificate it issues, at its renewal time: two thirds of the way through the leaf's life, or `renewBefore` ahead of its expiry where the certificate sets one | The cluster: cert-manager's own controller, which renews every `Certificate` whatever declares it (declarative/cluster-infra.md §1, item 4) | For the `letsencrypt` issuer, the DNS-01 token, sealed, and the ACME account key, which cert-manager generates into a Secret of its own; none for an issuer of a chart's own | `CertificateRenewalOverdue` (§14.1), which reads each certificate's renewal time and `Ready` condition as kube-state-metrics publishes them off the `Certificate` (`components.monitoring.custom_resources`); then the cluster's check-in |
 | The metrics stores' backups, hourly | The cluster: a CronJob per store, in `monitoring` (storage.md §5) | The `vm` writer key, sealed | The family's rules (§6.2), then the cluster's check-in |
 | The block volumes' metrics, pulled hourly into the history store | The cluster: a CronJob in `monitoring` | The OCI metrics reader's key, sealed (credentials.md §3) | The family's rules (§6.3), then the cluster's check-in |
 | The authentication canary, every five minutes | The cluster: the CronJob `auth-canary`, which Authelia's component declares, in a namespace of its own, `auth-canary`; it requests the canary's protected path with no credential and fails on anything but a refusal (declarative/cluster-infra.md §2) | None: it presents none | The family's rules (§10.2), whose failed alert is any answer but a refusal; then the cluster's check-in |
@@ -2547,7 +2548,8 @@ scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
 `ScrapeTargetDown`, by its `job`; `ContainerRestartLoop` and
 `ContainerOomKilled`, by the alert's `namespace`, `pod` and
 `container`; `WorkloadShort`, by its `namespace` and its `deployment`,
-`statefulset` or `daemonset`. A `heartbeat` names a section that says
+`statefulset` or `daemonset`; `CertificateRenewalOverdue`, by the
+certificate's `namespace` and `name`. A `heartbeat` names a section that says
 what it means. The alerts a workflow raises through
 the dispatch intake name a section of their own document, which
 `tests/test_conventions.py` holds to one that exists.
@@ -2577,6 +2579,7 @@ the dispatch intake name a section of their own document, which
 | §13.2 here | `ContainerOomKilled` |
 | §13.3 here | `WorkloadShort` |
 | §13.4 here | `GateCheckErrors` |
+| §14.1 here | `CertificateRenewalOverdue` |
 | cluster/storage.md §5 | `BackupStale` |
 | physical/state-backend.md §6, an entry each | `StateBackendCertificateStale`, `StateBackendCertificateFailed`; `StateBackendDumpsStale`, `StateBackendDumpsFailed`; `StateBackendCheckpointStale`, `StateBackendCheckpointFailed` |
 | physical/state-backend.md §7.6 | `StateUpkeepStale`, `StateUpkeepFailed` |
@@ -2599,6 +2602,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
 | The volumes (a spot-restore that failed, found a copy torn, or went stale) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal) | §13 here |
+| The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | architecture.md §4.3; the contract, the dead-man and the entry for alertmanager's failing notifications are §4 here |
 | CI alerts (a red `checks` or `images` run; a drift diff) | framework/ci.md §3.1 and §3.2 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's block-volume series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
@@ -4589,3 +4593,81 @@ judge (§8.6). The alert resolves 5 minutes after the last error.
    node reads the Cilium agent's probes, says whether that node reaches
    the others.
 3. **Confirm**: the count stops growing, and the alert resolves.
+
+## 14. The certificates' playbooks
+
+What to do when a certificate cert-manager issues is not renewed, or
+does not become ready. Each is a `Certificate`, whatever program or
+chart declares it: one the `letsencrypt` issuer signs over DNS-01, or
+one an issuer of a chart's own signs
+([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
+item 4). kube-state-metrics publishes each one's renewal time, its
+expiry and its `Ready` condition, and `components.monitoring.rules`
+alerts on them in its `certificates` group. The commands below run
+from the root of the checkout, with `<namespace>` and `<name>` the
+alert's labels.
+
+### 14.1 A certificate is overdue for renewal, or not ready
+
+**Trigger: `CertificateRenewalOverdue`**, `routine`. A certificate's
+renewal time has passed by more than a day, or its `Ready` condition
+has stood at `False` or `Unknown` for more than 2 hours. The alert's
+`namespace` and `name` name the `Certificate`. cert-manager renews a
+certificate at its renewal time, two thirds of the way through its
+leaf's life unless the certificate sets `renewBefore` or
+`renewBeforePercentage`, and a renewal that fails, or a controller
+that has stopped, leaves the renewal time unmoved. So the first form
+fires with what is left of the leaf at its renewal time, less the day:
+a third of it by default, more than a day on the shortest leaf Let's
+Encrypt issues, 160 hours, and weeks on today's. The second form
+is a certificate never issued, or one whose Secret is gone, no longer
+matches its spec or holds an expired certificate, so its clients are
+served none, the wrong one or an expired one. A certificate in both
+forms raises one alert, and it resolves once neither holds: at the
+scrape that publishes a renewal time moved ahead, or a `Ready`
+condition back at `True`, whichever form it was raised in.
+
+**Gist**:
+
+1. **Read the certificate and the deadline.**
+   `mise x -- cmctl status certificate <name> -n <namespace>` gives its
+   conditions, its renewal time and expiry, the issuance in flight with
+   its `CertificateRequest`, `Order` and `Challenge`, and the last
+   failure. In Grafana's Explore,
+   `kube_customresource_certmanager_certificate_not_after_seconds{namespace="<namespace>", name="<name>"} - time()`
+   is how long the certificate in the Secret has left, in seconds: the
+   time the steps below have.
+2. **No issuance in flight and no failure recorded: cert-manager is not
+   acting.** `mise x -- kubectl -n cert-manager get pods`, then
+   `mise x -- kubectl -n cert-manager logs deploy/cert-manager`. A
+   controller that is down renews nothing, so every certificate falls
+   overdue in turn, the first at its own renewal time.
+3. **A challenge that fails.** The `Challenge`'s reason names what the
+   DNS provider answered:
+   `mise x -- kubectl -n <namespace> describe challenge`. A token
+   Cloudflare refuses, revoked or scoped short of a zone the
+   certificate names, is minted again with
+   `mise x uv -- uv run credentials derived cloudflare-dns01 mint`
+   ([credentials.md](credentials.md) §3), whose ciphertext the next
+   `k8s-base` apply hands the issuer. cert-manager retries by itself,
+   an hour after a failure and then at doubling intervals.
+4. **An order Let's Encrypt refuses for a rate limit.** The `Order`'s
+   reason names the limit and when it refills. The one a rebuild meets
+   is five certificates for the same exact set of names in 7 days
+   ([Let's Encrypt's rate limits](https://letsencrypt.org/docs/rate-limits/)),
+   which an installation issued again from nothing spends on every
+   name at once. Nothing but the wait clears it, and cert-manager's
+   retries take the first certificate the limit allows.
+5. **An issuer of a chart's own.** The certificate's `.spec.issuerRef`
+   names an `Issuer` in its namespace, which cert-manager issues
+   through as it does through `letsencrypt`:
+   `mise x -- kubectl -n <namespace> describe issuer <issuer>` gives
+   its conditions, and the `CertificateRequest` that `cmctl status`
+   lists in the first step gives the reason its issuance failed. An `issuerRef` whose `group` is not
+   `cert-manager.io` names an external issuer, which its own
+   controller issues through.
+6. **Issue again once the cause is fixed.**
+   `mise x -- cmctl renew <name> -n <namespace>` starts an issuance at
+   once, rather than at cert-manager's next retry.
+7. **Confirm**: `cmctl status` shows `Ready` at `True` and a renewal
+   time ahead, and the alert resolves.

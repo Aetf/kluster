@@ -62,6 +62,7 @@ from kluster.components.apps.database import Drill, database, drill_job
 from kluster.components.monitoring import (
     ISSUE_RECEIVER,
     RECEIVER,
+    custom_resources,
     dashboard,
     issues,
     memory,
@@ -3275,9 +3276,29 @@ OBJECT_STORE = 'crds:barmancloud.cnpg.io/v1:ObjectStore'
 CUSTOM_RESOURCE_PREFIX = 'kube_customresource'
 
 
+#: A segment of a path that looks an entry of a list up by one of its fields.
+_LOOKUP = re.compile(r'\[(?P<key>[^=\]]+)=(?P<value>[^\]]*)\]')
+
+
 def _at(value: Any, path: Sequence[str]) -> Any:
-    """What a path of kube-state-metrics' configuration reaches in an object: `None` where it reaches nothing."""
+    """What a path of kube-state-metrics' configuration reaches in an object: `None` where it reaches nothing.
+
+    A segment `[key=value]` reaches the first entry of a list whose `key`
+    holds `value`, and nothing where none does (`compilePath` in
+    `pkg/customresourcestate/registry_factory.go` at kube-state-metrics
+    v2.19.1); any other segment is a field of a map.
+    """
     for part in path:
+        lookup = _LOOKUP.fullmatch(part)
+        if lookup is not None:
+            entries: Sequence[Any] = cast('Sequence[Any]', value) if isinstance(value, list) else ()
+            matching: list[Any] = [
+                entry
+                for entry in entries
+                if isinstance(entry, Mapping) and cast('Mapping[str, Any]', entry).get(lookup['key']) == lookup['value']
+            ]
+            value = matching[0] if matching else None
+            continue
         if not isinstance(value, Mapping):
             return None
         value = cast('Mapping[str, Any]', value).get(part)
@@ -3285,8 +3306,18 @@ def _at(value: Any, path: Sequence[str]) -> Any:
 
 
 def _number(value: Any) -> float:
-    """A field as kube-state-metrics reads a series' value from it: a number, or an RFC 3339 string as its Unix time."""
+    """A field as kube-state-metrics reads a series' value from it (`toFloat64` at v2.19.1).
+
+    A number is itself; a string is 1 for `true` or `yes` and 0 for `false`,
+    `no` or `unknown`, in any case, as a condition's status is read, and
+    otherwise an RFC 3339 time, read as its Unix time.
+    """
     if isinstance(value, str):
+        word = value.lower()
+        if word in ('true', 'yes'):
+            return 1.0
+        if word in ('false', 'no', 'unknown'):
+            return 0.0
         return dt.datetime.fromisoformat(value).timestamp()
     return float(value)
 
@@ -3437,6 +3468,64 @@ def test_every_source_the_program_declares_yields_the_series_its_class_reads_its
             assert (labels['namespace'], labels['name']) == (metadata['namespace'], metadata['name']), name
             reading = [rule['labels'][rules.CLASS_LABEL] for rule in freshness if _selects(rule, name, labels)]
             assert reading == [retention], name
+
+
+#: The type the certificates component declares a served zone's certificate under.
+CERTIFICATE = 'crds:cert-manager.io/v1:Certificate'
+
+
+def test_a_certificate_the_program_declares_yields_the_series_its_rule_reads_under_its_namespace_and_name(
+    applied: Run,
+) -> None:
+    """A certificate, issued or not yet, yields the series `CertificateRenewalOverdue` reads, labelled by the certificate.
+
+    The certificates kube-state-metrics reads are those the `k8s-base`
+    program declares, with the status cert-manager writes
+    (`pkg/apis/certmanager/v1/types_certificate.go` at cert-manager v1.21.1):
+    an issued certificate carries its renewal time and expiry, and among its
+    conditions a `Ready` one beside an `Issuing` one of another status and
+    time, so the series read the `Ready` condition and no other. A certificate
+    never issued carries no times, and its `Ready` condition alone stands for
+    it.
+    """
+    certificates = [declared.inputs for declared in applied.monitor.of_type(CERTIFICATE)]
+    assert certificates
+    (overdue,) = [rule for rule in _declared_rules(applied) if rule['alert'] == rules.CERTIFICATE_RENEWAL_OVERDUE.alert]
+    renewal, expiry = '2027-01-18T14:38:39Z', '2027-02-17T14:38:39Z'
+    ready_since, issuing_since = '2026-11-19T10:19:05Z', '2026-11-19T14:38:41Z'
+    issued_status = {
+        'notBefore': '2026-11-19T14:38:40Z',
+        'notAfter': expiry,
+        'renewalTime': renewal,
+        'revision': 2,
+        'conditions': [
+            {'type': 'Issuing', 'status': 'False', 'lastTransitionTime': issuing_since, 'reason': 'Issued'},
+            {'type': 'Ready', 'status': 'True', 'lastTransitionTime': ready_since, 'reason': 'Ready'},
+        ],
+    }
+    unissued_status = {
+        'conditions': [
+            {'type': 'Ready', 'status': 'False', 'lastTransitionTime': ready_since, 'reason': 'DoesNotExist'},
+            {'type': 'Issuing', 'status': 'True', 'lastTransitionTime': issuing_since, 'reason': 'DoesNotExist'},
+        ],
+    }
+    read = {rules.CERTIFICATE_RENEWAL_TIME, rules.CERTIFICATE_READY, rules.CERTIFICATE_READY_TRANSITION_TIME}
+
+    for certificate in certificates:
+        metadata = certificate['metadata']
+        issued = _scraped_series(applied, {**certificate, 'status': issued_status})
+        unissued = _scraped_series(applied, {**certificate, 'status': unissued_status})
+
+        assert set(issued) == read | {custom_resources.CERTIFICATE_NOT_AFTER}, metadata['name']
+        assert issued[rules.CERTIFICATE_RENEWAL_TIME][1] == dt.datetime.fromisoformat(renewal).timestamp()
+        assert issued[custom_resources.CERTIFICATE_NOT_AFTER][1] == dt.datetime.fromisoformat(expiry).timestamp()
+        assert issued[rules.CERTIFICATE_READY][1] == 1
+        assert issued[rules.CERTIFICATE_READY_TRANSITION_TIME][1] == dt.datetime.fromisoformat(ready_since).timestamp()
+        assert set(unissued) == {rules.CERTIFICATE_READY, rules.CERTIFICATE_READY_TRANSITION_TIME}, metadata['name']
+        assert unissued[rules.CERTIFICATE_READY][1] == 0
+        for name, (labels, _) in issued.items():
+            assert (labels['namespace'], labels['name']) == (metadata['namespace'], metadata['name']), name
+            assert _selects(overdue, name, labels) == (name in read), name
 
 
 def _row(
