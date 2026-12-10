@@ -281,6 +281,12 @@
     one is an issue in the operations repository, and a persistent
     notification in Home Assistant until that leg delivers
     ([operations.md](../operations.md) §4).
+*   **Updated:** 2026-12-10 — the sealing controller's key renewal is
+    off ([declarative/cluster-infra.md](../declarative/cluster-infra.md)
+    §1, item 3). So §6.1's "The controller keeps its defaults otherwise,
+    key renewal every thirty days included" no longer holds: the sealing
+    key changes only when the installation changes it, never on the
+    controller's schedule.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
