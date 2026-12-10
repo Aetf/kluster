@@ -1301,6 +1301,10 @@ All decided behavior from architecture.md §3, expressed as config:
     from inside the agent's pod, and the metrics server on 9965, which
     the listen address and its TLS do not reach. Turning Relay on brings
     both settings back, beside the firewall opening rfc-007 §4.3 names.
+    The peer Service Relay would call, `hubble-peer`, is replaced,
+    deleted first, whenever its ports change: the chart serves it on
+    443 with TLS on and on 80 with it off, and `pulumi-kubernetes`
+    cannot preview that change in place (`components.cilium`).
 -   **Network policy stance** (architecture.md §4.1): default-deny is a
     per-namespace app concern; this stack ships only the cluster-wide
     baseline, a `CiliumClusterwideNetworkPolicy` selecting every pod that
