@@ -22,18 +22,21 @@ import typing
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from ipaddress import IPv4Interface
+from pathlib import Path
 from typing import Any, cast
 
 import pulumi
 import pytest
 import pytest_asyncio
 from mock_monitor import Recorder, declaring, run_with
+from physical_installation import STACK_CONFIG, install
 from pulumiverse_talos import client, machine
 from pulumiverse_talos.cluster import KubeconfigArgs, get_health_output
 from talos_secrets import declared_input_type, field_hint, generated_secrets, names_in, wire_names
 
 from kluster import conventions
 from kluster.components.talos import NodeAddresses, TalosCluster, TalosDay1, TalosNode
+from kluster.stacks import physical
 
 #: The balancer in front of the control planes, in the two spellings the two
 #: ports are named with: a URL for the Kubernetes endpoint, a bare address for
@@ -508,6 +511,28 @@ async def test_a_bundle_without_a_secretbox_key_is_an_error(fake: Talos, caplog:
     for patch in await patches_of(cluster, 'cp1'):
         assert 'secretboxEncryptionSecret' not in patch.get('cluster', {})
     assert any(record.levelno >= logging.ERROR for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_the_program_hands_the_bundle_it_is_configured_with_to_the_secrets_as_their_import(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Rotated roots reach the state by the provider's import, from one run's configuration.
+
+    The bundle's path is a plain stack value the operator sets for that run,
+    and what adopts it is the import option on the one secrets resource the
+    state already holds: an option reaches no output, so it is read off the
+    registration.
+    """
+    bundle = str(tmp_path / 'bundle.yaml')
+    recorded = await install(monkeypatch, tmp_path)
+    pulumi.runtime.set_all_config(dict(STACK_CONFIG) | {f'kluster:{physical.TALOS_SECRETS_IMPORT}': bundle})
+
+    async with declaring():
+        await physical.main()
+
+    options = recorded.options_of(f'{conventions.CLUSTER_NAME}-secrets', 'talos:machine/secrets:Secrets')
+    assert options.importId == bundle
 
 
 def links(patches: list[dict[str, Any]]) -> list[dict[str, Any]]:

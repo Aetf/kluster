@@ -749,6 +749,12 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         boots with. A volume on a node outside the cluster, and two volumes
         on one node, are refused, since the disk selector cannot tell two
         data disks apart.
+    :param secrets_import: a secrets bundle on the machine running the
+        program, in the form `talosctl gen secrets` writes, which the secrets
+        resource adopts in place of what its state holds: the provider's
+        import, under the resource's own name, onto a resource that stays
+        protected (declarative/physical.md §2, "Roots are adopted from a
+        bundle"). `None` adopts nothing.
 
     A node named in `STATIC_ADDRESSES` boots with its own address rather
     than a lease.
@@ -764,6 +770,7 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         nodes: Mapping[str, TalosNode],
         talos_version: str,
         volumes: Mapping[str, conventions.NodeVolumeEntry],
+        secrets_import: str | None = None,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
@@ -787,7 +794,7 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
             f'{name}-secrets',
             talos_version=talos_version,
             # Regenerating cluster PKI is a rebuild, not an update.
-            opts=self.child_opts(protect=True),
+            opts=self.child_opts(protect=True, import_=secrets_import),
         )
         # Part of the workaround layer at the end of this module.
         self._machine_secrets = self.secrets.machine_secrets.apply(_machine_secrets_input)

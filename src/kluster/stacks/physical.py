@@ -92,6 +92,13 @@ QBITTORRENT_ON_WORKER = 'qbittorrentOnWorker'
 #: of the gateway derives its address from `conventions.overlay.UDM`.
 GATEWAY_BOOTSTRAP_HOST = 'gatewayBootstrapHost'
 
+#: The roots' knob: the path of a Talos secrets bundle on the workstation, for
+#: the cluster's secrets to adopt. The operator sets it in the working copy for
+#: the one run that adopts rotated roots and removes it after; it is never
+#: committed, and absent the secrets stay as the state holds them
+#: (declarative/physical.md §2, "Roots are adopted from a bundle").
+TALOS_SECRETS_IMPORT = 'talosSecretsImport'
+
 
 class BootstrapHostRefused(ValueError):
     """`GATEWAY_BOOTSTRAP_HOST` holds something other than a literal IP address."""
@@ -263,6 +270,7 @@ async def main() -> None:
         # It is the table rather than the attachments because those need the
         # instances, and the instances boot this configuration.
         volumes=conventions.NODE_VOLUMES,
+        secrets_import=config.get(TALOS_SECRETS_IMPORT),
         opts=on_talos,
     )
 
