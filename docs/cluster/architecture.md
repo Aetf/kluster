@@ -781,11 +781,13 @@ delivery.** The payload convention carries it, as
 -   **`heartbeat`**: nothing, since it is a check-in. Neither a push
     nor an issue.
 
-**An alert is `urgent` only by the operator's ruling**, and these are
-the tier's members, by name: `NodeNotReady`; `EtcdNoLeader` where too
-few of etcd's members have a leader to make a quorum, which is `routine`
-for one member without one; `WorkloadShort`, `GateCheckErrors` and
-`ScraperDown`. **Every
+**An alert is `urgent` only by the operator's ruling**, which each
+rule records as its tier where it is declared
+(`kluster.components.monitoring.rules`, for the cluster's), so that is
+where the tier's members are read. Today they are `NodeNotReady`; `EtcdNoLeader` where too few of
+etcd's members have a leader to make a quorum, which is `routine` for
+one member without one; `WorkloadShort`, `GateCheckErrors`,
+`RouteErrors` and `ScraperDown`. **Every
 alert that is neither `urgent` nor `heartbeat` is delivered as an
 issue.** That sentence is a definition, not a list: a rule is
 `routine` unless the operator has ruled it `urgent`, and nothing

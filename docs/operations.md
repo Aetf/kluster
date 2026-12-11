@@ -2636,7 +2636,8 @@ scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
 `ScrapeTargetDown`, by its `job`; `ContainerRestartLoop` and
 `ContainerOomKilled`, by the alert's `namespace`, `pod` and
 `container`; `WorkloadShort`, by its `namespace` and its `deployment`,
-`statefulset` or `daemonset`; `CertificateRenewalOverdue`, by the
+`statefulset` or `daemonset`; `RouteErrors` and `RouteSlow`, by the
+route's `envoy_cluster_name`; `CertificateRenewalOverdue`, by the
 certificate's `namespace` and `name`. `EtcdNoLeader` is raised at two
 tiers, told apart by its `tier`, and its `routine` one by the member's
 `node`. A `heartbeat` names a section that says
@@ -2667,6 +2668,9 @@ the dispatch intake name a section of their own document, which
 | §13.2 here | `ContainerOomKilled` |
 | §13.3 here | `WorkloadShort` |
 | §13.4 here | `GateCheckErrors` |
+| §13.5 here | `GateCheckSlow` |
+| §13.6 here | `RouteErrors` |
+| §13.7 here | `RouteSlow` |
 | §14.1 here | `CertificateRenewalOverdue` |
 | cluster/storage.md §5 | `BackupStale` |
 | physical/state-backend.md §6, an entry each | `StateBackendCertificateStale`, `StateBackendCertificateFailed`; `StateBackendDumpsStale`, `StateBackendDumpsFailed`; `StateBackendCheckpointStale`, `StateBackendCheckpointFailed` |
@@ -2689,7 +2693,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
 | The volumes (a spot-restore that failed, found a copy torn, or went stale) | §12 here |
-| The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal) | §13 here |
+| The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | architecture.md §4.3; the contract, the dead-man and the entry for alertmanager's failing notifications are §4 here |
 | CI alerts (a red `checks` or `images` run; a drift diff) | framework/ci.md §3.1 and §3.2 |
@@ -3680,10 +3684,10 @@ disk and etcd rows of every control plane.
 next wave's head, and once before Wave A1 over 24 hours of the empty
 cluster after the verification gate, which is Wave A1's baseline
 ([cluster/migration.md](cluster/migration.md) §0 rule 6). `perf gate`
-(`kluster.scripts.perf.gate`) is the reading of that rule's workload,
-memory and scheduling bounds, items 2, 5 and 6; the routes, the backups
-and the control plane, items 1, 3 and 4, are read beside it (below);
-and §8.7 is the reading of the logs it names.
+(`kluster.scripts.perf.gate`) is the reading of that rule's route,
+workload, memory and scheduling bounds, items 1, 2, 5 and 6; the
+backups and the control plane, items 3 and 4, are read beside it
+(below); and §8.7 is the reading of the logs it names.
 
 **What the wave's issue records as the wave runs**, each time in RFC
 3339 with its zone, such as `2026-12-01T09:30:00Z`:
@@ -3698,6 +3702,13 @@ and §8.7 is the reading of the logs it names.
 -   each planned stop of a moved application, such as a move of its
     data, from its start to its end, which the gate leaves out as it
     does a peak;
+-   each spell the home uplink was down inside the window, from its
+    start to its end as the uplink's own record of the window gives
+    them ([physical/gateway.md](physical/gateway.md) §3, "The uplink's
+    own record of a window"), which the gate leaves out as it does a
+    peak, since every objective but the control plane's is judged while
+    the uplink is up. The gate has one list of exclusions, so the memory
+    and scheduling bounds are left out over those spells too;
 -   each deploy run of the wave that failed, with its cause: a fault of
     the control plane, which stops the next wave (rule 6 item 4), or
     another.
@@ -3713,7 +3724,8 @@ lands in the history (`readings.OCI_WINDOW`):
 An interval is two times joined by `/`. `--baseline` and
 `--baseline-exclude` are the previous wave's `--window` and
 `--exclude`, which the first line of its run printed. An `--exclude`
-is a planned peak or a planned stop the wave's issue records. The empty
+is a planned peak, a planned stop or a spell of the uplink down that the
+wave's issue records. The empty
 cluster's reading has no soak before it, so it names its own window as
 `--baseline`.
 
@@ -3743,11 +3755,13 @@ cluster's reading has no soak before it, so it names its own window as
     across, between two values inside the limit, is not unread; a gap
     beside a value outside the limit, or at a stretch's start or end,
     is. Rule 6's bounds across the cluster are read there rather than
-    per control plane: the pods left unscheduled, and item 2's
-    workload readings, which are each application's container's
-    restarts within 2 hours, each container's kills for memory, each
-    Deployment, StatefulSet and DaemonSet short of its ready replicas,
-    and the errors of the gate's ExternalAuth check. Each series is judged by its own values,
+    per control plane: the pods left unscheduled; item 1's route
+    readings, which are each route's errors and the 99th percentile of
+    each route's time; and item 2's workload readings, which are each
+    application's container's restarts within 2 hours, each container's
+    kills for memory, each Deployment, StatefulSet and DaemonSet short
+    of its ready replicas, and the errors of the gate's ExternalAuth
+    check and the 99th percentile of its time. Each series is judged by its own values,
     a reading is unread only where none of its series has a value, and
     a series that only the baseline holds decides nothing.
 
@@ -3762,21 +3776,11 @@ which decides nothing, and so does a line per series a budget does not
 bind, such as a platform container's restarts. It exits 0 where every
 bound held, and 3 where any was breached or unread.
 
-**Read beside it**, while the home uplink was up, over the same window:
-the routes and the backups less the same exclusions, and the control
-plane over the whole window, its excluded peaks and planned stops
-included, since its objective holds at every moment:
+**Read beside it**, over the same window: the backups less the same
+exclusions, and the control plane over the whole window, its excluded
+peaks, planned stops and spells of the uplink down included, since its
+objective holds at every moment:
 
--   **The routes, item 1**: each interactive route's responses by
-    code and its upstream latency, from Envoy's per-route series in the
-    recent store, `envoy_cluster_upstream_rq` by its
-    `envoy_response_code`, which tells a `501` from the other `5xx`, and
-    `envoy_cluster_upstream_rq_time`. The history keeps neither, so they
-    are read within the 31 days the recent store keeps them. A
-    spell of `5xx` other than `501` past 10 minutes, a second within 2
-    hours, and a 99th percentile over 1 s in any 5 minutes of a route
-    of single requests and answers are each a breach
-    ([declarative/workloads.md](declarative/workloads.md) §1).
 -   **The backups, item 3**: the alert issues of the backup-freshness
     and scheduled-job families in the ops repository, which hold where
     none was opened over the window; and each database's `Cluster` at
@@ -4583,15 +4587,18 @@ the claim's declared size (§4's rule).
 ## 13. The workloads' playbooks
 
 What to do when a container or a workload the cluster runs does not
-stay up, or the gate does not reach the portal. The workload family is
+stay up, the gate does not reach the portal or answers slowly, or a
+route at the front door answers errors or slowly. The workload family is
 the SLO alerts over the workloads' readings of
 `kluster.lib.monitoring.readings`, which `components.monitoring.rules`
 records and alerts on in its `workloads` group
 ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
 item 6). They read the series kube-state-metrics publishes for every
 pod, Deployment, StatefulSet and DaemonSet in the cluster, whatever
-program or chart declared it, and the errors of the gate's ExternalAuth
-check that every Envoy counts. The restarts' alert reads an
+program or chart declared it, and Envoy's own: the errors of the gate's
+ExternalAuth check that every Envoy counts, the time the check waits
+for the portal, and each route's responses and their time, by the
+cluster Envoy forwards the route to. The restarts' alert reads an
 application's containers alone, those in a namespace outside the
 platform's. A platform container's restarts are a diagnostic, drawn in
 the same row: one that reaches an objective, as Envoy's does, is read
@@ -4601,9 +4608,16 @@ none. Each alert's threshold is its reading's
 budget, the bound [cluster/migration.md](cluster/migration.md) §0 rule
 6 holds each wave to, so an alert here between soaks is what would stop
 the next wave, and the soak's end reads the same readings again (§8.6).
-The `Control planes` dashboard draws them in its `Workloads` row. The
+The `Control planes` dashboard draws them in its `Workloads` row, and
+what the portal spends in its `Portal` row. The
 commands below run from the root of the checkout, with `<namespace>`,
 `<pod>`, `<container>` and `<name>` the alert's labels.
+
+A route's alert carries the route in its label `envoy_cluster_name`,
+the cluster Envoy forwards the route to:
+`gateways/cilium-gateway-<gateway>/<namespace>_<service>_<port>`, where
+`<gateway>` is the Gateway that answered it, `internet-gw` from outside
+and `lan-gw` at home, and the rest is the Service the route forwards to.
 
 ### 13.1 A container keeps restarting
 
@@ -4743,6 +4757,91 @@ judge (§8.6). The alert resolves 5 minutes after the last error.
    node reads the Cilium agent's probes, says whether that node reaches
    the others.
 3. **Confirm**: the count stops growing, and the alert resolves.
+
+### 13.5 The gate's check is slow
+
+**Trigger: `GateCheckSlow`**, `routine`. The 99th percentile of the
+time every Envoy waited for the portal's answer to the gate's checks
+passed 1 s in every 5 minutes for 10 minutes on end: its reading
+`kluster:gate_check_seconds:5m` over its budget, held for 10 minutes. A
+gated request waits for its check before Envoy forwards it, so the
+check's time is added to every gated route's. The first checks after a
+rollout of the portal read as a spell shorter than the hold and do not
+fire; a second such spell within 2 hours is the soak end's to judge
+(§8.6). A window with no check reads 0, and the alert resolves at the
+first window back inside the bound.
+
+**Gist**:
+
+1. **Read the portal's row** on the `Control planes` dashboard:
+   `portal_verifications` beside `gated_requests`. Each verification is
+   one hash of a password, the work a check costs where the Basic cache
+   does not hold the client. Verifications that track a Basic route's
+   requests are a cache that no longer holds, and verifications under
+   `success="false"` are a client failing its password, which
+   `PortalSignInFailures` reports past what regulation allows (§10.3).
+2. **Read the server's throttling**, its share of CFS periods
+   throttled over the last hour, in Grafana's Explore:
+   `sum(increase(container_cpu_cfs_throttled_periods_total{namespace="serving-system", container="authelia"}[1h])) / sum(increase(container_cpu_cfs_periods_total{namespace="serving-system", container="authelia"}[1h]))`.
+   A share above 0 is its CPU limit, which a hash runs into.
+3. **Resize the server in its component** from that evidence
+   ([declarative/workloads.md](declarative/workloads.md) §1), and land
+   it with a previewed apply of `apps`.
+4. **Confirm**: the reading stays under 1 s, and the alert resolves.
+
+### 13.6 A route answers errors
+
+**Trigger: `RouteErrors`**, `urgent`. A route's backend answered
+errors, a `5xx` other than `501`, in every 5 minutes for 10 minutes on
+end: its reading `kluster:route_errors:5m` over its budget of none,
+held for 10 minutes. A rollout that replaces a backend's one pod reads
+as a spell shorter than the hold and does not fire; a second such spell
+within 2 hours is the soak end's to judge (§8.6). The alert's
+`envoy_cluster_name` names the route, and it resolves 5 minutes after
+the last error.
+
+**Gist**:
+
+1. **Read the codes**, by Envoy:
+   `sum by (envoy_response_code, pod) (increase(envoy_cluster_upstream_rq{job="cilium-envoy", envoy_cluster_name="<name>"}[5m]))`
+   in Grafana's Explore. A `503` is most often Envoy finding no backend
+   that answers, a `500` the application's own answer.
+2. **Errors on every route at once, from the cloud nodes' Envoys
+   alone**, are their path to the home site: the dashboard's `Network`
+   row says whether each node reaches the others.
+3. **Read the backend**:
+   `mise x -- kubectl -n <namespace> get pods,endpoints`, then its
+   logs. `WorkloadShort` or `ContainerRestartLoop` beside this alert is
+   the same fault, §13.3 or §13.1.
+4. **Confirm**: the count stops growing, and the alert resolves.
+
+### 13.7 A route is slow
+
+**Trigger: `RouteSlow`**, `routine`. The 99th percentile of the time a
+route's backend took to answer passed 1 s in every 5 minutes for 10
+minutes on end: its reading `kluster:route_seconds:5m` over its budget,
+held for 10 minutes. A lone slow window, one slow request among a
+window's few, reads as a spell shorter than the hold and does not
+fire; a second within 2 hours is the soak end's to judge (§8.6). The
+budget binds a route of single requests and answers. A route whose row
+says it holds a request open (`conventions.routes.Answers`) is drawn in
+the same panel and bound by nothing, since its line is the wait for
+news. A window with no request reads 0, and over a window of a few
+requests the 99th percentile is the slowest of them. The alert's
+`envoy_cluster_name` names the route, and it resolves at the first
+window back inside the bound.
+
+**Gist**:
+
+1. **Read the route's line** in the `Workloads` row beside its
+   requests in the `Portal` row: a line that stays up past the hold is
+   the backend's own.
+2. **Read the backend's throttling and memory**, as §13.5 step 2 reads
+   the portal's, under the namespace the alert's `envoy_cluster_name`
+   names and the backend's container.
+3. **Repair or resize the backend in its component**, and land it with
+   a previewed apply of its stack.
+4. **Confirm**: the reading stays under 1 s, and the alert resolves.
 
 ## 14. The certificates' playbooks
 

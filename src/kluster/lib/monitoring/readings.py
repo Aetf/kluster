@@ -86,8 +86,10 @@ unscheduled, not why, so the cause is read off the pod the reading names.
 **The workloads are read across the cluster, from kube-state-metrics and
 Envoy**, each over every namespace, the platform's among them: a container's
 restarts and its kills for memory, each Deployment, StatefulSet and DaemonSet
-short of its ready replicas, and the errors of the gate's ExternalAuth check
-that each Envoy counts. Each carries a budget of rule 6's workload item, and
+short of its ready replicas, and the gate's ExternalAuth check: the errors
+each Envoy counts of it, and the 99th percentile of the time to the portal's
+answer, read at the check's own clusters (`EXTERNAL_AUTH`), every one
+together. Each carries a budget of rule 6's workload item, and
 the restarts' binds an application's containers alone (`APPLICATIONS`). A
 platform container's restarts are a diagnostic: one that reaches an
 objective, as Envoy's does, is read where that objective is read, at the
@@ -97,6 +99,22 @@ reading counts what is wrong, a series of 0 stands beside it while its
 exporter reports, so an exporter gone silent reads as no value rather than
 as nothing wrong.
 
+**The front door is read per route, at Envoy**, by the cluster each route
+forwards to (`ROUTES`), each reading budgeted by rule 6's routes item: a
+route's errors, a `5xx` other than `501`, and the 99th percentile of the time
+to its backend's answer, which binds a route of single requests and answers
+and leaves out one whose row says it holds a request open (`HELD_OPEN`). The
+gate's check is the workloads', so the routes leave its clusters out, and its
+latency is the same percentile over them. A cluster is selected by the name
+Cilium gives a backend, never by an application's, but for a route held open,
+whose cluster is selected by the namespace of its Service, read as its
+application's key in `conventions.routes.EXPOSURES`.
+
+**The portal is read for what it spends** (`Resource.PORTAL`): the gate's
+checks by outcome, the requests to each route, and the passwords the portal
+verifies, whose count beside a route's requests says whether the Basic
+cache holds. None carries a budget.
+
 **KubeSpan's paths are read through what crosses them**, since KubeSpan
 exports no peer's state as a series: between control planes, each etcd member's connected peers;
 from each node to every other, its Cilium agent's health probes of every
@@ -104,13 +122,14 @@ node's host. A member that is down, or an agent whose scrape fails or that
 publishes no count, reads as its paths down, which errs on the side of a path
 lost.
 
-**Two readings' inputs the history does not keep** (`inputs_kept`): the API
-server's latency, whose duration histogram is the largest family the store
-holds, and each node's paths to every other, which read the Cilium agent's
-probe counts and its `up`. The history keeps their recorded results alone, so
-a change to either's definition applies from the change on, and a reading over
-a stretch, which computes the expression again, is held off them: neither
-takes a `WHOLE` budget.
+**Where the history does not keep a reading's inputs** (`inputs_kept`), it
+keeps its recorded result alone: the API server's latency, whose duration
+histogram is the largest family the store holds; each node's paths to every
+other, which read the Cilium agent's probe counts and its `up`; and the
+routes' and the gate's check's latency, which read Envoy's histogram of every
+cluster on every Envoy. A change to such a reading's definition applies from
+the change on, and a reading over a stretch, which computes the expression
+again, is held off them: none takes a `WHOLE` budget.
 """
 
 from __future__ import annotations
@@ -121,9 +140,11 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from kluster import conventions
+from kluster.conventions.routes import EXPOSURES, Answers, Route, unwrapped
 from kluster.conventions.schedule import OCI_METRICS_PULL
 from kluster.lib.monitoring.jobs import (
     APISERVER_JOB,
+    AUTHELIA_JOB,
     CILIUM_AGENT_JOB,
     CILIUM_ENVOY_JOB,
     ETCD_JOB,
@@ -144,6 +165,8 @@ __all__ = (
     'CONTROL_PLANE_PODS',
     'ENVOY_PODS',
     'ETHERNET',
+    'EXTERNAL_AUTH',
+    'HELD_OPEN',
     'KUBESPAN',
     'NODE_HEALTH',
     'OCI_WINDOW',
@@ -151,6 +174,7 @@ __all__ = (
     'POD_CGROUP',
     'READINGS',
     'RECORD_PREFIX',
+    'ROUTES',
     'THIS_CLUSTER',
     'WAL_FSYNC_SECOND',
     'Bound',
@@ -233,6 +257,7 @@ class Resource(StrEnum):
     NETWORK = 'network'
     LOAD_CLASSES = 'load-classes'
     WORKLOADS = 'workloads'
+    PORTAL = 'portal'
     API_SERVER = 'apiserver'
 
 
@@ -1250,6 +1275,113 @@ def _gate_errors(window: dt.timedelta) -> str:
     return f'sum(increase({errors}[{over}]) and {errors} offset {over})'
 
 
+#: The label Envoy names the cluster a series counts under.
+_CLUSTER = 'envoy_cluster_name'
+
+#: Every cluster a Gateway's Envoy forwards to, as Envoy names it: Cilium
+#: names a route's backend `<namespace>:<service>:<port>` and an HTTP
+#: ExternalAuth backend `http:<namespace>:<service>:<port>`
+#: (`operator/pkg/model/translation/envoy_cluster.go` L170-189 at Cilium
+#: v1.20.4), and its agent qualifies each with the namespace and name of the
+#: Gateway's CiliumEnvoyConfig (`pkg/ciliumenvoyconfig/cec_resource_parser.go`
+#: L381), which Cilium names `cilium-gateway-<gateway>` in the Gateway's own
+#: namespace. Envoy's Prometheus output writes each `:` as `_`, so the gate's
+#: check of `internet-gw` reads as
+#: `gateways/cilium-gateway-internet-gw/http_serving-system_authelia_9091`.
+_GATEWAYS = f'{_CLUSTER}=~"{conventions.GATEWAY_NAMESPACE}/cilium-gateway-[^/]+/.+"'
+
+#: The clusters of the gate's ExternalAuth check, by the prefix Cilium gives
+#: an HTTP ExternalAuth backend rather than by the portal's name.
+EXTERNAL_AUTH = (_GATEWAYS, f'{_CLUSTER}=~".+/http_.+"')
+
+#: The clusters of the routes: every backend a Gateway forwards to but the
+#: gate's check and a Service of the Gateways' own namespace, such as the
+#: balancer's node check, which answers for a node rather than for a route's
+#: users. A namespace holds no `_`, so the first `_` after the qualifier ends
+#: it.
+ROUTES = (_GATEWAYS, f'{_CLUSTER}!~".+/(http|{conventions.GATEWAY_NAMESPACE})_.+"')
+
+
+def _held_open() -> tuple[str, ...]:
+    """The applications with a route whose row says it holds a request open (`conventions.routes.Answers`)."""
+    return tuple(
+        application
+        for application, exposure in EXPOSURES.items()
+        if any(isinstance(row := unwrapped(it), Route) and row.answers is Answers.HELD_OPEN for it in exposure.routes)
+    )
+
+
+#: The routes' clusters a latency binds: those of every application but one
+#: whose route holds a request open, which is held to its errors alone. This is
+#: the one selection by an application: such a route's cluster is selected by
+#: the namespace of its Service, read as its application's key in
+#: `conventions.routes.EXPOSURES` (`conventions.routes.Route.answers`), so the
+#: latency leaves out every route of that application; a test holds the two
+#: together over the routes the `apps` program declares.
+_HELD = _held_open()
+HELD_OPEN = f'{_CLUSTER}!~".+/({"|".join(_HELD)})_.+"' if _HELD else ''
+
+#: Envoy's count of a cluster's requests by the response's code, one of its
+#: dynamic statistics, a series for each code from the first response that
+#: carries it; its count of them all; and its histogram of their time to the
+#: upstream's answer, in milliseconds (`upstream_rq_<*>`, `upstream_rq_total`
+#: and `upstream_rq_time`, `configuration/upstream/cluster_manager/cluster_stats`
+#: in Envoy's documentation at v1.35.0).
+_REQUESTS = 'envoy_cluster_upstream_rq'
+_REQUEST_TIME = 'envoy_cluster_upstream_rq_time'
+
+#: A response that is an error: a `5xx` other than `501`, which an
+#: application answers to a call it does not implement and which is no
+#: failure to serve (declarative/workloads.md §1).
+_SERVER_ERROR = ('envoy_response_code=~"5.."', 'envoy_response_code!="501"')
+
+
+def _route_errors(window: dt.timedelta) -> str:
+    """The errors each route's cluster answered over the window, of each Envoy whose count of the cluster's requests was read at the window's start, summed; and a series of 0 for each route Envoy counts requests of.
+
+    The window is held as `_gate_errors` holds a slow counter, since a count
+    read again after a gap in Envoy's scrape would read whole as errors within
+    the window, as a gap across a loss of the home uplink would. It is held to
+    the cluster's count of every request rather than to the code's own series,
+    which starts at the first response that carries the code: the one exists
+    from the cluster's creation, so a code's first error on an Envoy is read.
+    What the hold gives up is a new cluster's errors in its first window, and
+    errors inside a gap longer than the window.
+    """
+    errors = series(_REQUESTS, *ROUTES, *_SERVER_ERROR, job=CILIUM_ENVOY_JOB)
+    counted = series(f'{_REQUESTS}_total', *ROUTES, job=CILIUM_ENVOY_JOB)
+    over = conventions.duration(window)
+    return (
+        f'sum by ({_CLUSTER}) (increase({errors}[{over}]) and ignoring (envoy_response_code) ({counted} offset {over}))'
+        f' or (0 * sum by ({_CLUSTER}) ({counted}))'
+    )
+
+
+def _latency(window: dt.timedelta, by: str, *matchers: str) -> str:
+    """The 99th percentile of the upstream time of the clusters `matchers` select, per `by`, in seconds; 0 where the window holds no request.
+
+    A percentile over a window with no request has no observation to take,
+    so where Envoy publishes a cluster's histogram the reading stands at 0
+    rather than at no value, which the gate would read as unread. The 0
+    stands on the same selection as the percentile, so a matcher that selects
+    no cluster reads as no value, never as 0.
+    """
+    over = conventions.duration(window)
+    buckets = series(f'{_REQUEST_TIME}_bucket', *matchers, job=CILIUM_ENVOY_JOB)
+    counts = series(f'{_REQUEST_TIME}_count', *matchers, job=CILIUM_ENVOY_JOB)
+    grouped = f'sum by ({by}, le)' if by else 'sum by (le)'
+    published = f'sum by ({by})' if by else 'sum'
+    return (
+        f'(histogram_quantile(0.99, {grouped} (rate({buckets}[{over}]))) / 1000 >= 0) or (0 * {published} ({counts}))'
+    )
+
+
+#: The bound a route of single requests and answers is held to, and the gate's
+#: check, each stated in its own item of cluster/migration.md §0 rule 6.
+_ANSWERED = 'within 1 s at the 99th percentile over every 5 minutes'
+_CHECKED = 'within 1 s at the 99th percentile in every 5 minutes'
+
+
 def _workloads() -> tuple[Reading, ...]:
     container = tuple(_CONTAINER.split(', '))
     return (
@@ -1347,6 +1479,146 @@ def _workloads() -> tuple[Reading, ...]:
             ),
             note="Every Envoy's count of the checks whose call to the portal failed, summed.",
         ),
+        Reading(
+            name='route_errors',
+            window=_FIVE,
+            compute=_route_errors,
+            unit='short',
+            title="Errors of each route's backend",
+            resource=Resource.WORKLOADS,
+            per=(_CLUSTER,),
+            # A spell of errors up to 5 minutes long, `lasting` less the
+            # window: a rollout that replaces a backend's one pod, as the
+            # gate's check's does.
+            budget=Budget(
+                limit=0,
+                bound=Bound.AT_MOST,
+                stated='no error of a route',
+                source=_GATE,
+                scope='',
+                glitch=Glitch(
+                    lasting=_TEN,
+                    apart=_GLITCHES_APART,
+                    stated='for at most 10 minutes at a stretch and at most once in any 2 hours',
+                ),
+            ),
+            note=(
+                "Each application's route, by the cluster Envoy forwards it to: its responses that are a 5xx other "
+                'than 501, summed over every Envoy, and a series of 0 for each route Envoy counts requests of.'
+            ),
+        ),
+        Reading(
+            name='route_seconds',
+            window=_FIVE,
+            compute=lambda window: _latency(window, _CLUSTER, *ROUTES),
+            unit='s',
+            title="Each route's backend, p99",
+            resource=Resource.WORKLOADS,
+            per=(_CLUSTER,),
+            # A spell of slow answers up to 5 minutes long, `lasting` less the
+            # window: a window whose few requests held one slow one.
+            budget=Budget(
+                limit=1,
+                bound=Bound.AT_MOST,
+                stated=_ANSWERED,
+                source=_GATE,
+                scope=HELD_OPEN,
+                glitch=Glitch(
+                    lasting=_TEN,
+                    apart=_GLITCHES_APART,
+                    stated='for at most 10 minutes at a stretch and at most once in any 2 hours',
+                ),
+            ),
+            inputs_kept=False,
+            note=(
+                "Each application's route, by the cluster Envoy forwards it to: the 99th percentile of the time to "
+                "the backend's answer, 0 where no request came. The budget binds every route but one that holds a "
+                'request open, whose line here is the wait for news.'
+            ),
+        ),
+        Reading(
+            name='gate_check_seconds',
+            window=_FIVE,
+            compute=lambda window: _latency(window, '', *EXTERNAL_AUTH),
+            unit='s',
+            title="The gate's ExternalAuth check, p99",
+            resource=Resource.WORKLOADS,
+            per=(),
+            # A spell of slow checks up to 5 minutes long, `lasting` less the
+            # window: the first checks after the portal's `Recreate` rollout.
+            budget=Budget(
+                limit=1,
+                bound=Bound.AT_MOST,
+                stated=_CHECKED,
+                source=_GATE,
+                scope='',
+                glitch=Glitch(
+                    lasting=_TEN,
+                    apart=_GLITCHES_APART,
+                    stated='for at most 10 minutes at a stretch and at most once in any 2 hours',
+                ),
+            ),
+            inputs_kept=False,
+            note=(
+                "Every Envoy's checks of the gate together: the 99th percentile of the time to the portal's answer, "
+                '0 where no check came.'
+            ),
+        ),
+    )
+
+
+# -- The portal -------------------------------------------------------------------
+
+#: The checks of the gate Envoy counts by their outcome: allowed, and refused,
+#: under the connection manager's scope, `http.<prefix>.ext_authz.ok` and
+#: `.denied` (`source/extensions/filters/http/ext_authz/ext_authz.cc` at Envoy
+#: v1.35.0). A check that failed is `_GATE_ERRORS`.
+_GATE_OUTCOMES = (('ok', 'envoy_http_ext_authz_ok'), ('denied', 'envoy_http_ext_authz_denied'))
+
+
+def _gate_checks(window: dt.timedelta) -> str:
+    """The gate's checks per second over the window, by outcome, summed over every Envoy and listener."""
+    over = conventions.duration(window)
+    return ' or '.join(
+        f'label_replace(sum(rate({series(metric, job=CILIUM_ENVOY_JOB)}[{over}])), "outcome", "{outcome}", "", "")'
+        for outcome, metric in _GATE_OUTCOMES
+    )
+
+
+def _portal() -> tuple[Reading, ...]:
+    return (
+        Reading(
+            name='gate_checks',
+            window=_FIVE,
+            compute=_gate_checks,
+            unit='reqps',
+            title="The gate's checks, by outcome",
+            resource=Resource.PORTAL,
+            per=('outcome',),
+            note="Allowed and refused; a check whose call to the portal failed is the Workloads row's errors.",
+        ),
+        Reading(
+            name='gated_requests',
+            window=_FIVE,
+            compute=lambda window: _rate(f'{_REQUESTS}_total', _CLUSTER, window, *ROUTES, job=CILIUM_ENVOY_JOB),
+            unit='reqps',
+            title='Requests to each route, gated or not',
+            resource=Resource.PORTAL,
+            per=(_CLUSTER,),
+            note="Every application's route, by the cluster Envoy forwards it to, the gated ones among them.",
+        ),
+        Reading(
+            # Each is one hash of a password the portal computed: a sign-in,
+            # or a Basic check its cache did not hold.
+            name='portal_verifications',
+            window=_FIVE,
+            compute=lambda window: f'60 * {_rate("authelia_authn", "success", window, job=AUTHELIA_JOB)}',
+            unit='short',
+            title='Password verifications per minute',
+            resource=Resource.PORTAL,
+            per=('success',),
+            note="The portal's first-factor verifications, by success: its sign-ins and the Basic checks its cache missed.",
+        ),
     )
 
 
@@ -1381,5 +1653,6 @@ READINGS: Sequence[Reading] = (
     *_network(),
     *_load_classes(),
     *_workloads(),
+    *_portal(),
     *_api_server(),
 )

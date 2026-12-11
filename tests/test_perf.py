@@ -1188,6 +1188,10 @@ def _line_of(sample: _Sample, leading: str, at_ms: int) -> str:
     return f'{name}{{{leading}{"," if own else ""}{own}}} {value:g} {at_ms}'
 
 
+#: The cluster of the scene's one route, as Envoy names it.
+ROUTE_CLUSTER = f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-internet-gw/app_web_8080'
+
+
 #: The scene's pods, by name, each with whether it is unscheduled over the
 #: scrape interval ending `seconds` into the scene: one scheduled throughout.
 STEADY: Mapping[str, Callable[[int], bool]] = {'steady': lambda _s: False}
@@ -1200,7 +1204,9 @@ def scene(
 
     Beside them, the workloads' series as a cluster at rest publishes them:
     one container that never restarts, one Deployment at its replicas, and
-    an Envoy that counts no error of the gate's check.
+    an Envoy that counts no error of the gate's check and no request of one
+    route; and the records of the routes' and the gate's check's time, whose
+    inputs the history does not keep, at 0, as no request reads.
     """
     members = members or {}
     step = int(SCRAPE_INTERVAL.total_seconds())
@@ -1277,6 +1283,9 @@ def scene(
         f'kube_deployment_spec_replicas{{{ksm},deployment="steady"}} 1',
         f'kube_deployment_status_replicas_ready{{{ksm},deployment="steady"}} 1',
         f'envoy_http_ext_authz_error{{job="{CILIUM_ENVOY_JOB}",envoy_http_conn_manager_prefix="ingress"}} 0',
+        f'envoy_cluster_upstream_rq_total{{job="{CILIUM_ENVOY_JOB}",envoy_cluster_name="{ROUTE_CLUSTER}"}} 0',
+        f'{_reading("route_seconds").record}{{envoy_cluster_name="{ROUTE_CLUSTER}"}} 0',
+        f'{_reading("gate_check_seconds").record} 0',
     )
     for seconds in range(0, until * 60 + 1, step):
         lines.extend(f'{line} {(G0 + seconds) * 1000}' for line in at_rest)

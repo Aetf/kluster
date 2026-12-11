@@ -65,7 +65,7 @@ from kluster.components.monitoring import memory
 from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import bucket, templates
 from kluster.lib.k8s import Resources
-from kluster.lib.monitoring.jobs import CILIUM_ENVOY_JOB, ETCD_JOB
+from kluster.lib.monitoring.jobs import AUTHELIA_JOB, CILIUM_ENVOY_JOB, ETCD_JOB
 from kluster.lib.monitoring.vmsingle import VMSINGLE_PORT, vmsingle_workload
 
 __all__ = (
@@ -261,9 +261,11 @@ class Kept:
 #: series -- and what a reading attributes them by: a pod's node, its requests
 #: and limits, its phase, and whether it is scheduled; beside the workloads'
 #: state the per-wave gate reads, a container's restarts and its last
-#: termination, each workload's replicas asked for and ready, and the errors
-#: of the gate's ExternalAuth check. A reading is a query over these, so a
-#: reading defined later is computed over every period on record.
+#: termination, each workload's replicas asked for and ready, the outcomes of
+#: the gate's ExternalAuth check, and each cluster's requests at Envoy by
+#: their code; and the portal's password verifications. A reading is a query
+#: over these, so a reading defined later is computed over every period on
+#: record.
 HISTORY_CLASS: tuple[Kept, ...] = (
     Kept(
         'node_cpu_seconds_total|node_pressure_.*|node_memory_(MemAvailable|MemTotal|Dirty|Writeback)_bytes'
@@ -284,7 +286,11 @@ HISTORY_CLASS: tuple[Kept, ...] = (
         '|statefulset_status_replicas_ready|daemonset_status_desired_number_scheduled|daemonset_status_number_ready)'
     ),
     Kept('apiserver_request_total|apiserver_current_inflight_requests'),
-    Kept('envoy_http_ext_authz_error', job=CILIUM_ENVOY_JOB),
+    Kept(
+        'envoy_http_ext_authz_(error|ok|denied)|envoy_cluster_upstream_rq|envoy_cluster_upstream_rq_total',
+        job=CILIUM_ENVOY_JOB,
+    ),
+    Kept('authelia_authn', job=AUTHELIA_JOB),
     Kept('|'.join(['kluster:.*', *(f'{namespace}_.*' for namespace in conventions.OCI_PULLED_METRICS)])),
 )
 

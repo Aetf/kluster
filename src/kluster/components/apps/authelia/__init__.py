@@ -177,6 +177,7 @@ from kluster.lib.k8s import (
     restricted_pod,
     sealed_value,
 )
+from kluster.lib.monitoring.jobs import AUTHELIA_JOB
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -396,13 +397,13 @@ _EVENTS = conventions.duration(EVENT_WINDOW)
 #: The server's metrics, the scrape of them and the alerts that read them
 #: (the module's docstring, under the server's own metrics).
 METRICS = Metrics(
-    job=NAME,
+    job=AUTHELIA_JOB,
     pods=LABELS,
     port=_METRICS_PORT,
     alerts=(
         AlertRule(
             alert='PortalServerErrors',
-            expr=f'sum(increase(authelia_request{{job="{NAME}", code=~"5.."}}[{_EVENTS}])) > 0',
+            expr=f'sum(increase(authelia_request{{job="{AUTHELIA_JOB}", code=~"5.."}}[{_EVENTS}])) > 0',
             tier=Tier.ROUTINE,
             summary='The portal answered a server error: a panic, or an OpenID Connect sign-in that failed',
             playbook=_METRICS_PLAYBOOK,
@@ -410,7 +411,7 @@ METRICS = Metrics(
         AlertRule(
             alert='PortalSignInFailures',
             expr=(
-                f'sum(increase(authelia_authn{{job="{NAME}", success="false"}}[{conventions.duration(FIND_TIME)}]))'
+                f'sum(increase(authelia_authn{{job="{AUTHELIA_JOB}", success="false"}}[{conventions.duration(FIND_TIME)}]))'
                 f' > {MAX_RETRIES}'
             ),
             tier=Tier.ROUTINE,
@@ -419,7 +420,7 @@ METRICS = Metrics(
         ),
         AlertRule(
             alert='PortalSecondFactorFailed',
-            expr=f'sum(increase(authelia_authn_second_factor{{job="{NAME}", success="false"}}[{_EVENTS}])) > 0',
+            expr=f'sum(increase(authelia_authn_second_factor{{job="{AUTHELIA_JOB}", success="false"}}[{_EVENTS}])) > 0',
             tier=Tier.ROUTINE,
             summary='A correct password was followed by a wrong second factor',
             playbook=_METRICS_PLAYBOOK,

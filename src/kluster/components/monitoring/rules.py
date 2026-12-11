@@ -54,11 +54,13 @@ whether one a chart bump brings in needs watching is the bump's review to say
 (operations.md §1).
 
 **Every application's container, every Deployment, StatefulSet and
-DaemonSet, and the gate's ExternalAuth check are watched by the workload
-family**, whatever program or chart declares them: the SLO alerts over the
-readings of `readings.Resource.WORKLOADS`, each at the budget rule 6 holds a
-wave to, so what stops a wave alerts between waves at the same bound. Each
-names operations.md §13.
+DaemonSet, every application's route at the front door and the gate's
+ExternalAuth check are watched by the workload family**, whatever program or
+chart declares them: the SLO alerts over the readings of
+`readings.Resource.WORKLOADS`, each at the budget rule 6 holds a wave to, so
+what stops a wave alerts between waves at the same bound. Each names
+operations.md §13. The portal's readings (`readings.Resource.PORTAL`) are
+recorded and drawn, and carry no alert.
 
 **Every scrape job some alerting rule reads is watched by the scrape-target
 family** (`rule_groups`): a rule that reads no series evaluates over none and
@@ -408,10 +410,10 @@ _QUORUM_LOST = f'sum({_HAS_LEADER}) < {_QUORUM}'
 
 #: The alerts over the readings, by the resource whose readings they read
 #: (Aetf/kluster-ops#790 §5). `urgent` for the alerts the operator ruled must
-#: be acted on within minutes, which cluster/architecture.md §4.3 lists, and
-#: `routine` for every other. The gate's check errors are held for the
-#: glitch their budget passes, so a rollout of the portal that stays inside it
-#: does not fire.
+#: be acted on within minutes (cluster/architecture.md §4.3), and
+#: `routine` for every other. An alert whose budget passes a glitch, the gate's
+#: check's errors and latency and each route's, is held for the glitch, so a
+#: spell that stays inside it does not fire.
 SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
     {
         Resource.ETCD: (
@@ -473,6 +475,30 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 tier=Tier.URGENT,
                 summary="The gate's ExternalAuth check is failing to reach the portal",
                 section='13.4',
+                pending=_TEN,
+            ),
+            slo(
+                _reading('gate_check_seconds', _FIVE),
+                alert='GateCheckSlow',
+                tier=Tier.ROUTINE,
+                summary="The gate's ExternalAuth check is answered slower than 1 s at the 99th percentile",
+                section='13.5',
+                pending=_TEN,
+            ),
+            slo(
+                _reading('route_errors', _FIVE),
+                alert='RouteErrors',
+                tier=Tier.URGENT,
+                summary='A route at the front door is answering server errors',
+                section='13.6',
+                pending=_TEN,
+            ),
+            slo(
+                _reading('route_seconds', _FIVE),
+                alert='RouteSlow',
+                tier=Tier.ROUTINE,
+                summary='A route at the front door is answered slower than 1 s at the 99th percentile',
+                section='13.7',
                 pending=_TEN,
             ),
         ),

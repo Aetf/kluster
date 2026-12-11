@@ -159,8 +159,9 @@ classes its objects fall into (§1.2):
     days. The *history* store is a second vmsingle the component
     declares, kept for good, and written only the series that measure
     what a node, etcd or a container consumes and how long an operation
-    of etcd or the API server takes, and the workloads' state the
-    per-wave gate reads, beside the recording rules under
+    of etcd or the API server takes, the workloads' state the
+    per-wave gate reads, each route's requests at Envoy and the
+    portal's password verifications, beside the recording rules under
     `kluster:` and OCI's volume and VNIC series. vmagent writes that class
     to it through a second remote write, and vmalert writes its
     recording rules through vmagent, so they reach both stores the same
@@ -289,8 +290,18 @@ classes its objects fall into (§1.2):
     whole window for an absence of what the reading counts. A reading
     with no budget is a diagnostic (cluster/nodes.md §1), recorded,
     drawn and printed beside its baseline, and stopping nothing: etcd's
-    readings, the boot volume's and OCI's, CPU and I/O pressure, and the
-    network's. Every
+    readings, the boot volume's and OCI's, CPU and I/O pressure, the
+    network's, and the portal's. **The front door is read per route at
+    Envoy**, by the cluster each route forwards to: its errors, a `5xx`
+    other than `501`, and the 99th percentile of its time to the
+    backend's answer, each budgeted by rule 6's routes item; beside them,
+    the same percentile of the gate's check is budgeted by its workload
+    item. The latency binds a route of single requests and answers, and
+    leaves out one whose row in `conventions.routes.EXPOSURES` says it
+    holds a request open. A cluster is selected by the name Cilium gives
+    a route's backend and an ExternalAuth backend. The one selection by
+    an application is a held-open route's: by the namespace of its
+    Service, which is its application's key in `EXPOSURES`. Every
     selector names its scrape job and `cluster=""`: the history holds
     the legacy cluster's series too, under `cluster="legacy"`, which
     a sum by node, pod or namespace would otherwise add to this
@@ -315,12 +326,13 @@ classes its objects fall into (§1.2):
     of etcd's members have a
     leader to make a quorum, which is the control plane's objective
     breached, and `routine` for one member without one
-    ([operations.md](../operations.md) §8.1, §8.2). The
-    two readings whose inputs the history does not keep are drawn from
-    their records: the API server's request latency, whose histogram is
-    the largest family the store holds, and each node's paths to every
-    other, which read the Cilium agent's health probes of every node's
-    host and the agent's `up`. The load classes are nodes.md
+    ([operations.md](../operations.md) §8.1, §8.2). A
+    reading whose inputs the history does not keep is drawn from its
+    record: the API server's request latency, whose histogram is the
+    largest family the store holds; each node's paths to every other,
+    which read the Cilium agent's health probes of every node's host and
+    the agent's `up`; and the routes' and the gate's check's latency,
+    which read Envoy's histogram of every cluster. The load classes are nodes.md
     §1.1's, read where its table reads them, and carry no budget: the
     control-plane slice is etcd's own series and the API server's, the
     controller manager's and the scheduler's pods; the pods class is
@@ -371,8 +383,10 @@ classes its objects fall into (§1.2):
     alerts that read it. A scrape is declared with what reads it, alerts
     or the readings of `kluster.lib.monitoring.readings`: it keeps only
     the metrics they read under its job, and one that nothing reads is
-    refused. The job they read is watched beside the alerts, so nothing
-    here names an application. **What vmagent scrapes is
+    refused. The job they read is watched beside the alerts, so no
+    alert here reads an application's job; a reading may, as the
+    portal's read Authelia's, and adds no job to watch, which only an
+    alert does. **What vmagent scrapes is
     held to what the store keeps.** Every job is scraped every 30 s.
     The chart's kubelet scrapes, the per-container metrics among them,
     label a series with its node's name and none of the node's labels:
@@ -444,10 +458,10 @@ classes its objects fall into (§1.2):
     whether one a chart bump brings in needs watching is the bump's
     review to say (operations.md §1).
     **Every application's container, every Deployment, StatefulSet and
-    DaemonSet, and the gate's ExternalAuth check, are watched by the
-    workload family** (operations.md §13), whatever program or chart
+    DaemonSet, every application's route and the gate's ExternalAuth
+    check, are watched by the workload family** (operations.md §13), whatever program or chart
     declares them: an SLO alert over each of the workloads' readings,
-    whose budgets are cluster/migration.md §0 rule 6's workload bounds,
+    whose budgets are cluster/migration.md §0 rule 6's route and workload bounds,
     so what stops a wave alerts between waves at the same bound.
     `ContainerRestartLoop` fires for a container of an application, in a
     namespace outside the platform's, that restarted twice within 2
@@ -458,10 +472,13 @@ classes its objects fall into (§1.2):
     short of its ready replicas at every sample of a Deployment's
     default progress deadline, so a step of a rollout that is making
     progress does not raise it. `GateCheckErrors` fires for errors of
-    the gate's check that every Envoy counts, held for the glitch the
-    bound passes, so the portal's own rollout does not raise it. The
-    history store keeps every series these read, so `perf gate` reads
-    each over a soak.
+    the gate's check that every Envoy counts, and `RouteErrors` for a
+    route's; `GateCheckSlow` and `RouteSlow` fire for the gate's check,
+    and for a route of single requests and answers, answered slower
+    than 1 s at the 99th percentile. Each is held for the glitch its
+    bound passes, so a rollout of the portal or of a route's backend,
+    or a lone slow window, does not raise it. The history store keeps every series these
+    read, or a latency's record, so `perf gate` reads each over a soak.
     **Every scrape job an alert reads is watched by the scrape-target
     family** (operations.md §6.4): a job that reports nothing leaves
     each alert that reads it evaluating over no series, silent rather
@@ -1254,6 +1271,9 @@ All decided behavior from architecture.md §3, expressed as config:
     not refused (operations.md §10.2). So a Cilium upgrade
     regressing to fail-open alerts instead of silently exposing every
     gated app, and Cilium bumps merge only with the canary green.
+    The gate's check is held to rule 6's bounds on it
+    ([cluster/migration.md](../cluster/migration.md) §0), its errors and
+    its latency, and the workload family alerts on both (§1 item 6).
     (Per-app fallback auth layers were considered and rejected: N app
     configs guarding against one mechanism's failure is the wrong
     layer — harden and monitor the mechanism.) Apps with
