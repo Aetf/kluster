@@ -84,7 +84,7 @@ wave's gate judges them (cluster/migration.md §0 rule 6).
 | --- | --- | --- |
 | Interactive | a person waiting on a page, a sign-in or an app | the route answers at the front door without a spell of errors longer than 10 minutes, and without a second spell within 2 hours; a route of single requests and answers also answers within 1 s at the 99th percentile over 5 minutes, but for a spell past it of at most 10 minutes, at most once in any 2 hours |
 | Retrying client | a device or a server that retries on its own | reachable within its retry interval: no loss longer than an hour |
-| Scored by a third party | the network that scores the client | online and answering as that network scores it |
+| Scored by a third party | the network that scores the client | time online, with no outage longer than about an hour, and the network's test of its port answered while online |
 | Durability and freshness | a restore, and the person who needs one | a backup no older than its period allows, and a restore that works: the backup-freshness and scheduled-job families' bounds, a backup stale at one and a half periods (cluster/storage.md §5) |
 | Mail | a person waiting for a message | an accepted message reaches its recipient within 5 minutes |
 | Alerting | the operator | an urgent alert reaches the phone within minutes |
