@@ -100,7 +100,7 @@ HATH = 'hath'
 #: hath's stage, the migration's layer of its component: the warm pass, which
 #: copies the legacy client's cache while the legacy client serves, is not
 #: waited for, and leaves the client at zero (rfc-008 §5.4).
-HATH_STAGE = Stage('warm', final=False)
+HATH_STAGE = Stage('warm-2', final=False)
 
 #: The devices the NAS's syncthing instance drops from the configuration it
 #: keeps: the legacy cloud replica, `Aetf-Arch-VPS`, which goes with Wave A2
