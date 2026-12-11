@@ -55,6 +55,7 @@ from kluster import conventions
 from kluster.components.monitoring import stores
 from kluster.lib import Refused, pulumi_cli, stack_addresses, stack_environment
 from kluster.lib.monitoring.jobs import (
+    APISERVER_JOB,
     CILIUM_ENVOY_JOB,
     ETCD_JOB,
     KUBE_STATE_METRICS_JOB,
@@ -887,18 +888,22 @@ def _fed(reading: Reading) -> bool:
 def test_a_recorded_period_is_read_by_every_reading_of_what_the_design_records(
     store: Store, api: cluster.Kubectl, tmp_path: Path
 ) -> None:
-    """Each reading of the recorded files and of etcd, from its own expression, has a series on every control plane."""
+    """Each reading of the recorded files and of etcd, from its own expression, has a series on every control plane.
+
+    A reading of the cluster as a whole, with no node, has its one series.
+    """
     path = tmp_path / 'recording'
     _ = recording(path, dt.timedelta(minutes=20), StandIns(Clock()))
     _ = history.import_file(path, api)
     store.flushed()
     fed = [reading for reading in READINGS if _fed(reading)]
     found = {
-        reading.name: sorted({str(row['metric'].get('node')) for row in store.query(reading.expr, READ_AT)})
+        reading.name: sorted({str(row['metric'].get('node', '-')) for row in store.query(reading.expr, READ_AT)})
         for reading in fed
     }
     nodes = sorted(node.name for node in NODES)
-    assert {name: on for name, on in found.items() if on != nodes} == {}
+    expected = {reading.name: nodes if 'node' in reading.per else ['-'] for reading in fed}
+    assert {name: on for name, on in found.items() if on != expected[name]} == {}
 
 
 def test_a_reading_of_a_recorded_period_is_the_rate_the_counters_grew_at(
@@ -1136,6 +1141,8 @@ class Member:
 
     fsync: Callable[[int], float] = lambda _s: FSYNC
     leader_changes: Callable[[int], int] = lambda _s: 0
+    led: Callable[[int], int] = lambda _s: 1
+    """Whether the member has a leader."""
     heartbeat_failures: Callable[[int], int] = lambda _s: 0
     connected: Callable[[int, str], int] = lambda _s, _peer: 1
     """Whether etcd holds its peer, by the peer's node, connected."""
@@ -1150,6 +1157,8 @@ class Member:
     """Bytes per second each way on the node's bond."""
     etcd: Callable[[int], bool] = lambda _s: True
     """Whether etcd's listener is scraped."""
+    answering: Callable[[int], bool] = lambda _s: True
+    """Whether the node's API server answers its scrape."""
     exporter: Callable[[int], bool] = lambda _s: True
     """Whether the node exporter is scraped."""
 
@@ -1225,6 +1234,7 @@ def scene(
                 *_observed(counters, 'etcd_server_apply_duration_seconds', fsyncs, 0.002, APPLY_BUCKETS),
                 ('etcd_disk_wal_write_bytes_total', '', counters.grow('wal', 1000.0 * step)),
                 ('etcd_server_leader_changes_seen_total', '', counters.grow('leader', member.leader_changes(seconds))),
+                ('etcd_server_has_leader', '', member.led(seconds)),
                 (
                     'etcd_server_heartbeat_send_failures_total',
                     '',
@@ -1264,6 +1274,8 @@ def scene(
                 lines.extend(_line_of(sample, f'job="{ETCD_JOB}",{at}', at_ms) for sample in etcd)
             if member.exporter(seconds):
                 lines.extend(_line_of(sample, f'job="{NODE_EXPORTER_JOB}",{at}', at_ms) for sample in exporter)
+            server = f'job="{APISERVER_JOB}",instance="{node.name}:6443"'
+            lines.append(_line_of(('up', '', int(member.answering(seconds))), server, at_ms))
             lines.append(
                 _line_of((f'{conventions.OCI_BLOCKSTORE_METRICS}_VolumeThrottledIOs', 'volume="boot"', 0), at, at_ms)
             )
@@ -1306,12 +1318,17 @@ def _span(minutes: tuple[int, int]) -> gate.Interval:
     return gate.Interval(_when(minutes[0]), _when(minutes[1]))
 
 
-def _arguments(window: tuple[int, int] = WINDOW, exclude: Sequence[tuple[int, int]] = (EXCLUDED,)) -> gate.Arguments:
+def _arguments(
+    window: tuple[int, int] = WINDOW,
+    exclude: Sequence[tuple[int, int]] = (EXCLUDED,),
+    uplink_down: Sequence[tuple[int, int]] = (),
+) -> gate.Arguments:
     return gate.Arguments(
         window=_span(window),
         exclude=tuple(_span(excluded) for excluded in exclude),
         baseline=_span(BASELINE),
         baseline_exclude=(),
+        uplink_down=tuple(_span(spell) for spell in uplink_down),
     )
 
 
@@ -1357,9 +1374,10 @@ def _judged(
     exclude: Sequence[tuple[int, int]] = (EXCLUDED,),
     pods: Mapping[str, Callable[[int], bool]] = STEADY,
     readings: Sequence[Reading] = READINGS,
+    uplink_down: Sequence[tuple[int, int]] = (),
 ) -> gate.Judged:
-    """The gate's run of `readings` over `window` less `exclude`, of a scene that runs past the window's end, `members` changed."""
-    arguments = _arguments(window, exclude)
+    """The gate's run of `readings` over `window` less `exclude` and `uplink_down`, of a scene that runs past the window's end, `members` changed."""
+    arguments = _arguments(window, exclude, uplink_down)
     _written(store, scene(window[1] + 5, members, pods))
     return gate.judge(arguments, api, now=_now(arguments), readings=readings)
 
@@ -1380,12 +1398,13 @@ def _between(start: float, end: float) -> Callable[[int], bool]:
 
 def test_the_printed_command_line_reads_back_as_the_run_it_records() -> None:
     """A wave's issue records the first line, and the next wave's baseline is read from it."""
-    arguments = _arguments()
+    arguments = _arguments(uplink_down=(UPLINK_DOWN,))
     words = str(arguments).split()[2:]
     args = cli.build_parser().parse_args(['gate', *words])
-    assert (args.window, tuple(args.exclude), args.baseline) == (
+    assert (args.window, tuple(args.exclude), tuple(args.uplink_down), args.baseline) == (
         arguments.window,
         arguments.exclude,
+        arguments.uplink_down,
         arguments.baseline,
     )
 
@@ -1417,6 +1436,94 @@ def test_a_peak_inside_an_exclusion_breaches_no_budget(store: Store, proxied: Pr
     peak = _between(start, end)
     judged = _judged(store, proxied, {'cp1': Member(memory_stalled=lambda s: 0.5 if peak(s) else 0.0)})
     assert _failed(judged) == set()
+
+
+def _leaderless(gone: Callable[[int], bool]) -> Member:
+    return Member(led=lambda s: int(not gone(s)))
+
+
+def _unscraped(gone: Callable[[int], bool]) -> Member:
+    return Member(etcd=lambda s: not gone(s))
+
+
+@pytest.mark.parametrize(
+    ('lost', 'how', 'verdict'),
+    [
+        (('cp2',), _leaderless, gate.Verdict.HELD),
+        (('cp2', 'cp3'), _leaderless, gate.Verdict.BREACHED),
+        (('cp2', 'cp3'), _unscraped, gate.Verdict.BREACHED),
+    ],
+    ids=['one-member', 'two-members', 'two-members-unscraped'],
+)
+def test_quorum_is_judged_through_an_excluded_peak(
+    store: Store,
+    proxied: Proxied,
+    lost: Sequence[str],
+    how: Callable[[Callable[[int], bool]], Member],
+    verdict: gate.Verdict,
+) -> None:
+    """Members without a leader, or unscraped, for two minutes inside the excluded peak: one leaves a quorum, two do not, and the peak suspends neither.
+
+    A member that is not read counts as one without a leader. Where no member
+    is read at all, a scrape interval is none of the window, so a silence of
+    every member is no value rather than quorum lost (the uplink's case below).
+    """
+    gone = _between(275, 277)
+    quorum = _reading('etcd_quorum')
+    members = {node: how(gone) for node in lost}
+    judged = _judged(store, proxied, members, readings=[quorum])
+    assert _line(judged, quorum.record, '-').verdict is verdict
+
+
+#: A spell of the home uplink down inside the window, outside its excluded
+#: peak: ten minutes in which the scraper reads every API server's `up` as 0
+#: and no member of etcd, longer than the quorum's window and a gap read across.
+UPLINK_DOWN = (200, 210)
+
+
+@pytest.mark.parametrize(
+    ('recorded_as', 'verdicts'),
+    [
+        ('uplink-down', {'etcd_quorum': gate.Verdict.HELD, 'apiserver_answering': gate.Verdict.HELD}),
+        ('peak', {'etcd_quorum': gate.Verdict.UNREAD, 'apiserver_answering': gate.Verdict.BREACHED}),
+    ],
+    ids=['uplink-down', 'peak'],
+)
+def test_the_control_planes_lines_leave_out_a_spell_of_the_uplink_down_and_read_through_a_peak(
+    store: Store, proxied: Proxied, recorded_as: str, verdicts: Mapping[str, gate.Verdict]
+) -> None:
+    """The scraper's blind spell read as a spell of the uplink down decides nothing; read as a peak, it fails both lines."""
+    blind = _between(*UPLINK_DOWN)
+    members = {node.name: Member(etcd=lambda s: not blind(s), answering=lambda s: not blind(s)) for node in NODES}
+    readings = [_reading(name) for name in verdicts]
+    if recorded_as == 'uplink-down':
+        judged = _judged(store, proxied, members, readings=readings, uplink_down=(UPLINK_DOWN,))
+    else:
+        judged = _judged(store, proxied, members, readings=readings, exclude=(EXCLUDED, UPLINK_DOWN))
+    assert {reading.name: _line(judged, reading.record, '-').verdict for reading in readings} == verdicts
+
+
+#: When each of three API servers misses its scrapes, in seconds from `T0`:
+#: one at a time, and then every one of them at the same scrape.
+UNANSWERED: Mapping[str, Callable[[int], bool]] = {
+    'a': lambda s: 2 * 60 < s <= 4 * 60 or s == 14 * 60,
+    'b': lambda s: 5 * 60 < s <= 7 * 60 or s == 14 * 60,
+    'c': lambda s: 8 * 60 < s <= 10 * 60 or s == 14 * 60,
+}
+
+
+@pytest.mark.parametrize(('minutes', 'expected'), [(12, 1.0), (16, 0.0), (20, 1.0)])
+def test_an_api_server_answers_while_any_one_of_them_does(store: Store, minutes: int, expected: float) -> None:
+    """Each server misses scrapes of its own and the reading holds; the five minutes that hold the one scrape none answered read 0."""
+    step = int(SCRAPE_INTERVAL.total_seconds())
+    lines = [
+        f'up{{job="{APISERVER_JOB}",instance="{server}"}} {int(not down(seconds))} {(T0 + seconds) * 1000}'
+        for server, down in UNANSWERED.items()
+        for seconds in range(0, 20 * 60 + 1, step)
+    ]
+    _written(store, lines)
+    (row,) = store.query(_reading('apiserver_answering').expr, T0 + minutes * 60)
+    assert float(row['value'][1]) == expected
 
 
 #: A budget of none of what a reading counts over the whole of each stretch.
@@ -1623,9 +1730,10 @@ class _Unreachable:
     ('arguments', 'now', 'refusal'),
     [
         (_arguments(), _now(_arguments()) - dt.timedelta(seconds=1), 'not every series of it has landed'),
-        (_arguments(exclude=((500, 510),)), _now(_arguments()), 'does not overlap'),
+        (_arguments(exclude=((500, 510),)), _now(_arguments()), '--exclude .* does not overlap'),
+        (_arguments(uplink_down=((500, 510),)), _now(_arguments()), '--uplink-down .* does not overlap'),
     ],
-    ids=['before-oci-lands', 'exclusion-off-the-window'],
+    ids=['before-oci-lands', 'exclusion-off-the-window', 'uplink-spell-off-the-window'],
 )
 def test_a_run_the_gate_cannot_judge_is_refused_before_any_query(
     arguments: gate.Arguments, now: dt.datetime, refusal: str

@@ -62,9 +62,9 @@ SOURCE = 'peak-recorder'
 REGION_LABEL = 'recorded_from'
 
 #: The families of etcd's the controlled reproduction sampled beside those a
-#: reading reads (Aetf/kluster-ops#785 §5): whether a member leads, whether it
-#: has a leader, and the applies it took too long over.
-SAMPLER_FAMILIES = ('etcd_server_has_leader', 'etcd_server_is_leader', 'etcd_server_slow_apply_total')
+#: reading reads (Aetf/kluster-ops#785 §5): whether a member leads, and the
+#: applies it took too long over.
+SAMPLER_FAMILIES = ('etcd_server_is_leader', 'etcd_server_slow_apply_total')
 
 #: The etcd series the import reads to find where the cluster scraped a member
 #: (`perf.history`), kept whatever the readings read.

@@ -158,9 +158,9 @@ owns sequencing, data movement, and teardown.
     [declarative/workloads.md](../declarative/workloads.md) §1 gives the
     workloads and [nodes.md](nodes.md) §1 the control plane, the bounds
     below, and the moved applications' logs. The platform's own
-    readings, etcd's, the boot volume's, CPU and I/O pressure and the
-    network's, are diagnostics (nodes.md §1): each is recorded beside the
-    previous soak's value, and none stops a wave.
+    readings, etcd's but its quorum, the boot volume's, CPU and I/O
+    pressure and the network's, are diagnostics (nodes.md §1): each is
+    recorded beside the previous soak's value, and none stops a wave.
     -   **The window** runs from the wave's cut to the end of its soak
         (rfc-008 §5.9), less the peak windows the wave's issue records:
         another land's image pulls, a claim streamed through the API
@@ -221,9 +221,13 @@ owns sequencing, data movement, and teardown.
             quorum and an API server answering through the balancer at
             every moment, read over the whole window, its excluded
             peaks and planned stops included, since the objective holds
-            through them; and no deploy run of the wave failed on a
-            fault of the control plane, which the wave's issue records
-            with each failed run's cause.
+            through them: no moment without a quorum of etcd's members
+            that have a leader, and no moment without an API server
+            answering its scrape, which reads the servers rather than
+            the balancer, since no store holds the balancer's view; and
+            no deploy run of the wave failed on a fault of the control
+            plane, which the wave's issue records with each failed run's
+            cause.
         5.  **Memory**, on every control plane: available memory at
             least 1 GiB at its lowest; memory pressure (full) at most
             0.1 % in every 5 minutes.
@@ -250,8 +254,9 @@ owns sequencing, data movement, and teardown.
         decides nothing.
     -   **The bounds' reading is `perf gate`** (`kluster.scripts.perf.gate`),
         run once the soak has ended. It reads every reading over the
-        window from the history store, judges items 1, 2, 5 and 6, each
-        memory bound on every control plane and the route, workload and
+        window from the history store, judges items 1, 2, 5 and 6 and
+        item 4's quorum and API server answering, each memory bound on every
+        control plane and the route, workload, control-plane and
         scheduling bounds across the cluster, and prints each, and each
         diagnostic, beside the previous soak's value. A bound with no
         value on a control plane over part of the window, or a bound
@@ -265,11 +270,14 @@ owns sequencing, data movement, and teardown.
         memory and replicas, and from Envoy's: each route's responses
         by code and the time of its answers for item 1, and the
         ExternalAuth check's errors and the time of its answers for
-        item 2. Every bound it judges is one of
-        `kluster.lib.monitoring.readings`. Items 3 and 4 are read
-        beside it: the backups from their alerts and their databases,
-        and the control plane from etcd's own series and the API
-        servers' `up`, with the deploy runs the wave's issue records.
+        item 2. Item 4's quorum is read from each member's
+        `etcd_server_has_leader`, and its API server from the `up` of
+        the API servers' scrape. Every bound it judges is one of
+        `kluster.lib.monitoring.readings`. Item 3 and item 4's
+        deploy runs are read beside it: the backups from their alerts
+        and their databases, and the deploy runs from the record the
+        wave's issue holds, since a run's cause is the operator's
+        judgment and no store holds it.
         How each
         is read, and what the wave's issue records for it — the first
         land, the window, each excluded peak and planned stop, each

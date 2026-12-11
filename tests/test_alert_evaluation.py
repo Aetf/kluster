@@ -1908,7 +1908,8 @@ def etcd(group: Group) -> Iterator[Case]:
 
     A member's stall over a second raises `EtcdDiskStall` on it; one member
     without a leader raises the routine `EtcdNoLeader` on it, and two of the
-    three, which is quorum lost, the urgent one alone.
+    three, which is quorum lost, the urgent one alone. The quorum reads 1
+    while a member is without a leader, and 0 once two are.
     """
     until = _minutes(40)
     at = _minutes(20)
@@ -1946,6 +1947,7 @@ def etcd(group: Group) -> Iterator[Case]:
                 group.record('etcd_peer_round_trip_p99'),
                 [({'node': one, 'To': 'peer'}, _p99(0, 0.008)) for one in nodes],
             ),
+            Sample(at, group.record('etcd_quorum'), [({}, 1)]),
         ],
     )
     slow = _minutes(10)
@@ -1987,12 +1989,14 @@ def etcd(group: Group) -> Iterator[Case]:
                 group.record('etcd_heartbeat_send_failures'),
                 [(node(first), 10), *((node(one), 0) for one in nodes[1:])],
             ),
+            Sample(late, group.record('etcd_quorum'), [({}, 1)]),
         ],
     )
     yield Case(
         'two members of three turn slow',
         members(*nodes[:2], at_minute=slow),
         [Check(slow + _pending(lost) - MARGIN, lost['alert']), Check(fired, lost['alert'], [Alert(lost, {})])],
+        samples=[Sample(late, group.record('etcd_quorum'), [({}, 0)])],
     )
     yield Case(
         "the legacy cluster's members alone",
@@ -2589,12 +2593,14 @@ def load_classes(group: Group) -> Iterator[Case]:
 
 
 def api_server(group: Group) -> Iterator[Case]:
-    """Requests read by verb, a watch apart; and the legacy cluster's alone."""
+    """Requests read by verb, a watch apart, while one of two API servers answers its scrape; and the legacy cluster's alone."""
     until = _minutes(30)
     at = _minutes(20)
     start = dt.timedelta(0)
     labels = {JOB_LABEL: APISERVER_JOB, 'instance': '10.0.1.11:6443'}
     inputs = [
+        series('up', labels, {start: 1}, until),
+        series('up', {**labels, 'instance': '10.0.1.12:6443'}, {start: 0}, until),
         *_histogram(
             'apiserver_request_duration_seconds', {**labels, 'verb': 'GET'}, {start: _bucketed('0.128')}, until
         ),
@@ -2605,7 +2611,10 @@ def api_server(group: Group) -> Iterator[Case]:
     yield Case(
         'reads and a watch',
         inputs,
-        samples=[Sample(at, group.record('apiserver_request_p99'), [({'verb': 'GET'}, _p99(0.064, 0.128))])],
+        samples=[
+            Sample(at, group.record('apiserver_request_p99'), [({'verb': 'GET'}, _p99(0.064, 0.128))]),
+            Sample(at, group.record('apiserver_answering'), [({}, 1)]),
+        ],
     )
     yield Case("the legacy cluster's API server alone", _legacy(inputs), samples=_empty(group, at))
 

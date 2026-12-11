@@ -4,8 +4,16 @@ migration.md §0 rule 6 is the rule; `kluster.lib.monitoring.readings` holds
 every bound it reads and how each holds over a window, and this module copies
 none of them.
 
-**The window less its exclusions is a list of stretches** (`Period`): the
-window with every exclusion cut out of it, overlapping exclusions merged.
+**The window less its exclusions and its blind spells is a list of
+stretches** (`Period`): the window with each cut out of it, overlapping ones
+merged. An exclusion is a peak or a planned stop, load the cluster took on
+purpose (`--exclude`). A blind spell is a spell of the home uplink down
+(`--uplink-down`), in which the store holds nothing of the control plane
+while the scraper runs at the home site, where vmagent runs today: the API
+servers' `up` reads 0 and etcd's series go stale, whatever the control plane
+did. A budget that holds `throughout` (`readings.Budget.throughout`) is read
+through the exclusions and still leaves out the blind spells, which no line
+reads; so is the baseline it is printed beside.
 
 **A reading with no budget is printed as a diagnostic**, each of its series
 beside the baseline's, deciding nothing; so is each series of a budgeted
@@ -224,16 +232,18 @@ def interval(text: str) -> Interval:
 
 @dataclass(frozen=True)
 class Period:
-    """A window the gate reads: the window, and the peaks it excludes."""
+    """A window the gate reads: the window, the peaks and planned stops it excludes, and the spells it could not see the cluster in."""
 
     window: Interval
     exclusions: tuple[Interval, ...] = ()
+    blind: tuple[Interval, ...] = ()
+    """The spells of the home uplink down, which every budget leaves out, a `throughout` one's included."""
 
     def stretches(self) -> tuple[Interval, ...]:
-        """The window with every exclusion cut out of it."""
+        """The window with every exclusion and every blind spell cut out of it."""
         kept: list[Interval] = []
         start = self.window.start
-        for excluded in sorted(self.exclusions):
+        for excluded in sorted((*self.exclusions, *self.blind)):
             if excluded.start > start:
                 kept.append(Interval(start, min(excluded.start, self.window.end)))
             start = max(start, excluded.end)
@@ -252,28 +262,40 @@ class Arguments:
     exclude: tuple[Interval, ...]
     baseline: Interval
     baseline_exclude: tuple[Interval, ...]
+    uplink_down: tuple[Interval, ...] = ()
+    """The window's spells of the home uplink down."""
+    baseline_uplink_down: tuple[Interval, ...] = ()
 
     def periods(self) -> tuple[Period, Period]:
-        """The window and the baseline, each with its exclusions."""
+        """The window and the baseline, each with its exclusions and its spells of the uplink down."""
         return (
-            Period(self.window, self.exclude),
-            Period(self.baseline, self.baseline_exclude),
+            Period(self.window, self.exclude, self.uplink_down),
+            Period(self.baseline, self.baseline_exclude, self.baseline_uplink_down),
         )
 
     def __str__(self) -> str:
         """The run as its command line, which a wave's issue records and the next wave's baseline reads."""
         words = ['perf gate', f'--window {self.window}']
         words += [f'--exclude {excluded}' for excluded in self.exclude]
+        words += [f'--uplink-down {spell}' for spell in self.uplink_down]
         words.append(f'--baseline {self.baseline}')
         words += [f'--baseline-exclude {excluded}' for excluded in self.baseline_exclude]
+        words += [f'--baseline-uplink-down {spell}' for spell in self.baseline_uplink_down]
         return ' '.join(words)
 
 
 def _refusals(arguments: Arguments, now: dt.datetime) -> Iterator[str]:
     landed = now - OCI_WINDOW
-    for name, window, exclusions in (
-        ('window', arguments.window, arguments.exclude),
-        ('baseline', arguments.baseline, arguments.baseline_exclude),
+    for name, window, given in (
+        ('window', arguments.window, (('--exclude', arguments.exclude), ('--uplink-down', arguments.uplink_down))),
+        (
+            'baseline',
+            arguments.baseline,
+            (
+                ('--baseline-exclude', arguments.baseline_exclude),
+                ('--baseline-uplink-down', arguments.baseline_uplink_down),
+            ),
+        ),
     ):
         if window.end > landed:
             yield (
@@ -281,9 +303,10 @@ def _refusals(arguments: Arguments, now: dt.datetime) -> Iterator[str]:
                 'has landed; run the gate after ' + _stamp(window.end + OCI_WINDOW)
             )
         yield from (
-            f'the exclusion {excluded} does not overlap the {name} {window}'
-            for excluded in exclusions
-            if not excluded.overlaps(window)
+            f'the {flag} {interval} does not overlap the {name} {window}'
+            for flag, intervals in given
+            for interval in intervals
+            if not interval.overlaps(window)
         )
 
 
@@ -803,6 +826,17 @@ _STATISTICS: Mapping[Over, str] = {
 }
 
 
+def _over(budget: Budget, period: Period) -> Period:
+    """The period `budget` is judged over: the window less its blind spells alone where it holds throughout, and less its exclusions too otherwise."""
+    return Period(period.window, blind=period.blind) if budget.throughout else period
+
+
+def _statistic(budget: Budget) -> str:
+    """How a budget's line is taken: its `Over`, and `throughout` where its peaks and planned stops are read too."""
+    taken = _STATISTICS[budget.over]
+    return f'{taken} throughout' if budget.throughout else taken
+
+
 def judge(
     arguments: Arguments,
     api: Api,
@@ -819,16 +853,17 @@ def judge(
     if refusals:
         raise Refused('; '.join(refusals))
     store = _Store(api, per_request)
-    window, baseline = arguments.periods()
+    periods = arguments.periods()
     lines: list[Line] = []
     for reading in readings:
         budget = reading.budget
         if budget is not None:
+            window, baseline = (_over(budget, period) for period in periods)
             read = (
                 _budget(store, reading, budget, window, 'window'),
                 _budget(store, reading, budget, baseline, 'baseline'),
             )
-            lines.extend(_lines(reading, _STATISTICS[budget.over], budget, *read))
+            lines.extend(_lines(reading, _statistic(budget), budget, *read))
             if budget.scope != _diagnosed(reading):
                 read = (
                     _unbounded(store, reading, window, 'window', unless=budget.scope),
@@ -836,6 +871,7 @@ def judge(
                 )
                 lines.extend(_lines(reading, 'points', None, *read))
         else:
+            window, baseline = periods
             read = _unbounded(store, reading, window, 'window'), _unbounded(store, reading, baseline, 'baseline')
             lines.extend(_lines(reading, 'points', None, *read))
     return Judged(arguments, tuple(lines))
