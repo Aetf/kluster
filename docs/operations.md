@@ -742,9 +742,10 @@ replacement: §3.6, and §3.7 where no member is left.
     **Closing readings**, with the setup taken again from the new
     outputs: reading 1 passes again, three members and no learner, and
     `<node>` is `Ready` and not cordoned. The etcd fsync item of
-    declarative/physical.md §6 passes on the new boot volume. The
-    deploy chain of the lost node's path has run to the end of
-    `up-apps`, and the `internet` pool holds the new node's two
+    declarative/physical.md §6 reads the new boot volume's figures, which
+    are recorded on the issue beside their baseline as a diagnostic and
+    hold nothing up. The deploy chain of the lost node's path has run to
+    the end of `up-apps`, and the `internet` pool holds the new node's two
     addresses, which this prints, one line each:
 
         G=$(physical stack output node_guas --json | mise x -- jq -r --arg n <node> '.[$n]')
@@ -1302,8 +1303,11 @@ replacement: §3.6, and §3.7 where no member is left.
     `kubeconfig` output, and the talosconfig at `~/.talos/kluster` from
     its `talosconfig` output, and reads: `version` answers from every
     node at the pin; the worker's link-local is the convention's, and
-    the worker holds `worker_gua`; the etcd fsync item passes, both
-    halves, every boot volume being new (declarative/physical.md §6);
+    the worker holds `worker_gua`; the etcd fsync item reads every
+    control plane, every boot volume being new, and prints each one's
+    figures, a diagnostic recorded on the rebuild's issue beside its
+    baseline: no figure fails the item, and a control plane it did not
+    read is no reading (declarative/physical.md §6);
     the fronts item of the same section passes, an anonymous `GET
     /version` on 6443 reading `401` at each of the balancer's addresses,
     from a host that is no cluster member and reaches the internet in

@@ -1315,7 +1315,8 @@ Bootstrap-time verifications, the gate itself (several items exercise
 Cilium and therefore run only after `k8s-base` is up — the gate's place
 in the sequence is
 migration.md §1): LB IPAM pool containing node primary IPs; NLB dual-stack listeners +
-source-preservation semantics; etcd fsync latency on OCI block volumes;
+source-preservation semantics; etcd's fsync figures on OCI block
+volumes, read as a diagnostic;
 A1 capacity at creation; reserved-IP↔primary-private-IP NAT; Cilium's
 MTU, `conventions.KUBESPAN_MTU`, over the KubeSpan underlay; talosctl reaching the homelab node via the NLB's management address (apid
 proxy); the worker's uplink link-local being `conventions.HOMELAB_NODE_LINK_LOCAL`,
@@ -1393,8 +1394,22 @@ the node it is attached to, waits for the attachment to read `DETACHED`,
 and prints the volume with `attached-to=-`. A volume already detached is
 read and left.
 
-**The etcd fsync item** has two halves, a reading and a tripwire. The
-reading is taken off etcd's `etcd_disk_wal_fsync_duration_seconds`
+**The etcd fsync item reads two figures for each control plane**: the
+share of etcd's write-ahead-log syncs that finished within 8 ms, and the
+count of `slow fdatasync` stalls etcd logged. **They are a diagnostic**
+(cluster/nodes.md §1.2 rule 1): each is recorded on the work's issue
+(operations.md §8) beside its baseline, the same two figures as the
+previous bring-up or replacement recorded them, which a search of the
+ledger for the line the loop prints, `syncs within 8 ms`, finds, and the
+procedure goes on whatever they say. The item stops only on a control
+plane it did not read, which is read again. What a disk bad enough to
+matter breaks is the control plane's objective, quorum and an API server
+answering at every moment (cluster/nodes.md §1), and that is read where
+the objective is read: `EtcdNoLeader` at every moment (operations.md
+§8.2), and a wave's gate over its window (cluster/migration.md §0
+rule 6).
+
+The share is taken off etcd's `etcd_disk_wal_fsync_duration_seconds`
 histogram, which every control plane serves on its metrics listener (§2), through the API server's
 node proxy: it needs no network plugin and no opening, only the
 cluster's kubeconfig. From the root of the checkout, with that
@@ -1409,37 +1424,31 @@ E=$(mise x uv -- uv run python -c 'from kluster import conventions as c; print(l
 KC="${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster"
 CPN=$(mise x -- kubectl --kubeconfig "$KC" get nodes -l node-role.kubernetes.io/control-plane -o jsonpath='{.items[*].metadata.name}')
 N=$(echo "$CPN" | wc -w)
-[ "$N" -eq "$E" ] || echo "FAIL: $N control planes labelled, $E declared"
+[ "$N" -eq "$E" ] || echo "not read: $N control planes labelled, $E declared"
 for n in $(echo "$CPN"); do
     mise x -- kubectl --kubeconfig "$KC" get --raw "/api/v1/nodes/http:$n:$P/proxy/metrics" | awk -v n="$n" '
         $1 == "etcd_disk_wal_fsync_duration_seconds_bucket{le=\"0.008\"}" { within = $2 }
         $1 == "etcd_disk_wal_fsync_duration_seconds_count" { count = $2 }
-        END { ok = count > 0 && 100 * within >= 99 * count
-              printf "%s: %d of %d syncs within 8 ms, %s\n", n, within, count, ok ? "pass" : "FAIL" }'
+        END { if (within == "" || count == "") printf "%s: not read\n", n
+              else printf "%s: %d of %d syncs within 8 ms\n", n, within, count }'
 done
 ```
 
-It passes when no line says `FAIL` and every control plane prints
-`pass`: etcd has synced its write-ahead log at least once since it
-started, and at least 99 % of those syncs finished within 8 ms. The comparison is made in integers,
-`100 × within ≥ 99 × count`, so no rounding carries a share just under
-99 % across the line. Talos labels every control plane
+Each control plane prints the syncs within 8 ms out of every sync etcd
+has made since it started. Talos labels every control plane
 `node-role.kubernetes.io/control-plane`, which is how the loop finds
 them, and the stack declares `conventions.CLOUD_NODES` as its control
 planes, which is how many it expects: a control plane the label misses
-would print nothing, so a short count fails the reading rather than
-leaving that node unread. A control plane the proxy cannot reach
-prints `0 of 0` and `FAIL`. The criterion is cluster/nodes.md §1's
-"under 10 ms" read as the 99th percentile, and 8 ms because the histogram has no bucket
-ending at 10 ms: its buckets end at 1, 2, 4, 8 and 16 ms and upward, and
-the share within 8 ms is the loosest reading of it that cannot pass a
-disk whose 99th percentile is over 10 ms. A disk whose 99th percentile
-falls between 8 and 16 ms fails it, under 10 ms or not, and against a
-typical 1–2 ms, a reading in that band is one to look into rather than
-a pass.
+would print nothing, so a short count prints `not read` rather than
+leaving that node unread in silence. A control plane the proxy cannot
+reach prints `not read` too, its exposition holding no histogram. The
+histogram's buckets end at 1, 2, 4, 8 and 16 ms and upward, with none at
+the 10 ms of the p99 etcd's FAQ targets, so 8 ms is the edge nearest
+under it, and a share of 99 % or more within 8 ms is a p99 under 10 ms.
+Against a typical 1–2 ms, a share well under 99 % is one to look into
+beside the baseline.
 
-The tripwire runs beside the reading, because a single sync over a
-second is the stall a 99 % share averages away. etcd logs `slow
+The count is the stall a share averages away: etcd logs `slow
 fdatasync` for each write-ahead-log sync that takes longer than a
 second. For each control plane, with the cluster's talosconfig:
 
@@ -1447,11 +1456,10 @@ second. For each control plane, with the cluster's talosconfig:
 log=$(mise x -- talosctl -n <node> logs etcd) && grep -c 'slow fdatasync' <<<"$log"
 ```
 
-It passes when every control plane prints `0`. `grep` counts only a
-log `talosctl` returned, so a failed read prints `talosctl`'s error and
-no count, rather than the `0` an empty input would give, and a control
-plane that prints no count has not been read. The item passes when
-both halves do.
+`grep` counts only a log `talosctl` returned, so a failed read prints
+`talosctl`'s error and no count, rather than the `0` an empty input
+would give, and a control plane that prints no count has not been read.
+The item is done when every control plane has printed both figures.
 
 A new control plane is a new boot volume, so the item runs again
 whenever one is replaced. A replacement boots with the listener in its
