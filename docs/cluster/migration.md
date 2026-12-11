@@ -80,10 +80,10 @@ owns sequencing, data movement, and teardown.
         (rfc-008 §3.5). That target goes with `spool`, the last of the
         gated fronts, at Wave B's cut.
     -   **The legacy application is removed by a second kluster-code
-        change, after its cut has soaked**, as part of the next window's
-        head, which is one piece of the wave's retirement (rule 3): the
-        component goes, and its claims' directories are mapped
-        or deleted in the retained-volume census (§3).
+        change at the end of its cut's soak**, one piece of the wave's
+        retirement, which is recorded before the next head starts
+        (rule 3): the component goes, and its claims' directories are
+        mapped or deleted in the retained-volume census (§3).
 2.  **The DNS cut is per application, and the name changes hands in one
     run of the deploy chain.** `dns` deletes the legacy record and
     `apps` creates the application's — or `k8s-base`, for the name the
@@ -449,9 +449,12 @@ spends its way back (rfc-008 §5.9).
     its own.
 -   **Wave A2 — blog, splitpro, matrix, syncthing, stdiscosrv.** This
     wave reaches the home site as well as the cloud nodes. **blog/static
-    sites** (prerequisite: blog CI publishes the built branch; cluster
-    side is static server + git-sync, workloads.md §4 — the rsync
-    `deploy:` config and the SSH pinhole retire with it) → splitpro
+    sites** (the blog repository's workflow publishes the built branch,
+    which the static server pulls with git-sync, workloads.md §4; the
+    blog landed and was cut after the rest of the wave's cut, and the
+    legacy server served its site and matrix's delegation until then;
+    its `rsync` deploy and the deploy key it signed in to the VPS with
+    retired with the wave) → splitpro
     (small CNPG, its database by recovery from the legacy store, §3 —
     **prerequisite: the multi-arch pgcron image from the ported
     images.yml**, ci.md §4) → matrix (continuwuity, its claim streamed,
@@ -459,8 +462,7 @@ spends its way back (rfc-008 §5.9).
     server's place, which the legacy claim is streamed into, a second
     merge that starts the server on what was streamed, and the cut,
     which deletes the receiver, rfc-008 §5.3; its `.well-known`
-    delegation rides the blog instance, workloads.md §4, so it is
-    already serving by this point) →
+    delegation rides the blog instance, workloads.md §4) →
     **syncthing, with the WebDAV server beside it, at the home site**,
     which alone reaches the NAS: no
     cloud replica moves, since its one role was an always-reachable
@@ -516,11 +518,12 @@ spends its way back (rfc-008 §5.9).
     legacy monitoring keeps running until Wave C's head**: it alerts on
     the legacy applications that have not moved, immich and jellyfin,
     and on the legacy node they run on.
--   **Wave C — homelab heavy, opened by the GPU window**: the head
-    removes Wave B's legacy applications and the legacy JuiceFS stack,
-    whose last consumer was spoolman, with their claims kept, and stops
-    legacy immich, jellyfin, shoko, the legacy monitoring and the legacy
-    mail relay, whose last senders those are. Its first step, before the
+-   **Wave C — homelab heavy, opened by the GPU window**: Wave B's
+    legacy applications and the legacy JuiceFS stack, whose last
+    consumer was spoolman, are removed with their claims kept at the end
+    of Wave B's soak, pieces of that wave's retirement (§0 rule 3). The
+    head stops legacy immich, jellyfin, shoko, the legacy monitoring and
+    the legacy mail relay, whose last senders those are. Its first step, before the
     change that stops the legacy monitoring merges, imports the legacy
     series of what moves to the control planes into the history store
     (§2.1). The wave then opens with

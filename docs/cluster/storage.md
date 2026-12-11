@@ -1059,8 +1059,8 @@ share, ~110 GB of the legacy cluster's 5 Ti PVC). **There is no cloud
 replica** (ruled 2026-11-05, `kluster-ops#712`). Its role was an
 always-reachable port for roaming clients, and every client already
 holds a copy, so nothing needs the data in the cloud. The balancer's
-peer port gives that reach to `syncthing-nas` on the homelab worker,
-and dav moves beside it.
+peer port gives that reach to `syncthing`, the one instance, on the
+homelab worker, and dav runs beside it.
 
 That leaves the hath cache as the one cloud block volume, and these
 are the rules a node volume lives by:
