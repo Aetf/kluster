@@ -376,6 +376,24 @@
     6, 8, 9 and 11, none of 24, 26 and 46 being a dependency of what it
     changes; and the two tests of the pool and of the machine
     configuration are held by the design rather than written.
+*   **Updated:** 2026-12-11. A legacy application's kluster-code removal
+    is a piece of its wave's retirement, at the end of its cut's soak,
+    and the retirement is recorded before the next head starts
+    (cluster/migration.md §0 rules 1 and 3). §3.5's "The removal is part
+    of the next window's head", §10.3's "a head carries only the
+    retirements whose soak has ended", and each passage of §5 and §10.3
+    that has a head remove a wave's legacy pieces, today §5.5's rollback
+    of `haos`, whose legacy route Wave C's head removes, §5.6's head and
+    slice 39's, no longer hold. §10.3's slice 33: its head removed
+    nothing, A2's legacy applications having gone with the wave's
+    retirement; it started once A2's soak was ruled held, applied slice
+    25, read the tree as readable by the export's anonymous user and as
+    fitting the cache's volume, and the root of `Hath` as holding
+    `DIRECTORIES`; and its owned paths were the stage's,
+    `src/kluster/stacks/apps.py`, `docs/sources-of-truth.md`,
+    `docs/declarative/dns.md`, `tests/k8s_base_installation.py`,
+    `tests/test_stack_programs.py` and `tests/test_monitoring.py`, where
+    the row says "as slice 28; kluster-code".
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

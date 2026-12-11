@@ -248,7 +248,7 @@ Worked examples: immich = CNPG (db) + `nas_claim('Immich')`, the one
 media root whole (originals, thumbnails and encoded video) + a claim,
 `off`, for the ML model cache; qbittorrent = `nas_claim('')`, the whole
 export, since hard links into `Media` need one mount + a claim,
-`STANDARD`, for its config/state; syncthing-nas, the one instance, with
+`STANDARD`, for its config/state; syncthing, the one instance, with
 dav beside it = `nas_claim('Sync')` + a claim, `STANDARD`, for its index
 and device key; hath = one claim of its row's class, `off`, the client's
 state beside the cache — **preserved but not backed**: the cache is a
@@ -535,10 +535,13 @@ per-app number:
     the component's and not `expose`'s, since no second program reads it
     (rfc-008 §4.1).
 
-    Retired with the migration: the rsync deployer + SSH pinhole, the
-    hostPath webroots (blog *and* doors), kluster-code's nginx
-    component, and the blog repo's rsync `deploy:` config (old-tracker
-    rule).
+    The legacy paths retire with the migration. The blog's paths retired
+    with Wave A2: its `rsync` deploy and the blog repository's `deploy:`
+    configuration, the deploy key that signed the deploy in to the VPS,
+    its purge of Cloudflare's cache, and its directory among the VPS's
+    hostPath webroots. The doors' retire with Wave B: their hostPath
+    webroots, and kluster-code's nginx component, which serves them from
+    there.
 -   **Single sign-on (an application that signs in through the portal
     over OpenID Connect)**: the application's client is its row of
     `conventions.sso.CLIENTS`, the one census both sides of the client

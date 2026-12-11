@@ -76,7 +76,6 @@ db
 dd
 dedup
 deletability
-deployer
 dicts
 dir
 distccd
