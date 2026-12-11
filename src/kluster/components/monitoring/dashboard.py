@@ -76,6 +76,7 @@ _ROWS = {
     Resource.NETWORK: 'Network',
     Resource.LOAD_CLASSES: 'Load classes',
     Resource.WORKLOADS: 'Workloads',
+    Resource.PORTAL: 'Portal',
     Resource.API_SERVER: 'API server',
 }
 

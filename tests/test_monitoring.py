@@ -1037,8 +1037,8 @@ def test_every_reading_selects_this_clusters_series_of_one_job(applied: Run) -> 
 def test_every_reading_reads_series_the_history_keeps_and_its_record_is_kept(applied: Run) -> None:
     """A reading is computed again over every period on record, which the history holds only of the class it keeps.
 
-    The one reading whose inputs the history does not keep says so, and its
-    record is kept all the same.
+    A reading whose inputs the history does not keep says so, and its record
+    is kept all the same.
     """
     relabeling = _history_write(applied)['inlineUrlRelabelConfig']
 

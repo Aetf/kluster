@@ -173,18 +173,24 @@ owns sequencing, data movement, and teardown.
         window's exclusions.
     -   **A wave moves on only when, over its window:**
         1.  **Routes**: every interactive route holds its objective at
-            the front door (declarative/workloads.md §1): no spell of
-            errors, a `5xx` other than `501`, longer than 10 minutes, and
-            no second spell within 2 hours; and a route of single
-            requests and answers within 1 s at the 99th percentile over
-            every 5 minutes.
+            the front door (declarative/workloads.md §1): no error of a
+            route, a `5xx` other than `501`; and each route of single
+            requests and answers responding within 1 s at the 99th
+            percentile over every 5 minutes; each of the two but for a
+            spell outside it for at most 10 minutes at a stretch and at
+            most once in any 2 hours. A spell of errors that short is a
+            rollout that replaces a backend's one pod, as item 2's spell
+            of check errors is the portal's, and a spell of slow answers
+            that short is a window whose few requests held one slow one.
         2.  **Workloads**, across the cluster: no container of an
             application restarted twice within 2 hours, and no
             container killed for exceeding its memory limit; no Deployment, StatefulSet
             or DaemonSet short of its ready replicas for 10 minutes; and
-            no error of the gate's ExternalAuth check, but for a spell of
-            errors for at most 10 minutes at a stretch and at most once
-            in any 2 hours. The 2 hours are this rule's repeat. A
+            no error of the gate's ExternalAuth check, and each check
+            answered within 1 s at the 99th percentile in every 5
+            minutes, each of the two but for a spell outside it for at
+            most 10 minutes at a stretch and at most once in any 2
+            hours. The 2 hours are this rule's repeat. A
             platform container's restarts are a diagnostic: one that
             reaches an objective, as Envoy's does, is read where that
             objective is read, at the front door, in the backups'
@@ -192,12 +198,13 @@ owns sequencing, data movement, and teardown.
             lease reaches none. The 10 minutes on the replicas are a
             Deployment's default progress deadline, the controller's own
             bound on a rollout that has stopped progressing, and a spell
-            of check errors that short is the portal's own rollout, which
-            replaces its one server and waits at most a minute for the
-            next to start. An OOM kill is a limit under what its
+            of check errors or of slow checks that short is the portal's
+            own rollout, which replaces its one server and waits at most
+            a minute for the next to start. An OOM kill is a limit under what its
             container needed, which rule 7 does not allow. The readings
             are kube-state-metrics' restart, termination and replica
-            series and the ExternalAuth errors Envoy counts, and the
+            series, and the ExternalAuth check's errors Envoy counts and
+            the time it waits for the portal's answer, and the
             `k8s-base` alerts read the same readings at the same bounds,
             so what stops a wave also alerts between waves.
         3.  **Backups**: every backup is fresh: no alert of the
@@ -221,12 +228,12 @@ owns sequencing, data movement, and teardown.
             says that a pod is unscheduled and not why, so the cause is
             read off the pod it names.
     -   **A glitch passes, and a sustained or repeated one does
-        not.** A bound that passes a spell of errors is judged by its
-        spells: each run of its 5-minute windows outside it, from the
-        first to the last. A window holds an event for as long as the
-        event lies in it, so an event reads as a spell of its own
-        length plus 5 minutes, and 10 minutes is a burst of the gate's
-        check errors up to 5 minutes long. A spell longer than its bound
+        not.** A bound that passes a spell of errors or of slow answers
+        is judged by its spells: each run of its 5-minute windows outside
+        it, from the first to the last. A window holds an event for as
+        long as the event lies in it, so an event reads as a spell of its
+        own length plus 5 minutes, and 10 minutes is a burst of errors or
+        of slow answers up to 5 minutes long. A spell longer than its bound
         allows stops the wave, and so do a second spell within 2 hours
         of the first, as a contention riding an hourly job would make,
         and a spell still open where the window ends.
@@ -236,8 +243,8 @@ owns sequencing, data movement, and teardown.
         decides nothing.
     -   **The bounds' reading is `perf gate`** (`kluster.scripts.perf.gate`),
         run once the soak has ended. It reads every reading over the
-        window from the history store, judges items 2, 5 and 6, each
-        memory bound on every control plane and the workload and
+        window from the history store, judges items 1, 2, 5 and 6, each
+        memory bound on every control plane and the route, workload and
         scheduling bounds across the cluster, and prints each, and each
         diagnostic, beside the previous soak's value. A bound with no
         value on a control plane over part of the window, or a bound
@@ -248,17 +255,19 @@ owns sequencing, data movement, and teardown.
         readings come from the series the monitoring component keeps
         (Aetf/kluster-ops#790), from the series kube-state-metrics
         publishes for scheduling and for item 2's restarts, kills for
-        memory and replicas, and from Envoy's count of the ExternalAuth
-        check's errors, and every bound it judges is one of
-        `kluster.lib.monitoring.readings`. Items 1, 3 and 4 are read
-        beside it: the routes from Envoy's per-route series, which the
-        recent store keeps and the history does not, the backups from
-        their alerts and their databases, and the control plane from
-        etcd's own series and the API servers' `up`, with the deploy
-        runs the wave's issue records. How each
+        memory and replicas, and from Envoy's: each route's responses
+        by code and the time of its answers for item 1, and the
+        ExternalAuth check's errors and the time of its answers for
+        item 2. Every bound it judges is one of
+        `kluster.lib.monitoring.readings`. Items 3 and 4 are read
+        beside it: the backups from their alerts and their databases,
+        and the control plane from etcd's own series and the API
+        servers' `up`, with the deploy runs the wave's issue records.
+        How each
         is read, and what the wave's issue records for it — the first
         land, the window, each excluded peak and planned stop, each
-        failed deploy run and the run's output — is
+        spell of the home uplink down, each failed deploy run and the
+        run's output — is
         [operations.md](../operations.md) §8.6.
     -   **The moved applications' logs read clean before the next
         head.** An application can answer every reading of its

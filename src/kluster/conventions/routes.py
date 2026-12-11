@@ -58,6 +58,7 @@ __all__ = (
     'RAW_PORT',
     'REWRITE',
     'ROUTE_LABEL',
+    'Answers',
     'Apex',
     'Balancer',
     'Bare',
@@ -165,6 +166,18 @@ def _refuse_sides(lan: object, media: object, *, what: str) -> None:
         )
 
 
+class Answers(Enum):
+    """How an application answers the requests of a route, which decides what its objective holds it to at the front door (declarative/workloads.md §1)."""
+
+    SINGLE = 'single'
+    """Single requests and answers: the route is held to its errors and to a
+    latency, read at Envoy."""
+    HELD_OPEN = 'held-open'
+    """It holds a request open until there is news, which a latency read at
+    Envoy counts as the request's whole wait: the route is held to its
+    errors alone."""
+
+
 @dataclass(frozen=True)
 class Route:
     """An application reached over HTTPS by name, on the Gateways it sets."""
@@ -178,6 +191,13 @@ class Route:
     """Which zones serve the application. The default is the primary alone: a
     name costs a certificate in every zone it is published in, so a row names
     another zone by saying so in the open."""
+    answers: Answers = Answers.SINGLE
+    """How the application answers the route's requests: a route that holds
+    one open says so here, on the row. The front door's readings find such a
+    route by its application's key in `EXPOSURES`, read as the namespace of
+    the Services its routes forward to, so the latency leaves out every route
+    of that application, and that key is the namespace
+    (`kluster.lib.monitoring.readings.HELD_OPEN`)."""
 
     def __post_init__(self) -> None:
         what = f'the route {self.host!r}'
@@ -485,13 +505,14 @@ def unwrapped(row: RouteRow) -> Route | Passthrough | PortRedirect | Apex:
 #: §3.1); every other row arrives with its application's land.
 EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
     {
-        # The interface, through the proxy behind the portal's session. The
+        # The interface, through the proxy behind the portal's session, which
+        # holds its event request open until there is news. The
         # peer port, at the balancer for a roaming device and at the LAN VIP
         # for one at home, dialed at `syncapi`, its home side's name. The
         # name's record is the discovery server's redirect's, the one row by
         # name on it.
         'syncthing': Exposure(
-            routes=(Route('sync', internet=Proxied(Gate.SESSION)),),
+            routes=(Route('sync', internet=Proxied(Gate.SESSION), answers=Answers.HELD_OPEN),),
             ports=(Port('syncthing', 22000, Transports.TCP_AND_UDP, internet=Balancer(), lan=Vip('syncapi')),),
         ),
         # The discovery server, on a port of its own at the balancer and at
@@ -531,11 +552,12 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         'blog': Exposure(routes=(Apex(WEB_ZONES), Route('www', internet=PROXIED, zones=WEB_ZONES))),
         # Wave A2's applications by name, each through the proxy (rfc-008
         # §5.3): the expense splitter and the homeserver, each signing in
-        # through the portal with no gate of its own, and the WebDAV server,
-        # behind the portal's HTTP Basic for clients that cannot follow a
-        # redirect.
+        # through the portal with no gate of its own, the homeserver holding
+        # its clients' sync request open until there is news; and the WebDAV
+        # server, behind the portal's HTTP Basic for clients that cannot
+        # follow a redirect.
         'splitpro': Exposure(routes=(Route('split', internet=PROXIED),)),
-        'matrix': Exposure(routes=(Route('matrix', internet=PROXIED),)),
+        'matrix': Exposure(routes=(Route('matrix', internet=PROXIED, answers=Answers.HELD_OPEN),)),
         'webdav': Exposure(routes=(Route('dav', internet=Proxied(Gate.BASIC)),)),
     }
 )

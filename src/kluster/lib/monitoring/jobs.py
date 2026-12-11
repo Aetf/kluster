@@ -12,6 +12,7 @@ import datetime as dt
 
 __all__ = (
     'APISERVER_JOB',
+    'AUTHELIA_JOB',
     'CILIUM_AGENT_JOB',
     'CILIUM_ENVOY_JOB',
     'ETCD_JOB',
@@ -68,3 +69,7 @@ APISERVER_JOB = 'apiserver'
 #: (`docs/victoriametrics/vmagent.md`, "Automatically generated metrics", at
 #: VictoriaMetrics v1.150.0).
 KUBE_STATE_METRICS_JOB = 'kube-state-metrics'
+
+#: The `job` the portal's own series carry, Authelia's, which its scrape
+#: writes (`components.apps.authelia.METRICS`, through `scraped`).
+AUTHELIA_JOB = 'authelia'

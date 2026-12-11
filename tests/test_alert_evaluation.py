@@ -599,6 +599,94 @@ ENVOY = {JOB_LABEL: CILIUM_ENVOY_JOB, 'instance': '10.0.0.1:9964', 'envoy_http_c
 #: The series Envoy counts the gate's check errors in, which `gate_check_errors` reads.
 GATE_ERRORS = 'envoy_http_ext_authz_error'
 
+#: The labels Envoy's series of a cluster carry beside the cluster's name, as its scrape writes them.
+ENVOY_CLUSTER = {JOB_LABEL: CILIUM_ENVOY_JOB, 'instance': '10.0.0.1:9964'}
+
+#: The clusters the cases' Envoys forward to, as Envoy names them: the gate's
+#: check of `internet-gw`, the backend of a route that answers single requests,
+#: the backend of a route of an application whose row holds a request open,
+#: the balancer's node check, a Service of the Gateways' own namespace, and a
+#: route's backend in another namespace of the platform's.
+GATE_CLUSTER = f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-internet-gw/http_serving-system_authelia_9091'
+ROUTE_CLUSTER = f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-internet-gw/app_web_8080'
+(HELD_OPEN_APPLICATION, *_) = (
+    application
+    for application, exposure in conventions.routes.EXPOSURES.items()
+    if any(
+        isinstance(row := conventions.routes.unwrapped(it), conventions.routes.Route)
+        and row.answers is conventions.routes.Answers.HELD_OPEN
+        for it in exposure.routes
+    )
+)
+HELD_CLUSTER = f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-internet-gw/{HELD_OPEN_APPLICATION}_web_8384'
+NODE_CHECK_CLUSTER = (
+    f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-internet-gw/{conventions.GATEWAY_NAMESPACE}_node-check_8080'
+)
+PLATFORM_ROUTE_CLUSTER = (
+    f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-internet-gw/{conventions.MONITORING_NAMESPACE}_grafana_80'
+)
+
+#: Envoy's count of a cluster's requests by code, its count of them all, and its histogram of their time.
+UPSTREAM_REQUESTS = 'envoy_cluster_upstream_rq'
+UPSTREAM_TIME = 'envoy_cluster_upstream_rq_time'
+
+#: The edges the cases write Envoy's histogram with, in milliseconds, `+Inf` last.
+ENVOY_EDGES = ('250', '1000', '2500', '+Inf')
+
+#: How many requests a cluster's histogram observes a step in these cases.
+REQUESTS = 4.0
+
+
+def _cluster(name: str) -> dict[str, str]:
+    return {**ENVOY_CLUSTER, 'envoy_cluster_name': name}
+
+
+def _upstream_time(cluster: str, phases: Mapping[dt.timedelta, str | None], until: dt.timedelta) -> list[Series]:
+    """Envoy's histogram of a cluster's upstream time: from each phase's time, `REQUESTS` a step in the bucket ending at its edge, or none."""
+
+    def growth(phase: str | None, edge: str) -> float:
+        reached = phase is not None and ENVOY_EDGES.index(edge) >= ENVOY_EDGES.index(phase)
+        return REQUESTS if reached else 0.0
+
+    labels = _cluster(cluster)
+    return [
+        *(
+            counter(
+                f'{UPSTREAM_TIME}_bucket',
+                {**labels, 'le': edge},
+                {at: growth(phase, edge) for at, phase in phases.items()},
+                until,
+            )
+            for edge in ENVOY_EDGES
+        ),
+        counter(
+            f'{UPSTREAM_TIME}_count',
+            labels,
+            {at: growth(phase, '+Inf') for at, phase in phases.items()},
+            until,
+        ),
+    ]
+
+
+def _answered(cluster: str, code: str, begins: dt.timedelta, steps: int, until: dt.timedelta) -> Series:
+    """Envoy's count of a cluster's responses of one code: a series from its first, `begins`, rising one a step for `steps` steps."""
+    return series(
+        UPSTREAM_REQUESTS,
+        {**_cluster(cluster), 'envoy_response_code': code},
+        {begins + SCRAPE_INTERVAL * step: float(step + 1) for step in range(steps)},
+        until,
+    )
+
+
+def _requested(cluster: str, until: dt.timedelta, slope: float = 1.0) -> Series:
+    """Envoy's count of every request of a cluster, rising `slope` a step."""
+    return counter(f'{UPSTREAM_REQUESTS}_total', _cluster(cluster), {dt.timedelta(0): slope}, until)
+
+
+def _seconds(lower: float, upper: float) -> float:
+    """The 99th percentile, in seconds, of observations all in one bucket of Envoy's, in milliseconds."""
+    return _p99(lower, upper) / 1000
+
 
 def _window(name: str) -> dt.timedelta:
     """The window of the one reading named `name`."""
@@ -811,11 +899,212 @@ def workloads(group: Group) -> Iterator[Case]:
             Sample(resumes + window + 2 * MARGIN, group.record('gate_check_errors'), [({}, 0)]),
         ],
     )
+    yield from _front_door(group)
     yield Case(
         "the legacy cluster's workloads alone",
-        _legacy([*looping, *_replicas('statefulset', 'db', 1, {start: 0}, _minutes(30))]),
+        _legacy(
+            [
+                *looping,
+                *_replicas('statefulset', 'db', 1, {start: 0}, _minutes(30)),
+                _answered(ROUTE_CLUSTER, '503', start, 60, _minutes(30)),
+                _requested(ROUTE_CLUSTER, _minutes(30)),
+                *_upstream_time(ROUTE_CLUSTER, {start: '2500'}, _minutes(30)),
+                *_upstream_time(GATE_CLUSTER, {start: '2500'}, _minutes(30)),
+            ]
+        ),
         samples=_empty(group, _minutes(20)),
     )
+
+
+def _front_door(group: Group) -> Iterator[Case]:
+    """Each route's errors and time, and the gate's check's time, each crossing its budget and staying inside it.
+
+    Where a reading selects clusters, the case holds what the selection
+    decides: a `501` and the gate's check's own `5xx` are no route's error, a
+    route that holds a request open is bound by no latency, and a route's
+    backend answering slowly is not the gate's check.
+    """
+    start = dt.timedelta(0)
+    errors = group.rule('RouteErrors')
+    pending = _pending(errors)
+    begins = _minutes(5)
+    until = begins + pending + _minutes(10)
+    steps = (until - begins) // SCRAPE_INTERVAL + 1
+    yield Case(
+        "a route's backend fails for a rollout",
+        [_requested(ROUTE_CLUSTER, until), _answered(ROUTE_CLUSTER, '503', begins, 4, until)],
+        [Check(at, errors['alert']) for at in (begins + pending + MARGIN, until)],
+    )
+    # The code's series starts at the first error, which is counted: the
+    # sample is at a step of both the scrape and the evaluation.
+    read = _minutes(3)
+    yield Case(
+        "a route's backend fails on",
+        [_requested(ROUTE_CLUSTER, until), _answered(ROUTE_CLUSTER, '503', begins, steps, until)],
+        [
+            Check(begins + pending - MARGIN, errors['alert']),
+            Check(
+                begins + pending + 2 * MARGIN, errors['alert'], [Alert(errors, {'envoy_cluster_name': ROUTE_CLUSTER})]
+            ),
+        ],
+        samples=[
+            Sample(
+                begins + read,
+                group.record('route_errors'),
+                [({'envoy_cluster_name': ROUTE_CLUSTER}, read // SCRAPE_INTERVAL + 1)],
+            )
+        ],
+    )
+    yield Case(
+        "a route answers 501s, the gate's check and the node check fail, and so does a route in the platform's namespace",
+        [
+            _requested(ROUTE_CLUSTER, until),
+            _answered(ROUTE_CLUSTER, '501', begins, steps, until),
+            _requested(GATE_CLUSTER, until),
+            _answered(GATE_CLUSTER, '503', begins, steps, until),
+            _requested(NODE_CHECK_CLUSTER, until),
+            _answered(NODE_CHECK_CLUSTER, '503', begins, steps, until),
+            _requested(PLATFORM_ROUTE_CLUSTER, until),
+            _answered(PLATFORM_ROUTE_CLUSTER, '503', begins, steps, until),
+        ],
+        [
+            Check(
+                begins + pending + 2 * MARGIN,
+                errors['alert'],
+                [Alert(errors, {'envoy_cluster_name': PLATFORM_ROUTE_CLUSTER})],
+            )
+        ],
+        samples=[
+            Sample(
+                begins + pending,
+                group.record('route_errors'),
+                [
+                    ({'envoy_cluster_name': ROUTE_CLUSTER}, 0),
+                    ({'envoy_cluster_name': PLATFORM_ROUTE_CLUSTER}, _window('route_errors') // SCRAPE_INTERVAL),
+                ],
+            )
+        ],
+    )
+    # Envoy's scrape stops for four of the reading's windows, as across a loss
+    # of the home uplink, and resumes with the counts it held: no error is read
+    # for the count, and the route reads 0.
+    window = _window('route_errors')
+    stops, resumes = _minutes(5), _minutes(5) + 4 * window
+    until = resumes + window + 2 * MARGIN
+    cluster = _cluster(ROUTE_CLUSTER)
+    yield Case(
+        "Envoy's scrape of a route's counts resumes after a gap with the counts it held",
+        [
+            series(f'{UPSTREAM_REQUESTS}_total', cluster, {start: 50.0, stops: None, resumes: 50.0}, until),
+            series(
+                UPSTREAM_REQUESTS,
+                {**cluster, 'envoy_response_code': '503'},
+                {start: 5.0, stops: None, resumes: 5.0},
+                until,
+            ),
+        ],
+        [Check(at, errors['alert']) for at in (resumes + MARGIN, until)],
+        samples=[
+            Sample(resumes + MARGIN, group.record('route_errors'), [({'envoy_cluster_name': ROUTE_CLUSTER}, 0)]),
+        ],
+    )
+    slow, routes = group.rule('GateCheckSlow'), group.rule('RouteSlow')
+    held = _pending(slow)
+    turns = _minutes(10)
+    until = turns + held + _minutes(5)
+    yield Case(
+        "the gate's checks answer past a second for the first minutes after the portal's rollout",
+        _upstream_time(GATE_CLUSTER, {start: '250', turns: '2500', turns + _minutes(2): '250'}, until),
+        [Check(at, slow['alert']) for at in (turns + held + MARGIN, until)],
+    )
+    yield Case(
+        "the gate's checks answer past a second on",
+        _upstream_time(GATE_CLUSTER, {start: '250', turns: '2500'}, until),
+        [Check(turns + held - MARGIN, slow['alert']), Check(turns + held + 2 * MARGIN, slow['alert'], [Alert(slow)])],
+        samples=[
+            Sample(turns - MARGIN, group.record('gate_check_seconds'), [({}, _seconds(0, 250))]),
+            Sample(until, group.record('gate_check_seconds'), [({}, _seconds(1000, 2500))]),
+        ],
+    )
+    yield Case(
+        "a route's backend answers past a second for one request's window",
+        _upstream_time(ROUTE_CLUSTER, {start: '250', turns: '2500', turns + SCRAPE_INTERVAL: '250'}, until),
+        [Check(at, routes['alert']) for at in (turns + _pending(routes) + MARGIN, until)],
+    )
+    yield Case(
+        "a route's backend and a route held open answer past a second, beside quick checks",
+        [
+            *_upstream_time(GATE_CLUSTER, {start: '250'}, until),
+            *_upstream_time(ROUTE_CLUSTER, {start: '250', turns: '2500'}, until),
+            *_upstream_time(HELD_CLUSTER, {start: '2500'}, until),
+        ],
+        [
+            Check(turns + _pending(routes) - MARGIN, routes['alert']),
+            Check(
+                turns + _pending(routes) + 2 * MARGIN,
+                routes['alert'],
+                [Alert(routes, {'envoy_cluster_name': ROUTE_CLUSTER})],
+            ),
+            Check(until, slow['alert']),
+        ],
+        samples=[
+            Sample(until, group.record('gate_check_seconds'), [({}, _seconds(0, 250))]),
+            Sample(
+                until,
+                group.record('route_seconds'),
+                [
+                    ({'envoy_cluster_name': ROUTE_CLUSTER}, _seconds(1000, 2500)),
+                    ({'envoy_cluster_name': HELD_CLUSTER}, _seconds(1000, 2500)),
+                ],
+            ),
+        ],
+    )
+    yield Case(
+        "Envoy publishes the gate's and a route's clusters, and no request comes",
+        [
+            *_upstream_time(GATE_CLUSTER, {start: None}, until),
+            *_upstream_time(ROUTE_CLUSTER, {start: None}, until),
+        ],
+        [Check(until, slow['alert']), Check(until, routes['alert'])],
+        samples=[
+            Sample(until, group.record('gate_check_seconds'), [({}, 0)]),
+            Sample(until, group.record('route_seconds'), [({'envoy_cluster_name': ROUTE_CLUSTER}, 0)]),
+        ],
+    )
+
+
+# -- portal ---------------------------------------------------------------------------
+
+
+def portal(group: Group) -> Iterator[Case]:
+    """The gate's checks by outcome over two Envoys, the requests to each route, and the portal's verifications; and the legacy cluster's alone."""
+    until = _minutes(20)
+    start = dt.timedelta(0)
+    other = {**ENVOY, 'instance': '10.0.0.2:9964'}
+    inputs = [
+        counter('envoy_http_ext_authz_ok', ENVOY, {start: 15}, until),
+        counter('envoy_http_ext_authz_ok', other, {start: 15}, until),
+        counter('envoy_http_ext_authz_denied', ENVOY, {start: 15}, until),
+        counter(GATE_ERRORS, ENVOY, {start: 1}, until),
+        _requested(ROUTE_CLUSTER, until, 30),
+        _requested(GATE_CLUSTER, until, 30),
+        _requested(NODE_CHECK_CLUSTER, until, 30),
+        counter('authelia_authn', {**PORTAL_TARGET, 'success': 'true', 'banned': 'false'}, {start: 15}, until),
+        counter('authelia_authn', {**PORTAL_TARGET, 'success': 'false', 'banned': 'false'}, {start: 30}, until),
+    ]
+    at = _minutes(15)
+    yield Case(
+        'checks, requests and verifications at a steady rate',
+        inputs,
+        samples=[
+            Sample(at, group.record('gate_checks'), [({'outcome': 'ok'}, 1.0), ({'outcome': 'denied'}, 0.5)]),
+            Sample(at, group.record('gated_requests'), [({'envoy_cluster_name': ROUTE_CLUSTER}, 1.0)]),
+            Sample(
+                at, group.record('portal_verifications'), [({'success': 'true'}, 30.0), ({'success': 'false'}, 60.0)]
+            ),
+        ],
+    )
+    yield Case("the legacy cluster's portal alone", _legacy(inputs), samples=_empty(group, at))
 
 
 # -- backup-freshness ---------------------------------------------------------------
@@ -2494,6 +2783,7 @@ FAMILIES: Mapping[str, Family] = {
     'alert-channel': Family(alert_channel),
     'nodes': Family(nodes),
     'workloads': Family(workloads),
+    'portal': Family(portal),
     'backup-freshness': Family(backup_freshness),
     'certificates': Family(certificates),
     'metrics-store': Family(metrics_store),
