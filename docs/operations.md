@@ -3401,8 +3401,10 @@ restore.
 
 What to do when the control plane's objective is breached, or an
 objective's breach sends someone to the control planes' readings for its
-cause ([cluster/nodes.md](cluster/nodes.md) §1). Those readings are
-diagnostics: each explains a breach and none is held to a budget, so a
+cause ([cluster/nodes.md](cluster/nodes.md) §1). The objective's own
+readings, quorum and an API server answering, are held to a budget at a
+wave's gate (§8.6). Every other reading of the control planes is a
+diagnostic: each explains a breach and none is held to a budget, so a
 reading that moved is read beside its baseline rather than repaired on
 its own. Two alerts stand over them, `EtcdDiskStall` (§8.1) and
 `EtcdNoLeader` (§8.2). The readings,
@@ -3601,7 +3603,7 @@ in a terminal that outlives the sitting:
     them to `<file>` and flushes the file after every round.
 -   Of etcd's metrics it keeps every family some reading takes as an
     input, found in the readings' own expressions, and whether a member
-    has a leader, leads, and was slow to apply.
+    leads and was slow to apply.
 -   It reads the control planes' addresses from `physical`'s
     `node_private_ips` once, when it starts, under `physical`'s own
     passphrase. A run that replaces the control planes stops it once
@@ -3686,9 +3688,10 @@ next wave's head, and once before Wave A1 over 24 hours of the empty
 cluster after the verification gate, which is Wave A1's baseline
 ([cluster/migration.md](cluster/migration.md) §0 rule 6). `perf gate`
 (`kluster.scripts.perf.gate`) is the reading of that rule's route,
-workload, memory and scheduling bounds, items 1, 2, 5 and 6; the
-backups and the control plane, items 3 and 4, are read beside it
-(below); and §8.7 is the reading of the logs it names.
+workload, memory and scheduling bounds, items 1, 2, 5 and 6, and of item
+4's quorum and API server answering; the backups, item 3, and item 4's
+failed deploy runs are read beside it (below); and §8.7 is the reading
+of the logs it names.
 
 **What the wave's issue records as the wave runs**, each time in RFC
 3339 with its zone, such as `2026-12-01T09:30:00Z`:
@@ -3706,13 +3709,22 @@ backups and the control plane, items 3 and 4, are read beside it
 -   each planned stop of a moved application, such as a move of its
     data, from its start to its end, which the gate leaves out as it
     does a peak;
--   each spell the home uplink was down inside the window, from its
-    start to its end as the uplink's own record of the window gives
-    them ([physical/gateway.md](physical/gateway.md) §3, "The uplink's
-    own record of a window"), which the gate leaves out as it does a
-    peak, since every objective but the control plane's is judged while
-    the uplink is up. The gate has one list of exclusions, so the memory
-    and scheduling bounds are left out over those spells too;
+-   each spell the home uplink was down inside the window, as the
+    uplink's own record of the window gives them
+    ([physical/gateway.md](physical/gateway.md) §3, "The uplink's own
+    record of a window"): that record is rows of five minutes, each
+    with its seconds of downtime, so a spell runs from the start of the
+    first row with downtime to the end of the last. The gate leaves it
+    out of every line. Every objective but the control plane's is
+    judged while the uplink is up. The control plane's holds through
+    such a spell too, but the gate reads nothing of the control plane
+    while its scraper cannot reach it, which is every spell of the
+    uplink down while the scraper runs at the home site: vmagent is
+    placed by the scheduler and runs there today. Over such a spell
+    every API server's `up` is 0 and every etcd member's series stale,
+    whatever the control plane did, so the gate leaves the spell out of
+    the control plane's lines as well, and nothing judges the control
+    plane there;
 -   each deploy run of the wave that failed, with its cause: a fault of
     the control plane, which stops the next wave (rule 6 item 4), or
     another.
@@ -3723,37 +3735,45 @@ lands in the history (`readings.OCI_WINDOW`):
 
     mise x uv -- uv run perf gate \
         --window <window start>/<soak end> [--exclude <start>/<end>]... \
-        --baseline <start>/<end> [--baseline-exclude <start>/<end>]...
+        [--uplink-down <start>/<end>]... \
+        --baseline <start>/<end> [--baseline-exclude <start>/<end>]... \
+        [--baseline-uplink-down <start>/<end>]...
 
 An interval is two times joined by `/`. The window starts where the
 wave's issue records it does: at the cut, or, for hath, at its land's
-`Startup completed successfully` (above). `--baseline` and
-`--baseline-exclude` are the previous wave's `--window` and
-`--exclude`, which the first line of its run printed. An `--exclude`
-is a planned peak, a planned stop or a spell of the uplink down that the
-wave's issue records. The empty
+`Startup completed successfully` (above). `--baseline`,
+`--baseline-exclude` and `--baseline-uplink-down` are the previous
+wave's `--window`, `--exclude` and `--uplink-down`, which the first line
+of its run printed. An `--exclude` is a planned peak or a planned stop,
+and an `--uplink-down` a spell of the uplink down, that the wave's issue
+records. The empty
 cluster's reading has no soak before it, so it names its own window as
 `--baseline`.
 
--   **It refuses**, exiting 1 with nothing judged, an exclusion that
-    does not overlap its window, a window or baseline that ended less
-    than an hour and a half before, and an API server or a store that
-    does not answer.
+-   **It refuses**, exiting 1 with nothing judged, an `--exclude` or an
+    `--uplink-down` that does not overlap its window, a window
+    or baseline that ended less than an hour and a half before, and an
+    API server or a store that does not answer.
 -   **It reads the history store** through the API server's service
     proxy, under the workstation's kubeconfig, and logs each query
     before it runs it: one or more for each reading and each stretch of
     either window, where a stretch is a part of the window between its
-    excluded peaks.
+    exclusions and its spells of the uplink down.
 -   **Each bound holds as `kluster.lib.monitoring.readings` says it
     holds over a window**: in every window of the reading inside a
     stretch, the worst one judged, a window that reaches into an
-    exclusion counting for neither side. A count holds as an absence
+    exclusion or a spell of the uplink down counting for neither side. A count holds as an absence
     over the whole of each stretch. A bound that passes a glitch is
     judged by its spells, each run of its windows outside the limit, and
     breaches on a spell longer than the glitch allows, on a second spell
     starting within the glitch's time of the one before it on the same
     member, or on a spell still open where the window ends
     ([cluster/migration.md](cluster/migration.md) §0 rule 6).
+    Item 4's quorum and API server answering hold **throughout**: each
+    is read through the excluded peaks and planned stops of the window
+    and of the baseline beside it, since the control plane's objective
+    holds at every moment, and is read over neither's spells of the
+    uplink down, which no line reads.
 -   **A bound with no value on a control plane**, over any part of a
     stretch, is unread there, and an unread bound fails as a breach
     does: a member down, an exporter unscraped or a longer gap in the
@@ -3763,11 +3783,12 @@ cluster's reading has no soak before it, so it names its own window as
     is. Rule 6's bounds across the cluster are read there rather than
     per control plane: the pods left unscheduled; item 1's route
     readings, which are each route's errors and the 99th percentile of
-    each route's time; and item 2's workload readings, which are each
+    each route's time; item 2's workload readings, which are each
     application's container's restarts within 2 hours, each container's
     kills for memory, each Deployment, StatefulSet and DaemonSet short
     of its ready replicas, and the errors of the gate's ExternalAuth
-    check and the 99th percentile of its time. Each series is judged by its own values,
+    check and the 99th percentile of its time; and item 4's quorum and
+    API server answering. Each series is judged by its own values,
     a reading is unread only where none of its series has a value, and
     a series that only the baseline holds decides nothing.
 
@@ -3782,25 +3803,35 @@ which decides nothing, and so does a line per series a budget does not
 bind, such as a platform container's restarts. It exits 0 where every
 bound held, and 3 where any was breached or unread.
 
+The control plane's two lines are taken `worst throughout`. Inside a
+peak or a planned stop each prints what the control plane did there:
+quorum lost, or no API server answering, is `BREACHED` at its time.
+Over a spell of the uplink down neither prints a value, as no other line
+does: the spell is cut out of the window, and an `UNREAD` the line
+prints names a gap outside it. A `BREACHED` on the API server's line
+within a scrape round of a spell's end is the spell named short: the
+uplink came back late in its last row, and the scraper's next round
+still failed. The run is made again with the spell's end past the
+scraper's first good round. Recorded as an `--exclude` instead, such a
+spell reads as every API server unanswered, `BREACHED`, though the
+control plane may have held throughout; on the quorum's line it reads
+`held` up to about seven minutes, the reading's window and the gap the
+gate reads across, and `UNREAD` past that.
+
 **Read beside it**, over the same window: the backups less the same
-exclusions, and the control plane over the whole window, its excluded
-peaks, planned stops and spells of the uplink down included, since its
-objective holds at every moment:
+exclusions, and the deploy runs over the whole window, its excluded
+peaks, planned stops and spells of the uplink down included, since the
+control plane's objective holds at every moment:
 
 -   **The backups, item 3**: the alert issues of the backup-freshness
     and scheduled-job families in the ops repository, which hold where
     none was opened over the window; and each database's `Cluster` at
     the soak's end, whose `ContinuousArchiving` condition reads `True`
     where its WAL archive is current.
--   **The control plane, item 4**, over the whole window:
-    `etcd_server_has_leader` in the recent store, which holds where a
-    quorum of members had a leader at every point;
-    `max(up{job="apiserver"})` beside it, which holds where at least
-    one API server answered its scrape at every point, and which reads
-    the servers rather than the balancer, since no store holds the
-    balancer's view; and the failed deploy runs the wave's issue
+-   **The deploy runs, item 4**: the failed runs the wave's issue
     records, which hold where none failed on a fault of the control
-    plane.
+    plane. A run's cause is the operator's judgment on the run's log,
+    which no store holds, so the gate leaves it to this record.
 
 **Record** the output whole on the wave's issue, and what was read
 beside it. A breach or an unread bound stops the next wave and goes to

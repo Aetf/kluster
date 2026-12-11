@@ -2,8 +2,8 @@
 
     perf record <file>
     perf import <file>
-    perf gate --window <cut>/<soak end> [--exclude <start>/<end>]...
-              --baseline <start>/<end> [--baseline-exclude <start>/<end>]...
+    perf gate --window <window start>/<soak end> [--exclude <start>/<end>]... [--uplink-down <start>/<end>]...
+              --baseline <start>/<end> [--baseline-exclude <start>/<end>]... [--baseline-uplink-down <start>/<end>]...
 
 Run from the root of the checkout that holds `.credentials/`, under `mise x`,
 which puts the pinned `talosctl`, `kubectl` and `pulumi` on `PATH`.
@@ -96,9 +96,11 @@ def build_parser() -> argparse.ArgumentParser:
         'gate',
         help="judge a wave's window against every reading's budgets, beside the previous soak's",
         description=(
-            "Read every reading over the wave's window, less its exclusions, from the history store through the "
-            "API server, and judge each budget on every member it binds, printing each beside the baseline's "
-            'value, and each series no budget binds beside its baseline. A budget that passes a glitch is judged by '
+            "Read every reading over the wave's window, less its exclusions and its spells of the home uplink "
+            'down, from the history store through the API server, and judge each budget on every member it binds, '
+            "printing each beside the baseline's value, and each series no budget binds beside its baseline. A "
+            'budget that holds throughout is read through the exclusions, and not through the spells of the uplink '
+            'down, in which a scraper at the home site sees nothing of the cluster. A budget that passes a glitch is judged by '
             'its spells outside its limit. Exits 0 where every bound held, 3 where any was breached or had no value on a member over '
             'part of the window, but for a short gap it reads across, 1 where nothing was judged. Times are RFC 3339 '
             'with their zone, and an interval is two of them joined by `/`.'
@@ -106,7 +108,10 @@ def build_parser() -> argparse.ArgumentParser:
         epilog='docs/operations.md §8.6 is the procedure, and cluster/migration.md §0 rule 6 the rule.',
     )
     _ = gating.add_argument(
-        '--window', type=_argument(gate.interval), required=True, help="the wave's cut to its soak's end"
+        '--window',
+        type=_argument(gate.interval),
+        required=True,
+        help="the wave's window, from its start, the cut or hath's client start, to its soak's end",
     )
     _ = gating.add_argument(
         '--exclude',
@@ -114,6 +119,13 @@ def build_parser() -> argparse.ArgumentParser:
         action='append',
         default=[],
         help="a peak or a planned stop the wave's issue records",
+    )
+    _ = gating.add_argument(
+        '--uplink-down',
+        type=_argument(gate.interval),
+        action='append',
+        default=[],
+        help="a spell of the home uplink down the wave's issue records",
     )
     _ = gating.add_argument(
         '--baseline', type=_argument(gate.interval), required=True, help="the previous soak's window"
@@ -124,6 +136,13 @@ def build_parser() -> argparse.ArgumentParser:
         action='append',
         default=[],
         help='a peak the previous soak excluded',
+    )
+    _ = gating.add_argument(
+        '--baseline-uplink-down',
+        type=_argument(gate.interval),
+        action='append',
+        default=[],
+        help="a spell of the home uplink down in the previous soak's window",
     )
     return parser
 
@@ -141,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
             exclude=tuple(args.exclude),
             baseline=args.baseline,
             baseline_exclude=tuple(args.baseline_exclude),
+            uplink_down=tuple(args.uplink_down),
+            baseline_uplink_down=tuple(args.baseline_uplink_down),
         )
         try:
             with cluster.proxied(kubeconfig, under=cluster.history('/'), timeout=QUERY_TIMEOUT) as api:

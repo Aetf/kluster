@@ -393,20 +393,17 @@ def slo(
 _FIVE = dt.timedelta(minutes=5)
 _TEN = dt.timedelta(minutes=10)
 
-#: etcd's members as the control planes hold them, and how many of them hold
-#: a quorum.
-_MEMBERS = len(conventions.CLOUD_NODES)
-_QUORUM = _MEMBERS // 2 + 1
-
 #: Whether each member has a leader, 1 or 0, as its own listener reports it.
 _HAS_LEADER = readings.series('etcd_server_has_leader', job=ETCD_JOB)
 
 #: Fewer members have a leader than make a quorum, so every write the cluster
-#: makes has stopped. A member whose series is absent, down or unscraped,
-#: counts as one without a leader, so two members down read as quorum lost
-#: whatever the third reports; a job no member of which reports is the
-#: scrape-target family's.
-_QUORUM_LOST = f'sum({_HAS_LEADER}) < {_QUORUM}'
+#: makes has stopped: the quorum the gate reads (`readings.QUORUM_HELD`) at an
+#: instant, so the alert's hold, and not a reading's window, decides when it
+#: fires. A member whose series is absent, down or unscraped, counts as one
+#: without a leader, so two members down read as quorum lost whatever the
+#: third reports; a job no member of which reports is the scrape-target
+#: family's.
+_QUORUM_LOST = f'({readings.QUORUM_HELD}) == 0'
 
 #: The alerts over the readings, by the resource whose readings they read
 #: (Aetf/kluster-ops#790 §5). `urgent` for the alerts the operator ruled must

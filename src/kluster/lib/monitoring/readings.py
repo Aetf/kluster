@@ -13,15 +13,17 @@ periods always compare under one definition.
 with the phrase that states it there. It holds at every point of the reading,
 so a single window can breach it (`Budget.breach`). It says how it holds over
 a wave's window (`Over`): in `EVERY` window of the reading, or, for an absence
-of what the reading counts, over the `WHOLE` of the window; and what glitch
-past its limit the gate lets pass (`Budget.glitch`): spells of the reading
-outside it, each no longer than it allows and none soon after another, which
-rule 6 states beside the budget's own phrase.
+of what the reading counts, over the `WHOLE` of the window; whether it holds
+through the window's peaks and planned stops (`Budget.throughout`); and what
+glitch past its limit the gate lets pass (`Budget.glitch`): spells of the
+reading outside it, each no longer than it allows and none soon after
+another, which rule 6 states beside the budget's own phrase.
 
 **A reading with no budget is a diagnostic** (cluster/nodes.md §1): it is
 recorded, drawn and printed beside its baseline, it explains a breach of an
-objective when one comes, and it stops nothing. etcd's readings, the boot
-volume's and OCI's, CPU and I/O pressure, and the network's are diagnostics.
+objective when one comes, and it stops nothing. etcd's readings but its
+quorum, the boot volume's and OCI's, CPU and I/O pressure, and the network's
+are diagnostics.
 
 Everything else reads this table:
 
@@ -110,6 +112,18 @@ Cilium gives a backend, never by an application's, but for a route held open,
 whose cluster is selected by the namespace of its Service, read as its
 application's key in `conventions.routes.EXPOSURES`.
 
+**The control plane is read across the cluster, at every moment**, by rule 6's
+control-plane item: quorum, from each member's `etcd_server_has_leader`, and
+an API server answering, from the `up` vmagent writes of each server's
+scrape, which reads the servers rather than the balancer, since no store holds
+the balancer's view. Each budget holds `throughout`: the control plane's
+objective holds through a peak and a planned stop, so neither suspends it.
+Both are read by vmagent, which the scheduler places and which runs at the
+home site today; from there a spell of the home uplink down reads nothing of
+the control plane: every server's `up` is 0, and every member's series is
+stale, which leaves the quorum no value. The gate leaves such a spell out of
+these lines as out of every other.
+
 **The portal is read for what it spends** (`Resource.PORTAL`): the gate's
 checks by outcome, the requests to each route, and the passwords the portal
 verifies, whose count beside a route's requests says whether the Basic
@@ -172,6 +186,7 @@ __all__ = (
     'OCI_WINDOW',
     'PLATFORM_NAMESPACES',
     'POD_CGROUP',
+    'QUORUM_HELD',
     'READINGS',
     'RECORD_PREFIX',
     'ROUTES',
@@ -323,6 +338,11 @@ class Budget:
     """What the per-wave gate lets past the limit; `None` passes nothing. The
     limit stays what a single window breaches (`breach`), which no glitch
     changes."""
+    throughout: bool = False
+    """Whether it holds through a wave's peaks and planned stops, which suspend
+    no objective of the control plane. A spell of the home uplink down is left
+    out of it all the same: while the scraper runs at the home site, the store
+    holds nothing of the control plane there."""
 
     def __post_init__(self) -> None:
         if self.over is Over.WHOLE and (self.limit != 0 or self.bound is not Bound.AT_MOST):
@@ -474,10 +494,62 @@ def _past(histogram: str, edge: str, window: dt.timedelta) -> str:
     )
 
 
+#: etcd's members, one on each control plane, and how many of them make a
+#: quorum: a majority.
+_MEMBERS = len(conventions.CLOUD_NODES)
+_QUORUM = _MEMBERS // 2 + 1
+
+#: 1 where a quorum of etcd's members has a leader, and 0 where it has not, at
+#: an instant. Each member counts once, by its node, whatever series it is read
+#: under, and a member with no value, down or unscraped, counts as one without
+#: a leader; where no member has a value there is none.
+QUORUM_HELD = f'sum(max by (node) ({series("etcd_server_has_leader", job=ETCD_JOB)})) >= bool {_QUORUM}'
+
+
+def _at_every_scrape(expr: str, window: dt.timedelta) -> str:
+    """1 where `expr`, which is 1 or 0, was 1 at every scrape interval of the window, and 0 where it was 0 at one.
+
+    A step at which `expr` has no value, as across a gap in the store, is no
+    step of the window.
+    """
+    return f'min_over_time(({expr})[{conventions.duration(window)}:{conventions.duration(SCRAPE_INTERVAL)}])'
+
+
+def _quorum(window: dt.timedelta) -> str:
+    """1 where a quorum of etcd's members had a leader at every scrape interval of the window, and 0 where one did not.
+
+    A scrape interval at which no member has a value is none of the window
+    (`QUORUM_HELD`), so a window in which every member is silent reads none.
+    """
+    return _at_every_scrape(QUORUM_HELD, window)
+
+
 def _etcd() -> tuple[Reading, ...]:
     member = ('node',)
     leader_window = dt.timedelta(minutes=15)
     return (
+        Reading(
+            name='etcd_quorum',
+            window=_FIVE,
+            compute=_quorum,
+            unit='short',
+            title='Quorum',
+            resource=Resource.ETCD,
+            per=(),
+            budget=Budget(
+                limit=1,
+                bound=Bound.AT_LEAST,
+                stated="no moment without a quorum of etcd's members that have a leader",
+                source=_GATE,
+                scope='',
+                throughout=True,
+            ),
+            note=(
+                "1 where a majority of etcd's members had a leader at every scrape of the five minutes, and 0 where "
+                'one did not; a member down or unscraped counts as one without a leader, and where none is read, as '
+                'while the home uplink is down, there is no value.'
+            ),
+        ),
         Reading(
             name='etcd_wal_fsync_p99',
             window=_FIVE,
@@ -1625,8 +1697,35 @@ def _portal() -> tuple[Reading, ...]:
 # -- The API server -------------------------------------------------------------------
 
 
+def _answering(window: dt.timedelta) -> str:
+    """1 where at least one API server answered its scrape at every scrape interval of the window, and 0 where none did at one."""
+    return _at_every_scrape(f'max({series("up", job=APISERVER_JOB)})', window)
+
+
 def _api_server() -> tuple[Reading, ...]:
     return (
+        Reading(
+            name='apiserver_answering',
+            window=_FIVE,
+            compute=_answering,
+            unit='short',
+            title='An API server answering',
+            resource=Resource.API_SERVER,
+            per=(),
+            budget=Budget(
+                limit=1,
+                bound=Bound.AT_LEAST,
+                stated='no moment without an API server answering its scrape',
+                source=_GATE,
+                scope='',
+                throughout=True,
+            ),
+            note=(
+                '1 where at least one API server answered its scrape at every scrape of the five minutes, and 0 where '
+                'none did: the servers, not the balancer, whose view no store holds. A scrape made from the home site '
+                'reads every server as unanswered while the home uplink is down.'
+            ),
+        ),
         Reading(
             # A watch or a connection lasts as long as its client holds it,
             # so its duration says nothing of the server's.

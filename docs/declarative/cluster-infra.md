@@ -160,8 +160,9 @@ classes its objects fall into (§1.2):
     declares, kept for good, and written only the series that measure
     what a node, etcd or a container consumes and how long an operation
     of etcd or the API server takes, the workloads' state the
-    per-wave gate reads, each route's requests at Envoy and the
-    portal's password verifications, beside the recording rules under
+    per-wave gate reads, each route's requests at Envoy, the portal's
+    password verifications and whether each API server answered its
+    scrape, beside the recording rules under
     `kluster:` and OCI's volume and VNIC series. vmagent writes that class
     to it through a second remote write, and vmalert writes its
     recording rules through vmagent, so they reach both stores the same
@@ -287,13 +288,16 @@ classes its objects fall into (§1.2):
     it stands in, which a test reads there. A budget holds at every
     point, so a single window can breach it, and it says how it holds
     over a wave's window: in every window of the reading, or over the
-    whole window for an absence of what the reading counts. A reading
-    with no budget is a diagnostic (cluster/nodes.md §1), recorded,
-    drawn and printed beside its baseline, and stopping nothing: etcd's
-    readings, the boot volume's and OCI's, CPU and I/O pressure, the
-    network's, and the portal's. **The front door is read per route at
-    Envoy**, by the cluster each route forwards to: its errors, a `5xx`
-    other than `501`, and the 99th percentile of its time to the
+    whole window for an absence of what the reading counts; and whether
+    it holds throughout, through the window's peaks and planned stops,
+    as the control plane's quorum and its API server answering do. A
+    reading with no budget is a diagnostic (cluster/nodes.md §1),
+    recorded, drawn and printed beside its baseline, and stopping
+    nothing: etcd's readings but its quorum, the boot volume's and OCI's,
+    CPU and I/O pressure, the network's, and the portal's. **The front
+    door is read per route at Envoy**, by the cluster each route
+    forwards to: its errors, a `5xx` other than `501`, and the 99th
+    percentile of its time to the
     backend's answer, each budgeted by rule 6's routes item; beside them,
     the same percentile of the gate's check is budgeted by its workload
     item. The latency binds a route of single requests and answers, and
@@ -324,7 +328,8 @@ classes its objects fall into (§1.2):
     marker of the disk path. Beside it, `EtcdNoLeader` reads etcd's own
     series of whether each member has a leader: `urgent` where too few
     of etcd's members have a
-    leader to make a quorum, which is the control plane's objective
+    leader to make a quorum, by the quorum reading's own expression at
+    an instant, which is the control plane's objective
     breached, and `routine` for one member without one
     ([operations.md](../operations.md) §8.1, §8.2). A
     reading whose inputs the history does not keep is drawn from its
