@@ -83,7 +83,12 @@ from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Legacy,
+    LegacyNode,
+    Memory,
     PortedSecret,
+    Resources,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -320,13 +325,44 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                     # which its Services forward to unchanged.
                     env=[k8s.core.v1.EnvVarArgs(name='EXTRA_ARGS', value=f'--port={row.port}')],
                     ports=[k8s.core.v1.ContainerPortArgs(name=row.name, container_port=row.port, protocol='TCP')],
-                    # The legacy client's figures. The CPU limit holds a closed
-                    # binary that serves the public beside etcd to a fifth of a
-                    # core (declarative/workloads.md §1).
-                    resources=k8s.core.v1.ResourceRequirementsArgs(
-                        requests={'cpu': '20m', 'memory': '196Mi'},
-                        limits={'cpu': '200m', 'memory': '512Mi'},
-                    ),
+                    # An estimate, which the soak's end replaces with a
+                    # reading on a control plane (cluster/migration.md §0 rule
+                    # 7): the client's cache holds it to the node of the
+                    # dedicated address, a control plane, two A1 cores
+                    # (cluster/nodes.md §1.1). The legacy client ran into both
+                    # of its limits: its CPU came in bursts the limit cut,
+                    # throttled in every week of the window, and its working
+                    # set rose to its memory limit. So its peaks show where
+                    # those limits stood, not what it needs
+                    # (declarative/workloads.md §1), and both limits go above
+                    # them. The CPU limit holds a closed binary that serves
+                    # the public beside etcd to one core's time of the node's
+                    # two while the node has CPU to spare. Under contention
+                    # what etcd and the API server keep is the control
+                    # plane's reservation, by weight, whatever this limit is,
+                    # and the client's share there follows its request
+                    # (cluster/nodes.md §1.1). The requests are what the
+                    # legacy client ran at (cluster/nodes.md §1.1), sized as
+                    # §4.4 sizes a request: its 99th-percentile CPU, in cores
+                    # of the homelab's i9, which are no cores of A1, and its
+                    # mean working set.
+                    resources=Resources(
+                        Memory(request=320, limit=768),
+                        Cpu(request=65, limit=1000),
+                        Legacy(
+                            declared='`hath/hath`: requests cpu 20m, memory 196Mi; limits cpu 200m, memory 512Mi',
+                            working_set=512.0,
+                            cpu=0.1997,
+                            throttled=49.0,
+                            # At least one: kube-state-metrics reads
+                            # `OOMKilled` as one pod's last terminated reason,
+                            # and the OOM events cAdvisor counts read 0.
+                            kills=1,
+                            node=LegacyNode.HOMELAB,
+                            window='the 55 days to 2026-12-11, the retention of its store',
+                            source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
+                        ),
+                    ).requirements(),
                     security_context=restricted_container(),
                     volume_mounts=[
                         *(
