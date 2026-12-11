@@ -23,7 +23,8 @@ owns sequencing, data movement, and teardown.
         merge to its `main`, and would undo a scale made by hand. The
         stop sets the application's workloads to no replicas, keeps
         every claim it holds, and merges at the head of the window,
-        before the data move (§3).
+        before the data move (§3). hath's stop is its client's
+        Deployment alone (§2).
     -   **Land.** A pull request wires the component into the `apps`
         program and adds its route rows held by the legacy estate
         (rfc-008 §3.3). The application runs on the new cluster and its
@@ -60,6 +61,7 @@ owns sequencing, data movement, and teardown.
         §5 for the hide); after the cut, revert the cut
         in one merge, re-run the chain once its
         first run has failed in `up-dns` (rule 2), then revert the stop.
+        hath's way back is its own (§2).
         The portal has no way back: the step after a wave's soak spends
         it (§2), and Wave A1's retirement, which followed its soak,
         removed the legacy portal a revert would land on (rule 3). Data written to
@@ -163,8 +165,13 @@ owns sequencing, data movement, and teardown.
         (rfc-008 §5.9), less the peak windows the wave's issue records:
         another land's image pulls, a claim streamed through the API
         server, hath's warm copy. Each reading over it is recorded beside the
-        previous soak's value. Wave A1's baseline is 24 hours of the
-        empty cluster after the verification gate (§1 item 4). An
+        previous soak's value. hath's soak, and its window, run from its
+        land's `Startup completed successfully`, the line its client logs
+        once the network has tested its port: the client's start is where
+        the network meets the new address, and the cut restarts nothing.
+        hath's cut merges at the next sitting, a day or more later, on
+        the soak's first day of readings. Wave A1's baseline is 24 hours
+        of the empty cluster after the verification gate (§1 item 4). An
         objective is judged over the time the home uplink is up, and a
         stretch the operator rules out counts for neither side.
     -   **A planned stop of a moved application is left out as a peak
@@ -477,15 +484,29 @@ spends its way back (rfc-008 §5.9).
     ahead of Wave B: it is cloud-side and depends on nothing Waves B to
     D move, and the address it needs is exercised by nothing but hath,
     so no wave before it would prove it. hath is the highest-stakes
-    workload (global-archive data, IP re-registration, strict downtime
-    cap). It leaves by the reserved address on its node's primary
-    private address (architecture.md §3.2, rfc-008 §5.4), which a
-    `physical` change of its own moves there at hath's head, in place of
-    the secondary private address. It moves in three merges: a stage
-    that wires the client not started and copies the 50 GiB cache warm
-    while the legacy client still serves; a land that stops the legacy
-    client and copies the final delta and the client state; and a cut
-    that registers the new address with the network. The VPS holds no
+    workload: global-archive data, an address the network knows the
+    client by, and its objective, time online with no outage longer than
+    about an hour (declarative/workloads.md §1). It leaves by the
+    reserved address on its node's primary private address
+    (architecture.md §3.2, rfc-008 §5.4), which a `physical` change of
+    its own moves there at hath's head, in place of the secondary
+    private address. It moves in three merges: a stage that wires the
+    client not started and copies the 50 GiB cache warm while the legacy
+    client still serves; a land that stops the legacy client, copies the
+    final delta and the client state, and starts the new client, whose
+    start is where the network meets the new address, read from the
+    client's own calls; and a cut that deletes the migration's layer of
+    the component and does nothing at the network. The stop is the
+    client's Deployment alone: the egress gateway on the VPS carries the
+    client's shutdown notification, and stays, with the Services and the
+    claim, until legacy hath is removed after the soak. At any step, the
+    way back restarts the legacy client once the new client, if it came
+    online, has its shutdown notification acknowledged, since a client
+    not shut down properly holds its ID at its address for up to 24
+    hours. After the land, the new client is stopped by hand first, and
+    nothing merges here before the land's revert; after the cut, whose
+    revert would copy the stale NAS cache over the live one, the way
+    back also takes hath out of `apps` (rfc-008 §5.4). The VPS holds no
     ingress after Wave C's cut, and is cancelled when hath's soak ends
     (§4).
 -   **Wave B — homelab VM, light**, and no window. **Its head waits**

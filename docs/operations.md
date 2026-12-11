@@ -1006,7 +1006,8 @@ replacement: §3.6, and §3.7 where no member is left.
     survives:
 
     -   the reserved VIP, which the A record of `vip1.hosts` names and
-        hath registers with a third party;
+        the H@H network holds for hath's client while it is online, read
+        from the client's own calls;
     -   the balancer's two addresses, which the records of
         `kluster.hosts` name, and the IPv4 among them the cluster
         endpoint: the certificate SANs of every control plane and every
@@ -3695,7 +3696,10 @@ backups and the control plane, items 3 and 4, are read beside it
 -   the first land: when the deploy run of its merge begins to apply,
     which is where §8.7 reads the logs from;
 -   the cut: when the deploy of the cut's merge ended, which starts the
-    window, and the end of the soak, which ends it;
+    window, and the end of the soak, which ends it; for hath, the land's
+    `Startup completed successfully` in its client's log starts the
+    window instead ([cluster/migration.md](cluster/migration.md) §0
+    rule 6);
 -   each planned peak inside the window that the gate leaves out, from
     its start to its end: another land's image pulls, a claim streamed
     through the API server, hath's warm copy;
@@ -3718,10 +3722,12 @@ passed since the soak ended, which is as late as OCI's throttle series
 lands in the history (`readings.OCI_WINDOW`):
 
     mise x uv -- uv run perf gate \
-        --window <cut>/<soak end> [--exclude <start>/<end>]... \
+        --window <window start>/<soak end> [--exclude <start>/<end>]... \
         --baseline <start>/<end> [--baseline-exclude <start>/<end>]...
 
-An interval is two times joined by `/`. `--baseline` and
+An interval is two times joined by `/`. The window starts where the
+wave's issue records it does: at the cut, or, for hath, at its land's
+`Startup completed successfully` (above). `--baseline` and
 `--baseline-exclude` are the previous wave's `--window` and
 `--exclude`, which the first line of its run printed. An `--exclude`
 is a planned peak, a planned stop or a spell of the uplink down that the

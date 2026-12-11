@@ -394,6 +394,28 @@
     `docs/declarative/dns.md`, `tests/k8s_base_installation.py`,
     `tests/test_stack_programs.py` and `tests/test_monitoring.py`, where
     the row says "as slice 28; kluster-code".
+*   **Updated:** 2026-12-11. hath's land and cut, none of it built, in
+    §5.4, §5.9 and §10.3's slices 34 and 35: nothing is registered at
+    the network, which reads the client's address from the client's own
+    calls at its start, so the cut deletes the migration's layer and no
+    more; a rollback stops the new client by hand and then reverts the
+    land, and restarts the legacy client once the new client's shutdown
+    notification is acknowledged, and a **new rule** cancels the deploy
+    run first where the land's apply still waits on the final pass, and
+    has nothing merge until the land's revert has applied; hath's soak
+    runs from the land's `Startup completed successfully`, and its cut
+    merges at the next sitting; slice 34's stop is the client's
+    Deployment alone, and its idle reading names the stage's tag; and
+    slices 34 and 35 own the paths they change. Of the built body,
+    §3.5's stop of "the application's workloads" does not hold for hath,
+    whose egress gateway carries its client's shutdown notification and
+    stays until slice 45; §3.6's rollbacks after the land and after the
+    cut are not hath's, whose land's revert deletes nothing and follows
+    the legacy client's restart, and whose cut's revert is no way back,
+    the way back for hath being §5.4's; and §5.9's list of migration.md
+    §0 rule 6's workload bounds no longer holds whole, since rule 6 also
+    bounds the time the gate's check takes at the 99th percentile, with
+    its glitch, beside its errors.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -2449,29 +2471,54 @@ are refused by the network:
     failing while the client evicts files, each one bringing the
     destination closer to the source; nothing reads the destination
     until the final pass.
-2.  **Land.** The legacy client is stopped, and the warm pass goes idle,
-    each read at the head (§10.3, slice 34). Then `Stage('final',
-    final=True)` changes the tag on both objects, which copies the final
-    delta and the client state from a source nobody writes. The apply
-    waits on `lastManualSync=final`, with a timeout that bounds a full
-    copy, and the client, scaled to one, depends on the seed's source,
-    so its update is issued only once the source's has finished. A land
-    that times out fails the source's step, the client's update is
-    skipped, and the client never starts on a partial cache. A red land
-    is read, not re-applied: `lastManualSync` holding the land's tag
-    means the pass is done; otherwise the pass is still running or
-    failing, as the mover's logs say. A rollback reverts the land: the
-    client goes back to zero and the tag back to `warm`, and that warm
-    pass may start while the client stops, which is harmless, since the
-    next land's pass is the one waited for. A land after a rollback in
-    which the legacy client served again takes a tag the pair has not
-    recorded (storage.md §3.1).
-3.  **Cut.** The new address is registered with the network, and the
-    stage, the seed and the NAS claim are deleted. They are a migration
-    layer of the component's own, and they go here: the client at one
-    replica with no dependency, and the claim, which the seed never
-    changed, left as it is. The NAS claim reclaims `Retain`, so the
-    legacy data stays on the NAS until slice 45 removes legacy hath.
+2.  **Land.** The legacy client is stopped and read offline at the
+    network, and the warm pass goes idle, each read at the head (§10.3,
+    slice 34). Then `Stage('final', final=True)` changes the tag on both
+    objects, which copies the final delta and the client state from a
+    source nobody writes. The apply waits on `lastManualSync=final`,
+    with a timeout that bounds a full copy, and the client, scaled to
+    one, depends on the seed's source, so its update is issued only once
+    the source's has finished. A land that times out fails the source's
+    step, the client's update is skipped, and the client never starts on
+    a partial cache. A red land is read, not re-applied:
+    `lastManualSync` holding the land's tag means the pass is done;
+    otherwise the pass is still running or failing, as the mover's logs
+    say. **The client's start is where the network meets the new
+    address**: the network reads the address from the client's own calls
+    at its start, tests the port there, and holds the address while the
+    client is online, so nothing is registered at the network, by the
+    land or by any other step. A rollback stops the new client by hand,
+    `kubectl -n hath scale deploy/hath --replicas=0`, and then reverts
+    the land: the client's declaration goes back to zero and the tag
+    back to the stage's tag before the land, and that warm pass may
+    start while the client stops, which is harmless, since the next
+    land's pass is the one waited for. A land after a rollback in which
+    the legacy client served again takes a tag the pair has not recorded
+    (storage.md §3.1). **Where the land's apply still waits on the final
+    pass, a rollback cancels the deploy run first, and in every rollback
+    nothing merges here until the land's revert has applied**: under the
+    waiting apply a pass that ends late starts the client, and until the
+    revert applies `main` declares the client started, so an apply of
+    `apps` starts it where a cancelled land left it at zero, and may
+    start it again where it was stopped by hand; either puts a client
+    beside the restarted legacy client, two clients under one login. A
+    cancelled apply leaves its lock and its pending operation, which
+    framework/ci.md §3.3 clears before the revert can apply. **New
+    rule**, landing in migration.md §2.
+3.  **Cut.** The stage, the seed and the NAS claim are deleted, and
+    nothing more: nothing is done at the network, and the client is not
+    restarted. They are a migration layer of the component's own, and
+    they go here: the client at one replica with no dependency, and the
+    claim, which the seed never changed, left as it is. The NAS claim
+    reclaims `Retain`, so the legacy data stays on the NAS until slice
+    45 removes legacy hath. The cut merges at the sitting after the
+    land's, a day or more later, on the readings of the first day of
+    hath's soak (§5.9). Its revert is no way back: it declares the
+    seed's pair again, as new objects whose first pass copies the NAS's
+    stale cache over the live one under the running client. After the
+    cut, the way back is the new client stopped by hand and the legacy
+    client restarted, then a change that takes hath out of `apps` once
+    its protected claim is released in state (§3.6).
 
 *   **hath**: its client on the node the volume follows, its login
     ported, strict CPU limits, and the `hath` row. The legacy egress pods
@@ -2479,8 +2526,11 @@ are refused by the network:
     uplink, a few hours. **Verified** by the client starting with no
     cache rebuild, the network's test of its address passing, and its
     outbound connections arriving from the reserved address.
-    **Rollback** before re-registration restarts the legacy client on
-    its NAS cache; after it, a second re-registration back.
+    **Rollback**, at any step, restarts the legacy client on its NAS
+    cache once the new client, if it came online, has its shutdown
+    notification acknowledged in its log: a client that is not shut down
+    properly holds its ID at its address for up to 24 hours, and the
+    network refuses a start from another address until then.
 
 ### 5.5 Wave B
 
@@ -2710,10 +2760,16 @@ wave cannot show on its first day:
 | --- | --- | --- | --- |
 | A1 | 1 day | The first nightly backup of authelia's claim; a DMARC aggregate report showing the relay's mail aligned; the canary through a night | The first backup, and any DKIM failure: receivers report daily |
 | A2 | 3 days | The first base backup and WAL archive to the backup bucket; roaming devices reaching syncthing through the balancer as they travel; the cloud pool under real load, as etcd's fsync with the applications' CPU limits; federation's backlog | A slow fault in the cloud pool, which hath would then land on, and a device that only roams days later |
-| hath | 7 days | The network's quality score and the client's static ranges, which recover over days; the reserved address staying the egress | A demotion the network applies slowly. This soak gates nothing but the VPS's cancellation, and it runs beside Waves B to D |
+| hath | 7 days, from the land's `Startup completed successfully` | The network's quality score and the client's static ranges, which recover over days; the reserved address staying the egress | A demotion the network applies slowly. This soak gates nothing but the VPS's cancellation, and it runs beside Waves B to D |
 | B | 1 day | The first nightly backups; Home Assistant's integrations through a day | The first backups, and an integration that only polls daily |
 | C | 3 days | The first base backup of immich's database and a by-hand restore drill; the machine-learning queues; the A380 under real transcodes; the worker's memory at its peaks | The memory peak, which comes with a backlog of jobs and not at the cut; the VPS's way back goes when this ends |
 | D | 2 days | Peers on both families; seedwatch's first full cycle, which has a day of grace built in | A reap that goes wrong after its grace period |
+
+**hath's soak runs from its land**, from the line its client logs once
+the network's test has passed: the client's start is where the network
+meets the new address, and the cut restarts nothing and changes nothing
+the soak watches. The cut merges at the next sitting, a day or more
+later, on the soak's first day of readings.
 
 **Every soak also holds the standing signals**: migration.md §0 rule
 6's workload bounds, which are no restart loop, no kill for memory, no
@@ -2730,8 +2786,8 @@ days:
 | 0 | A1 land, verify, cut | yes |
 | 1 | A2 land, verify, cut | yes |
 | 4 | B land, verify, cut; hath's address in `physical`, and its stage; A2's removal | yes |
-| 5 | hath land, cut; B's soak ends | yes |
-| 6 | C's window, land, verify, cut | yes, the whole day |
+| 5 | hath land; B's soak ends | yes |
+| 6 | C's window, land, verify, cut; hath's cut | yes, the whole day |
 | 7 | D land, verify, cut | yes |
 | 9 | C's and D's soaks end: Wave D is done | yes, a reading |
 | 12 | hath's soak ends: the VPS can be cancelled | a reading |
@@ -3703,8 +3759,8 @@ has ended, and slice 45 carries the rest.
 | 31 | A2 | **Land**: blog, splitpro, matrix, syncthing, stdiscosrv; stdiscosrv's row already stands in `EXPOSURES` (§3.1), so the land changes no `physical` plan for it; matrix lands in two pull requests, its receiver's and then its server's (§5.3) | as slice 28, and `Pulumi.k8s-base.yaml` |
 | 32 | A2 | **Cut**: `split`, `matrix` with its SRV, `dav`, `sync`, `syncapi`, the web origin's served apex and both `www`; the `sync-nas` and `btsync` records deleted; matrix's receiver deleted; splitpro's recovery from the legacy store deleted, once its database has archived a base backup of its own | as slice 29, and `src/kluster/components/dns/base.py`, `src/kluster/components/apps/matrix/`, `tests/test_apps_matrix.py`, `src/kluster/components/apps/splitpro/`, `tests/test_apps_splitpro.py` |
 | 33 | after A2 | The head and the **stage**: A2's legacy applications removed; slice 25 applied; the tree on the NAS read as world-readable, or re-owned, since the source reads it as the export's anonymous user; the root of `Hath` on the NAS read as holding `DIRECTORIES`, as the start script names them; hath wired at `Stage('warm', final=False)`, its cache seeded; the warm copy | as slice 28; kluster-code |
-| 34 | after A2 | The head: kluster-code stops legacy hath, read as no pod of it left in the legacy cluster, not one merely at zero replicas, and the client offline at the network; then the warm pass idle, read as `lastManualSync` holding `warm` and no `lastSyncStartTime` on the seed's source and destination. **Land**: `Stage('final', final=True)`, the final delta waited for, the client started behind it | as slice 28; kluster-code |
-| 35 | after A2 | **Cut**: the re-registration; the stage, the seed and the NAS claim deleted | as slice 28, and `src/kluster/components/apps/hath/`, `tests/test_apps_hath.py`, `tests/apps_hath.py` (the stage its `declared()` reads) |
+| 34 | after A2 | The head: kluster-code stops legacy hath, its client's Deployment alone, read as no pod of the client left in the legacy cluster, not one merely at zero replicas, and the client offline at the network, read as its shutdown notification acknowledged in its log; its egress gateway, which carries that notification, its Services and its claim stay until slice 45; then the warm pass idle, read as `lastManualSync` holding the stage's tag and no `lastSyncStartTime` on the seed's source and destination. **Land**: `Stage('final', final=True)`, the final delta waited for, the client started behind it, which is where the network meets the new address | `src/kluster/stacks/apps.py`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`; kluster-code |
+| 35 | after A2, at the sitting after slice 34's | **Cut**: the stage, the seed and the NAS claim deleted, and nothing done at the network | `src/kluster/components/apps/hath/`, `tests/test_apps_hath.py`, `tests/apps_hath.py` (the stage its `declared()` reads), `src/kluster/stacks/apps.py`, `docs/sources-of-truth.md` |
 | 35a | after A2, once slice 35 merges | The seed's machinery deleted, which nothing calls after the cut: `Seeding`, `Seed`, `Claim.seed`, the seed's refusals, their tests and storage.md's paragraphs on them; the pair's timeout back to one every caller passes; the NAS-claim census relation back to pods alone | `src/kluster/components/apps/storage.py`, `tests/test_apps_storage.py`, `tests/test_apps_placement.py`, `docs/cluster/storage.md` |
 | 36 | B | The head: slice 47 merged; the doors' content; Home Assistant's configured addresses read; the UPS card's address read and reserved; the DNS-01 token minted for `jiahui.love` and Grafana's values sealed afresh, both into the land's branch; kluster-code stops Wave B's applications | kluster-code |
 | 37 | B | **Land**: Wave B's applications and the device relays, the UPS card's address and the host leg's beside their rows, the worker's address and Cloudflare's published ranges in Home Assistant's trusted proxies, `k8s-base` hands the monitoring component the held `mon` row and Grafana's client, and builds the Cloudflare provider and the reference to `dns` | as slice 28, and `src/kluster/conventions/__init__.py`, `src/kluster/conventions/site.py`, `src/kluster/conventions/homelab.py`, `docs/physical/homelab-host.md` (§2), `src/kluster/stacks/k8s_base.py`, `src/kluster/scripts/credentials/slots.py`, `Pulumi.k8s-base.yaml`, `tests/test_stack_programs.py`, `tests/test_slots.py`, `docs/credentials.md`, `docs/declarative/cluster-infra.md`, `docs/style/pulumi.md`, `docs/declarative/README.md`, `docs/declarative/dns.md` (§1) |

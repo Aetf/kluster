@@ -481,7 +481,9 @@ class CloudNodes(Component, pulumi_type='kluster:cloud:CloudNodes'):
             lifetime='RESERVED',
             private_ip_id=async_output(self._dedicated_vip_private_ip),
             display_name=f'{name}-vip1',
-            # Identity-bearing: the address is registered with a third party.
+            # Identity-bearing: a third-party network holds the address for
+            # the workload's client while the client is online, read from
+            # the client's own calls.
             opts=self.child_opts(protect=True),
         )
 
