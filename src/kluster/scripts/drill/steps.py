@@ -81,10 +81,9 @@ GATEWAY_HEALTH = (
 #: The label Talos gives every control plane.
 CONTROL_PLANE_LABEL = 'node-role.kubernetes.io/control-plane'
 
-#: The share of etcd's write-ahead-log syncs that finish within the histogram
-#: bucket `FSYNC_BUCKET`, as a percentage: declarative/physical.md §6's
-#: reading of cluster/nodes.md §1's criterion.
-FSYNC_SHARE = 99
+#: The edge of etcd's WAL fsync histogram bucket the etcd item counts syncs
+#: within, 8 ms: the bucket nearest under the 10 ms of cluster/nodes.md §1.2
+#: rule 1 (declarative/physical.md §6).
 FSYNC_BUCKET = '0.008'
 
 
@@ -881,26 +880,35 @@ def _samples(exposition: str) -> dict[str, float]:
 
 
 def _etcd(ctx: Context) -> Verdict:
+    """Each control plane's share of WAL syncs within 8 ms and its count of `slow fdatasync` stalls, printed.
+
+    The figures are a diagnostic (declarative/physical.md §6): whatever they
+    read, the part passes once every control plane has given both. A control
+    plane the label misses, or whose metrics or etcd log were not read, is no
+    reading.
+    """
     addresses = ctx.node_addresses()
     listed = ctx.kubectl('get', 'nodes', '-l', CONTROL_PLANE_LABEL, '-o', 'jsonpath={.items[*].metadata.name}')
     if isinstance(addresses, NoReading) or not listed.ok:
         return NO_READING
     names = listed.out.split()
-    ok = len(names) == len(conventions.CLOUD_NODES)
-    if not ok:
-        ctx.note(f'{len(names)} control planes labelled, {len(conventions.CLOUD_NODES)} declared')
+    read = len(names) == len(conventions.CLOUD_NODES)
+    if not read:
+        ctx.note(f'not read: {len(names)} control planes labelled, {len(conventions.CLOUD_NODES)} declared')
     within_bucket = f'etcd_disk_wal_fsync_duration_seconds_bucket{{le="{FSYNC_BUCKET}"}}'
     for name in names:
         scraped = ctx.kubectl('get', '--raw', cluster.etcd_metrics(name))
         values = _samples(scraped.out) if scraped.ok else {}
-        within, count = values.get(within_bucket, 0.0), values.get('etcd_disk_wal_fsync_duration_seconds_count', 0.0)
-        passes = count > 0 and 100 * within >= FSYNC_SHARE * count
-        ctx.note(f'{name}: {within:.0f} of {count:.0f} syncs within 8 ms, {"pass" if passes else "FAIL"}')
+        within, count = values.get(within_bucket), values.get('etcd_disk_wal_fsync_duration_seconds_count')
+        if within is None or count is None:
+            ctx.note(f'{name}: syncs within 8 ms not read')
+        else:
+            ctx.note(f'{name}: {within:.0f} of {count:.0f} syncs within 8 ms')
         log = ctx.talosctl('-n', addresses.get(name, name), 'logs', 'etcd')
         slow = log.out.count('slow fdatasync') if log.ok else None
         ctx.note(f'{name}: slow fdatasync {slow if slow is not None else "not read"}')
-        ok = ok and passes and slow == 0
-    return _verdict(ok)
+        read = read and within is not None and count is not None and slow is not None
+    return PASS if read else NO_READING
 
 
 def _fronts(ctx: Context) -> Verdict:

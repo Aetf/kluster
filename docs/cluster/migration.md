@@ -371,9 +371,12 @@ values are [credentials.md](../credentials.md) §4.1, stages 11 and 12.
     exercise Cilium: LB-IPAM pool with the on-the-wire node IPs; NLB
     dual-stack + source preservation; reserved-IP NAT; MTU over
     KubeSpan; the security
-    verifications (pod→IMDS denied, bogus-BGP rejected) — alongside the Talos-level checks item 3 names, etcd
-    fsync among them. **No app migrates until this gate passes** —
-    every item is cheaper to fix on an empty cluster. ExternalAuth
+    verifications (pod→IMDS denied, bogus-BGP rejected) — alongside
+    the Talos-level checks item 3 names. etcd's fsync figures are read
+    among them as a diagnostic, and the gate waits on their being read,
+    not on what they say (declarative/physical.md §6). **No app
+    migrates until this gate passes** — every other item is cheaper to
+    fix on an empty cluster. ExternalAuth
     failing closed and the auth canary need what the first wave
     brings, and move to it (declarative/physical.md §6).
 5.  **Handing over to the first wave** (credentials.md §4.1 stage

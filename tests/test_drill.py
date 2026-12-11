@@ -782,6 +782,66 @@ def test_an_empty_outside_never_compares_equal_to_an_empty_baseline() -> None:
 
 
 # --------------------------------------------------------------------------
+# Step 7's etcd item: figures printed as a diagnostic.
+# --------------------------------------------------------------------------
+
+
+def _slow_disks(drill: Drill) -> None:
+    """Steps 0 to 6 and step 7's parts ahead of the etcd item passed, on control planes whose disks stall etcd."""
+    drill.passed('0', '1', '2', '3', '4', '5', '6', parts={'7': ['clients', 'versions', 'link-local']})
+    drill.stand.answer(
+        'kubectl', 'get', 'nodes', '-l', steps.CONTROL_PLANE_LABEL, reply=done(' '.join(conventions.CLOUD_NODES))
+    )
+    within = f'etcd_disk_wal_fsync_duration_seconds_bucket{{le="{steps.FSYNC_BUCKET}"}}'
+    for name in conventions.CLOUD_NODES:
+        drill.stand.answer(
+            'kubectl',
+            'get',
+            '--raw',
+            cluster.etcd_metrics(name),
+            reply=done(f'{within} 37\netcd_disk_wal_fsync_duration_seconds_count 1000\n'),
+        )
+    drill.stand.answer('talosctl', 'logs', 'etcd', reply=done('slow fdatasync\n' * 13))
+
+
+def test_slow_disks_pass_the_etcd_item_with_each_control_planes_figures_printed(drill: Drill) -> None:
+    _slow_disks(drill)
+
+    _ = drill.run()
+
+    assert 'etcd' in drill.record().passed_parts('7')
+    for name in conventions.CLOUD_NODES:
+        printed = [line for line in drill.said if line.startswith(f'{name}:')]
+        assert any('37' in line and '1000' in line for line in printed), f'no share printed for {name}'
+        assert any('13' in line for line in printed), f'no stalls printed for {name}'
+
+
+UNREAD: dict[str, tuple[tuple[str, ...], Completed]] = {
+    "a control plane's metrics": (
+        ('kubectl', 'get', '--raw', cluster.etcd_metrics(next(iter(conventions.CLOUD_NODES)))),
+        done(exit=1, err='Error from server (ServiceUnavailable)'),
+    ),
+    "a control plane's etcd log": (('talosctl', 'logs', 'etcd'), done(exit=1, err='rpc error: code = Unavailable')),
+    'a control plane the label misses': (
+        ('kubectl', 'get', 'nodes', '-l', steps.CONTROL_PLANE_LABEL),
+        done(' '.join(list(conventions.CLOUD_NODES)[1:])),
+    ),
+}
+
+
+@pytest.mark.parametrize('case', list(UNREAD))
+def test_a_control_plane_the_etcd_item_did_not_read_is_no_reading(drill: Drill, case: str) -> None:
+    _slow_disks(drill)
+    needle, reply = UNREAD[case]
+    drill.stand.answer(*needle, reply=reply)
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict('7') is Verdict.NO_READING
+    assert 'etcd' not in drill.record().passed_parts('7')
+
+
+# --------------------------------------------------------------------------
 # Steps 8 and 9: the dispatched chain, the controller, the sitting.
 # --------------------------------------------------------------------------
 

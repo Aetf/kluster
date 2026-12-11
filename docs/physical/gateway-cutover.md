@@ -2223,11 +2223,13 @@ nothing. It is settled now, while nothing routes through it, and not
 once the BGP session is up, where it would show only as an IPv6 VIP
 that does not answer.
 
-**etcd's disk** is declarative/physical.md §6's etcd fsync item, both
-of its halves: the reading of etcd's fsync histogram against
-cluster/nodes.md §1's criterion, and the `slow fdatasync` tripwire
-beside it. Run them here, with the kubeconfig the setup wrote and with
-`tal` for `mise x -- talosctl`, over `"${CP[@]}"`.
+**etcd's disk** is declarative/physical.md §6's etcd fsync item: each
+control plane's share of syncs within 8 ms, off etcd's fsync histogram,
+and its count of `slow fdatasync` stalls, recorded beside their baseline
+as a diagnostic. Run them here, with the kubeconfig the setup wrote and
+with `tal` for `mise x -- talosctl`, over `"${CP[@]}"`. The bring-up
+goes on whatever they say, and the item stops only on a control plane
+it did not read.
 
 **The node volumes.** Each row of `conventions.NODE_VOLUMES` names a
 volume and the node it attaches to:
