@@ -27,6 +27,13 @@ the free share is what takes a burst past it. Its other form of the
 bound, a percentage of the filesystem, would read the node's whole partition
 that every `local-path` claim shares, not the claim.
 
+**Its caches are a bound of their own**, `memory.LOG_STORE_CACHES`, which
+the store is given as `-memory.allowedBytes` rather than left to take its
+default share of the container's memory limit, so that the limit's room
+above them is what a burst of lines has: the agents' backlog at their first
+start on a node, or what they buffered while the store was away. Its row
+says how the two figures were read (`memory.LOG_STORE`).
+
 **Who reaches its port** is a policy of its own (`policy_spec`): the scraper,
 the namespace's log agents, and every other node, which is how an API server
 on another node arrives with a reader's request through its service proxy.
@@ -276,15 +283,26 @@ def store_spec(*, image: ImagePin) -> dict[str, object]:
     annotations on the store's pod template, and renders `securityContext` as
     the pod's.
 
+    Its caches are bounded below its memory limit, and a bound that leaves
+    the limit nothing beside it is refused: VictoriaLogs exits at its start
+    under one (`lib/memory/memory.go` L68-71 of VictoriaMetrics v1.156.0,
+    which VictoriaLogs v1.55.0 builds on).
+
     The scrape is the operator's, which merges an endpoint stated here into
     the one it generates for the same port (`build/vmscrape.go` L106-121 of
     `internal/controller/operator/factory/` at operator v0.74.0), and runs
     the endpoint's relabeling after the job it takes from the Service's name
     (`vmscrapes/servicescrape.go` L216-244 there), so the stated job stands.
     """
+    caches, limit = memory.LOG_STORE_CACHES, memory.LOG_STORE.resources.memory.limit
+    if caches >= limit:
+        raise ValueError(
+            f"the log store's caches, bounded at {caches} MiB, leave nothing beside them of its {limit} MiB limit"
+        )
     return {
         'image': {'repository': image.repository, 'tag': f'{image.tag}@{image.digest}'},
         'port': str(PORT),
+        'extraArgs': {'memory.allowedBytes': f'{caches}MiB'},
         'retentionPeriod': conventions.duration(RETENTION),
         'retentionMaxDiskSpaceUsageBytes': str(max_disk_bytes()),
         **_CONSTRAINTS.pod_fields_json(),
