@@ -35,10 +35,11 @@ and the discovery server (rfc-008 §5.3). hath serves from the cluster, wired
 at its stage (rfc-008 §5.4), `HATH_STAGE`: the final pass of its cache's seed,
 which the apply waits for, and its client at one replica, started behind it.
 The stage, the seed and the NAS claim it copies from, the migration's layer of
-hath's component, are declared until hath's cut. Wave B's applications that
-need no stop are wired ahead of the rest of the wave (rfc-008 §5.5): a relay for
-each row of the census that names a device (`DEVICES`), and the doors. An application that
-signs in through the portal is handed its client of
+hath's component, are declared until hath's cut. Of Wave B, every
+application is wired but Grafana, which `k8s-base` declares (rfc-008 §5.5): a
+relay for each row of the census that names a device (`DEVICES`); the doors;
+and the three with a store of their own, golinks, emailproxy and spoolman. An
+application that signs in through the portal is handed its client of
 `conventions.sso.CLIENTS`, which is named after it as its row of
 `conventions.routes.EXPOSURES` is, and the portal's issuer; the blog is
 handed the homeserver's client, which the Matrix delegation it serves
@@ -70,16 +71,30 @@ import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
-from kluster.components.apps import Fronts, authelia, exim, hath, matrix, splitpro, syncthing
+from kluster.components.apps import (
+    Fronts,
+    authelia,
+    emailproxy,
+    exim,
+    golinks,
+    hath,
+    matrix,
+    splitpro,
+    spoolman,
+    syncthing,
+)
 from kluster.components.apps.authelia import Authelia
 from kluster.components.apps.blog import blog
 from kluster.components.apps.device import DeviceRelay
 from kluster.components.apps.doors import doors
+from kluster.components.apps.emailproxy import EmailProxy
 from kluster.components.apps.exim import Exim
 from kluster.components.apps.exposure import published_once
+from kluster.components.apps.golinks import Golinks
 from kluster.components.apps.hath import Hath, Stage
 from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.splitpro import SplitPro
+from kluster.components.apps.spoolman import Spoolman
 from kluster.components.apps.stdiscosrv import Announcers, Stdiscosrv
 from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.apps.syncthing import Syncthing, webdav
@@ -103,6 +118,9 @@ WEBDAV = 'webdav'
 STDISCOSRV = 'stdiscosrv'
 HATH = 'hath'
 DOORS = 'doors'
+GOLINKS = 'golinks'
+EMAILPROXY = 'emailproxy'
+SPOOLMAN = 'spoolman'
 
 #: The applications that are a device at home, each answered by a relay to it
 #: (`DeviceRelay`): every exposure of the census that names a device. Today
@@ -158,7 +176,21 @@ async def main() -> None:
     exposures = conventions.routes.EXPOSURES
     published_once(
         exposures[application]
-        for application in (AUTHELIA, BLOG, SPLITPRO, MATRIX, SYNCTHING, WEBDAV, STDISCOSRV, HATH, DOORS, *DEVICES)
+        for application in (
+            AUTHELIA,
+            BLOG,
+            SPLITPRO,
+            MATRIX,
+            SYNCTHING,
+            WEBDAV,
+            STDISCOSRV,
+            HATH,
+            DOORS,
+            *DEVICES,
+            GOLINKS,
+            EMAILPROXY,
+            SPOOLMAN,
+        )
     )
     issuer = conventions.sso.issuer(exposures[AUTHELIA])
     (discovery,) = exposures[STDISCOSRV].ports
@@ -183,7 +215,7 @@ async def main() -> None:
             writer_key=_writer_key(authelia.NAMESPACE, sealed),
             spot_restore=spot_restore,
             # The namespaces of the routes the program wires behind a gate.
-            gated=(syncthing.NAME, webdav.NAME),
+            gated=(syncthing.NAME, webdav.NAME, spoolman.NAME),
             fronts=fronts,
             opts=opts,
         ),
@@ -271,6 +303,34 @@ async def main() -> None:
                 opts=opts,
             )
             for device in DEVICES
+        ),
+        Golinks(
+            GOLINKS,
+            exposure=exposures[GOLINKS],
+            image=versions.image['golinks'],
+            writer_key=_writer_key(golinks.NAME, sealed),
+            spot_restore=spot_restore,
+            fronts=fronts,
+            opts=opts,
+        ),
+        EmailProxy(
+            EMAILPROXY,
+            exposure=exposures[EMAILPROXY],
+            image=versions.image['emailproxy'],
+            config=sealed_ciphertext(emailproxy.PORTED, sealed),
+            writer_key=_writer_key(emailproxy.NAMESPACE, sealed),
+            spot_restore=spot_restore,
+            fronts=fronts,
+            opts=opts,
+        ),
+        Spoolman(
+            SPOOLMAN,
+            exposure=exposures[SPOOLMAN],
+            image=versions.image['spoolman'],
+            writer_key=_writer_key(spoolman.NAME, sealed),
+            spot_restore=spot_restore,
+            fronts=fronts,
+            opts=opts,
         ),
     ]
     if any(uses_gpu(component) for component in wired):

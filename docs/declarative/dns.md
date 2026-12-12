@@ -749,12 +749,13 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > serves from the cluster with the migration's layer of its component
 > declared until its cut, and whose one row is a raw port at the
 > dedicated node's address and publishes no record; and Wave B's
-> applications that need no stop: a relay to each of Home Assistant,
-> the UPS card and thread-dashboard, and the doors. Of those, `ups` and
-> `thread` are on `lan` alone, so `dns` rewrites each name to the `lan`
-> VIP, and `haos` and the doors' `game` and `games` are held, so they
-> publish nothing until their cut, as does `mon`, the row `k8s-base`
-> declares Grafana's route from. The doors' apex in `jiahui.love`
+> applications: a relay to each of Home Assistant, the UPS card and
+> thread-dashboard, the doors, golinks, emailproxy and spoolman. Of
+> those, `ups`, `thread` and `go` are on `lan` alone, and so is
+> emailproxy's raw port, dialed at `imap`, so `dns` rewrites each name
+> to the `lan` VIP; and `haos`, `spool` and the doors' `game` and
+> `games` are held, so they publish nothing until their cut, as does
+> `mon`, the row `k8s-base` declares Grafana's route from. The doors' apex in `jiahui.love`
 > publishes no record either: it is that zone's apex record, which `dns`
 > holds (§6).
 

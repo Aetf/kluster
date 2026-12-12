@@ -1,9 +1,9 @@
-"""golinks: `go/<name>` shortlinks, with their editor at `go/edit/<name>` (rfc-008 §5.5).
+"""golinks: shortlinks at `<name>` under its route's name, with their editor at `edit/<name>` (rfc-008 §5.5).
 
-The service is `kellegous/go`, reached by its route row alone, which for the
-home is `go` with its bare label: a browser at home is sent from `go/<name>`
-to the name and on to the link. The Gateway terminates TLS for the name and
-speaks plain HTTP to the pod.
+The service is `kellegous/go`, reached by its route row alone, at each name the
+row serves. The Gateway terminates TLS for the name and speaks plain HTTP to
+the pod. Where the row's `lan` side is `Bare`, a browser at home is sent from
+`<label>/<name>`, the bare label, to the name and on to the link.
 
 **Anyone who reaches it may edit a link**, so a row whose `internet` side asks
 the portal for no gate is refused: from outside, only a signed-in user reaches

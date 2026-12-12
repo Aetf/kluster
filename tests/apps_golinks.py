@@ -18,7 +18,8 @@ from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
 from putils import Component
 
-#: A home route with its bare label, as golinks is used.
+#: A home route with its bare label, which exercises what golinks does where
+#: the row's `lan` side is `Bare`.
 LINKS = Exposure(routes=(Route('gl-links', lan=BARE),))
 
 IMAGE = ImagePin('registry.example.invalid/golinks', 'v9.9.9', f'sha256:{"3" * 64}')
@@ -36,7 +37,7 @@ SPOT_RESTORE = SpotRestoreImages(
 
 
 def declared() -> Sequence[Component]:
-    """golinks on its bare home route, for the run that declares every application component (`test_apps_placement.py`)."""
+    """golinks on a home route with its bare label, for the run that declares every application component (`test_apps_placement.py`)."""
     return (
         Golinks(
             'golinks',
