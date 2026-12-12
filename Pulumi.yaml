@@ -80,9 +80,9 @@ config:
   # publishes its images before the chart takes the release, so that group's
   # pull request is red until a chart release records it, and holds back its
   # own pins alone. Each digest is the image index's.
-  versions:image-metrics-history: docker.io/victoriametrics/victoria-metrics:v1.150.0@sha256:54467c7764a3e6579199af1914bb779f01ce32265cd552eb5ae0d4f8a2b80a97
-  versions:image-metrics-backup: docker.io/victoriametrics/vmbackup:v1.150.0@sha256:43dc2cb6e36e265ac5f5197c831cf29eed3078f1610f3b04961361a1bc4159db
-  versions:image-metrics-restore: docker.io/victoriametrics/vmrestore:v1.150.0@sha256:7d684cfce7c6ab904611582ce6a4ae3929efee5a268bef495771b71f31aac8e0
+  versions:image-metrics-history: docker.io/victoriametrics/victoria-metrics:v1.158.0@sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af
+  versions:image-metrics-backup: docker.io/victoriametrics/vmbackup:v1.158.0@sha256:eadc6c2810cada1c7ed53f2344d3ba3ed87dc62d21d735d7d5c5234056edd4c5
+  versions:image-metrics-restore: docker.io/victoriametrics/vmrestore:v1.158.0@sha256:ac8b4369870a0ba2a52b86b6a179b12ca2ae31e0b1751d628dc0458d779610fd
   # The client the stores' backups and restores reach the bucket with beside
   # `vmbackup` and `vmrestore`: rclone's own image, whose busybox runs the
   # scripts that read and write it (`kluster.lib.bucket`). The digest is the
@@ -306,8 +306,8 @@ config:
   versions:chart-victoria-metrics-k8s-stack:
     value:
       repository: oci://ghcr.io/victoriametrics/helm-charts
-      version: 0.91.2
-      digest: sha256:9783c9b651fdece12a03ba4c62b84689b6df6c6e7c92d4f4949b3bc4114020a5
+      version: 0.100.2
+      digest: sha256:10048f346ee832f80c363a91db88ab5ef874db20f2ba7f4875fee5be9ca47245
       definitions: true
   versions:chart-node-feature-discovery:
     value:
