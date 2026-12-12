@@ -4418,8 +4418,9 @@ leg itself, and the controller stores the shape with the flag off (read
     with nothing refusing it, and one on this port would be refused, the
     host's daemon taking the next port up, a working mapping on a port
     no reader names.
-8.  **UPnP and NAT-PMP for the server LAN alone, and the reservation
-    that holds the homelab host's address.** The service is on when the
+8.  **UPnP and NAT-PMP for the server LAN alone, and the reservations
+    that hold the homelab host's address and the UPS card's.** The
+    service is on when the
     site's switch is on and answers each network whose own opt-in is on:
 
     -   the site's gateway settings, `unifi.SettingUsg`, adopted by
@@ -4560,6 +4561,15 @@ leg itself, and the controller stores the shape with the flag off (read
     id, so a site that holds no such object fails the preview by name,
     and a reservation on another site network is refused when the row is
     built.
+
+    **The UPS card's reservation** keys the card's MAC to
+    `conventions.UPS_CARD`'s address on the server LAN, where the card
+    takes its address by DHCP. The relay of its row of the exposure
+    census dials that address (`conventions.routes.EXPOSURES`, `ups`),
+    so a lease that moved it would leave the card's name answering with
+    whatever then holds the address. It is a `unifi.User` like the
+    host's, with the same takeover of the known client and the same
+    destroy that leaves it in force, and the console shows it as `ups`.
     Home Assistant's reservation is the console's and no row (rule 1).
 
 Nothing else is declared. The WAN address also answers on whatever a

@@ -12,7 +12,7 @@ when its `values.yaml` sets it, when its schema declares it under
 that subchart's values under (its alias, or its name).
 
 **A free-form map** is one the chart declares without fixing its keys, and every
-path below it is accepted. Three shapes say so:
+path below it is accepted. Each of these says so:
 
 -   an empty `{}` in `values.yaml`, the usual spelling of a map of labels,
     annotations or selectors the user fills in;
@@ -21,11 +21,17 @@ path below it is accepted. Three shapes say so:
     whose default is nothing but commented-out examples;
 -   a schema object carrying `additionalProperties` other than `false`, or
     `patternProperties`, or the `x-kubernetes-preserve-unknown-fields` a
-    custom resource definition marks an open object with.
+    custom resource definition marks an open object with;
+-   a map the templates render whole, declared free-form in `TEMPLATE_READ`
+    (below), whether `values.yaml` comments it or sets part of it.
 
-**A path the templates read that `values.yaml` only comments** is declared
-rather than guessed (`TEMPLATE_READ`): a chart's own comment that offers a key
-is no path a parser can read, while its templates render it all the same.
+**A path the templates read beyond what `values.yaml` says of it** is declared
+rather than guessed (`TEMPLATE_READ`), in two cases. A key `values.yaml` only
+comments: a chart's own comment that offers a key is no path a parser can
+read, while its templates render it all the same. And a map `values.yaml`
+sets part of, whose templates render it whole, every key below it included:
+the keys the values set there are a few defaults, and the map is free-form
+all the same.
 
 **A spec the chart passes through** is a map the chart renders whole as the
 `spec` of one of its own custom resources, which the VictoriaMetrics stack
@@ -86,12 +92,14 @@ SPEC_PASS_THROUGH: Mapping[str, Mapping[tuple[str, ...], CustomResourceSpec]] = 
     },
 }
 
-#: Each path a chart's templates read where its `values.yaml` only comments the
-#: key, so neither the values nor a schema declares it: by the chart's name,
-#: which is its `versions:chart-<name>` pin's, the path from the root of that
-#: chart, a subchart's below the key the chart passes its values under, and
-#: whether it is a free-form map. Read in each chart's templates at its pinned
-#: version: a bump that stops reading one is a change to this table.
+#: Each path a chart's templates read beyond what its `values.yaml` says of it:
+#: a key the values only comment, so neither the values nor a schema declares
+#: it; or a map the values set part of, which the templates render whole and
+#: so take as free-form. By the chart's name, which is its
+#: `versions:chart-<name>` pin's, the path from the root of that chart, a
+#: subchart's below the key the chart passes its values under, and whether it
+#: is a free-form map. Read in each chart's templates at its pinned version: a
+#: bump that stops reading one is a change to this table.
 TEMPLATE_READ: Mapping[str, Mapping[tuple[str, ...], bool]] = {
     # `templates/deployment.yaml` L109-112 at 3.14.0 renders `resources` whole,
     # and `values.yaml` L176-182 sets its `requests` and comments `limits`, a
@@ -99,8 +107,18 @@ TEMPLATE_READ: Mapping[str, Mapping[tuple[str, ...], bool]] = {
     'metrics-server': {('resources', 'limits'): True},
     # The `prometheus-node-exporter` subchart at 4.55.1, which 0.91.2 carries:
     # `templates/daemonset.yaml` L38-39 renders `priorityClassName`, which
-    # `values.yaml` L486 comments.
-    'victoria-metrics-k8s-stack': {('prometheus-node-exporter', 'priorityClassName'): False},
+    # `values.yaml` L486 comments. The `grafana` subchart at 12.7.3, which
+    # 0.91.2 carries: `templates/_config.tpl` L11-12 and L25 render every
+    # section and key of `grafana.ini` into Grafana's configuration, of which
+    # `values.yaml` L955 sets a few sections; and twelve of its templates
+    # render `annotations` whole onto the object each declares, the Deployment
+    # among them (`templates/deployment.yaml` L12-15), which `values.yaml`
+    # L241 comments.
+    'victoria-metrics-k8s-stack': {
+        ('prometheus-node-exporter', 'priorityClassName'): False,
+        ('grafana', 'grafana.ini'): True,
+        ('grafana', 'annotations'): True,
+    },
 }
 
 

@@ -709,6 +709,14 @@ CENSUS: tuple[Pair | Forward | PortMapping | Reservation, ...] = (
         note="kluster: the homelab overlay member's port mapping lands on this address.",
         host=conventions.HOMELAB_HOST,
     ),
+    # Rule 8: the UPS card's address, held, since the relay of its row in
+    # `conventions.routes.EXPOSURES` dials that address.
+    Reservation(
+        key='ups-card',
+        name='ups',
+        note="kluster: the relay of the UPS card's route dials this address.",
+        host=conventions.UPS_CARD,
+    ),
 )
 
 

@@ -50,8 +50,9 @@ after `dns` whatever its result. A migration's cut hands a name from
 `dns` to a cluster stack in one run, and neither stack can adopt the
 other's record while Cloudflare refuses a CNAME beside another record of
 the same name, so the delete has to come first; a failed `dns` stops
-neither (framework/ci.md §3). `apps` references `dns` for zone IDs and
-`dns` references `physical` for anchor IPs.
+neither (framework/ci.md §3). `apps` references `dns` for zone IDs, as
+`k8s-base` does where Grafana's roll publishes a name, and `dns`
+references `physical` for anchor IPs.
 
 The `dns` stack owns: zone resources, the base records above, the
 **anchors** (§2), a reusable per-zone mail component
@@ -744,10 +745,18 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > `apps` program wires the mail relay, which has no row; the portal
 > and Wave A2's applications, whose rows are cut, so `apps` publishes
 > their records: the blog's `www` among them, while its apexes publish
-> no record, since each is the web origin's (§2, §6); and hath, which
+> no record, since each is the web origin's (§2, §6); hath, which
 > serves from the cluster with the migration's layer of its component
 > declared until its cut, and whose one row is a raw port at the
-> dedicated node's address and publishes no record.
+> dedicated node's address and publishes no record; and Wave B's
+> applications that need no stop: a relay to each of Home Assistant,
+> the UPS card and thread-dashboard, and the doors. Of those, `ups` and
+> `thread` are on `lan` alone, so `dns` rewrites each name to the `lan`
+> VIP, and `haos` and the doors' `game` and `games` are held, so they
+> publish nothing until their cut, as does `mon`, the row `k8s-base`
+> declares Grafana's route from. The doors' apex in `jiahui.love`
+> publishes no record either: it is that zone's apex record, which `dns`
+> holds (§6).
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers
@@ -964,10 +973,10 @@ application named in its header is cut, and the module empties block by
 block through Wave F, with no row of a shared tuple to pick out. A block whose
 header names no application is a block no migration will ever delete,
 publishing a name no component will ever claim, so it is dropped rather
-than carried. Two blocks are kept whose owner exists but whose component
-does not yet: `mon`, the monitoring dashboard, which is in use, and `bt`,
-which the host qbittorrent claims when it migrates. Each names that owner
-in its header, which is what says it is waiting rather than orphaned.
+than carried. One block is kept whose owner exists but whose component
+does not yet: `bt`, which the host qbittorrent claims when it migrates.
+It names that owner in its header, which is what says it is waiting
+rather than orphaned.
 
 Base records import wholesale into the `dns` stack early. **The web
 origin is two blocks, split by what answers.** In the website zones,

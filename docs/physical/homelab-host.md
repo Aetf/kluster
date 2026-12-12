@@ -165,6 +165,14 @@ there is no lease, reservation or pool to reconcile it against. v6 is the SLAAC
 GUA from the UDM's RA on this network (architecture.md §3.5's
 qbittorrent path expects that GUA).
 
+**The host leg answers the worker on thread-dashboard's port, 8480.**
+thread-dashboard stays a service of the host (nodes.md §4.1), and its
+name is a row of the exposure census that names a device, the leg on
+that port (`conventions.routes.EXPOSURES`, `thread`), so the relay on
+the worker dials it across `kvmbr1` and never leaves the box. A firewall
+or a listener on the host that admits the server LAN and not the
+cluster VLAN breaks the name.
+
 **The worker's MAC is declared, `52:54:00:07:00:0a`**
 (`conventions.HOMELAB_NODE_MAC`), on the domain's one interface,
 because addresses are derived from it. The kernel forms the worker's

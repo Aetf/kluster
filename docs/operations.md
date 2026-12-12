@@ -3417,9 +3417,14 @@ the rules that record them and the alerts over them are
 ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
 item 6). The `Control planes` dashboard in Grafana draws every reading
 from the history store, each beside the same reading an earlier period
-back, the dashboard's variable setting how far:
-`mise x -- kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80`,
-then `http://localhost:3000`. The commands below run from the root of
+back, the dashboard's variable setting how far. Grafana answers at `mon`
+in the primary zone and signs in through the portal alone, which sends
+the browser back to that name. While the legacy `mon` block holds the
+name ([declarative/dns.md](declarative/dns.md) §6), the browser that
+opens it maps the name to the `lan` VIP from home or to the balancer from
+outside (in Chromium, `--host-resolver-rules="MAP <name> <address>"`). A
+port-forward to Grafana's Service reaches its sign-in alone, whose return
+lands on the legacy cluster's Grafana. The commands below run from the root of
 the checkout, and `<node>` is the node the alert carries.
 
 A planned peak moves most of these readings: a bring-up or a rebuild

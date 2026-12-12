@@ -1389,7 +1389,7 @@ def _held_open() -> tuple[str, ...]:
 #: the namespace of its Service, read as its application's key in
 #: `conventions.routes.EXPOSURES` (`conventions.routes.Route.answers`), so the
 #: latency leaves out every route of that application; a test holds the two
-#: together over the routes the `apps` program declares.
+#: together over the routes the `apps` and `k8s-base` programs declare.
 _HELD = _held_open()
 HELD_OPEN = f'{_CLUSTER}!~".+/({"|".join(_HELD)})_.+"' if _HELD else ''
 

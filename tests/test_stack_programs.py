@@ -47,7 +47,7 @@ from kluster import conventions, stacks
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
 from kluster.components.apps import syncthing as syncthing_app
 from kluster.components.monitoring import grafana
-from kluster.conventions.routes import PROXIED, REWRITE, Held, Route
+from kluster.conventions.routes import PROXIED, REWRITE, Apex, Held, Passthrough, PortRedirect, Route
 from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
 from kluster.lib.stack_addresses import UnusableAddressOutput
 
@@ -60,6 +60,7 @@ CLOUDFLARE_PROVIDER = 'pulumi:providers:cloudflare'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
+HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 
 #: The prefix every provider resource's type carries; what follows it is the
 #: package the provider serves.
@@ -173,7 +174,7 @@ async def declare(
     preview: bool = False,
     sealed: dict[str, object] | None = None,
     dns_outputs: dict[str, object] | None = None,
-    grafana_routes: tuple[grafana.GrafanaRoute, ...] = (),
+    grafana_routes: tuple[grafana.GrafanaRoute, ...] | None = None,
 ) -> Run:
     """One program, declared once, with `kubeconfig` and `zones_token` in its configuration, or either absent.
 
@@ -182,7 +183,8 @@ async def declare(
     `sealed` is given.
     `dns_outputs` is what the `dns` stack publishes, its zone identifiers
     unless given. `grafana_routes` is the roll `k8s-base` hands the
-    monitoring component.
+    monitoring component, the program's own unless given; given, the
+    component is handed no client, whose address is the program's own row.
 
     The reads through a StackReference's by-name methods -- `get_output`,
     `require_output`, `get_output_details` -- are recorded on the way through.
@@ -211,7 +213,9 @@ async def declare(
     with pytest.MonkeyPatch.context() as patch, release_assets():
         for method in ('get_output', 'require_output', 'get_output_details'):
             patch.setattr(pulumi.StackReference, method, recording(getattr(pulumi.StackReference, method)))
-        patch.setattr(k8s_base, 'GRAFANA_ROUTES', grafana_routes)
+        if grafana_routes is not None:
+            patch.setattr(k8s_base, 'GRAFANA_ROUTES', grafana_routes)
+            patch.setattr(k8s_base, 'GRAFANA_SSO_CLIENT', None)
         async with declaring():
             await PROGRAMS[name]()
     return monitor
@@ -524,6 +528,7 @@ APPS_WORKLOAD_PINS = (
     'static-site',
     'static-site-git-sync',
     'hath',
+    'device-relay',
 )
 
 
@@ -541,6 +546,45 @@ def test_apps_runs_each_application_it_wires_from_its_pins(applied: dict[str, Ru
     }
 
     assert {VERSIONS_CONFIG[f'versions:image-{pin}'] for pin in APPS_WORKLOAD_PINS} <= images
+
+
+def _served_names() -> list[str]:
+    """Each name a route row of the census answers at through a Gateway's proxy, held or not.
+
+    A `Route` answers at its host in each of its zones, an `Apex` at each of
+    its zones, and a `PortRedirect` at its host in the primary. A
+    `Passthrough` is no route of the Gateways' proxy.
+    """
+    names: list[str] = []
+    for exposure in conventions.routes.EXPOSURES.values():
+        for row in map(conventions.routes.unwrapped, exposure.routes):
+            match row:
+                case Route():
+                    names += [f'{row.host}.{zone}' for zone in row.zones]
+                case Apex():
+                    names += row.zones
+                case PortRedirect():
+                    names.append(f'{row.host}.{conventions.ZONE_PRIMARY}')
+                case Passthrough():
+                    pass
+    return names
+
+
+def test_every_name_a_route_row_serves_is_a_route_apps_or_k8s_base_declares(applied: dict[str, Run]) -> None:
+    """A route row arrives with its application's land, so each name it serves is carried by a route a program declares.
+
+    The program is the one that declares the application, `apps` or
+    `k8s-base`. A row whose application is not wired leaves its name answered
+    by a Gateway with no route behind it.
+    """
+    routed = {
+        name
+        for run in applied.values()
+        for route in run.of_type(HTTP_ROUTE)
+        for name in route.inputs['spec'].get('hostnames', ())
+    }
+
+    assert [name for name in _served_names() if name not in routed] == []
 
 
 def admits(peer: dict[str, Any], namespace: str, labels: dict[str, str], *, policy_namespace: str) -> bool:
