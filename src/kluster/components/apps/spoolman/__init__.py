@@ -34,6 +34,11 @@ from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Legacy,
+    LegacyNode,
+    Memory,
+    Resources,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -71,6 +76,34 @@ _DATABASE_FILE = 'spoolman.db'
 #: The claim of the data, in GiB: the database runs to a few megabytes, and
 #: the backups beside it to several copies of it.
 _DATA_SIZE = 1
+
+#: The server's resources: an estimate until its wave's soak reads it here
+#: (cluster/migration.md §0 rule 7), which cites the legacy server for the
+#: shape of its need. That server ran with no limit, on the VPS throughout,
+#: where `kube_pod_info` places it across the window, so its readings are its
+#: own: a working set of 115.5 MiB on average and 145 MiB at its peak, both
+#: above the legacy request of 80Mi, which the memory request does not rest
+#: on; and CPU that holds steady near its 99th percentile of 5.5m, 0.0063 cores
+#: at its highest five-minute rate, in cores of the VPS (cluster/nodes.md
+#: §4.4). The memory request is what it runs at, its mean working set rounded
+#: up, and the memory limit an estimate above the peak (cluster/nodes.md
+#: §4.4); the CPU request is that percentile rounded up to that section's
+#: floor of 10m. The CPU limit stands well above the peak, since with no limit
+#: no throttled share shows a burst that a five-minute rate averages away.
+_RESOURCES = Resources(
+    Memory(request=120, limit=256),
+    Cpu(request=10, limit=500),
+    Legacy(
+        declared='`spool/spoolman`: requests cpu 10m, memory 80Mi; no limits',
+        working_set=145.0,
+        cpu=0.0063,
+        throttled=None,
+        kills=0,
+        node=LegacyNode.VPS,
+        window='the 56 days to 2026-12-12 05:45Z for the working set, the last 30 of them for CPU and kills',
+        source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
+    ),
+)
 
 
 class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
@@ -159,10 +192,7 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
                                 ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
                                 readiness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10),
                                 liveness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=60),
-                                resources=k8s.core.v1.ResourceRequirementsArgs(
-                                    requests={'cpu': '10m', 'memory': '128Mi'},
-                                    limits={'cpu': '500m', 'memory': '256Mi'},
-                                ),
+                                resources=_RESOURCES.requirements(),
                                 security_context=restricted_container(),
                                 volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA)],
                             )
