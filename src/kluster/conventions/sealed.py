@@ -63,6 +63,7 @@ __all__ = (
     'ETCD_READER_KEY',
     'ETCD_WRITER_KEY',
     'GITHUB_ALERTS_KEY',
+    'GRAFANA_CLIENT',
     'NAMESPACE_WRITER_KEYS',
     'OCI_ADDRESS_READER',
     'OCI_METRICS',
@@ -235,6 +236,23 @@ GITHUB_ALERTS_KEY = SealedValue(
     keys=('private-key',),
     stack=STACK_NAMES.k8s_base,
     sealed_by=SealingCommand('github-alerts-key', 'seal'),
+)
+
+#: Grafana's OpenID Connect client, its identifier and its secret, which
+#: Grafana signs in through the portal with (`conventions.sso.CLIENTS`, under
+#: `mon`). Carried from the legacy cluster, whose Grafana signs in as the same
+#: client, and sealed afresh here, since Grafana moves into the monitoring
+#: namespace rather than keeping its legacy one (declarative/workloads.md §5):
+#: `credentials derived grafana-client record` takes the legacy Secret's data
+#: whole. The data keys are that Secret's, and each value is sealed as it
+#: holds it, decoded and stripped of surrounding whitespace.
+GRAFANA_CLIENT = SealedValue(
+    name='grafana-client',
+    namespace=MONITORING_NAMESPACE,
+    keys=('oauth_client_id', 'oauth_client_secret'),
+    stack=STACK_NAMES.k8s_base,
+    sealed_by=SealingCommand('grafana-client', 'record'),
+    unread="Grafana's sign-in, which the monitoring component does not configure yet (declarative/workloads.md §4)",
 )
 
 #: The OCI API key the pull of OCI's series signs with: its own user's, whose
@@ -490,6 +508,7 @@ VALUES: Mapping[str, SealedValue] = MappingProxyType(
             BGP_PASSWORD,
             ALERT_WEBHOOK,
             GITHUB_ALERTS_KEY,
+            GRAFANA_CLIENT,
             OCI_METRICS,
             OCI_ADDRESS_READER,
             STATE_UPKEEP_BUNDLE,

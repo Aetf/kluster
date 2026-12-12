@@ -56,8 +56,9 @@ slot and is no business of that command:
     in the console that checks them for the UniFi key, the ZeroTier Central
     token, the GitHub admin token and alertmanager's webhook, and drawn by the
     operator for the AdGuard login and the gateway's BGP session password,
-    which no console makes -- one is carried from the legacy cluster, piped
-    from the Secret it was generated into (the mail relay's DKIM key), and some
+    which no console makes -- some are carried from the legacy cluster, piped
+    from the Secret that holds them there (the mail relay's DKIM key, and
+    Grafana's client identifier and secret), and some
     are installed by another tracker's automation entirely (the UDM and libvirt
     SSH identities, §3).
 -   **decided** -- not a credential at all, but a constant this repository
@@ -1064,11 +1065,16 @@ ROWS: dict[str, Row] = {
     derived.ZONES_ROW: Row(
         register='Cloudflare token (zones)',
         source=Minted(f'credentials derived {derived.ZONES_ROW} mint'),
-        # Both stacks that declare records open their own Cloudflare provider
-        # with it: `dns` for the records that belong to no application, `apps`
-        # for the public records declared beside each application.
+        # One token in every stack that declares records, each opening its own
+        # Cloudflare provider with it: `dns` for the records that belong to no
+        # application, `apps` for the public records declared beside each
+        # application, and `k8s-base` for those of the platform's own
+        # interfaces, Grafana's. `k8s-base` holds it ahead of the monitoring
+        # component that reads it, which declares no record yet
+        # (declarative/workloads.md §4).
         targets=(
             PulumiConfig(DNS_STACK, conventions.CLOUDFLARE_API_TOKEN),
+            PulumiConfig(K8S_BASE_STACK, conventions.CLOUDFLARE_API_TOKEN),
             PulumiConfig(APPS_STACK, conventions.CLOUDFLARE_API_TOKEN),
         ),
     ),
@@ -1454,6 +1460,7 @@ ROWS: dict[str, Row] = {
     ),
     'alert-webhook': _sealed_record('alert-webhook'),
     'dkim-exim': _sealed_record('dkim-exim'),
+    'grafana-client': _sealed_record('grafana-client'),
     'qbittorrent-api-key': _sealed_draw('qbittorrent-api-key'),
     derived.DRILL_CREDENTIALS_ROW: Row(
         register='Drill-environment credentials',

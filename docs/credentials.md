@@ -47,11 +47,12 @@ facts about them.
     namespace. It records the role, where the credential may be asked
     for, and where the configuration states it. A `ServiceAccount`'s
     role bindings within the cluster that issues its token are declared
-    beside its workload by the program, and, like rule 8's per-app
-    secrets, they are out of the register's scope. Rule 4 holds of the
-    grant: the narrowest role its reader uses, issued to the narrowest
-    place the platform grants to. For Talos, that is a namespace which
-    no workload outside its reader's purpose shares.
+    beside its workload by the program, and, like the per-app secrets the
+    program enumerates (rule 8), they are out of the register's scope.
+    Rule 4 holds of the grant: the narrowest role its reader uses,
+    issued to the narrowest place the platform grants to. For Talos,
+    that is a namespace which no workload outside its reader's purpose
+    shares.
 
     Today's instance is the **`os:etcd:backup` grant**. Talos issues a
     client certificate for its API with that role, and no other, to a
@@ -301,14 +302,32 @@ facts about them.
 8.  **Boundary**: per-app secrets (OIDC clients, app API keys) follow
     the two-channel rule (cluster-infra.md §1.1) and are enumerated by
     the program itself — out of register scope. The register tracks
-    infra and cross-system credentials, and one kind of per-app secret:
-    **one that passes §2.2's durable-root test is a register row**,
-    escrowed, and sealed by `credentials` as a Secret of its own. Every
-    other per-app secret stays out of the register, and what its loss
-    costs is a redraw or a visit to the account that issued it; one
+    infra and cross-system credentials, and every per-app secret
+    `credentials` seals as a Secret of its own, which is a register row
+    and a row of the census `conventions.sealed` naming that row's
+    command:
+
+    -   **One that passes §2.2's durable-root test** is escrowed, and
+        sealed from the escrow. Today's instance is Authelia's storage
+        encryption key.
+    -   **Any other is sealed afresh**: its command draws the value
+        here, or takes it as the legacy cluster holds it where no
+        ported ciphertext serves, such as a value whose namespace
+        changes ([declarative/workloads.md](declarative/workloads.md)
+        §5), and seals it in the same run, **with no escrow**. Losing
+        it costs its replacement: a redraw for a value drawn here, and
+        for one carried, what §2.2 says a carried value's replacement
+        is. Today's instances are qbittorrent's API key, drawn by its
+        `generate`, whose loss costs a redraw; the mail relay's DKIM
+        key, carried by its `record`, whose loss costs a new key under
+        a new selector; and Grafana's OIDC client, carried by its
+        `record`, whose loss costs a new secret in the portal's
+        registration of the client.
+
+    Every other per-app secret stays out of the register, and what its
+    loss costs is a redraw or a visit to the account that issued it; one
     ported from the legacy cluster has the sealing key as its only root
-    (§2.2). Today's instance of the first kind is Authelia's storage
-    encryption key.
+    (§2.2).
 
 ## 2. Seeds
 
@@ -634,9 +653,10 @@ mints it again. It is drawn by `generate` only for an Authelia with no
 database yet, since a database opens only with the key it was
 encrypted under, and its generations are the key's history, so
 `recover --generation` opens a backup taken under an earlier one. A
-per-application secret that fails the test is no row,
-and the bullet on ported ciphertexts below says what each kind costs
-when it is lost.
+per-application secret that fails the test is escrowed nowhere. One
+`credentials` seals afresh is a row with a command and no escrow (§1
+rule 8); a ported one is no row, and the bullet on ported ciphertexts
+below says what each kind of those costs when it is lost.
 
 Consequences, all deliberate:
 
@@ -728,13 +748,18 @@ Consequences, all deliberate:
     anything being sealed again. A value `credentials` seals is held where it came from
     too — escrowed, re-mintable, in the stack configuration or state it
     was recorded or generated into, or in the console that made it — so
-    the sealing key is not its only root. The mail relay's DKIM key is
-    the value `credentials` seals that is held nowhere else once the
-    legacy cluster is gone, and it is escrowed nowhere on purpose:
-    losing it costs a rotation and no data, since it guards none. The
-    rotation is a new key minted in the cluster under a new selector,
-    published beside `k8s` before any mail is signed with it
-    ([declarative/workloads.md](declarative/workloads.md) §5).
+    the sealing key is not its only root, but for **a value carried
+    from the legacy cluster**: one `credentials` seals whose only other
+    copy goes with the legacy cluster, and which is held nowhere outside
+    the cluster once that is gone. Such a value is escrowed nowhere on
+    purpose: it guards no data, so losing it costs its replacement and
+    nothing else. Today's instances are the mail relay's DKIM key,
+    whose replacement is a new key minted in the cluster under a new
+    selector, published beside `k8s` before any mail is signed with it
+    ([declarative/workloads.md](declarative/workloads.md) §5), and
+    Grafana's OIDC client, whose replacement is a new secret in the
+    portal's registration of the client, recorded again by its
+    `record`.
 -   **For a ciphertext ported from the legacy cluster, the sealing key
     is the only root once the legacy cluster is gone.** Each opens with
     the legacy sealing key carried into the cluster
@@ -818,7 +843,7 @@ column to the map lists it as one the map does not carry.
 | OCI API key (state backend) | OCI seed key (`credentials derived oci-state-backend mint`) | The same shape, over the appliance's own compartment | Pulumi config secret (`state-backend`) | the `state-backend` stack, which builds its OCI provider with it (rfc-006 §4) |
 | OCI API key (metrics reader) | OCI seed key (`credentials derived oci-metrics mint`) | Its own user, group and policy, whose one statement is `read metrics` in the `physical` compartment where the metric namespace is `oci_blockstore` or `oci_vcn`: the series OCI publishes for the block and boot volumes and for each VNIC, which name each volume and each VNIC by OCID alone. It reads no resource, no volume or VNIC included, holds nothing in the tenancy, and its policy lets it create, change or delete nothing. The excess, which the platform cannot scope away: like every OCI user it manages its own user credentials (§4.3), so a holder can add an API key to the reader's user, which carries the same statement and which the next mint retires | SealedSecret (`k8s-base`, `sealedSecrets.oci-metrics`, in the monitoring namespace) | the hourly pull of the volume and VNIC metrics into the monitoring stack's stores (`components.monitoring.oci_metrics`) |
 | OCI API key (address reader) | OCI seed key (`credentials derived oci-address-reader mint`) | Its own user, group and policy, all in the state backend's compartment: `read public-ips`, and `inspect` on private IPs, VNIC attachments and instances — what follows the reserved address to the private IP, the VNIC and the instance it is assigned to. Never `read instances`: Oracle's Core Services policy reference puts `ListInstances` and `GetInstance` under that verb, and both return the instance's metadata, which carries the box's Ignition and the keys in it (`oci_iam.ADDRESS_READER_GRANT` cites the verb each type needs). It holds nothing in the tenancy, and its policy lets it create, change or delete nothing. What a holder learns is the identifiers of the public IPs, private IPs, VNIC attachments and instances in the state backend's compartment (and any compartment under it): today the state backend's own, which the committed checkpoint already publishes. The excess, which the platform cannot scope away: like every OCI user it manages its own user credentials (§4.3), so a holder can add an API key to the reader's user, which carries the same statements and which the next mint retires | SealedSecret (`k8s-base`, `sealedSecrets.oci-address-reader`, in the monitoring namespace) | The cluster's hourly reading of the state backend's reserved address against the instance the checkpoint on `main` records, the CronJob `state-backend-checkpoint`, which mounts the Secret (state-backend.md §6) |
-| Cloudflare token (zones) | CF seed token | DNS edit, this installation's zones only | Pulumi config secret | `dns`, `apps` |
+| Cloudflare token (zones) | CF seed token | DNS edit, this installation's zones only | Pulumi config secret | `dns`, `k8s-base`, `apps`: each opens its own Cloudflare provider with it for the records it declares, `k8s-base` once the monitoring component declares Grafana's |
 | Cloudflare token (DNS-01) | CF seed token (`credentials derived cloudflare-dns01 mint`) | DNS edit and zone read on the zones the cluster serves — the primary zone, and every zone a route publishes in (`conventions.routes.served_zones`). The excess, which the platform cannot scope away: cert-manager edits only `_acme-challenge` records, and Cloudflare scopes a token to zones rather than to records within one, so the token can edit every record in those zones | SealedSecret (`k8s-base`, `sealedSecrets.cloudflare-dns01`, in cert-manager's namespace) | cert-manager's cluster issuer |
 | Cloudflare token (gateway ACME) | CF seed token | DNS edit on the zones the gateway's own vhosts are served under | Pulumi config secret (`physical`) · device secret (caddy's token file) | the gateway's caddy, written onto the device by `physical` |
 | B2 management key | B2 seed key | Bucket/key/lifecycle admin, **no file capabilities** | Pulumi config secret | `physical` |
@@ -857,6 +882,7 @@ column to the map lists it as one the map does not carry.
 | Legacy sealing key | The legacy cluster's sealed-secrets controller, carried by hand at the hand-over to the first wave ([cluster/migration.md](cluster/migration.md) §1 item 5), and again at each rebuild of the cluster before the decommission, whose loss of etcd takes it ([operations.md](operations.md) §3.5 step 9), each time by a pipe between the two clusters' API servers that writes it to no file | Opens every ciphertext ported from the legacy cluster ([declarative/workloads.md](declarative/workloads.md) §5); a controller holding it can seal to it, so the certificate the controller serves is confirmed as the cluster's own after the carry | none (the controller's own namespace, beside the cluster's own key; deleted by the decommission's re-sealing) | the sealed-secrets controller |
 | Authelia storage encryption key | The escrow, as `authelia/storage-key`; a new generation is drawn by `generate` only for an Authelia with no database yet | Encrypts the second factors and the OIDC data in Authelia's database, so a backup of that database opens with it and nothing else | escrow as `authelia/storage-key` · SealedSecret (`apps`, `sealedSecrets.authelia-storage-key`, in the serving-system namespace, sealed from the escrow) | the Authelia server |
 | DKIM private key (exim) | The legacy cluster's `cert-dkim-exim` Secret, carried rather than minted (`credentials derived dkim-exim record`) | Signs mail as every mail zone's `k8s` selector, whose published public half is `conventions.DKIM_K8S` | SealedSecret (`apps`, `sealedSecrets.dkim-exim`, in the mail-system namespace) | exim |
+| Grafana OIDC client | The legacy cluster's `prometheus-grafana-oauth` Secret, carried rather than minted (`credentials derived grafana-client record`) | Proves Grafana to the portal as its client, `grafana` in `conventions.sso.CLIENTS`, whose groups decide who signs in through it; the pair opens nothing else | SealedSecret (`k8s-base`, `sealedSecrets.grafana-client`, in the `monitoring` namespace) | Grafana, whose sign-in the monitoring component does not configure yet |
 | qbittorrent API key | drawn by `credentials derived qbittorrent-api-key generate` and never read back: `qbt_` and 28 characters of the alphabet the server draws its own keys from, the form the server takes | Admits a request to the qbittorrent server's Web API without a sign-in, from anywhere its interface is served; the API runs a program as the server's user, over the whole NAS export | SealedSecret (`apps`, `sealedSecrets.qbittorrent-api-key`, in the qbittorrent namespace) | the qbittorrent server, whose settings merge writes it into the profile before the server starts, so the server holds it in the clear in its profile, and so in the profile's backups; and seedwatch, which sends it as `Authorization: Bearer` |
 | Drill-environment credentials | OCI seed key and B2 seed key, one command (`credentials derived drill-credentials mint`) | The OCI key is its own user, group and policy: administrator of the `drill` compartment, which holds the drill's scratch box and nothing else, and a stranger outside it — no `--compartment` on this row, and no quota or budget guardrail on that compartment until `physical` declares one. The B2 key is `listFiles` and `readFiles` on the dump prefix alone, the writer's own prefix and nothing the writer may do | ops-repo Environment (`drill`: `DRILL_OCI_USER_OCID`, `DRILL_OCI_FINGERPRINT`, `DRILL_OCI_PRIVATE_KEY`, `DRILL_B2_KEY_ID`, `DRILL_B2_KEY`) | Quarterly rebuild drill (state-backend.md §7.3) |
 
@@ -1314,7 +1340,7 @@ name.
 | `credentials derived physical-passphrase generate` | After the state backend exists, and before anything reads or writes `physical`'s config. Generates `physical`'s passphrase (§2.2), commits its ciphertext and writes its workstation slot (§4.4) in one act — the stack passphrase's shape, differing in the Environments it reaches: `derived sync` pushes it into `physical-plan` and `physical` alone, so no run of a pull request can open `physical`'s configuration. Every `credentials` command that reaches `physical` opens it under this one, read from the workstation slot; only on a machine whose slot is absent or empty is it recovered with the kit, and refused by naming this command where nothing is filed. Re-running it files a new generation, writes it into this workstation's slot and re-encrypts nothing: from then on those commands open `physical` under the new generation, and `re-encrypt` below is what moves the stack onto it (§4.2). Another workstation's slot still holds the earlier generation, which `pulumi` answers with `incorrect passphrase` once the stack has moved; `credentials derived physical-passphrase recover` there writes the newest into it. |
 | `credentials derived physical-passphrase re-encrypt [--bundle-dir <path>]` | After `generate` above: once for a `physical` stack made under the stack passphrase, and once per rotation of its own. Re-encrypts `physical`'s configuration and its state in the backend onto the newest generation of its own passphrase, from whichever of the stack passphrase and its own earlier generations opens it, every one recovered with the kit, and proves it took: the configuration and the state both decrypt under the new one. A workstation slot holding a generation other than the newest is refused before anything runs, naming `credentials derived physical-passphrase recover`, which writes the newest into it. A stack already there is left alone; one that a run interrupted between the stack file and the state is refused, naming the recovery: restore the committed `Pulumi.physical.yaml` and run it again. `Pulumi.physical.yaml` is then committed in a pull request. Run `credentials derived sync --only physical-passphrase` immediately before merging the pull request that carries the re-encrypted `Pulumi.physical.yaml`, with nothing else merged and no drift dispatched in between: the merge starts `deploy`, whose `plan-physical` reads the passphrase when it starts. A `physical` job that runs between the two meets `incorrect passphrase` and fails: `plan-physical` fails by name and asks for no approval, and an `up-physical` already waiting for one fails if it is approved, so reject that one. Dispatch `deploy` again once both have landed. The first move off the stack passphrase comes before `physical`'s first `up`. Git history keeps the ciphertexts `physical` held under the stack passphrase (§1 rule 6), so that move is finished once `credentials derived sync --only pulumi-passphrase` has replaced the generation they are under in every Environment, which the row below makes safe: a pull request's runs then hold only a generation that opens none of them, the earlier one being assumed not leaked. |
 | `credentials derived pulumi-passphrase re-encrypt [--bundle-dir <path>]` | Each rotation of the stack passphrase, after `derived pulumi-passphrase generate` has filed its next generation. Re-encrypts every stack under the stack passphrase — each stack a run hands it to, which is every one that is neither an operator stack nor `physical` (`pulumi_config.ON_STACK_PASSPHRASE`): today `dns`, `k8s-base` and `apps` — configuration and state in the backend, onto the newest generation, from whichever earlier generation opens each, every one recovered with the kit, and proves each move took: the configuration and the state both decrypt under the new one. A workstation slot holding a generation other than the newest is refused before anything runs, naming `credentials derived pulumi-passphrase recover`, which writes the newest into it. A stack already there is left alone, so a re-run moves nothing it has moved. A refusal stops the run at that stack: those before it stay moved, those after it are not reached, and a re-run finishes them. A stack the backend does not hold is refused, naming the `pulumi stack init` that creates it; one that a run interrupted between its stack file and its state is refused, naming the recovery. The `Pulumi.<stack>.yaml` files and the generation's `escrow/pulumi/passphrase/<n>.age` go into one pull request, `credentials derived sync --only pulumi-passphrase` runs, and the pull request merges. From this run until the merge, nothing else merges into `main`, and neither `deploy` nor `drift` is dispatched. During that time the states have moved, while `main` and the Environments hold the earlier generation, so a run in that window either meets `incorrect passphrase` or, on a stack whose state holds no secret yet, succeeds and writes that state back under the earlier generation. Such a stack is recovered by restoring the `Pulumi.<stack>.yaml` that `main` held before the rotation and running this again, which its refusal names. Re-running the pull request's previews after the sync checks that the Environments hold the generation the files are under: they refuse before it and pass after (§4.2). |
-| `credentials derived cloudflare-zones mint` | After the kit and the state backend exist, and after `apps` exists. Mints the zone-scoped Cloudflare token (§3) from the seed and writes the one token into the config of every stack the slot map names for the row, `dns` and `apps`, under the one key both read; the stack files are then committed. Any of those stacks but `dns`, whose first mint creates it, must already exist, and the mint refuses before it creates anything when one does not. The account the zones live in is not written beside it — that is `conventions.CLOUDFLARE_ACCOUNT`, and the mint holds the account it is about to mint in against it, before it creates anything. Re-running it rotates that token. No row takes a `--stack`: what each row mints is named after the row and its mint retires everything else of that name, so a delivery aimed at one stack would revoke the live credential of every other stack the row fills. That is why this row fills its stacks in one delivery and retires the token it supersedes only once every one of them holds the new one: a write that fails part-way retires nothing. |
+| `credentials derived cloudflare-zones mint` | After the kit and the state backend exist, and after `k8s-base` and `apps` exist. Mints the zone-scoped Cloudflare token (§3) from the seed and writes the one token into the config of every stack the slot map names for the row, `dns`, `k8s-base` and `apps`, under the one key each reads; the stack files are then committed. Any of those stacks but `dns`, whose first mint creates it, must already exist, and the mint refuses before it creates anything when one does not. The account the zones live in is not written beside it — that is `conventions.CLOUDFLARE_ACCOUNT`, and the mint holds the account it is about to mint in against it, before it creates anything. Re-running it rotates that token. No row takes a `--stack`: what each row mints is named after the row and its mint retires everything else of that name, so a delivery aimed at one stack would revoke the live credential of every other stack the row fills. That is why this row fills its stacks in one delivery and retires the token it supersedes only once every one of them holds the new one: a write that fails part-way retires nothing. |
 | `credentials derived cloudflare-gateway-acme mint` | After the kit and the state backend exist. Mints the gateway's own ACME token (§3) from the same seed, scoped to the zones its vhosts are served under, and writes it into the `physical` stack's config secret; the stack file is then committed, and the stack writes the token onto the device. Which stack takes it is not a choice — the token is named after the row and minting retires every other token of that name. The account is held against `conventions.CLOUDFLARE_ACCOUNT` before the token is created, as it is for the zones row: the check belongs to the mint, so no row can be the one that forgets it. Re-running it rotates that token. |
 | `credentials derived cloudflare-dns01 mint` | After `physical` has brought the cluster up and `k8s-base` runs the sealed-secrets controller. Fetches the cluster's sealing certificate from the controller with the kubeconfig in `physical`'s state, then mints cert-manager's DNS-01 token (§3) from the Cloudflare seed, scoped to the zones the cluster serves, seals it with `kubeseal` strict for the Secret the cluster issuer reads, and writes the ciphertext in the clear at `sealedSecrets.cloudflare-dns01.api-token` in `k8s-base`'s config, reading it back; the stack file is then committed, and the next `k8s-base` apply hands the issuer the token. A cluster that cannot be reached, a `k8s-base` stack that does not exist and a seed in another account each refuse before the token is created; a live token of the same name is retired only once the ciphertext is written. Re-running it rotates the token, and widens it to a zone a new route publishes in. |
 | `credentials derived oci-metrics mint` | After `physical` has brought the cluster up, its compartment's `OCID` is recorded in `conventions`, and `k8s-base` runs the sealed-secrets controller. Fetches the cluster's sealing certificate as the DNS-01 mint does, then signs as the OCI seed to converge the metrics reader's user, group and policy (§3) and mint its key, which is used before anything else happens to it; seals the user's `OCID`, the key's fingerprint and the key with `kubeseal` strict for the Secret the pull reads in the monitoring namespace, and writes the ciphertext in the clear at `sealedSecrets.oci-metrics` in `k8s-base`'s config, reading it back; the stack file is then committed. The tenancy, the region and the compartment are not sealed with it: each is a constant `conventions` names. A cluster that cannot be reached, a `k8s-base` stack that does not exist, a `physical` compartment `conventions` records no `OCID` for, or one the tenancy no longer holds under it, and a seed in another account each refuse before anything is created; a live key on the reader's user is retired only once the ciphertext is written. Re-running it rotates the key. |
@@ -1343,6 +1369,7 @@ name.
 | `credentials derived bgp seal` | Once, after `physical` has brought the cluster up and `k8s-base` runs the sealed-secrets controller, for a password recorded before there was a cluster. Reads the password back out of `physical`'s config, seals it with `kubeseal` to the cluster's certificate — fetched from the controller with the kubeconfig in `physical`'s state — strict, for the Secret Cilium reads, and writes the ciphertext in the clear at `sealedSecrets.bgp-password.password` in `k8s-base`'s config, reading it back; the stack file is then committed. Every run writes fresh ciphertext. |
 | `credentials derived alert-webhook record` | After `physical` has brought the cluster up and `k8s-base` runs the sealed-secrets controller, and after the operator has made alertmanager's intake automation in Home Assistant — which the command prints the steps for. Takes the webhook id without echoing it, and refuses a value not shaped as one, a whole URL among them; seals it with `kubeseal` strict for the Secret alertmanager's receiver reads, to which the SealedSecret adds the URL built from the id, and writes the ciphertext in the clear at `sealedSecrets.alert-webhook.id` in `k8s-base`'s config, reading it back; the stack file is then committed. No stack holds the id as a secret: its one consumer is in the cluster. A new webhook id and this command again is the rotation. |
 | `credentials derived dkim-exim record [--key-file <path>]` | Once, after `k8s-base` runs the sealed-secrets controller and before exim moves in Wave A1 ([cluster/migration.md](cluster/migration.md) §2). Takes the mail relay's DKIM private key whole on standard input, piped from the legacy cluster's `cert-dkim-exim` Secret by the command it prints, or from the file `--key-file` names, and echoes it nowhere. Before anything is sealed it refuses a key whose public half's SHA-256 over the DER differs from `conventions.DKIM_K8S`'s, the key every mail zone publishes as `k8s._domainkey`, printing the two digests and nothing of the key. Then it seals the key with `kubeseal` strict for the Secret exim reads, and writes the ciphertext in the clear at `sealedSecrets["dkim-exim"]["tls.key"]` in the `apps` stack's config, reading it back; `Pulumi.apps.yaml` is then committed. The key is never rotated in place (§2.2). |
+| `credentials derived grafana-client record [--data-file <path>]` | Once, from `main`, after `k8s-base` runs the sealed-secrets controller and ahead of the merge that configures Grafana's sign-in at Wave B's land ([cluster/migration.md](cluster/migration.md) §2). Takes Grafana's client identifier and secret together on standard input, as the data of the legacy cluster's `prometheus-grafana-oauth` Secret in `mon`, piped by the command it prints (`kubectl … -o jsonpath='{.data}'`), or from the file `--data-file` names, and echoes neither. Before anything is sealed it refuses what is not a Secret's data as `kubectl` prints it, a value that is not base64 of text or that decodes to nothing, and data whose keys are not the row's, `oauth_client_id` and `oauth_client_secret`, the legacy Secret's own; a refusal names a key at most. Then it seals each with `kubeseal` strict for the Secret Grafana reads in the `monitoring` namespace, and writes the ciphertext in the clear at `sealedSecrets["grafana-client"]["oauth_client_id"]` and `["oauth_client_secret"]` in the `k8s-base` stack's config, reading it back; `Pulumi.k8s-base.yaml` is then committed. A new secret in the portal's registration of the client, and this command again with `--data-file` naming a file of the same JSON the pipe carries, each data key to its new value in base64, is the rotation. |
 | `credentials derived qbittorrent-api-key generate` | Once, after `k8s-base` runs the sealed-secrets controller and ahead of the merge that wires qbittorrent into `apps` (Wave D, [cluster/migration.md](cluster/migration.md) §1), and again after a rebuild of the cluster. Holds the `apps` stack to exist and fetches the cluster's sealing certificate, then draws the key (§3) with Python's `secrets` and seals it with `kubeseal` strict for the Secret the qbittorrent server and seedwatch read in the qbittorrent namespace, writing the ciphertext in the clear at `sealedSecrets["qbittorrent-api-key"]["api-key"]` in the `apps` stack's config and reading it back; `Pulumi.apps.yaml` is then committed. The key exists in the process, on `kubeseal`'s standard input and as ciphertext the cluster alone opens. The server holds it in the clear in its profile, and so in the profile's backups. Re-running it is the rotation: the key cannot be read back, so each run draws a fresh one. The next `apps` apply changes the Secret, and `reloader` rolls the server and seedwatch, which read the key at their start alone. |
 | `credentials derived b2-writer seal [--only <value>]` | Once, at the hand-over to the first wave (§4.1 stage 12), after the legacy sealing key is carried and the certificate the controller serves is confirmed as the cluster's own; and again after a `physical` apply that mints a writer key for a newly backed namespace. `--only writer-etcd` and `--only writer-vm-monitoring` earlier, at the sitting that seals the cluster's own values (§4.1 stage 11), and again after a rebuild. Fetches the cluster's sealing certificate with the kubeconfig in `physical`'s state, reads every writer key `physical` exports under `backup_keys` out of that state under `physical`'s passphrase, or the one `--only` names: the etcd snapshots', and one per family of each namespace in `conventions.backup.BACKED_NAMESPACES`. It seals a backed namespace's key with `kubeseal` namespace-wide and the etcd snapshots' strict, and writes the ciphertexts in the clear at their rows' paths in the config of the stack each row names, `apps`'s or, for `monitoring` and the etcd snapshots, `k8s-base`'s, reading each back; `Pulumi.apps.yaml` and `Pulumi.k8s-base.yaml` are then committed. A declaring stack that does not exist, or a key `physical` does not export yet refuses the run before anything is written, and a `--only` that names no writer key refuses it before anything is read. |
 | `credentials derived b2-reader seal [--only <value>]` | At the sitting that seals the cluster's own values (§4.1 stage 11), and again after a rebuild; and once, ahead of its reader's merge, on an installation past that stage when the read-only key is first declared (§1 rule 6). Fetches the cluster's sealing certificate with the kubeconfig in `physical`'s state, reads every read-only key `physical` exports under `backup_keys` out of that state under `physical`'s passphrase, with no kit, or the one `--only` names: today the etcd snapshots' reader, `listFiles + readFiles` on `etcd/`. It seals each strict, for the one Secret that reads it, and writes the ciphertext in the clear at its row's path in `k8s-base`'s config, reading it back; `Pulumi.k8s-base.yaml` is then committed. A declaring stack that does not exist, or a key `physical` does not export yet, refuses the run before anything is written, and a `--only` that names no read-only key refuses it before anything is read. |
@@ -1523,8 +1550,8 @@ at the row's path in the declaring stack's configuration, reading it
 back as written and as plain. `kubeseal` is pinned in `mise.toml`: the
 format is the controller's own hybrid encryption, and the tool built for
 it is what writes it. The DNS-01 token is sealed by its `mint`;
-alertmanager's webhook and the mail relay's DKIM key each by its
-`record`, which writes nothing else; and the BGP session password by its
+alertmanager's webhook, the mail relay's DKIM key and Grafana's client
+each by its `record`, which writes nothing else; and the BGP session password by its
 `record` once a cluster exists, or by its `seal`, which reads the value
 back out of `physical`'s configuration, for a password recorded before
 there was a cluster to seal it to. The writer keys are sealed by
@@ -1750,13 +1777,14 @@ passphrase's two and the model gates' key's `recover`.
     than replacing it.
 6.  `credentials derived cloudflare-zones mint` and
     `credentials derived cloudflare-gateway-acme mint` — the Cloudflare
-    seed's delivered tokens: the zones token into the `dns` and `apps`
-    stacks' committed configuration, and the gateway's ACME token into the
-    `physical` stack's, which that stack requires before it runs because
-    it writes the token onto the device. Each file is then committed.
-    The zones mint refuses until `apps` exists, and that stack is created
-    from the checkout by `mise x -- pulumi stack init apps --no-select`,
-    which the passphrase slot above already serves.
+    seed's delivered tokens: the zones token into the `dns`, `k8s-base`
+    and `apps` stacks' committed configuration, and the gateway's ACME
+    token into the `physical` stack's, which that stack requires before
+    it runs because it writes the token onto the device. Each file is
+    then committed. The zones mint refuses until `k8s-base` and `apps`
+    exist, and each is created from the checkout by
+    `mise x -- pulumi stack init <stack> --no-select`, which the
+    passphrase slot above already serves.
 7.  `credentials derived oci-physical mint` and
     `credentials derived b2-management mint` — `physical`'s minted
     provider credentials, its OCI key and its B2 management key, into its
@@ -1855,14 +1883,16 @@ passphrase's two and the model gates' key's `recover`.
     `credentials derived alert-webhook record`,
     `credentials derived github-alerts-key record`, or its `seal` where
     the escrow already holds the key,
+    `credentials derived grafana-client record`,
     `credentials derived b2-writer seal --only writer-etcd`,
     `credentials derived b2-writer seal --only writer-vm-monitoring`,
     `credentials derived b2-reader seal`,
     `credentials derived state-backend-upkeep seal`,
     `credentials derived b2-freshness-dumps mint` and
     `credentials derived etcd-drill-age-identity generate` —
-    every value a stack program reads before the first wave, today every
-    value `k8s-base` reads, once `physical` has brought the cluster up
+    every value the census `conventions.sealed` has `k8s-base` declare,
+    including any the program does not read yet (§1 rule 6), once
+    `physical` has brought the cluster up
     and `k8s-base` runs the sealed-secrets controller. Each is sealed to
     the cluster and its ciphertext written into `k8s-base`'s
     configuration (§4): cert-manager's DNS-01 token, minted for the
@@ -1877,7 +1907,10 @@ passphrase's two and the model gates' key's `recover`.
     page and escrowed in the run that seals it, which
     `credentials derived sync --only github-alerts-key` then pushes from
     the escrow as the `kluster` repository secret the alert producer is
-    handed (cluster/architecture.md §4.3); the client bundle the state table's daily upkeep
+    handed (cluster/architecture.md §4.3); Grafana's client identifier
+    and secret, piped from the legacy cluster's Secret by the command
+    `record` prints, or given in a file of the same data once that
+    cluster is gone; the client bundle the state table's daily upkeep
     reaches the state backend with, as the role `upkeep`, issued from
     the CA the kit recovers; the list-only B2 key the dump-age check
     lists the state backend's dump prefix with, minted from the B2 seed
@@ -1993,7 +2026,7 @@ kubeconfig's copy into `k8s-base`'s and `apps`'s configuration, at
 controller, the values sealed into its configuration — the DNS-01 token,
 the metrics reader's and the address reader's OCI keys, the BGP
 session password's copy,
-alertmanager's webhook, the state table's upkeep bundle, the dump
+alertmanager's webhook, Grafana's client, the state table's upkeep bundle, the dump
 freshness key, the etcd restore-verify's
 age identity, and the writer keys of the etcd snapshots and of
 `monitoring`; and, at the hand-over to the first

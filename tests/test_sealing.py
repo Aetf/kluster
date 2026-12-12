@@ -1288,6 +1288,97 @@ def test_a_dkim_key_is_never_taken_at_a_terminal(
         devices.record_sealed(DKIM, sealer=sealer, given={'key': given})
 
 
+# -- Grafana's client ------------------------------------------------------------
+
+(GRAFANA,) = [row for row in devices.SEALED_RECORDS.values() if row.sealed == conventions.sealed.GRAFANA_CLIENT]
+
+#: A client identifier and secret of the shapes the portal registers: an
+#: identifier and a long random secret, neither of which appears anywhere
+#: in the run's output.
+CLIENT = {'oauth_client_id': 'a-grafana-client-identifier', 'oauth_client_secret': 'q3Zr8-tWm2_Lx9VbN4kLmP0aRtYw7HsE'}
+
+
+def _secret_data(data: Mapping[str, str]) -> str:
+    """`data` as `kubectl get secret -o jsonpath='{.data}'` prints a Secret holding it: each value in base64."""
+    return json.dumps({key: base64.b64encode(value.encode()).decode() for key, value in data.items()})
+
+
+def test_grafanas_client_is_sealed_from_the_piped_secret_data_at_its_paths_and_read_back(
+    stacks: Stacks,
+    recorded: tuple[sealing.Sealer, RecordedKubeseal],
+    kubeseal: str,
+    key_pair: KeyPair,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Both keys, piped together as the printed pipeline hands them over, each sealed for Grafana's Secret.
+
+    The ciphertexts open under the row's name and namespace to the values the
+    legacy Secret held, decoded; nothing else is written, and neither value
+    reaches the output, the log, a stack or an argument of any call.
+    """
+    sealer, run = recorded
+    _piped(monkeypatch, _secret_data(CLIENT))
+
+    with caplog.at_level(logging.DEBUG):
+        devices.record_sealed(GRAFANA, sealer=sealer, given={'data': None})
+
+    value = conventions.sealed.GRAFANA_CLIENT
+    runner = stacks.runner(value.stack)
+    assert set(runner.plain) == {value.path(key) for key in value.keys}
+    assert unseal(kubeseal, key_pair, value, written(stacks, value)) == CLIENT
+    assert all(not each.config for each in stacks.runners.values())
+    out, err = capsys.readouterr()
+    held = [
+        out,
+        err,
+        caplog.text,
+        *(json.dumps(each.invocations) for each in stacks.runners.values()),
+        *(json.dumps(args) for args, _ in run.calls),
+    ]
+    assert not [secret for secret in CLIENT.values() if any(secret in text for text in held)]
+
+    runner.misreports = 'value'
+    _piped(monkeypatch, _secret_data(CLIENT))
+    with pytest.raises(SlotRefused):
+        devices.record_sealed(GRAFANA, sealer=sealer, given={'data': None})
+
+
+#: Piped data that must not be sealed: a key that decodes to nothing, one of
+#: the two keys alone, a key the row does not carry beside them, a value that
+#: is not base64, and something that is not a Secret's data at all.
+REFUSED_DATA = {
+    'an-empty-secret': _secret_data({**CLIENT, 'oauth_client_secret': ''}),
+    'the-identifier-alone': _secret_data({'oauth_client_id': CLIENT['oauth_client_id']}),
+    'a-third-key': _secret_data({**CLIENT, 'admin-password': 'not-this-rows'}),
+    'not-base64': json.dumps(
+        {**json.loads(_secret_data(CLIENT)), 'oauth_client_secret': CLIENT['oauth_client_secret']}
+    ),
+    'not-json': f'{CLIENT["oauth_client_id"]}\n{CLIENT["oauth_client_secret"]}\n',
+}
+
+
+@pytest.mark.parametrize('piped', REFUSED_DATA.values(), ids=REFUSED_DATA)
+def test_grafanas_client_is_refused_unless_both_keys_carry_a_value_and_nothing_is_sealed(
+    piped: str,
+    stacks: Stacks,
+    recorded: tuple[sealing.Sealer, RecordedKubeseal],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Refused before `kubeseal` seals anything, and the refusal names neither value."""
+    sealer, run = recorded
+    _piped(monkeypatch, piped)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(SlotRefused) as refused:
+        devices.record_sealed(GRAFANA, sealer=sealer, given={'data': None})
+
+    assert not run.seals()
+    assert written(stacks, conventions.sealed.GRAFANA_CLIENT) == {}
+    assert not [secret for secret in CLIENT.values() if secret in str(refused.value) or secret in caplog.text]
+
+
 # -- Authelia's storage key ---------------------------------------------------
 
 STORAGE_KEY = conventions.sealed.AUTHELIA_STORAGE_KEY

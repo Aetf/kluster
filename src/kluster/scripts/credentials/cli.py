@@ -885,11 +885,13 @@ def build_parser() -> argparse.ArgumentParser:
     _add_oci_mint_options(appliance_mint, conventions.STATE_BACKEND)
     _add_bundle_dir(appliance_mint)
 
+    zones_stacks = _config_stacks(derived.ZONES_ROW)
     zones_row = rows.add_parser(
         derived.ZONES_ROW,
         help='the zone-scoped Cloudflare provider token',
         description=(
-            'The token the Cloudflare providers of the dns and apps stacks sign with. It carries record '
+            f'The token delivered into the config of each of {", ".join(zones_stacks)}, for the Cloudflare '
+            'provider each builds to declare its records. It carries record '
             "edit on the installation's zones and nothing else, so widening it means adding a zone to the "
             "installation's list and running the mint again."
         ),
@@ -899,7 +901,7 @@ def build_parser() -> argparse.ArgumentParser:
     def mint_zones(args: argparse.Namespace, context: _Context) -> None:
         derived.cloudflare_zones(
             context.kit,
-            stacks=[context.stack(name) for name in _config_stacks(derived.ZONES_ROW)],
+            stacks=[context.stack(name) for name in zones_stacks],
             seed_entry=args.entry,
         )
 
@@ -907,13 +909,13 @@ def build_parser() -> argparse.ArgumentParser:
         zones_verbs,
         'mint',
         mint_zones,
-        help='mint it from the seed into the config secret of every stack that reads it',
+        help='mint it from the seed into the config secret of every stack the row names',
         description=(
             'Open the Cloudflare seed in the kit, look up the ids of the zones this installation owns, '
             'mint a token scoped to exactly those, and write it as an encrypted value into the config of '
-            'every stack the slot map names for the row (dns and apps); any of them but dns must already '
-            'exist. The account those zones live in is not written beside it: that is a fact this '
-            'program holds in `conventions`, and the mint holds the account it minted in against it and '
+            f'every stack the slot map names for the row ({", ".join(zones_stacks)}); any of them but '
+            f'{derived.ZONES_STACK} must already exist. The account those zones live in is not written '
+            'beside it: that is a fact this program holds in `conventions`, and the mint holds the account it minted in against it and '
             'refuses on a mismatch. The push is read back before the run succeeds, and the committed '
             'files are the delivery, so the change has to be committed afterwards. A live token of the '
             'same name is retired once its successor is verified and every config has taken it, so a push '
