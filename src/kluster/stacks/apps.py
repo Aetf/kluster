@@ -31,11 +31,8 @@ handed the providers, its sealed values, and, where it is exposed, its
 The applications wired are Wave A1's, the mail relay and the portal
 (rfc-008 §5.2), and Wave A2's: the blog, the expense splitter, the
 homeserver, the NAS's syncthing instance with the WebDAV server beside it,
-and the discovery server (rfc-008 §5.3). hath serves from the cluster, wired
-at its stage (rfc-008 §5.4), `HATH_STAGE`: the final pass of its cache's seed,
-which the apply waits for, and its client at one replica, started behind it.
-The stage, the seed and the NAS claim it copies from, the migration's layer of
-hath's component, are declared until hath's cut. An application that
+and the discovery server (rfc-008 §5.3), and hath, the Hentai@Home client,
+which serves from the cluster (rfc-008 §5.4). An application that
 signs in through the portal is handed its client of
 `conventions.sso.CLIENTS`, which is named after it as its row of
 `conventions.routes.EXPOSURES` is, and the portal's issuer; the blog is
@@ -73,7 +70,7 @@ from kluster.components.apps.authelia import Authelia
 from kluster.components.apps.blog import blog
 from kluster.components.apps.exim import Exim
 from kluster.components.apps.exposure import published_once
-from kluster.components.apps.hath import Hath, Stage
+from kluster.components.apps.hath import Hath
 from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.splitpro import SplitPro
 from kluster.components.apps.stdiscosrv import Announcers, Stdiscosrv
@@ -98,12 +95,6 @@ SYNCTHING = 'syncthing'
 WEBDAV = 'webdav'
 STDISCOSRV = 'stdiscosrv'
 HATH = 'hath'
-
-#: hath's stage, the migration's layer of its component, declared with the seed
-#: and the NAS claim until hath's cut: the final pass, which copies the legacy
-#: client's cache once the legacy client is gone, is waited for, and the client,
-#: at one replica, starts behind it and serves from the cluster (rfc-008 §5.4).
-HATH_STAGE = Stage('final', final=True)
 
 #: The devices the NAS's syncthing instance drops from the configuration it
 #: keeps: the legacy cloud replica, `Aetf-Arch-VPS`, which goes with Wave A2
@@ -247,7 +238,6 @@ async def main() -> None:
             exposure=exposures[HATH],
             image=versions.image['hath'],
             login=sealed_ciphertext(hath.PORTED, sealed),
-            stage=HATH_STAGE,
             fronts=fronts,
             opts=opts,
         ),

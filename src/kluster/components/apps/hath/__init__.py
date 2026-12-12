@@ -43,18 +43,6 @@ script `exec`s the client, so the kubelet's stop reaches its shutdown hook,
 which signs off at the network and lets the requests in flight finish, about
 30 seconds by the client's own account; five minutes bounds it.
 
-**The migration's layer is the stage, the legacy cache, and its seed**, all
-deleted at the cut (rfc-008 §5.4). The legacy client's cache is a read-only
-`nas_claim` of `LEGACY`, and the cache's claim is seeded from it
-(`kluster.components.apps.storage.Seeding`) by one pass at a time, the
-stage's tag (`Stage`). A pass that is not final is the warm copy, which runs
-while the legacy client serves and which the apply does not wait for, so the
-client stays at zero. The final pass is taken once the legacy client is gone:
-the apply waits for it, and the client, scaled to one, is ordered after it, so
-it never starts on a cache the pass has not finished writing; the client is
-ordered after the seed's source in every stage. Nothing but the seed's source
-mounts the NAS claim, so the client's pod states no home site.
-
 **It has no probe.** The network tests the port as soon as the client tells it
 the client is up, and an endpoint a readiness probe held back for its period
 would fail that test.
@@ -70,7 +58,6 @@ claim and which any mover of the claim runs as.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 import pulumi
 import pulumi_crds as crds
@@ -78,7 +65,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Fronts, declared_constraints, expose
-from kluster.components.apps.storage import Claim, NasClaim, Seeding, claim, nas_claim, off
+from kluster.components.apps.storage import Claim, claim, off
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib.k8s import (
     ApplicationNamespace,
@@ -101,7 +88,6 @@ __all__ = (
     'CACHE_VOLUME',
     'DIRECTORIES',
     'LABELS',
-    'LEGACY',
     'LOGIN',
     'NAME',
     'NAMESPACE',
@@ -109,7 +95,6 @@ __all__ = (
     'ROOT',
     'USER',
     'Hath',
-    'Stage',
 )
 
 #: The application's name: its Deployment.
@@ -123,11 +108,6 @@ LABELS: Mapping[str, str] = {'app.kubernetes.io/name': NAME}
 
 #: The row of `conventions.NODE_VOLUMES` whose class the cache is claimed under.
 CACHE_VOLUME = 'hath-cache'
-
-#: The legacy client's directory on the NAS, under the export: its cache and
-#: state, which the seed copies to the root of the cache's claim. The stage's
-#: head reads its root as holding `DIRECTORIES` (rfc-008 §10.3, slice 33).
-LEGACY = 'Hath'
 
 #: The legacy Secret whose ciphertext is ported as it is: the client's ID and
 #: key, as the one line the client reads. The program reads it with
@@ -160,21 +140,6 @@ _CACHE_GIB = 50
 _GRACE_SECONDS = 300
 
 
-@dataclass(frozen=True)
-class Stage:
-    """The migration's layer (rfc-008 §5.4), deleted at the cut: the seed's pass, and whether it is the final one.
-
-    `tag` names the pass, a tag the pair has not recorded, set for a final
-    pass only while the pass before it is idle (storage.md §3.1). `final`
-    says the legacy client is gone, so the pass is waited for and the client
-    starts behind it. Waiting and starting are one field: a client started
-    beside a pass nobody waits for would run while its cache is written.
-    """
-
-    tag: str
-    final: bool
-
-
 def _port(exposure: Exposure) -> Port:
     """The exposure's one row: a raw port on TCP at the `Dedicated` front, refused otherwise."""
     if exposure.routes or len(exposure.ports) != 1:
@@ -205,21 +170,18 @@ def _cache_class() -> str:
 
 
 class Hath(Component, pulumi_type='kluster:apps:Hath'):
-    """The client's namespace, its login, its cache's claim seeded from the legacy cache, its Deployment, and its raw port.
+    """The client's namespace, its login, its cache's claim, its Deployment, and its raw port.
 
     `exposure` is its row of the census, one raw port at the `Dedicated`
     front; `image` is the pin it runs; `login` the ciphertext of each key of
     `PORTED`, as the program read it with
-    `kluster.lib.k8s.sealed_ciphertext`; `stage` the seed's pass, the
-    migration's layer, and whether the client runs behind it; and `fronts`
-    what the program read for `expose`. The providers arrive in
-    `opts`: the Kubernetes provider for the cluster's objects and the
-    Cloudflare one for its records.
+    `kluster.lib.k8s.sealed_ciphertext`; and `fronts` what the program read
+    for `expose`. The providers arrive in `opts`: the Kubernetes provider for
+    the cluster's objects and the Cloudflare one for its records.
     """
 
     namespace: ApplicationNamespace
     login: crds.bitnami.v1alpha1.SealedSecret
-    legacy: NasClaim
     cache: Claim
     deployment: k8s.apps.v1.Deployment
 
@@ -230,7 +192,6 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         exposure: Exposure,
         image: ImagePin,
         login: Ciphertext,
-        stage: Stage,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -248,9 +209,6 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
 
         self.login = sealed_value(f'{name}-login', PORTED, ciphertext=login, opts=in_namespace)
-        self.legacy = nas_claim(
-            f'{name}-legacy', 'legacy', LEGACY, namespace=NAMESPACE, read_only=True, opts=in_namespace
-        )
         self.cache = claim(
             f'{name}-cache',
             'cache',
@@ -259,14 +217,10 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
             namespace=NAMESPACE,
             uid=USER,
             constraints=self.constraints,
-            seeded_from=Seeding(self.legacy, stage.tag, waited=stage.final),
             storage_class=cache_class,
             protect=True,
             opts=in_namespace,
         )
-        # `claim` returns a seed wherever it is handed `seeded_from`.
-        seed = self.cache.seed
-
         self.deployment = k8s.apps.v1.Deployment(
             name,
             metadata=k8s.meta.v1.ObjectMetaArgs(
@@ -277,7 +231,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                 annotations={'reloader.stakater.com/auto': 'true'},
             ),
             spec=k8s.apps.v1.DeploymentSpecArgs(
-                replicas=1 if stage.final else 0,
+                replicas=1,
                 # Two clients online under one login are refused by the network.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
@@ -288,11 +242,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                     spec=self._pod(row, image=image),
                 ),
             ),
-            # The client is ordered after the seed's source. Under a final pass
-            # the source's update is the wait for that pass, so the client's
-            # update is issued after it, and a pass that fails or times out
-            # leaves the client where it was.
-            opts=self.child_opts(depends_on=[seed.source] if seed is not None else None),
+            opts=self.child_opts(),
         )
         expose(
             name,
