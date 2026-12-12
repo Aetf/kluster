@@ -61,6 +61,7 @@ DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
+GRANT = 'crds:gateway.networking.k8s.io/v1:ReferenceGrant'
 
 #: The prefix every provider resource's type carries; what follows it is the
 #: package the provider serves.
@@ -529,6 +530,9 @@ APPS_WORKLOAD_PINS = (
     'static-site-git-sync',
     'hath',
     'device-relay',
+    'golinks',
+    'emailproxy',
+    'spoolman',
 )
 
 
@@ -585,6 +589,40 @@ def test_every_name_a_route_row_serves_is_a_route_apps_or_k8s_base_declares(appl
     }
 
     assert [name for name in _served_names() if name not in routed] == []
+
+
+def _ungranted_gates(run: Run) -> list[str]:
+    """The namespace of each route carrying the gate whose reference to the portal no grant in the portal's namespace allows."""
+    allowed = {
+        (source['namespace'], grant['metadata']['namespace'], target['name'])
+        for grant in (it.inputs for it in run.of_type(GRANT))
+        for source in grant['spec']['from']
+        if (source['group'], source['kind']) == ('gateway.networking.k8s.io', 'HTTPRoute')
+        for target in grant['spec']['to']
+        if (target['group'], target['kind']) == ('', 'Service')
+    }
+    return sorted(
+        route.inputs['metadata']['namespace']
+        for route in run.of_type(HTTP_ROUTE)
+        for rule in route.inputs['spec']['rules']
+        for found in rule.get('filters', ())
+        if found['type'] == 'ExternalAuth'
+        and (
+            route.inputs['metadata']['namespace'],
+            found['externalAuth']['backendRef']['namespace'],
+            found['externalAuth']['backendRef']['name'],
+        )
+        not in allowed
+    )
+
+
+def test_every_gated_route_apps_declares_may_name_the_portal_across_namespaces(applied: dict[str, Run]) -> None:
+    """The portal's grant names the namespace of each gated route the program wires, which is what lets its gate ask the portal.
+
+    A route whose gate names a Service no grant lets it reach is marked
+    invalid, and serves nothing (`kluster.components.apps.exposure.PORTAL`).
+    """
+    assert _ungranted_gates(applied[conventions.STACK_NAMES.apps]) == []
 
 
 def admits(peer: dict[str, Any], namespace: str, labels: dict[str, str], *, policy_namespace: str) -> bool:

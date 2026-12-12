@@ -35,7 +35,7 @@ from mock_monitor import AUTONAME_SUFFIX as AUTONAME_SUFFIX
 from mock_monitor import Recorder, declaring, run_under_backstop
 
 from kluster import conventions
-from kluster.components.apps import authelia, exim, hath, matrix, splitpro
+from kluster.components.apps import authelia, emailproxy, exim, hath, matrix, splitpro
 from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
 from kluster.lib.stack_addresses import UnusableAddressOutput
 from kluster.lib.versions import ManifestPin, SourcePin
@@ -215,6 +215,9 @@ VERSIONS_CONFIG = {
     'versions:image-stdiscosrv': f'registry.example.invalid/discosrv:9.36.0@sha256:{"c" * 32}{"2" * 32}',
     'versions:image-hath': f'registry.example.invalid/hath:9.39.0@sha256:{"f" * 32}{"4" * 32}',
     'versions:image-device-relay': f'registry.example.invalid/socat:9.40.0@sha256:{"a" * 32}{"5" * 32}',
+    'versions:image-golinks': f'registry.example.invalid/golinks:99-{"b" * 12}@sha256:{"b" * 32}{"5" * 32}',
+    'versions:image-emailproxy': f'registry.example.invalid/emailproxy:9.41.0-{"c" * 12}@sha256:{"c" * 32}{"5" * 32}',
+    'versions:image-spoolman': f'registry.example.invalid/spoolman:9.42.0@sha256:{"d" * 32}{"5" * 32}',
     'versions:manifest-gateway-api': json.dumps(
         {
             'repository': 'example/gateway-api',
@@ -354,6 +357,7 @@ PORTED: dict[str, tuple[PortedSecret, ...]] = {
         splitpro.AUTH,
         matrix.OIDC,
         hath.PORTED,
+        emailproxy.PORTED,
     ),
 }
 

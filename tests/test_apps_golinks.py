@@ -69,7 +69,7 @@ async def _declared(exposure: Exposure) -> Recorder:
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
-    """golinks on its bare home route, as the `apps` program declares it."""
+    """golinks on a home route with its bare label, which exercises the bare label's redirect and the links shown at it."""
     return await _declared(LINKS)
 
 
