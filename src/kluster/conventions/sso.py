@@ -9,10 +9,10 @@ how the application proves it is the client, what it asks for and where it
 reads what it gets. Every program that configures a side of a client reads
 the census, which is what places it here; today that is `apps`, which renders
 Authelia's client list and gives each application its client. Grafana's row has
-that one reader: the portal registers it, and the monitoring component that
-`k8s-base` declares configures no sign-on. A client for that component is
-rfc-008 slice 24's work, and the row reaches it with Wave B's land (rfc-008
-slice 37; declarative/workloads.md §4).
+that one reader: the portal registers it. The monitoring component takes a
+client and signs Grafana in through it (`kluster.components.monitoring.grafana`),
+and `k8s-base` hands it none, so it configures no sign-in; the row reaches it
+with Wave B's land (rfc-008 slice 37; declarative/workloads.md §4).
 
 **The census carries every client the legacy authentication service carried,
 from Wave A1.** At A1's cut the new service takes the portal's name, and every
@@ -85,6 +85,7 @@ from kluster.conventions.site import LAN_POOL
 
 __all__ = (
     'CLIENTS',
+    'PORTAL_APPLICATION',
     'Claim',
     'Client',
     'Factor',
@@ -277,6 +278,11 @@ def _is_address(host: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+#: The portal's application: the key of its exposure in
+#: `conventions.routes.EXPOSURES`, which `portal_row` and `issuer` read.
+PORTAL_APPLICATION = 'authelia'
 
 
 def portal_row(exposure: Exposure) -> Route:

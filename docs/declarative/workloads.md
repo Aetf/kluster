@@ -567,11 +567,13 @@ per-app number:
     client list from the census, naming each policy and set of claims
     after its client, and gives each application its row. Grafana's row,
     `grafana` under `mon`, is registered with the portal like every
-    other, and that is its one reader: the monitoring component that
-    `k8s-base` declares configures no sign-on, and Grafana is reached by
-    a port-forward (cluster-infra.md §1). A client for that component to
-    configure is rfc-008 slice 24's work, and the row reaches it with
-    Wave B's land (rfc-008 slice 37). The client's identifier and secret
+    other, and that is its one reader. The monitoring component takes
+    Grafana's client with the portal's issuer and the ciphertext of the
+    client's values, and Grafana then signs in through the portal, its
+    roles read from the groups (`kluster.components.monitoring.grafana`);
+    `k8s-base` hands it no client, so it configures no sign-in, and
+    Grafana is reached by a port-forward (cluster-infra.md §1). The row
+    reaches it with Wave B's land (rfc-008 slice 37). The client's identifier and secret
     are not in the census: each is sealed in the configuration of the
     stack that declares its consumer, the legacy ciphertext as it is
     where the consumer keeps its legacy namespace and sealed afresh where

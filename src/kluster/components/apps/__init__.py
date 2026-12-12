@@ -112,7 +112,9 @@ def issuer_aliases(issuer: conventions.sso.Issuer) -> list[k8s.core.v1.HostAlias
     The alias answers the name
     with the issuer's addresses in the pod's own `/etc/hosts`
     (`conventions.sso.issuer`). Every pod that serves a client of the portal
-    carries it, through this function.
+    carries it, through this function: a pod a component declares takes the
+    list as it is, and a pod a chart renders takes its entries as the chart's
+    value.
     """
     if not issuer.addresses:
         return None

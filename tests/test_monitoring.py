@@ -49,6 +49,7 @@ from k8s_base_installation import (
     Autonaming,
     Run,
     release_assets,
+    sealed_without,
 )
 from k8s_quantity import quantity
 from mock_monitor import Recorder, declaring, run_under_backstop
@@ -64,6 +65,7 @@ from kluster.components.monitoring import (
     RECEIVER,
     custom_resources,
     dashboard,
+    grafana,
     issues,
     memory,
     rules,
@@ -85,7 +87,17 @@ from kluster.components.monitoring.rules import (
 )
 from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
-from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext, Cpu, Estimate, Memory, Resources
+from kluster.conventions.routes import PROXIED, REWRITE, Held, Route
+from kluster.lib.k8s import (
+    KUBECONFIG_KEY,
+    UNCONSTRAINED,
+    Ciphertext,
+    Cpu,
+    Estimate,
+    Memory,
+    Resources,
+    sealed_ciphertext,
+)
 from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import LOG_AGENT_JOB, LOG_STORE_JOB
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
@@ -111,6 +123,7 @@ CRONJOB = 'kubernetes:batch/v1:CronJob'
 CONFIGMAP = 'kubernetes:core/v1:ConfigMap'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 SERVICE = 'kubernetes:core/v1:Service'
+HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 
 #: Every kind of the operator's the component declares.
 OPERATOR_KINDS = (VM_RULE, VM_ALERTMANAGER_CONFIG, VM_POD_SCRAPE, VM_NODE_SCRAPE, VM_SINGLE, VL_SINGLE, VL_AGENT)
@@ -147,17 +160,28 @@ class Generating(Autonaming):
         return outputs | {'result': self.generated(args.name)} if args.typ == PASSWORD else outputs
 
 
-async def declare() -> Run:
-    """The whole program with the stack file's sealed values."""
+async def declare(
+    *,
+    routes: tuple[grafana.GrafanaRoute, ...] = (),
+    client: conventions.sso.Client | None = None,
+    sealed: Mapping[str, object] = SEALED,
+) -> Run:
+    """The whole program with the stack file's sealed values, unless `sealed` is given, and no zones token.
+
+    `routes` and `client` are what `k8s-base` hands the monitoring component
+    as Grafana's roll and its client.
+    """
     from kluster.stacks import k8s_base
 
     config = {
         f'kluster:{KUBECONFIG_KEY}': KUBECONFIG,
-        f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(SEALED),
+        f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed),
     }
     pulumi.runtime.set_all_config(config | VERSIONS_CONFIG, secret_keys=[f'kluster:{KUBECONFIG_KEY}'])
     monitor = await run_under_backstop(Generating(), stack=conventions.STACK_NAMES.k8s_base)
-    with release_assets() as fetched:
+    with release_assets() as fetched, pytest.MonkeyPatch.context() as patch:
+        patch.setattr(k8s_base, 'GRAFANA_ROUTES', routes)
+        patch.setattr(k8s_base, 'GRAFANA_SSO_CLIENT', client)
         async with declaring():
             await k8s_base.main()
     return Run(monitor, fetched)
@@ -367,6 +391,194 @@ def test_grafanas_admin_is_a_secret_the_program_declares_with_a_password_generat
     assert data['value'][admin['passwordKey']] in {
         Generating.generated(it.name) for it in applied.monitor.of_type(PASSWORD)
     }
+
+
+# -- Grafana's route and sign-in ---------------------------------------------------
+
+#: Grafana's client, the census's row the portal registers for it.
+(GRAFANA_CLIENT,) = [client for client in conventions.sso.CLIENTS if client.name == 'grafana']
+
+
+def _grafana_row(host: str) -> grafana.GrafanaRoute:
+    """A row by name for Grafana on `internet` and `lan`, held, so it publishes no record and needs no zones token."""
+    return Held(Route(host, internet=PROXIED, lan=REWRITE))
+
+
+def _grafana_ini(run: Run) -> dict[str, Any]:
+    return _values(run)['grafana'].get('grafana.ini', {})
+
+
+@pytest.mark.parametrize('host', ['graphs', 'dashboards'])
+@pytest.mark.asyncio
+async def test_grafana_answers_at_the_name_of_the_row_it_is_handed(host: str) -> None:
+    """The row's routes carry its name to Grafana's Service, and Grafana renders its links under that name.
+
+    The routes attach through the namespace's route label, which the
+    Gateways' `allowedRoutes` select on, and forward to the Service the chart
+    names Grafana's (`grafana.fullname`, grafana chart 12.7.3).
+    """
+    run = await declare(routes=(_grafana_row(host),))
+    name = f'{host}.{conventions.ZONE_PRIMARY}'
+    routes = [
+        it.inputs['spec']
+        for it in run.monitor.of_type(HTTP_ROUTE)
+        if it.inputs['metadata']['namespace'] == conventions.MONITORING_NAMESPACE
+    ]
+    (namespace,) = [
+        it.inputs['metadata']
+        for it in run.monitor.of_type(NAMESPACE)
+        if it.inputs['metadata']['name'] == conventions.MONITORING_NAMESPACE
+    ]
+
+    assert _grafana_ini(run)['server']['root_url'] == f'https://{name}'
+    assert routes
+    assert all(spec['hostnames'] == [name] for spec in routes)
+    assert {(ref['name'], ref['port']) for spec in routes for rule in spec['rules'] for ref in rule['backendRefs']} == {
+        ('monitoring-grafana', 80)
+    }
+    assert conventions.routes.ROUTE_LABEL.items() <= namespace['labels'].items()
+
+
+@pytest.mark.parametrize('client', [GRAFANA_CLIENT, None], ids=['client', 'none'])
+@pytest.mark.asyncio
+async def test_grafana_signs_in_through_the_portal_exactly_where_it_is_handed_a_client(
+    client: conventions.sso.Client | None,
+) -> None:
+    """Handed its client, Grafana signs in at the portal's issuer with the values of its client's SealedSecret.
+
+    Handed none, it configures no sign-in and the run reads no sealed value
+    for one: the stack's configuration then holds none, and the run goes on.
+    Grafana reads the identifier and the secret from the files of the Secret
+    its pod mounts (`$__file{…}`, `extraSecretMounts`), and its pod reaches
+    the issuer's name at the issuer's addresses.
+    """
+    value = conventions.sealed.GRAFANA_CLIENT
+    run = await declare(
+        routes=(_grafana_row(GRAFANA_CLIENT.host),),
+        client=client,
+        sealed=SEALED if client is not None else sealed_without(value),
+    )
+    declared = [
+        it.inputs['metadata']['name']
+        for it in run.monitor.of_type(SEALED_SECRET)
+        if it.inputs['metadata']['namespace'] == value.namespace
+    ]
+    oauth: dict[str, Any] | None = _grafana_ini(run).get('auth.generic_oauth')
+
+    if client is None:
+        assert value.name not in declared
+        assert oauth is None
+        assert 'extraSecretMounts' not in _values(run)['grafana']
+        assert 'annotations' not in _values(run)['grafana']
+        return
+    issuer = _issuer()
+    (mount,) = _values(run)['grafana']['extraSecretMounts']
+    assert oauth is not None
+    endpoints: set[str] = {oauth[key] for key in ('auth_url', 'token_url', 'api_url')}
+    assert value.name in declared
+    assert run.urn(SEALED_SECRET, 'monitoring-grafana-client') in run.dependencies(CHART, STACK)
+    assert oauth['enabled'] is True
+    assert {endpoint.partition('/api/')[0] for endpoint in endpoints} == {issuer.url}
+    assert mount['secretName'] == value.name
+    # The legacy Secret's data keys, each read by its own setting.
+    assert oauth['client_id'] == f'$__file{{{mount["mountPath"]}/oauth_client_id}}'
+    assert oauth['client_secret'] == f'$__file{{{mount["mountPath"]}/oauth_client_secret}}'
+    assert _values(run)['grafana']['hostAliases'] == [
+        {'ip': str(address), 'hostnames': [issuer.host]} for address in issuer.addresses
+    ]
+    # Grafana expands the files once, at its start, so Reloader rolls it on
+    # the sealing controller's update of the Secret (style/pulumi.md).
+    assert _values(run)['grafana']['annotations'] == {'reloader.stakater.com/auto': 'true'}
+
+
+def _issuer() -> conventions.sso.Issuer:
+    return conventions.sso.issuer(conventions.routes.EXPOSURES[conventions.sso.PORTAL_APPLICATION])
+
+
+def _portal_client(row: conventions.sso.Client = GRAFANA_CLIENT) -> grafana.PortalClient:
+    """`row` as Grafana is handed it, with the portal's issuer and the stack file's ciphertext."""
+    return grafana.PortalClient(
+        row=row, issuer=_issuer(), values=sealed_ciphertext(conventions.sealed.GRAFANA_CLIENT, SEALED)
+    )
+
+
+def _oauth(row: conventions.sso.Client) -> dict[str, Any]:
+    """Grafana's generic OAuth settings for `row`, at the address `row` is served at."""
+    rendered = grafana.values((_grafana_row(row.host),), _portal_client(row))
+    return cast(dict[str, Any], rendered['grafana.ini'])['auth.generic_oauth']
+
+
+def test_grafanas_sign_in_settings_are_read_from_its_clients_row() -> None:
+    """The scopes, how Grafana authenticates at the token endpoint and whether it sends PKCE are the row's, by Grafana's names.
+
+    Two rows apart in each: Grafana's `auth_style` names the header and the
+    body forms `InHeader` and `InParams` (`pkg/login/social/connectors/common.go`
+    at Grafana v13.1.1), and a refresh token is used where the row asks for
+    `offline_access`.
+    """
+    scope = conventions.sso.Scope
+    other = dataclasses.replace(
+        GRAFANA_CLIENT,
+        token_endpoint_auth=conventions.sso.TokenEndpointAuth.POST,
+        pkce=not GRAFANA_CLIENT.pkce,
+        scopes=(scope.OPENID, scope.GROUPS),
+    )
+    rendered = {row.token_endpoint_auth: _oauth(row) for row in (GRAFANA_CLIENT, other)}
+
+    assert GRAFANA_CLIENT.token_endpoint_auth is conventions.sso.TokenEndpointAuth.BASIC
+    for row in (GRAFANA_CLIENT, other):
+        oauth = rendered[row.token_endpoint_auth]
+        assert oauth['scopes'].split() == [it.value for it in row.scopes]
+        assert oauth['use_pkce'] is row.pkce
+        assert oauth['use_refresh_token'] is (scope.OFFLINE_ACCESS in row.scopes)
+    assert rendered[GRAFANA_CLIENT.token_endpoint_auth]['auth_style'] == 'InHeader'
+    assert rendered[other.token_endpoint_auth]['auth_style'] == 'InParams'
+
+
+def test_grafanas_roles_are_the_legacy_mapping_of_the_groups() -> None:
+    """The role of a subject is the legacy cluster's Grafana's, by the first of its groups the mapping names.
+
+    The expression is the legacy component's, the derivation's expected
+    output: `admins` the server's administrator, `dev` an organization's
+    `Admin`, `grafana-users` an `Editor`, and a subject in none of them no
+    role, which `role_attribute_strict` refuses.
+    """
+    assert _oauth(GRAFANA_CLIENT)['role_attribute_path'] == (
+        "contains(groups[*], 'admins') && 'GrafanaAdmin' || contains(groups[*], 'dev') && 'Admin' || "
+        "contains(groups[*], 'grafana-users') && 'Editor'"
+    )
+
+
+@pytest.mark.parametrize(
+    ('routes', 'row', 'refusal'),
+    [
+        pytest.param((_grafana_row('graphs'), _grafana_row('dashboards')), None, 'one address', id='two-addresses'),
+        pytest.param((_grafana_row('graphs'),), GRAFANA_CLIENT, GRAFANA_CLIENT.served, id='served-elsewhere'),
+        pytest.param((), GRAFANA_CLIENT, 'no address', id='no-row'),
+        pytest.param(
+            (_grafana_row(GRAFANA_CLIENT.host),),
+            dataclasses.replace(
+                GRAFANA_CLIENT,
+                scopes=tuple(it for it in GRAFANA_CLIENT.scopes if it is not conventions.sso.Scope.GROUPS),
+            ),
+            'groups',
+            id='no-groups',
+        ),
+    ],
+)
+def test_grafana_refuses_a_roll_or_a_client_it_could_not_sign_in_at(
+    routes: tuple[grafana.GrafanaRoute, ...], row: conventions.sso.Client | None, refusal: str
+) -> None:
+    """Each refusal names what is wrong, before anything is declared.
+
+    Two addresses are refused, since Grafana renders its links under one; a
+    client served at an address the roll does not give Grafana, or with no
+    row at all, since the portal sends a browser back where Grafana does not
+    answer; and a client that does not grant `groups`, whose claim the roles
+    are read from.
+    """
+    with pytest.raises(ValueError, match=re.escape(refusal)):
+        _ = grafana.values(routes, None if row is None else _portal_client(row))
 
 
 def test_the_chart_is_installed_behind_grafanas_secret(applied: Run) -> None:

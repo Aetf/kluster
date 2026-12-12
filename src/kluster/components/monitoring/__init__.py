@@ -17,8 +17,11 @@ every node they serve, at the class per-node agents run at
 node first can leave them pending. vmagent is free
 because every target it scrapes answers it from any node, a control plane's
 own etcd listener included (`components.talos.CONTROL_PLANE_OPENINGS`).
-Grafana is reached by a
-port-forward until its name moves (rfc-007 §7.4).
+
+**Grafana is reached through the routes of its roll of route rows**, at the
+name they give it, and signs in through the portal with the client it is
+handed (`grafana`); with no row it is reached by a port-forward (rfc-007 §7.4),
+and with no client it configures no sign-in.
 
 **Two stores keep what is scraped** (`stores`): the chart's vmsingle, the
 recent store, every series for a month; and the history store, a vmsingle the
@@ -223,9 +226,11 @@ import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
+from kluster.components.apps.exposure import Fronts, expose
 from kluster.components.monitoring import (
     custom_resources,
     dashboard,
+    grafana,
     issues,
     logs,
     memory,
@@ -239,6 +244,7 @@ from kluster.components.monitoring.operator_updates import marked_spec, marked_v
 from kluster.components.monitoring.stores import Store, stack_fullname
 from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
+from kluster.conventions.routes import ROUTE_LABEL, Exposure
 from kluster.lib.k8s import (
     UNCONSTRAINED,
     Ciphertext,
@@ -545,17 +551,28 @@ def _restore(restore: Sequence[Mapping[str, Any]]) -> dict[str, object]:
     return {'initContainers': [dict(it) for it in restore], 'volumes': stores.restore_volumes()}
 
 
-def stack_values(release: str, chart: ChartPin, *, restore: Sequence[Mapping[str, Any]]) -> dict[str, object]:
+def stack_values(
+    release: str,
+    chart: ChartPin,
+    *,
+    restore: Sequence[Mapping[str, Any]],
+    grafana_values: Mapping[str, object] | None = None,
+) -> dict[str, object]:
     """The VictoriaMetrics stack chart's values, installed as `release` from `chart`.
 
     Each pod under its constraints, the chart's extras off, Grafana's admin given, every
     container's resources from `memory.CONTAINERS`, Grafana trimmed and
     given the two stores as its datasources, the recent store's retention and
     keys, and the history store written to and read. `restore` holds the
-    recent store's restore containers. Last, each VM resource is marked with
-    the digest of what it is rendered from (`operator_updates`).
+    recent store's restore containers, and `grafana_values` what Grafana takes
+    from its route rows and its client (`grafana.values`), laid over its own.
+    Last, each VM resource is marked with the digest of what it is rendered
+    from (`operator_updates`).
     """
-    values = memory.merged(_stack_values(release, chart, restore), memory.chart_values(memory.STACK_CHART))
+    values = _stack_values(release, chart, restore)
+    if grafana_values:
+        values = memory.merged(values, {'grafana': grafana_values})
+    values = memory.merged(values, memory.chart_values(memory.STACK_CHART))
     return marked_values(chart, values)
 
 
@@ -811,6 +828,14 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     and `address_reader_key` the one it holds for
     `conventions.sealed.OCI_ADDRESS_READER`, which the checkpoint reading
     reads.
+
+    `routes` is Grafana's roll of route rows, which may be empty, and
+    `fronts` what the program read for `expose`: each row's route forwards
+    to Grafana's Service, and Grafana answers at the row's name (`grafana`).
+    A row's route attaches through the namespace's route label, which the
+    namespace carries only while the roll holds a row. `client` is Grafana's
+    client of the portal, or none: handed none, Grafana configures no sign-in
+    and the component declares no Secret for one.
     """
 
     def __init__(
@@ -839,11 +864,16 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         dumps_image: ImagePin,
         freshness_key: Ciphertext,
         address_reader_key: Ciphertext,
+        routes: Sequence[grafana.GrafanaRoute],
+        fronts: Fronts,
+        client: grafana.PortalClient | None,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         super().__init__(name, opts=opts)
         behind = self.child_opts(depends_on=list(after))
         recent, history = stores.stores(name, stack_chart.name)
+        # Refused, naming what is wrong, before anything is declared.
+        grafana_values = grafana.values(routes, client)
 
         self.namespace = namespace(
             f'{name}-namespace',
@@ -855,6 +885,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
                     "agent, as root, the host's `/var/log` and `/var/lib` read-only and a directory of its own there"
                 ),
             ),
+            labels=dict(ROUTE_LABEL) if routes else None,
             opts=behind,
         )
         self.grafana_password = random.RandomPassword(
@@ -907,6 +938,18 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         # What a store's pod mounts or reads before it starts: the restore's
         # scripts and key.
         restored = [self.shell, self.writer_key]
+        # Behind the sealing controller, whose chart defines the kind, and the
+        # namespace the values are sealed to; declared only for a client.
+        self.grafana_client = (
+            None
+            if client is None
+            else sealed_value(
+                f'{name}-grafana-client',
+                conventions.sealed.GRAFANA_CLIENT,
+                ciphertext=client.values,
+                opts=self.child_opts(depends_on=[*after, self.namespace]),
+            )
+        )
         self.chart = helm_chart(
             name,
             pin=stack_chart,
@@ -915,12 +958,31 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
                 name,
                 stack_chart,
                 restore=stores.restore_containers(recent, images=images, writer_secret=writer_secret),
+                grafana_values=grafana_values,
             ),
-            # Behind Grafana's Secret, which its pod reads at start, and the
+            # Behind Grafana's Secrets, which its pod reads at start, and the
             # stores' keys, which vmsingle mounts and does not start without, and
             # the recent store's restore.
-            opts=self.child_opts(depends_on=[*after, self.grafana_admin, self.auth_keys, *restored]),
+            opts=self.child_opts(
+                depends_on=[
+                    *after,
+                    self.grafana_admin,
+                    *([] if self.grafana_client is None else [self.grafana_client]),
+                    self.auth_keys,
+                    *restored,
+                ]
+            ),
         )
+        if routes:
+            expose(
+                f'{name}-grafana',
+                Exposure(routes=tuple(routes)),
+                namespace=self.namespace.metadata.name,
+                backend=grafana.backend(name),
+                selector=None,
+                fronts=fronts,
+                opts=self.child_opts(depends_on=[self.chart]),
+            )
         self.metrics_server = helm_chart(
             f'{name}-metrics-server',
             pin=metrics_server_chart,
