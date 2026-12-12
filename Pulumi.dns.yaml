@@ -3,7 +3,7 @@ config:
   pulumi:disable-default-providers:
     - cloudflare
   kluster-py:cloudflareApiToken:
-    secure: v1:kfIab7T9iQv9V2/x:Hwex2rc/v8aOJNyVlnQEuQJJjKmNx0C0C0/Wx0otDUyROrLmASurW//8hjJCPuYCdTt/n/IPSy6XPFxOpJnsNfJXDolh
+    secure: v1:gKnvvTviuK5Nx6va:CPPrRDo38z3P2xpMzimjkKSnzJJ9tjAjJHBCvT+bCenZtx2Uw5IBQlz2EeW6KvCtrY1fPBZOCMubn5jJrRiF/EldbrtV
   kluster-py:adguardUsername:
     secure: v1:NQVgVfmphj2Mq+hj:bgiGc8+R9hSvAuJwKjkCpVmu4qI=
   kluster-py:adguardPassword:
