@@ -36,7 +36,7 @@ from memory_kit import MemoryKit
 from kluster import conventions
 from kluster.lib import acquisition, stack_environment
 from kluster.lib import workstation as lib_workstation
-from kluster.scripts.credentials import age, cli, devices, entries, escrow, kdbx, masters
+from kluster.scripts.credentials import age, cli, devices, entries, escrow, kdbx, masters, pki
 from kluster.scripts.credentials.kdbx import PATH_ENV, KdbxStore
 
 PASSWORD = 'kit-password'
@@ -878,26 +878,31 @@ def _kit_in_hand(monkeypatch: pytest.MonkeyPatch, registry: escrow.Registry) -> 
 
 
 @needs_age
-@pytest.mark.parametrize(('verb', 'piped'), [('generate', ''), ('import', 'a-token-from-somewhere-else')])
+@pytest.mark.parametrize(('verb', 'piped'), [('generate', lambda: ''), ('import', pki.generate_ca_key)])
 def test_an_escrow_write_the_kit_in_hand_cannot_open_is_refused(
-    verb: str, piped: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    verb: str,
+    piped: Callable[[], str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     # `RECIPIENTS` naming a key other than the kit's: a clone that predates a
     # kit rotation, or a line replaced by a hand edit. Written, the generation
     # would open only with that other key. The real command rather than the
     # dispatch stubs above, because the rule is what the write does with the
     # kit it was handed, and a row with no workstation slot, so nothing but the
-    # registry can be written.
+    # registry can be written. An import is checked against the row's shape
+    # first, so what it is handed is a key of that shape.
     registry = escrow.Registry.open(tmp_path / 'escrow')
     _ = _kit_in_hand(monkeypatch, registry)
     registry.set_recipients([age.generate().public])
-    monkeypatch.setattr('sys.stdin', io.StringIO(piped))
+    monkeypatch.setattr('sys.stdin', io.StringIO(piped()))
 
-    code = cli.main(['--escrow', str(registry.root), 'derived', escrow.row_name(escrow.ALERTMANAGER), verb])
+    code = cli.main(['--escrow', str(registry.root), 'derived', escrow.row_name(escrow.CA), verb])
 
     assert code == 1
     assert 'the recovery recipient of the kit in hand' in caplog.text
-    assert registry.generations(escrow.ALERTMANAGER) == []
+    assert registry.generations(escrow.CA) == []
 
 
 #: A private key as it is pasted: bare, lower-cased, and in the shapes it has
@@ -951,7 +956,7 @@ def test_import_reads_its_pipe_before_unlocking_the_kit(
     monkeypatch.setattr(KdbxStore, 'from_env', from_env)
     monkeypatch.setattr('sys.stdin', io.StringIO(''))
 
-    argv = ['--escrow', str(tmp_path / 'escrow'), 'derived', escrow.row_name(escrow.ALERTMANAGER), 'import']
+    argv = ['--escrow', str(tmp_path / 'escrow'), 'derived', escrow.row_name(escrow.CA), 'import']
     assert cli.main(argv) == 1
 
     assert 'standard input was empty' in caplog.text

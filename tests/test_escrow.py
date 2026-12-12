@@ -355,12 +355,12 @@ def test_import_takes_a_real_ca_key(vault: escrow.Vault) -> None:
 
 
 def test_a_token_label_asks_only_that_there_be_a_value(vault: escrow.Vault) -> None:
-    # Nothing recognizable about a passphrase or a bearer token, so the shape
+    # Nothing recognizable about a passphrase drawn as a token, so the shape
     # is the empty check and no more: a check that guessed at length or
     # alphabet would refuse values the consumers accept.
-    _ = escrow.adopt(vault, escrow.ALERTMANAGER, 'a-token-from-somewhere-else')
+    _ = escrow.adopt(vault, escrow.OPERATOR_PASSPHRASE, 'a-token-from-somewhere-else')
 
-    assert vault.recover(escrow.ALERTMANAGER) == 'a-token-from-somewhere-else'
+    assert vault.recover(escrow.OPERATOR_PASSPHRASE) == 'a-token-from-somewhere-else'
 
 
 #: What Authelia's documentation recommends for `storage.encryption_key`
@@ -820,9 +820,9 @@ def _refused(vault: escrow.Vault) -> None:
     with pytest.raises(escrow.EscrowError):
         _ = escrow.generate(vault, escrow.PASSPHRASE)
     with pytest.raises(escrow.EscrowError):
-        _ = escrow.adopt(vault, escrow.ALERTMANAGER, 'a-token-from-somewhere-else')
+        _ = escrow.adopt(vault, escrow.OPERATOR_PASSPHRASE, 'a-token-from-somewhere-else')
     assert vault.registry.generations(escrow.PASSPHRASE) == [escrow.FIRST]
-    assert vault.registry.generations(escrow.ALERTMANAGER) == []
+    assert vault.registry.generations(escrow.OPERATOR_PASSPHRASE) == []
 
 
 def test_a_clone_that_predates_a_rotation_is_refused_by_the_successor(
@@ -887,7 +887,7 @@ def test_a_custodian_beside_the_kit_is_written_to_and_named(
     vault.registry.set_recipients([*vault.registry.recipients(), custodian.public])
 
     minted = escrow.generate(vault, escrow.PASSPHRASE)
-    _ = escrow.adopt(vault, escrow.ALERTMANAGER, 'a-token-from-somewhere-else')
+    _ = escrow.adopt(vault, escrow.OPERATOR_PASSPHRASE, 'a-token-from-somewhere-else')
 
     named = [record.getMessage() for record in caplog.records if record.levelname == 'WARNING']
     assert len([message for message in named if custodian.public in message]) == 2

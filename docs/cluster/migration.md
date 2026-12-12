@@ -541,10 +541,8 @@ spends its way back (rfc-008 §5.9).
     what moves to the control planes reach its history store at Wave
     C's head, §2.1;
     what the wave moves is the dashboard's `mon` name from the legacy
-    block to that component, published by `k8s-base`, and with it the
-    alert read route, which needs a public name and lands with its
-    reader, the operations repository's poller — rfc-007 §7.4). **The
-    legacy monitoring keeps running until Wave C's head**: it alerts on
+    block to that component, published by `k8s-base` — rfc-007 §7.4).
+    **The legacy monitoring keeps running until Wave C's head**: it alerts on
     the legacy applications that have not moved, immich and jellyfin,
     and on the legacy node they run on.
 -   **Wave C — homelab heavy, opened by the GPU window**: Wave B's

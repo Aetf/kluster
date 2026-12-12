@@ -287,6 +287,18 @@
     key renewal every thirty days included" no longer holds: the sealing
     key changes only when the installation changes it, never on the
     controller's schedule.
+*   **Updated:** 2026-12-11 — the issue leg is pushed from the cluster:
+    alertmanager posts each `routine` alert to an issue receiver in the
+    cluster, which writes the alert's issue in the operations repository
+    ([cluster/architecture.md](../cluster/architecture.md) §4.3).
+    Nothing polls alertmanager's alert list, and no route serves it. So
+    the operations repository's poller among what this document leaves
+    out of scope, §7.3's "until the operations repository's poller
+    exists and its unreachable count trips", §7.4's poller and the read
+    route it reads through, §15.3's question of which name that route
+    answers on, and the alert read route in §10's finding 7, in §12 and
+    in §13's row for the migration's document no longer hold:
+    monitoring's wave moves the dashboard's name alone.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

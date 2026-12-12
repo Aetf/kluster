@@ -1402,9 +1402,9 @@ All decided behavior from architecture.md §3, expressed as config:
     ports are `physical`'s (physical.md §1). A component of this stack
     may declare routes of its own, through the same `route` helper
     every application calls: the monitoring component's dashboard name
-    and its alert read route are its own, not an application's. Both
-    land with the wave that moves the dashboard's name from the legacy
-    `mon` block (rfc-007 §7.4, migration.md §2).
+    is its own, not an application's. It lands with the wave that moves
+    the dashboard's name from the legacy `mon` block (rfc-007 §7.4,
+    migration.md §2).
 -   No app namespaces, quotas, or per-app policy.
 -   No application's backup schedules — VolSync `ReplicationSource`s
     are declared beside their claims in `apps` by `claim` and the
