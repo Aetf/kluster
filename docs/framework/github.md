@@ -205,7 +205,8 @@ repository (ci.md §3), `alert` on the ops repository (operations.md
 renovate's — and the repository variables it reads, today the client id
 of each App a workflow mints a token of, on the repository whose
 workflow mints it: the
-dispatch App's on this one (`DISPATCH_APP_CLIENT_ID`, ci.md §3) and the
+dispatch App's and the alerts App's on this one
+(`DISPATCH_APP_CLIENT_ID` and `ALERTS_APP_CLIENT_ID`, ci.md §3) and the
 trigger App's on the ops repository (`TRIGGER_APP_CLIENT_ID`,
 credentials.md §3). Each is held no shorter than what this
 repository's workflows actually read by a test. A label and a
@@ -214,8 +215,8 @@ author is named to nothing, because the only thing that reads one is a
 workflow comparing a login against a string. The Apps themselves are
 console-made (§4), and what the table holds of one is its public
 identity — slug and client id, `conventions.forge.App`, with the App id
-and its installation's id for the alerts App, whose token is minted in
-the cluster rather than by a workflow (credentials.md §3) — and which
+and its installation's id for the alerts App, whose token is also minted
+in the cluster, where no variable reaches (credentials.md §3) — and which
 repositories it is installed on, recorded on each repository's row: a
 variable that hands an App's client id to a token mint is a mint that
 fails unless the App is installed there, and a test holds the two
@@ -297,12 +298,15 @@ in the component. It is the same shape, and the same name, as the
     workflow reads rather than a taxonomy a reader browses, so a hue
     apiece would be meaning nobody put there.
 -   **Repository variables**: one `ActionsVariable` per census entry,
-    which today is `DISPATCH_APP_CLIENT_ID` on `kluster` — the dispatch
-    App's client id, which `sdk-regenerate.yml` and `alert.yml` hand to
-    the action that mints the App's token beside the key (ci.md §3) —
-    and `TRIGGER_APP_CLIENT_ID` on `kluster-ops`, the trigger App's
-    client id, which the ops repository's weekly drift trigger is
-    designed to hand to the same action (credentials.md §3). A variable
+    which today is `DISPATCH_APP_CLIENT_ID` on `kluster`, the dispatch
+    App's client id, which `sdk-regenerate.yml` hands to the action that
+    mints the App's token beside the key (ci.md §3);
+    `ALERTS_APP_CLIENT_ID` on `kluster`, the alerts App's client id,
+    which `alert.yml` hands to the same action for a token that writes
+    the ops repository's issues (ci.md §3); and `TRIGGER_APP_CLIENT_ID`
+    on `kluster-ops`, the trigger App's client id, which the ops
+    repository's weekly drift trigger is designed to hand to the same
+    action (credentials.md §3). A variable
     sits on the repository whose workflow reads it rather than on the
     one the minted token acts on: the drift trigger runs in
     `kluster-ops` and mints a token for `kluster`. The value is public:

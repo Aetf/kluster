@@ -102,9 +102,10 @@ BACKUP = 'backup/age'
 #: (credentials.md §3). One label per App, because they rotate apart.
 DISPATCH_KEY = 'github/dispatch-key'
 TRIGGER_KEY = 'github/trigger-key'
-#: The alerts App's key, the one App key the cluster consumes rather than a
-#: workflow: sealed from the escrow by `credentials derived github-alerts-key`
-#: as the Secret it is read from (`conventions.sealed.GITHUB_ALERTS_KEY`).
+#: The alerts App's key, the one App key the cluster consumes: sealed from the
+#: escrow by `credentials derived github-alerts-key` as the Secret it is read
+#: from (`conventions.sealed.GITHUB_ALERTS_KEY`), beside the repository secret
+#: the alert producer reads.
 ALERTS_KEY = 'github/alerts-key'
 #: The Console API key the model gates are asked their questions with
 #: (docs/framework/dispatch.md §3), from the organization the Max plan's monthly
@@ -437,7 +438,9 @@ _APP_KEY_CONSOLE = """github.com/settings/apps → the "kluster {name}" App → 
   Generate a private key. The PEM downloads once and is shown never again;
   GitHub publishes no API that creates one, so nothing here can mint it and
   nothing here can mint its successor. Rotation is this same visit: generate
-  another, record it, and delete the superseded key on the same page.
+  another, record it, push it to every repository secret its row has
+  (`credentials derived sync --only github-{name}-key`), and only then
+  delete the superseded key on the same page.
 {app}"""
 
 
@@ -496,14 +499,15 @@ _DISPATCH_CLIENT_ID = _client_id('DISPATCH_APP', conventions.forge.DISPATCH_APP_
 _TRIGGER_CLIENT_ID = _client_id('TRIGGER_APP', conventions.forge.TRIGGER_APP_CLIENT_ID)
 
 #: Where the alerts App's identifiers are recorded, as the steps for its key
-#: say it. No workflow mints from it, so no variable carries its client id; a
-#: token minted in the cluster names the App by its id and the installation by
-#: its own.
+#: say it. The alert producer mints from it by the client id its variable
+#: carries, as every workflow minting from an App key does; a token minted in
+#: the cluster names the App by its id and the installation by its own, which
+#: are recorded beside the client id.
 _ALERTS_IDS = (
-    'Its *App ID*, its client id and the id of its installation, which the installation page names in its URL, are '
-    'recorded in the clear on `conventions.forge.ALERTS_APP`, so nothing about them is typed into a console. A newly '
-    'created App, or a new installation of it, has new ones: record them there and merge them before its key is '
-    'sealed.'
+    _client_id('ALERTS_APP', conventions.forge.ALERTS_APP_CLIENT_ID)
+    + ' Its *App ID* and the id of its installation, which the installation page names in its URL, are recorded '
+    'in the clear on `conventions.forge.ALERTS_APP` beside it, for the token the cluster mints. A newly created App, '
+    'or a new installation of it, has new ones: record them there and merge them before its key is sealed.'
 )
 
 

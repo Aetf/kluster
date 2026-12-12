@@ -188,22 +188,31 @@ TRIGGER_APP_KEY = 'TRIGGER_APP_PRIVATE_KEY'
 #: The secret the dispatch App's private key is read from, and an installation
 #: token minted from for the length of one run. `sdk-regenerate.yml` reads it
 #: to push a regeneration onto a renovate branch of `kluster` as the App, so
-#: that the pushed head's runs start on their own; and the `alert` job every
-#: workflow on `main` but `deploy.yml` ends in hands it to the alert producer
-#: (`alert.yml`; ci.md §3), which posts alerts to `kluster-ops`. The App
-#: is installed on both repositories (`conventions.forge`, `Repository.apps`),
-#: and each mint is scoped to the one its run pushes to. A repository secret of
-#: `kluster` rather than an Environment one: none of those jobs belongs to a
-#: stack.
+#: that the pushed head's runs start on their own (ci.md §3). The App is
+#: installed on both repositories (`conventions.forge`, `Repository.apps`),
+#: and the mint is scoped to the one its run pushes to. A repository secret of
+#: `kluster` rather than an Environment one: the job belongs to no stack.
 #: Its exposure is the fence's (cluster/architecture.md §4.3): any same-repo
 #: branch can read it, previews included, and what that buys is a token that
 #: can write non-workflow files onto `kluster`'s unprotected branches and onto
 #: any branch of `kluster-ops` (a private repository has no branch protection
-#: on this plan), and post alerts to the latter, and nothing else: no workflow
-#: file in either, since the App holds no `workflows` permission. The name is a
-#: contract with every workflow that names it, so it is a constant here and is
-#: renamed only together with them.
+#: on this plan), and nothing else: no workflow file in either, since the App
+#: holds no `workflows` permission. The name is a contract with every workflow
+#: that names it, so it is a constant here and is renamed only together with
+#: them.
 DISPATCH_APP_KEY = 'DISPATCH_APP_PRIVATE_KEY'
+
+#: The secret the alerts App's private key is read from by the alert producer
+#: (`alert.yml`; ci.md §3), which the `alert` job every workflow on `main` ends
+#: in hands it to, and which mints from it a token that writes the alert's
+#: issue in `kluster-ops`. A repository secret of `kluster` rather than an
+#: Environment one: the alert job belongs to no stack and names no
+#: Environment. Any same-repo branch can read it, previews included, and what
+#: that buys is that repository's issues, their comments and their labels:
+#: what the sealed copy in the cluster already gives such a run, accepted
+#: (threat-model.md §4). The name is a contract with every workflow that names
+#: it, so it is a constant here and is renamed only together with them.
+ALERTS_APP_KEY = 'ALERTS_APP_PRIVATE_KEY'
 
 #: The secret the ops repository's dispatch handler reads the Home Assistant
 #: webhook URL from and posts every alert to (cluster/architecture.md §4.3).
@@ -1176,12 +1185,15 @@ ROWS: dict[str, Row] = {
         'GitHub App key (alerts)',
         escrow.ALERTS_KEY,
         # The escrow copy is the permanent store, as the other App keys' is,
-        # and the sealed copy is the delivery: its consumer is in the cluster,
-        # so the key is sealed rather than pushed to a repository. `record`
-        # seals the key it escrows in the same run, and `seal` seals the
-        # newest generation again after a rebuild; never `sync`, since a seal
-        # is a delivery, not a copy.
+        # and the deliveries are two, one per consumer. The issue receiver is
+        # in the cluster, so the key is sealed for it: `record` seals the key
+        # it escrows in the same run, and `seal` seals the newest generation
+        # again after a rebuild; never `sync`, since a seal is a delivery, not
+        # a copy. The alert producer is a workflow of `kluster`, so the key is
+        # that repository's secret too, which `derived sync --only
+        # github-alerts-key` recovers from the escrow and pushes.
         SealedSecret(conventions.sealed.GITHUB_ALERTS_KEY),
+        Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=ALERTS_APP_KEY),
     ),
     'zerotier-identity-physical': Row(
         register='overlay CI member identities (`ci-physical`, `ci-dns`)',
@@ -1411,14 +1423,8 @@ ROWS: dict[str, Row] = {
             '  and one more run of this command.',
         ),
         # The ops repository's secret and no copy in `kluster`: CI holds no Home
-        # Assistant credential, because the alert travels as a
-        # `repository_dispatch` to the ops repository, whose handler does the
-        # delivery (cluster/architecture.md §4.3). The `kluster` repository
-        # secret `HAOS_DEPLOY_WEBHOOK_URL` that `deploy.yml`'s `notify-failure`
-        # job still reads is no row of this map: it is the legacy channel, left
-        # in place untouched -- not re-synced from here -- until that job
-        # becomes a caller of the alert producer, and deleted from the
-        # repository then.
+        # Assistant credential, because a workflow's alert is an issue the run
+        # writes itself (cluster/architecture.md §4.3).
         # alertmanager is not a consumer: its body is fixed and this
         # automation takes the ops repository's payload, so alertmanager posts
         # to a webhook of its own, the row below (rfc-007 §7.3).
@@ -1699,6 +1705,7 @@ def sync(context: Context, *, rows: Mapping[str, Row] | None = None, only: str |
 
 
 __all__ = (
+    'ALERTS_APP_KEY',
     'BACKEND_CA',
     'BACKEND_CERT',
     'BACKEND_KEY',

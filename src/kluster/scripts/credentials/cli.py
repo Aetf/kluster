@@ -2052,7 +2052,9 @@ def build_parser() -> argparse.ArgumentParser:
                     "value from standard input or from the file --from-file names, and file it as this row's "
                     'next generation -- never from an argument another process could read out of the process '
                     'table. Nothing here mints it and nothing here can mint its successor, so re-running this '
-                    'with a value created there again is the whole of a rotation. A value the registry already '
+                    'with a value created there again is how a rotation starts; it then reaches every GitHub '
+                    'secret the row has by `credentials derived sync --only <row>`, before the superseded value '
+                    'is revoked in that console. A value the registry already '
                     'holds is recognized and filed no second time, which is what makes a re-run safe. The new '
                     'ciphertext is a file to commit.'
                     + (

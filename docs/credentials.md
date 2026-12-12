@@ -827,9 +827,9 @@ column to the map lists it as one the map does not carry.
 | B2 reader key (etcd snapshots) | B2 seed key (via `physical`) | `listFiles + readFiles` on `etcd/` and nothing else: no write, so whatever runs with it cannot plant the object a recovery takes for the newest snapshot, and no `listBuckets`, since its consumer downloads a file it has just listed | Pulumi state (`physical`, `backup_keys`, under `etcd-reader`) · SealedSecret (`k8s-base`, `sealedSecrets.reader-etcd`, in the etcd backup's namespace, sealed strict, by `credentials derived b2-reader seal`) | the daily etcd restore-verify in the cluster (cluster/storage.md §5), which lists `etcd/` and downloads the newest snapshot with it; and `etcd-snapshot fetch` on a workstation, which reads it out of `physical`'s state and takes a snapshot out of the bucket for a recovery (operations.md §3.7) |
 | B2 dump key (micro) | minted through the `state-backend` stack, with its own B2 management key; rotated by a generation bump in its configuration | `writeFiles` alone, dump prefix | Pulumi state (`state-backend`, its committed checkpoint) · on-box (Ignition) | state-backend pg_dump timer |
 | B2 freshness key (state dumps) | B2 seed key (`credentials derived b2-freshness-dumps mint`) | `listFiles` alone, confined to the dump prefix of the appliance's bucket: names, never a byte | SealedSecret (`k8s-base`, `sealedSecrets.b2-freshness-dumps`, in the `monitoring` namespace) | The cluster's hourly dump-age check, the CronJob `state-backend-dumps`, which reads the Secret (state-backend.md §6) |
-| GitHub App key (dispatch) | Made on the App's own page (no key API) | Signs a JWT for that App alone, which mints a per-run installation token carrying contents:write on `kluster` and `kluster-ops` — the App is installed on both, and each mint is scoped to the one repository its run pushes to. The residual: the key is a repository secret any same-repository job can read, and its token pushes non-workflow files to `kluster`'s unprotected branches and merges any `kluster` pull request whose required checks are green and that changes no workflow file — `main`'s protection requires checks and restricts nobody (threat-model.md §3.2) — and pushes to any branch of `kluster-ops`, a private repository with no branch protection on this plan; it writes no workflow file in either (no `workflows` permission), and nothing in `kluster-ops` that writes one takes instructions from a file it can write (architecture.md §4.3). What it reaches counts as reachable by whatever can start a run that reads the key (threat-model.md §2.7) | escrow as `github/dispatch-key` · `kluster` repository secret (`DISPATCH_APP_PRIVATE_KEY`) | `sdk-regenerate.yml`, whose push onto a renovate branch is the App's act so that the pushed head's runs start on their own (ci.md §3); the alert producer (`alert.yml`), to which the `alert` job every workflow on `main` but `deploy.yml` ends in (ci.md §3) hands the key, and which posts the alert to `kluster-ops` |
+| GitHub App key (dispatch) | Made on the App's own page (no key API) | Signs a JWT for that App alone, which mints a per-run installation token carrying contents:write on `kluster` and `kluster-ops` — the App is installed on both, and each mint is scoped to the one repository its run pushes to. The residual: the key is a repository secret any same-repository job can read, and its token pushes non-workflow files to `kluster`'s unprotected branches and merges any `kluster` pull request whose required checks are green and that changes no workflow file — `main`'s protection requires checks and restricts nobody (threat-model.md §3.2) — and pushes to any branch of `kluster-ops`, a private repository with no branch protection on this plan; it writes no workflow file in either (no `workflows` permission), and nothing in `kluster-ops` that writes one takes instructions from a file it can write (architecture.md §4.3). What it reaches counts as reachable by whatever can start a run that reads the key (threat-model.md §2.7) | escrow as `github/dispatch-key` · `kluster` repository secret (`DISPATCH_APP_PRIVATE_KEY`) | `sdk-regenerate.yml`, whose push onto a renovate branch is the App's act so that the pushed head's runs start on their own (ci.md §3) |
 | GitHub App key (trigger) | Made on the App's own page (no key API) | The same, for a per-run installation token carrying actions:write on `kluster` | escrow as `github/trigger-key` · ops-repo secret (`TRIGGER_APP_PRIVATE_KEY`) | Weekly drift trigger, the ops repo's `drift-trigger.yml` |
-| GitHub App key (alerts) | Made on the App's own page (no key API), and escrowed and sealed by `credentials derived github-alerts-key record` | Signs a JWT for that App alone, which mints a one-hour installation token carrying issues:write on `kluster-ops`, the one repository the App is installed on: that repository's issues, their comments and their labels, and no contents, no Actions, no workflows and no other repository. The residual: whatever the cluster holds, an unmerged ref's run holds too (ci.md §3), so such a run reads and writes the ops repository's issues, accepted (threat-model.md §4) | escrow as `github/alerts-key` · SealedSecret (`k8s-base`, `sealedSecrets.github-alerts-key`, in the monitoring namespace, sealed from the escrow) | the issue receiver in the monitoring namespace, which reads it from the Secret and is not declared yet (cluster/architecture.md §4.3); no rendered configuration carries it |
+| GitHub App key (alerts) | Made on the App's own page (no key API), and escrowed and sealed by `credentials derived github-alerts-key record` | Signs a JWT for that App alone, which mints a one-hour installation token carrying issues:write on `kluster-ops`, the one repository the App is installed on: that repository's issues, their comments and their labels, and no contents, no Actions, no workflows and no other repository. The residual: whatever the cluster holds, an unmerged ref's run holds too (ci.md §3), and any same-repository job of `kluster` reads the repository secret, so such a run reads and writes the ops repository's issues, accepted (threat-model.md §4) | escrow as `github/alerts-key` · SealedSecret (`k8s-base`, `sealedSecrets.github-alerts-key`, in the monitoring namespace, sealed from the escrow) · `kluster` repository secret (`ALERTS_APP_PRIVATE_KEY`) | the issue receiver in the monitoring namespace, which reads it from the Secret (cluster/architecture.md §4.3), and no rendered configuration carries it; the alert producer (`alert.yml`), to which the `alert` job every workflow on `main` ends in (ci.md §3) hands the key, and which writes the alert's issue in `kluster-ops` |
 | overlay CI member identities (`ci-physical`, `ci-dns`) | generated in-state (`zerotier_identity`) | One per joining stack, `ci`-tagged and flow-rule-confined (gateway.md §2.3) | CI env | CI per-run join |
 | Claude Console API key (model gates) | made in the Claude Console (no key API), in the organization the Max plan's monthly API credit is linked to, and escrowed as `anthropic/gates-key` by `credentials derived anthropic-gates-key record` | Calls the Messages API as that organization: it spends the organization's credit, up to the monthly spend limit the Console sets on it, and reads nothing of this system. The excess, which the platform cannot scope away: a holder can call any model the key's workspace allows, and reach whatever else an API key of that workspace reaches, its uploaded files and its batches among them | escrow · desktop secret store · workstation slot (a machine with no store) | every `dispatch` command that asks a model gate, on the dispatcher's workstation, which asks each gate's question with it (framework/dispatch.md §3): today `dispatch gates` and `gates calibrate`, and `claim` of a brief. Nothing else reads it: no CI job runs a gate |
 | Pulumi stack passphrase | generated, escrowed as `pulumi/passphrase` | Decrypts the config secrets and the state secrets of every stack but `physical` and the operator stacks | escrow · CI env (every Environment but `physical-plan` and `physical`) · workstation slot | every `pulumi` run but those of `physical` and the operator stacks |
@@ -851,7 +851,7 @@ column to the map lists it as one the map does not carry.
 | ZeroTier Central API token | Made in the Central console; Central's token API mints none narrower (below the table) | The whole Central account: the installation's network, its members and its flow rules. The excess, which the platform cannot scope away: a holder can add tokens to the account (`POST /user/{userID}/token`), each as broad, and deleting the token it was handed does not retire them | Pulumi config secret (`zerotierApiToken`; the network id beside it is a constant in `conventions`, not a secret) | `physical` |
 | GitHub admin token | Made in the GitHub UI (no token API) | A fine-grained token on the account, confined to the repositories `conventions.forge` declares and to the repository permissions the calls made as it need (the set is below the table) | Pulumi config secret (`githubAdminToken`) | `github`, and every `credentials` command that pushes a GitHub secret as it: `derived sync`, `derived drill-age-identity generate`, and the mints that push their own carriers |
 | BGP session password | Drawn by the operator (no console makes it; `credentials derived bgp record` delivers it) | One BGP session, the gateway↔worker peering (cluster-infra.md §2): an MD5 password both ends are configured with | Pulumi config secret (`gatewayBgpPassword`) · device secret (the site's BGP configuration, held by the gateway's controller and carried in its autobackups) · SealedSecret (`k8s-base`, `sealedSecrets.bgp-password`, Cilium's `authSecretRef`) | `physical`, which writes it into the site's BGP configuration; Cilium BGPv2 on the worker |
-| HA webhook URL/ID | Home Assistant | One notify endpoint, the automation that takes the ops repository's payload | ops-repo secret (`HA_WEBHOOK_URL`) | the ops repo's dispatch handler. Until `deploy.yml`'s `notify-failure` job becomes a caller of the alert producer it reads the legacy `kluster` repository secret `HAOS_DEPLOY_WEBHOOK_URL`, which this register no longer claims and `sync` does not touch; the operator deletes it from the repository with that job's conversion |
+| HA webhook URL/ID | Home Assistant | One notify endpoint, the automation that takes the ops repository's payload | ops-repo secret (`HA_WEBHOOK_URL`) | the ops repo's dispatch handler |
 | Alertmanager webhook ID | Home Assistant (`credentials derived alert-webhook record`) | One notify endpoint, a second automation that reads alertmanager's fixed body — the tier, the summary and the playbook off each alert — and pushes an `urgent` one (operations.md §4). Only the id is sealed: the SealedSecret renders the URL from `conventions.HOME_ASSISTANT`'s address, Home Assistant's port and webhook path, and the id, a direct post to Home Assistant's own address, never its name or a relay (operations.md §4), so a moved address is a change to the convention and no new seal | SealedSecret (`k8s-base`, `sealedSecrets.alert-webhook`, in the monitoring namespace) | alertmanager, through the VictoriaMetrics operator's `url_secret` |
 | Sealing key | The escrow, as `sealing/key`. Generation 1 is the cluster's own key, which its controller drew, taken in by `credentials derived sealing-key import`; a later generation is drawn by `generate`, of the kind the controller draws for itself | Opens every SealedSecret `credentials` seals, at whatever scope it was sealed, and every ported one once the decommission re-seals it (§2.2). Its certificate, the public half, is committed as `src/kluster/conventions/sealing-certificate.pem`: it expires ten years after its generation was drawn, and `kubeseal` refuses to seal to it after that | escrow as `sealing/key`, the certificate and the key as one value · controller key Secret (one per generation, in the controller's namespace, written by `credentials derived sealing-key restore`) | the sealed-secrets controller, which reads each generation at its start; and `credentials derived sealing-key check`, which opens with it every ciphertext a census row places on `main` |
 | Legacy sealing key | The legacy cluster's sealed-secrets controller, carried by hand at the hand-over to the first wave ([cluster/migration.md](cluster/migration.md) §1 item 5), and again at each rebuild of the cluster before the decommission, whose loss of etcd takes it ([operations.md](operations.md) §3.5 step 9), each time by a pipe between the two clusters' API servers that writes it to no file | Opens every ciphertext ported from the legacy cluster ([declarative/workloads.md](declarative/workloads.md) §5); a controller holding it can seal to it, so the certificate the controller serves is confirmed as the cluster's own after the carry | none (the controller's own namespace, beside the cluster's own key; deleted by the decommission's re-sealing) | the sealed-secrets controller |
@@ -1207,14 +1207,12 @@ is a re-push rather than a console visit. `credentials derived sync
 `drift-trigger.yml`, reads it under; `--only github-dispatch-key` pushes
 the dispatch
 key as `DISPATCH_APP_PRIVATE_KEY`, a repository secret of `kluster`, the
-name `sdk-regenerate.yml` reads it under and the one the `alert` job
-every workflow on `main` but `deploy.yml` ends in (ci.md §3) hands to
-the alert producer `alert.yml`. A repository secret rather than an
-Environment's because none of those jobs belongs to a stack, and its
+name `sdk-regenerate.yml` reads it under. A repository secret rather
+than an Environment's because that job belongs to no stack, and its
 exposure is the fence's: any same-repo branch can read it, previews
 included, which buys a token that can push non-workflow files onto
 `kluster`'s unprotected branches and onto any branch of `kluster-ops`,
-and post alerts to the latter, and nothing else directly. What such a
+and nothing else directly. What such a
 push carries on to `kluster`'s `main` unread is a pull request that
 changes nothing but paths on noop-automerge's allow-list — `uv.lock`,
 and renovate's bump of `Pulumi.yaml`'s `packages:` block with the
@@ -1233,33 +1231,43 @@ each as a repository variable from that record (framework/github.md
 §3), on the repository whose workflow reads it, and lands it with
 `operator-stack github up` like every other resource of that stack: the
 dispatch App's as the `kluster` variable `DISPATCH_APP_CLIENT_ID`, which
-`sdk-regenerate.yml` and `alert.yml` each hand to the minting action
-beside the key, and the trigger App's as the `kluster-ops` variable
+`sdk-regenerate.yml` hands to the minting action beside the key, and
+the trigger App's as the `kluster-ops` variable
 `TRIGGER_APP_CLIENT_ID`, the one the drift trigger is designed to hand
 it under.
 
 **A third App key is made in the same console and read by the
-cluster.** The alerts App's key is recorded and escrowed as the other
-two are, as `github/alerts-key`, and its consumer is in the cluster
-rather than in a workflow, so its slot is a SealedSecret in the
-monitoring namespace instead of a repository secret: `credentials
+cluster and by a workflow.** The alerts App's key is recorded and
+escrowed as the other two are, as `github/alerts-key`, and it has a
+consumer on each side: the issue receiver in the cluster, and the
+alert producer `alert.yml`, a workflow of `kluster`. So it has two
+slots. One is a SealedSecret in the monitoring namespace: `credentials
 derived github-alerts-key record` takes the key the App's page
 downloads, from the file `--from-file` names or on standard input,
 escrows it and seals the generation that holds it into `k8s-base`'s
 configuration in the same run, and `seal` seals the newest generation
-again after a rebuild of the cluster. The token minted from it writes
-the ops repository's issues and nothing else, because the App holds
-no other permission and is installed there alone. Whatever the cluster
-holds, an unmerged ref's run holds too (ci.md §3), so such a run can
-read and write those issues; that reach is accepted on the ground that
-the ledger's issues and labels are not sensitive data
-(threat-model.md §4). The identifiers that go with the key are public
-facts recorded in the clear on `conventions.forge.ALERTS_APP`: its
-client id, and the App id and the installation id a token minted in
-the cluster names the App and its installation by. No repository
-variable carries any of them, since no workflow mints from this key.
+again after a rebuild of the cluster. The other is the `kluster`
+repository secret `ALERTS_APP_PRIVATE_KEY`, the name the `alert` job
+every workflow on `main` ends in (ci.md §3) hands to the producer,
+which `credentials derived sync --only github-alerts-key` recovers
+from the escrow and pushes. The token minted from it writes the ops
+repository's issues and nothing else, because the App holds no other
+permission and is installed there alone. Whatever the cluster holds,
+an unmerged ref's run holds too (ci.md §3), and any same-repo
+branch's run reads the repository secret, so such a run can read and
+write those issues; the repository secret gives such a run nothing
+the sealed copy does not, and that reach is accepted on the ground
+that the ledger's issues and labels are not sensitive data
+(threat-model.md §4). The identifiers that go with the
+key are public facts recorded in the clear on
+`conventions.forge.ALERTS_APP`: its client id, and the App id and the
+installation id a token minted in the cluster names the App and its
+installation by. The forge declares the client id as the `kluster`
+variable `ALERTS_APP_CLIENT_ID`, which `alert.yml` hands to the
+minting action beside the key.
 Rotating it is another key on the App's page, this `record` again, the
-stack file committed, and the superseded key deleted on the page.
+stack file committed, `sync --only github-alerts-key`, and the
+superseded key deleted on the page.
 
 ## 4. The scripts
 
@@ -1866,8 +1874,10 @@ passphrase's two and the model gates' key's `recover`.
     stage 8 recorded, read back out of `physical`'s configuration;
     alertmanager's own Home Assistant webhook, made by the operator in
     Home Assistant; the alerts App's private key, made on that App's
-    page and escrowed in the run that seals it
-    (cluster/architecture.md §4.3); the client bundle the state table's daily upkeep
+    page and escrowed in the run that seals it, which
+    `credentials derived sync --only github-alerts-key` then pushes from
+    the escrow as the `kluster` repository secret the alert producer is
+    handed (cluster/architecture.md §4.3); the client bundle the state table's daily upkeep
     reaches the state backend with, as the role `upkeep`, issued from
     the CA the kit recovers; the list-only B2 key the dump-age check
     lists the state backend's dump prefix with, minted from the B2 seed
@@ -1941,8 +1951,8 @@ writes its own Pulumi state and, for `physical`, the device secrets.
     and fills what a workstation can obtain: the stack passphrase into
     every Environment but `physical`'s, `physical`'s own into those two,
     the `ci` client bundle into every Environment, the overlay network's id
-    into the Environments whose jobs join it, and the dispatch App's key
-    as a repository secret. What is left waits on something other than
+    into the Environments whose jobs join it, and the dispatch App's and
+    the alerts App's keys as repository secrets. What is left waits on something other than
     the sink — the ZeroTier CI identities, on the `physical` stack that
     generates them.
 -   The **ops-repo channel** lands through the sink (§4) for every row

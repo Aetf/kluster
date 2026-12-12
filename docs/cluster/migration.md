@@ -519,10 +519,7 @@ spends its way back (rfc-008 §5.9).
     (§4).
 -   **Wave B — homelab VM, light**, and no window. **Its head waits**
     for the operations handler's first push delivered over the overlay, which
-    the operations repository builds under Aetf/kluster-ops#715, and
-    then for rfc-008's slice 47, which turns `deploy.yml`'s
-    `notify-failure` into the `alert` job; until the handler delivers,
-    that job is the one deploy alert that reaches a phone. If the
+    the operations repository builds under Aetf/kluster-ops#715. If the
     handler is late, Wave B's head and Wave C behind it move by the
     delay; hath and Wave D need not, and nothing is stopped while they
     wait. The applications: golinks, emailproxy, spoolman (its single

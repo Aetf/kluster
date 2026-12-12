@@ -1038,6 +1038,28 @@ def test_the_dispatch_app_key_is_recovered_once_and_pushed_to_the_deployment_rep
         assert '--env' not in invocation, invocation
 
 
+def test_the_alerts_app_key_is_recovered_and_pushed_to_the_deployment_repository_beside_its_seal() -> None:
+    """`sync --only github-alerts-key` delivers the repository secret the alert producer is handed.
+
+    The row has two deliveries, the sealed copy for the cluster and the
+    repository secret for the producer; `sync` fills the second from the
+    escrow and leaves the seal to the commands that own it, so the one write
+    goes to the deployment repository, to no Environment of it, under the
+    name the producer's callers read.
+    """
+    gh = RecordedGh()
+    vault = Vault(registry=escrow.Registry(root=Path('nowhere')), identity='not-an-identity')
+
+    pushed = slots.sync(context(gh, open_vault=lambda: vault), only='github-alerts-key')
+
+    assert vault.recovered == [escrow.ALERTS_KEY]
+    assert pushed == [str(Slot(repository=REPOSITORY, name=slots.ALERTS_APP_KEY))]
+    assert gh.values == {(REPOSITORY, None, slots.ALERTS_APP_KEY): PASSPHRASE}
+    for invocation in gh.invocations:
+        assert invocation[invocation.index('--repo') + 1] == REPOSITORY, invocation
+        assert '--env' not in invocation, invocation
+
+
 def pushed_bundle(gh: RecordedGh, environment: str = ENVIRONMENTS[0]) -> dict[str, str]:
     """The bundle's carriers as they landed in one Environment."""
     return {name: gh.values[(REPOSITORY, environment, name)] for name in workflow_backend_secrets()}

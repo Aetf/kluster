@@ -309,12 +309,12 @@ platform that failed ([cluster/storage.md](cluster/storage.md) §5).
 The dispatch App, the trigger App and the alerts App. **They are not
 actors of their own.** What an App's key reaches counts as reachable by
 whatever can start a run that reads the key. A key held as a repository
-secret, as the keys of the dispatch App and the trigger App are
-(credentials.md §3), is read by any run in its repository, unmerged ones
-included; a key sealed into the cluster, as the alerts App's is, is read
-by any run that opens the cluster, which an unmerged ref's previews do
-(§3.1); a key held only on the workstation and where `main`'s own code
-runs is read by no run of an unmerged ref.
+secret, as every one of their keys is (credentials.md §3), is read by
+any run in its repository, unmerged ones included; a key sealed into the
+cluster, as the alerts App's is as well, is read by any run that opens
+the cluster, which an unmerged ref's previews do (§3.1); a key held
+only on the workstation and where `main`'s own code runs is read by no
+run of an unmerged ref.
 
 On `kluster` the dispatch App's token carries Contents write. Today that
 merges a pull request whose required checks are green and that changes
@@ -697,16 +697,19 @@ is answered by the account's bill.
 **That an unmerged ref's run reads and writes the operations
 repository's issues is accepted** by the operator's ruling on the third
 clause, and it answers to every actor the merge boundary holds (§3). The
-alerts App's key is sealed into the cluster (credentials.md §3), and
-whatever the cluster holds, such a run holds too (§3.1), so it can mint
-that App's token: Issues read and write on that repository alone, which
-reaches its issues, their comments and their labels, the ledger
+alerts App's key is sealed into the cluster and is a repository secret
+of `kluster` (credentials.md §3). Whatever the cluster holds, such a run
+holds too (§3.1), and a same-repository run reads the repository
+secret, so either way it can mint that App's token: Issues read and
+write on that repository alone, which reaches its issues, their comments and their labels, the ledger
 (framework/dispatch.md §4), and nothing else. The ledger's issues and
 labels are not sensitive data, so keeping the key out of the cluster
 would protect nothing worth what it costs: a relay or a poller outside
-the cluster for every alert's issue. Two facts are on record with it. The token can edit an issue or a
-comment the operator's account wrote, and GitHub keeps each edit and its
-author in that item's history. Everything the App itself writes is
+the cluster for every alert's issue, and the repository secret gives
+such a run nothing the sealed copy does not. Two facts are on record
+with it. The token can edit an issue or a comment the operator's
+account wrote, and GitHub keeps each edit and its author in that
+item's history. Everything the App itself writes is
 authored by `kluster-alerts[bot]`, so the dispatch protocol reads it as
 data (framework/dispatch.md §1).
 

@@ -186,7 +186,7 @@ jobs:
       - name: Up
         # Killing an apply leaves its operations pending in the state, so the
         # bound sits far above a slow healthy apply. An apply that exceeds it
-        # fails the job and `notify-failure` fires; framework/ci.md §3.3 is
+        # fails the job and the `alert` job fires; framework/ci.md §3.3 is
         # what follows.
         #
         # `stack-up` runs `pulumi up` with the arguments it is given, then
@@ -420,52 +420,19 @@ jobs:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: mise x -- uv run stack-up --stack apps --yes --diff --parallel "$CLUSTER_APPLY_PARALLEL"
 
-  notify-failure:
+  alert:
     # Nothing stands between a merge and a live apply, so a broken chain is
     # otherwise entirely silent: you would believe main was deployed when it
-    # is not. Ported from kluster-code, where the same step ran inside the
-    # single deploy job; here each apply is a job of its own, so it is one
-    # job that fires when any of them failed.
-    #
-    # Interim shape. The designed end state routes every CI alert through one
-    # `repository_dispatch` to the ops repo, which owns tier semantics, payload
-    # formatting and the GitHub-issue leg (cluster/architecture.md §4.3); that
-    # producer step does not exist yet, and neither does the App whose token it
-    # would use. Until it does, this posts the payload to Home Assistant
-    # directly, exactly as the legacy repository did.
+    # is not. The chain's alert is the `alert` job every workflow that runs
+    # on `main` ends in (framework/ci.md §3): it needs every other job, so a
+    # failure in any of them raises one `routine` alert, keyed by this
+    # workflow, whose playbook is framework/ci.md §3.4.
     needs: [plan-physical, up-physical, up-physical-state, up-dns, up-k8s-base, up-apps]
-    if: always() && contains(needs.*.result, 'failure')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    steps:
-      - name: Push a Home Assistant notification
-        env:
-          # Repository secret, not an Environment one: this job belongs to no
-          # stack. Any workflow in this repository can therefore read it,
-          # same-repo previews included — acceptable for a URL whose only
-          # power is to raise a phone notification, and it leaves CI entirely
-          # once the dispatch producer replaces it.
-          WEBHOOK_URL: ${{ secrets.HAOS_DEPLOY_WEBHOOK_URL }}
-          # Via env, not `${{ }}` inline, so a commit message cannot break out
-          # into the shell.
-          COMMIT_MSG: ${{ github.event.head_commit.message }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          if [ -z "$WEBHOOK_URL" ]; then
-            echo '::warning::HAOS_DEPLOY_WEBHOOK_URL is unset; no alert sent'
-            exit 0
-          fi
-          # Absent on a workflow_dispatch run, which has no head commit.
-          subject=$(printf '%s' "${COMMIT_MSG:-}" | head -1)
-          jq -n \
-            --arg sha "${GITHUB_SHA:0:8}" \
-            --arg msg "${subject:-manual run}" \
-            --arg url "$RUN_URL" \
-            '{
-               title: "kluster deploy failed",
-               message: "the deploy chain failed on \($sha): \($msg)",
-               url: $url,
-             }' \
-            | curl -sS --fail -m 15 -X POST "$WEBHOOK_URL" \
-                -H 'Content-Type: application/json' --data @-
+    if: always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')
+    uses: ./.github/workflows/alert.yml
+    with:
+      tier: routine
+      summary: the deploy chain failed on main
+      playbook: docs/framework/ci.md §3.4
+    secrets:
+      alerts-app-private-key: ${{ secrets.ALERTS_APP_PRIVATE_KEY }}
