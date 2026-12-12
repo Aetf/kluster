@@ -454,11 +454,11 @@ classes its objects fall into (§1.2):
     PromQL already; and vmagent's remote writes point at the new
     store.
     Grafana answers at its row's name, `mon`, and signs in through the
-    portal alone (§3). While the legacy `mon` block holds that name, a
-    browser reaches it with the name mapped to the `lan` VIP or the
-    balancer, and a port-forward to its Service reaches its sign-in
-    alone, whose return to `mon` lands on the legacy side. The namespace is `privileged`, for the node
-    exporter and the log agents (§0). **What the chart would add is off**: the sync job,
+    portal alone (§3). A browser reaches it by that name: through the
+    proxy from outside, whose record `k8s-base` declares, and at the
+    `lan` VIP from home, where `dns` rewrites the name. The namespace is
+    `privileged`, for the node exporter and the log agents (§0). **What
+    the chart would add is off**: the sync job,
     which fetches rules and dashboards off upstream default branches at
     install time and is a hook; the default rules and dashboards it
     would fetch; the operator's pre-delete cleanup, a second hook
@@ -1499,11 +1499,11 @@ All decided behavior from architecture.md §3, expressed as config:
     the zones token for that alone, and a roll that publishes none, an
     empty one or a held row's, builds no provider and reads no token.
     The roll is the route rows of the census's exposure keyed by the
-    monitoring namespace, `mon`, which the legacy `mon` block holds until
-    the cut that moves the dashboard's name (rfc-007 §7.4, migration.md
-    §2). With it the component is handed Grafana's client of the
-    portal and the ciphertext of the client's values, which `k8s-base`
-    declares as a SealedSecret in that namespace (workloads.md §4).
+    monitoring namespace, `mon` among them, which publishes the
+    dashboard's name (rfc-007 §7.4, migration.md §2). With it the
+    component is handed Grafana's client of the portal and the
+    ciphertext of the client's values, which `k8s-base` declares as a
+    SealedSecret in that namespace (workloads.md §4).
 -   No app namespaces, quotas, or per-app policy.
 -   No application's backup schedules — VolSync `ReplicationSource`s
     are declared beside their claims in `apps` by `claim` and the

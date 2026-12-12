@@ -166,7 +166,7 @@ async def declare(
     client: conventions.sso.Client | None = None,
     sealed: Mapping[str, object] = SEALED,
 ) -> Run:
-    """The whole program with the stack file's sealed values, unless `sealed` is given, and no zones token.
+    """The whole program with the stack file's sealed values, unless `sealed` is given, and a zones token.
 
     `routes` and `client` are what `k8s-base` hands the monitoring component
     as Grafana's roll and its client.
@@ -176,6 +176,7 @@ async def declare(
     config = {
         f'kluster:{KUBECONFIG_KEY}': KUBECONFIG,
         f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed),
+        f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': 'a-zones-token',
     }
     pulumi.runtime.set_all_config(config | VERSIONS_CONFIG, secret_keys=[f'kluster:{KUBECONFIG_KEY}'])
     monitor = await run_under_backstop(Generating(), stack=conventions.STACK_NAMES.k8s_base)

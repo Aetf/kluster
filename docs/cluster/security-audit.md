@@ -487,12 +487,16 @@ XML can map any host device/disk. Not a design change; the identity is
 guarded at the UDM-key tier, stated so it isn't treated as an
 unprivileged account. *Lives in* physical/homelab-host.md §4.
 
-### L7 — haos.ucw ingress change needs HA `trusted_proxies`
+### L7 — Home Assistant's name needs HA's trusted proxies
 
-The X-Forwarded-For source changes from the old VPS to the worker's own
-address, `conventions.HOMELAB_NODE_IPV4`, which the device relay's
-connection to Home Assistant is masqueraded to, so HA's trusted proxies
-hold the worker's address and Cloudflare's published ranges. Without
+The X-Forwarded-For source is the worker's own address,
+`conventions.HOMELAB_NODE_IPV4`, which the device relay's connection to
+Home Assistant is masqueraded to, so HA's trusted proxies hold the
+worker's address and Cloudflare's published ranges, beside the overlay,
+`10.144.0.0/16`, over which the legacy front reaches HA, an entry that
+goes with Wave B's retirement. They are
+held in HA's stored HTTP configuration, since HA 2026.8 and later ignore
+an `http:` block in its YAML. Without
 the worker's address, HA answers 400 to every request through the name,
 each carrying the header from a peer it does not trust; without
 Cloudflare's ranges, it takes the Cloudflare edge as the client of

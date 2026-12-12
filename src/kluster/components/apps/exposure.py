@@ -749,9 +749,10 @@ def _apex(
 #: in (declarative/dns.md §2).
 CLUSTER_ANCHOR = f'{conventions.ANCHOR_CLUSTER}.{conventions.ZONE_PRIMARY}'
 
-#: The comment each public record carries on Cloudflare's dashboard, which is
-#: where an operator reading the zone learns which stack holds it.
-_RECORD_COMMENT = "an application's name, declared beside the application by the apps stack"
+
+def _record_comment() -> str:
+    """The comment a public record carries on Cloudflare's dashboard, where an operator reading the zone learns which stack holds it: the stack declaring it."""
+    return f"an application's name, declared beside the application by the {pulumi.get_stack()} stack"
 
 
 def public_records(
@@ -781,7 +782,7 @@ def public_records(
     """
     ids = pulumi.Output.from_input(zone_ids)
     for name in public_names((exposure,)):
-        record = cname(name.host, CLUSTER_ANCHOR, unproxied=name.unproxied, comment=_RECORD_COMMENT)
+        record = cname(name.host, CLUSTER_ANCHOR, unproxied=name.unproxied, comment=_record_comment())
         _ = dns_record(
             f'{resource_name}-record-{record.fqdn(name.zone)}',
             record,

@@ -1,6 +1,7 @@
 encryptionsalt: v1:NVJh6D9qrdY=:v1:7cTFncBnGG+oOp8m:RROt3QfuParaNSzRaignTcnheLg5oA==
 config:
   pulumi:disable-default-providers:
+    - cloudflare
     - kubernetes
     - random
   kluster-py:kubeconfig:

@@ -19,8 +19,9 @@ configured is the gateway census's answer (`conventions.gateway.RESOLVERS`), so
 no instance is spelled out here either.
 
 The addresses of two blocks are not written down: the anchors, `kluster.hosts`
-and `vip1.hosts`, and the website zones' apex, which carries `kluster.hosts`'s
-two addresses because a zone apex cannot alias it. Those addresses are machine
+and `vip1.hosts`, and the apex of each zone the cluster answers at its apex
+(`base.SERVED_APEX_ZONES`), which carries `kluster.hosts`'s two addresses
+because a zone apex cannot alias it. Those addresses are machine
 facts the `physical` stack hands out, so they come across the StackReference,
 and they are the only thing that does. The blocks' shape — labels, families,
 TTLs and comments — is census data and lives with the rest of it; what this
@@ -100,7 +101,7 @@ async def main() -> None:
         )
         previous = (component.configuration,)
 
-    # Machine facts: `apps` needs the zone ids to declare its own records.
+    # Machine facts: each zone's Cloudflare identifier.
     pulumi.export(conventions.DNS_OUTPUTS.zone_ids, {zone: managed.zone.id for zone, managed in zones.items()})
 
 
