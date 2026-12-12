@@ -46,6 +46,8 @@ from referenced_stack import reading_back
 from kluster import conventions, stacks
 from kluster.components.apps import stdiscosrv as stdiscosrv_app
 from kluster.components.apps import syncthing as syncthing_app
+from kluster.components.monitoring import grafana
+from kluster.conventions.routes import PROXIED, REWRITE, Held, Route
 from kluster.lib.k8s import KUBECONFIG_KEY, PortedSecret
 from kluster.lib.stack_addresses import UnusableAddressOutput
 
@@ -167,17 +169,20 @@ async def declare(
     name: str,
     *,
     kubeconfig: str | None = KUBECONFIG,
+    zones_token: str | None = ZONES_TOKEN,
     preview: bool = False,
     sealed: dict[str, object] | None = None,
     dns_outputs: dict[str, object] | None = None,
+    grafana_routes: tuple[grafana.GrafanaRoute, ...] = (),
 ) -> Run:
-    """One program, declared once, with `kubeconfig` in its configuration, or none at all.
+    """One program, declared once, with `kubeconfig` and `zones_token` in its configuration, or either absent.
 
     The configuration holds every sealed value the census has the stack
     declare (`sealed_values`), as the committed stack files do, unless
     `sealed` is given.
     `dns_outputs` is what the `dns` stack publishes, its zone identifiers
-    unless given.
+    unless given. `grafana_routes` is the roll `k8s-base` hands the
+    monitoring component.
 
     The reads through a StackReference's by-name methods -- `get_output`,
     `require_output`, `get_output_details` -- are recorded on the way through.
@@ -185,7 +190,9 @@ async def declare(
     which is why the kubeconfig is also held by value: `physical` publishes it
     here as `PUBLISHED_KUBECONFIG`.
     """
-    secrets = {f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': ZONES_TOKEN}
+    secrets: dict[str, str] = {}
+    if zones_token is not None:
+        secrets[f'kluster:{conventions.CLOUDFLARE_API_TOKEN}'] = zones_token
     if kubeconfig is not None:
         secrets[f'kluster:{KUBECONFIG_KEY}'] = kubeconfig
     plain = {f'kluster:{conventions.sealed.CONFIG_KEY}': json.dumps(sealed_values(name) if sealed is None else sealed)}
@@ -199,9 +206,12 @@ async def declare(
 
         return read_by_name
 
+    from kluster.stacks import k8s_base
+
     with pytest.MonkeyPatch.context() as patch, release_assets():
         for method in ('get_output', 'require_output', 'get_output_details'):
             patch.setattr(pulumi.StackReference, method, recording(getattr(pulumi.StackReference, method)))
+        patch.setattr(k8s_base, 'GRAFANA_ROUTES', grafana_routes)
         async with declaring():
             await PROGRAMS[name]()
     return monitor
@@ -365,6 +375,87 @@ def test_apps_builds_its_cloudflare_provider_from_its_own_configuration(applied:
 
     assert len(built) == 1
     assert built[0].inputs['apiToken']['value'] == ZONES_TOKEN
+
+
+#: A row of Grafana's roll that publishes its name, and one the legacy VPS
+#: holds, which publishes none.
+PUBLISHED_ROW = Route('graphs', internet=PROXIED, lan=REWRITE)
+HELD_ROW = Held(PUBLISHED_ROW)
+
+
+@pytest.mark.parametrize(
+    ('roll', 'publishes'),
+    [((), False), ((HELD_ROW,), False), ((PUBLISHED_ROW,), True)],
+    ids=['empty', 'held', 'published'],
+)
+@pytest.mark.asyncio
+async def test_k8s_base_builds_a_cloudflare_provider_from_the_zones_token_only_for_a_roll_that_publishes_a_name(
+    roll: tuple[grafana.GrafanaRoute, ...], publishes: bool
+) -> None:
+    """Grafana's records are the one use `k8s-base` has for Cloudflare, so a roll that publishes none reads no token.
+
+    Declared with no zones token configured where the roll publishes no name,
+    so a token read regardless stops the run, and a provider built from some
+    other read is counted. Where it publishes one, the provider is opened
+    with the configured token, and the zones are the `dns` stack's.
+    """
+    run = await declare(
+        conventions.STACK_NAMES.k8s_base, zones_token=ZONES_TOKEN if publishes else None, grafana_routes=roll
+    )
+    built = run.of_type(CLOUDFLARE_PROVIDER)
+
+    assert [it.inputs['apiToken']['value'] for it in built] == ([ZONES_TOKEN] if publishes else [])
+    assert (conventions.DNS_OUTPUTS.zone_ids in run.read_across) == publishes
+
+
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def dns_run() -> Physical:
+    """The `dns` program, declared once with the zones token configured."""
+    from kluster.stacks import dns
+
+    exported: dict[str, Any] = {}
+    pulumi.runtime.set_all_config({f'kluster:{conventions.CLOUDFLARE_API_TOKEN}': ZONES_TOKEN})
+    monitor = await run_under_backstop(Physical(), stack=conventions.STACK_NAMES.dns)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pulumi, 'export', exported.__setitem__)
+        async with declaring():
+            await dns.main()
+    return monitor
+
+
+@pytest.mark.asyncio
+async def test_dns_apps_and_k8s_base_open_cloudflare_with_the_zones_token_only_where_its_row_delivers_it(
+    applied: dict[str, Run], dns_run: Physical
+) -> None:
+    """The token's one mint writes every stack that reads it, so a program that reads it from a stack it never reaches stops.
+
+    Every program this suite declares, as its stack file has it, and
+    `k8s-base` once more with a roll that publishes a name, the one way it
+    opens Cloudflare.
+    """
+    from kluster.scripts.credentials import derived, slots
+
+    runs: list[tuple[str, Physical]] = [
+        *applied.items(),
+        (
+            conventions.STACK_NAMES.k8s_base,
+            await declare(conventions.STACK_NAMES.k8s_base, grafana_routes=(PUBLISHED_ROW,)),
+        ),
+        (conventions.STACK_NAMES.dns, dns_run),
+    ]
+    opening = {
+        name
+        for name, run in runs
+        if any(it.inputs['apiToken']['value'] == ZONES_TOKEN for it in run.of_type(CLOUDFLARE_PROVIDER))
+    }
+    targets = {
+        target.stack
+        for target in slots.ROWS[derived.ZONES_ROW].targets
+        if isinstance(target, slots.PulumiConfig) and target.key == conventions.CLOUDFLARE_API_TOKEN
+    }
+
+    assert opening
+    assert opening <= targets
 
 
 @pytest.mark.parametrize('name', PROGRAMS)

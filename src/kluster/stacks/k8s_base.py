@@ -37,7 +37,13 @@ way is refused (`kluster.lib.k8s.client_certificate_expiry`): monitoring
 alerts ahead of that date, after which the copy no longer opens the cluster
 (operations.md §2.5). Beside it is the random provider, which
 reads nothing and generates what a component keeps in state, such as Grafana's
-admin password. The addresses the pools are made of are
+admin password. The monitoring component is handed Grafana's roll of route
+rows and its client (`GRAFANA_ROUTES`, `GRAFANA_SSO_CLIENT`). Where the roll
+publishes a name, its records are declared through a Cloudflare provider
+opened with the zones token and in the zones the `dns` stack identifies, read
+across a StackReference, as `apps` declares its own; a roll that publishes
+none builds no provider and reads neither. Grafana's client's values are read
+only where it is handed a client. The addresses the pools are made of are
 plain machine facts, and they do cross by StackReference: for the `internet`
 pool, the cloud nodes' private IPv4s and GUAs and the balancer's two public
 ones (rfc-007 §4.4,
@@ -79,19 +85,21 @@ from __future__ import annotations
 import asyncio
 
 import pulumi
+import pulumi_cloudflare as cloudflare
 import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
+from kluster.components.apps.exposure import Fronts
 from kluster.components.backup.etcd import EtcdRestoreVerify, EtcdSnapshots
 from kluster.components.backup.snapshots import SnapshotDefinitions
 from kluster.components.backup.volsync import VolSync
 from kluster.components.certificates import CertManager
-from kluster.components.cilium import BgpSession, Cilium, NodeCheck, internet_pool_members
+from kluster.components.cilium import BgpSession, Cilium, InternetPoolMembers, NodeCheck, internet_pool_members
 from kluster.components.coredns import CoreDnsPerSite
 from kluster.components.gpu import IntelGpuPlugin, NodeFeatureDiscovery
 from kluster.components.local_path import LocalPathProvisioner
-from kluster.components.monitoring import Monitoring
+from kluster.components.monitoring import Monitoring, grafana
 from kluster.components.postgres import PostgresOperator
 from kluster.components.reloader import Reloader
 from kluster.components.scheduling import HeldPriority
@@ -103,6 +111,14 @@ from kluster.lib.release_assets import fetch_manifest
 from kluster.lib.source_files import fetch_source_files
 from kluster.lib.state_backend import committed
 from kluster.lib.versions import versions
+
+#: Grafana's roll of route rows, which the monitoring component declares
+#: Grafana's routes from, and its client of `conventions.sso.CLIENTS`, which
+#: it signs in through the portal with: empty, and none, so Grafana is reached
+#: by a port-forward and configures no sign-in. Wave B's land hands it the
+#: `mon` row and its client (rfc-008 §5.5).
+GRAFANA_ROUTES: tuple[grafana.GrafanaRoute, ...] = ()
+GRAFANA_SSO_CLIENT: conventions.sso.Client | None = None
 
 
 async def main() -> None:
@@ -147,12 +163,14 @@ async def main() -> None:
     # A chart that declares objects another chart defines is behind that
     # chart: the database operator's backup plugin and the GPU plugin's
     # operator declare cert-manager's, and the GPU plugin declares NFD's.
+    internet_pool = internet_pool_members(physical)
+    worker_gua = stack_addresses.address(physical, conventions.PHYSICAL_OUTPUTS.worker_gua, 6)
     cilium = Cilium(
         'cilium',
         chart=versions.chart['cilium'],
         gateway_api_definitions=gateway_api_definitions,
-        internet_pool=internet_pool_members(physical),
-        worker_gua=stack_addresses.address(physical, conventions.PHYSICAL_OUTPUTS.worker_gua, 6),
+        internet_pool=internet_pool,
+        worker_gua=worker_gua,
         exposures=tuple(conventions.routes.EXPOSURES.values()),
         opts=opts,
     )
@@ -200,6 +218,7 @@ async def main() -> None:
         after=[cert_manager, snapshots],
         opts=opts,
     )
+    grafana_fronts, zones = _grafana_fronts(config, internet=internet_pool, worker_gua=worker_gua)
     _ = Monitoring(
         'monitoring',
         stack_chart=versions.chart['victoria-metrics-k8s-stack'],
@@ -226,7 +245,10 @@ async def main() -> None:
         dumps_image=versions.image['state-backend-dumps'],
         freshness_key=sealed_ciphertext(conventions.sealed.B2_FRESHNESS_DUMPS, sealed),
         address_reader_key=sealed_ciphertext(conventions.sealed.OCI_ADDRESS_READER, sealed),
-        opts=opts,
+        routes=GRAFANA_ROUTES,
+        fronts=grafana_fronts,
+        client=_grafana_client(sealed),
+        opts=opts if zones is None else pulumi.ResourceOptions(providers=[provider, generator, zones]),
     )
     # Encrypted to the escrowed backup generations, the recipients the state
     # backend's dumps are encrypted to, so one rotation moves both; and,
@@ -277,3 +299,39 @@ async def main() -> None:
         opts=opts,
     )
     _ = Reloader('reloader', chart=versions.chart['reloader'], after=[cilium], opts=opts)
+
+
+def _grafana_fronts(
+    config: pulumi.Config, *, internet: InternetPoolMembers, worker_gua: pulumi.Output[str]
+) -> tuple[Fronts, cloudflare.Provider | None]:
+    """What Grafana's routes are declared with: the fronts `expose` reads, and the Cloudflare provider of their records.
+
+    A roll that publishes a name declares its records through one Cloudflare
+    provider opened with the zones token, the credential `dns` and `apps`
+    open theirs with, in the zones the `dns` stack identifies (rfc-008 §5.5).
+    A roll that publishes none, an empty one or a held row's, builds no
+    provider and reads neither the token nor the identifiers: its fronts hold
+    no zone.
+    """
+    published = GRAFANA_ROUTES and conventions.routes.public_names(
+        (conventions.routes.Exposure(routes=GRAFANA_ROUTES),)
+    )
+    if not published:
+        return Fronts(internet=internet, worker_gua=worker_gua, zone_ids={}), None
+    zones = cloudflare.Provider(
+        f'{conventions.CLUSTER_NAME}-cloudflare',
+        api_token=config.require_secret(conventions.CLOUDFLARE_API_TOKEN),
+    )
+    zone_ids = stacks.reference(conventions.STACK_NAMES.dns).require_output(conventions.DNS_OUTPUTS.zone_ids)
+    return Fronts(internet=internet, worker_gua=worker_gua, zone_ids=zone_ids), zones
+
+
+def _grafana_client(sealed: object) -> grafana.PortalClient | None:
+    """Grafana's client of the portal, with the portal's issuer and the ciphertext of its values; none, and no value read, for no client."""
+    if GRAFANA_SSO_CLIENT is None:
+        return None
+    return grafana.PortalClient(
+        row=GRAFANA_SSO_CLIENT,
+        issuer=conventions.sso.issuer(conventions.routes.EXPOSURES[conventions.sso.PORTAL_APPLICATION]),
+        values=sealed_ciphertext(conventions.sealed.GRAFANA_CLIENT, sealed),
+    )

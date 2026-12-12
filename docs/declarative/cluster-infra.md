@@ -1484,11 +1484,16 @@ All decided behavior from architecture.md §3, expressed as config:
 -   No ingress of its own — gateways are wiring; an application's
     routes arrive with `apps`, and the balancer's listeners for public
     ports are `physical`'s (physical.md §1). A component of this stack
-    may declare routes of its own, through the same `route` helper
-    every application calls: the monitoring component's dashboard name
-    is its own, not an application's. It lands with the wave that moves
-    the dashboard's name from the legacy `mon` block (rfc-007 §7.4,
-    migration.md §2).
+    may declare routes of its own, through `expose`, the call every
+    application makes: the monitoring component's dashboard name is its
+    own, not an application's. The component takes Grafana's roll of
+    route rows and declares a route for each, and Grafana answers at the
+    row's name; a row that publishes a name has its record declared
+    beside its route, through a Cloudflare provider the stack opens with
+    the zones token for that alone, and a roll that publishes none, an
+    empty one or a held row's, builds no provider and reads no token.
+    The roll is empty until the wave that moves the dashboard's name
+    from the legacy `mon` block (rfc-007 §7.4, migration.md §2).
 -   No app namespaces, quotas, or per-app policy.
 -   No application's backup schedules — VolSync `ReplicationSource`s
     are declared beside their claims in `apps` by `claim` and the
@@ -1496,4 +1501,6 @@ All decided behavior from architecture.md §3, expressed as config:
     §3); this stack installs the controller and the backup-freshness
     vmalert rule family. The platform's own backups are this stack's:
     the metrics stores' (§1 item 6) and etcd's (§1 item 9).
--   No DNS records (declarative/dns.md).
+-   No DNS records (declarative/dns.md) but those of its own route
+    rows that publish a name (first bullet), and none while it holds no
+    such row.

@@ -16,6 +16,7 @@ fields of a Cloudflare record.
 
 from __future__ import annotations
 
+import pkgutil
 from dataclasses import replace
 from ipaddress import IPv4Address, IPv6Address
 from typing import Any
@@ -682,19 +683,43 @@ def test_a_pod_that_requests_the_gpu_is_held_with_no_affinity_of_its_own() -> No
     assert spec == {'priorityClassName': conventions.HELD_PRIORITY_CLASS}
 
 
-def test_the_k8s_base_program_reaches_neither_the_application_base_nor_cloudflare() -> None:
-    """The placements live below the components, so a platform component that takes one imports no application.
+def loaded(graph: grimp.ImportGraph, module: str) -> set[str]:
+    """Every module `module`'s imports load: what it imports at any depth, and each package above each of those, whose `__init__` runs first.
 
-    `k8s-base` declares no application and opens no Cloudflare provider; the
-    application area's `exposure` module, which the base imports, imports
-    Cloudflare's SDK for the records it publishes.
-    The graph is import-linter's own (`grimp`), every import a module makes at
-    any depth.
+    The packages above `module` itself are left out: a stack program's is
+    the dispatch table, which loads every program.
     """
-    graph = grimp.build_graph('kluster', 'putils', include_external_packages=True)
-    reached = graph.find_upstream_modules('kluster.stacks.k8s_base')
+    found: set[str] = set()
+    pending = list(graph.find_modules_directly_imported_by(module))
+    while pending:
+        current = pending.pop()
+        if current in found:
+            continue
+        found.add(current)
+        pending.extend(graph.find_modules_directly_imported_by(current))
+        parent = current.rpartition('.')[0]
+        if parent:
+            pending.append(parent)
+    return found
 
-    assert {'kluster.components.apps', 'pulumi_cloudflare'} & reached == set()
+
+def test_the_k8s_base_program_loads_no_application() -> None:
+    """A platform component shares the application base's machinery, and declares no application.
+
+    Each application's area is a package under `kluster.components.apps`;
+    the modules beside them are what every application shares, and a
+    platform component may use them: the monitoring component declares
+    Grafana's routes through `exposure`. The graph is import-linter's own
+    (`grimp`), followed as Python loads it, each package's `__init__` with
+    the module under it.
+    """
+    import kluster.components.apps as base
+
+    areas = tuple(f'{base.__name__}.{it.name}' for it in pkgutil.iter_modules(base.__path__) if it.ispkg)
+    graph = grimp.build_graph('kluster', 'putils')
+
+    assert areas
+    assert sorted(it for it in loaded(graph, 'kluster.stacks.k8s_base') if it.startswith(areas)) == []
 
 
 # -- the public records ----------------------------------------------------------

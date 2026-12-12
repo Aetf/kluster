@@ -47,9 +47,10 @@ The records are not `route`'s: what a row publishes turns on its `Held`
 wrapper, which `route` never sees, and a raw port's `Host` publishes one with
 no route at all, so they are `public_names` over the exposure, which is the
 derivation the `dns` stack's records are held against too. `public_records`
-is that one function, and a component of another stack that publishes a row
-calls it beside `route`, with a Cloudflare provider and the `dns` stack's
-zone identifiers of its own (rfc-008 §5.5).
+is that one function, which `expose` calls. Every component that declares an
+exposure, in whichever stack, does so through `expose`, and its program builds
+a Cloudflare provider and reads the `dns` stack's zone identifiers wherever
+the exposure publishes a name (rfc-008 §5.5).
 
 The namespace the component installs into is `kluster.lib.k8s.application_namespace`,
 whose default-deny admits the Gateways' identity and the namespace's own

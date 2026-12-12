@@ -899,17 +899,19 @@ listener together with the zone's wildcard listener on the same port
 name through a `PortRedirect` to it (above).
 For each name the exposure publishes (`public_names` over that
 exposure alone) it declares one CNAME to the cluster anchor in the
-name's zone, proxied exactly where its row is, through the `apps`
-stack's Cloudflare provider and in the zone whose identifier the `dns`
-stack exports as `zone_ids`
+name's zone, proxied exactly where its row is, through the Cloudflare
+provider of the program that declares the exposure and in the zone
+whose identifier the `dns` stack exports as `zone_ids`
 (`public_records`). Each application's
 exposure declares its own, so two exposures one program wires never
 publish one name: the program refuses them, naming it
 (`published_once`). The records are not
 `route`'s, which sees a row with its `Held` wrapper taken off and never
-a raw port's `Host`; a component of another stack that publishes a row
-calls `public_records` beside `route`. It never writes a rewrite, which
-is the split §3 describes.
+a raw port's `Host`. Every component that declares an exposure, in
+whichever stack, does so through `expose`, and its program builds a
+Cloudflare provider and reads `zone_ids` wherever the exposure
+publishes a name. It never writes a rewrite, which is the split §3
+describes.
 
 **There is one helper, because the declaration already states the
 exposure.** A helper per kind would make the call a second statement of
