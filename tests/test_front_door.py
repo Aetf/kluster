@@ -353,12 +353,12 @@ def test_a_route_attaches_to_the_https_listeners_only_from_a_namespace_carrying_
 def test_plain_http_is_answered_with_the_redirect_and_on_internet_gw_with_the_node_check(applied: Run) -> None:
     """The HTTP listener admits the Gateways' own namespace alone, where the redirect matches every path.
 
-    The program declares two routes, both there: the redirect, and the node
+    The program declares two routes there: the redirect, and the node
     check's, on `internet-gw` alone, which matches its one path exactly and
     forwards it to a Service of that namespace. So `lan-gw` and `media-gw`
     answer the redirect alone, and neither route attaches anywhere else. The namespace carries no route label, so
-    neither attaches to an HTTPS listener, and an application's route, in a
-    namespace of its own, attaches to no HTTP listener.
+    neither attaches to an HTTPS listener, and a route the program declares
+    in any other namespace, Grafana's among them, names no HTTP listener.
     """
     gateways = _gateways(applied)
     services = {
@@ -368,7 +368,9 @@ def test_plain_http_is_answered_with_the_redirect_and_on_internet_gw_with_the_no
     namespaces = {
         it.inputs['metadata']['name']: it.inputs for it in applied.monitor.of_type('kubernetes:core/v1:Namespace')
     }
-    routes = [it.inputs for it in applied.monitor.of_type(HTTP_ROUTE)]
+    declared = [it.inputs for it in applied.monitor.of_type(HTTP_ROUTE)]
+    routes = [it for it in declared if it['metadata']['namespace'] == conventions.GATEWAY_NAMESPACE]
+    elsewhere = [it for it in declared if it['metadata']['namespace'] != conventions.GATEWAY_NAMESPACE]
     (redirect,) = [it for it in routes if REDIRECT in _filters(it)]
     (node_check,) = [it for it in routes if it is not redirect]
 
@@ -392,8 +394,12 @@ def test_plain_http_is_answered_with_the_redirect_and_on_internet_gw_with_the_no
     service = services[(conventions.GATEWAY_NAMESPACE, backend['name'])]
     assert backend['port'] in {port['port'] for port in service['spec']['ports']}
 
-    for route in (redirect, node_check):
-        assert route['metadata']['namespace'] == conventions.GATEWAY_NAMESPACE
+    assert not [
+        ref
+        for route in elsewhere
+        for ref in route['spec']['parentRefs']
+        if ref.get('sectionName') == _http(gateways[ref['name']])['name']
+    ]
     for name, gateway in gateways.items():
         assert _http(gateway)['allowedRoutes']['namespaces'] == {'from': 'Same'}, name
     labels = namespaces[conventions.GATEWAY_NAMESPACE]['metadata']['labels']

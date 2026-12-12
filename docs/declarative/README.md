@@ -86,9 +86,10 @@ addresses of its front (rfc-008 §4.1); and `k8s-base` reads the OCID
 of each cloud node's volume and of its primary VNIC
 ([cluster-infra.md](cluster-infra.md) §0). The exception is `dns`'s
 zone IDs, which it exports for the records declared beside each
-application ([dns.md](dns.md) §1); `apps` reads them, and a zone a
-record is in that the mapping lacks stops the run naming it
-([dns.md](dns.md) §5). A resource that deliberately keeps autonaming publishes its
+application ([dns.md](dns.md) §1); `apps` reads them, and so does
+`k8s-base` where Grafana's roll of route rows publishes a name
+([cluster-infra.md](cluster-infra.md) §3), and a zone a record is in
+that the mapping lacks stops the run naming it ([dns.md](dns.md) §5). A resource that deliberately keeps autonaming publishes its
 generated name the same way, because a generated name is a machine
 fact too.
 

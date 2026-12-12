@@ -1,4 +1,4 @@
-"""The front door's readings held to the routes the `apps` program declares.
+"""The front door's readings held to the routes the `apps` and `k8s-base` programs declare.
 
 A route's readings select Envoy's series by the cluster Cilium names for the
 route's backend, `<namespace>:<service>:<port>`, qualified with the Gateway's
@@ -17,6 +17,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, cast
 
 import apps_program
+import k8s_base_installation
 import promql_parser
 import pytest_asyncio
 
@@ -66,9 +67,19 @@ def _cluster(gateway: Mapping[str, Any], namespace: str, backend: Mapping[str, A
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='declared')
 async def declared_fixture() -> list[Mapping[str, Any]]:
-    """Every `HTTPRoute` the `apps` program declares, as its inputs."""
-    monitor = await apps_program.declared()
-    return [cast('Mapping[str, Any]', it.inputs) for it in monitor.of_type(HTTP_ROUTE)]
+    """Every `HTTPRoute` of an application the `apps` and `k8s-base` programs declare, as its inputs.
+
+    A route of the Gateways' own namespace, the redirect of plain HTTP and the
+    node check's, is the Gateways' and no application's, which the routes'
+    readings leave out (`readings.ROUTES`).
+    """
+    apps = await apps_program.declared()
+    k8s_base = await k8s_base_installation.applied()
+    return [
+        cast('Mapping[str, Any]', it.inputs)
+        for it in (*apps.of_type(HTTP_ROUTE), *k8s_base.monitor.of_type(HTTP_ROUTE))
+        if it.inputs['metadata']['namespace'] != conventions.GATEWAY_NAMESPACE
+    ]
 
 
 def _backends(declared: Sequence[Mapping[str, Any]]) -> Iterator[tuple[str, Answers]]:

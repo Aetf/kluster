@@ -1238,12 +1238,13 @@ declares**; no management inbound is declared), declared only once
 census owns that block alone, with the cluster network's opt-in
 declared off and the server LAN's held in the console, which
 `gateway-health` reads (physical/gateway.md §4.2 rule 8), and the
-**fixed-IP reservation** that holds the homelab
-host's address, `conventions.homelab.HOMELAB_HOST`, which its overlay
-member maps `conventions.overlay.HOMELAB_PORT` to, no two of the
-forward, that mapping and the allow to the Gateway zone opening one
-port and transport at the WAN address — and any static LAN host
-entries (dns.md §4). The
+**fixed-IP reservations** that hold the homelab host's address,
+`conventions.homelab.HOMELAB_HOST`, which its overlay member maps
+`conventions.overlay.HOMELAB_PORT` to, no two of the forward, that
+mapping and the allow to the Gateway zone opening one port and
+transport at the WAN address, and the UPS card's,
+`conventions.UPS_CARD`, which the relay of its route dials — and any
+static LAN host entries (dns.md §4). The
 **`lan` pool is not in this census as an object at all**: it is
 deliberately no network object and therefore in no zone, so the rules
 naming it are address-group rules on the internal→external pair, not

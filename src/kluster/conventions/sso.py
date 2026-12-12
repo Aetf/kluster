@@ -7,12 +7,10 @@ asks for it. What both have to agree on is a row of `CLIENTS` -- where the
 portal may send a browser back to, who may sign in and with how many factors,
 how the application proves it is the client, what it asks for and where it
 reads what it gets. Every program that configures a side of a client reads
-the census, which is what places it here; today that is `apps`, which renders
-Authelia's client list and gives each application its client. Grafana's row has
-that one reader: the portal registers it. The monitoring component takes a
-client and signs Grafana in through it (`kluster.components.monitoring.grafana`),
-and `k8s-base` hands it none, so it configures no sign-in; the row reaches it
-with Wave B's land (rfc-008 slice 37; declarative/workloads.md §4).
+the census, which is what places it here: `apps`, which renders Authelia's
+client list and gives each application its client, and `k8s-base`, which hands
+the monitoring component Grafana's, which signs Grafana in through it
+(`kluster.components.monitoring.grafana`, declarative/workloads.md §4).
 
 **The census carries every client the legacy authentication service carried,
 from Wave A1.** At A1's cut the new service takes the portal's name, and every
@@ -26,11 +24,14 @@ zone, its redirect paths are registered under that name too, which
 leaves the client's registration with the vhost's row, and nothing here is
 edited for it.
 
-**A client is named after its application**, as `conventions.routes.EXPOSURES`
-keys each application's exposure, and the program hands an application's
-component the client and the exposure of one name. The census tests hold the
-pair: the client's host is its application's route row on `internet`, with no
-gate, in the client's zone alone, held by the legacy VPS or not. So a component
+**A client is paired with its application's exposure**, which the program
+hands the application's component beside it (`client_of`). The exposure is
+the one `conventions.routes.EXPOSURES` keys by the client's name, but for a
+client whose application is keyed by another (`application`): Grafana's,
+`grafana`, whose exposure is keyed by the monitoring namespace, where its
+Service is (`GRAFANA_APPLICATION`). The census tests hold each pair: the
+client's host is its application's route row on `internet`, with no gate, in
+the client's zone alone, held by the legacy VPS or not. So a component
 renders the address it answers at from its client (`Client.served`) and checks
 its exposure against nothing.
 
@@ -71,13 +72,15 @@ portal stands beside them.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from ipaddress import IPv4Address, IPv6Address, ip_address
+from types import MappingProxyType
 from typing import final
 from urllib.parse import urlsplit
 
+from kluster.conventions.cluster import MONITORING_NAMESPACE
 from kluster.conventions.dns import ZONE_PRIMARY
 from kluster.conventions.gateway import LEGACY_VHOSTS, LegacyVhost
 from kluster.conventions.routes import Exposure, Held, Proxied, Route
@@ -85,6 +88,7 @@ from kluster.conventions.site import LAN_POOL
 
 __all__ = (
     'CLIENTS',
+    'GRAFANA_APPLICATION',
     'PORTAL_APPLICATION',
     'Claim',
     'Client',
@@ -93,6 +97,8 @@ __all__ = (
     'Issuer',
     'Scope',
     'TokenEndpointAuth',
+    'application',
+    'client_of',
     'issuer',
     'portal_row',
     'redirect_uris',
@@ -168,7 +174,7 @@ _WEB_SCHEMES = ('http', 'https')
 
 @dataclass(frozen=True)
 class Client:
-    """One application's client, named after the application.
+    """One application's client, named after what signs in through it, and paired with its application's exposure (`application`).
 
     The portal names the client's authorization policy, and its ID-token
     claims where it has any, after `name` too.
@@ -283,6 +289,32 @@ def _is_address(host: str) -> bool:
 #: The portal's application: the key of its exposure in
 #: `conventions.routes.EXPOSURES`, which `portal_row` and `issuer` read.
 PORTAL_APPLICATION = 'authelia'
+
+#: Grafana's application: the key of its exposure in
+#: `conventions.routes.EXPOSURES`, which is the monitoring namespace, where
+#: Grafana's Service is, since the front door's readings read a held-open
+#: route's key as the namespace of its Service
+#: (`conventions.routes.Route.answers`).
+GRAFANA_APPLICATION = MONITORING_NAMESPACE
+
+#: Each client whose application's exposure is keyed by another name than the
+#: client's, by the client's name.
+_APPLICATIONS: Mapping[str, str] = MappingProxyType({'grafana': GRAFANA_APPLICATION})
+
+
+def application(client: Client) -> str:
+    """The key of `client`'s application in `conventions.routes.EXPOSURES`: the client's name, or the key `_APPLICATIONS` gives it."""
+    return _APPLICATIONS.get(client.name, client.name)
+
+
+def client_of(key: str) -> Client:
+    """The client of the application keyed `key` in `conventions.routes.EXPOSURES` (`application`); refused, naming the key, where the census holds none, or more than one."""
+    found = [client for client in CLIENTS if application(client) == key]
+    if len(found) != 1:
+        raise ValueError(
+            f"{len(found)} clients of the census are the application {key!r}'s, where its component takes one"
+        )
+    return found[0]
 
 
 def portal_row(exposure: Exposure) -> Route:
