@@ -50,13 +50,15 @@ container's readiness back the same way until it succeeds, and the network's
 test comes from inside the start.
 
 **Its liveness probe restarts a client whose start failed the network's test
-of its port, and nothing else.** A start the network refuses leaves the process
-up with no session at the network, closing every connection but the network's,
-and nothing in the client retries it. The client logs that refusal once, as the
-warning `Startup Failure: <code>`, in `log_err`: the file of warnings and
-errors that it opens anew at each start. So the line with `FAIL_CONNECT_TEST`,
-the probe's signature, is in that file exactly while this run's start has
-failed that way. The pattern is anchored past the timestamp and the level the
+of its port, and nothing else.** A start that fails that test leaves the
+process up with no session at the network, closing every connection but the
+network's, and nothing in the client retries it. The client logs the refusal
+once, as the warning `Startup Failure: <code>`, in `log_err`: the file of
+warnings and errors that it opens anew at each start. So the line with
+`FAIL_CONNECT_TEST`, the probe's signature, is in that file from the refusal
+until the client starts the file anew: at its next start, or after 10,000 more
+lines of this run, which in a failed start is one warning for each connection
+it closes. The pattern is anchored past the timestamp and the level the
 client writes ahead of every line, so no text a requester chose matches it,
 and the probe fails on a match alone: a missing file, or `grep`'s own error,
 passes. `sh` and `grep` are the image's BusyBox. A read before a new run has
@@ -71,7 +73,7 @@ refused with another code, which nothing shows a retry cures; and a client
 that exited, which the kubelet's restart policy restarts. **Its rate is the
 kubelet's**: five failures a minute apart are the kubelet's ceiling on its
 back-off between restarts (`MaxContainerBackOff`, five minutes), so the first
-restart comes five minutes after the failure. Against a path that stays down,
+restart comes within five minutes of the failure. Against a path that stays down,
 the back-off, which resets only after ten minutes of running, spaces the
 starts after it to about one in ten minutes. A read that times out counts as a
 failure, which is the one way the probe can restart a client holding a
@@ -180,8 +182,8 @@ _START_FAILED = r'^[^ ]* \[WARN\] Startup Failure: FAIL_CONNECT_TEST'
 _PROBE_PERIOD_SECONDS = 60
 _PROBE_FAILURES = 5
 
-#: A read of a file of at most 10,000 lines, held long: a read that times out
-#: counts as a failure.
+#: A read of `log_err`, which the client starts anew after 10,000 lines of a
+#: run, held long: a read that times out counts as a failure.
 _PROBE_TIMEOUT_SECONDS = 30
 
 #: How long the client is given to stop: it signs off at the network, which

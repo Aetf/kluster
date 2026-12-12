@@ -411,7 +411,7 @@ EARLIER = f'{OPENED}{WARNED}Retrying.. (2 tries left)\n'
     [
         pytest.param(None, True, id='no-file'),
         pytest.param('', True, id='an-empty-file'),
-        pytest.param(f'{EARLIER}{WARNED}Startup Failure: FAIL_CID_IN_USE\n', True, id='another-code'),
+        pytest.param(f'{EARLIER}{WARNED}Startup Failure: NO_RESPONSE\n', True, id='another-code'),
         pytest.param(
             f'{EARLIER}{WARNED}{{203.0.113.7}} GET /x [WARN] Startup Failure: FAIL_CONNECT_TEST\n',
             True,
@@ -427,13 +427,12 @@ def test_the_liveness_probe_run_as_the_pod_runs_it_fails_on_a_start_that_failed_
     """The declared probe's command, run in the pinned image against a `log_err` of the case's own, by its BusyBox.
 
     A failed probe is a non-zero status; `!` of `grep`'s match exits 1, which
-    no error of podman's own (125 to 127) is.
+    neither a refused write of the case's file (3) nor an error of podman's own
+    (125 to 127) is.
     """
     require_podman(WHY)
     command: list[str] = client(declared)['livenessProbe']['exec']['command']
-    # A write the read-only root refused would exit 1 as the signature does.
-    assert f'{hath_app.ROOT}/log' in mounts(declared)
-    script = 'exec "$@"' if log_err is None else f'printf %s "$LOG_ERR" >{shlex.quote(LOG_ERR)} && exec "$@"'
+    script = 'exec "$@"' if log_err is None else f'printf %s "$LOG_ERR" >{shlex.quote(LOG_ERR)} || exit 3; exec "$@"'
 
     ran = run_as_the_pod(declared, pulled(pinned('hath')), script, *command, LOG_ERR=log_err or '')
 
