@@ -1248,10 +1248,8 @@ reviewer (credentials.md §3).
 The reverse proxy's configuration carries a second site block, for the
 retiring `lan.ucw.phd` zone, holding a name for each row of the legacy
 census beyond the names of §1 — today the media server, the torrent
-client and its reconciler, spoolman, the thread dashboard, the shortlink
-service, the resolvers' interfaces, the controller console, and the UPS
-card's own web interface. The applications behind them are still on the
-homelab host or in the legacy cluster, and migrate in Waves B through D
+client and its reconciler. The applications behind them are still on
+the homelab host, and migrate in Waves C and D
 (cluster/migration.md §2). Without the block, every one of them goes on
 resolving — the resolvers answer each of these names from a rule of
 their own — and stops being served at the next apply rather than on the
@@ -1263,12 +1261,7 @@ row. **A row is deleted in the change that gives its application a
 public name**, which is the same change the application's own migration
 is, and the last wave any row may name is D — so the census is empty by
 the end of Wave D, and an empty census renders no block at all
-(declarative/dns.md §4.3). A row may wait on no application. A
-resolver's name, or the console's, is superseded by the public names §1
-already serves, and is carried only so that what is bookmarked survives
-the window; the UPS card is a LAN appliance that no wave moves, so
-retiring its name means serving that appliance under a public name
-instead.
+(declarative/dns.md §4.3).
 
 **The block is a second wildcard certificate**, on the same DNS-01
 challenge and the same device credential. The zone is a name inside

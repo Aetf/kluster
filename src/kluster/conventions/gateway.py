@@ -69,14 +69,12 @@ CUSTOM_ROOT = f'{DATA_ROOT}/custom'
 
 #: The port a resolver's interface and API answer on. Every declaration naming
 #: that interface meets here: the caddy vhost that proxies each instance's
-#: interface, the legacy names in the census below that proxy to an
-#: instance's interface, the first-run setup the `dns` stack configures an
-#: instance with, the overlay flow rule that admits a continuous-integration
-#: member to exactly that port, and `resolver_api_url`,
-#: which is the address the `dns` stack configures each instance at through
-#: that rule. It is a convention rather than a constant each of them keeps,
-#: because they are free to disagree and the failure is a resolver that answers
-#: nothing anyone asked it.
+#: interface, the first-run setup the `dns` stack configures an instance with,
+#: the overlay flow rule that admits a continuous-integration member to exactly
+#: that port, and `resolver_api_url`, which is the address the `dns` stack
+#: configures each instance at through that rule. It is a convention rather
+#: than a constant each of them keeps, because they are free to disagree and
+#: the failure is a resolver that answers nothing anyone asked it.
 #:
 #: **The value is the appliance's, and the declaration follows it.** Both
 #: instances bind their interface to 80. The cutover carries each instance's
@@ -321,7 +319,7 @@ ACME_CONTACT = 'aetf@unlimited-code.works'
 #: `derived.GATEWAY_ACME_ZONES` says and `test_derived` holds it to.
 ZONE_LEGACY = f'lan.{ZONE_SHORT}'
 
-#: The host most of the census below proxies to a port on: the homelab host,
+#: The host the census below proxies to a port on: the homelab host,
 #: by its device-plane name, which the device's own resolver answers and no
 #: public one does, which is why the proxy resolves through that resolver. It
 #: is spelled once so that no two rows can disagree about it, and it is
@@ -333,12 +331,11 @@ LEGACY_UPSTREAM_HOST = HOMELAB_HOST_NAME
 class RetirementWave(Enum):
     """When a legacy vhost goes, named as `cluster/migration.md` §2 numbers the waves.
 
-    Only the three waves that retire one are spelled, which is the whole point
+    Only the waves that retire one are spelled, which is the whole point
     of the type: a row cannot be scheduled for a wave that lands after the zone
     it is in has retired.
     """
 
-    B = 'B'
     C = 'C'
     D = 'D'
 
@@ -372,10 +369,8 @@ class LegacyVhost:
 
 
 #: What the proxy still answers for under the retiring zone. The wave against
-#: each row is the wave that deletes the row: for a row whose upstream is an
-#: application, the wave that migrates the application, and for one whose
-#: upstream is not migrating at all — today a resolver, the controller console
-#: or the UPS card — the wave by which the name has to be gone anyway.
+#: each row is the wave that migrates the row's application, which deletes the
+#: row.
 LEGACY_VHOSTS: tuple[LegacyVhost, ...] = (
     # Jellyfin, on the homelab host.
     LegacyVhost(
@@ -391,56 +386,8 @@ LEGACY_VHOSTS: tuple[LegacyVhost, ...] = (
         wave=RetirementWave.D,
         bare_name=True,
     ),
-    # The resolver names. Nothing migrates them — the instances stay on
-    # this device (migration.md §2) — and what retires them is the naming move
-    # onto the public names the declared block already serves, which the `dns`
-    # stack's first up publishes rewrites for. They are carried across the
-    # window so that what is bookmarked keeps working, and `dns` stays pointed
-    # at alice, as it was before the window.
-    LegacyVhost(
-        label='dns',
-        upstream=PlainUpstream(host=str(ADGUARD_ALICE.address), port=ADGUARD_API_PORT),
-        wave=RetirementWave.B,
-        bare_name=True,
-    ),
-    LegacyVhost(
-        label='dns-alice',
-        upstream=PlainUpstream(host=str(ADGUARD_ALICE.address), port=ADGUARD_API_PORT),
-        wave=RetirementWave.B,
-    ),
-    LegacyVhost(
-        label='dns-bob',
-        upstream=PlainUpstream(host=str(ADGUARD_BOB.address), port=ADGUARD_API_PORT),
-        wave=RetirementWave.B,
-    ),
-    # The controller console, which `VHOST_CONTROLLER` also serves. This row
-    # dials it at the device's LAN name, whose address moves with the delegated
-    # prefix; `CONTROLLER_UPSTREAM` dials the console at an address that does not.
-    LegacyVhost(
-        label='gw',
-        upstream=SelfSignedUpstream(host='dmse.home.arpa', pass_host_header=True),
-        wave=RetirementWave.B,
-        bare_name=True,
-    ),
-    # Spoolman and thread-dashboard, both on the homelab host today.
-    LegacyVhost(label='spool', upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=8000), wave=RetirementWave.B),
-    LegacyVhost(label='thread', upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=8480), wave=RetirementWave.B),
     # seedwatch, onboarded with the qBittorrent it reconciles.
     LegacyVhost(label='seedwatch', upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=8490), wave=RetirementWave.D),
-    # golinks, already in the cluster and reached here at its LoadBalancer.
-    LegacyVhost(
-        label='go',
-        upstream=PlainUpstream(host=LEGACY_UPSTREAM_HOST, port=8067),
-        wave=RetirementWave.B,
-        bare_name=True,
-    ),
-    # The UPS network management card: a LAN appliance that no wave moves. Its
-    # interface only accepts certificates in the card's own proprietary format
-    # and its TLS stack is stuck on TLSv1.2, so a real certificate is terminated
-    # at the proxy and the hop to the card is not verified. Retiring it means
-    # serving it under a public name instead, which is what the last wave the
-    # zone survives has to have done.
-    LegacyVhost(label='ups', upstream=SelfSignedUpstream(host='ups.home.arpa'), wave=RetirementWave.D),
 )
 
 #: Where the container root filesystems are published: one registry repository

@@ -60,8 +60,9 @@ SECOND_ZONE = 'second.example'
 #: names: a served zone with no apex listener.
 THIRD_ZONE = 'third.example'
 
-#: The zones the installation's census serves, and the zones an `Apex` of it
-#: names, read before any run replaces the census.
+#: The zones the installation's census serves, the zones an `Apex` of it
+#: names, and the labels its `Bare` rows answer, read before any run replaces
+#: the census.
 INSTALLED_ZONES = conventions.routes.served_zones()
 INSTALLED_APEXES = tuple(
     zone
@@ -69,6 +70,12 @@ INSTALLED_APEXES = tuple(
     for row in exposure.routes
     if isinstance(row, conventions.routes.Apex)
     for zone in row.zones
+)
+INSTALLED_BARE = tuple(
+    row.host
+    for exposure in conventions.routes.EXPOSURES.values()
+    for row in map(conventions.routes.unwrapped, exposure.routes)
+    if isinstance(row, conventions.routes.Route) and isinstance(row.lan, conventions.routes.Bare)
 )
 
 #: The ports the moved run moves the Gateways' two ports to.
@@ -467,7 +474,10 @@ def test_a_bare_listener_exists_on_lan_gw_exactly_for_each_bare_row(moved: Run) 
     """
     gateways = _gateways(moved)
 
-    assert [listener['hostname'] for listener in _bare(gateways[conventions.GATEWAY_LAN])] == [BARE_LABEL]
+    assert [listener['hostname'] for listener in _bare(gateways[conventions.GATEWAY_LAN])] == [
+        *INSTALLED_BARE,
+        BARE_LABEL,
+    ]
     for name in (conventions.GATEWAY_INTERNET, conventions.GATEWAY_MEDIA):
         assert _bare(gateways[name]) == [], name
 

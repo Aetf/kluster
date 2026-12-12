@@ -226,9 +226,9 @@ def test_a_legacy_row_renders_its_name_at_the_proxy_and_a_bare_row_two_more() ->
             bare_name=True,
         ),
         conventions.gateway.LegacyVhost(
-            label='spool',
-            upstream=conventions.gateway.PlainUpstream(host='host.home.arpa', port=8000),
-            wave=conventions.gateway.RetirementWave.B,
+            label='seedwatch',
+            upstream=conventions.gateway.PlainUpstream(host='host.home.arpa', port=8490),
+            wave=conventions.gateway.RetirementWave.D,
         ),
     )
 
@@ -236,7 +236,7 @@ def test_a_legacy_row_renders_its_name_at_the_proxy_and_a_bare_row_two_more() ->
         '|tube.lan.ucw.phd^$dnsrewrite=NOERROR;A;192.0.2.80',
         '|tube^$dnsrewrite=NOERROR;A;192.0.2.80',
         '|tube.home.arpa^$dnsrewrite=NOERROR;A;192.0.2.80',
-        '|spool.lan.ucw.phd^$dnsrewrite=NOERROR;A;192.0.2.80',
+        '|seedwatch.lan.ucw.phd^$dnsrewrite=NOERROR;A;192.0.2.80',
     )
 
 
@@ -267,7 +267,9 @@ def test_each_shape_is_rewritten_at_the_vip_of_the_gateway_it_sets() -> None:
 
     A row on `lan` is answered with the LAN VIP and one on `media` with the
     media VIP, in each zone the row is published in; a bare name adds the bare
-    label; a raw port's VIP host is rewritten in the primary. A row on
+    label and the label under the device plane's zone, which a client that
+    resolves a single label only under its search domain asks for; a raw
+    port's VIP host is rewritten in the primary. A row on
     `internet` alone, an apex, a heard side and a held row publish none, and
     neither does a VIP host that a held row stands on.
     """
@@ -306,6 +308,7 @@ def test_each_shape_is_rewritten_at_the_vip_of_the_gateway_it_sets() -> None:
         'tube.unlimited-code.works': MEDIA_VIP,
         'go.unlimited-code.works': LAN_VIP,
         'go': LAN_VIP,
+        'go.home.arpa': LAN_VIP,
         'syncapi.unlimited-code.works': LAN_VIP,
         'relay.unlimited-code.works': MEDIA_VIP,
         'find.unlimited-code.works': MEDIA_VIP,

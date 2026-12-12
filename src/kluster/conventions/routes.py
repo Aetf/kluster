@@ -600,12 +600,13 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         ),
         # Wave B's applications with a store of their own (rfc-008 §5.5):
         # golinks, at home on `lan` alone, since anyone who reaches it may
-        # edit a link; emailproxy, a raw port at the LAN VIP dialed at `imap`,
-        # on TLS it serves itself; and spoolman, through the proxy behind the
-        # portal's session and at home on `media`, ungated, which is how the
-        # printer on the IoT VLAN reaches it, holding the printer's socket
-        # open until there is news.
-        'golinks': Exposure(routes=(Route('go', lan=REWRITE),)),
+        # edit a link, and at its bare label too, the name typed into a
+        # browser at home (`go/<link>`); emailproxy, a raw port at the LAN
+        # VIP dialed at `imap`, on TLS it serves itself; and spoolman, through
+        # the proxy behind the portal's session and at home on `media`,
+        # ungated, which is how the printer on the IoT VLAN reaches it,
+        # holding the printer's socket open until there is news.
+        'golinks': Exposure(routes=(Route('go', lan=BARE),)),
         'emailproxy': Exposure(ports=(Port('imap', 1993, Transports.TCP, lan=Vip('imap')),)),
         'spoolman': Exposure(
             routes=(Route('spool', internet=Proxied(Gate.SESSION), media=REWRITE, answers=Answers.HELD_OPEN),)
