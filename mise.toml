@@ -33,8 +33,8 @@ locked = true
 # Renovate maintains these -- it cannot bump `latest`, which is why they are
 # written out.
 [tools]
-pulumi = "3.274.1"
-uv = "0.13.7"
+pulumi = "3.279.0"
+uv = "0.13.13"
 # age is the tool this repository escrows with rather than a format it
 # reimplements: `age`/`age-keygen` write and open every ciphertext under
 # `escrow/`, and the box's dumps are age-encrypted too; butane renders the
@@ -55,7 +55,7 @@ age = "1.3.1"
 # of a newer major writes is not guaranteed to load into the appliance's
 # server, even when it was dumped from that server -- a test holds the two
 # majors equal.
-postgres = { version = "17.11", channel = "conda-forge" }
+postgres = { version = "17.12", channel = "conda-forge" }
 # The awk the appliance's dump script runs under, so the suite judges the
 # script's parser with the interpreter the box judges it with rather than
 # whichever `awk` a host has. The box's `awk` is Fedora CoreOS's gawk, at the
@@ -139,7 +139,7 @@ jq = "1.8.2"
 # reads a jj checkout's working copy through it, so the cases that hold that
 # reading run the pinned release here and in CI alike. Its releases are
 # static binaries.
-jj = "0.47.1"
+jj = "0.48.0"
 # talosctl is what the suite asks whether Talos accepts the machine
 # configuration the Talos component renders: `gen config` builds the base the
 # provider builds, and `validate --strict` is the release's own validation of
@@ -164,7 +164,7 @@ talosctl = "1.13.9"
 # read a newer one, so a test holds this pin's minor to no earlier than the
 # cluster's. mise's registry resolves the name to `aqua:etcd-io/etcd`. Its
 # releases are static binaries.
-etcd = "3.6.12"
+etcd = "3.7.4"
 # rclone is the client a workstation command lists, reads and hides names of
 # the backup bucket with, over B2's S3-compatible API, configured from its
 # environment (`kluster.lib.bucket`). It is the client the cluster's
@@ -192,7 +192,7 @@ doggo = "1.4.2"
 # write. The drill and `dispatch` parse the JSON its `--json` fields print, so
 # every workstation reads that output from one release. mise's registry
 # resolves the name to `aqua:cli/cli`. Its releases are static binaries.
-gh = "2.104.0"
+gh = "2.106.1"
 # kubectl is the client a runbook reads and steers the cluster with, under the
 # kubeconfig `physical`'s outputs carry. kubectl is supported within one
 # minor of the API server, so its minor is the one of the Kubernetes the
@@ -259,7 +259,7 @@ helm = "3.20.2"
 # with no dependencies, vendored at the release the CI member runs
 # (tests/vendor/zerotier-rule-compiler/source.toml), so node is the whole of
 # what it needs installed.
-node = "24.22.0"
+node = "24.23.0"
 # The prose checker AGENTS.md's gate runs over every markdown file but the
 # generated SDKs' under `sdks/`, and the one gate tool no registry carries: it
 # is pinned straight to its GitHub release, whose `linux-x64` archive bundles
