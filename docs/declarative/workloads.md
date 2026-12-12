@@ -94,8 +94,10 @@ wave's gate judges them (cluster/migration.md §0 rule 6).
     serve.
 -   **A route that holds a request open until there is news is held to
     its errors alone**: a latency taken per route at Envoy reads the
-    held request. matrix's client route and syncthing's interface are
-    such routes.
+    held request. A row says so of its route
+    (`conventions.routes.Answers`): matrix's client route, syncthing's
+    interface, Home Assistant's `haos` and Grafana's `mon` are such
+    routes today.
 -   **Each objective is judged while the home uplink is up.** Every
     route but the blog's cloud replica crosses it, and the uplink's own
     availability is a reading of its own, not a requirement on the
@@ -567,13 +569,12 @@ per-app number:
     client list from the census, naming each policy and set of claims
     after its client, and gives each application its row. Grafana's row,
     `grafana` under `mon`, is registered with the portal like every
-    other, and that is its one reader. The monitoring component takes
-    Grafana's client with the portal's issuer and the ciphertext of the
-    client's values, and Grafana then signs in through the portal, its
-    roles read from the groups (`kluster.components.monitoring.grafana`);
-    `k8s-base` hands it no client, so it configures no sign-in, and
-    Grafana is reached by a port-forward (cluster-infra.md §1). The row
-    reaches it with Wave B's land (rfc-008 slice 37). The client's identifier and secret
+    other, and `k8s-base` hands it to the monitoring component with the
+    portal's issuer and the ciphertext of the client's values, beside
+    the route rows of the census's exposure keyed by the monitoring
+    namespace, where Grafana's Service is. Grafana then signs in through
+    the portal, its roles read from the groups
+    (`kluster.components.monitoring.grafana`). The client's identifier and secret
     are not in the census: each is sealed in the configuration of the
     stack that declares its consumer, the legacy ciphertext as it is
     where the consumer keeps its legacy namespace and sealed afresh where
@@ -620,9 +621,10 @@ per-app number:
     clause each fails. It is accepted for a device on a network
     threat-model.md §2.9 trusts at the network layer, and the component
     refuses a self-signed device on any other. A device without
-    `self_signed` is dialed in the clear. The component merges unwired,
-    and Wave B's land wires a relay for each of its rows (rfc-008 slice
-    37).
+    `self_signed` is dialed in the clear. `apps` wires a relay for each
+    row that names a device: Home Assistant's, `haos`; the UPS card's,
+    `ups`; and thread-dashboard's, `thread`, at the homelab host's leg
+    on the cluster VLAN (physical/homelab-host.md §2).
 
 ## 5. Porting from kluster-code
 

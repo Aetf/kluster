@@ -47,9 +47,11 @@ from enum import Enum
 from ipaddress import IPv4Address
 from types import MappingProxyType
 
-from kluster.conventions.cluster import Transports
+from kluster.conventions.cluster import MONITORING_NAMESPACE, Transports
 from kluster.conventions.dns import PRIMARY_ONLY, WEB_ZONES, ZONE_PRIMARY
+from kluster.conventions.homelab import HOMELAB_HOST_LEG_IPV4
 from kluster.conventions.identity import LABEL_DOMAIN
+from kluster.conventions.site import HOME_ASSISTANT, HOME_ASSISTANT_PORT, UPS_CARD
 
 __all__ = (
     'BARE',
@@ -499,6 +501,10 @@ def unwrapped(row: RouteRow) -> Route | Passthrough | PortRedirect | Apex:
     return row.row if isinstance(row, Held) else row
 
 
+#: The website co-host: the website zone that is not the primary.
+(_COHOST,) = (zone for zone in WEB_ZONES if zone != ZONE_PRIMARY)
+
+
 #: Every application's exposure, by application. A row whose listener or
 #: forward `physical` declares ahead of its application stands here before the
 #: application's component is wired, because `physical` reads it (rfc-008
@@ -559,6 +565,38 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         'splitpro': Exposure(routes=(Route('split', internet=PROXIED),)),
         'matrix': Exposure(routes=(Route('matrix', internet=PROXIED, answers=Answers.HELD_OPEN),)),
         'webdav': Exposure(routes=(Route('dav', internet=Proxied(Gate.BASIC)),)),
+        # Wave B's devices, each answered by a relay to it (rfc-008 §4.1,
+        # §5.5): Home Assistant, through the proxy and at home on `media`,
+        # which every home network reaches, the IoT VLAN among them, holding
+        # its app's socket open until there is news; the UPS
+        # card, at home alone, on a certificate it signs itself; and
+        # thread-dashboard, at home alone, at the homelab host's leg on the
+        # cluster VLAN, on the port the host serves it on
+        # (physical/homelab-host.md §2).
+        'haos': Exposure(
+            routes=(Held(Route('haos', internet=PROXIED, media=REWRITE, answers=Answers.HELD_OPEN)),),
+            device=Device(HOME_ASSISTANT.v4, HOME_ASSISTANT_PORT),
+        ),
+        'ups': Exposure(routes=(Route('ups', lan=REWRITE),), device=Device(UPS_CARD.v4, 443, self_signed=True)),
+        'thread': Exposure(routes=(Route('thread', lan=REWRITE),), device=Device(HOMELAB_HOST_LEG_IPV4, 8480)),
+        # The doors, three static sites through the proxy: the apex of
+        # `jiahui.love`, which publishes no record, its address being the
+        # `dns` stack's; and `game` and `games` in the website co-host's zone
+        # (rfc-008 §5.5).
+        'doors': Exposure(
+            routes=(
+                Apex(('jiahui.love',)),
+                Held(Route('game', internet=PROXIED, zones=(_COHOST,))),
+                Held(Route('games', internet=PROXIED, zones=(_COHOST,))),
+            )
+        ),
+        # Grafana, which the monitoring component of `k8s-base` declares
+        # under its namespace: through the proxy, signing in through the
+        # portal with no gate of its own, and at home on `lan`, holding its
+        # live dashboards' socket open until there is news.
+        MONITORING_NAMESPACE: Exposure(
+            routes=(Held(Route('mon', internet=PROXIED, lan=REWRITE, answers=Answers.HELD_OPEN)),)
+        ),
     }
 )
 

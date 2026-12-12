@@ -453,7 +453,11 @@ classes its objects fall into (§1.2):
     operator's `ServiceMonitor`s, which they mirror; the rules are
     PromQL already; and vmagent's remote writes point at the new
     store.
-    Grafana is reached by a port-forward until its name moves (§3). The namespace is `privileged`, for the node
+    Grafana answers at its row's name, `mon`, and signs in through the
+    portal alone (§3). While the legacy `mon` block holds that name, a
+    browser reaches it with the name mapped to the `lan` VIP or the
+    balancer, and a port-forward to its Service reaches its sign-in
+    alone, whose return to `mon` lands on the legacy side. The namespace is `privileged`, for the node
     exporter and the log agents (§0). **What the chart would add is off**: the sync job,
     which fetches rules and dashboards off upstream default branches at
     install time and is a hook; the default rules and dashboards it
@@ -1494,8 +1498,12 @@ All decided behavior from architecture.md §3, expressed as config:
     beside its route, through a Cloudflare provider the stack opens with
     the zones token for that alone, and a roll that publishes none, an
     empty one or a held row's, builds no provider and reads no token.
-    The roll is empty until the wave that moves the dashboard's name
-    from the legacy `mon` block (rfc-007 §7.4, migration.md §2).
+    The roll is the route rows of the census's exposure keyed by the
+    monitoring namespace, `mon`, which the legacy `mon` block holds until
+    the cut that moves the dashboard's name (rfc-007 §7.4, migration.md
+    §2). With it the component is handed Grafana's client of the
+    portal and the ciphertext of the client's values, which `k8s-base`
+    declares as a SealedSecret in that namespace (workloads.md §4).
 -   No app namespaces, quotas, or per-app policy.
 -   No application's backup schedules — VolSync `ReplicationSource`s
     are declared beside their claims in `apps` by `claim` and the

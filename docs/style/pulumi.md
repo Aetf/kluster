@@ -165,10 +165,11 @@ above, and neither moves with the other.
 flow through `conventions`.** StackReference is the exception and each
 use needs a recorded reason. Today's uses each read a machine fact
 that another stack publishes and that a program declares something
-from. One reads `dns`: `apps` reading each zone's Cloudflare
-identifier, `zone_ids`, which the cloud assigns when the zone is
-created and an application's public record is declared in. The rest
-read `physical`:
+from. Two read `dns`, each zone's Cloudflare identifier, `zone_ids`,
+which the cloud assigns when the zone is created and a public record
+of a route row is declared in: `apps`, for an application's, and
+`k8s-base`, for Grafana's where its roll of route rows publishes a
+name (`kluster.stacks.k8s_base`). The rest read `physical`:
 the `dns` stack reading the cluster anchors; `k8s-base` reading the
 addresses its `internet` pool and the worker's pool are made of
 (rfc-007 §4.4, rfc-008 §4.1), and the OCID of each

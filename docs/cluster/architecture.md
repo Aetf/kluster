@@ -1105,8 +1105,9 @@ The entire stack is deployed via Pulumi using multiple providers:
     forward** (workloads.md §4 — an app-traffic inheritance), the allow
     of ZeroTier's UDP to the gateway's own overlay member, and UPnP and
     NAT-PMP for the server LAN alone, through which the homelab host's
-    member maps its port, with the reservation that holds the host's
-    address (physical/gateway.md §4.2 rules 7 and 8). The peer-port
+    member maps its port, with the fixed-IP reservations that hold the
+    host's address and the UPS card's (physical/gateway.md §4.2 rules 7
+    and 8). The peer-port
     forward is declared only once qbittorrent runs on the worker
     (`qbittorrentOnWorker`, physical/gateway.md §4.2): until its
     migration wave the legacy qbittorrent on the homelab host holds the

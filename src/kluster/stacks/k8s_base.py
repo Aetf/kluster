@@ -38,7 +38,9 @@ alerts ahead of that date, after which the copy no longer opens the cluster
 (operations.md §2.5). Beside it is the random provider, which
 reads nothing and generates what a component keeps in state, such as Grafana's
 admin password. The monitoring component is handed Grafana's roll of route
-rows and its client (`GRAFANA_ROUTES`, `GRAFANA_SSO_CLIENT`). Where the roll
+rows, the census's exposure of Grafana's application (`conventions.sso.GRAFANA_APPLICATION`),
+and its client with the ciphertext of the client's values
+(`GRAFANA_ROUTES`, `GRAFANA_SSO_CLIENT`). Where the roll
 publishes a name, its records are declared through a Cloudflare provider
 opened with the zones token and in the zones the `dns` stack identifies, read
 across a StackReference, as `apps` declares its own; a roll that publishes
@@ -112,13 +114,33 @@ from kluster.lib.source_files import fetch_source_files
 from kluster.lib.state_backend import committed
 from kluster.lib.versions import versions
 
+
+def _roll(exposure: conventions.routes.Exposure) -> tuple[grafana.GrafanaRoute, ...]:
+    """The exposure's route rows as Grafana's roll; refused for any row Grafana cannot answer at, a raw port and a device included."""
+    if exposure.ports or exposure.device is not None:
+        raise ValueError(f"{conventions.sso.GRAFANA_APPLICATION}: Grafana's exposure is routes by name alone")
+    roll: list[grafana.GrafanaRoute] = []
+    for row in exposure.routes:
+        match row:
+            case conventions.routes.Route():
+                roll.append(row)
+            case conventions.routes.Held(row=conventions.routes.Route() as held):
+                roll.append(conventions.routes.Held(held))
+            case _:
+                raise ValueError(
+                    f"{conventions.sso.GRAFANA_APPLICATION}: Grafana's exposure holds {row}, which is no route by name"
+                )
+    return tuple(roll)
+
+
 #: Grafana's roll of route rows, which the monitoring component declares
 #: Grafana's routes from, and its client of `conventions.sso.CLIENTS`, which
-#: it signs in through the portal with: empty, and none, so Grafana is reached
-#: by a port-forward and configures no sign-in. Wave B's land hands it the
-#: `mon` row and its client (rfc-008 §5.5).
-GRAFANA_ROUTES: tuple[grafana.GrafanaRoute, ...] = ()
-GRAFANA_SSO_CLIENT: conventions.sso.Client | None = None
+#: it signs in through the portal with: its application's exposure, and its
+#: client's row (rfc-008 §5.5).
+GRAFANA_ROUTES: tuple[grafana.GrafanaRoute, ...] = _roll(
+    conventions.routes.EXPOSURES[conventions.sso.GRAFANA_APPLICATION]
+)
+GRAFANA_SSO_CLIENT: conventions.sso.Client | None = conventions.sso.client_of(conventions.sso.GRAFANA_APPLICATION)
 
 
 async def main() -> None:
