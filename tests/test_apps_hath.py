@@ -1,36 +1,39 @@
-"""hath, declared against mocks, and its client run from the pinned image as the pod runs it.
+"""hath, declared against mocks, and its client and its liveness probe run from the pinned image as the pod runs them.
 
 Every row here is the test's own: a raw port on TCP at the `Dedicated` front,
 under a name and port no census row carries. So what is held is how the row a
 component is handed decides what it declares, never what the census happens to
 say. The pin in the declared cases and the ciphertexts are the test's own too.
 
-The cases that read the image or run the client use the image `Pulumi.yaml`
-pins, with podman, as the pod runs it: the declared user, group, environment
-and command, with every capability dropped, a read-only root filesystem and no
-network, and each directory the pod mounts a scratch filesystem. They run as
-`pinned_image` has it: skipped where podman is not on `PATH`, failed on CI's
-runner, which has podman, the image pulled by its digest, and every container
-carrying `--rm`, a `--timeout` and the module's label (framework/testing.md
-§1).
+The cases that read the image, or run the client or its liveness probe, use
+the image `Pulumi.yaml` pins, with podman, as the pod runs it: the declared
+user, group, environment and command, with every capability dropped, a
+read-only root filesystem and no network, and each directory the pod mounts a
+scratch filesystem. They run as `pinned_image` has it: skipped where podman is
+not on `PATH`, failed on CI's runner, which has podman, the image pulled by its
+digest, and every container carrying `--rm`, a `--timeout` and the module's
+label (framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: the lines the
-client logs as it reads its login, the `<id>-<key>` form of that login,
-Kubernetes' Pod Security label and its field names, and LB IPAM's annotation.
+client logs as it reads its login and as its start is refused, the file it
+logs its warnings to and the form of each line there, the `<id>-<key>` form of
+that login, Kubernetes' Pod Security label and its field names, and LB IPAM's
+annotation.
 """
 
 from __future__ import annotations
 
 import json
 import shlex
+import subprocess
 import uuid
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_hath import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, FINAL, IMAGE, SERVE
+from apps_hath import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, IMAGE, SERVE
 from exposure_fronts import DEDICATED_NODE_ADDRESS, FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
@@ -38,7 +41,7 @@ from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinne
 from kluster import conventions
 from kluster.components.apps import hath as hath_app
 from kluster.components.apps.exposure import LB_IPAM_IPS, WORLD_ENTITY
-from kluster.components.apps.hath import Hath, Stage
+from kluster.components.apps.hath import Hath
 from kluster.conventions.routes import REWRITE, Balancer, Exposure, Host, Port, Route, SiteForward, Vip
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
@@ -47,14 +50,8 @@ DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 NAMESPACE = 'kubernetes:core/v1:Namespace'
 CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
-VOLUME = 'kubernetes:core/v1:PersistentVolume'
-DESTINATION = 'crds:volsync.backube/v1alpha1:ReplicationDestination'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 SEALED = 'crds:bitnami.com/v1alpha1:SealedSecret'
-
-
-#: The two stages, each under a tag of the test's own.
-WARM = Stage('a-warm-pass', final=False)
 
 
 def declare(**changed: Any) -> None:
@@ -62,23 +59,18 @@ def declare(**changed: Any) -> None:
         'exposure': CLIENT,
         'image': IMAGE,
         'login': CIPHERTEXT,
-        'stage': FINAL,
         'fronts': FRONTS,
     } | changed
     _ = Hath('hath', **arguments)
 
 
-async def declared_with(**changed: Any) -> Recorder:
-    monitor = await run_with(Recorder(), stack='apps')
-    async with declaring():
-        declare(**changed)
-    return monitor
-
-
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
-    """The client, started behind the final pass, as the `apps` program declares it."""
-    return await declared_with()
+    """The client as the `apps` program declares it."""
+    monitor = await run_with(Recorder(), stack='apps')
+    async with declaring():
+        declare()
+    return monitor
 
 
 def in_namespace(monitor: Recorder, typ: str) -> list[dict[str, Any]]:
@@ -110,18 +102,7 @@ def mounts(monitor: Recorder) -> dict[str, tuple[dict[str, Any], dict[str, Any]]
 
 
 def cache_claim(monitor: Recorder) -> dict[str, Any]:
-    (found,) = [it for it in in_namespace(monitor, CLAIM) if it['spec']['storageClassName'] != conventions.SC_NAS]
-    return found
-
-
-def legacy_claim(monitor: Recorder) -> dict[str, Any]:
-    (found,) = [it for it in in_namespace(monitor, CLAIM) if it['spec']['storageClassName'] == conventions.SC_NAS]
-    return found
-
-
-def seed_source(monitor: Recorder) -> tuple[str, dict[str, Any]]:
-    """The seed's source, by its logical name, with its inputs."""
-    (found,) = [(it.name, it.inputs) for it in monitor.of_type(SOURCE)]
+    (found,) = in_namespace(monitor, CLAIM)
     return found
 
 
@@ -164,27 +145,6 @@ def test_there_is_never_a_second_client_under_the_login(declared: Recorder) -> N
     assert deployment['spec']['strategy']['type'] == 'Recreate'
 
 
-@pytest.mark.asyncio
-async def test_before_the_final_pass_the_client_is_at_zero_and_nothing_waits_for_the_pass() -> None:
-    """While the legacy client serves under the login, its own is scaled to zero, and the warm pass runs on unwatched."""
-    monitor = await declared_with(stage=WARM)
-    _, source = seed_source(monitor)
-
-    assert deployment_of(monitor)['spec']['replicas'] == 0
-    assert source['spec']['trigger'] == {'manual': WARM.tag}
-    assert 'pulumi.com/waitFor' not in source['metadata'].get('annotations', {})
-
-
-def test_the_final_pass_is_waited_for_and_the_client_starts_behind_it(declared: Recorder) -> None:
-    """The client's update is issued once the source's, whose await is the pass, has finished, so it never starts on a partial cache."""
-    name, source = seed_source(declared)
-
-    assert deployment_of(declared)['spec']['replicas'] == 1
-    assert source['spec']['trigger'] == {'manual': FINAL.tag}
-    assert source['metadata']['annotations']['pulumi.com/waitFor'] == f'jsonpath={{.status.lastManualSync}}={FINAL.tag}'
-    assert [it for it in declared.depends_on(hath_app.NAME, DEPLOYMENT) if it.endswith(f'{SOURCE}::{name}')]
-
-
 # -- the cache -------------------------------------------------------------------
 
 
@@ -204,30 +164,6 @@ def test_nothing_backs_the_cache_up_and_the_namespace_is_no_backed_one(declared:
     assert [it for it in in_namespace(declared, SOURCE) if 'restic' in it['spec']] == []
     assert [it['metadata']['name'] for it in in_namespace(declared, SEALED)] == [hath_app.PORTED.name]
     assert hath_app.NAMESPACE not in conventions.BACKED_NAMESPACES
-
-
-def test_the_cache_is_seeded_from_the_legacy_clients_directory_read_only(declared: Recorder) -> None:
-    """The seed's source reads the legacy cache on the NAS, and its destination writes the cache's claim, which the pod mounts."""
-    _, source = seed_source(declared)
-    (destination,) = in_namespace(declared, DESTINATION)
-    (volume,) = [it.inputs for it in declared.of_type(VOLUME)]
-
-    assert source['spec']['sourcePVC'] == legacy_claim(declared)['metadata']['name']
-    assert destination['spec']['rsyncTLS']['destinationPVC'] == cache_claim(declared)['metadata']['name']
-    assert volume['spec']['nfs']['path'] == f'{conventions.NAS_EXPORT}/{hath_app.LEGACY}'
-    assert volume['spec']['nfs']['readOnly'] is True
-
-
-def test_the_pod_mounts_no_nas_claim_so_it_states_no_home_site(declared: Recorder) -> None:
-    """The legacy cache belongs to the seed's source alone; the client stays as free as its claim leaves it."""
-    claims = {
-        it['persistentVolumeClaim']['claimName']
-        for it in pod_of(declared)['spec']['volumes']
-        if 'persistentVolumeClaim' in it
-    }
-
-    assert legacy_claim(declared)['metadata']['name'] not in claims
-    assert 'affinity' not in pod_of(declared)['spec']
 
 
 def test_the_pod_selects_no_node_and_runs_at_the_held_priority(declared: Recorder) -> None:
@@ -385,6 +321,51 @@ def test_each_volume_of_the_image_is_a_directory_the_pod_mounts_from_the_claim(d
         assert found[path][1]['persistentVolumeClaim']['claimName'] == claim_name
 
 
+def run_as_the_pod(
+    declared: Recorder, reference: str, script: str, *args: str, **env: str
+) -> subprocess.CompletedProcess[str]:
+    """`script` run by `/bin/sh` in the pinned image as the pod runs the client, with `args` as its positional parameters.
+
+    The pod's user and group, its environment beside `env`, its read-only root
+    with no writable tmpfs beside it, every capability dropped, no network,
+    and a scratch filesystem at each directory the pod mounts. The login's
+    directory is a mount of its own, so the scratch filesystem at it holds
+    whatever the script writes at `LOGIN` the way the Secret's file sits in
+    the claim's directory.
+    """
+    context = pod_of(declared)['spec']['securityContext']
+    scratch = [path for path in mounts(declared) if path != hath_app.LOGIN]
+    name = f'kluster-test-hath-{uuid.uuid4().hex[:12]}'
+    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+        return process_sessions.run(
+            [
+                'podman',
+                'run',
+                '--rm',
+                f'--timeout={CONTAINER_TIMEOUT}',
+                f'--label={LABEL}',
+                process_sessions.LOG_TO_FILE,
+                f'--name={name}',
+                '--network=none',
+                '--read-only',
+                '--read-only-tmpfs=false',
+                '--cap-drop=all',
+                '--security-opt=no-new-privileges',
+                f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
+                *(f'--mount=type=tmpfs,destination={path},tmpfs-mode=1777' for path in scratch),
+                *(f'--env={key}={value}' for key, value in (environment(declared) | env).items()),
+                '--entrypoint=/bin/sh',
+                reference,
+                '-c',
+                script,
+                'sh',
+                *args,
+            ],
+            timeout=COMMAND_TIMEOUT,
+            text=True,
+        )
+
+
 @pytest.mark.timeout(CLIENT_CASE_TIMEOUT)
 def test_the_client_run_as_the_pod_runs_it_reads_the_login_where_the_pod_mounts_it(declared: Recorder) -> None:
     """Run as the pod's user, with its environment, its read-only root and its mounts, the client signs in with the login at `LOGIN`.
@@ -397,48 +378,62 @@ def test_the_client_run_as_the_pod_runs_it_reads_the_login_where_the_pod_mounts_
     config = image_config(reference)
     entrypoint: list[str] = config.get('Entrypoint') or []
     cmd: list[str] = config['Cmd']
-    command = [*entrypoint, *cmd]
-    context = pod_of(declared)['spec']['securityContext']
-    login = PurePosixPath(hath_app.LOGIN)
-    # The login's directory is a mount of its own, so the scratch filesystem
-    # at it holds the stand-in the way the Secret's file sits in the claim's
-    # directory.
-    scratch = [path for path in mounts(declared) if path != hath_app.LOGIN]
-    assert str(login.parent) in scratch
-    name = f'kluster-test-hath-{uuid.uuid4().hex[:12]}'
-    script = f'printf %s "$LOGIN" >{shlex.quote(str(login))} && exec "$@"'
+    login = shlex.quote(hath_app.LOGIN)
 
-    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        ran = process_sessions.run(
-            [
-                'podman',
-                'run',
-                '--rm',
-                f'--timeout={CONTAINER_TIMEOUT}',
-                f'--label={LABEL}',
-                process_sessions.LOG_TO_FILE,
-                f'--name={name}',
-                '--network=none',
-                '--read-only',
-                # The pod's read-only root has no writable tmpfs beside it.
-                '--read-only-tmpfs=false',
-                '--cap-drop=all',
-                '--security-opt=no-new-privileges',
-                f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
-                *(f'--mount=type=tmpfs,destination={path},tmpfs-mode=1777' for path in scratch),
-                *(f'--env={key}={value}' for key, value in environment(declared).items()),
-                f'--env=LOGIN={STAND_IN_LOGIN}',
-                '--entrypoint=/bin/sh',
-                reference,
-                '-c',
-                script,
-                'sh',
-                *command,
-            ],
-            timeout=COMMAND_TIMEOUT,
-            text=True,
-        )
+    ran = run_as_the_pod(
+        declared,
+        reference,
+        f'printf %s "$LOGIN" >{login} && exec "$@"',
+        *entrypoint,
+        *cmd,
+        LOGIN=STAND_IN_LOGIN,
+    )
 
     output = ran.stdout + ran.stderr
     assert 'Loaded login settings from client_login' in output, output
     assert f'client with ID {STAND_IN_ID}' in output, output
+
+
+#: The file the client writes its warnings and errors of the current run to,
+#: in the log directory its start script hands it, and lines in the form it
+#: writes every line in: its timestamp and its level ahead of the statement,
+#: after a first line that is empty and one naming the log's start.
+LOG_ERR = f'{hath_app.ROOT}/log/log_err'
+OPENED = '\n2026-12-12T03:01:05Z Logging started\n'
+WARNED = '2026-12-12T03:01:10Z [WARN] '
+
+#: A run's warnings ahead of its start's outcome.
+EARLIER = f'{OPENED}{WARNED}Retrying.. (2 tries left)\n'
+
+
+@pytest.mark.parametrize(
+    ('log_err', 'passes'),
+    [
+        pytest.param(None, True, id='no-file'),
+        pytest.param('', True, id='an-empty-file'),
+        pytest.param(f'{EARLIER}{WARNED}Startup Failure: NO_RESPONSE\n', True, id='another-code'),
+        pytest.param(
+            f'{EARLIER}{WARNED}{{203.0.113.7}} GET /x [WARN] Startup Failure: FAIL_CONNECT_TEST\n',
+            True,
+            id='the-signature-after-another-prefix',
+        ),
+        pytest.param(f'{EARLIER}{WARNED}Startup Failure: FAIL_CONNECT_TEST\n', False, id='the-signature'),
+    ],
+)
+@pytest.mark.timeout(PULL_TIMEOUT + 2 * COMMAND_TIMEOUT)
+def test_the_liveness_probe_run_as_the_pod_runs_it_fails_on_a_start_that_failed_the_connect_test_alone(
+    declared: Recorder, log_err: str | None, passes: bool
+) -> None:
+    """The declared probe's command, run in the pinned image against a `log_err` of the case's own, by its BusyBox.
+
+    A failed probe is a non-zero status; `!` of `grep`'s match exits 1, which
+    neither a refused write of the case's file (3) nor an error of podman's own
+    (125 to 127) is.
+    """
+    require_podman(WHY)
+    command: list[str] = client(declared)['livenessProbe']['exec']['command']
+    script = 'exec "$@"' if log_err is None else f'printf %s "$LOG_ERR" >{shlex.quote(LOG_ERR)} || exit 3; exec "$@"'
+
+    ran = run_as_the_pod(declared, pulled(pinned('hath')), script, *command, LOG_ERR=log_err or '')
+
+    assert ran.returncode == (0 if passes else 1), ran.stdout + ran.stderr

@@ -43,21 +43,42 @@ script `exec`s the client, so the kubelet's stop reaches its shutdown hook,
 which signs off at the network and lets the requests in flight finish, about
 30 seconds by the client's own account; five minutes bounds it.
 
-**The migration's layer is the stage, the legacy cache, and its seed**, all
-deleted at the cut (rfc-008 §5.4). The legacy client's cache is a read-only
-`nas_claim` of `LEGACY`, and the cache's claim is seeded from it
-(`kluster.components.apps.storage.Seeding`) by one pass at a time, the
-stage's tag (`Stage`). A pass that is not final is the warm copy, which runs
-while the legacy client serves and which the apply does not wait for, so the
-client stays at zero. The final pass is taken once the legacy client is gone:
-the apply waits for it, and the client, scaled to one, is ordered after it, so
-it never starts on a cache the pass has not finished writing; the client is
-ordered after the seed's source in every stage. Nothing but the seed's source
-mounts the NAS claim, so the client's pod states no home site.
+**It has no readiness and no startup probe.** The network tests the port as
+soon as the client tells it the client is up, and an endpoint a readiness
+probe held back for its period would fail that test. A startup probe holds the
+container's readiness back the same way until it succeeds, and the network's
+test comes from inside the start.
 
-**It has no probe.** The network tests the port as soon as the client tells it
-the client is up, and an endpoint a readiness probe held back for its period
-would fail that test.
+**Its liveness probe restarts a client whose start failed the network's test
+of its port, and nothing else.** A start that fails that test leaves the
+process up with no session at the network, closing every connection but the
+network's, and nothing in the client retries it. The client logs the refusal
+once, as the warning `Startup Failure: <code>`, in `log_err`: the file of
+warnings and errors that it opens anew at each start. So the line with
+`FAIL_CONNECT_TEST`, the probe's signature, is in that file from the refusal
+until the client starts the file anew: at its next start, or after 10,000 more
+lines of this run, which in a failed start is one warning for each connection
+it closes. The pattern is anchored past the timestamp and the level the
+client writes ahead of every line, so no text a requester chose matches it,
+and the probe fails on a match alone: a missing file, or `grep`'s own error,
+passes. `sh` and `grep` are the image's BusyBox. A read before a new run has
+opened its `log_err` reads the last run's file, once at most, short of the
+failures a restart takes.
+
+The probe never acts in a state where a restart is wrong: a live session,
+whatever its contact with the network or its traffic, since a restart ends the
+session the network counts and the client rides out the network's silence by
+itself; a start in progress, whose cache scan a restart would repeat; a start
+refused with another code, which nothing shows a retry cures; and a client
+that exited, which the kubelet's restart policy restarts. **Its rate is the
+kubelet's**: five failures a minute apart are the kubelet's ceiling on its
+back-off between restarts (`MaxContainerBackOff`, five minutes), so the first
+restart comes within five minutes of the failure. Against a path that stays down,
+the back-off, which resets only after ten minutes of running, spaces the
+starts after it to about one in ten minutes. A read that times out counts as a
+failure, which is the one way the probe can restart a client holding a
+session, so the timeout is long: five on end are a container that ran no
+process for five minutes.
 
 **A closed binary serves the public here, beside etcd**, so it runs under the
 namespace's `restricted` level, with a CPU limit and a read-only root
@@ -69,8 +90,8 @@ claim and which any mover of the claim runs as.
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 import pulumi
 import pulumi_crds as crds
@@ -78,7 +99,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Fronts, declared_constraints, expose
-from kluster.components.apps.storage import Claim, NasClaim, Seeding, claim, nas_claim, off
+from kluster.components.apps.storage import Claim, claim, off
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib.k8s import (
     ApplicationNamespace,
@@ -101,7 +122,6 @@ __all__ = (
     'CACHE_VOLUME',
     'DIRECTORIES',
     'LABELS',
-    'LEGACY',
     'LOGIN',
     'NAME',
     'NAMESPACE',
@@ -109,7 +129,6 @@ __all__ = (
     'ROOT',
     'USER',
     'Hath',
-    'Stage',
 )
 
 #: The application's name: its Deployment.
@@ -123,11 +142,6 @@ LABELS: Mapping[str, str] = {'app.kubernetes.io/name': NAME}
 
 #: The row of `conventions.NODE_VOLUMES` whose class the cache is claimed under.
 CACHE_VOLUME = 'hath-cache'
-
-#: The legacy client's directory on the NAS, under the export: its cache and
-#: state, which the seed copies to the root of the cache's claim. The stage's
-#: head reads its root as holding `DIRECTORIES` (rfc-008 §10.3, slice 33).
-LEGACY = 'Hath'
 
 #: The legacy Secret whose ciphertext is ported as it is: the client's ID and
 #: key, as the one line the client reads. The program reads it with
@@ -154,25 +168,28 @@ USER = 1000
 #: client caches is its setting at the network.
 _CACHE_GIB = 50
 
+#: The file of warnings and errors of the client's current run, which it opens
+#: anew at each start, in its log directory.
+_LOG_ERR = f'{ROOT}/log/log_err'
+
+#: The client's line saying its start failed the network's test of its port, as
+#: a basic regular expression: its timestamp, a word without a space, then its
+#: level, then the statement.
+_START_FAILED = r'^[^ ]* \[WARN\] Startup Failure: FAIL_CONNECT_TEST'
+
+#: The liveness probe's period, and the failures on end that restart the
+#: client: together the kubelet's ceiling on its back-off between restarts.
+_PROBE_PERIOD_SECONDS = 60
+_PROBE_FAILURES = 5
+
+#: A read of `log_err`, which the client starts anew after 10,000 lines of a
+#: run, held long: a read that times out counts as a failure.
+_PROBE_TIMEOUT_SECONDS = 30
+
 #: How long the client is given to stop: it signs off at the network, which
 #: otherwise counts it as gone uncleanly, in about 30 seconds by its own
 #: account, and this bounds it.
 _GRACE_SECONDS = 300
-
-
-@dataclass(frozen=True)
-class Stage:
-    """The migration's layer (rfc-008 §5.4), deleted at the cut: the seed's pass, and whether it is the final one.
-
-    `tag` names the pass, a tag the pair has not recorded, set for a final
-    pass only while the pass before it is idle (storage.md §3.1). `final`
-    says the legacy client is gone, so the pass is waited for and the client
-    starts behind it. Waiting and starting are one field: a client started
-    beside a pass nobody waits for would run while its cache is written.
-    """
-
-    tag: str
-    final: bool
 
 
 def _port(exposure: Exposure) -> Port:
@@ -205,21 +222,18 @@ def _cache_class() -> str:
 
 
 class Hath(Component, pulumi_type='kluster:apps:Hath'):
-    """The client's namespace, its login, its cache's claim seeded from the legacy cache, its Deployment, and its raw port.
+    """The client's namespace, its login, its cache's claim, its Deployment, and its raw port.
 
     `exposure` is its row of the census, one raw port at the `Dedicated`
     front; `image` is the pin it runs; `login` the ciphertext of each key of
     `PORTED`, as the program read it with
-    `kluster.lib.k8s.sealed_ciphertext`; `stage` the seed's pass, the
-    migration's layer, and whether the client runs behind it; and `fronts`
-    what the program read for `expose`. The providers arrive in
-    `opts`: the Kubernetes provider for the cluster's objects and the
-    Cloudflare one for its records.
+    `kluster.lib.k8s.sealed_ciphertext`; and `fronts` what the program read
+    for `expose`. The providers arrive in `opts`: the Kubernetes provider for
+    the cluster's objects and the Cloudflare one for its records.
     """
 
     namespace: ApplicationNamespace
     login: crds.bitnami.v1alpha1.SealedSecret
-    legacy: NasClaim
     cache: Claim
     deployment: k8s.apps.v1.Deployment
 
@@ -230,7 +244,6 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         exposure: Exposure,
         image: ImagePin,
         login: Ciphertext,
-        stage: Stage,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -248,9 +261,6 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         in_namespace = self.child_opts(depends_on=[self.namespace.namespace])
 
         self.login = sealed_value(f'{name}-login', PORTED, ciphertext=login, opts=in_namespace)
-        self.legacy = nas_claim(
-            f'{name}-legacy', 'legacy', LEGACY, namespace=NAMESPACE, read_only=True, opts=in_namespace
-        )
         self.cache = claim(
             f'{name}-cache',
             'cache',
@@ -259,14 +269,10 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
             namespace=NAMESPACE,
             uid=USER,
             constraints=self.constraints,
-            seeded_from=Seeding(self.legacy, stage.tag, waited=stage.final),
             storage_class=cache_class,
             protect=True,
             opts=in_namespace,
         )
-        # `claim` returns a seed wherever it is handed `seeded_from`.
-        seed = self.cache.seed
-
         self.deployment = k8s.apps.v1.Deployment(
             name,
             metadata=k8s.meta.v1.ObjectMetaArgs(
@@ -277,7 +283,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                 annotations={'reloader.stakater.com/auto': 'true'},
             ),
             spec=k8s.apps.v1.DeploymentSpecArgs(
-                replicas=1 if stage.final else 0,
+                replicas=1,
                 # Two clients online under one login are refused by the network.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
@@ -288,11 +294,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                     spec=self._pod(row, image=image),
                 ),
             ),
-            # The client is ordered after the seed's source. Under a final pass
-            # the source's update is the wait for that pass, so the client's
-            # update is issued after it, and a pass that fails or times out
-            # leaves the client where it was.
-            opts=self.child_opts(depends_on=[seed.source] if seed is not None else None),
+            opts=self.child_opts(),
         )
         expose(
             name,
@@ -363,6 +365,16 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                             source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
                         ),
                     ).requirements(),
+                    # Fails on the signature alone; `!` turns a missing
+                    # file's error into a pass.
+                    liveness_probe=k8s.core.v1.ProbeArgs(
+                        exec_=k8s.core.v1.ExecActionArgs(
+                            command=['sh', '-c', f'! grep -q {shlex.quote(_START_FAILED)} {_LOG_ERR}']
+                        ),
+                        period_seconds=_PROBE_PERIOD_SECONDS,
+                        timeout_seconds=_PROBE_TIMEOUT_SECONDS,
+                        failure_threshold=_PROBE_FAILURES,
+                    ),
                     security_context=restricted_container(),
                     volume_mounts=[
                         *(
