@@ -269,16 +269,18 @@ classes its objects fall into (§1.2):
     cilium component leaves off (`components/monitoring/logs.py`). That
     policy is what guards the store's management endpoints, which detach
     a day's partition among other things and which this store sets no
-    key on. Its memory, a 128 Mi request, is a line of its own in the
-    same table, beside the history store's (nodes.md §4.4), an estimate
-    until a soak reads it. **It is backed up nowhere**: what it holds is
-    a diagnostic's keep. A store whose node is lost stays pending until
-    its claim is deleted (storage.md §2), and then starts empty where it
-    is next placed. The claim is the `VLSingle`'s, which the operator
-    makes with the object as its owner and does not release when the
-    object is deleted, so a delete or a replacement of the object takes
-    every line the store holds; a node's replacement gives the claim up
-    alone ([operations.md](../operations.md) §15.2).
+    key on. Its memory, a 64 Mi request, is a line of its own in the
+    same table, beside the history store's (nodes.md §4.4), read once the
+    agents' first backlog was in. Its caches are bounded by a figure of
+    their own rather than by a share of its limit, so the limit's room
+    above them is what a burst of lines has. **It is backed up
+    nowhere**: what it holds is a diagnostic's keep. A store whose node
+    is lost stays pending until its claim is deleted (storage.md §2),
+    and then starts empty where it is next placed. The claim is the
+    `VLSingle`'s, which the operator makes with the object as its owner
+    and does not release when the object is deleted, so a delete or a
+    replacement of the object takes every line the store holds; a
+    node's replacement gives the claim up alone ([operations.md](../operations.md) §15.2).
     **An agent on every node sends the store each line**: `vlagent`, of
     a `VLAgent` the component declares with its Kubernetes collector,
     which the operator runs as a DaemonSet. It is pinned beside the

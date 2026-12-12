@@ -6,7 +6,8 @@ receiver's, is a row of `CONTAINERS`: each chart takes its rows' requests
 and limits from there (`chart_values`), and the history store, the log
 store, the log agents and the issue receiver, which the component declares
 itself, each its own (`HISTORY_STORE`, `LOG_STORE`, `LOG_AGENT`,
-`ISSUE_RECEIVER`). A job's
+`ISSUE_RECEIVER`), the log store with the bound on its caches beside its row
+(`LOG_STORE_CACHES`). A job's
 container is no row: its resources are declared here beside the rows
 (`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`,
 `STATE_BACKEND_CHECKPOINT`, `VMBACKUP`, `BUCKET_STEP`, `SNAPSHOT_STEP`, and
@@ -34,6 +35,7 @@ __all__ = (
     'ISSUE_RECEIVER',
     'LOG_AGENT',
     'LOG_STORE',
+    'LOG_STORE_CACHES',
     'METRICS_SERVER_CHART',
     'OCI_PULL',
     'SNAPSHOT_STEP',
@@ -166,22 +168,86 @@ HISTORY_STORE = Container(
     ),
 )
 
+#: The bound on the log store's caches, in MiB, which the store is given as
+#: `-memory.allowedBytes` (`logs.store_spec`). Left unset, the bound is 60 %
+#: of the container's memory limit (`-memory.allowedPercent`,
+#: `lib/memory/memory.go` L14 and L51-63 of VictoriaMetrics v1.156.0, which
+#: VictoriaLogs v1.55.0 builds on), so a limit raised to give a burst room
+#: would give three fifths of the rise to the caches. Stated, it holds
+#: whatever the limit, and the limit's room above it is the burst's.
+#:
+#: The store sizes several things from it, each a share of it, so their sum
+#: may pass it: the in-memory parts of each day's partition it is writing to, a
+#: tenth of it for each (`lib/logstorage/datadb.go` L1142-1146 at VictoriaLogs
+#: v1.55.0), and the in-memory parts of that partition's own index, a
+#: twentieth of it for each (`lib/logstorage/partition.go` L95 there, and
+#: `lib/mergeset/table.go` L1070-1074 of VictoriaMetrics v1.156.0), which a
+#: backlog reaching back several days fills for each of those days at once;
+#: the index's block caches, two fifths of it (`lib/mergeset/part.go` L27, L46
+#: and L60 there); and the state its queries may hold at once, half of it
+#: (`lib/logstorage/memory_limiter.go` L60-63 at VictoriaLogs v1.55.0).
+#:
+#: Outside the bound is whatever the store holds of lines that no share of it
+#: sizes: lines on their way from a block it has received to a part. Today
+#: that is the blocks it is being sent, up to two requests at once for each
+#: CPU it sees (`-maxConcurrentInserts`,
+#: `lib/writeconcurrencylimiter/concurrencylimiter.go` L20 of VictoriaMetrics
+#: v1.156.0), each an agent's block of up to 8 MiB unpacked
+#: (`app/vlagent/remotewrite/pendinglogrows.go` L22 at VictoriaLogs v1.55.0),
+#: the rows parsed out of them, and the garbage the Go runtime lets its heap
+#: grow by between two collections. Its reading shows that this alone can
+#: pass 512 MiB. The limit less the bound also sizes the parts the store
+#: expects the page cache to keep (`lib/logstorage/datadb.go` L1172-1183 at
+#: VictoriaLogs v1.55.0, and `lib/mergeset/table.go` L61-70 of VictoriaMetrics
+#: v1.156.0), cache the kernel reclaims (cluster/nodes.md §4.4).
+#:
+#: The bound is the one the store's reading was taken under, 60 % of its
+#: 512Mi limit then, so the whole of the limit's rise since lies outside it.
+LOG_STORE_CACHES = 307
+
 #: The log store's VictoriaLogs, which the component declares itself
 #: (`logs`): one process that takes the lines it is sent and answers queries
-#: over them by time span.
+#: over them by time span. Its caches are bounded at `LOG_STORE_CACHES`.
 LOG_STORE = Container(
     'vlsingle-logs',
     None,
     ('spec', 'resources'),
     Resources(
-        Memory(request=128, limit=512),
+        Memory(
+            request=64,
+            limit=1024,
+            reason=(
+                'its reading ran into the 512Mi limit it was taken under: the agents killed it with the backlog they '
+                'sent at their first start. It held no line before that backlog, so its caches held nothing, and the '
+                'burst alone ran past the whole limit, its height falling between two of the 30-second scrapes; '
+                'taking the same backlog again after its restart, it peaked at 341.9 MiB. 1024Mi is twice the limit '
+                f'the burst ran past and three times that peak. Its caches are held at {LOG_STORE_CACHES} MiB whatever '
+                'the limit, so the room a later burst finds does not shrink as they fill. Its claim keeps it to the '
+                'worker, where it was read and whose memory has that room. An estimate until a backlog is read again'
+            ),
+        ),
         Cpu(request=20, limit=500),
-        Estimate(
-            'no reading on this cluster covers it, since the store is new to it. Its memory request sits below the '
-            "history store's 150Mi, a VictoriaMetrics process at its floor (cluster/nodes.md §4.4), for a store "
-            'that takes a few tens of MiB of lines a day; its CPU request is twice the 10m floor a request takes, '
-            "for the parsing and compression of each line it is sent. Its limits are the history store's, which "
-            'leave a merge or a query over a month of lines room'
+        Measured(
+            working_set=341.9,
+            memory_limit=512,
+            cpu=0.0095,
+            cpu_limit=500,
+            throttled=0.32,
+            kills=1,
+            nodes=(NodeClass.WORKER,),
+            window='2026-12-12 08:45Z to 2026-12-12 09:15Z',
+            source=_READ_IN,
+            note=(
+                "the window holds the agents' first start, at 08:48Z, and the backlog they sent, the lines the "
+                "worker's agent and one control plane's found on their nodes, reaching back to 2026-11-28 on the "
+                'worker and to 2026-12-07 on the control plane, about 184 MiB unpacked: the store was killed for '
+                'memory at 08:48:38Z, took the backlog again after its restart, its working set peaking at 341.9 MiB, '
+                'and ran at 63.1 MiB of anonymous memory at most once it was in, the reading its memory request rests '
+                "on. The CPU peak and the throttled share are the pass after the restart alone: the killed container's "
+                'series ended with it, so its last seconds are in no rate. Its CPU request is no reading of this '
+                "window's, which is under an hour where a request is a day's 99th percentile (cluster/nodes.md §4.4): "
+                'the 20m is an estimate, twice the 10m floor a request takes, until a day is read. ' + _STORE_NODES
+            ),
         ),
     ),
 )
