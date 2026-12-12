@@ -2,8 +2,8 @@
 
 **Every rule carries a tier, a summary and a playbook**: a `tier` label from
 `conventions.alert.Tier`, and `summary` and `playbook` annotations, the fields
-the dispatch intake's payload carries too, so a push reads the same whichever
-producer raised it (cluster/architecture.md §4.3). Home Assistant's intake for
+a workflow's alert carries too, so an alert reads the same whichever producer
+raised it (cluster/architecture.md §4.3). Home Assistant's intake for
 alertmanager and the issue receiver read them off each alert (operations.md
 §4). Beside them every rule renders `playbook_url`, the address of the
 playbook's document on the forge (`playbook_url`), which the issue receiver

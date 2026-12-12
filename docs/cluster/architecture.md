@@ -720,12 +720,12 @@ adding its playbook is one change.
 
 **Terminology, fixed (2026-08-24)**: **"CI" means the kluster repo's
 GitHub Actions** — the deployment pipeline. Workflows in any other
-repo are always named with their repo ("the ops repo's dispatch
-handler"), never called CI.
+repo are always named with their repo ("the ops repo's drift
+trigger"), never called CI.
 
 **Every rule the cluster declares carries its tier and its
 playbook.** A rule has a `tier` label from `conventions.alert.Tier` and
-`summary` and `playbook` annotations, the fields the dispatch payload
+`summary` and `playbook` annotations, the fields a workflow's alert
 carries, so an alert reads the same whichever producer raised it, and
 a `playbook_url` annotation, the address of the playbook's document on
 the forge, which the alert's issue links to.
@@ -754,20 +754,20 @@ preference:
     and the ops repo's own workflows must not route through the
     cluster — they report on what deploys the cluster and on the jobs
     ci.md §3's rule keeps out of it, so they may not depend on it.
-    They deliver via the ops repo (below): CI already runs on GitHub,
-    so the detour adds no failure domain.
+    Each run that failed writes its own issue in the ops repo (below):
+    CI already runs on GitHub, so the issue adds no failure domain.
 
-The shared convention is what makes the paths one channel: a push
-reads identically regardless of origin, and always names its
-playbook. **The dispatch intake's payload is a census**,
-`kluster.conventions.alert` — the event type, the tiers and the
-fields; operations.md §4 is the contract built on it. Every workflow
-that posts to the intake, and the handler, spells them from there or
-holds its own spelling equal to it by test: this repo's in
-`tests/test_conventions.py`, the handler's on the ops repo's side,
-since nothing here can read it. The in-cluster path does not carry
-it: alertmanager's body is fixed (below), and it meets the
-convention at the push, not at the dispatch.
+The shared convention is what makes the paths one channel: an alert
+reads alike whichever path raised it, and always names its
+playbook. **The alert's fields are a census**,
+`kluster.conventions.alert` — the tiers, the playbook and the fields
+a workflow's alert carries; operations.md §4 is the contract built on
+it. This repo's producer builds its issue from the census, and
+`tests/test_conventions.py` holds every workflow that calls it to the
+census; the ops repo's workflows spell it in their own inline
+scripts, which nothing here can read. The in-cluster path reads the
+tiers and the playbook from it and carries them in alertmanager's
+fixed body (below).
 
 **The tier is what an alert asks of a human, and it decides
 delivery.** The payload convention carries it, as
@@ -820,32 +820,27 @@ cluster that stops delivering on either leg stops checking in.
 
 **The ops repo is the notification hub (2026-08-24).**
 `kluster-ops` holds every alert issue, and it also runs the scheduled
-jobs that ci.md §3's rule keeps out of the cluster. For an alert that
-reaches it by dispatch, it holds tier semantics, HA payload formatting,
-dedup, and issue creation, which exist only in its workflows; the
-cluster's alerts are delivered by the cluster's own leg, alertmanager's
-routes and the issue receiver (below). Two intake paths, matched to the
+jobs that ci.md §3's rule keeps out of the cluster. Each producer
+writes its own alerts' issues there, and nothing relays them: a
+workflow's run writes the issue of the alert it raised, and the
+cluster's alerts are written by the cluster's own leg, alertmanager's
+routes and the issue receiver (below). Two paths, matched to the
 producers' shapes:
 
--   **CI (event-shaped): one dispatch, nothing else.** The
+-   **CI (event-shaped): the run that failed writes the issue.** The
     producer, `alert.yml`, is a reusable workflow that every
     workflow running on `main` ends in (ci.md §3, which states the
-    rule and names any workflow it still excuses): it POSTs a
-    `repository_dispatch` with the convention payload to the ops
-    repo, using an installation
-    token minted per run from the dispatch App (below) — CI
-    neither calls HA nor touches issues. The ops
-    repo's **dispatch handler** workflow then does the delivery. The
-    handler is not built: until it is, a
-    dispatch is accepted and starts nothing, so a CI alert is a red
-    run and nothing more. The HA webhook credential
-    leaves CI entirely once ci.md §3 excuses no workflow from the
-    producer.
+    rule): it mints an installation token of the alerts App (below)
+    for the run, and opens the issue for the alert's `key` in the ops
+    repo, or comments on the one already open (operations.md §4). CI
+    holds no Home Assistant credential, and a workflow's alert never
+    routes through the cluster. The ops repo's own workflows write
+    theirs the same way with their own token.
     (`GITHUB_TOKEN` clarity: every workflow run
     in every repo gets one, scoped to its own repo — CI keeps its
     own for checkout/automerge; the ops repo's workflows use
-    *theirs* to open issues; the App exists only because a token
-    cannot cross repos.)
+    *theirs* to write their issues; CI's producer takes the alerts
+    App's only because a token cannot cross repos.)
 -   **Cluster (state-shaped): both legs are pushed from the
     cluster.** Alertmanager *cannot* trigger the ops repo — its
     webhook body is a fixed schema that can neither take GitHub's
@@ -916,12 +911,10 @@ producers' shapes:
 
 Costs and facts on record:
 
--   **The dispatch App** (this repo's CI → ops repo, and this
-    repo's CI → its own renovate branches): a single-purpose GitHub
-    App installed on both repositories, carrying contents:write —
-    the minimum that permits dispatch; GitHub offers no
-    dispatch-only permission, so the same token could push commits
-    there, and on this repo pushing is the point: `sdk-regenerate.yml`
+-   **The dispatch App** (this repo's CI → its own renovate
+    branches): a single-purpose GitHub App installed on both
+    repositories, carrying contents:write, and on this repo pushing is
+    the point: `sdk-regenerate.yml`
     pushes a regeneration onto renovate's branch with the App's
     token so that the pushed head's runs start without a click
     (framework/ci.md §3). CI holds no long-lived credential: it
@@ -991,20 +984,22 @@ Costs and facts on record:
     never starts a run by itself, and an installation adds
     repositories to an App without adding permissions.
     Register row in credentials.md.
--   **The alerts App** (the cluster → the ops repo's issues): a
-    third single-purpose GitHub App, `kluster-alerts`, carrying
-    Issues read and write and no other permission, installed on the
-    ops repo alone. A third App rather than a permission on either
-    other, because permissions are per-App: the dispatch App's key
-    also merges pull requests on this repo, and that key stays out of
-    the cluster. Its private key is escrowed and sealed into the
-    monitoring namespace, and what is minted from it is a one-hour
-    installation token (credentials.md §3). Whatever the cluster
-    holds, an unmerged ref's runs hold too (ci.md §3), so such a run
-    reads and writes the ops repo's issues, their comments and their
-    labels: the **accepted residual**, on the ground that the
-    ledger's issues and labels are not sensitive data
-    (threat-model.md §4). The token can edit an issue or a comment
+-   **The alerts App** (the cluster and this repo's CI → the ops
+    repo's issues): a third single-purpose GitHub App,
+    `kluster-alerts`, carrying Issues read and write and no other
+    permission, installed on the ops repo alone. A third App rather
+    than a permission on either other, because permissions are
+    per-App: the dispatch App's key also merges pull requests on this
+    repo, and that key stays out of the cluster. Its private key is
+    escrowed, sealed into the monitoring namespace for the issue
+    receiver, and a repository secret of this repo for the alert
+    producer, and what is minted from it is a one-hour installation
+    token (credentials.md §3). Whatever the cluster holds, an unmerged
+    ref's runs hold too (ci.md §3), and a same-repo branch's runs read
+    the repository secret, so such a run reads and writes the ops
+    repo's issues, their comments and their labels: the **accepted
+    residual**, on the ground that the ledger's issues and labels are
+    not sensitive data (threat-model.md §4). The token can edit an issue or a comment
     the operator's account wrote, and GitHub keeps each edit and its
     author in that item's history. Everything the App writes itself
     is authored by `kluster-alerts[bot]`, which the dispatch protocol
@@ -1033,7 +1028,7 @@ Costs and facts on record:
 This repo is public (2026-08-25), so alert issues must never live
 here — hosting them in-repo would have made a certain migration look
 like a conditional. The always-private `kluster-ops`
-holds the dispatch-receiving workflow, the issues — and **the
+holds the issues — and **the
 scheduled jobs the cluster cannot hold the credentials of** (ci.md
 §3's rule; operations.md §4 lists each job and where it runs, and the
 deployment repo stays event-driven). It also keeps alert
@@ -1058,7 +1053,7 @@ issue tracker, which the public repo needs for real issues. Consequences on reco
     (PagerDuty-class free tiers) fits the incident model but buys a
     new trust party, credential, and app for semantics GitHub
     already provides. GitHub stays the host because it is already
-    the management anchor — CI, the dispatch bridge, and the
+    the management anchor — CI, the ledger, and the
     "reaches GitHub" availability assumption itself.
 -   **Publication residual, unrelated to issues**: once this repo is
     public, CI logs (pulumi preview output) become a public surface;

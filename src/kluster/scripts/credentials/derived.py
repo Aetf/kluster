@@ -684,7 +684,9 @@ def github_alerts_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer, recor
     Given `recorded`, a key the App's page made, it is escrowed first
     (`escrow.record`, which files a key the registry already holds no second
     time) and the generation that holds it is the one sealed: the command
-    that takes a new key on is also its delivery, and the rotation. Without
+    that takes a new key on is also its sealed delivery. A rotation goes on
+    to the row's repository secret, `credentials derived sync --only
+    github-alerts-key`, before the superseded key is deleted. Without
     it, the newest generation is sealed, which is the whole of the recovery
     after a rebuild of the cluster; refused by name, with nothing written,
     while the escrow holds none.

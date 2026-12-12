@@ -296,16 +296,14 @@ RENOVATE = Author('renovate[bot]')
 
 #: The App whose installation token pushes where `GITHUB_TOKEN` must not: onto
 #: a renovate branch from `sdk-regenerate.yml`, so that the pushed head's runs
-#: start on their own (ci.md §3), and a `repository_dispatch` into the ops
-#: repository from the alert producer, `alert.yml` (`conventions.alert`). Its
-#: key is the `github-dispatch-key` register row; its client id is what the
-#: variable below carries.
+#: start on their own (ci.md §3). Its key is the `github-dispatch-key`
+#: register row; its client id is what the variable below carries.
 DISPATCH_APP = App(slug='kluster-dispatch', client_id='Iv23liR3WBm3bxvOVqch')
 
 #: How a workflow minting the dispatch App's token learns which App its key
 #: belongs to: the client id is handed to `actions/create-github-app-token`
-#: beside the key, and this is the variable `sdk-regenerate.yml` and
-#: `alert.yml` read it from.
+#: beside the key, and this is the variable `sdk-regenerate.yml` reads it
+#: from.
 DISPATCH_APP_CLIENT_ID = Variable('DISPATCH_APP_CLIENT_ID', DISPATCH_APP.client_id)
 
 #: The App whose installation token starts runs where nothing else may: the
@@ -330,22 +328,29 @@ TRIGGER_APP_CLIENT_ID = Variable('TRIGGER_APP_CLIENT_ID', TRIGGER_APP.client_id)
 #: same name collides with the declared one rather than being adopted by it.
 ALERT = Label('alert', 'An alert issue, one per routine alert (operations.md §4)')
 
-#: The App whose installation token writes the ops repository's alert issues
-#: from the cluster: Issues read and write, and no other permission but the
-#: Metadata read every App holds, installed on the ops repository alone
-#: (cluster/architecture.md §4.3). A third App rather than a permission on
-#: either other, because permissions are per App, and the dispatch App's key
-#: also merges pull requests on the deployment repository. Its key is the
-#: `github-alerts-key` register row, escrowed and sealed into the monitoring
-#: namespace. A token minted from it in the cluster names the App and its
-#: installation by the two ids below, and no repository variable carries its
-#: client id.
+#: The App whose installation token writes the ops repository's alert issues,
+#: from the cluster and from the alert producer, `alert.yml`: Issues read and
+#: write, and no other permission but the Metadata read every App holds,
+#: installed on the ops repository alone (cluster/architecture.md §4.3). A
+#: third App rather than a permission on either other, because permissions
+#: are per App, and the dispatch App's key also merges pull requests on the
+#: deployment repository. Its key is the `github-alerts-key` register row,
+#: escrowed, sealed into the monitoring namespace and pushed as a repository
+#: secret of the deployment repository. A token minted from it in the cluster
+#: names the App and its installation by the two ids below; the producer's
+#: mint names it by the client id the variable below carries.
 ALERTS_APP = App(
     slug='kluster-alerts',
     client_id='Iv23lilFljFakRsrP1Ns',
     app_id=6094248,
     installation_id=189941941,
 )
+
+#: How the alert producer learns which App its key belongs to: the client id
+#: is handed to `actions/create-github-app-token` beside the key. A variable
+#: of the deployment repository, whose workflows mint it, though the token
+#: acts on the ops repository.
+ALERTS_APP_CLIENT_ID = Variable('ALERTS_APP_CLIENT_ID', ALERTS_APP.client_id)
 
 #: The ops repository's only Environment, which carries the state-backend
 #: rebuild drill's credentials. Ungated because its scope is the gate (credentials.md §4).
@@ -378,7 +383,7 @@ DEPLOYMENT = Repository(
     labels=(EXPECT_CHANGES,),
     authors=(RENOVATE,),
     apps=(DISPATCH_APP, TRIGGER_APP),
-    variables=(DISPATCH_APP_CLIENT_ID,),
+    variables=(DISPATCH_APP_CLIENT_ID, ALERTS_APP_CLIENT_ID),
     unattended_merges='noop-automerge merges dependency bumps into this repository without a human (ci.md §3)',
 )
 
@@ -391,11 +396,12 @@ OPS = Repository(
     public=False,
     environments=(DRILL,),
     labels=(ALERT,),
-    # The dispatch App is installed for the alert producer, whose token
-    # dispatches into this repository (credentials.md §3). The producer runs
-    # in `kluster` and reads the client id from that repository's variable: a
-    # variable belongs to the repository whose workflow reads it. The alerts
-    # App is installed here alone, for the alert issues the cluster writes.
+    # The alerts App is installed here alone, for the alert issues the
+    # cluster and the alert producer write; the producer runs in `kluster`
+    # and reads the client id from that repository's variable, since a
+    # variable belongs to the repository whose workflow reads it. The
+    # dispatch App's installation here is console state no workflow of
+    # `kluster` mints for (cluster/architecture.md §4.3).
     apps=(DISPATCH_APP, ALERTS_APP),
     # The drift trigger runs here and mints for `kluster`, so the variable is
     # this row's and the installation is the deployment row's.

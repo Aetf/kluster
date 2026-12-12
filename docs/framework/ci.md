@@ -359,7 +359,7 @@ merge   deploy.yml:         plan-physical ──writes nothing──→ (both up
                                    └── state, no step ──────→ up-physical-state [guard]
                             ──→ up-dns ──any result──→ up-k8s-base ──needs──→ up-apps
                                    └──────────────── any result ─────────────────┘
-                            any of them failed ──→ notify-failure
+                            any of them failed ──→ alert
 
 weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
                               (workflow_dispatch only, fired Mondays by
@@ -367,10 +367,10 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
                                trigger App — see the drift bullet)
                             any entry failed ──→ alert
 
-        alert.yml:          dispatch
+        alert.yml:          write
                               (called, never triggered: it is the `alert`
-                               job above, and images.yml's, which §4
-                               covers — see the alert-producer bullet)
+                               job above, and checks.yml's and images.yml's
+                               — see the alert-producer bullet)
 ```
 
 -   **The prose gate's whole-tree pass is the longest step of `checks`
@@ -538,7 +538,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 
 -   **Every job that runs a stack's program sets up through one action,
     `stack-tools`.** A stack job — every job of `deploy.yml` but
-    `notify-failure`, `preview`, `drift`, and the `prove` job of
+    `alert`, `preview`, `drift`, and the `prove` job of
     noop-automerge — reads its checkout, the
     `.github/actions/stack-tools` composite action, the state-backend
     action, its join where it joins, and then its own steps: the
@@ -631,7 +631,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     approve. That one fails `plan-physical` by name and sets no verdict,
     so neither `up` of `physical` runs on it; every later job's
     condition reads `plan-physical`'s success, so the chain stops
-    there, and `notify-failure` fires.
+    there, and the `alert` job fires.
     **`up-physical-state` can make no resource step, and refuses one
     before it runs.** The verdict is read in
     one job and acted on in another, and the program can plan
@@ -658,7 +658,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     scratch-stack cases below run in `checks` on every bump of the
     pinned CLI, so a release that drops or loosens the flag fails them
     before it merges. A
-    refusal fails the job, the chain stops there and `notify-failure`
+    refusal fails the job, the chain stops there and the `alert` job
     fires; the next run of the chain reads the step in `plan-physical`
     and routes it to `up-physical`. **What the approver reads** is the
     plan step's log: the preview's `--diff`, as for any change. A plan
@@ -735,7 +735,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     resource is read, and none has its inputs or outputs written.
     **A failure** — on OCI, on a credential, on the
     lock — fails the step, so `Up` does not run, every later job stands
-    down on `up-physical`'s result, and `notify-failure` fires; steps
+    down on `up-physical`'s result, and the `alert` job fires; steps
     the refresh finished before it failed stay written, each a true
     reading. The command releases the lock its `pulumi` left, as
     `stack-up` does. A refresh killed at its step's bound records no
@@ -962,8 +962,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     alert reads are a definition, not a list: in a workflow that runs
     on `main` (the alert-producer bullet below), every job that runs
     steps other than the one that alerts — the job that `needs` every
-    other job, `alert`, or `deploy.yml`'s `notify-failure` while it is
-    excused. A job there that calls a reusable workflow of this
+    other job, `alert`. A job there that calls a reusable workflow of this
     repository runs no steps of its own; its result is that of the jobs
     it calls, so those are jobs an alert reads, and a call they make is
     read through the same way. A call to another repository's workflow
@@ -1065,8 +1064,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     dispatch App's permission set is `contents: write` and nothing else,
     an installation adds repositories and no permissions, and
     `repositories:` scopes each run's token to the one repository that
-    run pushes to — this one here, and the ops repository alone in the
-    alert producer's mint. The trigger App keeps `actions: write` alone, so the
+    run pushes to, this one. The trigger App keeps `actions: write` alone, so the
     partition stands: one App starts runs and never pushes code, the
     other pushes code and never starts a run by itself. The residual is
     the key's placement: the dispatch App's key is a repository secret
@@ -1090,33 +1088,11 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     close the gap the plan job's verdict closes (above): pinning binds
     what an `up` applies, and that gap is in whether the `up` runs.
 -   Ported from kluster-code: rebase-merge (not squash — committer
-    identity), the zero-diff **noop-automerge**, and the **Home
-    Assistant push on a failed deploy**. The push is the one that
-    changed shape: there the workflow was a single job and the alert
-    was an `if: failure()` step inside it, here each apply of the chain
-    is a job of its own and the alert is one more (`notify-failure`)
-    that fires when any of them failed. Its payload is the legacy one — title, message naming
-    the commit, link to the run. It reads a **repository** secret
-    `HAOS_DEPLOY_WEBHOOK_URL`: an empty URL logs a warning and the job
-    passes, so a missing credential loses the alert instead of
-    manufacturing a red run. A repository secret,
-    rather than an Environment one, because the job belongs to no
-    stack; every workflow here can read it, same-repo previews
-    included, which is acceptable for a URL whose only power is to
-    raise a phone notification.
-
-    This is an interim shape, not the designed one. The design has CI
-    hold no Home Assistant credential at all: the shared producer posts
-    a `repository_dispatch` to the ops repo, which owns tier semantics,
-    payload formatting, deduplication and the GitHub-issue leg
-    (cluster/architecture.md §4.3). The producer is built and every
-    other workflow that runs on `main` calls it (the alert-producer
-    bullet below); `deploy.yml` is the one that does not, because as of
-    2026-09-25 its alert is the one that reaches a phone and the ops
-    repo's dispatch handler that would deliver the producer's is not
-    built.
-    When the handler is, this job becomes the `alert` job every other
-    workflow ends in, and the webhook secret leaves the repository.
+    identity) and the zero-diff **noop-automerge**. A failed deploy
+    alerts as every workflow's failure on `main` does, through the
+    `alert` job (the next bullet): each apply of the chain is a job of
+    its own, and `alert` needs every one of them, so one job fires when
+    any of them failed.
 -   **Every workflow that runs on `main` ends in the alert job, and
     the job is one reusable workflow, `alert.yml`.** The rule is a
     definition rather than a list: a workflow with any trigger other
@@ -1130,14 +1106,10 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     The pull-request guard is load-bearing: a fork's run holds no
     secret to mint with, and a pull request's failure is already on the
     pull request. Today that is `checks.yml` on its `push` runs,
-    `images.yml` on its `push` and dispatched runs, and `drift.yml`,
-    with `deploy.yml` the one exception
-    (the bullet above); a test in `checks` holds every workflow the
-    definition reaches to it and names that exception, so a workflow
-    added later that runs on `main` is red until it alerts, and a case
-    beside the exception holds `notify-failure` to `needs:` on every
-    other job of `deploy.yml` and the condition `always() &&
-    contains(needs.*.result, 'failure')`, until the exception retires.
+    `images.yml` on its `push` and dispatched runs, `drift.yml`, and
+    `deploy.yml`; a test in `checks` holds every workflow the
+    definition reaches to it, with none excused, so a workflow added
+    later that runs on `main` is red until it alerts.
     **No alert condition reads `cancelled`.** A `cancelled` job on
     `main` is then one of three things, none of which alerts: superseded
     in its group — a pending `deploy` run (§2) or a `checks` run on
@@ -1150,26 +1122,24 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     back into a pass. A composite action passes on the same terms when
     an inner step sets it, so the step-bound test refuses one on such a
     job, on any of its steps, and on any step of a local composite
-    action one of them uses, nested ones included. The
-    producer mints an installation token of the dispatch App for the
-    ops repository alone — `contents: write`, which is what a
-    `repository_dispatch` costs and the whole of what the App carries —
-    from the `DISPATCH_APP_PRIVATE_KEY` repository secret each caller
-    hands it and the client id in the `DISPATCH_APP_CLIENT_ID`
-    repository variable, and posts one dispatch of the payload
-    `conventions/alert.py` spells (operations.md §4), through
+    action one of them uses, nested ones included. **The run that
+    failed writes its own alert issue.** The producer mints an
+    installation token of the alerts App for the ops repository alone —
+    `issues: write`, the whole of what the App carries — from the
+    `ALERTS_APP_PRIVATE_KEY` repository secret each caller hands it and
+    the client id in the `ALERTS_APP_CLIENT_ID` repository variable,
+    and writes the alert's issue there (operations.md §4) through
     `kluster.scripts.alert`, run by path from a sparse checkout of
-    `src/kluster` under the runner's own `python3`. The alert's
-    source is the caller's workflow file, read off `GITHUB_WORKFLOW_REF`,
-    which inside a called workflow names the caller. A missing
-    key fails the mint by name, and the alert job goes red rather
-    than passing with a warning. **As of 2026-09-25 the receiver is not
-    built**: until the ops repo's dispatch handler exists, a dispatch is
-    accepted with a `204` and starts nothing, so an alert is a red run
-    in this repository's Actions tab and a green `alert` job beside it.
-    Every alert these callers raise is `routine`, keyed by its
-    workflow, and names its playbook: §3.1 for `checks` and `images`,
-    §3.2 for `drift`.
+    `src/kluster` under the runner's own `python3` and `gh`: it opens
+    the issue for the alert's `key`, from the fields
+    `conventions/alert.py` spells, or comments on the one already open.
+    The alert's source is the caller's workflow file, read off
+    `GITHUB_WORKFLOW_REF`, which inside a called workflow names the
+    caller. A missing key fails the mint by name, and a failed call
+    fails the step, so the alert job goes red rather than passing with
+    a warning. Every alert these callers raise is `routine`, keyed by
+    its workflow, and names its playbook: §3.1 for `checks` and
+    `images`, §3.2 for `drift`, §3.4 for `deploy`.
 -   **§3.1 A `checks` or `images` alert is fixed forward.** Read the
     run. A `checks` failure on `main` is a merged change the gate now
     refuses, or a step that failed on something outside the
@@ -1216,11 +1186,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     failed run ends in the alert job (the alert-producer bullet
     above): a `routine` alert keyed `kluster/drift`, whose
     playbook is §3.2. Keyed by the workflow, a drift that persists is
-    to be one open issue collecting a comment a week rather than an
-    issue a week. **As of 2026-09-25, how the human learns of it is
-    half built**: the producer posts the alert, and nothing turns it
-    into an issue yet, so a diff is a failed workflow run and nothing
-    more.
+    one open issue collecting a comment a week rather than an issue a
+    week.
     `--refresh` is load-bearing for the second source: a plain
     preview diffs code against *cached* state and never queries
     providers, so a console hand-edit leaves code == state and
@@ -1285,7 +1252,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     apply is its `Up` step exceeding its own bound: the annotation, on
     the run summary above the job's steps, reads `The action 'Up' has
     timed out after N minutes.`, the step and the job are failed, and
-    `notify-failure` fires (the step-bound bullet above). A deploy an
+    the `alert` job fires (the step-bound bullet above). A deploy an
     actor cancels mid-apply ends `cancelled` and raises no alert, and
     needs the same procedure. GitHub stops a timed-out step the way it
     cancels a job, and what it signals is the step's shell alone: SIGINT,
@@ -1416,6 +1383,28 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     signal's number. A killed apply never tried its own delete, may have
     stopped where the next one would stop again, and finding where is
     the first thing this procedure does.
+-   **§3.4 A deploy alert.** An alert keyed `kluster/deploy` is a
+    run of the merge chain that failed in one of its jobs, so `main`
+    is not what is deployed: the stacks the failed job and every job
+    after it would have applied still run the code of the last chain
+    that reached them. A repeat is a comment on the open issue, so
+    several failed runs are one issue, which is closed once a run of
+    the chain on `main` is green. Read the run: the failed job names
+    the stack, and its failed step what stopped it.
+    -   **A step that timed out**, an `Up` among them, is §3.3, which
+        also covers a lock a step left.
+    -   **`plan-physical` failed, or `up-physical-state` refused** a
+        resource step: the bullets on the plan job's verdict above say
+        what each answer means.
+    -   **A failure outside the repository** — a tool download, the
+        state backend, a provider's API — is gone once the outside is
+        back. **A failure in the change** is a merge the chain refuses,
+        and a pull request that fixes the tree is the way forward; its
+        merge runs the chain again.
+
+    Once the cause is gone, dispatch `deploy.yml` from `main` rather
+    than re-running the failed run, for the reason §3.3's last step
+    gives: a re-run replays that run's own commit.
 -   **Enforceable because the repo is public** (2026-08-25). Branch
     protection and rulesets return `403` on a private repository
     under this account's plan, and an Environment's reviewer gate is
@@ -1602,9 +1591,7 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     the constant `conventions.overlay.NETWORK_ID`, and the Home
     Assistant webhook URL from whoever types it — `HA_WEBHOOK_URL` in
     `kluster-ops`, pushed by `credentials derived sync --only
-    haos-webhook`, while `deploy.yml` keeps reading the undeclared
-    `HAOS_DEPLOY_WEBHOOK_URL` until the dispatch handler exists
-    (credentials.md §3). Re-running such a
+    haos-webhook` (credentials.md §3). Re-running such a
     push is a refill, never a rotation. The four `PULUMI_BACKEND_*`
     carriers are the exception: the leaf key of a client certificate is
     stored nowhere, so a push *issues* a fresh `ci` bundle under the
@@ -1676,10 +1663,10 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     workflow here that runs on a clock is dispatched from the ops
     repository, as `drift.yml` is (the drift bullet above).
 
-    Every ops-repository workflow posts to the same intake as CI's —
-    the same event to the same dispatch handler, with that
-    repository's own token, an alert when it failed and a `heartbeat`
-    when it passed — and each scheduled one is watched by a Home
+    Every ops-repository workflow writes its own alert issue when it
+    failed, as the workflows here do, but with that repository's own
+    token, `issues: write`, in its inline script — and each scheduled one is
+    watched by a Home
     Assistant timer of its own, because a workflow that stops running
     cannot report its own absence (operations.md §4, which says what
     of it is built). The ops repository holds real credentials for
@@ -1883,7 +1870,7 @@ back as `pending` against the declared `active` as its only diff, until
 physical/gateway-cutover.md §8.4 has run for every zone, and
 physical/gateway-cutover.md §8.3 says how that red is told from one at
 the join.
-So until then every weekly run is red here, and its alert is a dispatch
-the producer posts and nothing yet receives (§3), while the trigger's
+So until then every weekly run is red here, and its alert is a comment
+on the drift's one open issue in the ops repo (§3), while the trigger's
 own run in the ops repo is green: it reports that the run was
 dispatched, not what the run found.

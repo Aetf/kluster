@@ -143,4 +143,4 @@ jobs:
       summary: drift check failed on at least one stack
       playbook: docs/framework/ci.md §3.2
     secrets:
-      dispatch-app-private-key: ${{ secrets.DISPATCH_APP_PRIVATE_KEY }}
+      alerts-app-private-key: ${{ secrets.ALERTS_APP_PRIVATE_KEY }}

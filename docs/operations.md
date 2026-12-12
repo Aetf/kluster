@@ -2309,11 +2309,9 @@ reads it from outside.
 | The drift check, `drift.yml` | This repository's CI, dispatched by the trigger: it needs `physical`'s passphrase, which threat-model.md §3.1 keeps from every unmerged ref | The CI Environments | Its own alert job |
 | State-backend rebuild drill, quarterly | The ops repository, in the `drill` Environment: its OCI user administers the `drill` compartment, and nothing an unmerged ref holds can create an instance (state-backend.md §7.3) | The `drill` Environment | Its alert job, then its own timer |
 
-Outside the rule are the jobs that do not run on a clock: the ops
+Outside the rule is the job that does not run on a clock: the ops
 repository's `lint.yml`, which runs on push and pull request and gates
-that repository's own workflow files, and its dispatch handler
-(`kluster-ops#715`), which runs on each dispatch and writes that
-repository's issues.
+that repository's own workflow files.
 
 **Rule: every CronJob that does the installation's own scheduled
 work — a backup, a check or a drill — is watched by the scheduled-job
@@ -2379,34 +2377,38 @@ decides how its date is read, in one of three shapes:
 Which anchor each certificate chains to, and each anchor's watch, is
 credentials.md §5.
 
-**The alert contract.** Every ops-repo drill and probe above, and
-every workflow here that fails on `main` (framework/ci.md §3 names
-any it still excuses), reports through the dispatch intake
-(architecture.md §4.3); what the cluster raises, the in-cluster drills
-included, reports through alertmanager, to an intake of its own. What
-every side of each intake agrees on is fixed here, and it is the
-contract the Home Assistant side is built against:
+**The alert contract.** Every workflow here that fails on `main`
+(framework/ci.md §3), and every ops-repo drill and probe above, writes
+its own alert's issue in the ops repo (architecture.md §4.3); what the
+cluster raises, the in-cluster drills included, reports through
+alertmanager. What every side agrees on is fixed here, and it is the
+contract the issues and the Home Assistant side are built against:
 
--   **The event.** One `repository_dispatch` into the ops repo, whose
-    event type, tiers and payload fields are the census
-    `kluster.conventions.alert`, which says what each field holds.
-    A source is `<repo>/<workflow>`, the workflow named by its file
-    name without the suffix. CI sends the event through its producer,
-    `alert.yml` (ci.md §3); the ops repo's own workflows send
-    the same event with their own token, so there is one intake and
-    one payload.
+-   **A workflow's alert.** Its tier, key, summary, playbook and the
+    rest of its fields are the census `kluster.conventions.alert`,
+    which says what each holds. A source is `<repo>/<workflow>`, the
+    workflow named by its file name without the suffix. CI writes the
+    issue through its producer, `alert.yml` (ci.md §3), as the alerts
+    App; the ops repo's own workflows write theirs with that
+    repository's own token, `issues: write`, in their inline scripts.
 -   **A workflow alert is an issue.** Every alert a workflow raises
     is `routine` (architecture.md §4.3): one open issue in the ops repo
-    per `key`, labeled `alert`, a repeat being a comment on it, and no
-    push. A `heartbeat` opens nothing.
+    per `key`, labeled `alert`, and no push. The issue is titled
+    `<key>: <summary>`, and its body holds the summary, the playbook,
+    the run that raised it, the details, and the key's marker line,
+    `<!-- alert-key: <key> -->`, which no rendered page shows. The
+    writer lists the open issues labeled `alert`, takes the newest
+    whose body holds that line as the key's issue, and comments on it
+    with the run and the details; where none is open, it opens one, so
+    the first alert of a key after its issue was closed opens a fresh
+    issue. A `heartbeat` opens nothing.
 -   **Home Assistant's side.** One intake automation, a webhook
     trigger that accepts `POST` from the internet, with one branch on
     the body: it restarts the source's timer when the source has one.
     The webhook id is the whole of Home Assistant's credential; it holds
     no GitHub token. The legacy deploy-failure automation beside it
     is kluster-code's and keeps its own id until that repository's
-    cutover; this repository's `deploy.yml` posts to it too until it
-    calls the producer.
+    cutover.
 -   **alertmanager's post to Home Assistant.** alertmanager's body is
     fixed, so the cluster posts to a second intake automation, a
     webhook trigger that accepts `POST` from the home site alone, where
@@ -2605,15 +2607,12 @@ Of the contract, this repository declares the census
 cluster's side, which `k8s-base` declares with the webhook's id and the
 alerts App's key sealed: alertmanager's receivers and routes, the issue
 receiver, the rules, the scheduled-job rule family among them, and the
-two check-ins. The handler and
-the alert job every ops-repository workflow on a clock ends in are
-that repository's workflows, read as the census says. Home Assistant's
+two check-ins. The alert job every ops-repository workflow on a clock
+ends in is that repository's, read as the census says. Home Assistant's
 side, its intake automations, its timers and their expiry pushes, is
 Home Assistant's own configuration, read in its list of automations
 and entities, and the homelab host's check-in is a script and a unit
-line on the host. Where the ops repository holds no handler, a
-dispatch is accepted and starts nothing, and an alert from CI or from
-the ops repository is a red run and nothing more.
+line on the host.
 
 ## 5. Playbook index
 
@@ -2641,8 +2640,8 @@ route's `envoy_cluster_name`; `CertificateRenewalOverdue`, by the
 certificate's `namespace` and `name`. `EtcdNoLeader` is raised at two
 tiers, told apart by its `tier`, and its `routine` one by the member's
 `node`. A `heartbeat` names a section that says
-what it means. The alerts a workflow raises through
-the dispatch intake name a section of their own document, which
+what it means. The alerts a workflow raises name a section of their
+own document, which
 `tests/test_conventions.py` holds to one that exists.
 
 | Entry | The cluster's alerts it answers |

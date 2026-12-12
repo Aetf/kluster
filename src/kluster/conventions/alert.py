@@ -1,28 +1,21 @@
-"""The alert payload: what every post to the ops repository's dispatch intake carries.
+"""The alert census: the tiers, the playbook, and the fields every alert a workflow raises carries.
 
-An alert raised outside the cluster travels as a `repository_dispatch` into the
-ops repository (cluster/architecture.md §4.3): the event type below, and a
-client payload whose keys are `FIELDS`. Two sides spell it. The posting side
-is, in this repository, the one producer `.github/workflows/alert.yml`, which
-every workflow raising an alert calls rather than posting for itself, and in
-the ops repository, that repository's own workflows. The receiving side is the
-ops repository's dispatch handler. Neither ops-repository side is built;
-operations.md §4 says what of the contract is.
-
-The ops repository's sides are workflows, which no import reaches, so for
-them the module lives here for the reason `conventions.forge`'s logins do:
-they spell it as literals, and the handler's spelling is the ops
-repository's to hold, since nothing here can read it. What reaches the
-producer's post -- the inputs a caller passes, and the variable each arrives
-in -- is held in `tests/test_conventions.py`.
+An alert raised outside the cluster is written by the workflow that raised it
+(cluster/architecture.md §4.3): one issue in the ops repository per `key`,
+which a repeat comments on. In this repository the one writer is the
+producer, `.github/workflows/alert.yml`, which every workflow raising an alert
+calls rather than writing for itself, and whose step builds the issue from
+`FIELDS` (`kluster.scripts.alert`). What reaches that step -- the inputs a
+caller passes, and the variable each arrives in -- is held in
+`tests/test_conventions.py`.
 
 **The cluster's alerts read `Tier` and `Playbook` as definitions**, so that an
-alert alertmanager posts carries the fields a dispatch does, spelled the same
-way (cluster/architecture.md §4.3): `components.monitoring.rules` labels and
-annotates every rule it declares with them, and each row of the scheduled-job
-family in `conventions.schedule` names its playbook by one.
+alert alertmanager posts carries the fields a workflow's alert does, spelled
+the same way (cluster/architecture.md §4.3): `components.monitoring.rules`
+labels and annotates every rule it declares with them, and each row of the
+scheduled-job family in `conventions.schedule` names its playbook by one.
 
-Read qualified -- `conventions.alert.EVENT`, `conventions.alert.Tier` --
+Read qualified -- `conventions.alert.Tier`, `conventions.alert.FIELDS` --
 because the names are common nouns that mean this one thing only while the
 alert stands beside them.
 """
@@ -32,12 +25,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import final
-
-#: The `event_type` of the dispatch, and the one entry of the handler's
-#: `types:` filter. A producer that spells it differently posts a dispatch
-#: GitHub accepts with a `204` and the handler never sees, so it is spelled
-#: here and every other spelling is held to it.
-EVENT = 'kluster-alert'
 
 
 @final
@@ -75,11 +62,11 @@ class Playbook:
     section: str
 
     def __str__(self) -> str:
-        """The form the payload's `playbook` field takes (`FIELDS`)."""
+        """The form an alert's `playbook` field takes (`FIELDS`)."""
         return f'{self.document} §{self.section}'
 
 
-#: The keys of the client payload, every one of them sent on every alert.
+#: The fields of an alert a workflow raises, every one of them on every alert.
 #:
 #: - `source`: the workflow that raised it, as `<repository>/<workflow>`, where
 #:   `<workflow>` is the workflow's file name without the suffix --
@@ -89,8 +76,8 @@ class Playbook:
 #:   unless the workflow raises several distinct alerts and names each.
 #: - `summary`: one line, static, authored with the alert.
 #: - `playbook`: where the response procedure is written, as a document and
-#:   a section -- `docs/framework/ci.md §3.1` -- which the handler renders as a
-#:   link. An alert without one is not shipped (cluster/architecture.md §4.3).
+#:   a section -- `docs/framework/ci.md §3.1`. An alert without one is not
+#:   shipped (cluster/architecture.md §4.3).
 #: - `run`: the URL of the run that raised it.
 #: - `details`: free text, possibly empty -- a commit subject, a probe's
 #:   verdicts. Never a credential, a token or a secret-bearing URL: the issue

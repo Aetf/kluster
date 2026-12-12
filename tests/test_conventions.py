@@ -39,6 +39,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from ipaddress import IPv6Network
 from pathlib import Path
 from typing import Any, NamedTuple, cast
+from urllib.parse import parse_qs, urlsplit
 
 import process_sessions
 import pytest
@@ -2165,18 +2166,17 @@ def test_no_workflow_points_a_command_at_an_operator_stack() -> None:
 
 
 # --------------------------------------------------------------------------
-# The alert payload and its producer.
+# The alert census and its producer.
 # --------------------------------------------------------------------------
-# `conventions.alert` is the payload every alert travels as. The cluster's
+# `conventions.alert` is the census every alert is spelled from. The cluster's
 # rules read `Tier` and `Playbook` from it at run time
-# (`components.monitoring.rules`), and the producer's post builds the dispatch
-# from it (`kluster.scripts.alert`). What no import reaches is the workflow
-# around that post and the reader, the ops repository's dispatch handler,
-# which nothing here can see. So what holds the dispatch's convention on this
-# side is the cases below -- the producer's inputs and what its post step is
-# handed against the census, the post's own source and payload, every
-# workflow that runs on `main` against the rule for calling it, and the
-# credential it mints with against the register's map and the forge.
+# (`components.monitoring.rules`), and the producer's step builds the alert's
+# issue from it (`kluster.scripts.alert`). What no import reaches is the
+# workflow around that step. So what holds the convention on this side is the
+# cases below -- the producer's inputs and what its step is handed against the
+# census, the step's own source and what it writes, every workflow that runs
+# on `main` against the rule for calling it, and the credential it mints with
+# against the register's map and the forge.
 
 #: The reusable workflow every alert in CI goes through, as a caller's
 #: `uses:` names it.
@@ -2199,38 +2199,14 @@ NOT_ON_MAIN = frozenset({'pull_request', 'workflow_call'})
 #: `!contains(...)`, or `always() || ...`.
 ALERT_CONDITION = "always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')"
 
-#: The workflows that run on `main` and do not end in the alert job yet, each
-#: with the reason. An entry is removed by the change that converts its
-#: workflow, and the case below goes red if an entry outlives its reason in
-#: either direction: a workflow that no longer runs on `main`, or one that
-#: already calls the producer.
-NOT_YET_CALLING = {
-    'deploy.yml': (
-        'keeps its `notify-failure` job, which posts to Home Assistant directly, until the ops '
-        "repository's dispatch handler is there to receive the producer's dispatch"
-    ),
-}
-
-#: The condition `deploy.yml`'s `notify-failure` is written with while that
-#: workflow is excused above: after every other job, whatever its result, and
-#: only when one of them failed. It is the path a timed-out apply alerts
-#: through, so it reads `failure` alone, as `ALERT_CONDITION` does -- a
-#: condition that also read `cancelled` would page on every job superseded in
-#: its group. Compared whole, whitespace folded, for the same reason.
-NOTIFY_FAILURE_CONDITION = "always() && contains(needs.*.result, 'failure')"
-
 #: What a job's own bound holds beyond its steps' bounds: the runner's *Set up
 #: job* and *Complete job*, which run under no step's bound (framework/ci.md
 #: §3).
 RUNNER_PHASES_MINUTES = 5
 
-#: How the post step's `env:` fills a variable from an input
+#: How the write step's `env:` fills a variable from an input
 #: (`TIER: ${{ inputs.tier }}`).
 INPUT_IN_ENV = re.compile(r'^\$\{\{\s*inputs\.(\w+)\s*\}\}$')
-#: GitHub's cap on the top-level properties of a dispatch's client payload
-#: (REST API, "Create a repository dispatch event": `client_payload` takes at
-#: most 10). A payload over it is refused outright.
-CLIENT_PAYLOAD_PROPERTIES_LIMIT = 10
 #: A secret as an expression reads it; the names a reusable workflow declares
 #: may carry hyphens, which repository secret names cannot.
 SECRET_IN_AN_EXPRESSION = re.compile(r'\bsecrets\.([A-Za-z0-9_-]+)')
@@ -2272,7 +2248,7 @@ def _producer_step(uses: str | None) -> dict[str, object]:
     """The producer's one step whose `uses:` starts with `uses`, or its one `run:` step for `None`."""
     steps = [
         mapping(step, 'a step')
-        for step in cast('list[object]', workflow_jobs(read_workflow(PRODUCER), 'alert.yml')['dispatch'].get('steps'))
+        for step in cast('list[object]', workflow_jobs(read_workflow(PRODUCER), 'alert.yml')['write'].get('steps'))
     ]
     found = [
         step
@@ -2308,19 +2284,12 @@ def test_every_workflow_that_runs_on_main_ends_in_the_alert_job() -> None:
 
     # A trigger read that stopped matching would empty the set and pass the
     # loop below on nothing. `drift` is in it by its one trigger,
-    # `workflow_dispatch`, which a read of `push` alone would miss.
-    assert 'drift.yml' in running_on_main
-    for name, reason in NOT_YET_CALLING.items():
-        assert name in running_on_main, f'{name} is excused from the alert job but does not run on main: {reason}'
-        calling = [
-            job for job in workflow_jobs(running_on_main[name], name).values() if job.get('uses') == PRODUCER_USES
-        ]
-        assert not calling, f'{name} calls the producer; drop its excuse'
+    # `workflow_dispatch`, which a read of `push` alone would miss; `deploy`
+    # is the merge chain, whose failure is the one a merge leaves silent.
+    assert {'drift.yml', 'deploy.yml'} <= set(running_on_main)
 
     findings: list[str] = []
     for name, workflow in sorted(running_on_main.items()):
-        if name in NOT_YET_CALLING:
-            continue
         jobs = workflow_jobs(workflow, name)
         alert = jobs.get('alert')
         if alert is None:
@@ -2340,11 +2309,10 @@ def test_every_workflow_that_runs_on_main_ends_in_the_alert_job() -> None:
 
 
 def _alerting_job(jobs: dict[str, dict[str, object]]) -> str | None:
-    """The job of a workflow that alerts: the one that needs every other job of it.
+    """The job of a workflow that alerts: the one that needs every other job of it, `alert`.
 
-    `alert` wherever the workflow calls the producer, and `notify-failure` in
-    `deploy.yml` while it is excused. A job that needs nothing is not one,
-    or the one job of a single-job workflow would be.
+    A job that needs nothing is not one, or the one job of a single-job
+    workflow would be.
     """
     found = [name for name, job in jobs.items() if _needs(job) and _needs(job) == set(jobs) - {name}]
     return found[0] if len(found) == 1 else None
@@ -2490,56 +2458,19 @@ def test_every_step_of_a_job_an_alert_reads_is_bounded_inside_its_job() -> None:
     assert findings == [], findings
 
 
-def test_the_excused_deploy_alert_fires_on_a_failure_and_on_nothing_else() -> None:
-    """`notify-failure` needs every other job of `deploy.yml` and reads `failure` alone.
-
-    It is the one alert `ALERT_CONDITION` does not hold, being excused from the
-    producer, and it is the path a timed-out apply alerts through: the `Up`
-    step's bound fails the step and the job, and this condition reads that
-    failure. A job it does not need is one whose failure it cannot see. The
-    case retires with the excuse.
-    """
-    assert 'deploy.yml' in NOT_YET_CALLING, 'deploy.yml calls the producer; retire this case'
-    jobs = workflow_jobs(_workflows_running_on_main()['deploy.yml'], 'deploy.yml')
-    notify = jobs['notify-failure']
-
-    others = set(jobs) - {'notify-failure'}
-    assert _needs(notify) == others, f'notify-failure needs {sorted(_needs(notify))}, not {sorted(others)}'
-    condition = ' '.join(str(notify.get('if', '')).split())
-    assert condition == NOTIFY_FAILURE_CONDITION, f'notify-failure is conditioned {condition!r}'
-
-
-def test_no_workflow_posts_a_dispatch_but_through_the_producer() -> None:
-    """Nothing under `.github/` spells a dispatch: the producer's post is the one place one is made.
-
-    The post builds its dispatch from the census (`kluster.scripts.alert`),
-    so a workflow that posted for itself would be a second spelling of the
-    event type and the payload that nothing here holds, and a dispatch whose
-    event type the handler does not filter for is accepted with a `204` and
-    starts nothing.
-    """
-    spelled = sorted(
-        str(path.relative_to(GITHUB))
-        for path in GITHUB.rglob('*')
-        if path.is_file() and re.search(r'dispatches|event_type', path.read_text())
-    )
-    assert spelled == [], f'a dispatch is spelled outside the producer: {spelled}'
-
-
-def test_the_producer_takes_every_field_but_the_computed_ones_and_hands_each_to_its_post() -> None:
-    """The producer's inputs are the census's fields a caller passes, each handed to the post under its own name.
+def test_the_producer_takes_every_field_but_the_computed_ones_and_hands_each_to_its_step() -> None:
+    """The producer's inputs are the census's fields a caller passes, each handed to the step under its own name.
 
     A caller passes what only it knows -- the tier, the summary, the
-    playbook, a key, details -- and the post fills in the rest from the run.
-    An input the census does not carry is a field the handler never reads.
-    The post reads each field from the variable named for it upper-cased
-    (`kluster.scripts.alert`), so a field the step hands under another name,
-    or fills from another input, reaches the payload empty or as another
+    playbook, a key, details -- and the step fills in the rest from the run.
+    An input the census does not carry is a field the issue never shows.
+    The step reads each field from the variable named for it upper-cased
+    (`kluster.scripts.alert`), so a field the step is handed under another
+    name, or filled from another input, reaches the issue empty or as another
     field's value.
     """
     census = conventions.alert
     assert set(census.COMPUTED) <= set(census.FIELDS)
-    assert len(census.FIELDS) <= CLIENT_PAYLOAD_PROPERTIES_LIMIT
     inputs = mapping(_producer_call().get('inputs'), 'workflow_call inputs')
     assert set(inputs) == set(census.FIELDS) - set(census.COMPUTED)
 
@@ -2553,7 +2484,7 @@ def test_the_producer_takes_every_field_but_the_computed_ones_and_hands_each_to_
 
 
 #: The variables GitHub sets on a step of a run raising an alert, as the
-#: post reads them.
+#: step reads them.
 RUN_ENVIRONMENT = {
     'GITHUB_WORKFLOW_REF': 'Aetf/kluster/.github/workflows/drift.yml@refs/heads/main',
     'GITHUB_SERVER_URL': 'https://github.com',
@@ -2580,39 +2511,147 @@ def test_the_alert_names_the_workflow_file_that_raised_it() -> None:
     assert keyed['run'] == 'https://github.com/Aetf/kluster/actions/runs/42'
 
 
-def test_the_post_sends_the_census_dispatch_to_the_ops_repository() -> None:
-    """One dispatch of the census's event type, into the ops repository, carrying every field."""
+class RecordedForge:
+    """The GitHub API as the alert's step calls it: recorded issues, listed as a query asks, and every write kept.
+
+    A listing answers with the issues whose `state` and labels are the ones
+    its query names, as GitHub's issue listing does, so a query that asked
+    for closed issues as well would be answered with them.
+    """
+
+    def __init__(self, *issues: dict[str, object]) -> None:
+        self.issues = list(issues)
+        self.reads: list[str] = []
+        self.writes: list[tuple[str, dict[str, object]]] = []
+
+    def _listed(self, endpoint: str) -> list[dict[str, object]]:
+        query = parse_qs(urlsplit(endpoint).query)
+        (state,) = query.get('state', ['open'])
+        labels = {label for value in query.get('labels', []) for label in value.split(',') if label}
+        return [
+            issue
+            for issue in self.issues
+            if state in ('all', issue['state'])
+            and labels
+            <= {str(cast('dict[str, object]', label)['name']) for label in cast('list[object]', issue['labels'])}
+        ]
+
+    def __call__(self, method: str, endpoint: str, body: bytes | None) -> str:
+        if body is None:
+            assert method == 'GET', (method, endpoint)
+            self.reads.append(endpoint)
+            # One page, as `gh api --paginate --slurp` hands it: an array of pages.
+            return json.dumps([self._listed(endpoint)])
+        assert method == 'POST', (method, endpoint)
+        self.writes.append((endpoint, cast('dict[str, object]', json.loads(body))))
+        return json.dumps({'number': 900})
+
+
+#: The fields a caller of the producer passes, as its step reads them.
+PASSED = {'TIER': 'routine', 'SUMMARY': 'drift found', 'PLAYBOOK': 'docs/framework/ci.md §3.2'}
+
+
+def _issue(number: int, key: str, state: str = 'open') -> dict[str, object]:
+    """An alert issue as the API lists it, written for `key` by an earlier alert."""
     from kluster.scripts import alert
 
-    posted: list[tuple[str, bytes]] = []
-
-    def post(endpoint: str, body: bytes) -> int:
-        posted.append((endpoint, body))
-        return 0
-
-    assert alert.main({**RUN_ENVIRONMENT, 'TIER': 'routine', 'DETAILS': 'a commit subject'}, post) == 0
-
-    ((endpoint, body),) = posted
-    dispatch = json.loads(body)
-    assert endpoint == f'repos/{conventions.forge.OPS.full_name}/dispatches'
-    assert dispatch['event_type'] == conventions.alert.EVENT
-    assert list(dispatch['client_payload']) == list(conventions.alert.FIELDS)
-    assert (dispatch['client_payload']['tier'], dispatch['client_payload']['details']) == (
-        'routine',
-        'a commit subject',
-    )
+    return {
+        'number': number,
+        'state': state,
+        'body': f'An earlier alert.\n\n{alert.marker(key)}\n',
+        'labels': [{'name': conventions.forge.ALERT.name}],
+    }
 
 
-def test_a_run_whose_workflow_cannot_be_read_posts_nothing(tmp_path: Path) -> None:
-    """A reference the post cannot read is refused by name before anything is posted.
+def test_an_alert_whose_key_has_no_open_issue_opens_one() -> None:
+    """The first alert of a key opens its issue in the ops repository, labeled, and carrying the key's marker.
+
+    The marker is what the next alert of the key finds the issue by, so an
+    issue opened without it is one every repeat opens again; the label is
+    what the listing reads, likewise. Another key's issue and a pull request
+    among the open ones are passed over.
+    """
+    from kluster.scripts import alert
+
+    forge = RecordedForge(_issue(7, 'kluster/checks'), {**_issue(8, 'kluster/drift'), 'pull_request': {}})
+
+    assert alert.main({**RUN_ENVIRONMENT, **PASSED, 'DETAILS': 'a commit subject'}, forge) == 0
+
+    (listed,) = forge.reads
+    assert listed.startswith(f'repos/{conventions.forge.OPS.full_name}/issues?')
+    ((endpoint, issue),) = forge.writes
+    assert endpoint == f'repos/{conventions.forge.OPS.full_name}/issues'
+    assert issue['labels'] == [conventions.forge.ALERT.name]
+    body = str(issue['body'])
+    assert alert.marker('kluster/drift') in body.splitlines()
+    for shown in ('drift found', 'docs/framework/ci.md §3.2', 'https://github.com/Aetf/kluster/actions/runs/42'):
+        assert shown in body, shown
+    assert 'a commit subject' in body
+    assert 'drift found' in str(issue['title'])
+
+
+def test_an_alert_whose_key_has_an_open_issue_comments_on_it() -> None:
+    """A repeat is a comment on the key's open issue, the newest where a race opened two, and opens nothing."""
+    from kluster.scripts import alert
+
+    forge = RecordedForge(_issue(5, 'kluster/drift'), _issue(9, 'kluster/drift'), _issue(12, 'other'))
+
+    assert alert.main({**RUN_ENVIRONMENT, **PASSED}, forge) == 0
+
+    ((endpoint, comment),) = forge.writes
+    assert endpoint == f'repos/{conventions.forge.OPS.full_name}/issues/9/comments'
+    assert 'https://github.com/Aetf/kluster/actions/runs/42' in str(comment['body'])
+
+
+def test_an_alert_whose_key_has_only_a_closed_issue_opens_a_fresh_one() -> None:
+    """A closed issue is never commented on or reopened: the human closed it, and the next alert is news."""
+    from kluster.scripts import alert
+
+    forge = RecordedForge(_issue(5, 'kluster/drift', state='closed'))
+
+    assert alert.main({**RUN_ENVIRONMENT, **PASSED}, forge) == 0
+
+    ((endpoint, _),) = forge.writes
+    assert endpoint == f'repos/{conventions.forge.OPS.full_name}/issues'
+
+
+@pytest.mark.parametrize(
+    'refused',
+    [
+        pytest.param({'TIER': 'urgent'}, id='urgent'),
+        pytest.param({'TIER': 'heartbeat'}, id='heartbeat'),
+        pytest.param({'KEY': 'ends --> early'}, id='comment-end'),
+        *(
+            pytest.param({'KEY': f'two{separator}lines'}, id=f'separator-{ord(separator):x}')
+            for separator in '\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029'
+        ),
+    ],
+)
+def test_an_alert_the_producer_refuses_reads_and_writes_nothing(refused: dict[str, str]) -> None:
+    """A tier other than the producer's, or a key whose marker line could not be found again, fails the step untouched.
+
+    The step exits 1 with the refusal as an error annotation, so the alert
+    job is red, and no call reaches the forge.
+    """
+    from kluster.scripts import alert
+
+    forge = RecordedForge(_issue(5, 'kluster/drift'))
+
+    assert alert.main({**RUN_ENVIRONMENT, **PASSED, **refused}, forge) == 1
+
+    assert (forge.reads, forge.writes) == ([], [])
+
+
+def test_a_run_whose_workflow_cannot_be_read_writes_nothing(tmp_path: Path) -> None:
+    """A reference the step cannot read is refused by name before anything is read or written.
 
     The alert job runs on no pull request, so this case is what runs the
-    producer's post step before a failure on `main` does: its own `run:` line
+    producer's write step before a failure on `main` does: its own `run:` line
     under `bash`, from a tree holding only the paths its checkout fetches, with
     a `PATH` holding only a `python3`. So it holds the path the step names, the
-    paths the checkout fetches, and that the post needs nothing past the
+    paths the checkout fetches, and that the step needs nothing past the
     standard library, `kluster.conventions` and `kluster.lib`. No `gh` is on the `PATH`, so a
-    post reached would fail on that rather than on the reference.
+    call reached would fail on that rather than on the reference.
     """
     checkout = tmp_path / 'checkout'
     fetched = str(mapping(_producer_step('actions/checkout@').get('with'), 'the checkout').get('sparse-checkout'))
@@ -2637,30 +2676,31 @@ def test_a_run_whose_workflow_cannot_be_read_posts_nothing(tmp_path: Path) -> No
     assert "::error::GITHUB_WORKFLOW_REF 'kluster' is not of the form" in done.stdout, done.stdout + done.stderr
 
 
-def test_every_tier_a_caller_passes_is_one_the_census_names() -> None:
-    """A tier outside the census is an alert the handler refuses as malformed.
+def test_every_tier_a_caller_passes_is_the_one_the_producer_writes() -> None:
+    """A tier the producer refuses is a red alert job in place of its issue, at the caller's first failure on `main`.
 
-    It is still delivered -- as an issue about the producer -- but not as the
-    alert it was meant to be, and a spelling like `warning` reads as a
-    perfectly good tier to whoever wrote it.
+    The producer writes one tier (`kluster.scripts.alert.TIER`), so a caller
+    passing another of the census's tiers, or a spelling like `warning` that
+    reads as a perfectly good tier to whoever wrote it, is green here and
+    silent when it matters.
     """
-    from kluster.conventions import alert
+    from kluster.scripts import alert
 
     callers = _producer_callers()
 
     assert 'drift.yml: alert' in callers
     passed = {name: mapping(job.get('with'), f'{name} with:').get('tier') for name, job in callers.items()}
-    unknown = sorted(f'{name} passes {tier!r}' for name, tier in passed.items() if tier not in set(alert.Tier))
-    assert unknown == [], unknown
+    refused = sorted(f'{name} passes {tier!r}' for name, tier in passed.items() if tier != alert.TIER)
+    assert refused == [], refused
 
 
 def test_every_playbook_a_caller_passes_is_a_section_that_exists() -> None:
     """An alert whose playbook does not resolve is an alert shipped without one.
 
     The discipline is that no alert ships without its written procedure
-    (cluster/architecture.md §4.3), and the handler renders the reference as a
-    link into this repository: a file that moved or a section renumbered is a
-    link to nothing at the moment somebody needs it.
+    (cluster/architecture.md §4.3), and the issue names it as a document and a
+    section of this repository: a file that moved or a section renumbered is a
+    reference to nothing at the moment somebody needs it.
     """
     callers = _producer_callers()
 
@@ -2679,7 +2719,7 @@ def test_every_playbook_a_caller_passes_is_a_section_that_exists() -> None:
 
 
 def test_the_secret_the_producer_is_handed_is_the_one_the_map_fills() -> None:
-    """Every caller hands the producer the dispatch App's key, from where the register puts it.
+    """Every caller hands the producer the alerts App's key, from where the register puts it.
 
     The name is a contract between the workflows and the `credentials` slot
     map, and a rename on either side is a mint that fails on an empty key at
@@ -2702,15 +2742,15 @@ def test_the_secret_the_producer_is_handed_is_the_one_the_map_fills() -> None:
         secrets = mapping(job.get('secrets'), f'{name} secrets:')
         assert set(secrets) == declared, f'{name} hands {sorted(secrets)}, the producer declares {sorted(declared)}'
         handed |= {found for value in secrets.values() for found in SECRET_IN_AN_EXPRESSION.findall(str(value))}
-    assert handed == {slots.DISPATCH_APP_KEY}
+    assert handed == {slots.ALERTS_APP_KEY}
 
     filled = [
         target
         for row in slots.ROWS.values()
         for target in row.targets
-        if isinstance(target, Slot) and target.name == slots.DISPATCH_APP_KEY
+        if isinstance(target, Slot) and target.name == slots.ALERTS_APP_KEY
     ]
-    assert filled == [Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=slots.DISPATCH_APP_KEY)]
+    assert filled == [Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=slots.ALERTS_APP_KEY)]
 
 
 def test_the_producer_mints_for_the_ops_repository_with_an_app_installed_there() -> None:
@@ -2720,10 +2760,10 @@ def test_the_producer_mints_for_the_ops_repository_with_an_app_installed_there()
     repositories it is asked for, so a client id whose App is not installed on
     the ops repository is a mint that fails at the first alert. The variable
     is this repository's (the workflow runs here), and the installation that
-    matters is the ops repository's (the dispatch lands there): two rows of
+    matters is the ops repository's (the issue is written there): two rows of
     the forge, which `test_every_mint_here_names_an_app_installed_on_each_repository_it_mints_for`
     holds for every mint here. What this adds is the producer's own: the
-    repository the mint asks for is the one the post sends to, which is the
+    repository the mint asks for is the one the step writes to, which is the
     forge's (`kluster.scripts.alert`), and the permission the mint asks for.
     """
     mint = mapping(_producer_step('actions/create-github-app-token@').get('with'), 'the mint')
@@ -2741,24 +2781,23 @@ def test_the_producer_mints_for_the_ops_repository_with_an_app_installed_there()
 
     assert mint.get('repositories') == conventions.forge.OPS.name
 
-    # What a `repository_dispatch` costs, and nothing else. An absent
-    # permission input is not a narrower token but the widest one: the mint
-    # then asks for every permission the installation has.
+    # What opening an issue and commenting on one costs, and nothing else. An
+    # absent permission input is not a narrower token but the widest one: the
+    # mint then asks for every permission the installation has.
     permissions = {str(key): value for key, value in mint.items() if str(key).startswith(PERMISSION_INPUT)}
-    assert permissions == {f'{PERMISSION_INPUT}contents': 'write'}, permissions
+    assert permissions == {f'{PERMISSION_INPUT}issues': 'write'}, permissions
 
 
 def test_the_alert_label_is_declared_and_on_no_public_repository() -> None:
-    """The label the dispatch handler finds an alert's open issue by is declared, and only where the issues live.
+    """The label the producer finds an alert's open issue by is declared, and only where the issues live.
 
-    The handler lists open issues by this label to find the one an alert's
+    The producer lists open issues by this label to find the one an alert's
     `key` already has, and opens a new one carrying it (operations.md §4).
-    Nothing in this tree reads the label -- the handler is a workflow in the
-    ops repository -- so the census entry is the only thing that makes the
-    `github` stack declare it; a label the handler lists by and nothing
-    declares is an empty list, and every repeat of an alert opens a second
-    issue. It sits on the ops repository and on no public one, because alert
-    issues never live in a public tracker (cluster/architecture.md §4.3).
+    The census entry is the only thing that makes the `github` stack declare
+    it; a label the producer lists by and nothing declares is an empty list,
+    and every repeat of an alert opens a second issue. It sits on the ops
+    repository and on no public one, because alert issues never live in a
+    public tracker (cluster/architecture.md §4.3).
     """
     carrying = [
         repository for repository in conventions.forge.REPOSITORIES if conventions.forge.ALERT in repository.labels

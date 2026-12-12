@@ -1,38 +1,36 @@
 name: alert
 
-# The alert producer (cluster/architecture.md §4.3): one `repository_dispatch`
-# into the ops repository, carrying the payload `conventions/alert.py` spells,
-# and nothing else. CI neither calls Home Assistant nor touches an issue. An
-# alert a workflow raises is `routine`, so its delivery is one issue in the
-# ops repository per `key`, and no push.
+# The alert producer (cluster/architecture.md §4.3): the run that failed writes
+# its own alert issue in the ops repository, as the alerts App. An alert a
+# workflow raises is `routine`, so its delivery is one issue in the ops
+# repository per `key`, a repeat being a comment on it, and no push.
 #
 # **Who calls it is framework/ci.md §3's rule**, not a list, and a test holds
-# every workflow the rule reaches to it and names the ones it still excuses;
-# the same test file holds this file's inputs, and what the post step is
-# handed, to the census.
+# every workflow the rule reaches to it; the same test file holds this file's
+# inputs, and what the write step is handed, to the census.
 #
 # **A reusable workflow rather than a composite action** because the unit a
 # caller adds is a job -- `needs` on everything, one condition, no runner of
 # its own to repeat -- and a job-level `uses:` is exactly that. Inside a called
 # workflow the `github` context is the caller's, so the workflow reference
-# and the run the post reads name the run that failed, not this one.
+# and the run the issue names are the run that failed, not this one.
 #
-# **The token is the dispatch App's**, minted per run from the
-# `DISPATCH_APP_PRIVATE_KEY` repository secret the caller hands in and the
-# App's client id in the `DISPATCH_APP_CLIENT_ID` repository variable, which
+# **The token is the alerts App's**, minted per run from the
+# `ALERTS_APP_PRIVATE_KEY` repository secret the caller hands in and the
+# App's client id in the `ALERTS_APP_CLIENT_ID` repository variable, which
 # the `github` stack declares from `conventions/forge.py` (credentials.md §3).
-# `repository_dispatch` costs `contents: write` on the target -- GitHub offers
-# no narrower permission for it -- so the mint asks for that and nothing else,
-# scoped to the ops repository alone; the action revokes the token when the
-# job ends. A missing key or client id fails the mint by name, and the job is
-# red: a producer that cannot reach the handler is a finding, not a warning.
+# The App holds Issues read and write and nothing else, installed on the ops
+# repository alone, and the mint asks for `issues: write` on that repository
+# and nothing else; the action revokes the token when the job ends. A missing
+# key or client id fails the mint by name, and the job is red: a producer
+# that cannot write its issue is a finding, not a warning.
 #
-# **The post is `kluster.scripts.alert`**, which builds the payload from
+# **The write is `kluster.scripts.alert`**, which builds the issue from
 # `conventions.alert` and says where each field comes from. It is run by path
-# from a sparse checkout of `src/kluster`, under the runner's own `python3`:
-# the job has no environment of this project's. Every input reaches it
-# through `env:`, never by `${{ }}` inside `run:`, so a summary or a commit
-# subject cannot break out into the shell.
+# from a sparse checkout of `src/kluster`, under the runner's own `python3`
+# and `gh`: the job has no environment of this project's. Every input reaches
+# it through `env:`, never by `${{ }}` inside `run:`, so a summary or a
+# commit subject cannot break out into the shell.
 
 on:
   workflow_call:
@@ -60,17 +58,17 @@ on:
         required: false
         default: ''
     secrets:
-      dispatch-app-private-key:
-        description: The dispatch App's private key.
+      alerts-app-private-key:
+        description: The alerts App's private key.
         required: true
 
-# The workflow's own token reads the checkout and nothing else; the dispatch
-# is the App token's.
+# The workflow's own token reads the checkout and nothing else; the issue is
+# the App token's.
 permissions:
   contents: read
 
 jobs:
-  dispatch:
+  write:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -81,13 +79,13 @@ jobs:
       - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         id: app-token
         with:
-          client-id: ${{ vars.DISPATCH_APP_CLIENT_ID }}
-          private-key: ${{ secrets.dispatch-app-private-key }}
+          client-id: ${{ vars.ALERTS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.alerts-app-private-key }}
           owner: ${{ github.repository_owner }}
           repositories: kluster-ops
-          permission-contents: write
+          permission-issues: write
 
-      - name: Post the alert to the ops repository
+      - name: Write the alert to its issue in the ops repository
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TIER: ${{ inputs.tier }}
