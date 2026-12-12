@@ -276,3 +276,12 @@ HOME_ASSISTANT_PORT = 8123
 #: (`URL_WEBHOOK_PATH` of Home Assistant's `webhook` component). The id is the
 #: secret part; the rest is this.
 HOME_ASSISTANT_WEBHOOK_PATH = '/api/webhook/'
+
+#: The UPS's network management card, on the server LAN. Its interface is
+#: HTTPS on 443, on a certificate the card signs itself, and its name is
+#: answered by a relay to its IPv4 address (rfc-008 §4.1). It takes that
+#: address by DHCP, so the controller's fixed-IP reservation for its MAC holds
+#: it, a row of the gateway's census (physical/gateway.md §4.2 rule 8). The
+#: card forms its ULA on the server LAN by EUI-64 of the same MAC, which is
+#: what the type requires.
+UPS_CARD = SiteHost(network=SERVER_LAN, v4=IPv4Address('192.168.80.63'), mac='00:c0:b7:dc:4a:a0')

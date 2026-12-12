@@ -214,6 +214,7 @@ VERSIONS_CONFIG = {
     'versions:image-webdav': f'registry.example.invalid/dufs:v9.35.0@sha256:{"b" * 32}{"2" * 32}',
     'versions:image-stdiscosrv': f'registry.example.invalid/discosrv:9.36.0@sha256:{"c" * 32}{"2" * 32}',
     'versions:image-hath': f'registry.example.invalid/hath:9.39.0@sha256:{"f" * 32}{"4" * 32}',
+    'versions:image-device-relay': f'registry.example.invalid/socat:9.40.0@sha256:{"a" * 32}{"5" * 32}',
     'versions:manifest-gateway-api': json.dumps(
         {
             'repository': 'example/gateway-api',

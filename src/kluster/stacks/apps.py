@@ -35,7 +35,9 @@ and the discovery server (rfc-008 §5.3). hath serves from the cluster, wired
 at its stage (rfc-008 §5.4), `HATH_STAGE`: the final pass of its cache's seed,
 which the apply waits for, and its client at one replica, started behind it.
 The stage, the seed and the NAS claim it copies from, the migration's layer of
-hath's component, are declared until hath's cut. An application that
+hath's component, are declared until hath's cut. Wave B's applications that
+need no stop are wired ahead of the rest of the wave (rfc-008 §5.5): a relay for
+each row of the census that names a device (`DEVICES`), and the doors. An application that
 signs in through the portal is handed its client of
 `conventions.sso.CLIENTS`, which is named after it as its row of
 `conventions.routes.EXPOSURES` is, and the portal's issuer; the blog is
@@ -71,6 +73,8 @@ from kluster import conventions
 from kluster.components.apps import Fronts, authelia, exim, hath, matrix, splitpro, syncthing
 from kluster.components.apps.authelia import Authelia
 from kluster.components.apps.blog import blog
+from kluster.components.apps.device import DeviceRelay
+from kluster.components.apps.doors import doors
 from kluster.components.apps.exim import Exim
 from kluster.components.apps.exposure import published_once
 from kluster.components.apps.hath import Hath, Stage
@@ -98,6 +102,12 @@ SYNCTHING = 'syncthing'
 WEBDAV = 'webdav'
 STDISCOSRV = 'stdiscosrv'
 HATH = 'hath'
+DOORS = 'doors'
+
+#: The applications that are a device at home, each answered by a relay to it
+#: (`DeviceRelay`): every exposure of the census that names a device. Today
+#: they are Home Assistant's, the UPS card's and thread-dashboard's.
+DEVICES = tuple(key for key, exposure in conventions.routes.EXPOSURES.items() if exposure.device is not None)
 
 #: hath's stage, the migration's layer of its component, declared with the seed
 #: and the NAS claim until hath's cut: the final pass, which copies the legacy
@@ -148,7 +158,7 @@ async def main() -> None:
     exposures = conventions.routes.EXPOSURES
     published_once(
         exposures[application]
-        for application in (AUTHELIA, BLOG, SPLITPRO, MATRIX, SYNCTHING, WEBDAV, STDISCOSRV, HATH)
+        for application in (AUTHELIA, BLOG, SPLITPRO, MATRIX, SYNCTHING, WEBDAV, STDISCOSRV, HATH, DOORS, *DEVICES)
     )
     issuer = conventions.sso.issuer(exposures[AUTHELIA])
     (discovery,) = exposures[STDISCOSRV].ports
@@ -179,7 +189,7 @@ async def main() -> None:
         ),
         blog(
             exposure=exposures[BLOG],
-            matrix=_client(MATRIX),
+            matrix=conventions.sso.client_of(MATRIX),
             image=versions.image['static-site'],
             sync=versions.image['static-site-git-sync'],
             fronts=fronts,
@@ -188,7 +198,7 @@ async def main() -> None:
         SplitPro(
             SPLITPRO,
             exposure=exposures[SPLITPRO],
-            client=_client(SPLITPRO),
+            client=conventions.sso.client_of(SPLITPRO),
             issuer=issuer,
             image=versions.image['splitpro'],
             database_image=versions.image['splitpro-database'],
@@ -203,7 +213,7 @@ async def main() -> None:
         Matrix(
             MATRIX,
             exposure=exposures[MATRIX],
-            client=_client(MATRIX),
+            client=conventions.sso.client_of(MATRIX),
             issuer=issuer,
             image=versions.image['matrix'],
             oidc=sealed_ciphertext(matrix.OIDC, sealed),
@@ -251,15 +261,20 @@ async def main() -> None:
             fronts=fronts,
             opts=opts,
         ),
+        doors(exposure=exposures[DOORS], image=versions.image['static-site'], fronts=fronts, opts=opts),
+        *(
+            DeviceRelay(
+                device,
+                exposure=exposures[device],
+                image=versions.image['device-relay'],
+                fronts=fronts,
+                opts=opts,
+            )
+            for device in DEVICES
+        ),
     ]
     if any(uses_gpu(component) for component in wired):
         _ = GpuCanary(GPU_CANARY, image=versions.image[GPU_CANARY], opts=opts)
-
-
-def _client(application: str) -> conventions.sso.Client:
-    """The census's client of `application`, which is named after the application (`conventions.sso`)."""
-    (client,) = [client for client in conventions.sso.CLIENTS if client.name == application]
-    return client
 
 
 def _writer_key(

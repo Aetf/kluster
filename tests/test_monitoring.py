@@ -189,8 +189,10 @@ async def declare(
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='applied')
 async def applied_fixture() -> Run:
-    """The stack as its file holds it: every sealed value it declares sealed in, the webhook among them."""
-    return await declare()
+    """The program as it stands, Grafana's roll and client its own, with the stack as its file holds it: every sealed value it declares sealed in, the webhook among them."""
+    from kluster.stacks import k8s_base
+
+    return await declare(routes=k8s_base.GRAFANA_ROUTES, client=k8s_base.GRAFANA_SSO_CLIENT)
 
 
 def _values(run: Run) -> dict[str, Any]:

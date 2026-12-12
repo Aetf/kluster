@@ -252,7 +252,6 @@ GRAFANA_CLIENT = SealedValue(
     keys=('oauth_client_id', 'oauth_client_secret'),
     stack=STACK_NAMES.k8s_base,
     sealed_by=SealingCommand('grafana-client', 'record'),
-    unread="Grafana's sign-in, which the monitoring component does not configure yet (declarative/workloads.md §4)",
 )
 
 #: The OCI API key the pull of OCI's series signs with: its own user's, whose
