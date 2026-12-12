@@ -8,7 +8,7 @@ from exposure_fronts import FRONTS
 
 from kluster import conventions
 from kluster.components.apps import hath as hath_app
-from kluster.components.apps.hath import Hath, Stage
+from kluster.components.apps.hath import Hath
 from kluster.conventions.routes import Dedicated, Exposure, Port
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
@@ -18,8 +18,6 @@ from putils import Component
 SERVE = Port('hh-serve', 60123, conventions.Transports.TCP, internet=Dedicated())
 CLIENT = Exposure(ports=(SERVE,))
 
-FINAL = Stage('a-final-pass', final=True)
-
 IMAGE = ImagePin('registry.example.invalid/hath', 'v9.9.9', f'sha256:{"5" * 64}')
 #: Ciphertext of each key of the ported Secret, which names the key.
 CIPHERTEXT_DATA = {key: f'sealed-{key}' for key in hath_app.PORTED.keys}
@@ -27,5 +25,5 @@ CIPHERTEXT = Ciphertext(hath_app.PORTED, CIPHERTEXT_DATA)
 
 
 def declared() -> Sequence[Component]:
-    """The client at its final stage, for the run that declares every application component (`test_apps_placement.py`)."""
-    return (Hath('hath', exposure=CLIENT, image=IMAGE, login=CIPHERTEXT, stage=FINAL, fronts=FRONTS),)
+    """The client, for the run that declares every application component (`test_apps_placement.py`)."""
+    return (Hath('hath', exposure=CLIENT, image=IMAGE, login=CIPHERTEXT, fronts=FRONTS),)
