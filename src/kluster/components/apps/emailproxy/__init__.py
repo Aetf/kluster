@@ -73,7 +73,12 @@ from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Legacy,
+    LegacyNode,
+    Memory,
     PortedSecret,
+    Resources,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -136,6 +141,38 @@ USER = 65532
 _CACHE_SIZE = 1
 
 _TEMPLATE = 'templates/emailproxy.config.j2'
+
+#: The proxy's resources: an estimate until its wave's soak reads it here
+#: (cluster/migration.md §0 rule 7), which cites the legacy proxy for the shape
+#: of its need. That proxy ran with no limit, on the homelab node throughout,
+#: where `kube_pod_info` places it across the window, so its readings are its
+#: own: a working set of 32.1 MiB on average and 58 MiB at its peak, and CPU
+#: that stays near a millicore, 0.0031 cores at its highest five-minute rate,
+#: in cores of the homelab's i9 (cluster/nodes.md §4.4). With no limit of its
+#: own, what killed it for memory was the node's OOM killer, so the kill shows
+#: the host's pressure, not the proxy's need. The memory request is what it
+#: runs at, its mean working set rounded up, and the memory limit an estimate
+#: above the peak (cluster/nodes.md §4.4); the CPU request is that section's
+#: floor of 10m, above its 99th percentile of 1.2m. The CPU limit stands well
+#: above the peak, since with no limit no throttled share shows a burst that a
+#: five-minute rate averages away, such as the TLS handshakes of a client's
+#: connection and of the proxy's own to Gmail.
+_RESOURCES = Resources(
+    Memory(request=40, limit=128),
+    Cpu(request=10, limit=200),
+    Legacy(
+        declared='`emailproxy/emailproxy`: requests cpu 5m, memory 48Mi; no limits',
+        working_set=58.0,
+        cpu=0.0031,
+        throttled=None,
+        # At least one: kube-state-metrics reads `OOMKilled` as the
+        # container's last terminated reason, a gauge that counts no kills.
+        kills=1,
+        node=LegacyNode.HOMELAB,
+        window='the 56 days to 2026-12-12 05:45Z for the working set, the last 30 of them for CPU and kills',
+        source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
+    ),
+)
 
 
 def _port(exposure: Exposure) -> Port:
@@ -296,10 +333,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
                             name='authorization', container_port=AUTHORIZATION_PORT, protocol='TCP'
                         ),
                     ],
-                    resources=k8s.core.v1.ResourceRequirementsArgs(
-                        requests={'cpu': '5m', 'memory': '48Mi'},
-                        limits={'cpu': '200m', 'memory': '128Mi'},
-                    ),
+                    resources=_RESOURCES.requirements(),
                     security_context=restricted_container(),
                     volume_mounts=[
                         k8s.core.v1.VolumeMountArgs(name='config', mount_path=str(config_file.parent), read_only=True),

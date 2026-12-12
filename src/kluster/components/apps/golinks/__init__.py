@@ -40,6 +40,11 @@ from kluster.conventions.routes import Bare, Exposure, Proxied, Route
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Legacy,
+    LegacyNode,
+    Memory,
+    Resources,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -77,6 +82,39 @@ _ROUTES = 'routes.db'
 #: The claim of the store, in GiB, the least a claim takes: the links run to
 #: kilobytes.
 _DATA_SIZE = 1
+
+#: The service's resources: an estimate until its wave's soak reads it here
+#: (cluster/migration.md §0 rule 7), which cites the legacy service for the
+#: shape of its need. That service ran with no limit, on the homelab node
+#: throughout, where `kube_pod_info` places it across the window, so its
+#: readings are its own: a working set of 20.7 MiB on average and 37 MiB at
+#: its peak, and CPU that idles at a fraction of a millicore and rises on rare
+#: occasions to 0.027 cores at its highest five-minute rate, in cores of the
+#: homelab's i9 (cluster/nodes.md §4.4). With no limit of its own, what killed
+#: it for memory was the node's OOM killer, so the kill shows the host's
+#: pressure, not the service's need. The memory request is what it runs at,
+#: its mean working set rounded up, and the memory limit an estimate above the
+#: peak (cluster/nodes.md §4.4); the CPU request is that section's floor of
+#: 10m, above its 99th percentile of 0.2m. The CPU limit stands well above the
+#: peak, since with no limit no throttled share shows a burst that a
+#: five-minute rate averages away.
+_RESOURCES = Resources(
+    Memory(request=24, limit=128),
+    Cpu(request=10, limit=200),
+    Legacy(
+        declared='`golinks/golinks`: requests cpu 5m, memory 32Mi; no limits',
+        working_set=37.0,
+        cpu=0.0269,
+        throttled=None,
+        # At least one, on or before 2026-11-12: kube-state-metrics reads
+        # `OOMKilled` as the container's last terminated reason, a gauge that
+        # counts no kills, and it was already set where the 30 days open.
+        kills=1,
+        node=LegacyNode.HOMELAB,
+        window='the 56 days to 2026-12-12 05:45Z for the working set, the last 30 of them for CPU; the kill is no later than the day those 30 open',
+        source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
+    ),
+)
 
 
 def _route(exposure: Exposure) -> Route:
@@ -183,10 +221,7 @@ class Golinks(Component, pulumi_type='kluster:apps:Golinks'):
                                 ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
                                 readiness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10),
                                 liveness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=60),
-                                resources=k8s.core.v1.ResourceRequirementsArgs(
-                                    requests={'cpu': '5m', 'memory': '32Mi'},
-                                    limits={'cpu': '200m', 'memory': '128Mi'},
-                                ),
+                                resources=_RESOURCES.requirements(),
                                 security_context=restricted_container(),
                                 volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA)],
                             )
