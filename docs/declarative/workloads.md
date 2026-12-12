@@ -642,10 +642,11 @@ its legacy namespace's name wherever a ciphertext is ported into it, as
 the mail relay does; every other namespace is named after the
 application it holds (`conventions.backup.BACKED_NAMESPACES`). Where the
 namespace changes, the value is sealed afresh against the cluster's own
-key. These are per-application secrets, which
-the program enumerates and the register does not (credentials.md §1,
-rule 8), but for one whose loss loses stored data, which that rule makes
-a register row.
+key. A value sealed afresh is a register row, and a row of
+`conventions.sealed` naming the `credentials` command that seals it; a
+ported one is a per-application secret the program enumerates and the
+register does not, but for one whose loss loses stored data, which
+credentials.md §1 rule 8 makes a register row too.
 
 Two quiet straight-ports, on record so they aren't forgotten: **exim**
 (the MTA relay behind immich/splitpro outbound mail — a plain small

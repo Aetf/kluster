@@ -71,7 +71,9 @@ taken alone, and refused outside the alphabet Home Assistant draws ids from
 (`WEBHOOK_ID`), a whole URL among them, since the cluster composes the URL
 around the id; and the mail relay's DKIM key is not made here at all but
 carried from the legacy cluster, and refused where its public half is not
-the one the `dns` stack publishes. One that nothing outside makes is drawn
+the one the `dns` stack publishes. Grafana's client is carried too, its
+identifier and its secret piped in together as the legacy Secret's whole
+data (`secret_data`). One that nothing outside makes is drawn
 (`SEALED_DRAWS`): `generate` draws it in the form its consumer takes and
 seals it, so no person types or holds it, and running it again is the
 rotation. qBittorrent's API key is one.
@@ -94,6 +96,7 @@ from __future__ import annotations
 import base64
 import getpass
 import hashlib
+import json
 import logging
 import re
 import secrets
@@ -101,7 +104,7 @@ import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar
+from typing import ClassVar, cast
 
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
@@ -165,7 +168,8 @@ class Field:
     name: str
     #: The key it is delivered under: for a device row, the Pulumi config key,
     #: which the slot map imports so the map and the push cannot name
-    #: different keys; for a sealed row, the data key of its sealed value.
+    #: different keys; for a sealed row, the data key of its sealed value, or
+    #: the key its record's `unpack` reads it by.
     key: str
     #: What to ask for, in the operator's words.
     describes: str
@@ -505,8 +509,8 @@ def seal(device: Device, *, stack: pulumi_config.Stack, sealer: sealing.Sealer) 
 class SealedRecord:
     """One §3 row this system does not produce, whose only delivery is a value sealed to the cluster.
 
-    A person makes it in a console, or it is carried from the legacy cluster,
-    which generated it; `made` and `taken` say which. No stack's configuration
+    A person makes it in a console, or it is carried from the legacy cluster;
+    `made` and `taken` say which. No stack's configuration
     holds it as a secret: its one consumer is in the cluster, so the seal is
     the whole of the delivery, written where the stack its sealed value names
     reads it.
@@ -522,7 +526,8 @@ class SealedRecord:
     register: str
     title: str
     console: str
-    #: Each field is sealed under its `key`, a data key of `sealed`.
+    #: Each field is sealed under its `key`, a data key of `sealed`, unless
+    #: `unpack` says otherwise.
     fields: tuple[Field, ...]
     sealed: conventions.sealed.SealedValue
     #: How the value comes to exist, for the command's help.
@@ -534,6 +539,10 @@ class SealedRecord:
     #: Checks the values, by data key, before anything is sealed, refusing
     #: what the row must not carry; a refusal leaves the stack as it was.
     verify: Callable[[Mapping[str, str]], None] | None = None
+    #: Turns what the fields took, by field key, into the sealed value's data,
+    #: by data key, refusing what does not unpack: for a row whose values
+    #: arrive together as one field. None seals each field under its own key.
+    unpack: Callable[[Mapping[str, str]], Mapping[str, str]] | None = None
 
 
 #: The ids this command takes: the URL-safe alphabet Home Assistant draws a
@@ -612,6 +621,46 @@ def _spki_digest(der: bytes) -> str:
     return hashlib.sha256(der).hexdigest()
 
 
+def secret_data(field: str) -> Callable[[Mapping[str, str]], dict[str, str]]:
+    """A `SealedRecord.unpack` reading the value at `field` as a Secret's data, as `kubectl` prints it.
+
+    That is what `kubectl get secret -o jsonpath='{.data}'` writes: a JSON
+    object of each data key to its value in base64. Each value is decoded
+    and stripped of surrounding whitespace, and the data keys are kept as
+    the Secret holds them, which the seal then
+    holds to the row's own (`sealing.Sealer.seal`). Anything that is not such
+    an object, a value that is not base64 of text, and a value that decodes
+    to nothing are refused before anything is sealed. A refusal names a data
+    key at most, and never a value.
+    """
+
+    def unpack(values: Mapping[str, str]) -> dict[str, str]:
+        try:
+            parsed = json.loads(values[field])
+        except json.JSONDecodeError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            raise pulumi_config.SlotRefused(
+                f"{field} is not a Secret's data as kubectl prints it, a JSON object, so nothing was sealed"
+            )
+        data: dict[str, str] = {}
+        for key, encoded in cast('dict[str, object]', parsed).items():
+            try:
+                if not isinstance(encoded, str):
+                    raise ValueError(key)
+                # A value outside the alphabet, and bytes that are not
+                # UTF-8, are both `ValueError`s.
+                value = base64.b64decode(encoded, validate=True).decode().strip()
+            except ValueError:
+                raise pulumi_config.SlotRefused(f'{key} is not base64 of text, so nothing was sealed') from None
+            if not value:
+                raise pulumi_config.SlotRefused(f'{key} is empty, so nothing was sealed')
+            data[key] = value
+        return data
+
+    return unpack
+
+
 #: The rows whose delivery is a seal alone, by member.
 SEALED_RECORDS: dict[str, SealedRecord] = {
     record.member: record
@@ -661,6 +710,33 @@ SEALED_RECORDS: dict[str, SealedRecord] = {
                 'published beside `k8s` before any mail is signed with it.'
             ),
             verify=matches_published_dkim(conventions.DKIM_K8S, key='tls.key'),
+        ),
+        SealedRecord(
+            member='grafana-client',
+            register='Grafana OIDC client',
+            title="Grafana's client identifier and secret",
+            console=(
+                'The legacy cluster holds them: the Secret prometheus-grafana-oauth in\n'
+                '  mon, which the legacy Grafana signs in through the portal with. Both\n'
+                '  piped straight from it as its data, so neither touches a file or a\n'
+                '  terminal:\n'
+                '    kubectl --context <legacy> -n mon get secret prometheus-grafana-oauth \\\n'
+                "      -o jsonpath='{.data}' | credentials derived grafana-client record\n"
+                '  Once, from main, after k8s-base runs the sealed-secrets controller and\n'
+                "  before the merge that configures Grafana's sign-in. Data that is not\n"
+                '  both keys, or a key that decodes to nothing, is refused before\n'
+                '  anything is sealed.'
+            ),
+            fields=(Field('data', 'data', "the Secret's data in the JSON kubectl prints", multiline=True),),
+            sealed=conventions.sealed.GRAFANA_CLIENT,
+            made='carried from the legacy cluster, where the legacy Grafana signs in as the same client',
+            taken='piped in',
+            rotation=(
+                "Rotating it is a new secret in the portal's registration of the client, and this command again "
+                'with --data-file naming a file of the same JSON the pipe carries: each data key to its new value '
+                'in base64.'
+            ),
+            unpack=secret_data('data'),
         ),
     )
 }
@@ -760,6 +836,8 @@ def record_sealed(
         log.warning('  %s', line)
     values = _collect(record.title, record.fields, given, prompt)
     data = {field.key: value for field, value in values.items()}
+    if record.unpack is not None:
+        data = record.unpack(data)
     if record.verify is not None:
         record.verify(data)
     sealer.deliver(record.sealed, data)
@@ -871,4 +949,5 @@ __all__ = (
     'qbittorrent_api_key',
     'record_sealed',
     'seal',
+    'secret_data',
 )
