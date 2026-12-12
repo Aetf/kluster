@@ -465,19 +465,21 @@
       groupSlug: 'victoriametrics',
     },
     {
-      // The log store's VictoriaLogs, out of the in-cluster group and into
-      // one of its own: VictoriaLogs releases apart from VictoriaMetrics and
-      // from the stack chart, which pins nothing of it, so its pull request
+      // The log store's VictoriaLogs and its agents' vlagent, out of the
+      // in-cluster group and into one of their own: VictoriaLogs releases the
+      // two together, apart from VictoriaMetrics and from the stack chart,
+      // which pins nothing of them, so their pull request moves both and
       // waits on no other pin and holds back none.
       //
       // Position is load-bearing, as for the Cilium rule: this sits *after*
-      // the in-cluster rule, which matches the same pin by file and data
+      // the in-cluster rule, which matches the same pins by file and data
       // source, so its group wins.
       matchFileNames: [
         'Pulumi.yaml',
       ],
       matchDepNames: [
         'docker.io/victoriametrics/victoria-logs',
+        'docker.io/victoriametrics/vlagent',
       ],
       groupName: 'victorialogs',
       groupSlug: 'victorialogs',

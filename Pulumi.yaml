@@ -92,11 +92,12 @@ config:
   # copies, posting the store's snapshot key from its file: curl's image, for
   # as long as the snapshot layer of `components/monitoring/stores.py` stands.
   versions:image-metrics-snapshot: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
-  # The log store (`components/monitoring/logs.py`), which the operator would
-  # otherwise run at its own default release. VictoriaLogs releases apart from
-  # VictoriaMetrics, so it travels in a renovate group of its own. The digest
-  # is the image index's.
+  # The log store and its agents (`components/monitoring/logs.py`), which the
+  # operator would otherwise run at its own default releases. VictoriaLogs
+  # releases the two together and apart from VictoriaMetrics, so they travel in
+  # a renovate group of their own. Each digest is the image index's.
   versions:image-logs-store: docker.io/victoriametrics/victoria-logs:v1.55.0@sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
+  versions:image-logs-agent: docker.io/victoriametrics/vlagent:v1.55.0@sha256:8a021af6e46f9fda22d3c7b7152617ef4c55cccd34c855735697083cd9d52e5d
   # The runtime the pull of OCI's volume and VNIC series runs in: the interpreter
   # and the `oci` SDK, built by this repository (`docker/oci-sdk.conf`), with
   # the program a ConfigMap of the monitoring component's. The digest is the

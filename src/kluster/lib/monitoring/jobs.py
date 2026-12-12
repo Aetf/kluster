@@ -18,6 +18,7 @@ __all__ = (
     'ETCD_JOB',
     'KUBELET_JOB',
     'KUBE_STATE_METRICS_JOB',
+    'LOG_AGENT_JOB',
     'LOG_STORE_JOB',
     'NODE_EXPORTER_JOB',
     'SCRAPE_INTERVAL',
@@ -81,3 +82,10 @@ AUTHELIA_JOB = 'authelia'
 #: `internal/controller/operator/factory/vmscrapes/` at operator v0.74.0),
 #: which it names after the store's object.
 LOG_STORE_JOB = 'log-store'
+
+#: The `job` the log agents' own series carry, which their scrape writes
+#: (`components.monitoring.logs`). Stated, because the operator's default is
+#: the namespace and the name of the pod scrape it declares
+#: (`podscrape.go` L150-153 of
+#: `internal/controller/operator/factory/vmscrapes/` at operator v0.74.0).
+LOG_AGENT_JOB = 'log-agent'

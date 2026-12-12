@@ -1,4 +1,10 @@
-"""The log store: one VictoriaLogs, a `VLSingle` of the operator the stack chart installs, keeping each line it is sent for a month.
+"""The log store and its agents: one VictoriaLogs, a `VLSingle`, keeping for a month each line an agent on every node sends it.
+
+**What it holds to** is the requirement of declarative/cluster-infra.md §1
+item 6: a line a container writes to its output is readable for 31 days
+after it is written, whatever became of its pod or its run, from one place
+and by time span. Both pieces are resources of the operator the stack chart
+installs.
 
 **The store** is a free pod on a `local-path` claim of `SIZE_GIB`, as the
 metrics stores are (`stores`): the claim binds on the node the store is first
@@ -46,7 +52,9 @@ cilium component leaves both at their defaults, off
 ([`layer3.rst` L354-357 and L466-468](https://github.com/cilium/cilium/blob/v1.20.4/Documentation/security/policy/layer3.rst#L354-L357)).
 
 **Its scrape** is the one the operator declares for a `VLSingle`, at the
-store's Service, under a stated job (`LOG_STORE_JOB`).
+store's Service, under a stated job (`LOG_STORE_JOB`), and it keeps the
+store's counters of the lines it was sent and did not keep alone
+(`STORE_DROPPED`), the series `LogsDropped` reads (`rules`).
 
 **It is backed up nowhere.** What it holds is a diagnostic's keep: a store
 whose node is lost stays pending until its claim is deleted
@@ -58,6 +66,72 @@ operator v0.74.0) and leaves that reference in place when the object is
 deleted (`factory/finalize/vlsingle.go` L42-43 there), so Kubernetes deletes
 the claim with the object, and `local-path` its directory. A delete or a
 replacement of the object takes every line the store holds.
+
+**The agents** are one `VLAgent` with its Kubernetes collector, which the
+operator runs as a DaemonSet (`agent_spec`): on each node a `vlagent` reads
+the file the kubelet writes of each run of each container of each pod the
+node runs, init containers' among them, and sends every line to the store,
+at the time the runtime stamped on it, or at a JSON line's own time field
+where one parses. It learns of each run from the API server, and its
+release is a pin of its own beside the store's.
+
+-   **Its position and its buffer are on the node's disk**, in the host
+    directory the operator gives a collector, `/var/lib/vlagent-data`
+    (`vlagent.go` L35-36 and L369-382 of
+    `internal/controller/operator/factory/vlagent/` at operator v0.74.0),
+    so both outlive the agent's pod. The position is a file of what each
+    container's file has been read to, so a restarted agent goes on from
+    there; the buffer holds what the store has not taken, bounded at
+    `BUFFER_GIB` (`remoteWrite.maxDiskUsagePerURL`), past which the agent
+    drops its oldest lines (`docs/victorialogs/vlagent.md` L67-74 at
+    VictoriaLogs v1.55.0). Nothing deletes the directory but the loss of its
+    node's disk.
+-   **What it reads**: the operator mounts the host's `/var/log` and
+    `/var/lib` read-only beside that directory (`vlagent.go` L337-365
+    there), and the image's Dockerfile names no user, so the agent runs as
+    root, which the files of every pod are readable by,
+    and the pods' mounted Secrets with them
+    (`app/vlagent/multiarch/Dockerfile` at VictoriaLogs v1.55.0). That is
+    the monitoring namespace's `privileged` level, which the node
+    exporter's host paths already need, and it is accepted under
+    threat-model.md §4 on its second clause: the actor is a poisoned
+    release (§2.5), and the operator from the same publisher already holds
+    every Secret of the cluster through its `ClusterRole`.
+-   **It takes no lines but its collector's**: `-insert.disable` turns off
+    the ingestion handlers the agent otherwise serves on its port, which
+    would relay into the store whatever any pod that reaches the port
+    pushes, under any pod's name. The collector hands its rows to the
+    agent's remote write directly, not through those handlers
+    (`app/vlagent/kubernetescollector/collector.go` L199 and
+    `app/vlinsert/main.go` L25 at VictoriaLogs v1.55.0), and the port still
+    serves the agent's health and metrics.
+-   **It writes to the node's system disk**, so its pod runs in the blockio
+    class `conventions.ETCD_DISK_WRITER`, as a pod that writes to a
+    `local-path` claim does (cluster/nodes.md §1.2 rule 5), and at the class
+    per-node agents run at (`conventions.NODE_AGENT_PRIORITY_CLASS`), since
+    its DaemonSet keeps it on the node it serves.
+-   **It reaches the store as its own pod**: the store's policy admits the
+    namespace's pods carrying `AGENT_LABELS`, and an agent on another node
+    arrives with its identity, which Cilium carries in the tunnel's header
+    under the cluster's tunnel routing
+    ([`routing.rst` L63-67](https://github.com/cilium/cilium/blob/v1.20.4/Documentation/network/concepts/routing.rst#L63-L67)).
+-   **Its scrape** is the pod scrape the operator declares for a `VLAgent`,
+    under a stated job (`LOG_AGENT_JOB`), each series labeled with the node
+    its agent runs on, keeping the agent's counters of the lines it read and
+    did not deliver alone (`AGENT_DROPPED`), the series `LogsDropped` reads.
+
+**While the store is away**, through an uplink loss or a restart of the
+store, the agents on the far side keep what they read in their buffers and
+deliver it when the store answers again, each line at its time, which the
+store takes out of order. So a loss shorter than the buffer's bound leaves
+no gap in what the agents read; a longer one drops the oldest lines, which
+`LogsDropped` reports. **An agent learns of a container's run from the API
+server** (`collector.go` L83-92 and L201-237 there), so on a node the loss
+cuts off from the API servers it reads no run that starts inside the loss
+until the path returns, and then the current run alone: a run that started
+and ended inside the loss is read on the node, while the kubelet keeps it
+(operations.md §8.7). No counter moves for it, so `LogsDropped` reading zero
+does not show such a span whole.
 """
 
 from __future__ import annotations
@@ -70,19 +144,27 @@ import pulumi_crds as crds
 from kluster import conventions
 from kluster.components.monitoring import memory, stores
 from kluster.lib.k8s import REMOTE_NODE_ENTITY, Keeper, kept, writer_annotations
-from kluster.lib.monitoring.jobs import LOG_STORE_JOB
+from kluster.lib.monitoring.jobs import LOG_AGENT_JOB, LOG_STORE_JOB
 from kluster.lib.versions import ImagePin
 
 __all__ = (
+    'AGENT_DROPPED',
     'AGENT_LABELS',
+    'BUFFER_DROPPED',
+    'BUFFER_GIB',
     'FREE_SHARE',
     'NAME',
     'PORT',
+    'REFUSED',
     'RETENTION',
+    'ROWS_DROPPED',
     'SIZE_GIB',
+    'STORE_DROPPED',
     'STORE_GROUP',
     'STORE_LABELS',
+    'TOO_LONG_LINES',
     'WORKLOAD',
+    'agent_spec',
     'max_disk_bytes',
     'policy_spec',
     'store_spec',
@@ -135,9 +217,49 @@ AGENT_LABELS = MappingProxyType({'app.kubernetes.io/name': 'vlagent'})
 _CONSTRAINTS = kept(Keeper.VOLUME, 'its `local-path` claim is bound on the node it is first placed on')
 
 #: The name of the port the operator gives the store's container and Service,
-#: which its scrape reads (`vlsingle.go` L227 of
-#: `internal/controller/operator/factory/vlsingle/` at operator v0.74.0).
+#: and the agent's container, which each scrape reads (`vlsingle.go` L227 of
+#: `internal/controller/operator/factory/vlsingle/`, and `vlagent.go` L400 of
+#: `factory/vlagent/` there, at operator v0.74.0).
 _PORT_NAME = 'http'
+
+#: The disk each agent's buffer may take on its node, in GiB, past which it
+#: drops its oldest lines: some 57 days of the worker's output at the 18 MiB a
+#: day its containers write, and written only while the store is away.
+BUFFER_GIB = 1
+
+#: The counters of lines lost on their way into the store, each a series
+#: `LogsDropped` reads (`rules`). VictoriaLogs registers each at its start, so
+#: each exists from then and reads zero until it counts.
+#:
+#: Rows read or received and not kept, by `reason`: a line past the fields a
+#: row may carry, stamped outside the store's retention, or that is no line
+#: of the container runtime's format (`app/vlagent/kubernetescollector/processor.go`
+#: L716-717, `app/vlagent/tail/tailer.go` L410, `app/vlinsert/insertutil/common_params.go`
+#: L374-375 and `app/vlstorage/main.go` L762-763 at VictoriaLogs v1.55.0). The
+#: `debug` reason counts rows a request asked to have parsed and not stored.
+ROWS_DROPPED = 'vl_rows_dropped_total'
+#: Lines past the length a line may have, skipped whole
+#: (`app/vlagent/kubernetescollector/processor.go` L715 and
+#: `app/vlinsert/insertutil/line_reader.go` L127 there).
+TOO_LONG_LINES = 'vl_too_long_lines_skipped_total'
+#: Bytes an agent dropped from its buffer at its bound
+#: (`lib/persistentqueue/persistentqueue.go` L160 at VictoriaMetrics v1.156.0,
+#: which VictoriaLogs v1.55.0 builds on).
+BUFFER_DROPPED = 'vm_persistentqueue_bytes_dropped_total'
+#: Blocks of lines the store refused and the agent dropped rather than sent
+#: again (`app/vlagent/remotewrite/client.go` L151 at VictoriaLogs v1.55.0).
+REFUSED = 'vlagent_remotewrite_packets_dropped_total'
+
+#: The counters the store exports of them, which its scrape keeps alone.
+STORE_DROPPED = (ROWS_DROPPED, TOO_LONG_LINES)
+
+#: The counters an agent exports of them, which its scrape keeps alone.
+AGENT_DROPPED = (*STORE_DROPPED, BUFFER_DROPPED, REFUSED)
+
+
+def _kept_alone(metrics: tuple[str, ...]) -> dict[str, object]:
+    """A metric relabeling that keeps the series named `metrics` and drops every other the target exports."""
+    return {'action': 'keep', 'sourceLabels': ['__name__'], 'regex': '|'.join(metrics)}
 
 
 def max_disk_bytes() -> int:
@@ -179,7 +301,58 @@ def store_spec(*, image: ImagePin) -> dict[str, object]:
         },
         'serviceScrapeSpec': {
             'endpoints': [
-                {'port': _PORT_NAME, 'relabelConfigs': [{'targetLabel': 'job', 'replacement': LOG_STORE_JOB}]},
+                {
+                    'port': _PORT_NAME,
+                    'relabelConfigs': [{'targetLabel': 'job', 'replacement': LOG_STORE_JOB}],
+                    'metricRelabelConfigs': [_kept_alone(STORE_DROPPED)],
+                },
+            ],
+        },
+    }
+
+
+def agent_spec(*, image: ImagePin) -> dict[str, object]:
+    """The agents' `VLAgent`: its pinned release, its collector, the store it sends to, its buffer's bound, its pod, its scrape.
+
+    The release is pinned by the component, as the store's is; a tag carrying
+    the digest is pulled as tag and digest. The agent's ingestion handlers
+    are off (`-insert.disable`), so its port takes no pushed lines (the
+    module's docstring). The collector reads the kubelet's
+    log directory where the kubelet writes it, so the operator mounts the
+    host's paths and its own host directory for the position and the buffer
+    (the module's docstring). The agent sends to the store's Service at
+    `/insert/native`, VictoriaLogs' endpoint for an agent
+    (`docs/victorialogs/vlagent.md` L49 at v1.55.0). The operator puts
+    `podMetadata`'s annotations on the agent's pod template.
+
+    The scrape is the operator's pod scrape, which replaces the relabeling
+    of its endpoint by the one stated here for the same port, and runs it
+    after the job it takes from the scrape's own name (`build/vmscrape.go`
+    L204-215 and `vmscrapes/podscrape.go` L150-177 of
+    `internal/controller/operator/factory/` at operator v0.74.0), so the
+    stated job stands.
+    """
+    return {
+        'image': {'repository': image.repository, 'tag': f'{image.tag}@{image.digest}'},
+        'k8sCollector': {'enabled': True},
+        # No ingestion surface on the agent's port: the collector does not
+        # pass through these handlers, and any pod could push through them.
+        'extraArgs': {'insert.disable': 'true'},
+        'remoteWrite': [{'url': f'http://{WORKLOAD}.{conventions.MONITORING_NAMESPACE}.svc:{PORT}/insert/native'}],
+        'remoteWriteSettings': {'maxDiskUsagePerURL': f'{BUFFER_GIB}GiB'},
+        'priorityClassName': conventions.NODE_AGENT_PRIORITY_CLASS,
+        'podMetadata': {'annotations': dict(conventions.ETCD_DISK_WRITER.pod_annotation)},
+        'resources': memory.LOG_AGENT.resources.rendered(),
+        'serviceScrapeSpec': {
+            'endpoints': [
+                {
+                    'port': _PORT_NAME,
+                    'relabelConfigs': [
+                        {'sourceLabels': ['__meta_kubernetes_pod_node_name'], 'targetLabel': 'node'},
+                        {'targetLabel': 'job', 'replacement': LOG_AGENT_JOB},
+                    ],
+                    'metricRelabelConfigs': [_kept_alone(AGENT_DROPPED)],
+                },
             ],
         },
     }

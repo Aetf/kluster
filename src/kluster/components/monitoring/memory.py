@@ -1,11 +1,12 @@
 """Monitoring's resources: the memory and CPU each container is given.
 
 Every container the component runs for as long as the stack runs, the
-charts', the history store's, the log store's and the issue receiver's, is a
-row of `CONTAINERS`: each chart takes its rows' requests and limits from
-there (`chart_values`), and the history store, the log store and the issue
-receiver, which the component declares itself, each its own
-(`HISTORY_STORE`, `LOG_STORE`, `ISSUE_RECEIVER`). A job's
+charts', the history store's, the log store's, the log agents' and the issue
+receiver's, is a row of `CONTAINERS`: each chart takes its rows' requests
+and limits from there (`chart_values`), and the history store, the log
+store, the log agents and the issue receiver, which the component declares
+itself, each its own (`HISTORY_STORE`, `LOG_STORE`, `LOG_AGENT`,
+`ISSUE_RECEIVER`). A job's
 container is no row: its resources are declared here beside the rows
 (`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`,
 `STATE_BACKEND_CHECKPOINT`, `VMBACKUP`, `BUCKET_STEP`, `SNAPSHOT_STEP`, and
@@ -31,6 +32,7 @@ __all__ = (
     'GRAFANA_GOGC',
     'HISTORY_STORE',
     'ISSUE_RECEIVER',
+    'LOG_AGENT',
     'LOG_STORE',
     'METRICS_SERVER_CHART',
     'OCI_PULL',
@@ -180,6 +182,26 @@ LOG_STORE = Container(
             'that takes a few tens of MiB of lines a day; its CPU request is twice the 10m floor a request takes, '
             "for the parsing and compression of each line it is sent. Its limits are the history store's, which "
             'leave a merge or a query over a month of lines room'
+        ),
+    ),
+)
+
+#: Each log agent, the one container of the DaemonSet the operator runs for
+#: the component's `VLAgent` (`logs`): one process on every node that reads
+#: the files the kubelet writes of every container there and sends their
+#: lines on.
+LOG_AGENT = Container(
+    'vlagent-logs',
+    None,
+    ('spec', 'resources'),
+    Resources(
+        Memory(request=48, limit=128),
+        Cpu(request=10, limit=200),
+        Estimate(
+            'no reading on this cluster covers it, since the agent is new to it. It reads and sends on what its '
+            "node's containers write, a few MiB a day on a control plane and under 20 MiB on the worker; its CPU "
+            'request is the 10m floor a request takes (cluster/nodes.md §4.4), and its limits leave room for the '
+            'backlog it reads at its first start on a node and sends after a time the store was away'
         ),
     ),
 )
@@ -610,6 +632,7 @@ CONTAINERS: tuple[Container, ...] = (
     ),
     HISTORY_STORE,
     LOG_STORE,
+    LOG_AGENT,
     ISSUE_RECEIVER,
 )
 

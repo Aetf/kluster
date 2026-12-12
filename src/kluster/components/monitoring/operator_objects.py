@@ -44,7 +44,9 @@ __all__ = ('GROUP', 'OperatorKind', 'api_version', 'operator_object', 'type_toke
 GROUP = 'operator.victoriametrics.com'
 
 #: The kinds declared through here.
-type OperatorKind = Literal['VLSingle', 'VMAlertmanagerConfig', 'VMNodeScrape', 'VMPodScrape', 'VMRule', 'VMSingle']
+type OperatorKind = Literal[
+    'VLAgent', 'VLSingle', 'VMAlertmanagerConfig', 'VMNodeScrape', 'VMPodScrape', 'VMRule', 'VMSingle'
+]
 
 
 def api_version(kind: OperatorKind) -> str:
@@ -54,7 +56,7 @@ def api_version(kind: OperatorKind) -> str:
     (`packages/crds/crds.yaml`, the operator's definitions at v0.74.0).
     """
     match kind:
-        case 'VLSingle':
+        case 'VLAgent' | 'VLSingle':
             return f'{GROUP}/v1'
         case 'VMAlertmanagerConfig' | 'VMNodeScrape' | 'VMPodScrape' | 'VMRule' | 'VMSingle':
             return f'{GROUP}/v1beta1'

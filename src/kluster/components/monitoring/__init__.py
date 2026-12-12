@@ -11,9 +11,10 @@ constraint, the home site for a fact about nodes the scheduler cannot see
 Assistant's own address, which no cloud node has a route to (rfc-008 §4.1,
 operations.md §4; `ALERTMANAGER_CONSTRAINTS`). Every other pod is free
 (`UNCONSTRAINED`) but the stores, which their claims keep to their nodes
-(`stores`, `logs`), and the node exporter, which runs on every node it reports on, at
-the class per-node agents run at (`conventions.NODE_AGENT_PRIORITY_CLASS`), so
-no free pod placed on its node first can leave it pending. vmagent is free
+(`stores`, `logs`), and the node exporter and the log agents, which run on
+every node they serve, at the class per-node agents run at
+(`conventions.NODE_AGENT_PRIORITY_CLASS`), so no free pod placed on their
+node first can leave them pending. vmagent is free
 because every target it scrapes answers it from any node, a control plane's
 own etcd listener included (`components.talos.CONTROL_PLANE_OPENINGS`).
 Grafana is reached by a
@@ -39,10 +40,15 @@ backup is a row of the scheduled-job family
 raises `MetricsBackupStale`, and one whose last run failed
 `MetricsBackupFailed` (`rules`).
 
-**A log store keeps the lines it is sent for a month** (`logs`): a
-VictoriaLogs, a `VLSingle` the component declares, on a `local-path` claim
+**A log store keeps for a month every line a container writes** (`logs`):
+a VictoriaLogs, a `VLSingle` the component declares, on a `local-path` claim
 in the same blockio class, which holds itself to a bound derived from its
-claim's size, and is backed up nowhere. A policy of its own admits to its
+claim's size, and is backed up nowhere. On every node an agent of a
+`VLAgent` the component declares reads the kubelet's file of each run of each
+container there and sends its lines to the store, keeping its position and a
+buffer bounded at a GiB in a directory on the node's disk, in the same
+blockio class. A line an agent or the store lost raises `LogsDropped`
+(`rules`). A policy of its own admits to its
 port the scraper, the namespace's log agents and every other node, and
 refuses every other pod. Another node is how an API server there arrives
 with the request of a reader at the workstation, so every process in that
@@ -97,7 +103,8 @@ the buckets of the histogram families no reading needs
 (`APISERVER_DROPPED_HISTOGRAMS`). etcd is scraped on its metrics listener on
 each control plane by a node scrape of the component's own
 (`etcd_scrape_spec`). A row a store ignores for any reason raises
-`MetricsDropped` (`rules`).
+`MetricsDropped` (`rules`). The log store's scrape and its agents' keep the
+series `LogsDropped` reads alone (`logs`).
 
 **kube-state-metrics publishes a database's last base backup**
 (`custom_resources`): the time the Barman Cloud plugin records on each
@@ -187,18 +194,19 @@ is installed long before it. The chart declares its own for the kubelet, the
 API server and the cluster DNS the same way.
 
 The operator's objects -- the receivers and routes, the rules, the scrape
-objects, the history store and the log store -- are declared through
+objects, the history store, the log store and its agents -- are declared through
 `operator_objects`, a layer of its own while the type check cannot afford
 the SDK generated for them.
 
 Each operator resource -- the chart's (`operator_updates.CHART_RESOURCES`)
-and each the component declares itself, the history store and the log
-store -- carries the digest of what it is rendered from in its
+and each the component declares itself, the history store, the log store
+and its agents -- carries the digest of what it is rendered from in its
 `managedMetadata`
 (`operator_updates`), a layer of its own while the operator leaves a field
 a resource stops setting on the workload.
 
-The namespace is `privileged`, for the node exporter (rfc-007 §8).
+The namespace is `privileged`, for the node exporter (rfc-007 §8) and the
+log agents' host paths (`logs`).
 """
 
 from __future__ import annotations
@@ -421,8 +429,8 @@ def scrape_jobs(release: str, chart: str) -> tuple[rules.ScrapeJob, ...]:
     (`lib/timeserieslimits`, which `app/vmagent` and `app/vminsert` import
     and `app/vmalert` does not, at VictoriaMetrics v1.150.0).
 
-    Nothing the program declares holds these claims, since no scrape here
-    keeps only what it names: the recent store holds them, and operations.md
+    Nothing the program declares holds these claims, since none of these
+    scrapes keeps only what it names: the recent store holds them, and operations.md
     §6.4 gives the queries that read them, which are run again when an
     exporter changes.
     """
@@ -762,7 +770,7 @@ CILIUM_SCRAPES: tuple[CiliumScrape, ...] = (
 
 
 class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
-    """The VictoriaMetrics stack and metrics-server, the history and log stores, the rules, the receiver and the scrape objects.
+    """The VictoriaMetrics stack and metrics-server, the history and log stores, the log agents, the rules, the receiver and the scrape objects.
 
     The scrape objects are Cilium's and etcd's. The stores' keys are a Secret
     beside the stack, declared ahead of it, since each vmsingle mounts it.
@@ -772,7 +780,8 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     `backup_image`, `restore_image`, `bucket_image` and `snapshot_image` are
     the pins the history store, `vmbackup`, `vmrestore`, the bucket's client
     and the steps that take and delete a backup's snapshot run, and
-    `logs_image` the pin the log store runs.
+    `logs_image` and `logs_agent_image` the pins the log store and its
+    agents run.
 
     `after` is what the stack is installed behind: Cilium, and the sealing
     controller, whose chart defines the receiver's SealedSecret. It is stated
@@ -822,6 +831,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         bucket_image: ImagePin,
         snapshot_image: ImagePin,
         logs_image: ImagePin,
+        logs_agent_image: ImagePin,
         oci_metrics_key: Ciphertext,
         volume_ids: pulumi.Output[dict[str, dict[str, str]]],
         vnic_ids: pulumi.Output[dict[str, str]],
@@ -840,7 +850,10 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             name=conventions.MONITORING_NAMESPACE,
             looser=LooserLevel(
                 level=PodSecurity.PRIVILEGED,
-                reason="the node exporter reads the host's network, its PID namespace and its paths",
+                reason=(
+                    "the node exporter reads the host's network, its PID namespace and its paths, and each log "
+                    "agent, as root, the host's `/var/log` and `/var/lib` read-only and a directory of its own there"
+                ),
             ),
             opts=behind,
         )
@@ -1070,6 +1083,14 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             # reader addresses the Service the operator names after it.
             metadata=k8s.meta.v1.ObjectMetaArgs(name=logs.NAME, namespace=self.namespace.metadata.name),
             spec=marked_spec(stack_chart, logs.store_spec(image=logs_image)),
+            opts=after_the_chart,
+        )
+        self.log_agents = operator_object(
+            f'{name}-{logs.NAME}-agents',
+            kind='VLAgent',
+            # Named, since the operator names the agents' DaemonSet after it.
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=logs.NAME, namespace=self.namespace.metadata.name),
+            spec=marked_spec(stack_chart, logs.agent_spec(image=logs_agent_image)),
             opts=after_the_chart,
         )
         # Behind Cilium, whose chart defines the kind, and the namespace.

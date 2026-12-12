@@ -692,7 +692,8 @@ replacement: §3.6, and §3.7 where no member is left.
         A `local-path` volume dies with the instance's system disk
         (cluster/storage.md §2, "What local-path data outlives"), so each
         such claim is replicated, backed up, or moved by its owner's
-        procedure before the sitting goes on. A node volume's claim is
+        procedure before the sitting goes on, or given up by it, as the
+        log store's is (§15.2). A node volume's claim is
         listed too and loses nothing: the block volume outlives the
         instance.
     4.  *On the dedicated VIP's node*, the outage is accepted for the
@@ -1636,7 +1637,7 @@ replacement: §3.6, and §3.7 where no member is left.
         every `local-path` claim on it, and each such claim returns by
         storage.md §5, but the log store's, which holds nothing restored:
         the store stays pending until its claim is deleted, and then
-        starts empty (`components/monitoring/logs.py`). `STATE` is kept, so the node boots configured, and
+        starts empty (§15.2). `STATE` is kept, so the node boots configured, and
         a node volume (`conventions.NODE_VOLUMES`) is a disk of its own.
     -   **`physical`'s state is not touched until step 8.** Its
         `Bootstrap` resource stays in state and is never run again,
@@ -2634,7 +2635,8 @@ entry says which label tells one row's alert from another's: the
 scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
 `<Job>Failed`, by the alert's `namespace` and `cronjob` (§4);
 `BackupStale`, by its `class` and the backup's `namespace` and `name`;
-`ScrapeTargetDown`, by its `job`; `ContainerRestartLoop` and
+`ScrapeTargetDown`, by its `job`; `LogsDropped`, by its `job`, `node`
+and `reason`; `ContainerRestartLoop` and
 `ContainerOomKilled`, by the alert's `namespace`, `pod` and
 `container`; `WorkloadShort`, by its `namespace` and its `deployment`,
 `statefulset` or `daemonset`; `RouteErrors` and `RouteSlow`, by the
@@ -2673,6 +2675,7 @@ own document, which
 | §13.6 here | `RouteErrors` |
 | §13.7 here | `RouteSlow` |
 | §14.1 here | `CertificateRenewalOverdue` |
+| §15.1 here | `LogsDropped` |
 | cluster/storage.md §5 | `BackupStale` |
 | physical/state-backend.md §6, an entry each | `StateBackendCertificateStale`, `StateBackendCertificateFailed`; `StateBackendDumpsStale`, `StateBackendDumpsFailed`; `StateBackendCheckpointStale`, `StateBackendCheckpointFailed` |
 | physical/state-backend.md §7.6 | `StateUpkeepStale`, `StateUpkeepFailed` |
@@ -2696,6 +2699,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The volumes (a spot-restore that failed, found a copy torn, or went stale) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
+| The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
 | Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | architecture.md §4.3; the contract, the dead-man and the entry for alertmanager's failing notifications are §4 here |
 | CI alerts (a red `checks` or `images` run; a drift diff) | framework/ci.md §3.1 and §3.2 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
@@ -4957,3 +4961,113 @@ condition back at `True`, whichever form it was raised in.
    once, rather than at cert-manager's next retry.
 7. **Confirm**: `cmctl status` shows `Ready` at `True` and a renewal
    time ahead, and the alert resolves.
+
+## 15. The log store's playbooks
+
+What to do when lines are lost on their way into the log store, and what
+the store asks of a node's replacement. The store and its agents are
+declared in `components.monitoring.logs`
+([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
+item 6): one `VictoriaLogs`, the `VLSingle` `logs`, whose Deployment and
+claim are `vlsingle-logs`, and an agent on every node, the DaemonSet
+`vlagent-logs` of the `VLAgent` `logs`. Each agent reads the kubelet's
+file of every container on its node and sends its lines to the store,
+keeping its position and a buffer of at most 1 GiB in
+`/var/lib/vlagent-data` on the node. The commands below run from the
+root of the checkout.
+
+### 15.1 Lines lost on their way into the log store
+
+**Trigger: `LogsDropped`**, `routine`. A count of lost lines grew in
+the last 30 minutes, under the `job`, the `node` and the `reason` the
+alert carries: an agent's, `log-agent`, with the node it runs on, or the
+store's, `log-store`, with none. A lost line is not in the store and
+never will be. While the pod that wrote it stands, the kubelet's file of
+it is where it can still be read, on its node (§8.7).
+
+**The reasons**:
+
+-   `buffer_full`: an agent's buffer reached its bound while it could not
+    reach the store, and the agent dropped its oldest lines to take new
+    ones. Either the store was down, which `ScrapeTargetDown` for
+    `log-store` or `WorkloadShort` for the store's Deployment dates
+    (§6.4, §13.3), or the uplink was, which cuts the agents on the far
+    side off from a store that runs and fires neither: the uplink's own
+    record dates that (physical/gateway.md §3, "The uplink's own record
+    of a window"). Either lasted longer than the buffer holds, which at
+    the worker's rate is weeks.
+-   `refused`: the store answered a block with 400 or 404, and the agent
+    dropped it rather than send it again. Any other answer, a 429 from a
+    store out of disk among them, is sent again and buffered. The agent's
+    log names the answer.
+-   `too_long_line`: a line longer than 2 mebibytes, which the agent skips
+    whole; no flag sets it.
+-   `invalid_cri_line`: a line of the kubelet's file that the agent could
+    not read in the container runtime's format.
+-   `incomplete_line`: a last line with no newline, dropped when its file
+    was rotated or deleted.
+-   `too_many_fields`: a line that is a JSON object of more than 1,000
+    members. The agent reads a JSON line as its fields, and the bound is
+    fixed in it.
+-   `too_small_timestamp` and `too_big_timestamp`, the store's: a line
+    stamped before its retention of 31 days, or too far ahead of its
+    clock. The agent stamps a JSON line with its own `time`, `timestamp`
+    or `ts` field where one parses, and with the runtime's time
+    otherwise, so the usual cause is a JSON line's own time field: an
+    application's clock, or a field that is not the line's time. A
+    buffer delivered after a time longer than the retention is the
+    other.
+
+**Gist**:
+
+1. **Find the agent.** For `log-agent`, the pod on the alert's node:
+   `mise x -- kubectl -n monitoring get pods -l app.kubernetes.io/name=vlagent -o wide`.
+2. **Read its log**, `mise x -- kubectl -n monitoring logs <pod>`, or the
+   store's, `mise x -- kubectl -n monitoring logs deploy/vlsingle-logs`.
+   Each names the file, the line or the answer behind its count.
+3. **Repair what caused it.** A store that was away is its own
+   alert's, and the lost lines do not come back: what went is the
+   oldest of what the agent held, the start of the span the store was
+   away for. A refusal after a release is the agent and the store at
+   two releases: their pins move together, in one renovate group
+   (`renovate.json5`), and a refusal outside one is read in the store's
+   log. A line too long, unreadable or stamped wrong is its container's,
+   and the repair, if any, is in the application that writes it.
+4. **Confirm**: the count reads 0 over 30 minutes, and the alert
+   resolves 30 minutes after the last loss.
+
+### 15.2 The store's claim at a node's replacement
+
+The store's claim is `local-path`, bound on the node the store was first
+placed on, and it dies with that node's system disk (cluster/storage.md
+§2). What it holds is a diagnostic's keep, backed up nowhere, so §3's
+replacement gives it up rather than moving it, and the store starts
+empty on another node. **The claim is the `VLSingle`'s**: the operator
+makes it with the object as its owner, and Kubernetes deletes it with
+the object. So the object stays, and the claim alone is deleted, which
+the operator makes again, empty, when it next reconciles the store.
+
+1. **Read where it is bound**: the store runs on the node its claim is
+   bound on,
+   `mise x -- kubectl -n monitoring get pods -l app.kubernetes.io/name=vlsingle,app.kubernetes.io/instance=logs -o wide`,
+   and §3.1's listing of what a node holds names
+   `local-path monitoring/vlsingle-logs` when it is on `<node>`. Where
+   it is on another node, nothing below applies.
+2. **Once the store cannot run where it is**, after the drain, whose
+   eviction leaves the store pending for the node it is bound on, or
+   once a lost node's store reads `Pending`:
+
+       mise x -- kubectl -n monitoring delete pvc vlsingle-logs --wait=false
+       mise x -- kubectl -n monitoring delete pod -l app.kubernetes.io/name=vlsingle,app.kubernetes.io/instance=logs
+
+   The claim goes once no pod holds it, and the operator makes it again.
+   The scheduler places the new pod on a node it may run on, and the
+   claim binds there.
+3. **The agents need nothing.** A drain leaves the node's agent
+   running (`--ignore-daemonsets`), delivering what it holds while the
+   store answers, and its directory goes with the node. The new node's
+   agent starts with an empty one and reads its pods' files from their
+   start.
+4. **Confirm**: `mise x -- kubectl -n monitoring get vlsingle logs`
+   reads `operational`, its claim is `Bound` on a node other than
+   `<node>`, and `ScrapeTargetDown` for `log-store` is silent.
