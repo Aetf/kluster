@@ -72,8 +72,8 @@ config:
   # The monitoring component's own VictoriaMetrics images, beside the stack
   # chart's (declarative/cluster-infra.md §1 item 6): the history store, which
   # the operator would otherwise run at its own default release rather than
-  # the chart's; `vmbackup`, which copies each store to the backup bucket; and
-  # `vmrestore`, which restores an empty store before it starts. All three are
+  # the chart's; `vmbackup`, which copies each metrics store to the backup bucket; and
+  # `vmrestore`, which restores an empty metrics store before it starts. All three are
   # the release the chart runs the recent store at, its `appVersion`, which
   # `update_crds` records beside the bundle, and a test holds them to it. They
   # travel with the chart in a renovate group of their own: VictoriaMetrics
@@ -88,10 +88,15 @@ config:
   # scripts that read and write it (`kluster.lib.bucket`). The digest is the
   # image index's.
   versions:image-metrics-bucket: docker.io/rclone/rclone:1.76.0@sha256:7cbeec24a44f206067597c0368be4de90ae19a64d5113c7d1938bd737a81e466
-  # The client that takes and deletes the snapshot each store's backup
+  # The client that takes and deletes the snapshot each metrics store's backup
   # copies, posting the store's snapshot key from its file: curl's image, for
   # as long as the snapshot layer of `components/monitoring/stores.py` stands.
   versions:image-metrics-snapshot: docker.io/curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+  # The log store (`components/monitoring/logs.py`), which the operator would
+  # otherwise run at its own default release. VictoriaLogs releases apart from
+  # VictoriaMetrics, so it travels in a renovate group of its own. The digest
+  # is the image index's.
+  versions:image-logs-store: docker.io/victoriametrics/victoria-logs:v1.55.0@sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
   # The runtime the pull of OCI's volume and VNIC series runs in: the interpreter
   # and the `oci` SDK, built by this repository (`docker/oci-sdk.conf`), with
   # the program a ConfigMap of the monitoring component's. The digest is the

@@ -18,6 +18,7 @@ __all__ = (
     'ETCD_JOB',
     'KUBELET_JOB',
     'KUBE_STATE_METRICS_JOB',
+    'LOG_STORE_JOB',
     'NODE_EXPORTER_JOB',
     'SCRAPE_INTERVAL',
 )
@@ -73,3 +74,10 @@ KUBE_STATE_METRICS_JOB = 'kube-state-metrics'
 #: The `job` the portal's own series carry, Authelia's, which its scrape
 #: writes (`components.apps.authelia.METRICS`, through `scraped`).
 AUTHELIA_JOB = 'authelia'
+
+#: The `job` the log store's own series carry, which its scrape writes
+#: (`components.monitoring.logs`). Stated, because the operator's default is
+#: the name of the Service it scrapes (`servicescrape.go` L216-220 of
+#: `internal/controller/operator/factory/vmscrapes/` at operator v0.74.0),
+#: which it names after the store's object.
+LOG_STORE_JOB = 'log-store'

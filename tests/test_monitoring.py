@@ -104,13 +104,14 @@ VM_ALERTMANAGER_CONFIG = type_token('VMAlertmanagerConfig')
 VM_POD_SCRAPE = type_token('VMPodScrape')
 VM_NODE_SCRAPE = type_token('VMNodeScrape')
 VM_SINGLE = type_token('VMSingle')
+VL_SINGLE = type_token('VLSingle')
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 CONFIGMAP = 'kubernetes:core/v1:ConfigMap'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 SERVICE = 'kubernetes:core/v1:Service'
 
 #: Every kind of the operator's the component declares.
-OPERATOR_KINDS = (VM_RULE, VM_ALERTMANAGER_CONFIG, VM_POD_SCRAPE, VM_NODE_SCRAPE, VM_SINGLE)
+OPERATOR_KINDS = (VM_RULE, VM_ALERTMANAGER_CONFIG, VM_POD_SCRAPE, VM_NODE_SCRAPE, VM_SINGLE, VL_SINGLE)
 
 #: The logical names of the component's two charts.
 STACK = 'monitoring'
@@ -313,13 +314,15 @@ def test_vmagent_is_a_free_pod_the_scheduler_may_place_on_any_node(applied: Run)
 def test_each_store_writes_in_the_class_that_caps_what_it_writes_to_the_disk_etcd_shares(applied: Run) -> None:
     """Its claim is `local-path`, which binds wherever it is first placed; on a control plane the class caps its writes.
 
-    The operator carries `podMetadata`'s annotations to the store's pod
-    template, and containerd reads the class off the pod's annotation.
+    Each store, the log store among them. The operator carries
+    `podMetadata`'s annotations to the store's pod template, and containerd
+    reads the class off the pod's annotation.
     """
     recent = _values(applied)['vmsingle']['spec']
     history = _history(applied)['spec']
+    logs = _log_store(applied)['spec']
 
-    for spec in (recent, history):
+    for spec in (recent, history, logs):
         assert spec['storage']['storageClassName'] == conventions.SC_LOCAL_PATH
         annotations = spec['podMetadata']['annotations']
         assert annotations[conventions.BLOCKIO_POD_ANNOTATION] == conventions.ETCD_DISK_WRITER.name
@@ -754,13 +757,16 @@ def test_every_scrape_runs_at_vmagents_one_interval(applied: Run) -> None:
     """A rate over a window then reads the same number of samples from every source."""
     interval = _values(applied)['vmagent']['spec'].get('scrapeInterval', CHART_SCRAPE_INTERVAL)
     declared = [it.inputs['spec'] for typ in (VM_NODE_SCRAPE, VM_POD_SCRAPE) for it in applied.monitor.of_type(typ)]
+    # The scrape the operator declares for the log store, from the spec it
+    # is given there.
+    declared += [it.inputs['spec']['serviceScrapeSpec'] for it in applied.monitor.of_type(VL_SINGLE)]
     intervals = {
         **{f'kubelet {name}': spec.get('interval') for name, spec in _kubelet_scrapes(applied).items()},
         **{f'declared {i}': spec.get('interval') for i, spec in enumerate(declared)},
         **{
             f'declared {i} endpoint': endpoint.get('interval')
             for i, spec in enumerate(declared)
-            for endpoint in spec.get('podMetricsEndpoints', [])
+            for endpoint in [*spec.get('podMetricsEndpoints', []), *spec.get('endpoints', [])]
         },
     }
 
@@ -829,12 +835,13 @@ def _installed_memory(
 ) -> dict[str, Mapping[str, Any]]:
     """Each container's `resources`, read where its chart reads them in the values the program installs.
 
-    A container the component declares itself is read in its declaration: the
-    history store's in that object's declared inputs, and the issue
-    receiver's in its Deployment's container.
+    A container the component declares itself is read in its declaration: each
+    store's in that object's declared inputs, and the issue receiver's in its
+    Deployment's container.
     """
     declared = {
         memory.HISTORY_STORE.name: lambda: _history(run),
+        memory.LOG_STORE.name: lambda: _log_store(run),
         memory.ISSUE_RECEIVER.name: lambda: _issue_receiver_container(run),
     }
     found: dict[str, Mapping[str, Any]] = {}
@@ -1833,6 +1840,11 @@ def _history(run: Run) -> dict[str, Any]:
     return store.inputs
 
 
+def _log_store(run: Run) -> dict[str, Any]:
+    (store,) = run.monitor.of_type(VL_SINGLE)
+    return store.inputs
+
+
 def _grafana_datasources(run: Run) -> list[dict[str, Any]]:
     """The datasources Grafana provisions at start, from its chart's one datasources file."""
     (file,) = _values(run)['grafana']['datasources'].values()
@@ -1928,7 +1940,7 @@ def test_grafana_reads_the_history_store(applied: Run) -> None:
     assert not history['isDefault']
 
 
-#: The release each store and its backups run, as `update_crds` recorded the
+#: The release each metrics store and its backups run, as `update_crds` recorded the
 #: stack chart's `appVersion` beside the bundle.
 APP_VERSIONS = ROOT / 'packages' / 'crds' / 'app-versions.json'
 

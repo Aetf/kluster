@@ -465,6 +465,24 @@
       groupSlug: 'victoriametrics',
     },
     {
+      // The log store's VictoriaLogs, out of the in-cluster group and into
+      // one of its own: VictoriaLogs releases apart from VictoriaMetrics and
+      // from the stack chart, which pins nothing of it, so its pull request
+      // waits on no other pin and holds back none.
+      //
+      // Position is load-bearing, as for the Cilium rule: this sits *after*
+      // the in-cluster rule, which matches the same pin by file and data
+      // source, so its group wins.
+      matchFileNames: [
+        'Pulumi.yaml',
+      ],
+      matchDepNames: [
+        'docker.io/victoriametrics/victoria-logs',
+      ],
+      groupName: 'victorialogs',
+      groupSlug: 'victorialogs',
+    },
+    {
       // kubeseal, out of the toolchain group and into the in-cluster one,
       // beside the chart whose controller it seals for. `mise.toml` pins the
       // tool `credentials` seals the cluster's values with, and a test holds

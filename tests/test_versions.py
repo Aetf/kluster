@@ -562,6 +562,9 @@ SCHEMES = {
     'ghcr.io/siderolabs/talos-backup': Scheme(
         ('v0.1.0', 'v0.2.0'), ('v0.1.0-beta.3', 'v0.1.0-beta.3-14-gac4318d', 'e8e2910', 'latest')
     ),
+    'docker.io/victoriametrics/victoria-logs': Scheme(
+        ('v1.55.0', 'v1.56.0'), ('v1.56.0-enterprise', 'v1.56.0-enterprise-fips')
+    ),
     'docker.io/victoriametrics/victoria-metrics': Scheme(
         ('v1.149.0', 'v1.150.0'), ('v1.150.0-scratch', 'v1.150.0-enterprise', 'v1.150.0-rc0')
     ),

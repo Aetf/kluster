@@ -146,7 +146,7 @@ classes its objects fall into (§1.2):
     pending. **Its memory is planned at 0.7 GiB** (nodes.md §4.4),
     at the home site, which rfc-008 §6.1 reserves as a request.
     Every container the component runs, its jobs' and the ones that
-    restore each store before it starts among them, takes a request and a limit of CPU and of
+    restore each metrics store before it starts among them, takes a request and a limit of CPU and of
     memory from one table, `components/monitoring/memory.py`, since the
     scheduler may place any of its pods on a cloud node; how the figures
     are sized is nodes.md §4.4. Grafana stays within the plan by reading
@@ -179,7 +179,7 @@ classes its objects fall into (§1.2):
     is `local-path`, named rather than left to the default class, and
     each store's pod writes in the `blockio` class `etcd-disk-writer`,
     which caps its writes where its claim binds on a control plane
-    (cluster/nodes.md §1.2). **Each store is backed up hourly to the backup bucket** by
+    (cluster/nodes.md §1.2). **Each metrics store is backed up hourly to the backup bucket** by
     `vmbackup`, under `vm/monitoring/<store>/` and the monitoring
     namespace's writer key, which `k8s-base` holds sealed (§1.1): one
     CronJob per store, the two half an hour apart, mounting the store's
@@ -190,11 +190,11 @@ classes its objects fall into (§1.2):
     rows the store holds and the count its last successful backup
     recorded beside the backup, and backs up nothing where the store
     holds fewer, since a store that keeps every row and holds fewer
-    started without its history and would overwrite it. **Each store
-    restores itself before it starts**: a container its pod runs first restores the
+    started without its history and would overwrite it. **Each metrics
+    store restores itself before it starts**: a container its pod runs first restores the
     backup into an empty data directory, starts an empty store only
     where the bucket holds no backup, which is the first install, and
-    fails where the backup cannot be read, so a store never starts empty
+    fails where the backup cannot be read, so a metrics store never starts empty
     over a history that exists. What `vmbackup` and `vmrestore` do not
     do themselves, whether a prefix holds a backup at all and the
     history's row count beside its backup, is `rclone`'s
@@ -223,6 +223,45 @@ classes its objects fall into (§1.2):
     half `MetricsBackupStale` ([operations.md](../operations.md) §6.2),
     and the whole-cluster rebuild is the history's restore drill
     (operations.md §3.5).
+    **A log store keeps the lines it is sent for 31 days**, the recent
+    store's retention, so a line is readable for as long as the
+    full-resolution series beside it are. It is the single-node store of
+    `VictoriaLogs`, a `VLSingle` the component declares
+    (`components/monitoring/logs.py`), pinned at a release of its own
+    (`versions:image-logs-store`), since `VictoriaLogs` releases apart
+    from VictoriaMetrics. Its volume is a 10 GiB `local-path` claim, and
+    its pod writes in `etcd-disk-writer`, as each metrics store's does.
+    **Its retention is two bounds**: the period, and the disk the store
+    may take, four fifths of its claim, derived from the claim's size.
+    The store's own retention holds that bound because `local-path` does
+    not hold a claim to its size (storage.md §3.1), and the fifth left
+    free is what `VictoriaLogs` asks to find. The two newest days are
+    kept whatever they take, so the bound holds while two days' lines
+    fit in it. **A policy of its own admits to its port** the scraper,
+    the monitoring namespace's log agents and every other node, and
+    refuses every other pod, the namespace's own among them. Another
+    node is how an API server there arrives with the request of a
+    reader at the workstation, through its service proxy: under the
+    cluster's tunnel routing that request leaves its control plane from
+    the node's address in the pod range, which Cilium identifies as the
+    node rather than as the `kube-apiserver` identity. So every process
+    in another node's host network namespace reaches the port, which is
+    accepted under [threat-model.md](../threat-model.md) §4 on its
+    second clause, since such a process already holds its node. Nothing
+    narrower exists without a change to Cilium's configuration, which
+    selects a node by its labels or its address only under settings the
+    cilium component leaves off (`components/monitoring/logs.py`). That
+    policy is what guards the store's management endpoints, which detach
+    a day's partition among other things and which this store sets no
+    key on. Its memory, a 128 Mi request, is a line of its own in the
+    same table, beside the history store's (nodes.md §4.4), an estimate
+    until a soak reads it. **It is backed up nowhere**: what it holds is
+    a diagnostic's keep. A store whose node is lost stays pending until
+    its claim is deleted (storage.md §2), and then starts empty where it
+    is next placed. The claim is the `VLSingle`'s, which the operator
+    makes with the object as its owner and does not release when the
+    object is deleted, so a delete or a replacement of the object takes
+    every line the store holds.
     **OCI's volume and VNIC series are pulled in every hour**, since
     only OCI says when a volume refused I/O to hold its performance
     level, and only OCI counts what its network carried to and from a
@@ -357,7 +396,8 @@ classes its objects fall into (§1.2):
     the per-node readings start there.
     **The stack relies on VictoriaMetrics' open-source release
     alone**: the single-node store, vmagent, vmalert, `vmbackup`,
-    `vmrestore` and `vmctl`, and the operator and its chart. A need
+    `vmrestore` and `vmctl`, the single-node store of `VictoriaLogs`,
+    and the operator and its chart. A need
     the enterprise release meets with a feature is met here by design:
     a history kept for good is a store of its own rather than a
     retention filter or downsampling, and the backups are `vmbackup`
@@ -411,8 +451,8 @@ classes its objects fall into (§1.2):
     address, which a control plane's firewall admits to that port
     alone ([physical.md](physical.md) §2). **A row the
     store ignores raises an alert**, `MetricsDropped`
-    ([operations.md](../operations.md) §6.1). **Each store's mutating
-    endpoints take keys**: deleting series, taking snapshots and
+    ([operations.md](../operations.md) §6.1). **Each metrics store's
+    mutating endpoints take keys**: deleting series, taking snapshots and
     forcing a merge each take a key generated into `k8s-base`'s state,
     which each vmsingle reads from a Secret it mounts, so no rendered
     object carries one; the backup jobs mount the snapshot key from it

@@ -1,10 +1,11 @@
 """Monitoring's resources: the memory and CPU each container is given.
 
 Every container the component runs for as long as the stack runs, the
-charts', the history store's and the issue receiver's, is a row of
-`CONTAINERS`: each chart takes its rows' requests and limits from there
-(`chart_values`), and the history store and the issue receiver, which the
-component declares itself, each its own (`HISTORY_STORE`, `ISSUE_RECEIVER`). A job's
+charts', the history store's, the log store's and the issue receiver's, is a
+row of `CONTAINERS`: each chart takes its rows' requests and limits from
+there (`chart_values`), and the history store, the log store and the issue
+receiver, which the component declares itself, each its own
+(`HISTORY_STORE`, `LOG_STORE`, `ISSUE_RECEIVER`). A job's
 container is no row: its resources are declared here beside the rows
 (`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`,
 `STATE_BACKEND_CHECKPOINT`, `VMBACKUP`, `BUCKET_STEP`, `SNAPSHOT_STEP`, and
@@ -30,6 +31,7 @@ __all__ = (
     'GRAFANA_GOGC',
     'HISTORY_STORE',
     'ISSUE_RECEIVER',
+    'LOG_STORE',
     'METRICS_SERVER_CHART',
     'OCI_PULL',
     'SNAPSHOT_STEP',
@@ -158,6 +160,26 @@ HISTORY_STORE = Container(
             window=_READ_OVER,
             source=_READ_IN,
             note=_STORE_NODES,
+        ),
+    ),
+)
+
+#: The log store's VictoriaLogs, which the component declares itself
+#: (`logs`): one process that takes the lines it is sent and answers queries
+#: over them by time span.
+LOG_STORE = Container(
+    'vlsingle-logs',
+    None,
+    ('spec', 'resources'),
+    Resources(
+        Memory(request=128, limit=512),
+        Cpu(request=20, limit=500),
+        Estimate(
+            'no reading on this cluster covers it, since the store is new to it. Its memory request sits below the '
+            "history store's 150Mi, a VictoriaMetrics process at its floor (cluster/nodes.md §4.4), for a store "
+            'that takes a few tens of MiB of lines a day; its CPU request is twice the 10m floor a request takes, '
+            "for the parsing and compression of each line it is sent. Its limits are the history store's, which "
+            'leave a merge or a query over a month of lines room'
         ),
     ),
 )
@@ -587,6 +609,7 @@ CONTAINERS: tuple[Container, ...] = (
         ),
     ),
     HISTORY_STORE,
+    LOG_STORE,
     ISSUE_RECEIVER,
 )
 
