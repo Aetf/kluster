@@ -744,9 +744,10 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > `apps` program wires the mail relay, which has no row; the portal
 > and Wave A2's applications, whose rows are cut, so `apps` publishes
 > their records: the blog's `www` among them, while its apexes publish
-> no record, since each is the web origin's (§2, §6); and hath at its
-> stage, whose one row is a raw port at the dedicated node's address
-> and publishes no record.
+> no record, since each is the web origin's (§2, §6); and hath, which
+> serves from the cluster with the migration's layer of its component
+> declared until its cut, and whose one row is a raw port at the
+> dedicated node's address and publishes no record.
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers
