@@ -1,30 +1,33 @@
-"""hath, declared against mocks, and its client run from the pinned image as the pod runs it.
+"""hath, declared against mocks, and its client and its liveness probe run from the pinned image as the pod runs them.
 
 Every row here is the test's own: a raw port on TCP at the `Dedicated` front,
 under a name and port no census row carries. So what is held is how the row a
 component is handed decides what it declares, never what the census happens to
 say. The pin in the declared cases and the ciphertexts are the test's own too.
 
-The cases that read the image or run the client use the image `Pulumi.yaml`
-pins, with podman, as the pod runs it: the declared user, group, environment
-and command, with every capability dropped, a read-only root filesystem and no
-network, and each directory the pod mounts a scratch filesystem. They run as
-`pinned_image` has it: skipped where podman is not on `PATH`, failed on CI's
-runner, which has podman, the image pulled by its digest, and every container
-carrying `--rm`, a `--timeout` and the module's label (framework/testing.md
-§1).
+The cases that read the image, or run the client or its liveness probe, use
+the image `Pulumi.yaml` pins, with podman, as the pod runs it: the declared
+user, group, environment and command, with every capability dropped, a
+read-only root filesystem and no network, and each directory the pod mounts a
+scratch filesystem. They run as `pinned_image` has it: skipped where podman is
+not on `PATH`, failed on CI's runner, which has podman, the image pulled by its
+digest, and every container carrying `--rm`, a `--timeout` and the module's
+label (framework/testing.md §1).
 
 Literals written here are the upstream projects' contracts: the lines the
-client logs as it reads its login, the `<id>-<key>` form of that login,
-Kubernetes' Pod Security label and its field names, and LB IPAM's annotation.
+client logs as it reads its login and as its start is refused, the file it
+logs its warnings to and the form of each line there, the `<id>-<key>` form of
+that login, Kubernetes' Pod Security label and its field names, and LB IPAM's
+annotation.
 """
 
 from __future__ import annotations
 
 import json
 import shlex
+import subprocess
 import uuid
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 import process_sessions
@@ -318,6 +321,51 @@ def test_each_volume_of_the_image_is_a_directory_the_pod_mounts_from_the_claim(d
         assert found[path][1]['persistentVolumeClaim']['claimName'] == claim_name
 
 
+def run_as_the_pod(
+    declared: Recorder, reference: str, script: str, *args: str, **env: str
+) -> subprocess.CompletedProcess[str]:
+    """`script` run by `/bin/sh` in the pinned image as the pod runs the client, with `args` as its positional parameters.
+
+    The pod's user and group, its environment beside `env`, its read-only root
+    with no writable tmpfs beside it, every capability dropped, no network,
+    and a scratch filesystem at each directory the pod mounts. The login's
+    directory is a mount of its own, so the scratch filesystem at it holds
+    whatever the script writes at `LOGIN` the way the Secret's file sits in
+    the claim's directory.
+    """
+    context = pod_of(declared)['spec']['securityContext']
+    scratch = [path for path in mounts(declared) if path != hath_app.LOGIN]
+    name = f'kluster-test-hath-{uuid.uuid4().hex[:12]}'
+    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
+        return process_sessions.run(
+            [
+                'podman',
+                'run',
+                '--rm',
+                f'--timeout={CONTAINER_TIMEOUT}',
+                f'--label={LABEL}',
+                process_sessions.LOG_TO_FILE,
+                f'--name={name}',
+                '--network=none',
+                '--read-only',
+                '--read-only-tmpfs=false',
+                '--cap-drop=all',
+                '--security-opt=no-new-privileges',
+                f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
+                *(f'--mount=type=tmpfs,destination={path},tmpfs-mode=1777' for path in scratch),
+                *(f'--env={key}={value}' for key, value in (environment(declared) | env).items()),
+                '--entrypoint=/bin/sh',
+                reference,
+                '-c',
+                script,
+                'sh',
+                *args,
+            ],
+            timeout=COMMAND_TIMEOUT,
+            text=True,
+        )
+
+
 @pytest.mark.timeout(CLIENT_CASE_TIMEOUT)
 def test_the_client_run_as_the_pod_runs_it_reads_the_login_where_the_pod_mounts_it(declared: Recorder) -> None:
     """Run as the pod's user, with its environment, its read-only root and its mounts, the client signs in with the login at `LOGIN`.
@@ -330,48 +378,63 @@ def test_the_client_run_as_the_pod_runs_it_reads_the_login_where_the_pod_mounts_
     config = image_config(reference)
     entrypoint: list[str] = config.get('Entrypoint') or []
     cmd: list[str] = config['Cmd']
-    command = [*entrypoint, *cmd]
-    context = pod_of(declared)['spec']['securityContext']
-    login = PurePosixPath(hath_app.LOGIN)
-    # The login's directory is a mount of its own, so the scratch filesystem
-    # at it holds the stand-in the way the Secret's file sits in the claim's
-    # directory.
-    scratch = [path for path in mounts(declared) if path != hath_app.LOGIN]
-    assert str(login.parent) in scratch
-    name = f'kluster-test-hath-{uuid.uuid4().hex[:12]}'
-    script = f'printf %s "$LOGIN" >{shlex.quote(str(login))} && exec "$@"'
+    login = shlex.quote(hath_app.LOGIN)
 
-    with process_sessions.removing(name, timeout=COMMAND_TIMEOUT):
-        ran = process_sessions.run(
-            [
-                'podman',
-                'run',
-                '--rm',
-                f'--timeout={CONTAINER_TIMEOUT}',
-                f'--label={LABEL}',
-                process_sessions.LOG_TO_FILE,
-                f'--name={name}',
-                '--network=none',
-                '--read-only',
-                # The pod's read-only root has no writable tmpfs beside it.
-                '--read-only-tmpfs=false',
-                '--cap-drop=all',
-                '--security-opt=no-new-privileges',
-                f'--user={int(context["runAsUser"])}:{int(context["runAsGroup"])}',
-                *(f'--mount=type=tmpfs,destination={path},tmpfs-mode=1777' for path in scratch),
-                *(f'--env={key}={value}' for key, value in environment(declared).items()),
-                f'--env=LOGIN={STAND_IN_LOGIN}',
-                '--entrypoint=/bin/sh',
-                reference,
-                '-c',
-                script,
-                'sh',
-                *command,
-            ],
-            timeout=COMMAND_TIMEOUT,
-            text=True,
-        )
+    ran = run_as_the_pod(
+        declared,
+        reference,
+        f'printf %s "$LOGIN" >{login} && exec "$@"',
+        *entrypoint,
+        *cmd,
+        LOGIN=STAND_IN_LOGIN,
+    )
 
     output = ran.stdout + ran.stderr
     assert 'Loaded login settings from client_login' in output, output
     assert f'client with ID {STAND_IN_ID}' in output, output
+
+
+#: The file the client writes its warnings and errors of the current run to,
+#: in the log directory its start script hands it, and lines in the form it
+#: writes every line in: its timestamp and its level ahead of the statement,
+#: after a first line that is empty and one naming the log's start.
+LOG_ERR = f'{hath_app.ROOT}/log/log_err'
+OPENED = '\n2026-12-12T03:01:05Z Logging started\n'
+WARNED = '2026-12-12T03:01:10Z [WARN] '
+
+#: A run's warnings ahead of its start's outcome.
+EARLIER = f'{OPENED}{WARNED}Retrying.. (2 tries left)\n'
+
+
+@pytest.mark.parametrize(
+    ('log_err', 'passes'),
+    [
+        pytest.param(None, True, id='no-file'),
+        pytest.param('', True, id='an-empty-file'),
+        pytest.param(f'{EARLIER}{WARNED}Startup Failure: FAIL_CID_IN_USE\n', True, id='another-code'),
+        pytest.param(
+            f'{EARLIER}{WARNED}{{203.0.113.7}} GET /x [WARN] Startup Failure: FAIL_CONNECT_TEST\n',
+            True,
+            id='the-signature-after-another-prefix',
+        ),
+        pytest.param(f'{EARLIER}{WARNED}Startup Failure: FAIL_CONNECT_TEST\n', False, id='the-signature'),
+    ],
+)
+@pytest.mark.timeout(PULL_TIMEOUT + 2 * COMMAND_TIMEOUT)
+def test_the_liveness_probe_run_as_the_pod_runs_it_fails_on_a_start_that_failed_the_connect_test_alone(
+    declared: Recorder, log_err: str | None, passes: bool
+) -> None:
+    """The declared probe's command, run in the pinned image against a `log_err` of the case's own, by its BusyBox.
+
+    A failed probe is a non-zero status; `!` of `grep`'s match exits 1, which
+    no error of podman's own (125 to 127) is.
+    """
+    require_podman(WHY)
+    command: list[str] = client(declared)['livenessProbe']['exec']['command']
+    # A write the read-only root refused would exit 1 as the signature does.
+    assert f'{hath_app.ROOT}/log' in mounts(declared)
+    script = 'exec "$@"' if log_err is None else f'printf %s "$LOG_ERR" >{shlex.quote(LOG_ERR)} && exec "$@"'
+
+    ran = run_as_the_pod(declared, pulled(pinned('hath')), script, *command, LOG_ERR=log_err or '')
+
+    assert ran.returncode == (0 if passes else 1), ran.stdout + ran.stderr

@@ -43,9 +43,40 @@ script `exec`s the client, so the kubelet's stop reaches its shutdown hook,
 which signs off at the network and lets the requests in flight finish, about
 30 seconds by the client's own account; five minutes bounds it.
 
-**It has no probe.** The network tests the port as soon as the client tells it
-the client is up, and an endpoint a readiness probe held back for its period
-would fail that test.
+**It has no readiness and no startup probe.** The network tests the port as
+soon as the client tells it the client is up, and an endpoint a readiness
+probe held back for its period would fail that test. A startup probe holds the
+container's readiness back the same way until it succeeds, and the network's
+test comes from inside the start.
+
+**Its liveness probe restarts a client whose start failed the network's test
+of its port, and nothing else.** A start the network refuses leaves the process
+up with no session at the network, closing every connection but the network's,
+and nothing in the client retries it. The client logs that refusal once, as the
+warning `Startup Failure: <code>`, in `log_err`: the file of warnings and
+errors that it opens anew at each start. So the line with `FAIL_CONNECT_TEST`,
+the probe's signature, is in that file exactly while this run's start has
+failed that way. The pattern is anchored past the timestamp and the level the
+client writes ahead of every line, so no text a requester chose matches it,
+and the probe fails on a match alone: a missing file, or `grep`'s own error,
+passes. `sh` and `grep` are the image's BusyBox. A read before a new run has
+opened its `log_err` reads the last run's file, once at most, short of the
+failures a restart takes.
+
+The probe never acts in a state where a restart is wrong: a live session,
+whatever its contact with the network or its traffic, since a restart ends the
+session the network counts and the client rides out the network's silence by
+itself; a start in progress, whose cache scan a restart would repeat; a start
+refused with another code, which nothing shows a retry cures; and a client
+that exited, which the kubelet's restart policy restarts. **Its rate is the
+kubelet's**: five failures a minute apart are the kubelet's ceiling on its
+back-off between restarts (`MaxContainerBackOff`, five minutes), so the first
+restart comes five minutes after the failure. Against a path that stays down,
+the back-off, which resets only after ten minutes of running, spaces the
+starts after it to about one in ten minutes. A read that times out counts as a
+failure, which is the one way the probe can restart a client holding a
+session, so the timeout is long: five on end are a container that ran no
+process for five minutes.
 
 **A closed binary serves the public here, beside etcd**, so it runs under the
 namespace's `restricted` level, with a CPU limit and a read-only root
@@ -57,6 +88,7 @@ claim and which any mover of the claim runs as.
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping
 
 import pulumi
@@ -133,6 +165,24 @@ USER = 1000
 #: GiB beside it (rfc-008 §4.2). `local-path` enforces no size; how much the
 #: client caches is its setting at the network.
 _CACHE_GIB = 50
+
+#: The file of warnings and errors of the client's current run, which it opens
+#: anew at each start, in its log directory.
+_LOG_ERR = f'{ROOT}/log/log_err'
+
+#: The client's line saying its start failed the network's test of its port, as
+#: a basic regular expression: its timestamp, a word without a space, then its
+#: level, then the statement.
+_START_FAILED = r'^[^ ]* \[WARN\] Startup Failure: FAIL_CONNECT_TEST'
+
+#: The liveness probe's period, and the failures on end that restart the
+#: client: together the kubelet's ceiling on its back-off between restarts.
+_PROBE_PERIOD_SECONDS = 60
+_PROBE_FAILURES = 5
+
+#: A read of a file of at most 10,000 lines, held long: a read that times out
+#: counts as a failure.
+_PROBE_TIMEOUT_SECONDS = 30
 
 #: How long the client is given to stop: it signs off at the network, which
 #: otherwise counts it as gone uncleanly, in about 30 seconds by its own
@@ -313,6 +363,16 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
                             source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
                         ),
                     ).requirements(),
+                    # Fails on the signature alone; `!` turns a missing
+                    # file's error into a pass.
+                    liveness_probe=k8s.core.v1.ProbeArgs(
+                        exec_=k8s.core.v1.ExecActionArgs(
+                            command=['sh', '-c', f'! grep -q {shlex.quote(_START_FAILED)} {_LOG_ERR}']
+                        ),
+                        period_seconds=_PROBE_PERIOD_SECONDS,
+                        timeout_seconds=_PROBE_TIMEOUT_SECONDS,
+                        failure_threshold=_PROBE_FAILURES,
+                    ),
                     security_context=restricted_container(),
                     volume_mounts=[
                         *(
