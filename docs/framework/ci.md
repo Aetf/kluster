@@ -460,7 +460,15 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     reaching the step. The step runs `pytest --pull-images`, an option
     `tests/conftest.py` registers, which pulls the census and exits
     before collecting anything: the census is part of the suite, which a
-    console script under `src/` cannot import. It pulls four images at a time.
+    console script under `src/` cannot import. It pulls one image at a
+    time, a workaround for a race in podman's storage library that is
+    open upstream (`podman-container-tools/podman#29641`): two podman
+    processes writing layers into one store at once can have one remove
+    the other's staging directory mid-commit, failing that pull with
+    `no such file or directory`. With one pull at a time, one podman
+    process at most holds the store. `PULLS_AT_ONCE` in
+    `tests/pinned_image.py` is the whole workaround, and says when it
+    goes back to four.
     A registry's "too many requests" answer is tried again after a wait
     that doubles, a bounded number of times: `mirror.gcr.io` limits
     requests by address as Docker Hub does, the address is shared with

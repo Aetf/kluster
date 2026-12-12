@@ -29,10 +29,10 @@ workers' containers, and with the other workers pulling the same image for
 a module fixture of their own, and has been seen at a fraction of the rate
 the same runner pulls at idle; pulled ahead, every image is local when the
 cases ask for it, and `pulled`'s bound stays the stop-loss for one the step
-did not fetch. The step pulls four images at a time, and retries a pull a
-registry answered "too many requests", the answer that means "try again
-later" (RFC 6585): Google's mirror limits requests by address, as Docker
-Hub does, and podman does not retry it.
+did not fetch. The step pulls `PULLS_AT_ONCE` images at a time, and retries
+a pull a registry answered "too many requests", the answer that means "try
+again later" (RFC 6585): Google's mirror limits requests by address, as
+Docker Hub does, and podman does not retry it.
 
 **The cases run where podman is on `PATH`.** Anywhere else such a case is
 skipped, naming why, except on CI's runner, which has podman and where the
@@ -91,10 +91,9 @@ PULL_TIMEOUT = 45
 #: runner, where the suite's other cases run beside it. The bound is an order
 #: of magnitude above the first and several times the second's floor.
 #:
-#: It is also each pull's bound in `pull_images`, whatever the image's size,
-#: on a basis of its own: the step's four pulls share the runner's link, so a
-#: pull there takes longer than its own download, and the slowest, the same
-#: `immich-server` beside three others, took 42 s on CI's runner.
+#: It is also each pull's bound in `pull_images`, whatever the image's size:
+#: the step reads no image's size, so every pull there takes the bound of the
+#: largest downloads.
 LARGE_PULL_TIMEOUT = 300
 #: The bound on each other podman command, every one local.
 COMMAND_TIMEOUT = 30
@@ -150,8 +149,23 @@ DEPLOYED = (
 
 #: The option `pytest` takes to pull the census and exit (`pull_images`).
 PULL_IMAGES = '--pull-images'
-#: How many pulls `pull_images` runs at once: one per core of CI's runner.
-PULLS_AT_ONCE = 4
+#: How many pulls `pull_images` runs at once: one, a workaround for a race in
+#: podman's storage library, `go.podman.io/storage`
+#: (podman-container-tools/podman#29641). With two podman processes writing
+#: layers into one store at once, one's recovery of stale staging directories
+#: can remove a directory the other is still filling. The pull that lost it
+#: fails with ENOENT: `rename …/temp-dir-…/0-addition …: no such file or
+#: directory`, or `unpacking failed` naming a file of the layer. The one that
+#: removed it can fail too: `error removing stale temp dir: … directory not
+#: empty`. With one pull at a time, and each pull's podman commands run one
+#: after another, one podman process at most holds the store, and the race
+#: has no second party. This value is the whole workaround: once a podman
+#: release that fixes the issue is the one `mise.ci.toml` pins, it goes back
+#: to four, one per core of CI's runner. Nothing here can observe that day:
+#: the race cannot be produced on demand, and until upstream names the
+#: release that fixes it there is no version for a step to read, so this
+#: condition is the layer's whole guard.
+PULLS_AT_ONCE = 1
 #: How many times `pull_images` tries a pull a registry keeps answering "too
 #: many requests", and the wait before the first retry, which doubles with
 #: each one after it: 15, 30, 60 and 120 seconds, under four minutes in all.
@@ -265,9 +279,8 @@ def _fetched(image: ImagePin, wait: Callable[[float], None]) -> str:
 def pull_images(images: Iterable[ImagePin], *, wait: Callable[[float], None] = time.sleep) -> int:
     """Pulls each of `images` that is not local, `PULLS_AT_ONCE` at a time, and returns the exit status: 1 where any failed.
 
-    Each pull takes `LARGE_PULL_TIMEOUT`, whatever its size: the pulls here
-    share the runner's link, so a pull's time is not its own download's. A
-    pull the registry answers "too many requests" is tried
+    Each pull takes `LARGE_PULL_TIMEOUT`, whatever its size, since the step
+    reads no image's size. A pull the registry answers "too many requests" is tried
     `RATE_LIMIT_ATTEMPTS` times in all; any other failure fails it at once.
     Every image is tried either way, and each that failed is named at the
     end, with podman's error: a failure of the pull, or of a podman command

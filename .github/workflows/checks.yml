@@ -204,8 +204,11 @@ jobs:
       # the suite to. A pull inside the suite competes with the workers'
       # containers, and with the other workers pulling the same image, and
       # has been seen at a fraction of the idle rate, past its bound; here
-      # the pulls run four at a time with nothing else on the runner, and a
-      # registry's "too many requests" is retried after a wait. Each line
+      # the pulls run one at a time with nothing else on the runner, since
+      # two podman processes writing layers into one store at once can fail
+      # a pull with ENOENT (`PULLS_AT_ONCE` in that file says how, and when
+      # the step goes back to four at a time), and a registry's "too many
+      # requests" is retried after a wait. Each line
       # of the log names an image, its size on disk and the seconds its
       # pull took, which is what this bound is next read from. A failed pull
       # fails the step, naming the image (framework/ci.md §3).
