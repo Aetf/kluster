@@ -938,7 +938,7 @@ def _every_environment(name: str, *, but: tuple[str, ...] = ()) -> tuple[Slot, .
     )
 
 
-def _device(member: str, *, onward: tuple[Channel, ...] = (), pending: Mapping[str, str] | None = None) -> Row:
+def _device(member: str, *, onward: tuple[Channel, ...] = ()) -> Row:
     """A §3 row whose credential is typed in and delivered into a stack's config (`devices.py`).
 
     Built from that module's table rather than restated here, so the keys this
@@ -946,9 +946,8 @@ def _device(member: str, *, onward: tuple[Channel, ...] = (), pending: Mapping[s
     rows follow by importing their key names.
 
     `onward` is where the stack carries the value after reading it -- the
-    device, for a secret the gateway holds a copy of -- and `pending` is what
-    the register promises for the row beyond that and nothing addresses yet.
-    Most device rows have neither: the stack reads the credential out of its
+    device, for a secret the gateway holds a copy of. Most device rows have
+    none: the stack reads the credential out of its
     own committed configuration and authenticates with it there, so the keys
     are the whole of the row. A row the cluster needs too names its sealed
     copy from the same table (`Device.sealed`).
@@ -959,7 +958,6 @@ def _device(member: str, *, onward: tuple[Channel, ...] = (), pending: Mapping[s
         register=device.register,
         source=Manual(device.title, device.console, command=f'credentials derived {device.member} record'),
         targets=(*(PulumiConfig(device.stack, field.key) for field in device.fields), *onward, *sealed),
-        pending=pending if pending is not None else {},
     )
 
 
@@ -992,7 +990,7 @@ def _sealed_draw(member: str) -> Row:
     )
 
 
-def _escrowed(register: str, label: str, *sinks: Channel, pending: Mapping[str, str] | None = None) -> Row:
+def _escrowed(register: str, label: str, *sinks: Channel) -> Row:
     """A §3 row whose value is an escrow label (§2.2), with the addresses the label already gives.
 
     Built from the escrow register rather than restated here, as a device row
@@ -1004,8 +1002,7 @@ def _escrowed(register: str, label: str, *sinks: Channel, pending: Mapping[str, 
     labels by pattern, one per generation.
 
     `sinks` are the deliveries the label does not know of -- a GitHub secret,
-    a sealed copy, the box -- and `pending` what the register promises beyond
-    them that nothing addresses yet.
+    a sealed copy, the box.
     """
     escrowed = escrow.register().get(label)
     slot = escrowed.slot if escrowed is not None else None
@@ -1017,16 +1014,8 @@ def _escrowed(register: str, label: str, *sinks: Channel, pending: Mapping[str, 
         register=register,
         source=Derived(label),
         targets=(Recorded('escrow', f'ciphertext {escrow.DIRECTORY}/{label}/'), *held, *sinks),
-        pending=pending if pending is not None else {},
     )
 
-
-#: Why an ops-repository row has no address: the ops-repository workflow that
-#: would read it is not built, so nothing has given its secret a name yet
-#: (ci.md §3). A row leaves this set once its workflow is designed down to the
-#: secret it reads, which is where the trigger key's and the webhook's rows
-#: stand.
-_OPS_UNBUILT = 'the ops-repository workflow that would read it is not built, so no secret there names it'
 
 #: The map, in §3's own order. Keys are the `credentials derived` row names:
 #: the same string the command tree gives the row, so a row has one spelling.
@@ -1408,17 +1397,6 @@ ROWS: dict[str, Row] = {
         # `Device.sealed` names.
         onward=(Recorded('device secret', "the site's BGP configuration on the gateway's controller"),),
     ),
-    'alertmanager-read': _escrowed(
-        'Alertmanager read token',
-        escrow.ALERTMANAGER,
-        pending={
-            'ops-repo secret': _OPS_UNBUILT,
-            'Pulumi config secret': (
-                'the HTTPRoute whose method, path and header match this token gates is not built, and the '
-                'config secret that match reads is rendered with it'
-            ),
-        },
-    ),
     'haos-webhook': Row(
         register='HA webhook URL/ID',
         source=Manual(
@@ -1499,11 +1477,10 @@ def _waiting_on(row: Row) -> str:
     """What a row is still waiting on, in the terms §3's Slot column names channels by.
 
     Every reason the row carries, because a row may be waiting on more than one
-    channel and not all of them are GitHub ones -- the Alertmanager token waits
-    on an ops-repository secret and on a Pulumi config secret rendered with a
-    route it does not have yet, and an operator reading a skipped row wants
-    both. Naming each channel is what keeps the second from reading as a claim
-    about the GitHub slot the line is about. A row waiting on nothing is one the
+    channel and not all of them are GitHub ones, and an operator reading a
+    skipped row wants each. Naming each channel is what keeps a reason about
+    another channel from reading as a claim about the GitHub slot the line is
+    about. A row waiting on nothing is one the
     register promises no GitHub secret for at all, which is a different
     sentence.
     """

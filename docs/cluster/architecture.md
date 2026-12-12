@@ -796,9 +796,14 @@ reaches the phone by default.
 A `routine` alert's issue is deduplicated by alert identity (one
 issue per alert; body = summary + playbook link) and closed by the
 human as the playbook completes. The issue is the durable form of the
-alert: it tracks that the response actually happened, and — because
-GitHub natively e-mails issue notifications — **it is also the
-notification, by e-mail, with no SMTP credential anywhere**.
+alert: it tracks that the response actually happened, and **it is
+also the notification, by e-mail, with no SMTP credential anywhere**.
+Every alert's issue is opened by an App and names and assigns nobody,
+and GitHub mails such an issue only to a watcher whose watch on the
+repository subscribes to issues; the default watch, Participating and
+@mentions, mails nothing. **The operator's watch on `kluster-ops`
+subscribes to issues**, which mails alerts alone, since every other
+issue and comment there is the operator's own.
 
 A **`heartbeat`** is a check-in. The cluster's, `ClusterCheckIn`,
 restarts a Home Assistant timer, whose expiry is the push (operations.md
@@ -1007,26 +1012,22 @@ Costs and facts on record:
     permission, so it writes no file the fence above bounds.
     Register row in credentials.md.
 -   **The ops repo burns private-repo Actions minutes** (billed
-    per-minute, min 1/run): the hourly poller ≈ 720 min/mo, plus the
-    weekly drift trigger, the slot-drift probe and the quarterly
-    rebuild drill (operations.md §4) — the poller being most of it,
-    against the account-wide 2000-min free pool.
-    Nothing the cluster runs on a clock spends a minute. Accepted
-    as a few dollars a month at worst ("billed, not killed"); the
-    recorded knob is the poller's cadence. The push leg is instant
-    regardless; the issue leg tolerates the poll interval. An
-    in-cluster receiver for the issue leg holds a GitHub token within
-    reach of every unmerged ref's runs, which ci.md §3's rule admits
-    for this token alone: what it reaches is the ops repo's issues,
-    accepted (threat-model.md §4), and the alerts App above is its
-    credential.
--   **Verification item**: the alertmanager read route is a new
-    public read-only surface (the header-match token route,
-    cluster-infra.md §1; its own register row). (The scheduled-workflow inactivity auto-disable
-    concern is resolved structurally: the 60-day rule applies to
-    public repos, scheduled work runs in the cluster or, where ci.md
-    §3's rule places it, in the private ops repo, and the public
-    kluster repo keeps no `schedule:` trigger — ci.md §3.)
+    per-minute, min 1/run): the weekly drift trigger, the slot-drift
+    probe and the quarterly rebuild drill (operations.md §4), against
+    the account-wide 2000-min free pool. Nothing the cluster runs on a
+    clock spends a minute, and neither leg of the cluster's alerts
+    does: both are pushed from the cluster. Accepted on the ground
+    that, on an account with a payment method on file, minutes past
+    the pool are billed rather than blocked.
+    The issue leg's receiver holds a GitHub token within reach of
+    every unmerged ref's runs, which ci.md §3's rule admits for this
+    token alone: what it reaches is the ops repo's issues, accepted
+    (threat-model.md §4), and the alerts App above is its credential.
+-   **The inactivity auto-disable of scheduled workflows reaches
+    none of them**: the 60-day rule applies to public repos,
+    scheduled work runs in the cluster or, where ci.md §3's rule
+    places it, in the private ops repo, and the public kluster repo
+    keeps no `schedule:` trigger (ci.md §3).
 
 **Issues live in the dedicated private ops repo (2026-08-24).**
 This repo is public (2026-08-25), so alert issues must never live

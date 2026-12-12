@@ -96,7 +96,6 @@ OPERATOR_PASSPHRASE = 'operator/passphrase'
 PHYSICAL_PASSPHRASE = 'physical/passphrase'
 
 CA = 'state-backend/ca'
-ALERTMANAGER = 'alertmanager/read'
 BACKUP = 'backup/age'
 #: The private key each single-purpose GitHub App signs its own JWT with, from
 #: which a workflow mints the short-lived installation token it works with
@@ -579,7 +578,6 @@ def register() -> dict[str, Label]:
             ),
         ),
         Label(CA, "the state-backend CA's private key", Generated(pki.generate_ca_key), shape=PRIVATE_KEY),
-        Label(ALERTMANAGER, 'the bearer token the issue-sync poller presents', Generated(_token)),
         # Drawn by `generate` on an installation with no database yet, and
         # sealed from the escrow by `seal` (§2.2). Its generations are the
         # key's history: a backup taken under an earlier one opens with

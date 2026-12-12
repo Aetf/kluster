@@ -416,6 +416,17 @@
     §0 rule 6's workload bounds no longer holds whole, since rule 6 also
     bounds the time the gate's check takes at the 99th percentile, with
     its glitch, beside its errors.
+*   **Updated:** 2026-12-11. The issue leg is pushed from the cluster:
+    alertmanager posts each `routine` alert to an issue receiver in the
+    cluster, which writes the alert's issue in the operations repository
+    (cluster/architecture.md §4.3). Nothing polls alertmanager's alert
+    list, and no route on `mon` serves it. So the operations
+    repository's alert poller among what this document leaves out of
+    scope, §2's answer that the alert read route answers on `mon`, the
+    alert read route among §4.1's route details a component keeps, and
+    §5.5's "The alert read route rides `mon`, matched on method, path
+    and header, and lands with the poller that reads it" no longer hold:
+    Wave B moves `mon`'s dashboard, and no read route with it.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

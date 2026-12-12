@@ -579,7 +579,6 @@ issued under a superseded CA.
 | Pulumi stack passphrase | `pulumi/passphrase` | Generated |
 | The operator passphrase, which encrypts the operator stacks (§3) | `operator/passphrase` | Generated |
 | `physical`'s passphrase, which encrypts that stack alone (§3) | `physical/passphrase` | Generated |
-| Bearer token the issue-sync poller presents (§3) | `alertmanager/read` | Generated |
 | Authelia's storage encryption key, which encrypts the second factors and OIDC data in its database (§3) | `authelia/storage-key` | Generated |
 | State-backend CA private key | `state-backend/ca` | Generated |
 | The sealed-secrets controller's sealing key, with its certificate (§3) | `sealing/key` | Generated |
@@ -667,7 +666,7 @@ Consequences, all deliberate:
 -   **Nothing reads escrow at runtime.** Opening a ciphertext needs the
     recovery private key, which is in the kit and nowhere else, and it
     happens only inside an operator's command (§2.1) —
-    the Alertmanager token is read by a running poller, the key that
+    Authelia's storage key is read by a running server, the key that
     could open its escrow never is. That is what keeps §1's rule 4 true
     of the widest-scoped row in the register: it opens every escrowed
     label at once, and it is consumed by nothing.
@@ -852,7 +851,6 @@ column to the map lists it as one the map does not carry.
 | ZeroTier Central API token | Made in the Central console; Central's token API mints none narrower (below the table) | The whole Central account: the installation's network, its members and its flow rules. The excess, which the platform cannot scope away: a holder can add tokens to the account (`POST /user/{userID}/token`), each as broad, and deleting the token it was handed does not retire them | Pulumi config secret (`zerotierApiToken`; the network id beside it is a constant in `conventions`, not a secret) | `physical` |
 | GitHub admin token | Made in the GitHub UI (no token API) | A fine-grained token on the account, confined to the repositories `conventions.forge` declares and to the repository permissions the calls made as it need (the set is below the table) | Pulumi config secret (`githubAdminToken`) | `github`, and every `credentials` command that pushes a GitHub secret as it: `derived sync`, `derived drill-age-identity generate`, and the mints that push their own carriers |
 | BGP session password | Drawn by the operator (no console makes it; `credentials derived bgp record` delivers it) | One BGP session, the gateway↔worker peering (cluster-infra.md §2): an MD5 password both ends are configured with | Pulumi config secret (`gatewayBgpPassword`) · device secret (the site's BGP configuration, held by the gateway's controller and carried in its autobackups) · SealedSecret (`k8s-base`, `sealedSecrets.bgp-password`, Cilium's `authSecretRef`) | `physical`, which writes it into the site's BGP configuration; Cilium BGPv2 on the worker |
-| Alertmanager read token | generated, escrowed as `alertmanager/read` | `GET /api/v2/alerts` only, by HTTPRoute method+path+header match | escrow · ops-repo secret (pending) · Pulumi config secret (the HTTPRoute's match, rendered with that route; pending) | Issue-sync poller |
 | HA webhook URL/ID | Home Assistant | One notify endpoint, the automation that takes the ops repository's payload | ops-repo secret (`HA_WEBHOOK_URL`) | the ops repo's dispatch handler. Until `deploy.yml`'s `notify-failure` job becomes a caller of the alert producer it reads the legacy `kluster` repository secret `HAOS_DEPLOY_WEBHOOK_URL`, which this register no longer claims and `sync` does not touch; the operator deletes it from the repository with that job's conversion |
 | Alertmanager webhook ID | Home Assistant (`credentials derived alert-webhook record`) | One notify endpoint, a second automation that reads alertmanager's fixed body — the tier, the summary and the playbook off each alert — and pushes an `urgent` one (operations.md §4). Only the id is sealed: the SealedSecret renders the URL from `conventions.HOME_ASSISTANT`'s address, Home Assistant's port and webhook path, and the id, a direct post to Home Assistant's own address, never its name or a relay (operations.md §4), so a moved address is a change to the convention and no new seal | SealedSecret (`k8s-base`, `sealedSecrets.alert-webhook`, in the monitoring namespace) | alertmanager, through the VictoriaMetrics operator's `url_secret` |
 | Sealing key | The escrow, as `sealing/key`. Generation 1 is the cluster's own key, which its controller drew, taken in by `credentials derived sealing-key import`; a later generation is drawn by `generate`, of the kind the controller draws for itself | Opens every SealedSecret `credentials` seals, at whatever scope it was sealed, and every ported one once the decommission re-seals it (§2.2). Its certificate, the public half, is committed as `src/kluster/conventions/sealing-certificate.pem`: it expires ten years after its generation was drawn, and `kubeseal` refuses to seal to it after that | escrow as `sealing/key`, the certificate and the key as one value · controller key Secret (one per generation, in the controller's namespace, written by `credentials derived sealing-key restore`) | the sealed-secrets controller, which reads each generation at its start; and `credentials derived sealing-key check`, which opens with it every ciphertext a census row places on `main` |
@@ -1953,24 +1951,11 @@ writes its own Pulumi state and, for `physical`, the device secrets.
     drill's OCI and B2 keys, which their mint pushes as five carriers,
     both in the `drill` Environment; and, as repository secrets, the
     trigger App's key, which stage 10 pushes, and the Home Assistant
-    webhook, which stage 10 asks for and pushes. Every other row above
-    naming an ops-repo secret lands nowhere, because the workflow that
-    would read it is not built (`kluster-ops#57`) — nothing there names
-    a secret for it; today that is the alertmanager read token (below).
-    Of the workflows reading the secrets that do land, one exists as of
+    webhook, which stage 10 asks for and pushes.
+    Of the workflows reading those secrets, one exists as of
     2026-11-19: the weekly drift trigger. The dispatch handler (`kluster-ops#715`) is not built,
     and nothing there reads the drill Environment either
     (state-backend.md §7.3).
--   **`alertmanager/read`** is generated and escrowed, and what it lacks
-    is a consumer: neither the issue-sync poller nor the HTTPRoute that
-    matches its header exists, so the ops-repo secret and the config
-    secret that route is rendered from have nowhere to land, and the
-    escrow copy is the only slot the row has today. That is not the
-    parking rule 2 forbids — §2.2's register expects this label, so
-    `derived check` reports its absence as a problem — and the token on
-    file is the value those two consumers will be built around rather
-    than one they replace. The poller is an ops-repository workflow
-    (`kluster-ops#57`).
 -   The **slot-drift probe** (§4, `kluster-ops#1`). The map it would
     read is checked in; the scheduled workflow that compares it against
     reality is not.
@@ -2181,8 +2166,7 @@ derived <row> generate` produces a new random value, writes it to the
 slot §3 names where the row has one and commits its ciphertext as the
 row's next generation; adopting it is that one consumer's business — a
 reissue of the server certificate and a replacement of the box for the
-state-backend CA, a re-seal or a secret update for
-the Alertmanager token, the recipient swap that state-backend.md §5
+state-backend CA, the recipient swap that state-backend.md §5
 describes for an age generation. The recovery key is only read, to
 hold the new ciphertext to it (§2.2), and no other row moves.
 

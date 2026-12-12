@@ -1655,8 +1655,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     repository, the reason stated beside it in that
     repository's README. Today's instances are a GitHub credential the
     cluster does not hold (architecture.md §4.3) — the weekly drift
-    trigger's, the issue-sync poller's and the slot-drift probe's
-    (credentials.md §4) — and the state-backend rebuild drill's
+    trigger's and the slot-drift probe's (credentials.md §4) — and the
+    state-backend rebuild drill's
     OCI user, administrator of the `drill` compartment, in which
     nothing an unmerged ref holds can create an instance
     (operations.md §4). What the cluster runs on a clock is a CronJob,

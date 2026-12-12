@@ -15,9 +15,8 @@ The labels are listed in
 provider mints — the Pulumi stack passphrase, `physical`'s own
 passphrase, which only that stack's CI Environments hold, the operator
 passphrase that encrypts the stacks no CI job runs, the state-backend CA key, the
-identities the state-backend's database dumps are encrypted to, the token the alert
-poller reads with, the private key of each single-purpose GitHub
-App, and Authelia's storage encryption key, `authelia/storage-key`,
+identities the state-backend's database dumps are encrypted to, the
+private key of each single-purpose GitHub App, and Authelia's storage encryption key, `authelia/storage-key`,
 without which no backup of Authelia's database opens. A database opens
 only with the generation it was encrypted under, so a new generation,
 drawn by `credentials derived authelia-storage-key generate`, serves
