@@ -87,6 +87,7 @@ SERVICE = 'kubernetes:core/v1:Service'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 VM_SINGLE = type_token('VMSingle')
+VL_SINGLE = type_token('VLSingle')
 
 #: The type tokens of the application components, which `kluster.components.apps` defines.
 APPS = 'kluster:apps:'
@@ -764,7 +765,7 @@ def test_every_pod_that_serves_a_client_of_the_portal_reaches_the_issuers_name_a
             assert aliases == aliased, (name, pod.namespace, pod.name)
 
 
-@pytest.mark.parametrize('store', ['recent', 'history'])
+@pytest.mark.parametrize('store', ['recent', 'history', 'logs'])
 def test_each_monitoring_store_writes_in_the_class_and_runs_at_the_held_priority(applied: Run, store: str) -> None:
     """Its `local-path` claim keeps it to its node, wherever the scheduler first placed it."""
     spec = _store(applied, store)
@@ -775,11 +776,11 @@ def test_each_monitoring_store_writes_in_the_class_and_runs_at_the_held_priority
 
 
 def _store(run: Run, store: str) -> dict[str, Any]:
-    """A store's spec: the chart's vmsingle, the recent store, or the history store the component declares."""
+    """A store's spec: the chart's vmsingle, the recent store, or the history store or the log store the component declares."""
     if store == 'recent':
         return run.values(MONITORING_CHART)['vmsingle']['spec']
-    (history,) = [it.inputs for it in run.monitor.of_type(VM_SINGLE)]
-    return history['spec']
+    (declared,) = [it.inputs for it in run.monitor.of_type(VL_SINGLE if store == 'logs' else VM_SINGLE)]
+    return declared['spec']
 
 
 #: The workloads whose pods run for as long as the workload does.

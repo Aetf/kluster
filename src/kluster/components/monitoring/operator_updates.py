@@ -27,21 +27,22 @@ chart (`marked_spec`). Callers ask for nothing new: the component's values
 and specs are what they would be without the defect, and pass through here
 last.
 
-**What the marks leave out.** The history store's digest leaves out the
-operator's own configuration, the stack's values under
-`victoria-metrics-operator`. A default the operator is configured with there,
-such as one of its `VM_VMSINGLEDEFAULT_` variables, changes what it renders
-the history store as without moving the store's mark; a field such a change
-drops stays on that one workload. Today those values set nothing the
-operator renders a resource from.
+**What the marks leave out.** The digest of a resource the component
+declares itself leaves out the operator's own configuration, the stack's
+values under `victoria-metrics-operator`. A default the operator is
+configured with there, such as one of its `VM_VMSINGLEDEFAULT_` variables,
+changes what it renders such a resource as without moving the resource's
+mark; a field such a change drops stays on that one workload. Today those
+values set nothing the operator renders a resource from.
 
 **Its boundary** is everything that exists for the layer: every mention of
 `operator_updates`, `RENDERED_FROM` or `tests/test_operator_updates.py`, the
 controller manager's pin with every procedure that moves it, and the harness
 the tripwire alone runs beside the server. Today that is:
 
--   this module, and its two call sites in `components.monitoring`: the last
-    step of `stack_values`, and the history store's `spec=`;
+-   this module, and its call sites in `components.monitoring`: the last
+    step of `stack_values`, and the `spec=` of each operator resource the
+    component declares itself;
 -   the paragraph of that package's docstring that points here, and the
     sentence of `stack_values`' docstring that names this step;
 -   `tests/test_operator_updates.py`, which holds the layer's own cases, the

@@ -11,7 +11,7 @@ constraint, the home site for a fact about nodes the scheduler cannot see
 Assistant's own address, which no cloud node has a route to (rfc-008 §4.1,
 operations.md §4; `ALERTMANAGER_CONSTRAINTS`). Every other pod is free
 (`UNCONSTRAINED`) but the stores, which their claims keep to their nodes
-(`stores`), and the node exporter, which runs on every node it reports on, at
+(`stores`, `logs`), and the node exporter, which runs on every node it reports on, at
 the class per-node agents run at (`conventions.NODE_AGENT_PRIORITY_CLASS`), so
 no free pod placed on its node first can leave it pending. vmagent is free
 because every target it scrapes answers it from any node, a control plane's
@@ -30,7 +30,7 @@ its own. Each store's volume is `local-path`, which binds on the node the
 store is first placed on and keeps the store there, at the held priority, and
 each store's pod runs in the blockio class `conventions.ETCD_DISK_WRITER`,
 which caps what it writes to the disk etcd shares where that node is a
-control plane (cluster/nodes.md §1.2). **Each store is
+control plane (cluster/nodes.md §1.2). **Each metrics store is
 backed up hourly to the backup bucket and restores itself before it starts**
 (`stores`), under the monitoring namespace's writer key on the bucket
 (`conventions.sealed.writer_key`), which `k8s-base` holds sealed. Each
@@ -38,6 +38,17 @@ backup is a row of the scheduled-job family
 (`conventions.schedule.METRICS_BACKUPS`): one older than its period allows
 raises `MetricsBackupStale`, and one whose last run failed
 `MetricsBackupFailed` (`rules`).
+
+**A log store keeps the lines it is sent for a month** (`logs`): a
+VictoriaLogs, a `VLSingle` the component declares, on a `local-path` claim
+in the same blockio class, which holds itself to a bound derived from its
+claim's size, and is backed up nowhere. A policy of its own admits to its
+port the scraper, the namespace's log agents and every other node, and
+refuses every other pod. Another node is how an API server there arrives
+with the request of a reader at the workstation, so every process in that
+node's host network namespace reaches the port: Cilium tells such a request
+by its node alone, and nothing narrower exists without a change to Cilium's
+configuration (`logs`).
 
 **OCI's volume and VNIC series are pulled into the stores every hour**
 (`oci_metrics`): a CronJob runs `oci_pull`, a program of this repository
@@ -105,7 +116,7 @@ exporter's scrape and the Cilium agent's label each series with its node
 (`NODE_EXPORTER_ENDPOINT`, `CILIUM_AGENT_ENDPOINT`), as the operator's node
 scrapes do the kubelet's and etcd's, since a reading of a node groups by it.
 
-**Each store's mutating endpoints take keys** (`AUTH_KEYS`): deleting series,
+**Each metrics store's mutating endpoints take keys** (`AUTH_KEYS`): deleting series,
 taking snapshots and forcing merges are otherwise open to any pod that
 reaches the store's Service. Each key is generated into the stack's state
 and reaches each vmsingle as a file of a Secret it mounts, so no rendered
@@ -176,12 +187,13 @@ is installed long before it. The chart declares its own for the kubelet, the
 API server and the cluster DNS the same way.
 
 The operator's objects -- the receivers and routes, the rules, the scrape
-objects and the history store -- are declared through `operator_objects`, a
-layer of its own while the type check cannot afford the SDK generated for
-them.
+objects, the history store and the log store -- are declared through
+`operator_objects`, a layer of its own while the type check cannot afford
+the SDK generated for them.
 
-Each VM resource -- the chart's (`operator_updates.CHART_RESOURCES`) and
-the history store -- carries the digest of what it is rendered from in its
+Each operator resource -- the chart's (`operator_updates.CHART_RESOURCES`)
+and each the component declares itself, the history store and the log
+store -- carries the digest of what it is rendered from in its
 `managedMetadata`
 (`operator_updates`), a layer of its own while the operator leaves a field
 a resource stops setting on the workload.
@@ -198,6 +210,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pulumi
+import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 import pulumi_random as random
 
@@ -206,6 +219,7 @@ from kluster.components.monitoring import (
     custom_resources,
     dashboard,
     issues,
+    logs,
     memory,
     oci_metrics,
     rules,
@@ -748,7 +762,7 @@ CILIUM_SCRAPES: tuple[CiliumScrape, ...] = (
 
 
 class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
-    """The VictoriaMetrics stack and metrics-server, the history store, the rules, the receiver and the scrape objects.
+    """The VictoriaMetrics stack and metrics-server, the history and log stores, the rules, the receiver and the scrape objects.
 
     The scrape objects are Cilium's and etcd's. The stores' keys are a Secret
     beside the stack, declared ahead of it, since each vmsingle mounts it.
@@ -757,7 +771,8 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     namespace's writer key on the backup bucket. `history_image`,
     `backup_image`, `restore_image`, `bucket_image` and `snapshot_image` are
     the pins the history store, `vmbackup`, `vmrestore`, the bucket's client
-    and the steps that take and delete a backup's snapshot run.
+    and the steps that take and delete a backup's snapshot run, and
+    `logs_image` the pin the log store runs.
 
     `after` is what the stack is installed behind: Cilium, and the sealing
     controller, whose chart defines the receiver's SealedSecret. It is stated
@@ -806,6 +821,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         restore_image: ImagePin,
         bucket_image: ImagePin,
         snapshot_image: ImagePin,
+        logs_image: ImagePin,
         oci_metrics_key: Ciphertext,
         volume_ids: pulumi.Output[dict[str, dict[str, str]]],
         vnic_ids: pulumi.Output[dict[str, str]],
@@ -1046,6 +1062,23 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             )
             for store in (recent, history)
         ]
+
+        self.log_store = operator_object(
+            f'{name}-{logs.NAME}',
+            kind='VLSingle',
+            # Named, since the policy selects its pods by the name, and a
+            # reader addresses the Service the operator names after it.
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=logs.NAME, namespace=self.namespace.metadata.name),
+            spec=marked_spec(stack_chart, logs.store_spec(image=logs_image)),
+            opts=after_the_chart,
+        )
+        # Behind Cilium, whose chart defines the kind, and the namespace.
+        self.log_store_policy = crds.cilium.v2.CiliumNetworkPolicy(
+            f'{name}-{logs.NAME}-policy',
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=logs.WORKLOAD, namespace=self.namespace.metadata.name),
+            spec=logs.policy_spec(),
+            opts=self.child_opts(depends_on=[*after, self.namespace]),
+        )
 
         # Behind the sealing controller, whose chart defines the kind, and the
         # namespace the key is sealed to.

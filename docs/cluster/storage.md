@@ -125,8 +125,11 @@ not matter:
     cache VolSync makes for a source, a claim nothing else of the
     workload's reaches;
 -   a CNPG instance its operator's default, `26`;
--   a monitoring store's pod and its hourly backup's pod `65534`, the
-    user the store's restore check reads the data directory as.
+-   a metrics store's pod and its hourly backup's pod `65534`, the
+    user the store's restore check reads the data directory as;
+-   the log store's pod the same number, the VictoriaMetrics operator's
+    own for a pod it secures, which costs the store nothing, since its
+    image runs as root.
 
 A pod that does not run as root and states none is refused at its first
 write, by the root itself. The pods this repository builds state

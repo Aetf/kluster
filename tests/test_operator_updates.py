@@ -57,7 +57,7 @@ from control_plane import COMMAND_TIMEOUT, CONTROL_PLANE_PINS, READY_TIMEOUT, Ap
 from k8s_base_installation import Run, applied
 
 from kluster.components.monitoring import history_store_spec, memory, stack_values
-from kluster.components.monitoring.operator_objects import API_VERSION
+from kluster.components.monitoring.operator_objects import GROUP
 from kluster.components.monitoring.operator_updates import RENDERED_FROM, marked_spec, marked_values
 from kluster.lib.k8s import at_home
 from kluster.lib.versions import CHART as CHART_PIN
@@ -68,8 +68,8 @@ from kluster.scripts.update_crds import record, sources
 ROOT = Path(__file__).resolve().parents[1]
 #: The definitions of the charts the cluster installs, as `update_crds` bundles them.
 BUNDLE = ROOT / 'packages' / 'crds' / 'crds.yaml'
-#: The operator's group.
-GROUP = API_VERSION.split('/', 1)[0]
+#: The version the tripwire's kinds, `VMAgent` and `VMAlertmanager`, are served at.
+TRIPWIRE_VERSION = f'{GROUP}/v1beta1'
 
 #: The controllers a workload of the tripwire's needs to be reported ready.
 CONTROLLERS = ('deployment', 'replicaset', 'statefulset')
@@ -157,7 +157,7 @@ def operated(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Operated]:
 def resource(kind: str, name: str, spec: Mapping[str, Any]) -> dict[str, Any]:
     """A `kind` of zero replicas named `name`, with `spec` beside what the kind requires."""
     return {
-        'apiVersion': API_VERSION,
+        'apiVersion': TRIPWIRE_VERSION,
         'kind': kind,
         'metadata': {'name': name, 'namespace': WATCHED},
         'spec': {'replicaCount': 0, **REQUIRED[kind], **spec},
@@ -442,16 +442,15 @@ def unmarked_resources(values: Mapping[str, Any]) -> set[str]:
 
 
 def test_every_resource_the_component_declares_of_a_kind_that_takes_managed_metadata_is_marked(applied: Run) -> None:
-    """Each object of the operator's group whose kind's definition has `spec.managedMetadata` carries the mark."""
+    """Each object of the operator's group, at whichever of its versions, whose kind's definition has `spec.managedMetadata` carries the mark."""
     taking = {
         it['spec']['names']['kind']
         for it in definitions()
         if any('managedMetadata' in v['schema']['openAPIV3Schema']['properties']['spec'].get('properties', {})
                for v in it['spec']['versions'])
     }  # fmt: skip
-    prefix = f'kubernetes:{API_VERSION}:'
-    declared = [it for it in applied.monitor.declared if it.typ.startswith(prefix)]
-    taken = [it for it in declared if it.typ.removeprefix(prefix) in taking]
+    declared = [it for it in applied.monitor.declared if it.typ.startswith(f'kubernetes:{GROUP}/')]
+    taken = [it for it in declared if it.typ.rsplit(':', 1)[1] in taking]
 
-    assert taken  # Not vacuous: the history store is one.
+    assert taken  # Not vacuous: the stores the component declares are among them.
     assert [it.name for it in taken if mark_of(it.inputs.get('spec')) is None] == []

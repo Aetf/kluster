@@ -186,6 +186,7 @@ VERSIONS_CONFIG = {
     'versions:image-metrics-restore': f'registry.example.invalid/vmrestore:v9.15.0@sha256:{"2" * 64}',
     'versions:image-metrics-bucket': f'registry.example.invalid/rclone:9.16.0@sha256:{"3" * 64}',
     'versions:image-metrics-snapshot': f'registry.example.invalid/curl:9.28.0@sha256:{"3" * 32}{"0" * 32}',
+    'versions:image-logs-store': f'registry.example.invalid/victoria-logs:v9.55.0@sha256:{"5" * 32}{"6" * 32}',
     'versions:image-oci-sdk': f'registry.example.invalid/oci-sdk:9.17.0-{"a" * 12}@sha256:{"4" * 64}',
     'versions:image-etcd-backup': f'registry.example.invalid/talos-backup:v9.18.0@sha256:{"5" * 64}',
     'versions:image-etcd-verify': f'registry.example.invalid/etcd-age:v9.19.0-{"c" * 12}@sha256:{"7" * 64}',

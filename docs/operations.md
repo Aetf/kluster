@@ -1045,7 +1045,7 @@ replacement: §3.6, and §3.7 where no member is left.
     keys with the rest. It seals the etcd snapshots' read-only key,
     `reader-etcd`, with `credentials derived b2-reader seal`, which no form of
     `b2-writer seal` covers. Until that sitting, both metrics stores
-    wait in `Init` for the monitoring namespace's writer key. Once it has run, each store
+    wait in `Init` for the monitoring namespace's writer key. Once it has run, each of them
     restores itself from the backup bucket before it starts
     (storage.md §5), and the readings below hold the history to its
     baseline. Once an application holds data, its data comes back
@@ -1634,7 +1634,9 @@ replacement: §3.6, and §3.7 where no member is left.
         (cluster/storage.md §2, "What local-path data outlives"), so
         step 4 costs each wiped node its images, its kubelet state and
         every `local-path` claim on it, and each such claim returns by
-        storage.md §5. `STATE` is kept, so the node boots configured, and
+        storage.md §5, but the log store's, which holds nothing restored:
+        the store stays pending until its claim is deleted, and then
+        starts empty (`components/monitoring/logs.py`). `STATE` is kept, so the node boots configured, and
         a node volume (`conventions.NODE_VOLUMES`) is a disk of its own.
     -   **`physical`'s state is not touched until step 8.** Its
         `Bootstrap` resource stays in state and is never run again,
@@ -2111,7 +2113,7 @@ state-backend.md §7.3.1, and the whole-cluster rebuild's is §3.5.
 | State-backend rebuild — scratch micro from Butane → restore latest dump (drill key) → verify → destroy (state-backend.md §7.3) | Quarterly | Ops-repo workflow, alert on failure |
 | etcd snapshot restore-verify — newest B2 snapshot, decrypted with an identity of its own, restored into a scratch etcd, health + key sanity (§7.2) | Daily | In-cluster CronJob in `etcd-backup`, alert on failure |
 | VolSync spot-restore — each backed claim's newest copy restored by VolSync's own restic mover into its pod, with `--verify`, and each declared database judged by its engine, the copy before's databases beside it (the rules below) | Weekly, per claim | In-cluster CronJob per claim, declared by `claim`, alert on failure (§12.1) |
-| Metrics-history restore — both stores restore themselves on the rebuilt cluster, and the history's earliest sample and rows match the baseline (§3.5, pass condition 5) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
+| Metrics-history restore — both metrics stores restore themselves on the rebuilt cluster, and the history's earliest sample and rows match the baseline (§3.5, pass condition 5) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
 | Orphan-volume audit, target zero (storage.md §3.3) | Quarterly | In-cluster CronJob, alert only on findings |
 | Credential expiry tripwires (credentials.md §4; each trust anchor's watch, credentials.md §5.4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census), and read by the tripwire rule below; a `routine` alert when an expiry approaches, or when a renewal nobody makes has not happened |
 | **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + anything the probes can't reach | Yearly | One issue, human-run |

@@ -14,15 +14,15 @@ names and not their values.
 
 **The layer** is this module and nothing else: `operator_object` declares an
 object of the group as a `pulumi_kubernetes.apiextensions.CustomResource`,
-whose spec is the definition's own JSON, spelled as the operator reads it. It
-registers under `type_token(kind)`,
-`kubernetes:operator.victoriametrics.com/v1beta1:<kind>`: the token the SDK's
-class names as an alias of its own `crds:` one, as every class of that SDK
-does, so a stack's state follows the object to the class with nothing added at
-the call.
+whose spec is the definition's own JSON, spelled as the operator reads it, at
+the version the operator serves its kind at (`api_version`). It registers
+under `type_token(kind)`, `kubernetes:operator.victoriametrics.com/<version>:<kind>`:
+the token the SDK's class names as an alias of its own `crds:` one, as every
+class of that SDK does, so a stack's state follows the object to the class
+with nothing added at the call.
 
 **Removal**: once a type check of the tree that declares these objects
-through `pulumi_crds.operator.v1beta1` keeps its cache under `HEAP_MB`, every
+through the classes of `pulumi_crds.operator` keeps its cache under `HEAP_MB`, every
 call of `operator_object`, in whichever component, becomes the SDK class of
 its kind, its spec the class's `Args`, and this module goes, with the lookups
 by `type_token` in the tests that read them, and the check in
@@ -38,18 +38,31 @@ from typing import Any, Literal
 import pulumi
 import pulumi_kubernetes as k8s
 
-__all__ = ('API_VERSION', 'OperatorKind', 'operator_object', 'type_token')
+__all__ = ('GROUP', 'OperatorKind', 'api_version', 'operator_object', 'type_token')
 
-#: The group and version every kind declared here is served at.
-API_VERSION = 'operator.victoriametrics.com/v1beta1'
+#: The group every kind declared here belongs to.
+GROUP = 'operator.victoriametrics.com'
 
 #: The kinds declared through here.
-type OperatorKind = Literal['VMAlertmanagerConfig', 'VMNodeScrape', 'VMPodScrape', 'VMRule', 'VMSingle']
+type OperatorKind = Literal['VLSingle', 'VMAlertmanagerConfig', 'VMNodeScrape', 'VMPodScrape', 'VMRule', 'VMSingle']
+
+
+def api_version(kind: OperatorKind) -> str:
+    """The group and version the operator serves `kind` at, the one version its definition declares.
+
+    VictoriaLogs' kinds are served at `v1` and VictoriaMetrics' at `v1beta1`
+    (`packages/crds/crds.yaml`, the operator's definitions at v0.74.0).
+    """
+    match kind:
+        case 'VLSingle':
+            return f'{GROUP}/v1'
+        case 'VMAlertmanagerConfig' | 'VMNodeScrape' | 'VMPodScrape' | 'VMRule' | 'VMSingle':
+            return f'{GROUP}/v1beta1'
 
 
 def type_token(kind: OperatorKind) -> str:
     """The type an object of `kind` declared here registers under."""
-    return f'kubernetes:{API_VERSION}:{kind}'
+    return f'kubernetes:{api_version(kind)}:{kind}'
 
 
 def operator_object(
@@ -63,7 +76,7 @@ def operator_object(
     """An object of the operator's group, its spec written as the definition spells it."""
     return k8s.apiextensions.CustomResource(
         resource_name,
-        api_version=API_VERSION,
+        api_version=api_version(kind),
         kind=kind,
         metadata=metadata,
         spec=dict(spec),
