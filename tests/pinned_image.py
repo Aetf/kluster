@@ -120,6 +120,7 @@ DEPLOYED = (
     'authelia',
     'authelia-redis',
     'database-restore-drill',
+    'device-relay',
     'etcd-verify',
     'etcd-verify-bucket',
     'exim',
