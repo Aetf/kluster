@@ -87,6 +87,7 @@ from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
 from kluster.lib.k8s import KUBECONFIG_KEY, UNCONSTRAINED, Ciphertext, Cpu, Estimate, Memory, Resources
 from kluster.lib.monitoring import readings
+from kluster.lib.monitoring.jobs import LOG_AGENT_JOB, LOG_STORE_JOB
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
 from kluster.lib.state_backend import settings as backend_settings
 from kluster.lib.versions import ImagePin, versions
@@ -105,13 +106,14 @@ VM_POD_SCRAPE = type_token('VMPodScrape')
 VM_NODE_SCRAPE = type_token('VMNodeScrape')
 VM_SINGLE = type_token('VMSingle')
 VL_SINGLE = type_token('VLSingle')
+VL_AGENT = type_token('VLAgent')
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 CONFIGMAP = 'kubernetes:core/v1:ConfigMap'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 SERVICE = 'kubernetes:core/v1:Service'
 
 #: Every kind of the operator's the component declares.
-OPERATOR_KINDS = (VM_RULE, VM_ALERTMANAGER_CONFIG, VM_POD_SCRAPE, VM_NODE_SCRAPE, VM_SINGLE, VL_SINGLE)
+OPERATOR_KINDS = (VM_RULE, VM_ALERTMANAGER_CONFIG, VM_POD_SCRAPE, VM_NODE_SCRAPE, VM_SINGLE, VL_SINGLE, VL_AGENT)
 
 #: The logical names of the component's two charts.
 STACK = 'monitoring'
@@ -757,9 +759,11 @@ def test_every_scrape_runs_at_vmagents_one_interval(applied: Run) -> None:
     """A rate over a window then reads the same number of samples from every source."""
     interval = _values(applied)['vmagent']['spec'].get('scrapeInterval', CHART_SCRAPE_INTERVAL)
     declared = [it.inputs['spec'] for typ in (VM_NODE_SCRAPE, VM_POD_SCRAPE) for it in applied.monitor.of_type(typ)]
-    # The scrape the operator declares for the log store, from the spec it
-    # is given there.
-    declared += [it.inputs['spec']['serviceScrapeSpec'] for it in applied.monitor.of_type(VL_SINGLE)]
+    # The scrapes the operator declares for the log store and its agents,
+    # from the spec each is given there.
+    declared += [
+        it.inputs['spec']['serviceScrapeSpec'] for typ in (VL_SINGLE, VL_AGENT) for it in applied.monitor.of_type(typ)
+    ]
     intervals = {
         **{f'kubelet {name}': spec.get('interval') for name, spec in _kubelet_scrapes(applied).items()},
         **{f'declared {i}': spec.get('interval') for i, spec in enumerate(declared)},
@@ -842,6 +846,7 @@ def _installed_memory(
     declared = {
         memory.HISTORY_STORE.name: lambda: _history(run),
         memory.LOG_STORE.name: lambda: _log_store(run),
+        memory.LOG_AGENT.name: lambda: _log_agents(run),
         memory.ISSUE_RECEIVER.name: lambda: _issue_receiver_container(run),
     }
     found: dict[str, Mapping[str, Any]] = {}
@@ -890,13 +895,22 @@ def test_every_container_of_every_job_requests_and_is_limited_in_cpu_and_memory(
             _limited(container['resources'], job.name, container['name'])
 
 
-def test_the_node_exporter_outranks_every_pod_the_scheduler_may_place_on_its_node(applied: Run) -> None:
+def test_each_per_node_agent_outranks_every_pod_the_scheduler_may_place_on_its_node(applied: Run) -> None:
     """Its DaemonSet keeps it on its node, so a free pod placed first must not leave it nothing to preempt.
 
-    A free pod names no class and runs at 0, and a held pod at a class below
-    the system's, so a class the system reserves outranks both.
+    The node exporter and the log agents. A free pod names no class and runs
+    at 0, and a held pod at a class below the system's, so a class the system
+    reserves outranks both. The log agents write their position and buffer
+    to the node's system disk through a host path, so they write in the
+    class that caps a writer to the disk etcd shares (cluster/nodes.md §1.2
+    rule 5).
     """
-    assert _values(applied)['prometheus-node-exporter']['priorityClassName'].startswith('system-')
+    exporter = _values(applied)['prometheus-node-exporter']
+    agents = _log_agents(applied)['spec']
+
+    for name, spec in {'node exporter': exporter, 'log agents': agents}.items():
+        assert spec['priorityClassName'].startswith('system-'), name
+    assert agents['podMetadata']['annotations'][conventions.BLOCKIO_POD_ANNOTATION] == conventions.ETCD_DISK_WRITER.name
 
 
 def test_every_memory_limit_is_at_least_its_request(applied: Run) -> None:
@@ -953,6 +967,41 @@ def test_a_row_the_store_ignores_for_any_reason_raises_an_alert(applied: Run) ->
     reading = re.compile(rf'\b{IGNORED_ROWS}\b(?!\s*\{{)')
 
     assert [rule['alert'] for rule in _declared_rules(applied) if reading.search(rule['expr'])]
+
+
+def test_each_series_logs_dropped_reads_is_kept_by_its_jobs_scrape_and_nothing_else_is(applied: Run) -> None:
+    """The log store's scrape and its agents' keep what the alert reads of each, under the job it selects them by.
+
+    A scrape that kept short of the alert would leave it reading nothing, and
+    nothing would report it: the job's targets still answer, so
+    `ScrapeTargetDown` holds back. An agent's series carries its node, which
+    the alert tells one agent's losses from another's by. Each endpoint's
+    relabeling runs after the job the operator gives its scrape, for a pod
+    scrape and a Service's alike, so the scrape's name does not matter.
+    """
+    (rule,) = [it for it in _declared_rules(applied) if it['alert'] == 'LogsDropped']
+    endpoints = {
+        LOG_STORE_JOB: _log_store(applied)['spec']['serviceScrapeSpec']['endpoints'],
+        LOG_AGENT_JOB: _log_agents(applied)['spec']['serviceScrapeSpec']['endpoints'],
+    }
+    # A series either exports, which the alert does not read.
+    unread = 'vl_bytes_ingested_total'
+
+    for job, declared in endpoints.items():
+        read = {it.metric for it in selectors(rule['expr']) if it.jobs is not None and job in it.jobs}
+        assert read, job
+        for metric in (*read, unread):
+            written = [
+                scraped[1]
+                for endpoint in declared
+                if (scraped := _pod_scraped(endpoint, 'any-name', 'worker', {'__name__': metric})) is not None
+            ]
+            if metric == unread:
+                assert written == [None], job
+                continue
+            assert [series and series['job'] for series in written] == [job], (job, metric)
+            if job == LOG_AGENT_JOB:
+                assert [series and series['node'] for series in written] == ['worker'], metric
 
 
 def test_the_rules_are_declared_behind_the_chart_that_defines_them(applied: Run) -> None:
@@ -1843,6 +1892,11 @@ def _history(run: Run) -> dict[str, Any]:
 def _log_store(run: Run) -> dict[str, Any]:
     (store,) = run.monitor.of_type(VL_SINGLE)
     return store.inputs
+
+
+def _log_agents(run: Run) -> dict[str, Any]:
+    (agents,) = run.monitor.of_type(VL_AGENT)
+    return agents.inputs
 
 
 def _grafana_datasources(run: Run) -> list[dict[str, Any]]:

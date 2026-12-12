@@ -66,7 +66,7 @@ pin in `Pulumi.yaml`'s `config:` block, which renovate moves
 `versions:manifest-<name>` pin, the volume snapshot definitions a
 `versions:source-<name>` pin and the images a component runs beside a chart,
 local-path-provisioner's two, the monitoring stack's history store, log store,
-backups, restores, OCI pull and issue receiver, the etcd snapshot, its restore-verify, the state
+log agents, backups, restores, OCI pull and issue receiver, the etcd snapshot, its restore-verify, the state
 table's upkeep and the node check's responder, `versions:image-<name>` pins; a component installs what the program reads
 through `kluster.lib.versions` and hands it. The custom resources are written
 against `sdks/crds`, which `mise x -- uv run update_crds` regenerates from the
@@ -218,6 +218,7 @@ async def main() -> None:
         bucket_image=versions.image['metrics-bucket'],
         snapshot_image=versions.image['metrics-snapshot'],
         logs_image=versions.image['logs-store'],
+        logs_agent_image=versions.image['logs-agent'],
         oci_metrics_key=sealed_ciphertext(conventions.sealed.OCI_METRICS, sealed),
         volume_ids=stack_volumes.volume_ids(physical, conventions.PHYSICAL_OUTPUTS.volume_ids),
         vnic_ids=stack_vnics.vnic_ids(physical, conventions.PHYSICAL_OUTPUTS.vnic_ids),

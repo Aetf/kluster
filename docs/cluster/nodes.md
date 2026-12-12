@@ -281,7 +281,8 @@ memory as working set in GiB, network on the pod's interface.
 etcd's write-ahead log and database, containerd's content and
 snapshots, the kubelet's and Talos' logs, the claims of the pods the
 scheduler places on the node, each written in `etcd-disk-writer`
-(`/var/mnt/storage`, rule 5), and VolSync's caches.
+(`/var/mnt/storage`, rule 5), the log agent's position and buffer, written
+in it too (`/var/lib/vlagent-data`, rule 5), and VolSync's caches.
 
 **The budget:**
 
@@ -320,10 +321,15 @@ scheduler places on the node, each written in `etcd-disk-writer`
     instance on `local-path` and to its restore drill
     (`components.apps.database`), and to monitoring's two metrics
     stores and its log store (`components.monitoring`). A claim on a node volume or on the NAS is
-    a disk of its own and takes none. The capped containers that could all be
+    a disk of its own and takes none. **A per-node agent that writes to
+    the node's system disk through a host path runs in the class too**,
+    as a pod on a `local-path` claim does: monitoring's log agent, whose
+    position and buffer are on the disk etcd shares on a control plane
+    (`components.monitoring.logs`). The capped containers that could all be
     placed on one control plane, those held at home left out, times the
     class's rates stay within 12 MB/s and 300 write operations a second;
-    planning alone holds that sum. The class fails open on a device that
+    planning alone holds that sum, which counts one agent on each control
+    plane beside the claims' pods. The class fails open on a device that
     matches nothing and on a rate that does not parse, which a live read
     of a pod's `io.max` catches on the class's first apply and nothing
     catches after. VolSync's movers carry no class and are uncapped.
@@ -997,6 +1003,7 @@ answered with `kubectl top` on the legacy cluster (2026-08-22), of
 | Monitoring (prometheus 948 Mi, grafana 428 Mi, exporters/operator/alertmanager ~200 Mi) | ~1.6 GiB | **switch to VictoriaMetrics** (vmsingle + vmagent + vmalert): PromQL-compatible, typically ~1/5 the RAM at this scale; grafana stays. Target ≤0.7 GiB, planned as requests at the home site: 0.65 GiB of them, against 0.9 GiB of working set measured 2026-11-17 under the charts' defaults, Grafana's pod 0.3 GiB of it. metrics-server, which the monitoring component installs beside it, is counted in the kube-system row below |
 | Monitoring's history store (none on the legacy cluster) | — | **a line of its own**, the second vmsingle that keeps the comparison's series for good (declarative/cluster-infra.md §1 item 6): a 150 Mi request beside monitoring's ≤0.7 GiB. Derived from the recent store's 225 Mi at 171,229 series, read 2026-11-17: the history holds 5,000–6,000 of them, so what it takes is the process's floor rather than its series' |
 | Monitoring's log store (none on the legacy cluster) | — | **a line of its own**, the `VLSingle` that keeps the lines it is sent for 31 days (declarative/cluster-infra.md §1 item 6): a 128 Mi request beside monitoring's ≤0.7 GiB and the history store's 150 Mi. An estimate, below the history store's floor for a store that takes a few tens of megabytes of lines a day, until a soak reads it |
+| Monitoring's log agents (none on the legacy cluster) | — | **a line of its own**, the `vlagent` on every node that sends the log store each line its node's containers write: a 48 Mi request on each node, the worker's one of them at the home site. An estimate, for a process that reads and sends a few megabytes a day on a control plane and under 20 on the worker, until a soak reads it |
 | Shared-JuiceFS stack (CSI ×5, redis, 4 mount pods) | ~1.0 GiB | gone by design: no CSI driver, no shared metadata store, and no workload mounts JuiceFS (storage.md §6). A workload admitted later brings its own sidecar mount, **budgeted honestly at 0.5–1 GiB requests** — root cause (b) of the legacy instability was starving exactly this process |
 | Everything else in kube-system (coredns, metrics-server, cert-manager, sealed-secrets, nfd, local-path, reloader) | ~0.45 GiB | kept as-is — **sealed-secrets stays** (the secret-management model is unchanged from kluster-code); only the JuiceFS dashboard is dropped |
 | CNPG operator + traefik | ~0.3 GiB | CNPG stays; traefik → the two Envoy gateways (similar) |

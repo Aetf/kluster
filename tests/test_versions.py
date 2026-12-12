@@ -565,6 +565,9 @@ SCHEMES = {
     'docker.io/victoriametrics/victoria-logs': Scheme(
         ('v1.55.0', 'v1.56.0'), ('v1.56.0-enterprise', 'v1.56.0-enterprise-fips')
     ),
+    'docker.io/victoriametrics/vlagent': Scheme(
+        ('v1.55.0', 'v1.56.0'), ('v1.56.0-enterprise', 'v1.56.0-enterprise-fips')
+    ),
     'docker.io/victoriametrics/victoria-metrics': Scheme(
         ('v1.149.0', 'v1.150.0'), ('v1.150.0-scratch', 'v1.150.0-enterprise', 'v1.150.0-rc0')
     ),

@@ -93,6 +93,14 @@ stopped, so either is reported a grace after the renewal fell due, inside
 what is left of the leaf's life at that time. It is `routine`, and its
 playbook is operations.md §14.1.
 
+**A line lost on its way into the log store raises `LogsDropped`**
+(`LOGS_DROPPED`): an agent that dropped lines from its buffer at its bound,
+dropped a block the store refused, or skipped a line it could not read, and
+the store that did not keep a row it was sent (`components.monitoring.logs`).
+It is `routine`, the counterpart of `MetricsDropped`, and its playbook is
+operations.md §15.1. Its series reading zero over a span is one of the
+conditions under which the store holds the span whole.
+
 **The kubeconfig copy's expiry is the one rule built from a value the
 program reads** (`kubeconfig_copy`): `KubeconfigCopyExpiring` fires from
 `conventions.cluster.KUBECONFIG_ALERT_MARGIN` before the client certificate
@@ -113,12 +121,12 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from kluster import conventions
-from kluster.components.monitoring import issues
+from kluster.components.monitoring import issues, logs
 from kluster.conventions import schedule
 from kluster.conventions.alert import Playbook, Tier
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
-from kluster.lib.monitoring.jobs import ETCD_JOB, SCRAPE_INTERVAL
+from kluster.lib.monitoring.jobs import ETCD_JOB, LOG_AGENT_JOB, LOG_STORE_JOB, SCRAPE_INTERVAL
 from kluster.lib.monitoring.readings import Reading, Resource
 from kluster.lib.monitoring.selectors import JOB_LABEL, selectors
 
@@ -143,6 +151,7 @@ __all__ = (
     'ISSUE_LEG_WINDOW',
     'KIND_LABEL',
     'KUBECONFIG_COPY',
+    'LOGS_DROPPED',
     'PLAYBOOK_URL_ANNOTATION',
     'READING_GROUPS',
     'SCRAPER_DOWN',
@@ -710,6 +719,55 @@ CERTIFICATE_RENEWAL_OVERDUE = AlertRule(
 )
 
 
+#: The window `LogsDropped` reads each count of lost lines over, which is also
+#: how long it stays firing after the last line lost.
+_LOGS_DROPPED_WINDOW = dt.timedelta(minutes=30)
+
+#: The label `LogsDropped` tells one cause of a loss from another by:
+#: `vl_rows_dropped_total`'s own, and given to each counter that carries none.
+_CAUSE_LABEL = 'reason'
+
+
+def _lost(metric: str, jobs: Sequence[str], cause: str | None = None) -> str:
+    """The lines a counter of `jobs` says were lost over the window, one series per job, node and cause, where any were.
+
+    A counter with no `cause` carries its own `reason`, of which `debug`
+    counts rows a request asked to have parsed and not stored, no loss.
+    `cause` is the `reason` given to a counter that carries none. Each
+    counter is held to its losses, since an alert fires on every series its
+    expression returns.
+    """
+    jobs_matcher = f'{JOB_LABEL}=~"{"|".join(jobs)}"'
+    window = conventions.duration(_LOGS_DROPPED_WINDOW)
+    if cause is None:
+        selector = f'{metric}{{{jobs_matcher}, {_CAUSE_LABEL}!="debug"}}'
+        return f'sum by ({JOB_LABEL}, node, {_CAUSE_LABEL}) (increase({selector}[{window}])) > 0'
+    lost = f'sum by ({JOB_LABEL}, node) (increase({metric}{{{jobs_matcher}}}[{window}])) > 0'
+    return f'label_replace({lost}, "{_CAUSE_LABEL}", "{cause}", "", "")'
+
+
+#: A line lost on its way into the log store, wherever it was lost: one alert
+#: per job, node and cause, its identity, so an agent's restart, which puts
+#: its counts under a new `pod` and `instance`, is the same alert. The store's
+#: series carry no `node`, being its Service's. The causes are the rows a
+#: counter names by its own `reason`, and beside them `too_long_line`,
+#: `buffer_full` and `refused` (`components.monitoring.logs`).
+LOGS_DROPPED = AlertRule(
+    alert='LogsDropped',
+    expr=' or '.join(
+        (
+            _lost(logs.ROWS_DROPPED, (LOG_AGENT_JOB, LOG_STORE_JOB)),
+            _lost(logs.TOO_LONG_LINES, (LOG_AGENT_JOB, LOG_STORE_JOB), 'too_long_line'),
+            _lost(logs.BUFFER_DROPPED, (LOG_AGENT_JOB,), 'buffer_full'),
+            _lost(logs.REFUSED, (LOG_AGENT_JOB,), 'refused'),
+        )
+    ),
+    tier=Tier.ROUTINE,
+    summary='Lines are being lost on their way into the log store',
+    playbook=Playbook('docs/operations.md', '15.1'),
+)
+
+
 def rule_group_spec(group: RuleGroup) -> dict[str, object]:
     """One rule group as a `VMRule` spells it, every alert labeled with its tier and annotated with the rest."""
     return {'name': group.name, 'rules': [_rule_spec(rule) for rule in group.rules]}
@@ -799,6 +857,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             ),
         ),
     ),
+    RuleGroup('log-store', (LOGS_DROPPED,)),
     *READING_GROUPS,
     RuleGroup('scheduled-jobs', tuple(rule for job in schedule.SCHEDULED_JOBS for rule in scheduled_job_rules(job))),
 )

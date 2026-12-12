@@ -62,7 +62,11 @@ that speaks the k8s API, consumed by `apps`.
     application, unless its component's pods need the host, and then
     `privileged`, with the reason in the component: the monitoring
     namespace (the node exporter's host network, PID namespace and
-    paths), local-path-provisioner's (its helper pods mount the path
+    paths, and the log agents' read-only mounts of the host's
+    `/var/log` and `/var/lib`, as root, accepted under
+    [threat-model.md](../threat-model.md) §4 on its second clause, since
+    the operator from the same publisher already holds every Secret),
+    local-path-provisioner's (its helper pods mount the path
     they provision), and NFD's and the GPU plugin's (device and host
     mounts). What installs into `kube-system` — Cilium and the sealing
     controller — stays under Talos' exemption. A chart whose pods need
@@ -141,8 +145,8 @@ classes its objects fall into (§1.2):
     node reaches ([rfc-008](../rfc/rfc-008-workload-migration.md)
     §4.1). Every other pod is free, vmagent among them, since a control
     plane opens etcd's metrics listener to the pod ranges (below), and
-    the node exporter runs on every node, at
-    `system-node-critical`, so no free pod placed first leaves it
+    the node exporter and the log agents run on every node, at
+    `system-node-critical`, so no free pod placed first leaves them
     pending. **Its memory is planned at 0.7 GiB** (nodes.md §4.4),
     at the home site, which rfc-008 §6.1 reserves as a request.
     Every container the component runs, its jobs' and the ones that
@@ -223,6 +227,18 @@ classes its objects fall into (§1.2):
     half `MetricsBackupStale` ([operations.md](../operations.md) §6.2),
     and the whole-cluster rebuild is the history's restore drill
     (operations.md §3.5).
+    **A line a container writes to its output is readable for 31 days
+    after it is written, whatever became of its pod or its run, from
+    one place and by time span.** It is a diagnostic's keep and stops
+    nothing: a line the store lost is a gap in the evidence and no
+    breach, and the kubelet's own files stay where they are, so a read
+    on the node ([operations.md](../operations.md) §8.7) is the
+    fallback for whatever the store does not hold. The rent it pays
+    (§0) is the readers who read a log after the fact, which the kubelet
+    keeps only as long as its pod and one run back: a wave's log
+    readings ([migration.md](../cluster/migration.md) §0 rule 6), a
+    `routine` alert whose answer is a log line, and the investigation a
+    breach or a failed deploy run opens.
     **A log store keeps the lines it is sent for 31 days**, the recent
     store's retention, so a line is readable for as long as the
     full-resolution series beside it are. It is the single-node store of
@@ -261,7 +277,35 @@ classes its objects fall into (§1.2):
     is next placed. The claim is the `VLSingle`'s, which the operator
     makes with the object as its owner and does not release when the
     object is deleted, so a delete or a replacement of the object takes
-    every line the store holds.
+    every line the store holds; a node's replacement gives the claim up
+    alone ([operations.md](../operations.md) §15.2).
+    **An agent on every node sends the store each line**: `vlagent`, of
+    a `VLAgent` the component declares with its Kubernetes collector,
+    which the operator runs as a DaemonSet. It is pinned beside the
+    store (`versions:image-logs-agent`), and Renovate moves the two
+    together. It reads the kubelet's file of each run of each container
+    on its node, the `initContainers` among them, and sends every line at
+    the time the runtime stamped on it, or at a JSON line's own time field
+    where one parses. Its ingestion handlers are off
+    (`-insert.disable`), so its port takes no line any pod pushes. Its position and its buffer of what the store has not
+    taken are in a directory on the node's disk, so both outlive its
+    pod, and the buffer holds at most 1 GiB, past which the agent drops
+    its oldest lines. It writes to the node's system disk, so it runs in
+    `etcd-disk-writer` (nodes.md §1.2 rule 5), at `system-node-critical`.
+    It reaches the store as its own pod, which the store's policy
+    admits. While the store is away, through an uplink loss or a
+    restart, the agents on the far side keep what they read and deliver
+    it when the store answers, so a loss shorter than the buffer leaves
+    no gap in what the agents read. An agent learns of a container's run
+    from the API server, so on a node the loss cuts off from the API
+    servers it reads no run that starts inside the loss until the path
+    returns, and then the current run alone: a run that started and
+    ended inside the loss is read on the node, while the kubelet keeps it
+    (operations.md §8.7). A line an agent drops, or the
+    store does not keep, raises `LogsDropped`, `routine`
+    (operations.md §15.1), and the store's scrape and the agents' keep
+    the series it reads alone. Its memory, a 48 Mi request on each
+    node, is a row of the same table, an estimate until a soak reads it.
     **OCI's volume and VNIC series are pulled in every hour**, since
     only OCI says when a volume refused I/O to hold its performance
     level, and only OCI counts what its network carried to and from a
@@ -396,8 +440,8 @@ classes its objects fall into (§1.2):
     the per-node readings start there.
     **The stack relies on VictoriaMetrics' open-source release
     alone**: the single-node store, vmagent, vmalert, `vmbackup`,
-    `vmrestore` and `vmctl`, the single-node store of `VictoriaLogs`,
-    and the operator and its chart. A need
+    `vmrestore` and `vmctl`, the single-node store of `VictoriaLogs` and
+    its agent, `vlagent`, and the operator and its chart. A need
     the enterprise release meets with a feature is met here by design:
     a history kept for good is a store of its own rather than a
     retention filter or downsampling, and the backups are `vmbackup`
@@ -408,7 +452,7 @@ classes its objects fall into (§1.2):
     PromQL already; and vmagent's remote writes point at the new
     store.
     Grafana is reached by a port-forward until its name moves (§3). The namespace is `privileged`, for the node
-    exporter (§0). **What the chart would add is off**: the sync job,
+    exporter and the log agents (§0). **What the chart would add is off**: the sync job,
     which fetches rules and dashboards off upstream default branches at
     install time and is a hook; the default rules and dashboards it
     would fetch; the operator's pre-delete cleanup, a second hook

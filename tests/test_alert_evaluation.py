@@ -101,6 +101,8 @@ from kluster.lib.monitoring.jobs import (
     ETCD_JOB,
     KUBE_STATE_METRICS_JOB,
     KUBELET_JOB,
+    LOG_AGENT_JOB,
+    LOG_STORE_JOB,
     NODE_EXPORTER_JOB,
     SCRAPE_INTERVAL,
 )
@@ -1393,6 +1395,93 @@ def metrics_store(group: Group) -> Iterator[Case]:
             series(metric, restarted, {dt.timedelta(0): 5, ignored: 6}, until),
         ],
         [Check(ignored + MARGIN, rule['alert'], [Alert(rule, identity)])],
+    )
+
+
+# -- log-store ----------------------------------------------------------------------
+
+
+#: An agent's series, as its scrape writes them on the worker, and the store's.
+LOG_AGENT = {JOB_LABEL: LOG_AGENT_JOB, 'node': 'worker', 'instance': '10.0.0.7:9429', 'pod': 'vlagent-logs-a'}
+LOG_STORE = {JOB_LABEL: LOG_STORE_JOB, 'instance': '10.0.0.8:9428', 'pod': 'vlsingle-logs-0'}
+
+
+def log_store(group: Group) -> Iterator[Case]:
+    """Each count of lost lines an agent or the store keeps, steady and rising, inside the rule's window and after it.
+
+    One alert per job, node and cause, whatever reports it: an agent's
+    restart leaves its counts under a new `instance` and `pod`, beside the
+    old. A row the store was asked to parse and not store is no loss.
+    """
+    rule = group.rule('LogsDropped')
+    name = rule['alert']
+    # As in `metrics_store`: each check looks at a window that starts after
+    # the series' first sample, which `increase` reads as a rise from nothing.
+    window = _minutes(30)
+    lost = window + _minutes(10)
+    until = lost + window + _minutes(10)
+    rows = 'vl_rows_dropped_total'
+    counts = [
+        # Each count, by the labels its series carry and the alert it raises.
+        (rows, {**LOG_AGENT, 'reason': 'invalid_cri_line'}, {**LOG_STORE, 'reason': 'too_small_timestamp'}),
+        ('vl_too_long_lines_skipped_total', LOG_AGENT, LOG_STORE),
+        ('vm_persistentqueue_bytes_dropped_total', {**LOG_AGENT, 'path': '/var/lib/vlagent-data/q', 'name': 'q'}, None),
+        ('vlagent_remotewrite_packets_dropped_total', {**LOG_AGENT, 'url': '1:secret-url'}, None),
+    ]
+    causes = {
+        'vl_too_long_lines_skipped_total': 'too_long_line',
+        'vm_persistentqueue_bytes_dropped_total': 'buffer_full',
+        'vlagent_remotewrite_packets_dropped_total': 'refused',
+    }
+
+    def identity(labels: Labels, metric: str) -> dict[str, str]:
+        kept = {key: labels[key] for key in (JOB_LABEL, 'node') if key in labels}
+        return {**kept, 'reason': labels['reason'] if metric == rows else causes[metric]}
+
+    every = [(metric, labels) for metric, agent, store in counts for labels in (agent, store) if labels is not None]
+    yield Case(
+        'every count holds steady',
+        [series(metric, labels, {dt.timedelta(0): 5}, until) for metric, labels in every],
+        [Check(lost, name), Check(until, name)],
+    )
+    for metric, labels in every:
+        yield Case(
+            f'{labels[JOB_LABEL]} counts {metric} rising',
+            [
+                series(metric, labels, {dt.timedelta(0): 5, lost: 6}, until),
+                *(series(other, at, {dt.timedelta(0): 5}, until) for other, at in every if at is not labels),
+            ],
+            [
+                Check(lost - MARGIN, name),
+                Check(lost + MARGIN, name, [Alert(rule, identity(labels, metric))]),
+                Check(lost + window - MARGIN, name, [Alert(rule, identity(labels, metric))]),
+                Check(lost + window + MARGIN, name),
+            ],
+        )
+    debug = {**LOG_STORE, 'reason': 'debug'}
+    yield Case(
+        'the store parses rows it was asked not to store',
+        [series(rows, debug, {dt.timedelta(0): 5, lost: 6}, until)],
+        [Check(lost + MARGIN, name)],
+    )
+    restarted = {**LOG_AGENT, 'instance': '10.0.0.9:9429', 'pod': 'vlagent-logs-b'}
+    buffer = 'vm_persistentqueue_bytes_dropped_total'
+    queue = {'path': '/var/lib/vlagent-data/q', 'name': 'q'}
+    elsewhere = {**LOG_AGENT, 'node': 'cp1', 'instance': '10.0.0.10:9429', 'pod': 'vlagent-logs-c'}
+    yield Case(
+        'an agent drops lines before it restarts and after, and another node drops lines',
+        [
+            series(buffer, {**LOG_AGENT, **queue}, {dt.timedelta(0): 5, lost: 6}, until),
+            series(buffer, {**restarted, **queue}, {dt.timedelta(0): 5, lost: 6}, until),
+            series(buffer, {**elsewhere, **queue}, {dt.timedelta(0): 5, lost: 6}, until),
+        ],
+        [
+            Check(
+                lost + MARGIN,
+                name,
+                [Alert(rule, identity(LOG_AGENT, buffer)), Alert(rule, identity(elsewhere, buffer))],
+            )
+        ],
     )
 
 
@@ -2796,6 +2885,7 @@ FAMILIES: Mapping[str, Family] = {
     'backup-freshness': Family(backup_freshness),
     'certificates': Family(certificates),
     'metrics-store': Family(metrics_store),
+    'log-store': Family(log_store),
     SCHEDULED_JOBS_GROUP: Family(scheduled_jobs, parts=SCHEDULED_JOB_PARTS),
     'scrape-targets': Family(scrape_targets),
     'kubeconfig-copy': Family(kubeconfig_copy),
