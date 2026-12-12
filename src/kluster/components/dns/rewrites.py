@@ -179,7 +179,10 @@ def rewrites(exposures: Iterable[conventions.routes.Exposure]) -> tuple[Rewrite,
     Each row's home side decides its answer: a row on `lan` is rewritten to
     the LAN VIP and one on `media` to the media VIP, a `Route` in every zone
     it is published in and a `Passthrough` or a `PortRedirect` in the primary;
-    `Bare` adds the bare label, which the LAN Gateway redirects to the name.
+    `Bare` adds the bare label, and the label under `DEVICE_PLANE_ZONE` for a
+    client that resolves a single label only under its search domain. Either
+    way the client sends the bare label as its `Host`, which the LAN Gateway
+    redirects to the name.
     A raw port's `Vip` rewrites its host in the primary to its Gateway's
     VIP, and a heard side has no host to rewrite. A name published nowhere
     else is rewritten all the same, since a home-only name resolves for a
@@ -240,7 +243,7 @@ def _answers(exposure: conventions.routes.Exposure) -> Iterable[tuple[tuple[str,
             continue
         yield from (((row.host, zone), vip) for zone in row.zones)
         if isinstance(row.lan, routes.Bare):
-            yield ((row.host, None), vip)
+            yield from (((row.host, zone), vip) for zone in (None, DEVICE_PLANE_ZONE))
     for port in exposure.ports:
         for side, vip in ((port.lan, pool.default_vip), (port.media, pool.media_vip)):
             if isinstance(side, routes.Vip):

@@ -758,7 +758,8 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > thread-dashboard, the doors, golinks, emailproxy and spoolman. Of
 > those, `ups`, `thread` and `go` are on `lan` alone, and so is
 > emailproxy's raw port, dialed at `imap`, so `dns` rewrites each name
-> to the `lan` VIP; and `haos`, `spool` and the doors' `game` and
+> to the `lan` VIP, and `go`'s bare label and its `home.arpa` form
+> beside it, which `lan-gw` redirects to the name; and `haos`, `spool` and the doors' `game` and
 > `games` are cut, so `apps` publishes their records and `dns` rewrites
 > `haos` and `spool` to the `media` VIP. So is `mon`, the row
 > `k8s-base` declares Grafana's route from: `k8s-base` publishes its
@@ -880,7 +881,11 @@ and its invariant go with it, with no row changing shape.
 **Every rewrite derives from the rows** (`rewrites.rewrites`, §3). A
 row by name with a home side is rewritten to that
 Gateway's VIP in each zone it is published in, and `Bare` adds the bare
-label, which `lan-gw` redirects to the name. A raw port's `Vip`
+label and the label under `home.arpa`, the device plane's zone (§4 item
+1). A client that resolves a single label only under its search domain,
+as `systemd-resolved` does by default and Windows does over DNS, asks
+for the second; either way it sends the bare label as its `Host`, which
+`lan-gw` redirects to the name. A raw port's `Vip`
 rewrites its host in the primary to its Gateway's VIP, and a heard side
 has no host and no rewrite: its client never dials a name, and a relay
 on the host carries what it hears to the VIP
