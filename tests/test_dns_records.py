@@ -148,18 +148,6 @@ def test_state_keys_are_unique_within_a_zone() -> None:
         assert [key for key, count in keys.items() if count > 1] == [], zone
 
 
-def test_every_legacy_block_carries_exactly_one_applications_names() -> None:
-    """The module is cut so that a migration deletes one block, whole.
-
-    Every block here is the primary's own except the website co-host's, which
-    are its own and always were; a block spanning both would be one no single
-    migration could delete.
-    """
-    (cohost,) = (zone for zone in conventions.WEB_ZONES if zone != conventions.ZONE_PRIMARY)
-    for block in LEGACY:
-        assert block.zones in (conventions.PRIMARY_ONLY, (cohost,)), block.zones
-
-
 def test_every_member_of_the_overlay_roster_is_published() -> None:
     """The roster is the census, so a member without a record cannot exist.
 
@@ -569,7 +557,7 @@ def test_a_parked_zone_carries_the_web_origin_and_its_caa_and_nothing_else() -> 
 
 
 def test_the_website_co_host_carries_no_name_of_the_primarys_applications() -> None:
-    """It answers for a website and stops there: no application name, ever.
+    """It answers for the website and for names of its own, never for a name of the primary's applications.
 
     Every application here holds one SSO cookie domain and one registered
     redirect URI, so a second hostname for one is a login that loops. An

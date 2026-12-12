@@ -110,12 +110,17 @@ def _extensions() -> dict[str, str]:
 EXTENSIONS = _extensions()
 
 #: What each program reads across a StackReference, by stack: the pools'
-#: outputs; for `apps`, the `dns` stack's zone identifiers its records are
-#: declared in; and for `k8s-base`, the volumes' and the VNICs' OCIDs the pull
-#: of OCI's volume and VNIC series is configured with.
+#: outputs; the `dns` stack's zone identifiers, which `apps` declares its
+#: records in and `k8s-base` the records of Grafana's roll; and for
+#: `k8s-base`, the volumes' and the VNICs' OCIDs the pull of OCI's volume and
+#: VNIC series is configured with.
 READS: dict[str, frozenset[str]] = {
     conventions.STACK_NAMES.k8s_base: POOL_OUTPUTS
-    | {conventions.PHYSICAL_OUTPUTS.volume_ids, conventions.PHYSICAL_OUTPUTS.vnic_ids},
+    | {
+        conventions.PHYSICAL_OUTPUTS.volume_ids,
+        conventions.PHYSICAL_OUTPUTS.vnic_ids,
+        conventions.DNS_OUTPUTS.zone_ids,
+    },
     conventions.STACK_NAMES.apps: POOL_OUTPUTS | {conventions.DNS_OUTPUTS.zone_ids},
 }
 
@@ -261,8 +266,8 @@ def test_no_program_reads_the_kubeconfig_across_a_stack_reference(applied: dict[
     What does cross is plain machine facts a program declares something
     from: the pools' members, which `k8s-base` builds its pools from and
     `apps` hands a raw port's Service (rfc-007 §3.1, §4.4; rfc-008 §4.1);
-    the `dns` stack's zone identifiers, which `apps` declares its records
-    in (rfc-007 §3.1); and the volumes' and the VNICs' OCIDs, which
+    the `dns` stack's zone identifiers, which a program declares its
+    records in (rfc-007 §3.1); and the volumes' and the VNICs' OCIDs, which
     `k8s-base` configures the pull of OCI's volume and VNIC series with
     (`READS`).
 

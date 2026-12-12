@@ -3419,12 +3419,9 @@ item 6). The `Control planes` dashboard in Grafana draws every reading
 from the history store, each beside the same reading an earlier period
 back, the dashboard's variable setting how far. Grafana answers at `mon`
 in the primary zone and signs in through the portal alone, which sends
-the browser back to that name. While the legacy `mon` block holds the
-name ([declarative/dns.md](declarative/dns.md) §6), the browser that
-opens it maps the name to the `lan` VIP from home or to the balancer from
-outside (in Chromium, `--host-resolver-rules="MAP <name> <address>"`). A
-port-forward to Grafana's Service reaches its sign-in alone, whose return
-lands on the legacy cluster's Grafana. The commands below run from the root of
+the browser back to that name. The name is reached through the proxy
+from outside, and at the `lan` VIP from home, where the resolvers
+rewrite it ([declarative/dns.md](declarative/dns.md) §5). The commands below run from the root of
 the checkout, and `<node>` is the node the alert carries.
 
 A planned peak moves most of these readings: a bring-up or a rebuild

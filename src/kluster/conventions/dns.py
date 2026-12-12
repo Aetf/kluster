@@ -19,10 +19,11 @@ PRIMARY_ONLY = (ZONE_PRIMARY,)
 #: The zones whose apex and `www` this installation serves: the primary and the
 #: website co-host. This is the served scope and not every zone that carries an
 #: apex record — the apex-and-`www` records reach `PARKED_ZONES` too, where the
-#: legacy VPS answers instead. The co-host serves that website and nothing else
-#: — it carries no application name and could not carry one, because every
-#: application here holds one SSO cookie domain and one portal URL, and
-#: registers its redirect URIs against its own host names.
+#: legacy VPS answers instead. Beside that website the co-host serves names of
+#: its own, which no other zone carries, and no name of an application the
+#: primary serves; it could not carry one, because every such application holds
+#: one SSO cookie domain and one portal URL, and registers its redirect URIs
+#: against its own host names.
 WEB_ZONES = (ZONE_PRIMARY, 'unlimitedcodeworks.xyz')
 
 #: The two zones this installation holds and does not serve. What resolves in

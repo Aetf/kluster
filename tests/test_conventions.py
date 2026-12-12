@@ -1352,23 +1352,45 @@ def test_a_row_is_held_exactly_while_the_dns_stack_points_its_name_at_the_legacy
         assert _held_out_of_step(_census(_of(routes.Route('spool', lan=routes.REWRITE))), blocks) == []
 
 
-def _apex_zones_without_an_address(exposures: Iterable[routes.Exposure], blocks: Iterable[Block]) -> set[str]:
-    """Every zone an apex row names whose apex the `dns` stack gives no address."""
-    addressed = {
-        zone
+def _apex_zones_off_the_balancer(exposures: Iterable[routes.Exposure], blocks: Iterable[Block]) -> set[str]:
+    """Every zone an apex row names whose apex the `dns` stack does not address at the cluster anchor's addresses.
+
+    The apex is addressed there when its address records are the anchor's,
+    type and content, and no others.
+    """
+    blocks = tuple(blocks)
+    anchor = {
+        (record.type, record.content)
         for block in blocks
         for record in block.records
-        if record.label == '@' and record.type in ('A', 'AAAA')
-        for zone in block.zones
+        if record.label == conventions.ANCHOR_CLUSTER and record.type in ('A', 'AAAA')
     }
-    return {zone for row, _ in _route_rows(exposures) if isinstance(row, routes.Apex) for zone in row.zones} - addressed
+
+    def apex(zone: str) -> set[tuple[str, object]]:
+        return {
+            (record.type, record.content)
+            for record in zone_records(zone, blocks)
+            if record.label == '@' and record.type in ('A', 'AAAA')
+        }
+
+    zones = {zone for row, _ in _route_rows(exposures) if isinstance(row, routes.Apex) for zone in row.zones}
+    return {zone for zone in zones if not anchor or apex(zone) != anchor}
 
 
-def test_an_apex_rows_zone_holds_its_address_record() -> None:
-    """The apex's record is the `dns` stack's web origin, so a row naming an apex with none answers nothing."""
-    assert _apex_zones_without_an_address(_census(_of(routes.Apex(conventions.WEB_ZONES))), _dns_blocks()) == set()
-    assert _apex_zones_without_an_address(_census(), _dns_blocks()) == set()
-    assert _apex_zones_without_an_address(_census(_of(routes.Apex(('jiahui.id',)))), _dns_blocks()) == {'jiahui.id'}
+def test_an_apex_rows_zone_answers_at_the_balancer() -> None:
+    """The apex's record is the `dns` stack's web origin, so a row naming an apex addressed anywhere else answers nothing.
+
+    A route attaches at the apex listener of its zone, behind the balancer,
+    and a request reaches it only where the apex carries the balancer's
+    addresses: an apex with no address answers nothing, and one at the legacy
+    VPS answers there.
+    """
+    assert _apex_zones_off_the_balancer(_census(_of(routes.Apex(conventions.WEB_ZONES))), _dns_blocks()) == set()
+    assert _apex_zones_off_the_balancer(_census(), _dns_blocks()) == set()
+    # A zone whose apex carries no address.
+    assert _apex_zones_off_the_balancer(_census(_of(routes.Apex(('jiahui.id',)))), _dns_blocks()) == {'jiahui.id'}
+    # A zone whose apex is still the legacy VPS's.
+    assert _apex_zones_off_the_balancer(_census(_of(routes.Apex(('peifeng.phd',)))), _dns_blocks()) == {'peifeng.phd'}
 
 
 # --------------------------------------------------------------------------

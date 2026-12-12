@@ -24,8 +24,9 @@ program reads each:
     `credentials` command scopes the DNS-01 token to the same set (rfc-007
     §5.2).
 -   **The public names** (`public_names`), each name the census publishes a
-    record for and whether that record is proxied, which `apps` declares and
-    the `dns` stack's records are held against.
+    record for and whether that record is proxied, which the stack that
+    declares each application publishes and the `dns` stack's records are
+    held against.
 -   **The raw ports** (`ports`), which `physical` reads for the balancer's
     listeners and the site's forward and pinhole, and `apps` for the
     Services.
@@ -574,7 +575,7 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # cluster VLAN, on the port the host serves it on
         # (physical/homelab-host.md §2).
         'haos': Exposure(
-            routes=(Held(Route('haos', internet=PROXIED, media=REWRITE, answers=Answers.HELD_OPEN)),),
+            routes=(Route('haos', internet=PROXIED, media=REWRITE, answers=Answers.HELD_OPEN),),
             device=Device(HOME_ASSISTANT.v4, HOME_ASSISTANT_PORT),
         ),
         'ups': Exposure(routes=(Route('ups', lan=REWRITE),), device=Device(UPS_CARD.v4, 443, self_signed=True)),
@@ -586,8 +587,8 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         'doors': Exposure(
             routes=(
                 Apex(('jiahui.love',)),
-                Held(Route('game', internet=PROXIED, zones=(_COHOST,))),
-                Held(Route('games', internet=PROXIED, zones=(_COHOST,))),
+                Route('game', internet=PROXIED, zones=(_COHOST,)),
+                Route('games', internet=PROXIED, zones=(_COHOST,)),
             )
         ),
         # Grafana, which the monitoring component of `k8s-base` declares
@@ -595,7 +596,7 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         # portal with no gate of its own, and at home on `lan`, holding its
         # live dashboards' socket open until there is news.
         MONITORING_NAMESPACE: Exposure(
-            routes=(Held(Route('mon', internet=PROXIED, lan=REWRITE, answers=Answers.HELD_OPEN)),)
+            routes=(Route('mon', internet=PROXIED, lan=REWRITE, answers=Answers.HELD_OPEN),)
         ),
         # Wave B's applications with a store of their own (rfc-008 §5.5):
         # golinks, at home on `lan` alone, since anyone who reaches it may
@@ -607,7 +608,7 @@ EXPOSURES: Mapping[str, Exposure] = MappingProxyType(
         'golinks': Exposure(routes=(Route('go', lan=REWRITE),)),
         'emailproxy': Exposure(ports=(Port('imap', 1993, Transports.TCP, lan=Vip('imap')),)),
         'spoolman': Exposure(
-            routes=(Held(Route('spool', internet=Proxied(Gate.SESSION), media=REWRITE, answers=Answers.HELD_OPEN)),)
+            routes=(Route('spool', internet=Proxied(Gate.SESSION), media=REWRITE, answers=Answers.HELD_OPEN),)
         ),
     }
 )

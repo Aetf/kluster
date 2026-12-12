@@ -40,10 +40,12 @@ The DNSControl census: ZeroTier host records, Google Workspace mail
 zones (peifeng.phd, ucw.phd) that this installation holds and does not
 serve (§2). unlimitedcodeworks.xyz is a website co-host: it answers for
 the same apex and `www` as the primary (unlimited-code.works), from the
-same instance, and carries mail, site verifications and three names of
-its own on top. It publishes no application name and is not going to
-(§2). None of that has an app to co-locate with — so it gets its own
-stack with its own (rare) change cadence, and non-cluster DNS edits
+same instance, and carries mail and site verifications on top. Its
+other names are rows that `apps` publishes beside their application
+(§5): the website's `www`, and the doors' `game` and `games`. It
+publishes no name of the primary's applications and is not going to
+(§2). None of the rest has an app to co-locate with — so it gets its
+own stack with its own (rare) change cadence, and non-cluster DNS edits
 never touch a cluster stack. Ordering:
 `physical → dns → k8s-base → apps`, with `k8s-base` and `apps` each
 after `dns` whatever its result. A migration's cut hands a name from
@@ -320,13 +322,15 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     low TTLs, and one clause names where an address may sit outside it:
     **where the name cannot be an alias**. That is structural rather than
     an exception granted: a zone apex cannot be a CNAME, so the web
-    origin's apex is an address. In the website zones it is an `A` and an
-    `AAAA` carrying the cluster anchor's own two addresses, which the
-    program supplies as it supplies the anchor's; in the parked zones it
-    is an `A` at the legacy VPS, and so is jiahui.love's apex. `base.py`
-    says the same beside the records. A website's `Apex` row in the
+    origin's apex is an address. In each zone whose apex the cluster
+    answers, the website zones and jiahui.love
+    (`base.SERVED_APEX_ZONES`), it is an `A` and an `AAAA` carrying the
+    cluster anchor's own two addresses, which the program supplies as it
+    supplies the anchor's; in the parked zones it is an `A` at the legacy
+    VPS. `base.py` says the same beside the records. An `Apex` row in the
     exposure census (§5) publishes no record of its own: its address is
-    this web origin, and the census holds each apex row's zone to one.
+    this web origin, and the census holds each apex row's zone to one
+    that carries the balancer's addresses.
     New anchors:
     `kluster.hosts` → the NLB, an A *and* an AAAA because the load
     balancer is dual-stack and serves every port it forwards on both
@@ -352,9 +356,10 @@ jiahui.id's DS in that order, and reads the DS in place for any zone.
     anchor `archvps.hosts` is in the primary zone alone for the same
     reason: every CNAME that names the VPS, in every zone, targets that
     one record, and it retires with the machine.
-    Declaring the anchors, and the website zones' apex that carries the
-    cluster anchor's addresses, reaches across a StackReference and
-    nothing else in this stack does, and each address is checked where
+    Declaring the anchors, and the apex of each zone the cluster answers
+    at its apex (`base.SERVED_APEX_ZONES`), which carries the cluster
+    anchor's addresses, reaches across a StackReference and nothing else
+    in this stack does, and each address is checked where
     it is read: one `physical` has not published, or one that is not an
     address of its record's family, stops the run naming the output, in
     a preview and an update alike. All three names are exported by
@@ -754,10 +759,12 @@ vhosts included, is [credentials.md](../credentials.md) §5.
 > those, `ups`, `thread` and `go` are on `lan` alone, and so is
 > emailproxy's raw port, dialed at `imap`, so `dns` rewrites each name
 > to the `lan` VIP; and `haos`, `spool` and the doors' `game` and
-> `games` are held, so they publish nothing until their cut, as does
-> `mon`, the row `k8s-base` declares Grafana's route from. The doors' apex in `jiahui.love`
-> publishes no record either: it is that zone's apex record, which `dns`
-> holds (§6).
+> `games` are cut, so `apps` publishes their records and `dns` rewrites
+> `haos` and `spool` to the `media` VIP. So is `mon`, the row
+> `k8s-base` declares Grafana's route from: `k8s-base` publishes its
+> record, and `dns` rewrites it to the `lan` VIP. The doors' apex in
+> `jiahui.love` publishes no record: it is that zone's apex record,
+> which `dns` holds at the balancer's addresses (§2, §6).
 
 **An application has one `Exposure`, and it has two dimensions** —
 the two questions deploying an application answers
@@ -802,8 +809,8 @@ in `tests/test_conventions.py` against the census and against a census
 that breaks it: each zone a row names is declared by the installation;
 a port is claimed once on each front, the Gateways' ports
 (`conventions.GATEWAY_PORTS`) counted on the balancer and on both VIPs;
-an apex's zone holds the web origin's address; a row is held exactly
-while a legacy record holds its name (below); and **one host, one
+an apex's zone holds the web origin's address, the balancer's; a row is
+held exactly while a legacy record holds its name (below); and **one host, one
 answer** — rows that share a host publish one record and one rewrite,
 so they agree on both. A raw port's `Host` shares a name only with a
 row published `Direct`, since a proxied record would hide the raw port,
@@ -860,10 +867,15 @@ since that verification needs the zone's certificate. The relation is
 the invariant above in both directions: a row on `internet` is held if
 and only if such a record holds its host in one of its zones, and a row
 on a home Gateway alone publishes no record to collide with and is
-never held. An `Apex` publishes no record and has no held state. The
-wrapper leaves with the last such record, and the class, the branch in
-each derivation that reads it, and its invariant go with it, with no
-row changing shape.
+never held. An `Apex` publishes no record and has no held state, so **an
+apex row lands at its cut**: the census refuses one whose zone's web
+origin is not the balancer's addresses. The census tests hold that rule
+while the served apexes (`base.SERVED_APEX_ZONES`) are a list beside the
+census; deriving them from its `Apex` rows
+([Aetf/kluster-ops#1248](https://github.com/Aetf/kluster-ops/issues/1248))
+would hold it by construction. The `Held` wrapper leaves with the last
+such record, and the class, the branch in each derivation that reads it,
+and its invariant go with it, with no row changing shape.
 
 **Every rewrite derives from the rows** (`rewrites.rewrites`, §3). A
 row by name with a home side is rewritten to that
@@ -882,7 +894,7 @@ with the reason `Direct` carries, and a raw port's `Host` publishes one
 direct, in the primary, needing no reason of its own since a raw port
 cannot cross the proxy. A row published direct, and every record it
 aliases, holds the chain relation of §2, and the website co-host
-carries no application name of the primary's, from a row as from a
+carries no name of the primary's applications, from a row as from a
 block (`tests/test_dns_records.py`). The certificates follow
 `served_zones` (§4): the zones of every `Route` and `Apex`, held or
 not, and the primary; a `Passthrough` and a `Host` take none, and a
@@ -958,7 +970,8 @@ deploy the application and give it the name.
     verified at the cluster's front door. A home-only row publishes no
     record to collide with, so it lands published, and where a rule on
     the resolvers' declared list already rewrites its name, the land
-    deletes that rule, so the row's rewrite is the only one.
+    deletes that rule, so the row's rewrite is the only one. An `Apex`
+    row has no held state, so it lands with its cut (§5).
 -   **The cut** deletes every legacy declaration of the name — its
     block in `legacy.py`, the web origin's address for an apex, a rule
     on the resolvers' declared list, a row of the gateway proxy's
@@ -980,15 +993,16 @@ It names that owner in its header, which is what says it is waiting
 rather than orphaned.
 
 Base records import wholesale into the `dns` stack early. **The web
-origin is two blocks, split by what answers.** In the website zones,
-unlimited-code.works and unlimitedcodeworks.xyz, the cluster serves the
-blog: the web origin is the apex alone, an `A` and an `AAAA` at the
-balancer's addresses (§2), and `www` is the blog's row, which `apps`
-publishes (§5). In the parked zones, peifeng.phd and ucw.phd, it is the
-apex and `www`, the **base records that themselves reference the VPS**,
-beside `jiahui.love`'s apex, which is the same record declared in the
-family zone. The parked pair goes with the machine rather than being
-repointed (§2). None may still reference `archvps.hosts` when the
-VPS retires (migration.md Wave F checks this). The DNSControl repo
-retired with a pointer commit at the zones' cutover and is archived
-(the old-tracker rule, migration.md §0; sources-of-truth.md, row R1).
+origin is two blocks, split by what answers.** In the zones whose apex
+the cluster answers, it is the apex alone, an `A` and an `AAAA` at the
+balancer's addresses (§2): in the website zones, unlimited-code.works
+and unlimitedcodeworks.xyz, the blog answers there and `www` is the
+blog's row, which `apps` publishes (§5); in jiahui.love a door answers
+there, and the zone's other names alias the apex. In the parked zones,
+peifeng.phd and ucw.phd, it is the apex and `www`, the **base records
+that themselves reference the VPS**. The parked pair goes with the
+machine rather than being repointed (§2). None may still reference
+`archvps.hosts` when the VPS retires (migration.md Wave F checks this).
+The DNSControl repo retired with a pointer commit at the zones' cutover
+and is archived (the old-tracker rule, migration.md §0;
+sources-of-truth.md, row R1).

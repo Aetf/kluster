@@ -1069,9 +1069,7 @@ ROWS: dict[str, Row] = {
         # Cloudflare provider with it: `dns` for the records that belong to no
         # application, `apps` for the public records declared beside each
         # application, and `k8s-base` for those of the platform's own
-        # interfaces, Grafana's. `k8s-base` holds it ahead of the monitoring
-        # component that reads it, which declares no record yet
-        # (declarative/workloads.md §4).
+        # interfaces, Grafana's.
         targets=(
             PulumiConfig(DNS_STACK, conventions.CLOUDFLARE_API_TOKEN),
             PulumiConfig(K8S_BASE_STACK, conventions.CLOUDFLARE_API_TOKEN),

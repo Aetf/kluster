@@ -5,8 +5,8 @@ by tests — and one only the `dns` program decides and declares from, so it is
 data in this area rather than a convention (style/pulumi.md, dns.md §1). What
 is here is what has nothing to co-locate with: mail, site verifications,
 certificate authority authorization, the family zones, the anchors, and the
-web origin: each website zone's apex, which no application's row can publish,
-and the parked zones' apex and `www`, which the legacy VPS answers.
+web origin: each apex the cluster answers, which no application's row can
+publish, and the parked zones' apex and `www`, which the legacy VPS answers.
 
 **The unit is the block: records that appear together, in every zone of one
 set.** The zone set belongs to the block rather than to the record, which is
@@ -23,8 +23,9 @@ module reads `legacy.py` for the retiring VPS's address and anchor name, so
 that both retire with the module that empties at Wave F.
 
 Two blocks carry addresses another stack decides: the cluster anchors, and
-the website zones' apex, which answers at the balancer's addresses because a
-zone apex cannot alias the anchor that carries them. Their labels, families,
+the apex of each zone the cluster answers at its apex (`SERVED_APEX_ZONES`),
+which answers at the balancer's addresses because a zone apex cannot alias
+the anchor that carries them. Their labels, families,
 TTLs and comments are here with the rest of the census, and the three
 addresses behind them come across the `dns` stack's one StackReference. The
 overlay block reaches no other stack — it is derived from the roster in
@@ -48,6 +49,7 @@ __all__ = (
     'CLOUDFLARE_ISSUERS',
     'CLUSTER_ISSUERS',
     'MAIL_ZONES',
+    'SERVED_APEX_ZONES',
     'WORKSPACE_MAIL',
     'ZONE_ISSUERS',
     'AnchorAddresses',
@@ -271,7 +273,7 @@ def _anchor_records(anchors: AnchorAddresses) -> tuple[Record, ...]:
 
 #: Every record that belongs to no application, one row per block, with the
 #: zone set in the first column. The blocks whose addresses the program
-#: supplies, the website zones' apex and the anchors, are added by `blocks`.
+#: supplies, the served apexes and the anchors, are added by `blocks`.
 BASE_RECORDS: tuple[Block, ...] = (
     # The parked zones' web origin: the apex and `www`, addressed at the legacy
     # VPS, whose catch-all answers them. They retire with the machine rather
@@ -305,14 +307,13 @@ BASE_RECORDS: tuple[Block, ...] = (
             ),
         ),
     ),
-    # The website co-host's own records, in one block. The zone answers for a
-    # website and stops there: it carries no application name and could not
-    # carry one, because every application here holds one SSO cookie domain
-    # and registers its redirect URIs against its own host names. Everything
-    # else it carries is a shared block, the website's `www`, which the
-    # website's row publishes from `apps`, or a name of its own the legacy VPS
-    # serves, which is that application's block in `legacy.py` and goes with
-    # its migration.
+    # The website co-host's own records, in one block. Beside the website the
+    # zone answers for names of its own, which no other zone carries, and for
+    # no name of the primary's applications, which it could not carry: every
+    # application here holds one SSO cookie domain and registers its redirect
+    # URIs against its own host names. Everything else it carries is a shared
+    # block, or a name a row publishes from `apps`: the website's `www`, and
+    # the co-host's own names.
     Block(
         ('unlimitedcodeworks.xyz',),
         (
@@ -340,49 +341,50 @@ BASE_RECORDS: tuple[Block, ...] = (
             txt('@', 'v=spf1 include:spf.efwd.registrar-servers.com ~all', key='spf'),
         ),
     ),
-    # jiahui.love: everything is the apex; the labels alias it rather than the
-    # web origin, so a repoint is one record. The apex is an address for the
-    # same reason the web origin's is (dns.md §2).
-    Block(
-        ('jiahui.love',),
-        (
-            a('@', legacy.IP_ARCHVPS, comment='web origin; repoints to kluster.hosts at migration'),
-            *(cname(label, 'jiahui.love') for label in ('www', 'gift', 'ji', 'peifeng')),
-        ),
-    ),
+    # jiahui.love's labels: each aliases the zone's apex rather than an
+    # anchor, so the apex's records, a served apex's (`SERVED_APEX_ZONES`),
+    # are the one place that says where the zone answers.
+    Block(('jiahui.love',), tuple(cname(label, 'jiahui.love') for label in ('www', 'gift', 'ji', 'peifeng'))),
     # CAA: per zone, by who issues for it. One block per issuer set.
     *caa_blocks(ZONE_ISSUERS),
 )
 
 
-#: Both families of the website's apex say the same thing to a reader of the
+#: The zones whose apex the cluster answers: the website zones, and
+#: `jiahui.love`. An `Apex` row of the exposure census names these zones and
+#: no other (`conventions.routes`).
+SERVED_APEX_ZONES: tuple[str, ...] = (*conventions.WEB_ZONES, 'jiahui.love')
+
+#: Both families of a served apex say the same thing to a reader of the
 #: Cloudflare dashboard, so they say it in the same words.
-WEBSITE_APEX_COMMENT = 'web origin: the balancer, as kluster.hosts; an apex cannot be a CNAME'
+SERVED_APEX_COMMENT = 'web origin: the balancer, as kluster.hosts; an apex cannot be a CNAME'
 
 
-def _website_apex(anchor_records: Iterable[Record]) -> tuple[Record, ...]:
-    """The website zones' web origin: the apex, a copy of the cluster anchor's address records.
+def _served_apex(anchor_records: Iterable[Record]) -> tuple[Record, ...]:
+    """The web origin of a zone the cluster answers at its apex: a copy of the cluster anchor's address records.
 
-    The apex is the one name of the website that no row publishes: a zone apex
+    The apex is the one name of a site that no row publishes: a zone apex
     cannot be a CNAME (dns.md §2), so where every other name aliases
     `kluster.hosts`, the apex carries that anchor's records' types and
     contents, and nothing else can: it has no address of its own to name, and
     it answers in exactly the families the anchor does. It is proxied, as the
-    website is, and its TTL is the edge's. Its `www` is a row's
-    (`conventions.routes`), which `apps` publishes.
+    sites behind it are, and its TTL is the edge's. Every other name a site
+    there answers at is a row's (`conventions.routes`), which `apps`
+    publishes; a label that aliases the apex reaches the Gateway and no
+    route.
     """
     return tuple(
-        Record(label='@', type=record.type, content=record.content, comment=WEBSITE_APEX_COMMENT)
+        Record(label='@', type=record.type, content=record.content, comment=SERVED_APEX_COMMENT)
         for record in anchor_records
         if record.label == conventions.ANCHOR_CLUSTER
     )
 
 
 def blocks(*, anchors: AnchorAddresses) -> tuple[Block, ...]:
-    """The base census, with the blocks whose addresses the program supplies: the website's apex and the anchors."""
+    """The base census, with the blocks whose addresses the program supplies: the served apexes and the anchors."""
     anchor_records = _anchor_records(anchors)
     return (
         *BASE_RECORDS,
-        Block(conventions.WEB_ZONES, _website_apex(anchor_records)),
+        Block(SERVED_APEX_ZONES, _served_apex(anchor_records)),
         Block(conventions.PRIMARY_ONLY, anchor_records),
     )

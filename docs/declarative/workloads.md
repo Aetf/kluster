@@ -95,9 +95,9 @@ wave's gate judges them (cluster/migration.md §0 rule 6).
 -   **A route that holds a request open until there is news is held to
     its errors alone**: a latency taken per route at Envoy reads the
     held request. A row says so of its route
-    (`conventions.routes.Answers`): matrix's client route, syncthing's
-    interface, Home Assistant's `haos` and Grafana's `mon` are such
-    routes today.
+    (`conventions.routes.Answers`), and the census in
+    `conventions.routes.EXPOSURES` is where such routes are found:
+    matrix's client route and Home Assistant's `haos` are among them.
 -   **Each objective is judged while the home uplink is up.** Every
     route but the blog's cloud replica crosses it, and the uplink's own
     availability is a reading of its own, not a requirement on the
@@ -542,8 +542,8 @@ per-app number:
     configuration, the deploy key that signed the deploy in to the VPS,
     its purge of Cloudflare's cache, and its directory among the VPS's
     hostPath webroots. The doors' retire with Wave B: their hostPath
-    webroots, and kluster-code's nginx component, which serves them from
-    there.
+    webroots, and kluster-code's nginx component over them, which no name
+    reaches once the doors' names are cut.
 -   **Single sign-on (an application that signs in through the portal
     over OpenID Connect)**: the application's client is its row of
     `conventions.sso.CLIENTS`, the one census both sides of the client
@@ -601,11 +601,15 @@ per-app number:
     `conventions.HOMELAB_NODE_IPV4`, which is therefore the peer Home
     Assistant sees on every path through a Gateway. Home Assistant reads
     the client from that header only when the peer is a trusted proxy,
-    and answers 400 to any other peer that sends it, so its
-    `trusted_proxies` holds the worker's address, and Cloudflare's
-    published ranges beside it, since a request through the proxy
-    reaches Envoy from a Cloudflare edge, which Envoy appends to the
-    header (rfc-008 §4.1). The relay is `DeviceRelay`
+    and answers 400 to any other peer that sends it, so its trusted
+    proxies hold the worker's address, and Cloudflare's published ranges
+    beside it, since a request through the proxy reaches Envoy from a
+    Cloudflare edge, which Envoy appends to the header (rfc-008 §4.1).
+    Beside those two they hold the overlay, `10.144.0.0/16`, over which
+    the legacy front reaches Home Assistant, an entry that goes with Wave
+    B's retirement. The list is held in Home
+    Assistant's stored HTTP configuration: Home Assistant 2026.8 and
+    later ignore an `http:` block in its YAML. The relay is `DeviceRelay`
     (`kluster.components.apps.device`), one for each row that names a
     device, in a namespace named after the row's key in
     `conventions.routes.EXPOSURES`: the front door's readings find a

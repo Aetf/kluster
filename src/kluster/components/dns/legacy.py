@@ -22,11 +22,9 @@ The VPS's own address and anchor name are here too, and `base.py` reads them
 from here: they retire with this module rather than outliving it, so the
 module that empties at Wave F is the one that holds them.
 
-Every block is in the primary zone alone, apart from the doors' `games` and
-`game`, the names the website co-host publishes of its own. The parked zones
-carry no application name: what answered one there was the VPS's catch-all
-and never the application, so the name was dead however it resolved (dns.md
-§2).
+Every block is in the primary zone alone. The parked zones carry no
+application name: what answered one there was the VPS's catch-all and never
+the application, so the name was dead however it resolved (dns.md §2).
 """
 
 from __future__ import annotations
@@ -72,15 +70,6 @@ LEGACY: tuple[Block, ...] = (
             ),
         ),
     ),
-    # monitoring -- Wave B. Kept because the dashboard is in use; the
-    # monitoring component, which `k8s-base` installs, takes the name in that
-    # wave (docs/cluster/migration.md §2), and the order is safe because that
-    # component already runs beside the legacy one.
-    _vps('mon', 'cluster monitoring'),
-    # spoolman -- Wave B
-    _vps('spool', 'spoolman'),
-    # the haos.ucw LAN-device backend -- Wave B
-    _vps('haos', 'home assistant'),
     # immich -- Wave C
     _vps('photos', 'immich; unproxied for large uploads', unproxied='uploads larger than the proxy accepts'),
     # jellyfin -- Wave C
@@ -90,9 +79,4 @@ LEGACY: tuple[Block, ...] = (
     # name, so deleting it here would unpublish a name that is about to be
     # claimed.
     _vps('bt', 'qbittorrent web UI'),
-    # the doors static sites, in the website co-host's zone -- Wave B
-    Block(
-        ('unlimitedcodeworks.xyz',),
-        tuple(cname(label, ANCHOR_ARCHVPS) for label in ('games', 'game')),
-    ),
 )
