@@ -80,13 +80,15 @@ from kluster.components.monitoring.rules import (
     PLAYBOOK_URL_ANNOTATION,
     SCRAPER_DOWN,
     TIER_LABEL,
+    AlertRule,
     ScrapeJob,
     inputs,
     kubeconfig_copy,
+    slo,
     target_down,
 )
 from kluster.conventions import schedule
-from kluster.conventions.alert import Tier
+from kluster.conventions.alert import Playbook, Tier
 from kluster.conventions.routes import PROXIED, REWRITE, Held, Route
 from kluster.lib.k8s import (
     KUBECONFIG_KEY,
@@ -1151,6 +1153,53 @@ def test_grafana_installs_no_plugin_at_start(applied: Run) -> None:
 
 
 # -- The rules ---------------------------------------------------------------------
+
+
+def test_an_slo_alerts_subject_names_its_readings_labels_and_no_other() -> None:
+    """A subject that misses a label the reading's series are told apart by, or names one they lack, is refused.
+
+    The first would render one summary for two alerts of the rule; the
+    second, a summary naming a label no alert of the rule carries.
+    """
+    (reading,) = (one for one in readings.READINGS if one.name == 'container_restarts')
+    missing, extra = reading.per[1:], (*reading.per, 'instance')
+    for labels in (missing, extra):
+        subject = '/'.join(f'{{{{ $labels.{label} }}}}' for label in labels)
+        with pytest.raises(ValueError, match='its subject names'):
+            _ = slo(
+                reading,
+                alert='Restarting',
+                tier=Tier.ROUTINE,
+                subject=subject,
+                state='restarting',
+                reading=None,
+                section='13.1',
+            )
+
+
+@pytest.mark.parametrize(
+    ('subject', 'state'),
+    [
+        ('', 'not ready'),
+        ('{{ $labels.node }}', ' '),
+        ('{{ $labels.node }}', '{{ $value }} not ready'),
+        ('{{ $labels.node }} at {{ $value }}', 'not ready'),
+        ('{{ $labels.node }} {{ query "up" | first | value }}', 'not ready'),
+        ('{{ $labels.node }} {{ printf "%s}" $value }}', 'not ready'),
+    ],
+)
+def test_an_alert_rule_names_somebody_and_states_what_is_wrong_in_plain_words(subject: str, state: str) -> None:
+    """A blank subject or state is refused, and so is a state or a subject that reads a value, which would rewrite the summary."""
+    with pytest.raises(ValueError, match=r'its (subject|state)'):
+        _ = AlertRule(
+            alert='Broken',
+            expr='vector(1)',
+            tier=Tier.ROUTINE,
+            subject=subject,
+            state=state,
+            reading=None,
+            playbook=Playbook('docs/operations.md', '3'),
+        )
 
 
 def test_every_declared_rule_carries_a_census_tier_a_summary_and_a_playbook_that_resolves(
@@ -3521,7 +3570,6 @@ def test_each_row_raises_a_stale_and_a_failed_alert_on_its_cronjob_naming_its_pl
 
         for rule in (stale, failed):
             assert rule['annotations']['playbook'] == str(job.playbook)
-            assert job.cronjob in rule['annotations']['summary']
 
 
 def _kube_state_metrics_endpoint(run: Run) -> dict[str, Any]:

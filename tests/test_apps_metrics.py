@@ -33,7 +33,9 @@ def _alert(name: str, expr: str) -> AlertRule:
         alert=name,
         expr=expr,
         tier=Tier.ROUTINE,
-        summary=f'{name} fired',
+        subject='an application',
+        state=f'{name} fired',
+        reading=None,
         playbook=Playbook('docs/operations.md', '6.4'),
     )
 

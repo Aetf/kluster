@@ -16,9 +16,14 @@ own (`BACKUP_CLOCK`), and each scheduled job's on one its period sets
 A check states which alerts of one name are firing at one time. Every alert it
 expects carries the declared rule's labels and annotations, which vmalert-tool
 compares whole and `tests/test_monitoring.py` holds; what a case holds is the
-labels its expression keeps from the series. Every rule of a group fires in
-some check, and every alert name but the issue leg's check-in, which fires
-always, is silent in some check.
+labels its expression keeps from the series, and the subject and the reading
+as the rule's templates render them, written from the values of those labels
+and of the series, with the summary the rendered subject and the rule's
+state. Each label an alert keeps beyond its rule's own is one its subject
+names (`rendered`), which holds every rule to the rule that an alert's labels
+are its rule's own and the labels its subject names. Every rule of a group
+fires in some check, and every alert name but the issue leg's check-in, which
+fires always, is silent in some check.
 
 Where a family is derived from rows, its cases are derived from the same rows:
 a CronJob's series for each row of `conventions.schedule.SCHEDULED_JOBS` and
@@ -46,7 +51,7 @@ import json
 import math
 import os
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -85,6 +90,7 @@ from kluster.components.monitoring.rules import (
     SCRAPER_DOWN,
     SERVER_LABEL,
     RuleGroup,
+    named,
     rule_group_spec,
     scheduled_job_rules,
     target_down,
@@ -250,10 +256,20 @@ class Group:
 
 @dataclass(frozen=True)
 class Alert:
-    """An alert a check expects firing: the declared rule that raises it, and the labels it keeps from the series."""
+    """An alert a check expects firing: the declared rule that raises it, the labels it keeps from the series, and what its templates render.
+
+    `subject` and `reading` are the rendered text, written from the values
+    of the labels kept and of the series; `None` is the rule's own, which a
+    rule whose field reads nothing renders unchanged. `count` stands for
+    `reading` where the rule's reading is a count alone (`COUNT`): the value
+    it renders.
+    """
 
     rule: Rule
     kept: Labels = field(default_factory=dict[str, str])
+    subject: str | None = None
+    reading: str | None = None
+    count: float | None = None
 
 
 @dataclass(frozen=True)
@@ -377,6 +393,64 @@ def timestamp(at: dt.timedelta) -> float:
     return T0 + at.total_seconds()
 
 
+def rendered(alert: Alert) -> dict[str, str]:
+    """The annotations an alert carries: the rule's, with its subject, summary and reading as the case renders them.
+
+    The summary is the rendered subject and the rule's state after it. The
+    labels the alert keeps beyond its rule's own are each one its subject
+    names (`rules.named`), so the summary names every label that tells it
+    from another alert of its rule.
+    """
+    annotations: dict[str, str] = dict(alert.rule['annotations'])
+    declared = annotations['subject']
+    unnamed = set(alert.kept) - set(alert.rule['labels']) - named(declared)
+    assert not unnamed, f'{alert.rule["alert"]} keeps {sorted(unnamed)}, which its subject {declared!r} does not name'
+    subject = declared if alert.subject is None else alert.subject
+    annotations['subject'] = subject
+    annotations['summary'] = subject + annotations['summary'].removeprefix(declared)
+    if alert.reading is not None:
+        assert 'reading' in annotations, f'{alert.rule["alert"]} has no reading to render'
+        annotations['reading'] = alert.reading
+    if alert.count is not None:
+        assert alert.reading is None, f'{alert.rule["alert"]}: a reading given both as text and as a count'
+        declared_reading = annotations.get('reading', '')
+        assert declared_reading.count('{{') == declared_reading.count(COUNT) == 1, (
+            f'{alert.rule["alert"]}: {declared_reading!r} is no count alone'
+        )
+        annotations['reading'] = declared_reading.replace(COUNT, _counted(alert.count))
+    return annotations
+
+
+#: A reading's count: the alert's value, as vmalert's `humanize` writes it.
+COUNT = '{{ $value | humanize }}'
+
+
+def _counted(value: float) -> str:
+    """A count as `humanize` writes it: below a thousand, to four significant digits, which a whole count is as it is (`humanize`, `app/vmalert/templates/template.go` L282 at VictoriaMetrics v1.150.0)."""
+    assert 1 <= value < 1000, f'{value} is outside the counts these cases write'
+    return _number(value)
+
+
+def humanized(length: dt.timedelta) -> str:
+    """A length as vmalert's `humanizeDuration` writes it: days, hours, minutes and whole seconds, from the largest that is not 0, or seconds to four significant digits under a minute.
+
+    Prometheus's template function, which vmalert's templates carry
+    (`humanizeDuration`, `app/vmalert/templates/template.go` L325 at
+    VictoriaMetrics v1.150.0). Lengths under a second do not occur in these cases.
+    """
+    seconds = length.total_seconds()
+    assert seconds >= 1, f'{length} is under a second'
+    whole = int(seconds)
+    days, hours, minutes = whole // 86400, whole // 3600 % 24, whole // 60 % 60
+    if days:
+        return f'{days}d {hours}h {minutes}m {whole % 60}s'
+    if hours:
+        return f'{hours}h {minutes}m {whole % 60}s'
+    if minutes:
+        return f'{minutes}m {whole % 60}s'
+    return f'{seconds:.4g}s'
+
+
 def _test(case: Case, group: str) -> dict[str, object]:
     """One case as vmalert-tool's test file spells it."""
 
@@ -387,7 +461,7 @@ def _test(case: Case, group: str) -> dict[str, object]:
         assert alert.rule['alert'] == check.alert, f'{case.name}: a {alert.rule["alert"]} under {check.alert}'
         return {
             'exp_labels': {**alert.kept, **alert.rule['labels'], 'alertname': check.alert, 'alertgroup': group},
-            'exp_annotations': dict(alert.rule['annotations']),
+            'exp_annotations': rendered(alert),
         }
 
     def sample(record: str, at: Labels, value: float) -> dict[str, object]:
@@ -446,8 +520,13 @@ def alert_channel(group: Group) -> Iterator[Case]:
     check_in = Alert(group.rule(HEARTBEAT.alert))
     issue_leg = Alert(group.rule(ISSUE_LEG_CHECK_IN.alert))
     metric = 'alertmanager_notifications_failed_total'
-    integration = {'integration': 'webhook'}
+    integration = {'integration': 'webhook', 'reason': 'clientError'}
     labels = {**integration, JOB_LABEL: 'vmalertmanager', 'instance': '10.0.0.3:9093'}
+
+    def failed(count: int) -> Alert:
+        subject = f"alertmanager's {integration['integration']} ({integration['reason']})"
+        return Alert(failing, integration, subject, count=count)
+
     until = _minutes(40)
     yield Case(
         'no delivery fails',
@@ -461,8 +540,8 @@ def alert_channel(group: Group) -> Iterator[Case]:
         [series(metric, labels, {dt.timedelta(0): 0, fails: 1}, until)],
         [
             Check(fails - MARGIN, failing['alert']),
-            Check(fails + MARGIN, failing['alert'], [Alert(failing, integration)]),
-            Check(fails + window - MARGIN, failing['alert'], [Alert(failing, integration)]),
+            Check(fails + MARGIN, failing['alert'], [failed(1)]),
+            Check(fails + window - MARGIN, failing['alert'], [failed(1)]),
             Check(fails + window + MARGIN, failing['alert']),
         ],
     )
@@ -473,7 +552,7 @@ def alert_channel(group: Group) -> Iterator[Case]:
             series(metric, labels, {dt.timedelta(0): 0, fails: 1}, until),
             series(metric, restarted, {dt.timedelta(0): 0, fails: 1}, until),
         ],
-        [Check(fails + MARGIN, failing['alert'], [Alert(failing, integration)])],
+        [Check(fails + MARGIN, failing['alert'], [failed(2)])],
     )
     leg = ISSUE_LEG_WINDOW
     long = 4 * leg
@@ -562,6 +641,7 @@ def nodes(group: Group) -> Iterator[Case]:
     firing through the gap in its series.
     """
     rule = group.rule('NodeNotReady')
+    not_ready = Alert(rule, {'node': 'node-a'}, 'node-a')
     pending = _pending(rule)
     until = _minutes(40)
     start = dt.timedelta(0)
@@ -578,7 +658,7 @@ def nodes(group: Group) -> Iterator[Case]:
             Check(
                 down + pending + MARGIN,
                 rule['alert'],
-                [Alert(rule, {'node': 'node-a'})],
+                [not_ready],
             ),
         ],
     )
@@ -589,7 +669,7 @@ def nodes(group: Group) -> Iterator[Case]:
             *_node('node-a', {start: True, down: False}, until, MOVED),
             *ready,
         ],
-        [Check(down + pending + MARGIN, rule['alert'], [Alert(rule, {'node': 'node-a'})])],
+        [Check(down + pending + MARGIN, rule['alert'], [not_ready])],
     )
     yield Case(
         'a node not ready for less than the pending',
@@ -608,9 +688,9 @@ def nodes(group: Group) -> Iterator[Case]:
         ],
         [
             Check(down + pending - MARGIN, rule['alert']),
-            Check(down + pending + MARGIN, rule['alert'], [Alert(rule, {'node': 'node-a'})]),
+            Check(down + pending + MARGIN, rule['alert'], [not_ready]),
             *(
-                Check(firing + EVALUATION_INTERVAL * k, rule['alert'], [Alert(rule, {'node': 'node-a'})])
+                Check(firing + EVALUATION_INTERVAL * k, rule['alert'], [not_ready])
                 for k in range((RESTART + 2 * SCRAPE_INTERVAL) // EVALUATION_INTERVAL + 1)
             ),
         ],
@@ -740,6 +820,24 @@ def _held(pod: str) -> dict[str, str]:
     return {'namespace': 'app', 'pod': pod, 'container': CONTAINER}
 
 
+def _container(rule: Rule, pod: str, count: float | None = None) -> Alert:
+    """The alert of `rule` over the container of `pod`, which it names by its namespace, pod and name."""
+    held = _held(pod)
+    return Alert(rule, held, f'{held["namespace"]}/{pod}/{held["container"]}', count=count)
+
+
+def _workload(rule: Rule, kind: str, name: str, ready: int, asked: int) -> Alert:
+    """The alert of `rule` over the workload `name` of `kind` in the namespace `app`, `ready` of its `asked` replicas ready."""
+    return Alert(rule, {'namespace': 'app', kind: name}, f'app/{name}', f'{ready} of {asked} ready')
+
+
+def _route(rule: Rule, cluster: str, *, reading: str | None = None, count: float | None = None) -> Alert:
+    """The alert of `rule` over the route whose backend Envoy names `cluster`, which it names by the backend and the Gateway."""
+    gateway, backend = cluster.removeprefix(f'{conventions.GATEWAY_NAMESPACE}/cilium-gateway-').split('/')
+    namespace, service, port = backend.split('_')
+    return Alert(rule, {'envoy_cluster_name': cluster}, f'{namespace}/{service}:{port} at {gateway}', reading, count)
+
+
 def _restarts(pod: str, counts: Mapping[dt.timedelta, Point], until: dt.timedelta, target: Labels = KSM) -> Series:
     """kube-state-metrics' restart count of the container of `pod`: each of `counts` from its time on."""
     return series('kube_pod_container_status_restarts_total', {**_held(pod), **target}, counts, until)
@@ -832,7 +930,7 @@ def workloads(group: Group) -> Iterator[Case]:
         looping,
         [
             Check(second - MARGIN, restart['alert']),
-            Check(second + MARGIN, restart['alert'], [Alert(restart, _held('twice-7c9f2'))]),
+            Check(second + MARGIN, restart['alert'], [_container(restart, 'twice-7c9f2', 2)]),
             Check(first + window + MARGIN, restart['alert']),
         ],
         samples=[
@@ -871,7 +969,7 @@ def workloads(group: Group) -> Iterator[Case]:
         ],
         [
             Check(kill - MARGIN, killed['alert']),
-            Check(kill + MARGIN, killed['alert'], [Alert(killed, _held('killed-7c9f2'))]),
+            Check(kill + MARGIN, killed['alert'], [_container(killed, 'killed-7c9f2')]),
             Check(error + MARGIN, killed['alert']),
         ],
         samples=[
@@ -883,10 +981,7 @@ def workloads(group: Group) -> Iterator[Case]:
     held = _window('workloads_short')
     down = _minutes(5)
     until = down + held + _minutes(10)
-    both = [
-        Alert(short, {'namespace': 'app', 'statefulset': 'db'}),
-        Alert(short, {'namespace': 'app', 'daemonset': 'agent'}),
-    ]
+    both = [_workload(short, 'statefulset', 'db', 0, 1), _workload(short, 'daemonset', 'agent', 2, 3)]
     yield Case(
         'a Deployment rolls out inside the window, a StatefulSet and a DaemonSet stay short',
         [
@@ -910,7 +1005,10 @@ def workloads(group: Group) -> Iterator[Case]:
     moves = down + held + 2 * MARGIN
     back = moves + RESTART
     until = back + held + 2 * MARGIN
-    db = [Alert(short, {'namespace': 'app', 'statefulset': 'db'})]
+    db = [_workload(short, 'statefulset', 'db', 0, 1)]
+    # The reading's queries read kube-state-metrics' series at an instant,
+    # which have none in the gap, so it renders nothing there.
+    unread = [replace(alert, reading='') for alert in db]
     gap = range((RESTART + 2 * SCRAPE_INTERVAL) // EVALUATION_INTERVAL + 1)
     yield Case(
         'kube-state-metrics moves to a new pod while a StatefulSet stays short',
@@ -920,7 +1018,10 @@ def workloads(group: Group) -> Iterator[Case]:
         ],
         [
             Check(down + held + MARGIN, short['alert'], db),
-            *(Check(at + EVALUATION_INTERVAL * k, short['alert'], db) for at in (moves, moves + held) for k in gap),
+            *(
+                Check(at, short['alert'], unread if moves <= at < back else db)
+                for at in (moves + EVALUATION_INTERVAL * k + offset for offset in (dt.timedelta(0), held) for k in gap)
+            ),
         ],
     )
     # A Deployment created inside the window, short from its first sample as
@@ -932,7 +1033,7 @@ def workloads(group: Group) -> Iterator[Case]:
         _replicas('deployment', 'new', 1, {created: 0}, until, created),
         [
             Check(created + held - MARGIN, short['alert']),
-            Check(created + held + MARGIN, short['alert'], [Alert(short, {'namespace': 'app', 'deployment': 'new'})]),
+            Check(created + held + MARGIN, short['alert'], [_workload(short, 'deployment', 'new', 0, 1)]),
         ],
     )
     errors = group.rule('GateCheckErrors')
@@ -949,7 +1050,7 @@ def workloads(group: Group) -> Iterator[Case]:
         [counter(GATE_ERRORS, ENVOY, {begins: 1}, until)],
         [
             Check(begins + pending - MARGIN, errors['alert']),
-            Check(begins + pending + 2 * MARGIN, errors['alert'], [Alert(errors)]),
+            Check(begins + pending + 2 * MARGIN, errors['alert'], [Alert(errors, count=10)]),
         ],
         samples=[Sample(begins + pending + 2 * MARGIN, group.record('gate_check_errors'), [({}, 10)])],
     )
@@ -1008,13 +1109,16 @@ def _front_door(group: Group) -> Iterator[Case]:
     # The code's series starts at the first error, which is counted: the
     # sample is at a step of both the scrape and the evaluation.
     read = _minutes(3)
+    window = _window('route_errors')
     yield Case(
         "a route's backend fails on",
         [_requested(ROUTE_CLUSTER, until), _answered(ROUTE_CLUSTER, '503', begins, steps, until)],
         [
             Check(begins + pending - MARGIN, errors['alert']),
             Check(
-                begins + pending + 2 * MARGIN, errors['alert'], [Alert(errors, {'envoy_cluster_name': ROUTE_CLUSTER})]
+                begins + pending + 2 * MARGIN,
+                errors['alert'],
+                [_route(errors, ROUTE_CLUSTER, count=window // SCRAPE_INTERVAL)],
             ),
         ],
         samples=[
@@ -1041,7 +1145,7 @@ def _front_door(group: Group) -> Iterator[Case]:
             Check(
                 begins + pending + 2 * MARGIN,
                 errors['alert'],
-                [Alert(errors, {'envoy_cluster_name': PLATFORM_ROUTE_CLUSTER})],
+                [_route(errors, PLATFORM_ROUTE_CLUSTER, count=window // SCRAPE_INTERVAL)],
             )
         ],
         samples=[
@@ -1058,7 +1162,6 @@ def _front_door(group: Group) -> Iterator[Case]:
     # Envoy's scrape stops for four of the reading's windows, as across a loss
     # of the home uplink, and resumes with the counts it held: no error is read
     # for the count, and the route reads 0.
-    window = _window('route_errors')
     stops, resumes = _minutes(5), _minutes(5) + 4 * window
     until = resumes + window + 2 * MARGIN
     cluster = _cluster(ROUTE_CLUSTER)
@@ -1090,7 +1193,14 @@ def _front_door(group: Group) -> Iterator[Case]:
     yield Case(
         "the gate's checks answer past a second on",
         _upstream_time(GATE_CLUSTER, {start: '250', turns: '2500'}, until),
-        [Check(turns + held - MARGIN, slow['alert']), Check(turns + held + 2 * MARGIN, slow['alert'], [Alert(slow)])],
+        [
+            Check(turns + held - MARGIN, slow['alert']),
+            Check(
+                turns + held + 2 * MARGIN,
+                slow['alert'],
+                [Alert(slow, reading=f'p99 {humanized(dt.timedelta(seconds=_seconds(1000, 2500)))}')],
+            ),
+        ],
         samples=[
             Sample(turns - MARGIN, group.record('gate_check_seconds'), [({}, _seconds(0, 250))]),
             Sample(until, group.record('gate_check_seconds'), [({}, _seconds(1000, 2500))]),
@@ -1113,7 +1223,7 @@ def _front_door(group: Group) -> Iterator[Case]:
             Check(
                 turns + _pending(routes) + 2 * MARGIN,
                 routes['alert'],
-                [Alert(routes, {'envoy_cluster_name': ROUTE_CLUSTER})],
+                [_route(routes, ROUTE_CLUSTER, reading=f'p99 {humanized(dt.timedelta(seconds=_seconds(1000, 2500)))}')],
             ),
             Check(until, slow['alert']),
         ],
@@ -1264,6 +1374,17 @@ def backup_freshness(group: Group) -> Iterator[Case]:
                 *_store(f'{other.name}-db', other, {f'{other.name}-db': _every(other.period / 2, until)}, until),
             )
         ]
+
+        def stale_since(
+            name: str, kind: str, last: dt.timedelta, at: dt.timedelta, rule: Rule = rule, age: dt.timedelta = age
+        ) -> Alert:
+            return Alert(
+                rule,
+                {'namespace': 'app', 'name': name, KIND_LABEL: kind},
+                f'app/{name} ({kind})',
+                f'no success for {humanized(at - last)}, allowed {humanized(age)}',
+            )
+
         yield Case(
             f'{retention.name}: one source stops syncing, another keeps on',
             [
@@ -1273,18 +1394,12 @@ def backup_freshness(group: Group) -> Iterator[Case]:
             ],
             [
                 Check(before, rule['alert']),
-                Check(
-                    after,
-                    rule['alert'],
-                    [Alert(rule, {'namespace': 'app', 'name': 'stopped', KIND_LABEL: 'ReplicationSource'})],
-                ),
+                Check(after, rule['alert'], [stale_since('stopped', 'ReplicationSource', dt.timedelta(0), after)]),
             ],
             BACKUP_CLOCK,
             evaluation=BACKUP_CLOCK,
         )
-        stale = [
-            Alert(rule, {'namespace': 'app', 'name': name, KIND_LABEL: 'ObjectStore'}) for name in ('never', 'stopped')
-        ]
+        stale = [stale_since(name, 'ObjectStore', dt.timedelta(0), after) for name in ('never', 'stopped')]
         yield Case(
             f'{retention.name}: base backups stop on one database, never succeed on another, and keep on on a third',
             [
@@ -1316,6 +1431,7 @@ def _backups_restarted(group: Group) -> Iterator[Case]:
     retention = conventions.RETENTION_CLASSES[0]
     rule = group.rule('BackupStale', **{CLASS_LABEL: retention.name})
     old = timestamp(-conventions.max_age(retention.period) - dt.timedelta(hours=1))
+    # Each time is this long before the case's start.
     start = dt.timedelta(0)
     moves = _minutes(5)
     back = moves + RESTART
@@ -1329,18 +1445,24 @@ def _backups_restarted(group: Group) -> Iterator[Case]:
             series(BASE_BACKUP_STORE_CREATED, store, points, until),
         ]
 
-    stale = [
-        Alert(rule, {'namespace': 'app', 'name': 'synced', KIND_LABEL: 'ReplicationSource'}),
-        Alert(rule, {'namespace': 'app', 'name': 'never', KIND_LABEL: 'ObjectStore'}),
-    ]
+    age = conventions.max_age(retention.period)
+
+    def stale(at: dt.timedelta) -> list[Alert]:
+        reading = f'no success for {humanized(at + age + dt.timedelta(hours=1))}, allowed {humanized(age)}'
+        return [
+            Alert(rule, {'namespace': 'app', 'name': name, KIND_LABEL: kind}, f'app/{name} ({kind})', reading)
+            for name, kind in (('synced', 'ReplicationSource'), ('never', 'ObjectStore'))
+        ]
+
     yield Case(
         f'{retention.name}: kube-state-metrics moves to a new pod while a source and a store are stale',
         [*published(KSM, {start: old, moves: STALE}), *published(MOVED, {back: old})],
         [
-            Check(MARGIN, rule['alert'], stale),
+            Check(MARGIN, rule['alert'], stale(MARGIN)),
             *(
-                Check(moves + EVALUATION_INTERVAL * k, rule['alert'], stale)
+                Check(at, rule['alert'], stale(at))
                 for k in range((RESTART + 2 * SCRAPE_INTERVAL) // EVALUATION_INTERVAL + 1)
+                for at in (moves + EVALUATION_INTERVAL * k,)
             ),
         ],
         part=BACKUPS_RESTARTED,
@@ -1413,8 +1535,12 @@ def certificates(group: Group) -> Iterator[Case]:
     ready = {start: (True, -RENEWAL_AHEAD)}
     stuck = {start: (False, crosses - CERTIFICATE_NOT_READY_BOUND)}
 
-    def kept(name: str) -> Alert:
-        return Alert(rule, {'namespace': 'gateways', 'name': name})
+    def kept(name: str, at: dt.timedelta) -> Alert:
+        """The certificate's alert at `at`, past its threshold since `crosses`, the grace or the bound it crosses after."""
+        bound = CERTIFICATE_RENEWAL_GRACE if name == 'overdue' else CERTIFICATE_NOT_READY_BOUND
+        return Alert(
+            rule, {'namespace': 'gateways', 'name': name}, f'gateways/{name}', f'for {humanized(at - crosses + bound)}'
+        )
 
     healthy = _certificate('healthy', until, renewal={start: timestamp(RENEWAL_AHEAD)}, ready=ready)
     renewed = _minutes(20)
@@ -1428,8 +1554,8 @@ def certificates(group: Group) -> Iterator[Case]:
         ],
         [
             Check(crosses - MARGIN, alert),
-            Check(crosses + MARGIN, alert, [kept('overdue')]),
-            Check(renewed - MARGIN, alert, [kept('overdue')]),
+            Check(crosses + MARGIN, alert, [kept('overdue', crosses + MARGIN)]),
+            Check(renewed - MARGIN, alert, [kept('overdue', renewed - MARGIN)]),
             Check(renewed + MARGIN, alert),
         ],
     )
@@ -1447,8 +1573,8 @@ def certificates(group: Group) -> Iterator[Case]:
         ],
         [
             Check(crosses - MARGIN, alert),
-            Check(crosses + MARGIN, alert, [kept('unissued')]),
-            Check(issued - MARGIN, alert, [kept('unissued')]),
+            Check(crosses + MARGIN, alert, [kept('unissued', crosses + MARGIN)]),
+            Check(issued - MARGIN, alert, [kept('unissued', issued - MARGIN)]),
             Check(issued + MARGIN, alert),
         ],
     )
@@ -1464,8 +1590,9 @@ def certificates(group: Group) -> Iterator[Case]:
             *_certificate('unissued', until, renewal={}, ready={back: stuck[start]}, publisher=MOVED),
         ],
         [
-            Check(restarts + EVALUATION_INTERVAL * k, alert, [kept('overdue'), kept('unissued')])
+            Check(at, alert, [kept('overdue', at), kept('unissued', at)])
             for k in range((RESTART + 2 * SCRAPE_INTERVAL) // EVALUATION_INTERVAL + 1)
+            for at in (restarts + EVALUATION_INTERVAL * k,)
         ],
     )
 
@@ -1484,6 +1611,11 @@ def metrics_store(group: Group) -> Iterator[Case]:
     metric = 'vm_rows_ignored_total'
     identity = {'reason': 'too_many_labels', JOB_LABEL: 'vmsingle-history'}
     labels = {**identity, 'instance': '10.0.0.5:8428', 'pod': 'vmsingle-history-0'}
+
+    def ignoring(rows: int) -> Alert:
+        subject = f'{identity[JOB_LABEL]} ({identity["reason"]})'
+        return Alert(rule, identity, subject, count=rows)
+
     # A case's start is the series' first sample, which `increase` reads as a
     # rise from nothing, so each check looks at a window that starts after it.
     window = _minutes(30)
@@ -1499,8 +1631,8 @@ def metrics_store(group: Group) -> Iterator[Case]:
         [series(metric, labels, {dt.timedelta(0): 5, ignored: 6}, until)],
         [
             Check(ignored - MARGIN, rule['alert']),
-            Check(ignored + MARGIN, rule['alert'], [Alert(rule, identity)]),
-            Check(ignored + window - MARGIN, rule['alert'], [Alert(rule, identity)]),
+            Check(ignored + MARGIN, rule['alert'], [ignoring(1)]),
+            Check(ignored + window - MARGIN, rule['alert'], [ignoring(1)]),
             Check(ignored + window + MARGIN, rule['alert']),
         ],
     )
@@ -1511,7 +1643,7 @@ def metrics_store(group: Group) -> Iterator[Case]:
             series(metric, labels, {dt.timedelta(0): 5, ignored: 6}, until),
             series(metric, restarted, {dt.timedelta(0): 5, ignored: 6}, until),
         ],
-        [Check(ignored + MARGIN, rule['alert'], [Alert(rule, identity)])],
+        [Check(ignored + MARGIN, rule['alert'], [ignoring(2)])],
     )
 
 
@@ -1555,6 +1687,11 @@ def log_store(group: Group) -> Iterator[Case]:
         kept = {key: labels[key] for key in (JOB_LABEL, 'node') if key in labels}
         return {**kept, 'reason': labels['reason'] if metric == rows else causes[metric]}
 
+    def losing(labels: Labels, metric: str) -> Alert:
+        kept = identity(labels, metric)
+        where = f' on {kept["node"]}' if 'node' in kept else ''
+        return Alert(rule, kept, f'{kept[JOB_LABEL]}{where} ({kept["reason"]})', count=1)
+
     every = [(metric, labels) for metric, agent, store in counts for labels in (agent, store) if labels is not None]
     yield Case(
         'every count holds steady',
@@ -1570,8 +1707,8 @@ def log_store(group: Group) -> Iterator[Case]:
             ],
             [
                 Check(lost - MARGIN, name),
-                Check(lost + MARGIN, name, [Alert(rule, identity(labels, metric))]),
-                Check(lost + window - MARGIN, name, [Alert(rule, identity(labels, metric))]),
+                Check(lost + MARGIN, name, [losing(labels, metric)]),
+                Check(lost + window - MARGIN, name, [losing(labels, metric)]),
                 Check(lost + window + MARGIN, name),
             ],
         )
@@ -1596,7 +1733,10 @@ def log_store(group: Group) -> Iterator[Case]:
             Check(
                 lost + MARGIN,
                 name,
-                [Alert(rule, identity(LOG_AGENT, buffer)), Alert(rule, identity(elsewhere, buffer))],
+                [
+                    replace(losing(LOG_AGENT, buffer), count=2),
+                    losing(elsewhere, buffer),
+                ],
             )
         ],
     )
@@ -1656,6 +1796,22 @@ def _clock(job: ScheduledJob) -> dt.timedelta:
     return SECOND * max(step for step in range(1, bound + 1) if whole % step == 0)
 
 
+def _job_alert(rule: Rule, job: ScheduledJob, at: dt.timedelta, since: dt.timedelta) -> Alert:
+    """The row's alert of `rule` firing at `at`, naming its CronJob by its namespace and name.
+
+    `since` is what the reading counts from: for the stale alert its last
+    success, or its creation where it has none; for the failed one the run
+    scheduled after that success.
+    """
+    kept = {'namespace': job.namespace, 'cronjob': job.cronjob}
+    if rule['alert'].endswith('Stale'):
+        reading = f'no success for {humanized(at - since)}, allowed {humanized(conventions.max_age(job.period))}'
+    else:
+        scheduled = dt.datetime.fromtimestamp(timestamp(since), dt.UTC)
+        reading = f'the run scheduled at {scheduled:%Y-%m-%d %H:%M} UTC'
+    return Alert(rule, kept, f'{job.namespace}/{job.cronjob}', reading)
+
+
 def _cronjob(
     job: ScheduledJob,
     until: dt.timedelta,
@@ -1709,8 +1865,8 @@ def scheduled_jobs(group: Group) -> Iterator[Case]:
         selected = {'namespace': job.namespace, 'cronjob': job.cronjob}
         return group.rule(f'{job.alert}Stale', **selected), group.rule(f'{job.alert}Failed', **selected)
 
-    def fire(rule: Rule, job: ScheduledJob) -> list[Alert]:
-        return [Alert(rule, {'namespace': job.namespace, 'cronjob': job.cronjob})]
+    def fire(rule: Rule, job: ScheduledJob, at: dt.timedelta, since: dt.timedelta) -> list[Alert]:
+        return [_job_alert(rule, job, at, since)]
 
     def healthy(job: ScheduledJob, until: dt.timedelta, clock: dt.timedelta, run: dt.timedelta) -> list[Series]:
         """The row's CronJob, each run scheduled at a period's end and succeeding `run` after it."""
@@ -1743,7 +1899,7 @@ def scheduled_jobs(group: Group) -> Iterator[Case]:
             _cronjob(job, until, clock),
             [
                 *quiet(age - margin),
-                Check(age + margin, stale['alert'], fire(stale, job)),
+                Check(age + margin, stale['alert'], fire(stale, job, age + margin, dt.timedelta(0))),
                 Check(age + margin, failed['alert']),
             ],
         )
@@ -1752,9 +1908,11 @@ def scheduled_jobs(group: Group) -> Iterator[Case]:
             _cronjob(job, until, clock, scheduled=[period]),
             [
                 *quiet(period + deadline - margin),
-                Check(period + deadline + margin, failed['alert'], fire(failed, job)),
-                Check(age + margin, stale['alert'], fire(stale, job)),
-                Check(age + margin, failed['alert'], fire(failed, job)),
+                Check(
+                    period + deadline + margin, failed['alert'], fire(failed, job, period + deadline + margin, period)
+                ),
+                Check(age + margin, stale['alert'], fire(stale, job, age + margin, dt.timedelta(0))),
+                Check(age + margin, failed['alert'], fire(failed, job, age + margin, period)),
             ],
         )
         yield of_row(
@@ -1768,10 +1926,18 @@ def scheduled_jobs(group: Group) -> Iterator[Case]:
             _cronjob(job, until, clock, scheduled=[period, period * 2, period * 3], succeeded=[period + run, recovery]),
             [
                 *quiet(period * 2 + deadline - margin),
-                Check(period * 2 + deadline + margin, failed['alert'], fire(failed, job)),
+                Check(
+                    period * 2 + deadline + margin,
+                    failed['alert'],
+                    fire(failed, job, period * 2 + deadline + margin, period * 2),
+                ),
                 Check(period + run + age - margin, stale['alert']),
-                Check(period + run + age + margin, stale['alert'], fire(stale, job)),
-                Check(recovery - margin, failed['alert'], fire(failed, job)),
+                Check(
+                    period + run + age + margin,
+                    stale['alert'],
+                    fire(stale, job, period + run + age + margin, period + run),
+                ),
+                Check(recovery - margin, failed['alert'], fire(failed, job, recovery - margin, period * 3)),
                 *quiet(recovery + margin),
             ],
         )
@@ -1787,7 +1953,10 @@ def scheduled_jobs(group: Group) -> Iterator[Case]:
                 *_cronjob(job, until, clock, scheduled=[period]),
                 *(one for other in others for one in healthy(other, until, clock, clock)),
             ],
-            [Check(failing, alert, fire(failed, job) if alert == failed['alert'] else []) for alert in names],
+            [
+                Check(failing, alert, fire(failed, job, failing, period) if alert == failed['alert'] else [])
+                for alert in names
+            ],
         )
     yield from _restarted(RESTARTED_ROW, *alerts(RESTARTED_ROW))
 
@@ -1804,7 +1973,6 @@ def _restarted(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
     period, deadline, age = job.period, job.deadline, conventions.max_age(job.period)
     clock = _clock(job)
     margin = clock * MARGIN_STEPS
-    labels = {'namespace': job.namespace, 'cronjob': job.cronjob}
     row = f'{job.namespace}/{job.cronjob}'
 
     def case(kind: str, inputs: Sequence[Series], checks: Sequence[Check]) -> Case:
@@ -1819,9 +1987,13 @@ def _restarted(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
         _cronjob(job, until, clock, scheduled=[period], restarts=[inside, after]),
         [
             Check(period + deadline - margin, failed['alert']),
-            Check(period + deadline + margin, failed['alert'], [Alert(failed, labels)]),
-            Check(during, stale['alert'], [Alert(stale, labels)]),
-            Check(during, failed['alert'], [Alert(failed, labels)]),
+            Check(
+                period + deadline + margin,
+                failed['alert'],
+                [_job_alert(failed, job, period + deadline + margin, period)],
+            ),
+            Check(during, stale['alert'], [_job_alert(stale, job, during, dt.timedelta(0))]),
+            Check(during, failed['alert'], [_job_alert(failed, job, during, period)]),
         ],
     )
     back = period * 2 + clock * (deadline / 2 // clock)
@@ -1830,8 +2002,10 @@ def _restarted(job: ScheduledJob, stale: Rule, failed: Rule) -> Iterator[Case]:
         'a run fails, and the next succeeds as kube-state-metrics comes back from a restart',
         _cronjob(job, until, clock, scheduled=[period, period * 2], succeeded=[back], restarts=[back - RESTART]),
         [
-            Check(back - RESTART - margin, failed['alert'], [Alert(failed, labels)]),
-            Check(back - RESTART / 2, failed['alert'], [Alert(failed, labels)]),
+            Check(
+                back - RESTART - margin, failed['alert'], [_job_alert(failed, job, back - RESTART - margin, period * 2)]
+            ),
+            Check(back - RESTART / 2, failed['alert'], [_job_alert(failed, job, back - RESTART / 2, period * 2)]),
             Check(back + margin, failed['alert']),
         ],
     )
@@ -2157,15 +2331,14 @@ def etcd(group: Group) -> Iterator[Case]:
     alone = group.rule('EtcdNoLeader', tier=Tier.ROUTINE.value)
     fired = slow + _minutes(5) + 2 * MARGIN
     first = nodes[0]
-    kept = {JOB_LABEL: ETCD_JOB, 'node': first, 'instance': '10.0.1.11:2381'}
     inputs = members(first, at_minute=slow)
     yield Case(
         'one member turns slow',
         inputs,
         [
             *_quiet(group, slow - MARGIN),
-            Check(fired, stall['alert'], [Alert(stall, node(first))]),
-            Check(fired, alone['alert'], [Alert(alone, kept)]),
+            Check(fired, stall['alert'], [Alert(stall, node(first), f'etcd on {first}', count=10)]),
+            Check(fired, alone['alert'], [Alert(alone, node(first), f'etcd on {first}')]),
         ],
         samples=[
             Sample(
@@ -2195,7 +2368,10 @@ def etcd(group: Group) -> Iterator[Case]:
     yield Case(
         'two members of three turn slow',
         members(*nodes[:2], at_minute=slow),
-        [Check(slow + _pending(lost) - MARGIN, lost['alert']), Check(fired, lost['alert'], [Alert(lost, {})])],
+        [
+            Check(slow + _pending(lost) - MARGIN, lost['alert']),
+            Check(fired, lost['alert'], [Alert(lost, reading=f'1 of {len(nodes)} members have a leader')]),
+        ],
         samples=[Sample(late, group.record('etcd_quorum'), [({}, 0)])],
     )
     yield Case(
@@ -2961,7 +3137,11 @@ def _event_cases(rule: Rule, metric: str, event: Labels, other: Labels) -> Itera
     yield Case(
         f'{alert}: one event',
         [beside, series(metric, {**PORTAL_TARGET, **event}, {at: 1}, until)],
-        [Check(at - MARGIN, alert), Check(at + MARGIN, alert, [Alert(rule)]), Check(at + window + MARGIN, alert)],
+        [
+            Check(at - MARGIN, alert),
+            Check(at + MARGIN, alert, [Alert(rule, count=1)]),
+            Check(at + window + MARGIN, alert),
+        ],
     )
 
 
@@ -2986,15 +3166,18 @@ def _sign_in_cases(rule: Rule) -> Iterator[Case]:
         # Two failed before the case began, and `count` within it.
         return series(metric, unbanned, {dt.timedelta(0): 2, at: 2 + count - 1, last: 2 + count}, until)
 
+    def failed(count: int) -> Alert:
+        return Alert(rule, count=count)
+
     def checks(*firing: Alert) -> list[Check]:
         return [Check(at - MARGIN, alert), Check(last + MARGIN, alert, firing), Check(last + window + MARGIN, alert)]
 
     yield Case(f'{alert}: as many failures as regulation allows in a window', [failures(retries)], checks())
-    yield Case(f'{alert}: one failure more', [failures(retries + 1)], checks(Alert(rule)))
+    yield Case(f'{alert}: one failure more', [failures(retries + 1)], checks(failed(retries + 1)))
     yield Case(
         f'{alert}: an account fails on through its ban',
         [failures(retries), series(metric, {**unbanned, 'banned': 'true'}, {last: 1}, until)],
-        checks(Alert(rule)),
+        checks(failed(retries + 1)),
     )
 
 
@@ -3113,24 +3296,27 @@ def _hath(group: Group) -> Iterator[Case]:
     )
     yield Case('hath: no counter has a series, and the exporter does not report', [reporting(0)], quiet(until))
     refused = _minutes(5)
+    refusal = Alert(started, count=1)
     yield Case(
         'HathStartFailed: a start refused',
         [reporting(), contacts(), answered(), series(HATH_STARTS, HATH_TARGET, {refused: 1}, until)],
         [
             Check(refused - MARGIN, started['alert']),
-            Check(refused + MARGIN, started['alert'], [Alert(started)]),
-            Check(refused + hath.START_WINDOW - MARGIN, started['alert'], [Alert(started)]),
+            Check(refused + MARGIN, started['alert'], [refusal]),
+            Check(refused + hath.START_WINDOW - MARGIN, started['alert'], [refusal]),
             Check(refused + hath.START_WINDOW + MARGIN, started['alert']),
         ],
     )
     unanswered = counter(HATH_FAILURES, HATH_UNANSWERED, {stop: HATH_CONTACT_RATE}, until)
+    # Every call of the window unanswered, at the contact rate.
+    calls = Alert(unreachable, count=window // SCRAPE_INTERVAL * HATH_CONTACT_RATE)
     lost = stop + window + unreachable_hold
     yield Case(
         'HathServerUnreachable: the network answers no call',
         [reporting(), contacts(stop), answered(), unanswered],
         [
             Check(lost - 2 * MARGIN, unreachable['alert']),
-            Check(lost + 2 * MARGIN, unreachable['alert'], [Alert(unreachable)]),
+            Check(lost + 2 * MARGIN, unreachable['alert'], [calls]),
             Check(until, offline['alert']),
         ],
     )
@@ -3153,7 +3339,7 @@ def _hath(group: Group) -> Iterator[Case]:
         [reporting(), counter(HATH_FAILURES, HATH_UNANSWERED, {zero: HATH_CONTACT_RATE}, until)],
         [
             Check(unreachable_hold - MARGIN, unreachable['alert']),
-            Check(unreachable_hold + 2 * MARGIN, unreachable['alert'], [Alert(unreachable)]),
+            Check(unreachable_hold + 2 * MARGIN, unreachable['alert'], [calls]),
         ],
     )
     idle = stop + hath.TRAFFIC_WINDOW

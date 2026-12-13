@@ -2813,9 +2813,12 @@ contract the issues and the Home Assistant side are built against:
     addresses Home Assistant by its name, and never rides the cluster's
     relay or the overlay. Every alert in the body
     carries a `tier` label from the census and `summary` and
-    `playbook` annotations (`kluster.components.monitoring.rules`),
-    and alertmanager sends an alert's resolution as well as its
-    firing. alertmanager posts this automation the cluster's check-in
+    `playbook` annotations (`kluster.components.monitoring.rules`):
+    the summary is `<subject>: <state>`, who the alert is about and
+    what is wrong, and a `reading` annotation beside it says how much
+    where the alert counts something (architecture.md §4.3).
+    alertmanager sends an alert's resolution as well as its firing.
+    alertmanager posts this automation the cluster's check-in
     and `urgent` alerts alone: every other alert is an issue in the ops
     repo and never arrives here. Per alert, the automation reads the
     tier. A `heartbeat` restarts the cluster's timer when it is firing,
@@ -2868,9 +2871,11 @@ contract the issues and the Home Assistant side are built against:
     GitHub all hold. That issue stays open and is never closed.
 -   **`AlertNotificationsFailing`**, `routine`: alertmanager
     failed to deliver a notification in the last 15 minutes, one alert
-    per integration that failed (`alertmanager_notifications_failed_total`).
-    The integration is a webhook, Home Assistant's or the issue
-    receiver's, and the series names neither. The alert is `routine`,
+    per integration that failed and reason it failed for
+    (`alertmanager_notifications_failed_total`), which its summary
+    names. The integration is a webhook, Home Assistant's or the issue
+    receiver's, and the series names neither; the reason is what the
+    steps below branch on. The alert is `routine`,
     so it is an issue: a failing Home Assistant webhook is reported
     there, and a failing issue leg stops the cluster's check-in, whose
     expiry is the push (below). While the issue leg fails, this alert
@@ -3016,20 +3021,13 @@ the entry: a heading, or a bold label opening a paragraph or a list
 item, that holds the alert's name in a code span, and under it what
 the alert means, its first readings and where to go next. One entry
 may name several alerts where one response answers them. A family of
-alerts raised per row is named by each of its alert names, and its
-entry says which label tells one row's alert from another's: the
+alerts raised per row is named by each of its alert names, and each
+alert's summary opens with its row, its subject, from the labels that
+tell it from another alert of its name (architecture.md §4.3): the
 scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
-`<Job>Failed`, by the alert's `namespace` and `cronjob` (§4);
-`BackupStale`, by its `class` and the backup's `namespace` and `name`;
-`ScrapeTargetDown`, by its `job`; `LogsDropped`, by its `job`, `node`
-and `reason`; `ContainerRestartLoop` and
-`ContainerOomKilled`, by the alert's `namespace`, `pod` and
-`container`; `WorkloadShort`, by its `namespace` and its `deployment`,
-`statefulset` or `daemonset`; `RouteErrors` and `RouteSlow`, by the
-route's `envoy_cluster_name`; `CertificateRenewalOverdue`, by the
-certificate's `namespace` and `name`. `EtcdNoLeader` is raised at two
-tiers, told apart by its `tier`, and its `routine` one by the member's
-`node`. A `heartbeat` names a section that says
+`<Job>Failed`, name its namespace and its CronJob (§4). `EtcdNoLeader`
+is raised at two tiers, told apart by its `tier`, and its `routine` one
+names the member's `node`. A `heartbeat` names a section that says
 what it means. The alerts a workflow raises name a section of their
 own document, which
 `tests/test_conventions.py` holds to one that exists.
