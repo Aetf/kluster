@@ -31,9 +31,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import apps_matrix
 import process_sessions
 import pytest
 import pytest_asyncio
+import sso_portal
 from apps_matrix import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, EXPOSURE, IMAGE, SPOT_RESTORE, WRITER_KEY, WRITER_KEY_DATA
 from exposure_fronts import FRONTS
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
@@ -55,6 +57,7 @@ SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 RECORD = 'cloudflare:index/dnsRecord:DnsRecord'
 PASSWORD = 'random:index/randomPassword:RandomPassword'
+POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 
 #: The path continuwuity sends a browser back to after the portal's sign-in,
 #: under its base URL: its route prefix and the OIDC completion route
@@ -219,6 +222,42 @@ def test_the_database_is_on_the_claim_backed_up_as_precious_and_protected(homese
     assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
     (logical,) = [it.name for it in homeserver.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
     assert homeserver.options_of(logical, CLAIM).protect is True
+
+
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def at_home() -> Recorder:
+    """The homeserver as the program declares it, handed the portal's issuer, which its pod dials at the issuer's home addresses."""
+    monitor = await run_with(Generating(), stack='apps')
+    async with declaring():
+        _ = apps_matrix.declared()
+    return monitor
+
+
+def test_the_claims_drill_reaches_the_issuer_where_the_server_dials_it(at_home: Recorder) -> None:
+    """The server fetches the portal's discovery document at every start and exits when it cannot, so the drill that starts it reaches the issuer.
+
+    Every address the drill's allow opens, beside the bucket's endpoint and
+    the cluster's DNS, is one the server's pod dials the issuer's name at,
+    each on the issuer's port, and every such address is opened.
+    """
+    pod = pod_of(at_home)
+    dialed = {it['ip'] for it in pod['spec']['hostAliases'] if sso_portal.ISSUER.host in it['hostnames']}
+    issuer = urllib.parse.urlsplit(sso_portal.ISSUER.url)
+    port = str(issuer.port or {'https': 443, 'http': 80}[issuer.scheme])
+    (policy,) = [
+        it.inputs for it in at_home.of_type(POLICY) if it.inputs['metadata']['name'].endswith(SPOT_RESTORE_SUFFIX)
+    ]
+    opened = {
+        (cidr.partition('/')[0], each['port'])
+        for rule in policy['spec']['egress']
+        if 'toCIDR' in rule
+        for cidr in rule['toCIDR']
+        for ports in rule['toPorts']
+        for each in ports['ports']
+    }
+
+    assert dialed
+    assert opened == {(address, port) for address in dialed}
 
 
 def test_the_claims_movers_run_as_the_server_so_they_read_and_write_its_files(homeserver: Recorder) -> None:

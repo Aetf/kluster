@@ -27,21 +27,36 @@ records. The password is protected, since restic opens a repository
 under no other password; a land retried after a revert, whose password is a
 new one, initializes the path its rollback hid (storage.md §3.3, §5).
 
-**A backed claim declares its embedded databases, and is drilled weekly.**
-`backed` takes the databases the claim holds (`Database`, an `Engine` and a
-path under the claim's root, cluster/storage.md §3.1) and the drill's two
-images (`SpotRestoreImages`), and `claim` emits the spot-restore beside the
-restic source: a CronJob, `<name>-spot-restore`, on the class's weekly line
-(`RetentionClass.spot_restore`), its ConfigMap holding the judge
-(`spot_restore`), and the scheduled-job family's rules over it
-(`spot_restore_job`, operations.md §12.1). Its pod restores as a
-`ReplicationDestination`'s restic mover does, with VolSync's image, script,
-action and environment, into directories of its own rather than a claim: the
-newest copy whole with `--verify`, and the copy before's declared databases.
-The judge, handed no Secret, opens each declared database. The pod carries
-`MOVER_LABEL`, so the claim's allow is all it reaches, and is held at home,
-where it restores onto the worker's disk, whatever the claim's placement
-(operations.md §4).
+**A backed claim is drilled weekly, and its application is the judge.**
+`Claim.pod` renders the drill from the pod it is handed, so the drill is
+always of the pod that runs (cluster/storage.md §3.1, operations.md §4): a
+CronJob, `<name>-spot-restore`, on the class's weekly line
+(`RetentionClass.spot_restore`), its allow, and the scheduled-job family's
+rules over it (`spot_restore_job`, operations.md §12.1). Its pod is the
+workload's pod with the changes the drill forces, in this order:
+
+1.  the newest copy, restored whole with `--verify` into an `emptyDir` in
+    the claim's place, as a `ReplicationDestination`'s restic mover restores,
+    with VolSync's image, script, action and environment;
+2.  a refusal of an empty restore, which is a repository with no copy;
+3.  while the claim declares SQLite databases (`Database`), the copy before's
+    databases restored beside it and the judge (`spot_restore`), which opens
+    both copies of each with SQLite's own check and holds no Secret;
+4.  the workload's init containers, in their order;
+5.  the workload's containers, each a sidecar whose startup probe is its
+    readiness probe, so the kubelet starts what follows only once the
+    application is ready on the copy;
+6.  `restic check --with-cache`, the pod's one regular container, whose exit
+    is the Job's.
+
+A claim whose workload cannot become ready alone declares, with its reason,
+that its drill reads the bytes alone (`backed`'s `bytes_alone`): steps 1, 2
+and 6. Only the restores and the check hold the repository Secret. The pod
+carries the drill's label alone, `SPOT_RESTORE_LABEL`, and the drill's allow
+selects it: the bucket's endpoint, the cluster's DNS and the destinations
+the claim declares its workload's start needs (`Destination`), and nothing
+else. It mounts no claim, requests no device, and is held at home, where it
+restores onto the worker's disk, whatever the claim's placement.
 
 **A restic mover runs where the workload may.** A `local-path` claim binds
 on the node its first consumer is scheduled to, and VolSync places a `Direct`
@@ -141,14 +156,17 @@ host before the application that writes it lands (rfc-008 §4.2).
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import hashlib
 import json
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from ipaddress import IPv4Address, IPv6Address, ip_network
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import pulumi
@@ -191,18 +209,19 @@ __all__ = (
     'MOVER_LABEL',
     'MOVER_RESOURCES',
     'RSYNC_TLS_PORT',
+    'SPOT_RESTORE_LABEL',
     'SPOT_RESTORE_PLAYBOOK',
     'SPOT_RESTORE_SUFFIX',
     'Backed',
     'Claim',
     'Database',
+    'Destination',
     'Engine',
     'Move',
     'NasClaim',
     'Off',
     'Seed',
     'Seeding',
-    'SpotRestore',
     'SpotRestoreImages',
     'backed',
     'claim',
@@ -217,6 +236,9 @@ __all__ = (
 #: The label every mover of a claim carries, with the claim's base name as its
 #: value: what the allow for its traffic selects.
 MOVER_LABEL = f'{conventions.LABEL_DOMAIN}/volsync-mover'
+#: The label a backed claim's spot-restore carries, alone, with the claim's
+#: base name as its value: what the drill's allow selects.
+SPOT_RESTORE_LABEL = f'{conventions.LABEL_DOMAIN}/spot-restore'
 
 
 #: The window the readings the bases below quote were taken over.
@@ -270,9 +292,10 @@ RSYNC_TLS_PORT = 8000
 SPOT_RESTORE_SUFFIX = '-spot-restore'
 #: Where the response to a spot-restore's alerts is written.
 SPOT_RESTORE_PLAYBOOK = Playbook('docs/operations.md', '12.1')
-#: A spot-restore restores one copy whole and one copy's databases, from a
-#: bucket across the uplink, so it is cut off at an hour; a run the controller
-#: could not start within the hour is left to the next week's.
+#: A spot-restore restores one copy whole, starts its application on it and
+#: checks the repository, from a bucket across the uplink, so it is cut off at
+#: an hour; a run the controller could not start within the hour is left to
+#: the next week's. The hour also ends a start that never becomes ready.
 _SPOT_RESTORE_DEADLINE = dt.timedelta(hours=1)
 _SPOT_RESTORE_STARTING_DEADLINE = dt.timedelta(hours=1)
 #: Where every spot-restore runs, whatever its claim's placement: at home, on
@@ -285,8 +308,8 @@ _SPOT_RESTORE_HOLD = at_home(
 #: The bound on a spot-restore's restic cache, in MiB: the repository's index
 #: and the trees of the snapshots it reads, never the data.
 _CACHE_SIZE_MIB = 256
-#: The bound on the `/tmp` each container of a spot-restore has, in memory, as
-#: VolSync gives its movers one, in MiB.
+#: The bound on the `/tmp` each restic container of a spot-restore has, in
+#: memory, as VolSync gives its movers one, in MiB.
 _TMP_SIZE_MIB = 64
 #: What the judge asks for and is held to: SQLite's check runs in its page
 #: cache.
@@ -318,6 +341,31 @@ _JUDGE_PY = templates.load('kluster.components.apps', _JUDGE_SCRIPT)
 #: What SQLite writes beside a database it holds open, which a copy restores
 #: with it: the write-ahead log, which it replays, and the rollback journal.
 _SQLITE_SIBLINGS = ('-wal', '-journal')
+#: The volumes of a spot-restore's own, beside the workload's, under a prefix
+#: no workload's volume carries: the copy before, the restic cache, each
+#: restic container's `/tmp`, and the judge's script.
+_BEFORE_VOLUME = 'spot-restore-before'
+_CACHE_VOLUME = 'spot-restore-cache'
+_TMP_VOLUME = 'spot-restore-tmp'
+_JUDGE_VOLUME = 'spot-restore-judge'
+#: The refusal of an empty restore, run by the mover image's shell: VolSync's
+#: script restores nothing and exits 0 from a repository with no snapshot, so
+#: a directory left empty is a repository with no copy.
+_REFUSE_EMPTY = (
+    f'if [ -z "$(ls -A {_MOVER_DATA})" ]; then '
+    f"echo 'failed: no copy: the newest copy restored nothing into {_MOVER_DATA}'; exit 1; fi; "
+    "echo 'a copy restored'"
+)
+#: The check of the repository, by the mover image's own restic, over the
+#: cache the restore filled (`restic check`, restic 0.18.1).
+_CHECK = ('restic', 'check', '--with-cache')
+#: The kubelet's defaults for a probe's period, in seconds, and for the tries
+#: it fails before the kubelet gives up on it.
+_PROBE_PERIOD = 10
+_PROBE_FAILURES = 3
+#: The resources a drill's container keeps of its workload container's: its
+#: memory and CPU, and no device.
+_UNDEVICED = frozenset({'cpu', 'memory'})
 
 
 @dataclass(frozen=True)
@@ -335,30 +383,47 @@ def off(reason: str) -> Off:
 
 
 class Engine(StrEnum):
-    """The engine of an embedded database a backed claim holds, which its spot-restore judges it with."""
+    """The engine of an embedded database a backed claim declares: one its spot-restore reads with the engine's own check."""
 
     SQLITE = 'sqlite'
-    ROCKSDB = 'rocksdb'
-    LEVELDB = 'leveldb'
 
 
 @dataclass(frozen=True)
 class Database:
-    """An embedded database a backed claim holds (cluster/storage.md §3.1): its engine and where it is.
+    """An embedded database a backed claim holds that its application can start on torn (cluster/storage.md §3.1): its engine and where it is.
 
     `path` is relative to the claim's root, the same path the component
     configures its application with, and `.` for the root itself. A SQLite
     `path` may be a directory, which stands for every file under it that
-    carries SQLite's header; a RocksDB or LevelDB `path` is the database's
-    directory. `excluding` names what lies under `path` and is no part of the
-    database, relative to `path`: the media store continuwuity keeps under
-    its database's directory, say. The drill restores the copy before without
-    it.
+    carries SQLite's header.
     """
 
     engine: Engine
     path: str
-    excluding: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Destination:
+    """An address and a TCP port a workload's start reaches beyond its claim, and why.
+
+    A backed claim declares each one without which its workload cannot become
+    ready (`backed`'s `start_needs`), and its drill's allow admits it beside
+    the bucket's endpoint and the cluster's DNS, so that the application
+    starts on the restored copy. The drill's pod holds its workload's
+    Secrets, so a destination is one more place they reach while it runs
+    (cluster/security-audit.md). Refused on a port no socket listens on, and
+    with no reason.
+    """
+
+    address: IPv4Address | IPv6Address
+    port: int
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.port <= 65535:
+            raise ValueError(f'the destination {self.address} is on port {self.port}, which no socket listens on')
+        if not self.reason.strip():
+            raise ValueError(f'the destination {self.address} says why the start needs it, and its reason is empty')
 
 
 @dataclass(frozen=True)
@@ -373,14 +438,18 @@ class SpotRestoreImages:
 
 @dataclass(frozen=True)
 class Backed:
-    """A claim backed up under a retention class: the writer key its repository Secret carries, its databases and its drill's images."""
+    """A claim backed up under a retention class: the writer key its repository Secret carries, what its drill reads, and its drill's images."""
 
     retention: conventions.RetentionClass
     writer_key: Ciphertext
     """The ciphertext of the namespace's sealed writer key of the VolSync family, as the program read it."""
     databases: tuple[Database, ...]
-    """The embedded databases the claim holds, which its spot-restore opens; none for a claim that holds none."""
+    """The SQLite databases the claim holds, which its spot-restore's judge opens; none for a claim that holds none."""
     images: SpotRestoreImages
+    bytes_alone: str | None
+    """Why the claim's drill reads the bytes alone, its workload starting nowhere but beside what it needs; none where its drill starts it."""
+    start_needs: tuple[Destination, ...]
+    """What the workload's start reaches beyond its claim, which the drill's allow admits."""
 
 
 #: What a database's path may not carry: VolSync's script hands the drill's
@@ -395,27 +464,53 @@ def backed(
     *,
     databases: Sequence[Database],
     images: SpotRestoreImages,
+    bytes_alone: str | None = None,
+    start_needs: Sequence[Destination] = (),
 ) -> Backed:
     """A backup under `retention`, written with `writer_key`, holding `databases`, drilled in `images`.
 
-    Refused unless every database's path, and every path it excludes, is one
-    under the claim's root that the drill can name: not absolute, not
-    climbing out with `..`, and carrying no blank and no glob character.
+    The claim's drill starts the workload's own pod on the restored copy,
+    which `Claim.pod` renders it from, unless `bytes_alone` gives the reason
+    the workload cannot become ready there, alone, and the drill reads the
+    bytes alone (cluster/storage.md §3.1). `start_needs` are the destinations
+    without which the workload's start does not become ready, which the
+    drill's allow admits beside the bucket's endpoint and the cluster's DNS.
+
+    Refused:
+
+    -   a database whose path is not one under the claim's root the drill can
+        name: absolute, climbing out with `..`, or carrying a blank or a glob
+        character;
+    -   a `bytes_alone` that is empty, as `off`'s reason is;
+    -   a `bytes_alone` beside a database, since a claim whose application the
+        drill does not start holds no embedded database, or beside a
+        destination, since no start reaches it.
+
     `databases` is required, and empty for a claim that holds none, so that
-    each backed claim states what its drill opens.
+    each backed claim states what its drill reads.
     """
+    if bytes_alone is not None:
+        if not bytes_alone.strip():
+            raise ValueError(
+                f'a claim under {retention.name!r} whose drill reads the bytes alone says why: `bytes_alone` takes a '
+                'reason'
+            )
+        if databases or start_needs:
+            raise ValueError(
+                f'a claim under {retention.name!r} whose drill reads the bytes alone starts no application, so it '
+                'holds no embedded database and its start reaches nothing'
+            )
     declared: list[Database] = []
     for database in databases:
         path = PurePosixPath(database.path)
-        excluded = tuple(path / it for it in database.excluding)
-        for named, given in ((path, database.path), *zip(excluded, database.excluding, strict=True)):
-            if named.is_absolute() or '..' in named.parts or not given or _UNCARRIED & set(given):
-                raise ValueError(
-                    f'a {database.engine} database under {retention.name!r} names {given!r}, and a database '
-                    "is at a path under its claim's root, with no blank and no glob character"
-                )
-        declared.append(Database(database.engine, str(path), tuple(str(it) for it in excluded)))
-    return Backed(retention, writer_key, tuple(declared), images)
+        given = database.path
+        if path.is_absolute() or '..' in path.parts or not given or _UNCARRIED & set(given):
+            raise ValueError(
+                f'a {database.engine} database under {retention.name!r} names {given!r}, and a database '
+                "is at a path under its claim's root, with no blank and no glob character"
+            )
+        declared.append(Database(database.engine, str(path)))
+    return Backed(retention, writer_key, tuple(declared), images, bytes_alone, tuple(start_needs))
 
 
 def claim_name(name: str, generation: int) -> str:
@@ -459,16 +554,6 @@ class Seed:
     destination: crds.volsync.v1alpha1.ReplicationDestination
 
 
-@dataclass(frozen=True)
-class SpotRestore:
-    """What a backed claim's spot-restore adds: the ConfigMap holding the judge, the CronJob, and its rules."""
-
-    judge: k8s.core.v1.ConfigMap
-    cronjob: k8s.batch.v1.CronJob
-    rules: k8s.apiextensions.CustomResource
-    """The scheduled-job family's two rules over the CronJob."""
-
-
 def spot_restore_job(namespace: str, name: str) -> ScheduledJob:
     """A backed claim's spot-restore as the scheduled-job family reads it: its CronJob, its cadence, its deadlines and its playbook."""
     return ScheduledJob(
@@ -480,6 +565,20 @@ def spot_restore_job(namespace: str, name: str) -> ScheduledJob:
         starting_deadline=_SPOT_RESTORE_STARTING_DEADLINE,
         playbook=SPOT_RESTORE_PLAYBOOK,
     )
+
+
+@dataclass(frozen=True)
+class _Drill:
+    """What a backed claim's drill is rendered from beside the pod `Claim.pod` is handed: what `claim` was."""
+
+    resource_name: str
+    name: str
+    """The claim's base name, which its repository, its Secret and its drill's objects are named by."""
+    size: int
+    backing: Backed
+    namespace: str
+    repository: crds.bitnami.v1alpha1.SealedSecret
+    opts: pulumi.ResourceOptions | None
 
 
 @dataclass(frozen=True)
@@ -500,8 +599,8 @@ class Claim:
     seed: Seed | None
     movers: crds.cilium.v2.CiliumNetworkPolicy | None
     """The allow for the movers' traffic, emitted wherever a mover is: a restic source, a move's pair or a seed's."""
-    spot_restore: SpotRestore | None
-    """The weekly drill of the claim's repository, emitted for every claim under a class."""
+    drill: _Drill | None
+    """What `pod` renders the claim's weekly drill from, for every claim under a class; none under `off`."""
     uid: int
     """The user the workload runs as, and the group its pod gives the claim's root to, which its movers share."""
     constraints: Constraints
@@ -541,14 +640,36 @@ class Claim:
         free keyword arguments: the call stays strictly typed, and a pod
         field reaches the template only once the call names it.
 
+        **A backed claim's drill is rendered from the same arguments**, so
+        the drill is always of the pod that runs: the workload's containers
+        start on the restored copy as sidecars, each held until its
+        readiness probe passes, unless the claim's drill reads the bytes
+        alone (`backed`, `_spot_restore`). So the call is made once for a
+        backed claim, by the one pod that mounts it.
+
         Refused unless `volumes` holds this `Claim` exactly once and no
         other `Claim`: the call writes one claim's volume, and the pod's
-        other volumes are the workload's to write.
+        other volumes are the workload's to write. A backed claim's pod is
+        refused where none of its `containers` declares a readiness probe,
+        unless the claim declares that its drill reads the bytes alone: the
+        drill would read such a workload as ready the moment it runs.
         """
         if sum(it is self for it in volumes) != 1 or any(isinstance(it, Claim) and it is not self for it in volumes):
             raise ValueError(
                 f'the pod that mounts {self.name!r} lists its volumes with that claim standing once where its own '
                 'goes, and no other claim'
+            )
+        if self.drill is not None:
+            _spot_restore(
+                self.drill,
+                uid=self.uid,
+                group=group,
+                volume=volume,
+                containers=containers,
+                init_containers=init_containers or (),
+                volumes=[it for it in volumes if not isinstance(it, Claim)],
+                enable_service_links=enable_service_links,
+                host_aliases=host_aliases,
             )
         mounted = k8s.core.v1.VolumeArgs(
             name=volume,
@@ -592,8 +713,9 @@ def claim(
     """A claim on a node, backed up by its retention class or `off`, and moved or seeded when it is asked to.
 
     Under a class it emits, beside the claim, the restic source, the password
-    generated in state, the repository Secret and the claim's weekly
-    spot-restore; under `off`, the claim alone.
+    generated in state and the repository Secret, and the claim's weekly
+    spot-restore is rendered by `Claim.pod` from the pod that mounts it;
+    under `off`, the claim alone.
     With `moving_to` it is the copy of a move instead: the claim of the
     generation before, the claim of this one, and the `rsync-tls` pair from the
     one to the other. With `seeded_from` it adds the `rsync-tls` pair from a
@@ -605,7 +727,8 @@ def claim(
     :param name: The base name, which the claim's of each generation, the
         repository's path and its Secret are derived from.
     :param size: The claim's size, in GiB.
-    :param retention: `backed(<class>, <key>, databases=…, images=…)` or
+    :param retention: `backed(<class>, <key>, databases=…, images=…)`, with
+        `bytes_alone` or `start_needs` where the drill takes them, or
         `off('<reason>')`. Under
         `backed`, the key is the ciphertext of the namespace's sealed writer
         key, as the program read it, sealed namespace-wide so that it opens
@@ -811,16 +934,7 @@ def claim(
         else None
     )
     drill = (
-        _spot_restore(
-            resource_name,
-            name,
-            size,
-            backing,
-            namespace=namespace,
-            uid=uid,
-            repository=repository,
-            opts=opts,
-        )
+        _Drill(resource_name, name, size, backing, namespace, repository, opts)
         if backing is not None and repository is not None
         else None
     )
@@ -833,7 +947,7 @@ def claim(
         move=move,
         seed=seed,
         movers=movers,
-        spot_restore=drill,
+        drill=drill,
         uid=uid,
         constraints=held,
         pod_annotations=writer_annotations(storage_class),
@@ -1150,60 +1264,97 @@ def _mover_affinity(
 
 
 def _spot_restore(
-    resource_name: str,
-    name: str,
-    size: int,
-    backing: Backed,
+    drill: _Drill,
     *,
-    namespace: str,
     uid: int,
-    repository: crds.bitnami.v1alpha1.SealedSecret,
-    opts: pulumi.ResourceOptions | None,
-) -> SpotRestore:
-    """A backed claim's weekly drill: its repository's newest copy restored and its databases judged, in its namespace.
+    group: int | None,
+    volume: str,
+    containers: Sequence[k8s.core.v1.ContainerArgs],
+    init_containers: Sequence[k8s.core.v1.ContainerArgs],
+    volumes: Sequence[k8s.core.v1.VolumeArgs],
+    enable_service_links: bool | None,
+    host_aliases: Sequence[k8s.core.v1.HostAliasArgs] | None,
+) -> None:
+    """A backed claim's weekly drill, rendered from the pod that mounts it: its CronJob, its allow, its judge's ConfigMap where it has one, and its rules.
 
-    The pod restores as a `ReplicationDestination`'s restic mover does, with
-    VolSync's image, script, action and environment, into a directory of its
-    own rather than into a claim: the newest copy whole with `--verify`, and,
-    where the claim declares a database, the declared databases of the copy
-    before. Then the judge, which is handed no Secret, opens each declared
-    database (`spot_restore`). The pod is the claim's mover by its label, so
-    the claim's allow is its egress, and it is held at home, where it
-    restores onto the worker's disk, whatever the claim's placement
-    (`_SPOT_RESTORE_HOLD`, operations.md §4): each directory it restores
-    into is an `emptyDir` on that disk, bounded by the claim's declared
-    size, and the cache by its own bound. The hold's toleration keeps a run
-    on the worker through an uplink that drops; its priority is not taken,
-    since a held drill would preempt a serving pod for a weekly check.
+    The pod is the workload's, with what the drill forces changed
+    (cluster/storage.md §3.1):
+
+    -   the claim's volume, `volume`, is an `emptyDir` on the node's disk,
+        bounded by the claim's declared size, which the newest copy is
+        restored into, and every other claim the pod mounts is an empty
+        `emptyDir`, so that a second instance writes to nothing the first
+        owns;
+    -   it carries `SPOT_RESTORE_LABEL` alone, so no Service routes to it and
+        nothing written for the workload selects it, and the drill's allow
+        (`_drill_allow`) is what it reaches;
+    -   its containers request no device, and the pod states the drill's
+        hold, at home at no held priority (`_SPOT_RESTORE_HOLD`, operations.md
+        §4), whatever the workload's placement;
+    -   each of `containers` runs as a sidecar whose startup probe is its
+        readiness probe (`_started_when_ready`), with no other probe.
+
+    Everything else is the workload's: its images, commands and arguments,
+    its environment and the Secrets and ConfigMaps it names, `init_containers`
+    in their order, its user and group, its memory and CPU, its host aliases.
+    The repository Secret is in the environment of the restores and the
+    check alone.
+
+    The init containers run in order: the newest copy restored with
+    `--verify` by VolSync's script, the refusal of an empty restore, where
+    the claim declares a database the copy before's databases and the judge
+    (`spot_restore`), the workload's init containers, and its containers as
+    sidecars. The kubelet starts the pod's one regular container, `restic
+    check --with-cache`, once every sidecar has started, and its exit is the
+    Job's. A claim whose drill reads the bytes alone runs the restore, the
+    refusal and the check. The hold's toleration keeps a run on the worker
+    through an uplink that drops.
+
+    Refused, before anything is registered, where none of `containers`
+    declares a readiness probe and the claim's drill does not read the bytes
+    alone.
     """
+    backing = drill.backing
+    alone = backing.bytes_alone is not None
+    if not alone and not any(it.readiness_probe is not None for it in containers):
+        raise ValueError(
+            f'{drill.resource_name}: the pod that mounts {drill.name!r} declares no readiness probe, so its drill would '
+            'read the workload as ready the moment it runs: a workload that cannot become ready alone declares '
+            "`bytes_alone` on its claim's `backed`, with the reason"
+        )
+    name, namespace, opts = drill.name, drill.namespace, drill.opts
     job = spot_restore_job(namespace, name)
-    resource = f'{resource_name}-spot-restore'
+    resource = f'{drill.resource_name}-spot-restore'
     metadata = k8s.meta.v1.ObjectMetaArgs(name=job.cronjob, namespace=namespace)
-    judge = k8s.core.v1.ConfigMap(resource, metadata=metadata, data={_JUDGE_SCRIPT: _JUDGE_PY}, opts=opts)
-
     databases = backing.databases
+    judge = (
+        k8s.core.v1.ConfigMap(resource, metadata=metadata, data={_JUDGE_SCRIPT: _JUDGE_PY}, opts=opts)
+        if databases
+        else None
+    )
+    allow = _drill_allow(resource, name, backing.start_needs, namespace=namespace, opts=opts)
 
-    # Each directory the restores fill, on the node's disk, and its bound.
-    bounds = {
-        'latest': f'{size}Gi',
-        'cache': f'{_CACHE_SIZE_MIB}Mi',
-        **({'before': f'{size}Gi'} if databases else {}),
-    }
-    volumes = [
-        *(
-            k8s.core.v1.VolumeArgs(name=volume, empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit=bound))
-            for volume, bound in bounds.items()
-        ),
-        k8s.core.v1.VolumeArgs(
-            name='tmp', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(medium='Memory', size_limit=f'{_TMP_SIZE_MIB}Mi')
-        ),
-        k8s.core.v1.VolumeArgs(
-            name='judge', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=job.cronjob, default_mode=0o444)
-        ),
+    def bounded(named: str, bound: str, medium: str | None = None) -> k8s.core.v1.VolumeArgs:
+        return k8s.core.v1.VolumeArgs(
+            name=named, empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(medium=medium, size_limit=bound)
+        )
+
+    own = [
+        bounded(volume, f'{drill.size}Gi'),
+        bounded(_CACHE_VOLUME, f'{_CACHE_SIZE_MIB}Mi'),
+        bounded(_TMP_VOLUME, f'{_TMP_SIZE_MIB}Mi', 'Memory'),
     ]
+    if databases:
+        own += [
+            bounded(_BEFORE_VOLUME, f'{drill.size}Gi'),
+            k8s.core.v1.VolumeArgs(
+                name=_JUDGE_VOLUME,
+                config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=job.cronjob, default_mode=0o444),
+            ),
+        ]
     # The container context VolSync gives its restic mover, `privileged=False`
     # included, which `restricted_container` does not set: the restores run as
-    # that mover does, and the judge, in the same pod, as the restores do.
+    # that mover does, and the refusal, the judge and the check as they do.
     hardened = k8s.core.v1.SecurityContextArgs(
         allow_privilege_escalation=False,
         privileged=False,
@@ -1219,8 +1370,12 @@ def _spot_restore(
         )
         for key in ('RESTIC_REPOSITORY', 'RESTIC_PASSWORD', *sorted(conventions.WRITER_KEY_FIELDS))
     ]
+    restic_mounts = [
+        k8s.core.v1.VolumeMountArgs(name=_CACHE_VOLUME, mount_path=_MOVER_CACHE),
+        k8s.core.v1.VolumeMountArgs(name=_TMP_VOLUME, mount_path=_TMP),
+    ]
 
-    def restore(container: str, volume: str, previous: int, options: str) -> k8s.core.v1.ContainerArgs:
+    def restore(container: str, into: str, previous: int, options: str) -> k8s.core.v1.ContainerArgs:
         environment = {
             'DATA_DIR': _MOVER_DATA,
             'RESTIC_CACHE_DIR': _MOVER_CACHE,
@@ -1237,47 +1392,73 @@ def _spot_restore(
             env=[*(k8s.core.v1.EnvVarArgs(name=key, value=value) for key, value in environment.items()), *secret],
             resources=MOVER_RESOURCES.requirements(),
             security_context=hardened,
-            volume_mounts=[
-                k8s.core.v1.VolumeMountArgs(name=volume, mount_path=_MOVER_DATA),
-                k8s.core.v1.VolumeMountArgs(name='cache', mount_path=_MOVER_CACHE),
-                k8s.core.v1.VolumeMountArgs(name='tmp', mount_path=_TMP),
-            ],
+            volume_mounts=[k8s.core.v1.VolumeMountArgs(name=into, mount_path=_MOVER_DATA), *restic_mounts],
         )
 
-    restores = [restore('restore-latest', 'latest', 0, '--verify')]
-    if databases:
-        restores.append(restore('restore-before', 'before', 1, _includes(databases)))
-    judged = k8s.core.v1.ContainerArgs(
-        name='judge',
-        image=str(backing.images.judge),
-        command=[_JUDGE_PYTHON, f'{_JUDGE_DIR}/{_JUDGE_SCRIPT}'],
-        env=[
-            k8s.core.v1.EnvVarArgs(name='LATEST', value=_JUDGE_LATEST),
-            k8s.core.v1.EnvVarArgs(name='BEFORE', value=_JUDGE_BEFORE if databases else ''),
-            k8s.core.v1.EnvVarArgs(name='DATABASES', value='\n'.join(f'{it.engine} {it.path}' for it in databases)),
-        ],
-        resources=_JUDGE_RESOURCES.requirements(),
+    refusal = k8s.core.v1.ContainerArgs(
+        name='refuse-empty',
+        image=str(backing.images.mover),
+        command=['sh', '-c', _REFUSE_EMPTY],
+        resources=MOVER_RESOURCES.requirements(),
         security_context=hardened,
-        volume_mounts=[
-            k8s.core.v1.VolumeMountArgs(name='latest', mount_path=_JUDGE_LATEST),
-            *((k8s.core.v1.VolumeMountArgs(name='before', mount_path=_JUDGE_BEFORE),) if databases else ()),
-            k8s.core.v1.VolumeMountArgs(name='judge', mount_path=_JUDGE_DIR, read_only=True),
-            k8s.core.v1.VolumeMountArgs(name='tmp', mount_path=_TMP),
-        ],
+        volume_mounts=[k8s.core.v1.VolumeMountArgs(name=volume, mount_path=_MOVER_DATA, read_only=True)],
+    )
+    reader: list[k8s.core.v1.ContainerArgs] = []
+    if databases:
+        reader = [
+            restore('restore-before', _BEFORE_VOLUME, 1, _includes(databases)),
+            k8s.core.v1.ContainerArgs(
+                name='sqlite-judge',
+                image=str(backing.images.judge),
+                command=[_JUDGE_PYTHON, f'{_JUDGE_DIR}/{_JUDGE_SCRIPT}'],
+                env=[
+                    k8s.core.v1.EnvVarArgs(name='LATEST', value=_JUDGE_LATEST),
+                    k8s.core.v1.EnvVarArgs(name='BEFORE', value=_JUDGE_BEFORE),
+                    k8s.core.v1.EnvVarArgs(name='DATABASES', value='\n'.join(it.path for it in databases)),
+                ],
+                resources=_JUDGE_RESOURCES.requirements(),
+                security_context=hardened,
+                volume_mounts=[
+                    k8s.core.v1.VolumeMountArgs(name=volume, mount_path=_JUDGE_LATEST),
+                    k8s.core.v1.VolumeMountArgs(name=_BEFORE_VOLUME, mount_path=_JUDGE_BEFORE),
+                    k8s.core.v1.VolumeMountArgs(name=_JUDGE_VOLUME, mount_path=_JUDGE_DIR, read_only=True),
+                    k8s.core.v1.VolumeMountArgs(name=_TMP_VOLUME, mount_path=_TMP),
+                ],
+            ),
+        ]
+    check = k8s.core.v1.ContainerArgs(
+        name='check',
+        image=str(backing.images.mover),
+        command=list(_CHECK),
+        env=[k8s.core.v1.EnvVarArgs(name='RESTIC_CACHE_DIR', value=_MOVER_CACHE), *secret],
+        resources=MOVER_RESOURCES.requirements(),
+        security_context=hardened,
+        volume_mounts=restic_mounts,
+    )
+    application: list[k8s.core.v1.ContainerArgs] = (
+        [] if alone else [*(_undeviced(it) for it in init_containers), *(_sidecar(it) for it in containers)]
     )
     pod = k8s.core.v1.PodSpecArgs(
         restart_policy='Never',
-        # It reads the bucket and its own directories, and never Kubernetes.
+        # It reads the bucket, its own directories and what its workload
+        # reads, and never Kubernetes.
         automount_service_account_token=False,
+        enable_service_links=None if alone else enable_service_links,
+        host_aliases=None if alone else host_aliases,
         affinity=_SPOT_RESTORE_HOLD.affinity,
         tolerations=_SPOT_RESTORE_HOLD.tolerations,
-        security_context=restricted_pod(uid, fs_group=uid),
-        init_containers=restores,
-        containers=[judged],
-        volumes=volumes,
+        security_context=restricted_pod(uid, group=group, fs_group=uid),
+        init_containers=[
+            restore('restore-latest', volume, 0, '--verify'),
+            refusal,
+            *reader,
+            *application,
+        ],
+        containers=[check],
+        volumes=[*own, *([] if alone else (_unclaimed(it) for it in volumes))],
     )
     starting = job.starting_deadline
-    cronjob = k8s.batch.v1.CronJob(
+    _ = k8s.batch.v1.CronJob(
         resource,
         metadata=metadata,
         spec=k8s.batch.v1.CronJobSpecArgs(
@@ -1292,43 +1473,118 @@ def _spot_restore(
                     backoff_limit=0,
                     active_deadline_seconds=int(job.deadline.total_seconds()),
                     template=k8s.core.v1.PodTemplateSpecArgs(
-                        metadata=k8s.meta.v1.ObjectMetaArgs(labels={MOVER_LABEL: name}),
+                        metadata=k8s.meta.v1.ObjectMetaArgs(labels={SPOT_RESTORE_LABEL: name}),
                         spec=pod,
                     ),
                 )
             ),
         ),
-        opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(depends_on=[judge, repository])),
+        opts=pulumi.ResourceOptions.merge(
+            opts,
+            pulumi.ResourceOptions(depends_on=[*([judge] if judge is not None else []), drill.repository, allow]),
+        ),
     )
-    rules = operator_object(
+    _ = operator_object(
         resource,
         kind='VMRule',
         metadata=metadata,
         spec={'groups': [rule_group_spec(RuleGroup(job.cronjob, scheduled_job_rules(job)))]},
         opts=opts,
     )
-    return SpotRestore(judge=judge, cronjob=cronjob, rules=rules)
+
+
+def _seconds(value: object, default: int, what: str) -> int:
+    """A probe's field as the kubelet reads it: `value`, or the kubelet's `default` where it is not set."""
+    if value is None:
+        return default
+    if not isinstance(value, int):
+        raise TypeError(f"a drill reads a probe's {what} as a number, and it is given {value!r}")
+    return value
+
+
+def _started_when_ready(container: k8s.core.v1.ContainerArgs) -> k8s.core.v1.ProbeArgs | None:
+    """The startup probe a workload's container runs under in its drill: its readiness probe, until the start's budget runs out.
+
+    The probe is the readiness probe's handler, initial delay, period and
+    timeout. Its tries cover the budget the workload's own startup probe
+    gives a start, its initial delay and its period times its tries, where
+    the container declares one, and otherwise the drill's deadline, which
+    ends a start that never comes. None for a container with no readiness
+    probe, which the kubelet reads as started once it runs.
+    """
+    ready = container.readiness_probe
+    if ready is None:
+        return None
+    if not isinstance(ready, k8s.core.v1.ProbeArgs):
+        raise TypeError(f'a drill reads the readiness probe of {container.name!r} as written, and it is an output')
+    started = container.startup_probe
+    if started is None:
+        budget = int(_SPOT_RESTORE_DEADLINE.total_seconds())
+    elif isinstance(started, k8s.core.v1.ProbeArgs):
+        budget = _seconds(started.initial_delay_seconds, 0, 'initial delay') + _seconds(
+            started.period_seconds, _PROBE_PERIOD, 'period'
+        ) * _seconds(started.failure_threshold, _PROBE_FAILURES, 'failure threshold')
+    else:
+        raise TypeError(f'a drill reads the startup probe of {container.name!r} as written, and it is an output')
+    probe = copy.copy(ready)
+    probe.failure_threshold = math.ceil(budget / _seconds(ready.period_seconds, _PROBE_PERIOD, 'period'))
+    # A startup probe passes on one success, and carries no grace period of its own.
+    probe.success_threshold = None
+    probe.termination_grace_period_seconds = None
+    return probe
+
+
+def _undeviced(container: k8s.core.v1.ContainerArgs) -> k8s.core.v1.ContainerArgs:
+    """A workload's container as its drill runs it: requesting its memory and CPU and no device."""
+    resources = container.resources
+    if resources is None:
+        return container
+    if not isinstance(resources, k8s.core.v1.ResourceRequirementsArgs):
+        raise TypeError(f'a drill reads the resources of {container.name!r} as written, and they are an output')
+
+    def kept(amounts: object) -> dict[str, Any] | None:
+        if amounts is None:
+            return None
+        if not isinstance(amounts, Mapping):
+            raise TypeError(f'a drill reads the resources of {container.name!r} as written, and they are an output')
+        return {key: value for key, value in cast('Mapping[str, Any]', amounts).items() if key in _UNDEVICED}
+
+    drilled = copy.copy(container)
+    drilled.resources = k8s.core.v1.ResourceRequirementsArgs(
+        limits=kept(resources.limits), requests=kept(resources.requests)
+    )
+    return drilled
+
+
+def _sidecar(container: k8s.core.v1.ContainerArgs) -> k8s.core.v1.ContainerArgs:
+    """A workload's container as its drill runs it: a sidecar, started once its readiness probe passes, requesting no device, under no other probe."""
+    drilled = _undeviced(container)
+    if drilled is container:
+        drilled = copy.copy(container)
+    drilled.restart_policy = 'Always'
+    drilled.startup_probe = _started_when_ready(container)
+    drilled.readiness_probe = None
+    drilled.liveness_probe = None
+    return drilled
+
+
+def _unclaimed(volume: k8s.core.v1.VolumeArgs) -> k8s.core.v1.VolumeArgs:
+    """A workload's volume as its drill mounts it: an empty `emptyDir` in the place of a claim, and anything else as it is."""
+    if volume.persistent_volume_claim is None:
+        return volume
+    return k8s.core.v1.VolumeArgs(name=volume.name, empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs())
 
 
 def _includes(databases: tuple[Database, ...]) -> str:
-    """The restore options that restore `databases` alone from a copy, with SQLite's files beside each and without what each excludes.
+    """The restore options that restore `databases` alone from a copy, with SQLite's files beside each.
 
     VolSync's script restores a snapshot it took of `.` in the claim, whose
     paths start at its root, so each pattern is anchored there. A database
-    at the root includes everything, so no include is named where one is,
-    and its exclusions alone narrow the restore.
+    at the root includes everything, so no include is named where one is.
     """
-    included = (
-        []
-        if any(it.path == '.' for it in databases)
-        else [
-            f'--include /{it.path}{sibling}'
-            for it in databases
-            for sibling in ('', *(_SQLITE_SIBLINGS if it.engine is Engine.SQLITE else ()))
-        ]
-    )
-    excluded = [f'--exclude /{path}' for it in databases for path in it.excluding]
-    return ' '.join((*included, *excluded))
+    if any(it.path == '.' for it in databases):
+        return ''
+    return ' '.join(f'--include /{it.path}{sibling}' for it in databases for sibling in ('', *_SQLITE_SIBLINGS))
 
 
 def copy_timeout(size: int) -> int:
@@ -1461,6 +1717,39 @@ def _pair(
     return source, destination
 
 
+def _dns_rule() -> crds.cilium.v2.CiliumNetworkPolicySpecEgressArgs:
+    """The egress rule to the cluster's DNS, through Cilium's proxy, which lets a rule name a host rather than its addresses."""
+    c = crds.cilium.v2
+    return c.CiliumNetworkPolicySpecEgressArgs(
+        to_endpoints=[c.CiliumNetworkPolicySpecEgressToEndpointsArgs(match_labels=dict(_CLUSTER_DNS))],
+        to_ports=[
+            c.CiliumNetworkPolicySpecEgressToPortsArgs(
+                ports=[
+                    c.CiliumNetworkPolicySpecEgressToPortsPortsArgs(port='53', protocol=protocol)
+                    for protocol in ('UDP', 'TCP')
+                ],
+                rules=c.CiliumNetworkPolicySpecEgressToPortsRulesArgs(
+                    dns=[c.CiliumNetworkPolicySpecEgressToPortsRulesDnsArgs(match_pattern='*')]
+                ),
+            )
+        ],
+    )
+
+
+def _bucket_rule() -> crds.cilium.v2.CiliumNetworkPolicySpecEgressArgs:
+    """The egress rule to the bucket's S3 endpoint, by its host, on HTTPS."""
+    c = crds.cilium.v2
+    host = urlsplit(conventions.B2_ACCOUNT.s3_endpoint).hostname
+    return c.CiliumNetworkPolicySpecEgressArgs(
+        to_fqdns=[c.CiliumNetworkPolicySpecEgressToFQDNsArgs(match_name=host)],
+        to_ports=[
+            c.CiliumNetworkPolicySpecEgressToPortsArgs(
+                ports=[c.CiliumNetworkPolicySpecEgressToPortsPortsArgs(port='443', protocol='TCP')]
+            )
+        ],
+    )
+
+
 def _movers(
     resource_name: str,
     name: str,
@@ -1472,39 +1761,14 @@ def _movers(
     """The allow for a claim's movers: inside the namespace, to the cluster's DNS, and for restic, to the bucket.
 
     Its egress rules switch the movers to default-deny on egress, so this is
-    all they reach. The DNS rule goes through Cilium's proxy, which is what
-    lets the bucket's rule name the endpoint's host rather than its addresses.
+    all they reach.
     """
     c = crds.cilium.v2
     egress = [
         c.CiliumNetworkPolicySpecEgressArgs(to_endpoints=[c.CiliumNetworkPolicySpecEgressToEndpointsArgs()]),
-        c.CiliumNetworkPolicySpecEgressArgs(
-            to_endpoints=[c.CiliumNetworkPolicySpecEgressToEndpointsArgs(match_labels=dict(_CLUSTER_DNS))],
-            to_ports=[
-                c.CiliumNetworkPolicySpecEgressToPortsArgs(
-                    ports=[
-                        c.CiliumNetworkPolicySpecEgressToPortsPortsArgs(port='53', protocol=protocol)
-                        for protocol in ('UDP', 'TCP')
-                    ],
-                    rules=c.CiliumNetworkPolicySpecEgressToPortsRulesArgs(
-                        dns=[c.CiliumNetworkPolicySpecEgressToPortsRulesDnsArgs(match_pattern='*')]
-                    ),
-                )
-            ],
-        ),
+        _dns_rule(),
+        *((_bucket_rule(),) if bucket else ()),
     ]
-    if bucket:
-        host = urlsplit(conventions.B2_ACCOUNT.s3_endpoint).hostname
-        egress.append(
-            c.CiliumNetworkPolicySpecEgressArgs(
-                to_fqdns=[c.CiliumNetworkPolicySpecEgressToFQDNsArgs(match_name=host)],
-                to_ports=[
-                    c.CiliumNetworkPolicySpecEgressToPortsArgs(
-                        ports=[c.CiliumNetworkPolicySpecEgressToPortsPortsArgs(port='443', protocol='TCP')]
-                    )
-                ],
-            )
-        )
     return c.CiliumNetworkPolicy(
         f'{resource_name}-movers',
         metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{name}-movers', namespace=namespace),
@@ -1515,6 +1779,55 @@ def _movers(
             ),
             endpoint_selector=c.CiliumNetworkPolicySpecEndpointSelectorArgs(match_labels={MOVER_LABEL: name}),
             egress=egress,
+        ),
+        opts=opts,
+    )
+
+
+def _drill_allow(
+    resource_name: str,
+    name: str,
+    destinations: tuple[Destination, ...],
+    *,
+    namespace: str,
+    opts: pulumi.ResourceOptions | None,
+) -> crds.cilium.v2.CiliumNetworkPolicy:
+    """The allow for a claim's drill: the bucket's endpoint, the cluster's DNS and each of `destinations`, and nothing else.
+
+    Its egress rules switch the drill's pod to default-deny on egress. The pod
+    holds its workload's Secrets and a copy of the application's identity, and
+    reaches no peer the application would act as itself towards: not the
+    namespace, and not the internet. A destination is its address alone, on
+    its port over TCP.
+    """
+    c = crds.cilium.v2
+    reasons = ''.join(f' {it.address} on {it.port}/TCP: {it.reason}.' for it in destinations)
+    return c.CiliumNetworkPolicy(
+        resource_name,
+        metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{name}{SPOT_RESTORE_SUFFIX}', namespace=namespace),
+        spec=c.CiliumNetworkPolicySpecArgs(
+            description=(
+                f"Let the drill of {name!r} reach the backup bucket and the cluster's DNS"
+                + (f", and what its workload's start needs.{reasons}" if destinations else ', and nothing else.')
+            ),
+            endpoint_selector=c.CiliumNetworkPolicySpecEndpointSelectorArgs(match_labels={SPOT_RESTORE_LABEL: name}),
+            egress=[
+                _dns_rule(),
+                _bucket_rule(),
+                *(
+                    c.CiliumNetworkPolicySpecEgressArgs(
+                        to_cidr=[str(ip_network(it.address))],
+                        to_ports=[
+                            c.CiliumNetworkPolicySpecEgressToPortsArgs(
+                                ports=[
+                                    c.CiliumNetworkPolicySpecEgressToPortsPortsArgs(port=str(it.port), protocol='TCP')
+                                ]
+                            )
+                        ],
+                    )
+                    for it in destinations
+                ),
+            ],
         ),
         opts=opts,
     )

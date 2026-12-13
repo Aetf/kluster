@@ -1,14 +1,17 @@
-"""Each backed claim's weekly spot-restore, as `claim` declares it, run on real copies under its pinned images.
+"""Each backed claim's weekly spot-restore, as `Claim.pod` renders it, run on real copies under its pinned images.
 
-The declarations are `claim`'s, against mocks, under the images `Pulumi.yaml`
-pins: one claim declaring two SQLite databases, a file and a directory, one
-declaring none, and one declaring a RocksDB database, which no judge here
-opens yet. Each case runs the declared CronJob's pod as its containers say:
-the init containers in order, then the judge, each with its command, its
-arguments, its environment and its mounts, every volume a directory of the
-case's, in the image the container names, pulled by its digest
-(`pinned_image`). The one thing added is the repository: a local restic
-repository mounted into each container, which the Secret's
+The declarations are `claim`'s and `Claim.pod`'s, against mocks, under the
+images `Pulumi.yaml` pins: one claim declaring two SQLite databases, a file
+and a directory, whose workload is a stand-in with a readiness probe, and one
+whose drill reads the bytes alone. Each case runs the declared CronJob's pod
+as its containers say: the init containers in order, then the check, each
+with its command, its arguments, its environment and its mounts, every
+volume a directory of the case's, in the image the container names, pulled
+by its digest (`pinned_image`). The workload's containers, the sidecars, are
+not run: the kubelet holds the check behind their startup probes, and
+whether an application becomes ready on a copy is that application's, read
+by its first live drill. The one thing added is the repository: a local
+restic repository mounted into each container, which the Secret's
 `RESTIC_REPOSITORY` names in place of the bucket, with the password the
 copies were made with; the writer key's halves are values no bucket reads.
 
@@ -16,7 +19,9 @@ Each copy is VolSync's own: the pinned mover image's `entry.sh backup`, run
 as a `ReplicationSource`'s restic mover is, with the claim's data at `/data`.
 So these cases are what holds the declaration to VolSync's script and
 restic's semantics: the environment's names, the `--include` patterns, the
-snapshot `SELECT_PREVIOUS` selects, and the paths the judge reads. VolSync's
+snapshot `SELECT_PREVIOUS` selects, the paths the judge reads, the mover
+image's shell refusing an empty restore, and its restic checking the
+repository over the cache the restore filled. VolSync's
 script selects a snapshot by its time to the second, so a case's second copy
 is made in a later second than its first ended in. Every container runs as
 one user, as the pod's do: the root of the rootless user namespace, which
@@ -50,13 +55,14 @@ from typing import Any
 
 import apps_program
 import process_sessions
+import pulumi_kubernetes as k8s
 import pytest
 import pytest_asyncio
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
 from kluster import conventions
-from kluster.components.apps.storage import Database, Engine, SpotRestoreImages, backed, claim
+from kluster.components.apps.storage import Backed, Database, Engine, SpotRestoreImages, backed, claim
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.lib.k8s import UNCONSTRAINED, Ciphertext
 from kluster.lib.versions import Versions, read_project
@@ -75,18 +81,22 @@ LABEL = f'kluster-test={Path(__file__).stem}'
 MOVER = 'volsync-mover'
 JUDGE = 'volume-judge'
 
-#: The claims, each the one claim of a namespace of its own, by the databases it declares.
+#: The claims, each the one claim of a namespace of its own: one declaring
+#: databases, and one whose drill reads the bytes alone.
 SQLITE_CLAIM = 'sqlite'
 PLAIN_CLAIM = 'plain'
-ROCKS_CLAIM = 'rocks'
 #: The SQLite databases the first declares: a file, and a directory of files.
 DATABASE = 'app/db.sqlite3'
 INDEX = 'index'
 INDEX_FILES = ('index/main.db', 'index/folder.db')
-#: The RocksDB database the third declares.
-ROCKS = '.'
-#: What it excludes, as matrix's excludes its media store.
-ROCKS_EXCLUDED = 'media'
+
+#: The stand-in for the first claim's workload: a container with a readiness
+#: probe, which runs as a sidecar no case starts.
+STAND_IN = k8s.core.v1.ContainerArgs(
+    name='app',
+    image='registry.example.invalid/app',
+    readiness_probe=k8s.core.v1.ProbeArgs(http_get=k8s.core.v1.HTTPGetActionArgs(path='/ready', port=8080)),
+)
 
 #: Where each container finds the local repository standing in for the
 #: bucket, and the password the copies are made with.
@@ -106,37 +116,43 @@ RUN_TIMEOUT = 60
 #: The case bound: both pulls, two copies, and the pod's containers, each run at
 #: its stop-loss.
 CASE_TIMEOUT = 2 * PULL_TIMEOUT + 7 * RUN_TIMEOUT
+#: The name the drill's pod gives the claim's volume, the workload's.
+VOLUME = 'data'
+#: The container the drill's pod runs the judge in.
+JUDGE_CONTAINER = 'sqlite-judge'
 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module', name='declared')
 async def declared_fixture() -> Recorder:
-    """The three claims, under `STANDARD`, with the drill's images `Pulumi.yaml` pins."""
+    """The two claims, under `STANDARD`, with the drill's images `Pulumi.yaml` pins, each drilled from its workload's pod."""
     monitor = await run_with(Recorder(), stack='apps')
     images = SpotRestoreImages(mover=pinned(MOVER), judge=pinned(JUDGE))
-    declarations = {
-        SQLITE_CLAIM: (Database(Engine.SQLITE, DATABASE), Database(Engine.SQLITE, INDEX)),
-        PLAIN_CLAIM: (),
-        ROCKS_CLAIM: (Database(Engine.ROCKSDB, ROCKS, excluding=(ROCKS_EXCLUDED,)),),
+
+    def written(name: str) -> Ciphertext:
+        return Ciphertext(
+            conventions.sealed.writer_key(name, conventions.BackupFamily.VOLSYNC),
+            dict.fromkeys(conventions.WRITER_KEY_FIELDS, 'AgB-sealed'),
+        )
+
+    declarations: dict[str, Backed] = {
+        SQLITE_CLAIM: backed(
+            conventions.STANDARD,
+            written(SQLITE_CLAIM),
+            databases=(Database(Engine.SQLITE, DATABASE), Database(Engine.SQLITE, INDEX)),
+            images=images,
+        ),
+        PLAIN_CLAIM: backed(
+            conventions.STANDARD,
+            written(PLAIN_CLAIM),
+            databases=(),
+            images=images,
+            bytes_alone='the stand-in starts nowhere alone',
+        ),
     }
     async with declaring():
-        for name, databases in declarations.items():
-            _ = claim(
-                name,
-                'data',
-                1,
-                backed(
-                    conventions.STANDARD,
-                    Ciphertext(
-                        conventions.sealed.writer_key(name, conventions.BackupFamily.VOLSYNC),
-                        dict.fromkeys(conventions.WRITER_KEY_FIELDS, 'AgB-sealed'),
-                    ),
-                    databases=databases,
-                    images=images,
-                ),
-                namespace=name,
-                uid=1234,
-                constraints=UNCONSTRAINED,
-            )
+        for name, retention in declarations.items():
+            made = claim(name, 'data', 1, retention, namespace=name, uid=1234, constraints=UNCONSTRAINED)
+            _ = made.pod(volume=VOLUME, labels={'app': name}, containers=[STAND_IN], volumes=[made])
     return monitor
 
 
@@ -164,7 +180,7 @@ def test_the_drills_rules_resolve_to_their_playbook(declared: Recorder) -> None:
         if 'alert' in rule
     ]
 
-    assert len(rules) == 2 * len((SQLITE_CLAIM, PLAIN_CLAIM, ROCKS_CLAIM))
+    assert len(rules) == 2 * len((SQLITE_CLAIM, PLAIN_CLAIM))
     apps_program.assert_playbooks_resolve(rules)
 
 
@@ -300,7 +316,9 @@ class Drill:
     def __init__(self, declared: Recorder, namespace: str, tmp_path: Path) -> None:
         cronjob = _named(declared, CRONJOB, namespace)
         self.pod: dict[str, Any] = cronjob['spec']['jobTemplate']['spec']['template']['spec']
-        self.files: Mapping[str, str] = _named(declared, CONFIGMAP, namespace)['data']
+        maps = [it.inputs for it in declared.of_type(CONFIGMAP) if it.inputs['metadata']['namespace'] == namespace]
+        self.files: Mapping[str, str] = maps[0]['data'] if maps else {}
+        self.ran: dict[str, Outcome] = {}
         self.root = tmp_path
         self.repository = tmp_path / 'repository'
         self.repository.mkdir()
@@ -359,7 +377,7 @@ class Drill:
         """The container's environment, a key of the repository's Secret standing for the case's repository."""
         secret = {'RESTIC_REPOSITORY': REPOSITORY, 'RESTIC_PASSWORD': PASSWORD}
         environment: dict[str, str] = {}
-        for it in container['env']:
+        for it in container.get('env', []):
             if 'value' in it:
                 environment[it['name']] = it['value']
             else:
@@ -385,12 +403,17 @@ class Drill:
         return _run(name, [*head, *command[1:]])
 
     def run(self) -> Outcome:
-        """The pod as it runs: each init container in order, the pod ending in the first that fails, then the judge."""
+        """The pod as it runs: each init container in order but the sidecars, the pod ending in the first that fails, then the check."""
         for container in [*self.pod['initContainers'], *self.pod['containers']]:
+            if container.get('restartPolicy') == 'Always':
+                continue
             done = self._run_container(container)
+            outcome = self.ran[container['name']] = Outcome(
+                container['name'], done.returncode, done.stdout, done.stderr
+            )
             if done.returncode != 0 or container in self.pod['containers']:
-                return Outcome(container['name'], done.returncode, done.stdout, done.stderr)
-        raise AssertionError('the pod declares no judge')
+                return outcome
+        raise AssertionError('the pod declares no regular container')
 
 
 @pytest.fixture(name='drill')
@@ -410,19 +433,24 @@ def _healthy(data: Path) -> Path:
 
 def _judged(outcome: Outcome) -> str:
     """The judge's last line, of a pod that ended in the judge."""
-    assert outcome.container == 'judge', outcome
+    assert outcome.container == JUDGE_CONTAINER, outcome
     return outcome.last
 
 
+def _repository_checked(outcome: Outcome) -> None:
+    """A pod that ran to its check, which found the repository whole."""
+    assert (outcome.container, outcome.returncode) == ('check', 0), outcome
+
+
 @pytest.mark.timeout(CASE_TIMEOUT)
-def test_two_copies_whose_databases_open_pass(drill: Drill, tmp_path: Path) -> None:
+def test_two_copies_whose_databases_open_pass_and_the_repository_checks(drill: Drill, tmp_path: Path) -> None:
     drill.copy(_healthy(tmp_path / 'before'))
     drill.copy(_healthy(tmp_path / 'newest'))
 
     outcome = drill.run()
 
-    assert _judged(outcome) == 'passed', outcome.stderr
-    assert outcome.returncode == 0
+    assert drill.ran[JUDGE_CONTAINER].last == 'passed', drill.ran[JUDGE_CONTAINER].stderr
+    _repository_checked(outcome)
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)
@@ -493,15 +521,19 @@ def test_a_declared_database_missing_from_the_newest_copy_fails_naming_it(drill:
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)
-def test_a_repository_with_no_copy_fails_as_no_copy(drill: Drill) -> None:
+def test_a_repository_with_no_copy_fails_as_no_copy_before_anything_reads_it(drill: Drill) -> None:
+    """VolSync's script restores nothing and exits 0 from a repository with no snapshot, which a recovery would call a success."""
     outcome = drill.run()
 
-    assert _judged(outcome) == 'failed: no copy'
-    assert outcome.returncode == 1
+    assert (outcome.container, outcome.returncode) == ('refuse-empty', 1), outcome
+    assert outcome.last.startswith('failed: no copy')
+    assert JUDGE_CONTAINER not in drill.ran
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)
-def test_a_claim_with_no_database_passes_on_its_restore(declared: Recorder, tmp_path: Path) -> None:
+def test_a_claim_whose_drill_reads_the_bytes_alone_passes_on_its_restore_and_the_check(
+    declared: Recorder, tmp_path: Path
+) -> None:
     require_podman("the copies are VolSync's own, and the drill runs the pinned images")
     drill = Drill(declared, PLAIN_CLAIM, tmp_path)
     data = tmp_path / 'data'
@@ -511,46 +543,8 @@ def test_a_claim_with_no_database_passes_on_its_restore(declared: Recorder, tmp_
 
     outcome = drill.run()
 
-    assert _judged(outcome) == 'passed'
-    assert outcome.returncode == 0
-
-
-def _rocks(data: Path) -> Path:
-    """A claim's data whose root is a RocksDB directory, with the media store it excludes beside the database's files."""
-    (data / ROCKS_EXCLUDED).mkdir(parents=True)
-    (data / 'CURRENT').write_text('MANIFEST-000001\n')
-    (data / ROCKS_EXCLUDED / 'a-blob').write_bytes(b'media')
-    return data
-
-
-@pytest.mark.timeout(CASE_TIMEOUT)
-def test_a_database_of_an_engine_no_judge_opens_fails_naming_it(declared: Recorder, tmp_path: Path) -> None:
-    require_podman("the copies are VolSync's own, and the drill runs the pinned images")
-    drill = Drill(declared, ROCKS_CLAIM, tmp_path)
-    drill.copy(_rocks(tmp_path / 'data'))
-
-    outcome = drill.run()
-
-    assert _judged(outcome) == f'failed: no judge for rocksdb at {ROCKS}'
-    assert outcome.returncode == 1
-
-
-@pytest.mark.timeout(CASE_TIMEOUT)
-def test_the_copy_before_of_a_database_at_the_root_is_restored_without_what_it_excludes(
-    declared: Recorder, tmp_path: Path
-) -> None:
-    """matrix's database is its claim's root, and its media store, under it, is no part of it."""
-    require_podman("the copies are VolSync's own, and the drill runs the pinned images")
-    drill = Drill(declared, ROCKS_CLAIM, tmp_path)
-    drill.copy(_rocks(tmp_path / 'before'))
-    drill.copy(_rocks(tmp_path / 'newest'))
-
-    _ = drill.run()
-
-    before = drill.volume('before')
-    assert (before / 'CURRENT').is_file()
-    assert not (before / ROCKS_EXCLUDED).exists()
-    assert (drill.volume('latest') / ROCKS_EXCLUDED / 'a-blob').is_file()
+    _repository_checked(outcome)
+    assert (drill.volume(VOLUME) / 'token.json').read_text() == '{}\n'
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)

@@ -180,9 +180,10 @@ claim, never at the claim's root.
     constraints, generation=0, moving_to=None, stopped=None,
     storage_class=local-path, protect=False)`** is the one claim on a
     node, of `size` GiB. `retention` is `backed(<class>, <key>,
-    databases=…, images=…)`, a retention class (§3) with the
-    namespace's writer key, the claim's embedded databases and the
-    images of its spot-restore, or
+    databases=…, images=…, bytes_alone=None, start_needs=())`, a
+    retention class (§3) with the namespace's writer key, the claim's
+    SQLite databases, the images of its spot-restore, and what the
+    spot-restore reads or reaches beyond the pod (§3), or
     `off('<reason>')`, which emits the claim alone and takes no key,
     since `off` has no writer scope. The key is the ciphertext of the
     namespace's sealed writer key as the program read it, which a stack
@@ -240,7 +241,9 @@ claim, never at the claim's root.
     way around it is a component that writes a backed claim's name into
     a volume by hand, and a test over every application component
     holds that: every pod they declare that mounts a backed claim mounts
-    it through the call.
+    it through the call. For a backed claim, the same arguments render
+    the claim's drill (§3), so the call is made once, by the one pod
+    that mounts the claim.
 -   **`nas_claim(resource_name, name, path, *, namespace, read_only)`**
     is a static PersistentVolume
     over `path` under the host's one export (`conventions.NAS_EXPORT`)
@@ -313,21 +316,37 @@ per-app number:
     the backup inventory** — a report of "everything backed, everything
     exempted (and why)" is derivable from the stacks, no external
     registry to drift.
--   **A backed claim declares the embedded databases it holds**, each
-    an engine (`SQLITE`, `ROCKSDB` or `LEVELDB`), a path relative to
-    the claim's root, the one the component configures its application
-    with, and what under that path is no part of the database, such as
-    the media store continuwuity keeps under its database's directory; a
-    claim that holds none declares none, and says so.
-    storage.md §3.1's definition of an embedded database decides what is
-    declared. `backed` refuses a path the drill cannot name: an absolute
-    one, one that climbs out with `..`, and one carrying a blank or a
-    glob character. Beside the source, `claim` emits the claim's
-    **spot-restore**, a weekly CronJob in the claim's namespace that
-    restores the newest copy with VolSync's own restic mover and opens
-    each declared database with its engine's check, with the copy
-    before's databases restored beside it (operations.md §4, §12.1). So
-    no application can declare a backed claim without its drill.
+-   **A backed claim's drill is its application.** `Claim.pod`
+    renders, from the pod that mounts the claim, the claim's
+    **spot-restore**: a weekly CronJob in the claim's namespace that
+    restores the newest copy with VolSync's own restic mover, starts the
+    workload's own pod on it, each container held until its readiness
+    probe passes, and checks the repository (operations.md §4, §12.1).
+    So no application can declare a backed claim without its drill, and
+    the drill is always of the pod that runs. `backed` takes what the
+    drill cannot read from the pod, each a declaration the claim makes
+    and refused empty:
+    -   **`databases`**, the SQLite databases the claim holds, each a
+        path relative to the claim's root, the one the component
+        configures its application with, which the drill's judge opens
+        with SQLite's check in the newest copy and the copy before;
+        empty for a claim that holds none, and it says so. storage.md
+        §3.1's definition of an embedded database decides what is
+        declared. `backed` refuses a path the drill cannot name: an
+        absolute one, one that climbs out with `..`, and one carrying a
+        blank or a glob character.
+    -   **`start_needs`**, the destinations without which the workload's
+        start does not become ready, each an address and a port with its
+        reason (`Destination`), which the allow of the drill admits beside
+        the bucket's endpoint and the cluster's DNS: matrix's claim
+        declares the issuer, whose discovery document continuwuity
+        fetches at every start.
+    -   **`bytes_alone`**, the reason a workload cannot become ready
+        alone, which makes its drill read the bytes alone, as `off`
+        gives the reason a claim is not backed up; such a claim holds no
+        embedded database, and `backed` refuses one beside a database or
+        a destination. `Claim.pod` refuses a pod none of whose containers
+        declares a readiness probe on a claim that does not give it.
 -   **The other backup families plug into the same frame**: CNPG barman
     retention expressed from the same class constants; the monitoring
     stack's `vmbackup` copies of its VictoriaMetrics stores, at

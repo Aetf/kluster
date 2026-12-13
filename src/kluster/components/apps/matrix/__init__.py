@@ -33,7 +33,18 @@ configuration, which is a ConfigMap.
 reach.** It fetches it from `issuer` at every start and exits when the fetch
 fails, so a restart during a portal outage keeps the homeserver, and its
 federation, down until the portal answers and the kubelet's back-off next
-retries it.
+retries it. So the claim declares the issuer's addresses, on the issuer's
+port, as what the server's start needs (`Destination`), and the claim's
+drill, which starts the server on a restored copy, reaches them beside the
+bucket and the cluster's DNS.
+
+**RocksDB checks its files at open.** The configuration turns
+`rocksdb_paranoid_file_checks` on, RocksDB's own default, which continuwuity
+turns off. The open then refuses a database whose manifest names a table
+that is missing or of another size, on the live claim after a restore as in
+the claim's drill, which reads no more of the copy than the open does. The
+price is a size read of each table at open, and a server that turns
+read-only when a write fails rather than writing on.
 
 The image is built from scratch and names no user, so the pod states a
 numeric one, as `restricted` requires (rfc-008 §10.2). It writes nothing
@@ -53,7 +64,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
-from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
+from kluster.components.apps.storage import Claim, Destination, SpotRestoreImages, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib import templates
 from kluster.lib.k8s import (
@@ -153,15 +164,9 @@ CONFIGURATION = '/etc/continuwuity/continuwuity.toml'
 #: Where the client's secret is mounted, the file the configuration names.
 _SECRET_DIRECTORY = '/etc/continuwuity/oidc'
 
-#: Where the claim is mounted: the database and the media store.
+#: Where the claim is mounted: the database, which the configuration's
+#: `database_path` names, and the media store under it.
 DATA = '/data'
-#: continuwuity's RocksDB, by its path in the claim: the claim's root, which
-#: the configuration's `database_path` names and the media store sits under.
-_DATABASE_PATH = '.'
-#: The media store, by its path under the database's: `<database_path>/media`
-#: (`src/service/media/mod.rs` at continuwuity v26.9.1), which is no part of
-#: the database and is what grows.
-_MEDIA = 'media'
 
 #: The claim's base name, and its size in GiB. The database and the media
 #: store share it, and the media store keeps a copy of what federated rooms
@@ -178,6 +183,20 @@ _CONFIG_FILE = 'continuwuity.toml'
 #: The value is quoted, so figment reads it as a string whatever it holds.
 _CLIENT_ID_VARIABLE = 'CONTINUWUITY_OAUTH__OIDC__CLIENT_ID'
 _CLIENT_ID_RAW = 'OIDC_CLIENT_ID'
+
+
+def _discovered_at(issuer: conventions.sso.Issuer) -> tuple[Destination, ...]:
+    """Where the server's start fetches the portal's discovery document: the issuer's addresses, on the issuer's port; none where it has none."""
+    url = urlsplit(issuer.url)
+    port = url.port or {'https': 443, 'http': 80}[url.scheme]
+    return tuple(
+        Destination(
+            address,
+            port,
+            "continuwuity fetches the portal's discovery document at every start and exits when the fetch fails",
+        )
+        for address in issuer.addresses
+    )
 
 
 def _homeserver(client: conventions.sso.Client) -> str:
@@ -394,8 +413,9 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
             backed(
                 conventions.PRECIOUS,
                 writer_key,
-                databases=(Database(Engine.ROCKSDB, _DATABASE_PATH, excluding=(_MEDIA,)),),
+                databases=(),
                 images=spot_restore,
+                start_needs=_discovered_at(issuer),
             ),
             namespace=NAMESPACE,
             uid=MATRIX_USER,

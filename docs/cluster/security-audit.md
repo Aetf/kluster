@@ -161,9 +161,26 @@ prefix, so it reads no repository to open, and gains nothing it can use
 (threat-model.md §4, clause 2). The platform already holds the
 repositories, and its compromise is accepted. Accepted.
 
+**Residual: a drill holds its workload's Secrets, and reaches what its
+start needs.** Each backed claim's weekly drill starts the workload's own
+pod on a restored copy (storage.md §3.1), so for the minutes it runs a
+second pod holds the workload's Secrets and a copy of the application's
+identity, in the namespace where the workload holds both for good. A
+Secret is its namespace's, which any pod the program writes there can
+mount, so the drill adds no holder of a credential. What it would add is
+reach, and its allow closes that: the bucket's endpoint, for which only
+the drill's restore and check containers hold a key, the cluster's DNS,
+and the destinations its claim declares its workload's start needs, and
+nothing else, so the copy's identity meets no peer the live application
+serves. One claim declares one today: matrix's drill holds continuwuity's
+OIDC client secret and reaches the portal's issuer on its port, where the
+server fetches the discovery document at every start. That is a reach
+the live server already has, with the same secret, to the portal alone.
+Accepted.
+
 **Lives in.** storage.md §4 (integrity rules), physical.md §6
 (verification), architecture.md §4.1, workloads.md §3 (the repository
-Secret).
+Secret, the drill), storage.md §3.1 (the drill's reach).
 
 ---
 

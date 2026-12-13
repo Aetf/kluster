@@ -45,7 +45,8 @@ signs in once, and the pod's log gives the URL to follow.
 
 **It has no probe.** The proxy opens a connection to Gmail for every connection
 it accepts, a probe's included, and it exits when it cannot serve its
-configuration.
+configuration. So its claim's drill reads the bytes alone, and does not start the
+proxy on the restored copy (`kluster.components.apps.storage.backed`).
 
 The image is the self-built `emailproxy` (`docker/emailproxy.Containerfile`),
 pinned as `versions:image-emailproxy`, whose entrypoint reads the configuration
@@ -271,7 +272,17 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
             f'{name}-cache',
             'cache',
             _CACHE_SIZE,
-            backed(conventions.STANDARD, writer_key, databases=(), images=spot_restore),
+            backed(
+                conventions.STANDARD,
+                writer_key,
+                databases=(),
+                images=spot_restore,
+                bytes_alone=(
+                    'the proxy declares no probe, since it opens a connection to Gmail for every connection it '
+                    'accepts, so its drill could read it ready only the moment it runs; the cache is one file '
+                    'written whole, for which the bytes are all there is to prove'
+                ),
+            ),
             namespace=NAMESPACE,
             uid=USER,
             constraints=self.constraints,

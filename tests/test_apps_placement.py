@@ -38,6 +38,11 @@ whichever component it is:
 -   a workload's pod that mounts a backed claim mounts it through
     `Claim.pod`, which the run marks each template it returns with: a component that writes a
     backed claim's volume into a pod by hand is the one way around the call;
+-   every backed claim has one drill, whose application containers are
+    those of the one pod that mounts the claim, or none where its drill
+    reads the bytes alone, and a drill's pod mounts no claim, carries none
+    of its workload's labels, and is selected by no egress allow but the
+    drill's own;
 -   a pod that serves a client of the portal reaches the issuer's name at the
     issuer's addresses.
 
@@ -90,6 +95,7 @@ CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
 SERVICE = 'kubernetes:core/v1:Service'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
+POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 VM_SINGLE = type_token('VMSingle')
 VL_SINGLE = type_token('VLSingle')
 
@@ -697,9 +703,9 @@ def test_a_pod_that_mounts_a_local_path_claim_writes_in_the_class_and_its_mover_
         )
     for source in program.monitor.of_type(SOURCE):
         assert conventions.ETCD_DISK_WRITER.name not in json.dumps(source.inputs['spec']), source.name
-    # A backed claim's spot-restore is a mover of the claim too, by its label,
-    # and writes to no claim.
-    drills = [pod for pod in pods(program.monitor) if storage.MOVER_LABEL in pod.labels]
+    # A backed claim's spot-restore restores onto the worker's disk, and writes
+    # to no claim.
+    drills = [pod for pod in pods(program.monitor) if storage.SPOT_RESTORE_LABEL in pod.labels]
     assert drills
     for pod in drills:
         assert conventions.BLOCKIO_POD_ANNOTATION not in pod.annotations, (pod.namespace, pod.name)
@@ -775,6 +781,91 @@ def test_every_pod_that_mounts_a_backed_claim_mounts_it_through_the_claims_call(
         assert annotations.get(THROUGH_THE_CALL) == claim, (
             f'{name} writes the volume of the backed claim {claim!r} by hand rather than through `Claim.pod`'
         )
+
+
+def drills(monitor: Recorder) -> dict[tuple[str, str], Pod]:
+    """Every drill the run declares, by its namespace and its claim's base name, which its label carries."""
+    found: dict[tuple[str, str], Pod] = {}
+    for pod in pods(monitor):
+        if storage.SPOT_RESTORE_LABEL in pod.labels:
+            key = (pod.namespace, pod.labels[storage.SPOT_RESTORE_LABEL])
+            assert key not in found, f'the claim {key} has two drills'
+            found[key] = pod
+    return found
+
+
+def test_every_backed_claim_has_one_drill_whose_application_is_the_pod_that_mounts_the_claim(program: Program) -> None:
+    """The drill is of the pod that runs, so an image, an argument or a probe changed in the component is in the next drill.
+
+    Its application containers, the sidecars, are the containers of the one
+    workload's pod that mounts the claim, in their order, or none where the
+    claim's drill reads the bytes alone.
+    """
+    drilled = drills(program.monitor)
+    mounting = {(pod.namespace, it): pod for pod in pods(program.monitor) if pod.kind == 'pod' for it in pod.claims}
+    sources = [it.inputs for it in program.monitor.of_type(SOURCE) if 'restic' in it.inputs['spec']]
+
+    assert sources
+    started = 0
+    for source in sources:
+        namespace = source['metadata']['namespace']
+        drill = drilled[namespace, source['spec']['restic']['repository']]
+        workload = mounting[namespace, source['spec']['sourcePVC']]
+        sidecars = [
+            (it['name'], it['image'])
+            for it in cast('list[dict[str, Any]]', drill.spec['initContainers'])
+            if it.get('restartPolicy') == 'Always'
+        ]
+        containers = [(it['name'], it['image']) for it in cast('list[dict[str, Any]]', workload.spec['containers'])]
+        assert sidecars in ([], containers), (namespace, drill.name)
+        started += bool(sidecars)
+    assert started
+    assert len(drilled) == len(sources)
+
+
+def selects(selector: Mapping[str, Any], labels: Mapping[str, str]) -> bool:
+    """Whether a label selector, its labels and its expressions, selects a pod carrying `labels`."""
+
+    def holds(expression: Mapping[str, Any]) -> bool:
+        key, operator = cast('str', expression['key']), expression['operator']
+        values = cast('list[str]', expression.get('values', []))
+        if operator in ('Exists', 'DoesNotExist'):
+            return (key in labels) == (operator == 'Exists')
+        return (labels.get(key) in values) == (operator == 'In')
+
+    expressions = cast('list[Mapping[str, Any]]', selector.get('matchExpressions', []))
+    return cast('Mapping[str, str]', selector.get('matchLabels', {})).items() <= labels.items() and all(
+        holds(it) for it in expressions
+    )
+
+
+def test_a_drills_pod_mounts_no_claim_carries_none_of_its_workloads_labels_and_no_allow_but_its_own_selects_it(
+    program: Program,
+) -> None:
+    """A second instance of the application writes to nothing the first owns, no Service routes to it, and it reaches what its allow admits.
+
+    An allow's egress rules switch a pod it selects to default-deny, and the
+    union of every allow selecting it is what it reaches, so the drill's own
+    is the only one.
+    """
+    allows = [
+        (it.inputs['metadata'], spec)
+        for it in program.monitor.of_type(POLICY)
+        for spec in (it.inputs['specs'] if 'specs' in it.inputs else [it.inputs['spec']])
+        if spec.get('egress')
+    ]
+
+    drilled = drills(program.monitor)
+    assert drilled
+    for (namespace, name), pod in drilled.items():
+        assert pod.claims == (), (namespace, name)
+        assert pod.labels == {storage.SPOT_RESTORE_LABEL: name}, (namespace, name)
+        selecting = [
+            metadata['name']
+            for metadata, spec in allows
+            if metadata['namespace'] == namespace and selects(spec['endpointSelector'], pod.labels)
+        ]
+        assert selecting == [f'{name}{storage.SPOT_RESTORE_SUFFIX}'], (namespace, name)
 
 
 def serving(monitor: Recorder, client: Client) -> list[Pod]:

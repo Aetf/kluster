@@ -1,4 +1,4 @@
-"""The application base's storage, declared against mocks: `claim`, `off`, the pod a claim writes, a move, a seed, and `nas_claim`.
+"""The application base's storage, declared against mocks: `claim`, `off`, the pod a claim writes and its drill, a move, a seed, and `nas_claim`.
 
 Every claim here is the test's own, each in a namespace of its own, so what is
 held is how a claim's arguments decide what is emitted. The retention class is
@@ -24,8 +24,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from ipaddress import IPv4Address, IPv6Address
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -39,8 +40,10 @@ from pulumi import runtime
 from kluster import conventions
 from kluster.components.apps import storage
 from kluster.components.apps.storage import (
+    SPOT_RESTORE_SUFFIX,
     Backed,
     Database,
+    Destination,
     Engine,
     NasClaim,
     Off,
@@ -433,8 +436,6 @@ def test_a_backed_retention_cannot_be_made_without_a_writer_key() -> None:
         pytest.param(Database(Engine.SQLITE, 'data/../../db.sqlite3'), id='climbing-out-from-inside'),
         pytest.param(Database(Engine.SQLITE, 'data/*.db'), id='a-glob'),
         pytest.param(Database(Engine.SQLITE, 'my data/app.db'), id='a-blank'),
-        pytest.param(Database(Engine.ROCKSDB, '.', excluding=('../media',)), id='excluding-a-path-outside'),
-        pytest.param(Database(Engine.ROCKSDB, '.', excluding=('media/*',)), id='excluding-a-glob'),
     ],
 )
 def test_a_database_the_drill_cannot_name_under_its_claims_root_is_refused(database: Database) -> None:
@@ -662,6 +663,369 @@ async def test_a_pod_whose_volumes_hold_its_claim_other_than_once_or_beside_anot
             containers=[k8s.core.v1.ContainerArgs(name='app', image='example.com/app')],
             volumes=volumes,
         )
+
+
+# -- the drill ----------------------------------------------------------------
+
+CRONJOB = 'kubernetes:batch/v1:CronJob'
+DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
+
+#: What the start of the test's workload reaches beyond its claim, of the test's own.
+DESTINATIONS = (
+    Destination(IPv4Address('10.0.0.5'), 8443, 'the workload fetches a document of the test at its start'),
+    Destination(IPv6Address('fd00::5'), 8443, 'the same, over IPv6'),
+)
+
+#: The kubelet's defaults for a probe's period and its tries.
+KUBELET_PERIOD = 10
+KUBELET_FAILURES = 3
+
+#: The workload's containers: one under a startup probe, holding a device,
+#: and one with neither, whose readiness probe takes the kubelet's period.
+WORKLOAD = (
+    k8s.core.v1.ContainerArgs(
+        name='app',
+        image='example.com/app',
+        env=[
+            k8s.core.v1.EnvVarArgs(
+                name='TOKEN',
+                value_from=k8s.core.v1.EnvVarSourceArgs(
+                    secret_key_ref=k8s.core.v1.SecretKeySelectorArgs(name='app-token', key='token')
+                ),
+            )
+        ],
+        readiness_probe=k8s.core.v1.ProbeArgs(
+            http_get=k8s.core.v1.HTTPGetActionArgs(path='/ready', port='http'), period_seconds=7, timeout_seconds=2
+        ),
+        startup_probe=k8s.core.v1.ProbeArgs(
+            http_get=k8s.core.v1.HTTPGetActionArgs(path='/ready', port='http'),
+            initial_delay_seconds=3,
+            period_seconds=5,
+            failure_threshold=120,
+        ),
+        liveness_probe=k8s.core.v1.ProbeArgs(
+            http_get=k8s.core.v1.HTTPGetActionArgs(path='/alive', port='http'), period_seconds=60
+        ),
+        resources=k8s.core.v1.ResourceRequirementsArgs(
+            requests={'cpu': '10m', 'memory': '64Mi', 'example.com/device': '1'},
+            limits={'memory': '128Mi', 'example.com/device': '1'},
+        ),
+        volume_mounts=[
+            k8s.core.v1.VolumeMountArgs(name='data', mount_path='/data'),
+            k8s.core.v1.VolumeMountArgs(name='library', mount_path='/library'),
+        ],
+    ),
+    k8s.core.v1.ContainerArgs(
+        name='helper',
+        image='example.com/helper',
+        readiness_probe=k8s.core.v1.ProbeArgs(tcp_socket=k8s.core.v1.TCPSocketActionArgs(port=9000)),
+    ),
+)
+#: The workload's init container, which prepares the claim at every start.
+PREPARING = (k8s.core.v1.ContainerArgs(name='prepare', image='example.com/prepare'),)
+#: The workload's container with no readiness probe.
+UNPROBED = (k8s.core.v1.ContainerArgs(name='app', image='example.com/app'),)
+
+#: What each namespace's claim is backed by, and the containers of its workload.
+DRILLED: dict[str, tuple[Backed, Sequence[k8s.core.v1.ContainerArgs]]] = {
+    'started': (
+        backed(WEEKDAY, writer_key('started'), databases=(), images=IMAGES, start_needs=DESTINATIONS),
+        WORKLOAD,
+    ),
+    'reading': (
+        backed(WEEKDAY, writer_key('reading'), databases=(Database(Engine.SQLITE, 'app/db.sqlite3'),), images=IMAGES),
+        WORKLOAD,
+    ),
+    'alone': (
+        backed(WEEKDAY, writer_key('alone'), databases=(), images=IMAGES, bytes_alone='it starts beside its peer'),
+        UNPROBED,
+    ),
+}
+
+
+async def _drill(
+    namespace: str, retention: Backed, containers: Sequence[k8s.core.v1.ContainerArgs]
+) -> k8s.core.v1.PodTemplateSpecArgs:
+    """A claim in `namespace` and its workload, a Deployment of the template the claim's call writes, which renders the drill."""
+    made = claim(namespace, 'data', 1, retention, namespace=namespace, uid=UID, constraints=UNCONSTRAINED)
+    template = made.pod(
+        volume='data',
+        labels=SELECTOR,
+        containers=containers,
+        init_containers=PREPARING,
+        host_aliases=[k8s.core.v1.HostAliasArgs(ip='10.0.0.5', hostnames=['document.example.test'])],
+        volumes=[
+            made,
+            k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name='config')),
+            k8s.core.v1.VolumeArgs(
+                name='library',
+                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(claim_name='library-1234'),
+            ),
+        ],
+    )
+    _ = k8s.apps.v1.Deployment(
+        f'{namespace}-workload',
+        metadata=k8s.meta.v1.ObjectMetaArgs(name='workload', namespace=namespace),
+        spec=k8s.apps.v1.DeploymentSpecArgs(
+            selector=k8s.meta.v1.LabelSelectorArgs(match_labels=SELECTOR), template=template
+        ),
+    )
+    return template
+
+
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def drilled() -> Recorder:
+    """A backed claim in each namespace of `DRILLED`, and its workload, through the claim's call."""
+    monitor = await run_with(Generating(), stack='apps')
+    async with declaring():
+        for namespace, (retention, containers) in DRILLED.items():
+            _ = await _drill(namespace, retention, containers)
+    return monitor
+
+
+def workload_pod(monitor: Recorder, namespace: str) -> dict[str, Any]:
+    (deployment,) = in_namespace(monitor, DEPLOYMENT, namespace)
+    return deployment['spec']['template']
+
+
+def drill_cronjob(monitor: Recorder, namespace: str) -> dict[str, Any]:
+    (cronjob,) = in_namespace(monitor, CRONJOB, namespace)
+    return cronjob
+
+
+def drill_pod(monitor: Recorder, namespace: str) -> dict[str, Any]:
+    return drill_cronjob(monitor, namespace)['spec']['jobTemplate']['spec']['template']
+
+
+def drill_allow(monitor: Recorder, namespace: str) -> dict[str, Any]:
+    (policy,) = [
+        it for it in in_namespace(monitor, POLICY, namespace) if it['metadata']['name'].endswith(SPOT_RESTORE_SUFFIX)
+    ]
+    return policy
+
+
+def start_budget(container: Mapping[str, Any], deadline: int) -> int:
+    """The seconds the workload gives its container's start: its startup probe's delay and tries, or, with none, the drill's deadline."""
+    startup = container.get('startupProbe')
+    if startup is None:
+        return deadline
+    return startup.get('initialDelaySeconds', 0) + startup.get('periodSeconds', KUBELET_PERIOD) * startup.get(
+        'failureThreshold', KUBELET_FAILURES
+    )
+
+
+#: A probe's handler fields, one of which it carries.
+HANDLERS = ('exec', 'grpc', 'httpGet', 'tcpSocket')
+
+
+@pytest.mark.parametrize('namespace', ['started', 'reading'])
+def test_a_containers_readiness_probe_becomes_its_sidecars_startup_probe_under_the_budget_its_start_has(
+    drilled: Recorder, namespace: str
+) -> None:
+    """The kubelet holds what follows a sidecar until its startup probe passes, so the application is ready on the copy before the check runs.
+
+    Each workload container runs as a sidecar under a startup probe of its
+    readiness probe's handler and period, whose tries cover the start the
+    workload's startup probe allows, or the drill's deadline where it
+    declares none, and under no other probe. The rest of it is the
+    workload's.
+    """
+    deadline = drill_cronjob(drilled, namespace)['spec']['jobTemplate']['spec']['activeDeadlineSeconds']
+    sidecars = {it['name']: it for it in drill_pod(drilled, namespace)['spec']['initContainers']}
+    workload = workload_pod(drilled, namespace)['spec']['containers']
+
+    assert workload
+    for container in workload:
+        sidecar = sidecars[container['name']]
+        ready, started = container['readinessProbe'], sidecar['startupProbe']
+        assert sidecar['restartPolicy'] == 'Always'
+        assert {it: started.get(it) for it in HANDLERS} == {it: ready.get(it) for it in HANDLERS}
+        period = started.get('periodSeconds', KUBELET_PERIOD)
+        assert period == ready.get('periodSeconds', KUBELET_PERIOD)
+        assert started.get('timeoutSeconds') == ready.get('timeoutSeconds')
+        budget = start_budget(container, deadline)
+        assert (started['failureThreshold'] - 1) * period < budget <= started['failureThreshold'] * period
+        assert started.get('successThreshold', 1) == 1
+        for probe in ('readinessProbe', 'livenessProbe'):
+            assert probe not in sidecar
+        unprobed = ('readinessProbe', 'livenessProbe', 'startupProbe', 'resources', 'restartPolicy')
+        assert {k: v for k, v in sidecar.items() if k not in unprobed} == {
+            k: v for k, v in container.items() if k not in unprobed
+        }
+
+
+def test_a_drills_containers_request_their_workloads_memory_and_cpu_and_no_device(drilled: Recorder) -> None:
+    """The GPU is not what opens a store, and the drill is held where no device need be."""
+    drilled_pod = drill_pod(drilled, 'started')['spec']
+    sidecars = {it['name']: it for it in drilled_pod['initContainers']}
+
+    for container in workload_pod(drilled, 'started')['spec']['containers']:
+        assert sidecars[container['name']].get('resources', {}) == {
+            kind: {key: value for key, value in amounts.items() if key in ('cpu', 'memory')}
+            for kind, amounts in container.get('resources', {}).items()
+        }
+    assert 'resourceClaims' not in drilled_pod
+
+
+@pytest.mark.parametrize('namespace', ['started', 'reading'])
+def test_a_drill_reads_the_copy_then_runs_the_workloads_init_containers_and_then_its_containers_and_checks_last(
+    drilled: Recorder, namespace: str
+) -> None:
+    """The restore and the refusal of an empty one come first, the SQLite reader before the workload writes, and the check is the Job's exit."""
+    workload = workload_pod(drilled, namespace)['spec']
+    pod = drill_pod(drilled, namespace)['spec']
+    names = [it['name'] for it in pod['initContainers']]
+    application = [*(it['name'] for it in workload['initContainers']), *(it['name'] for it in workload['containers'])]
+    reading = DRILLED[namespace][0].databases
+
+    assert names == [
+        'restore-latest',
+        'refuse-empty',
+        *(('restore-before', 'sqlite-judge') if reading else ()),
+        *application,
+    ]
+    assert [it['name'] for it in pod['containers']] == ['check']
+
+
+def test_only_the_restores_and_the_check_hold_the_repository_secret(drilled: Recorder) -> None:
+    """The application starts on a copy holding its workload's Secrets alone, and the judge holds none."""
+    (secret,) = in_namespace(drilled, SEALED_SECRET, 'reading')
+    pod = drill_pod(drilled, 'reading')['spec']
+    holding = {
+        container['name']
+        for container in [*pod['initContainers'], *pod['containers']]
+        for it in container.get('env', [])
+        if it.get('valueFrom', {}).get('secretKeyRef', {}).get('name') == secret['metadata']['name']
+    }
+    running_restic = {
+        container['name']
+        for container in [*pod['initContainers'], *pod['containers']]
+        if container['image'] == str(IMAGES.mover) and container['command'][0] != 'sh'
+    }
+
+    assert holding
+    assert holding == running_restic
+
+
+@pytest.mark.parametrize('namespace', list(DRILLED))
+def test_a_drill_mounts_no_claim_and_carries_its_own_label_alone(drilled: Recorder, namespace: str) -> None:
+    """No Service routes to it, nothing written for the workload selects it, and it writes to nothing the workload owns.
+
+    The claim's volume is an `emptyDir` as large as the claim, which the
+    restore fills; a second claim the workload mounts is an empty one.
+    """
+    template = drill_pod(drilled, namespace)
+    (made,) = in_namespace(drilled, CLAIM, namespace)
+    volumes = {it['name']: it for it in template['spec']['volumes']}
+
+    assert template['metadata'] == {'labels': {storage.SPOT_RESTORE_LABEL: 'data'}}
+    assert all('persistentVolumeClaim' not in it for it in volumes.values())
+    assert volumes['data']['emptyDir']['sizeLimit'] == made['spec']['resources']['requests']['storage']
+    if DRILLED[namespace][0].bytes_alone is None:
+        assert volumes['library'] == {'name': 'library', 'emptyDir': {}}
+        workload = {it['name']: it for it in workload_pod(drilled, namespace)['spec']['volumes']}
+        assert volumes['config'] == workload['config']
+
+
+def test_a_drill_that_reads_the_bytes_alone_starts_no_application(drilled: Recorder) -> None:
+    """Its workload cannot become ready alone, so the drill restores, refuses an empty copy and checks the repository."""
+    pod = drill_pod(drilled, 'alone')['spec']
+    workload = workload_pod(drilled, 'alone')['spec']
+    application = {it['name'] for it in [*workload['initContainers'], *workload['containers']]}
+    drilled_names = {it['name'] for it in [*pod['initContainers'], *pod['containers']]}
+
+    assert not application & drilled_names
+    assert all('restartPolicy' not in it for it in pod['initContainers'])
+    assert not {it['name'] for it in workload['volumes']} - {'data'} & {it['name'] for it in pod['volumes']}
+
+
+def _rules(policy: Mapping[str, Any]) -> tuple[list[str], set[tuple[str, str]]]:
+    """A drill's allow: the kind of each rule that names no address, and the address and port each rule that names one opens."""
+    egress = cast('list[dict[str, Any]]', policy['spec']['egress'])
+    return (
+        sorted(kind(rule) for rule in egress if 'toCIDR' not in rule),
+        {
+            (cidr, port['port'])
+            for rule in egress
+            if 'toCIDR' in rule
+            for cidr in rule['toCIDR']
+            for ports in rule['toPorts']
+            for port in ports['ports']
+        },
+    )
+
+
+@pytest.mark.parametrize('namespace', list(DRILLED))
+def test_a_drills_allow_is_the_bucket_the_clusters_dns_and_what_its_workloads_start_needs(
+    drilled: Recorder, namespace: str
+) -> None:
+    """The drill holds a copy of the application's identity and its workload's Secrets, so it reaches no peer it would act as the application towards.
+
+    It selects the drill's pod by its label, and its rules are the bucket's
+    endpoint, the cluster's DNS and each destination the claim declares, on
+    its port over TCP: not the namespace, which a mover reaches.
+    """
+    policy = drill_allow(drilled, namespace)
+    retention = DRILLED[namespace][0]
+    kinds, addresses = _rules(policy)
+
+    assert policy['spec']['endpointSelector'] == {'matchLabels': drill_pod(drilled, namespace)['metadata']['labels']}
+    assert kinds == ['bucket', 'dns']
+    assert addresses == {(f'{it.address}/{it.address.max_prefixlen}', str(it.port)) for it in retention.start_needs}
+
+
+@pytest.mark.asyncio
+async def test_a_pod_with_no_readiness_probe_is_refused_unless_its_claims_drill_reads_the_bytes_alone() -> None:
+    """The drill would read such a workload as ready the moment it runs; nothing is registered for it."""
+    monitor = await run_with(Recorder(), stack='apps')
+    with pytest.raises(ValueError, match='readiness probe'):
+        async with declaring():
+            _ = await _drill('unprobed', backed(WEEKDAY, writer_key('unprobed'), databases=(), images=IMAGES), UNPROBED)
+
+    assert monitor.of_type(CRONJOB) == []
+
+
+@pytest.mark.parametrize('reason', ['', '   '])
+def test_a_drill_that_reads_the_bytes_alone_says_why(reason: str) -> None:
+    with pytest.raises(ValueError, match='says why'):
+        _ = backed(WEEKDAY, writer_key('alone'), databases=(), images=IMAGES, bytes_alone=reason)
+
+
+@pytest.mark.parametrize(
+    ('databases', 'start_needs'),
+    [
+        pytest.param((Database(Engine.SQLITE, 'app.db'),), (), id='a-database'),
+        pytest.param((), DESTINATIONS, id='a-destination'),
+    ],
+)
+def test_a_claim_whose_drill_reads_the_bytes_alone_holds_no_database_and_its_start_reaches_nothing(
+    databases: tuple[Database, ...], start_needs: tuple[Destination, ...]
+) -> None:
+    """No application starts in its drill, so nothing reads a database at its open, and no start reaches out."""
+    with pytest.raises(ValueError, match='starts no application'):
+        _ = backed(
+            WEEKDAY,
+            writer_key('alone'),
+            databases=databases,
+            images=IMAGES,
+            bytes_alone='it starts beside its peer',
+            start_needs=start_needs,
+        )
+
+
+@pytest.mark.parametrize(
+    ('port', 'reason', 'refused'),
+    [
+        pytest.param(0, 'a reason', 'no socket', id='port-zero'),
+        pytest.param(65536, 'a reason', 'no socket', id='port-past-the-last'),
+        pytest.param(443, ' ', 'says why', id='no-reason'),
+    ],
+)
+def test_a_destination_names_a_port_a_socket_listens_on_and_why_the_start_needs_it(
+    port: int, reason: str, refused: str
+) -> None:
+    with pytest.raises(ValueError, match=refused):
+        _ = Destination(IPv4Address('10.0.0.5'), port, reason)
 
 
 # -- a move -------------------------------------------------------------------

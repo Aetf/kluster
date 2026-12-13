@@ -12,6 +12,9 @@ port = {{ port }}
 
 # The database and the media store, on the one claim.
 database_path = {{ database | tojson }}
+# RocksDB's consistency checks at open, its own default: the open refuses a
+# database whose manifest names a table that is missing or of another size.
+rocksdb_paranoid_file_checks = true
 
 # Accounts come into being through the portal's sign-in alone, which never
 # consults this switch; it guards the client-server API's `/register` endpoint.

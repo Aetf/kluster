@@ -3,7 +3,8 @@
 One server, and beside it its database, one CNPG instance
 (`kluster.components.apps.database`), which archives to the backup bucket.
 Receipts are kept on a claim of their own, backed up as `PRECIOUS`
-(Aetf/kluster-ops#883). It declares nothing that holds it to a site, so the
+(Aetf/kluster-ops#883), whose drill reads the bytes alone: the server
+reaches its database at every start, so it starts nowhere alone. It declares nothing that holds it to a site, so the
 scheduler places the server and the instance (`kluster.lib.k8s.UNCONSTRAINED`);
 each is kept to its claim's node once bound, and writes in the claim's blockio
 class.
@@ -462,7 +463,17 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             f'{name}-receipts',
             _RECEIPTS,
             _RECEIPTS_GIB,
-            backed(conventions.PRECIOUS, receipts_writer_key, databases=(), images=spot_restore),
+            backed(
+                conventions.PRECIOUS,
+                receipts_writer_key,
+                databases=(),
+                images=spot_restore,
+                bytes_alone=(
+                    'the server reaches its database at every start and migrates its schema there, so it becomes '
+                    'ready nowhere its drill can start it alone; each receipt is a file written whole, for which '
+                    'the bytes are all there is to prove'
+                ),
+            ),
             namespace=NAMESPACE,
             uid=SPLITPRO_USER,
             constraints=self.constraints,

@@ -205,24 +205,70 @@ its SQLite resume store is a setting it is not given. seedwatch's
 history is two JSON-lines files the application appends to itself
 (`docker/seedwatch.Containerfile`), which the definition above leaves out.
 
-**New rule:** a backed claim declares the embedded databases it holds,
-each by its engine and its path under the claim's root
-(`kluster.components.apps.storage.Database`), and a claim that holds
-none declares none. The list above is what a reviewer holds each
-backed claim's declaration to, and the definition decides a claim the
-list does not name yet.
-
-What answers the case is a procedure, not a driver. Each backed claim's
-weekly spot-restore restores its newest copy and opens every declared
-database with the engine's own check rather than comparing checksums,
-with the copy before's databases restored and opened beside it
-(operations.md §4), and a copy that does not open is restored from the
-copy before it, which is the RPO §5 states for such a claim. A
-snapshot-capable driver, which would copy from the state a power cut
-leaves and which every engine above is built to recover from, is
+**What answers the case is a procedure, not a driver, and it names no
+storage format.** Each backed claim's weekly spot-restore (operations.md
+§4) reads its newest copy in two layers. The bytes: the copy is restored
+whole with `--verify`, which hashes every restored file against the
+snapshot, and `restic check --with-cache` reads the structure of every
+copy the retention keeps. The application: the workload's own pod, its
+images, arguments, `initContainers`, Secrets and readiness probe, starts on
+the restored copy, and the run succeeds only once the application is ready
+on it. An engine that recovers at its open reads the copy there, with its
+own recovery: a log-structured store whose manifest names a table the
+directory lacks is refused by the open. A copy that does not open is
+restored from the copy before it, which is the RPO §5 states for such a
+claim. A snapshot-capable driver, which would copy from the state a power
+cut leaves and which every engine above is built to recover from, is
 deferred with adoption criteria (§3.4). The metrics stores are not this
 case: `vmbackup` copies them from a snapshot of their own, and VolSync
 does not copy them at all (§5).
+
+**SQLite is read by its own check while the copies are `Direct`.** SQLite
+opens lazily, so an application starts on a torn file. A backed claim
+declares the SQLite databases it holds, each by its path under the claim's
+root (`kluster.components.apps.storage.Database`), and its drill opens each
+in the newest copy and in the copy before with `PRAGMA integrity_check`,
+ahead of the workload's start (operations.md §4). The list above is what a
+reviewer holds each backed claim's declaration to, and the definition
+decides a claim the list does not name yet. The reader exists for `Direct`
+copies, and goes once no backed claim's copies are.
+
+**New rule:** a backed claim's drill runs its workload, or its
+declaration says why the drill reads the bytes alone, and such a claim
+holds no embedded database. A workload that cannot become ready alone is
+the case: one that needs a database, a peer or the API to start, and one
+that declares no readiness probe, which a drill would read as ready the
+moment it runs. Its claim says so with the reason (`backed`'s
+`bytes_alone`), refused empty as `off`'s is, and its drill restores the
+copy, refuses an empty one and checks the repository. Today those are
+emailproxy's token cache and splitpro's receipts, each a file written
+whole. A backed claim's volume reaches a pod through `Claim.pod` alone
+(declarative/workloads.md §2), which renders the drill from the pod it is
+handed and refuses a pod with no readiness probe on a claim that does not
+say so.
+
+**New rule:** a drilled application reaches the bucket's endpoint, the
+cluster's DNS and the destinations its claim declares its start needs,
+and nothing else. The drill's pod holds a copy of the application's
+identity, its signing keys, its device identity, its tokens, and its
+workload's Secrets, and an instance that reaches a peer acts as the
+application towards it: seedwatch would reap torrents from the live
+torrent client, and syncthing would meet the live device's peers as that
+device. The allow of the drill is its own, selecting the pod by its own label,
+`SPOT_RESTORE_LABEL`. The pod carries none of its workload's labels and
+not the movers', so no Service routes to it and no policy written for the
+workload or the movers selects it. A destination is declared on the claim
+where the workload's start cannot become ready without it, with its
+reason (`backed`'s `start_needs`, `Destination`): continuwuity fetches the
+portal's discovery document at every start, so matrix's claim declares the
+issuer's addresses on the issuer's port. What the drill's Secrets and
+reach mean is in security-audit.md, under H4.
+
+**New rule:** an application keeps an embedded store with its engine's
+consistency checks at open on, where the engine has them, since the drill
+reads no more of a copy than the open does. continuwuity turns those of
+`RocksDB` off, and matrix's configuration turns
+`rocksdb_paranoid_file_checks` on, which is the default of `RocksDB` itself.
 
 **The snapshot definitions are served all the same.** VolSync's
 controller watches `VolumeSnapshot` objects whatever a source's
@@ -456,7 +502,15 @@ restic's calls on the bucket itself under a key scoped to one prefix,
 and the copy's source held pending by a terminating pod of the
 workload, read during the first copy's apply as the source mover's
 `FailedScheduling` events for pod anti-affinity while the pod is
-`Terminating`, and its `PodScheduled` time after the pod is gone.
+`Terminating`, and its `PodScheduled` time after the pod is gone. And
+for the drill: whether each application becomes ready alone on its
+restored copy, read by its first run; how long `restic check` runs on the
+largest repository and what it adds to the cache; and the allow of the drill
+admitting a declared destination at a Gateway's address. For a connection
+to an L7 load balancer's address, Cilium's datapath forwards to its Envoy
+before it applies the pod's policy (`bpf/bpf_lxc.c`, Cilium 1.20), so
+where the drill's egress is held for such a connection is read by matrix's
+first run.
 
 The cost is planned downtime proportional to volume size per move —
 acceptable because moves are rare, deliberate events (the legacy cluster

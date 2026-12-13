@@ -1,25 +1,22 @@
-"""A backed claim's spot-restore judge: open each declared database of the restored copies with its engine's own check.
+"""A backed claim's spot-restore judge: open each declared SQLite database of the restored copies with SQLite's own check.
 
-Run as the spot-restore CronJob's last container by the judge image's own
+Run as an init container of the spot-restore's pod by the judge image's own
 `python3`, with its standard library alone, so it imports nothing of this
 repository: `components.apps.storage` mounts this file's text from the
 drill's ConfigMap, and everything else it reads is the pod's environment and
 the directories VolSync's mover restored into ahead of it. It holds no
-bucket credential and reads nothing but those directories.
+bucket credential and reads nothing but those directories. It runs after
+the refusal of an empty restore and before the workload starts on the copy,
+so it reads the copy before the application writes to it.
 
 `LATEST` is the claim's newest copy, restored whole. `BEFORE` is the copy
-before it, restored for the declared databases alone, and empty where the
-claim declares none. `DATABASES` is one declared database per line, its
-engine and its path relative to the claim's root, separated by a space.
+before it, restored for the declared databases alone. `DATABASES` is one
+declared database per line, its path relative to the claim's root.
 
 The verdict, in order:
 
--   **No copy**: the newest copy restored nothing. VolSync never backs up an
-    empty directory, so an empty restore is a repository with no snapshot,
-    which a recovery would restore as an empty claim and call a success.
--   **A declared database missing** from the newest copy, or one **no judge
-    here can judge**, fails the run naming it: either would otherwise pass
-    on the restore alone.
+-   **A declared database missing** from the newest copy fails the run naming
+    it: it would otherwise pass on the restore alone.
 -   Each SQLite database is opened beside its `-wal`, which SQLite replays,
     and passes when `PRAGMA integrity_check` returns the one row `ok`. A
     directory declared for SQLite stands for every file under it that
@@ -41,13 +38,10 @@ from __future__ import annotations
 import os
 import sqlite3
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 #: The first bytes of every SQLite database file, its format's magic string.
 SQLITE_HEADER = b'SQLite format 3\x00'
-#: The engine a database is declared with that this judge opens.
-SQLITE = 'sqlite'
 
 
 def say(message: str) -> None:
@@ -58,22 +52,9 @@ def fail(message: str) -> None:
     print(f'FAIL: {message}', file=sys.stderr, flush=True)
 
 
-@dataclass(frozen=True)
-class Declared:
-    """One declared database: its engine, and its path relative to the claim's root."""
-
-    engine: str
-    path: str
-
-
-def declared(text: str) -> list[Declared]:
-    """The databases `DATABASES` declares, one `<engine> <path>` per line."""
-    found: list[Declared] = []
-    for line in text.splitlines():
-        if line.strip():
-            engine, _, path = line.strip().partition(' ')
-            found.append(Declared(engine, path))
-    return found
+def declared(text: str) -> list[str]:
+    """The databases `DATABASES` declares, one path per line."""
+    return [line.strip() for line in text.splitlines() if line.strip()]
 
 
 def is_sqlite(path: Path) -> bool:
@@ -84,7 +65,7 @@ def is_sqlite(path: Path) -> bool:
         return file.read(len(SQLITE_HEADER)) == SQLITE_HEADER
 
 
-def sqlite_files(root: Path, database: Declared) -> list[str] | None:
+def sqlite_files(root: Path, database: str) -> list[str] | None:
     """The files `database` stands for under `root`, as paths relative to it; `None` where it is not there.
 
     A declared file is itself, whatever its header says, so the engine judges
@@ -93,9 +74,9 @@ def sqlite_files(root: Path, database: Declared) -> list[str] | None:
     a write-ahead log or a journal does not, and is not there where it holds
     none.
     """
-    target = root / database.path
+    target = root / database
     if target.is_file():
-        return [database.path]
+        return [database]
     if not target.is_dir():
         return None
     files = sorted(str(it.relative_to(root)) for it in target.rglob('*') if is_sqlite(it))
@@ -146,22 +127,15 @@ TORN = 'torn: {path} refused in the newest copy; the copy before opens'
 TORN_BEFORE = 'torn: {path} refused in the copy before; the newest copy opens'
 
 
-def judge(latest: Path, before: Path | None, databases: list[Declared]) -> str:
+def judge(latest: Path, before: Path | None, databases: list[str]) -> str:
     """The run's last line, having written a `FAIL:` line for each finding."""
-    if not latest.is_dir() or not any(latest.iterdir()):
-        fail(f'the newest copy restored nothing into {latest}')
-        return 'failed: no copy'
     failed: list[str] = []
     newest: list[str] = []
     for database in databases:
-        if database.engine != SQLITE:
-            fail(f'no judge for {database.engine} at {database.path}')
-            failed.append(f'no judge for {database.engine} at {database.path}')
-            continue
         files = sqlite_files(latest, database)
         if files is None:
-            fail(f'{database.path} is declared and missing from the newest copy')
-            failed.append(f'{database.path} missing')
+            fail(f'{database} is declared and missing from the newest copy')
+            failed.append(f'{database} missing')
             continue
         newest.extend(files)
     if failed:
