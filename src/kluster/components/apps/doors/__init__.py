@@ -16,8 +16,8 @@ to read the content's root, which holds the three sites side by side.
 
 The rows themselves are the census's, handed in: an apex, whose zone holds no
 other row, and `game` and `games` in the website co-host's zone. The labels
-that alias the apex in DNS have no row, so they reach the Gateway with no
-route, as they reach the legacy ingress.
+that alias the apex in DNS have no row, so they reach the Gateway and match
+no route there.
 
 The server is the static site's own (`nginx-unprivileged`, pinned as
 `versions:image-static-site`), which runs as its image's numeric user. The doors
