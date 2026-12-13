@@ -17,6 +17,8 @@ review names, against a reviewed, reported, unmoved head.
 from __future__ import annotations
 
 import os
+import re
+import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -26,10 +28,10 @@ import process_sessions
 import pytest
 from memory_forge import MemoryForge
 
-from kluster.scripts.dispatch import audit, brief, claim, hooks, ledger, prcheck, record
+from kluster.scripts.dispatch import audit, brief, claim, cli, hooks, ledger, prcheck, record
 from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import Bucket, Check, Comment, ForgeError, Milestone, PullRequest
-from kluster.scripts.dispatch.merge import ATTEMPTS, Jj, Stopped, Wait, merge
+from kluster.scripts.dispatch.merge import ATTEMPTS, Jj, PastRefused, Stopped, Wait, merge
 
 #: Each command's bound: a stop-loss, which nothing asserts on.
 TIMEOUT = 60
@@ -48,6 +50,9 @@ OTHER = 918
 #: The contexts `main`'s protection requires.
 CONTEXTS = frozenset({'checks', 'changes'})
 PASSED = [Check('checks', Bucket.PASS), Check('changes', Bucket.PASS)]
+#: A preview's run, which the forge names beside its check.
+RUN = 'https://github.com/Aetf/kluster/actions/runs/7/job/9'
+PREVIEWED = [Check('preview (dns)', Bucket.PASS, RUN)]
 
 BODY = """{line}
 
@@ -107,7 +112,10 @@ class Forge(MemoryForge):
     """`memory_forge`'s forge, with pull requests whose heads are the remote's branches.
 
     `reports` is what each read of the required checks returns in turn, the
-    last for every read after it. `fail` names calls that fail, each once:
+    last for every read after it, and `previews` likewise the checks beside
+    them, read with every check; `stale`, where set, is what every check read
+    finds instead while the forge's head is still the reported one, before
+    the rebase. `fail` names calls that fail, each once:
     `relabel`, `end-record` (the comment that posts one), `checks-read`, and
     `contexts`, which fails every time. `blocked` stands for a requirement
     other than the checks, which keeps every merge refused.
@@ -115,6 +123,10 @@ class Forge(MemoryForge):
 
     remote: Remote | None = None
     reports: list[list[Check]] = field(default_factory=lambda: [PASSED])
+    previews: list[list[Check]] = field(default_factory=lambda: [PREVIEWED])
+    stale: list[Check] | None = None
+    #: The head the builder reported, which `stale` stands for.
+    reported_head: str = ''
     fail: set[str] = field(default_factory=set[str])
     blocked: bool = False
     #: Called once, as the first merge is asked for: another merge landing on `main` first.
@@ -148,6 +160,12 @@ class Forge(MemoryForge):
         self._failing('checks-read')
         self.reported = self.reports.pop(0) if len(self.reports) > 1 else self.reports[0]
         return list(self.reported)
+
+    def checks(self, number: int) -> list[Check]:
+        if self.stale is not None and self.pull_request(number).head == self.reported_head:
+            return [*self.reported, *self.stale]
+        previews = self.previews.pop(0) if len(self.previews) > 1 else self.previews[0]
+        return [*self.reported, *previews]
 
     def required_contexts(self) -> frozenset[str]:
         if 'contexts' in self.fail:
@@ -235,7 +253,13 @@ class World:
         comment = Comment(f'{heading}\n\nReviewed head: `{head}`.\n\n**Verdict: approve.**', mine=True)
         self.forge.requests[PULL] = replace(held, comments=(*held.comments, comment))
 
-    def merge(self, remains: str | None = None, repository: Jj | None = None) -> PullRequest:
+    def merge(
+        self,
+        remains: str | None = None,
+        repository: Jj | None = None,
+        word: str | None = None,
+        past: Sequence[str] = (),
+    ) -> PullRequest:
         return merge(
             self.forge,
             repository or Jj(self.checkout),
@@ -243,6 +267,8 @@ class World:
             self.reported,
             SESSION,
             remains=remains,
+            operator_word=word,
+            past=past,
             wait=Clock().wait(),
         )
 
@@ -330,7 +356,7 @@ def _world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, closes: bool = Tr
     reported = _run(workspace, 'jj', 'log', '-r', BRANCH, '--no-graph', '-T', 'commit_id').strip()
     _ = remote.commit('main', 'base.txt', 'base.txt once main moved\n')
 
-    forge = Forge(remote=remote)
+    forge = Forge(remote=remote, reported_head=reported)
     forge.milestones_[PARALLEL] = Milestone(PARALLEL, open=True, description='Beside the mainline.')
     forge.add(ISSUE, PARALLEL, 'area/ops', 'kind/task')
     forge.add(OTHER, PARALLEL, 'area/ops', 'kind/task')
@@ -824,3 +850,156 @@ def test_a_close_out_that_stopped_is_finished_by_merging_again(
     assert sum(body.startswith(record.HEADING) and '"event": "end"' in body for body in bodies) == 1
     assert sum('What remains:' in body for body in bodies) == (0 if closes else 1)
     assert len(world.forge.closed) == (2 if closes else 0)
+
+
+RED_PREVIEW = Check('preview (k8s-base)', Bucket.FAIL, RUN)
+
+
+@pytest.mark.parametrize('bucket', [Bucket.FAIL, Bucket.CANCEL])
+def test_a_red_stack_preview_stops_naming_it_with_nothing_merged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bucket: Bucket
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    world.forge.previews = [[*PREVIEWED, replace(RED_PREVIEW, bucket=bucket)]]
+
+    with pytest.raises(Stopped) as stopped:
+        _ = world.merge()
+
+    assert RED_PREVIEW.name in str(stopped.value) and RUN in str(stopped.value)
+    assert world.forge.merges == 0
+    world.unmerged()
+
+
+def test_the_previews_are_read_at_the_head_the_merge_pushed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The reported head's previews passed; the rebase onto the `main` that
+    # moved breaks one.
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    world.forge.stale = PREVIEWED
+    world.forge.previews = [[RED_PREVIEW]]
+
+    with pytest.raises(Stopped, match=re.escape(RED_PREVIEW.name)):
+        _ = world.merge()
+
+    assert world.forge.merges == 0
+    world.unmerged()
+
+
+@pytest.mark.parametrize(
+    'before',
+    [[], [replace(RED_PREVIEW, bucket=Bucket.PENDING)]],
+    ids=['unreported', 'pending'],
+)
+def test_a_preview_not_finished_is_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, before: list[Check]
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    world.forge.previews = [before, before, [RED_PREVIEW]]
+
+    with pytest.raises(Stopped, match=re.escape(RED_PREVIEW.name)):
+        _ = world.merge()
+
+    assert world.forge.merges == 0
+    world.unmerged()
+
+
+def test_a_skipped_preview_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A change that touches no stack: the matrix stands down, and reports one skipped `preview`.
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    world.forge.previews = [[Check('preview', Bucket.SKIPPING, RUN)]]
+
+    _ = world.merge()
+
+    world.landed()
+
+
+def _ends(world: World) -> list[record.Record]:
+    """The `end` records on the dispatch's issue."""
+    parsed = [record.parse(ISSUE, c) for c in world.forge.comments(ISSUE)]
+    return [r for r in parsed if r is not None and r.event is record.Event.END]
+
+
+def test_a_red_preview_merges_on_the_operators_word_naming_it_which_the_end_record_quotes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    world.forge.previews = [[*PREVIEWED, RED_PREVIEW]]
+    word = 'The k8s-base preview is red on the provider outage; merge it.'
+
+    _ = world.merge(word=word, past=[RED_PREVIEW.name])
+
+    world.landed()
+    [ended] = _ends(world)
+    assert ended.waiver is not None and ended.waiver.quote == word
+    [passed] = ended.waiver.passed
+    assert RED_PREVIEW.name in passed and RUN in passed
+
+
+def test_a_word_naming_another_preview_stops_naming_the_red_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The word is about one stack's outage; the rebase broke another stack.
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    world.forge.previews = [[RED_PREVIEW]]
+
+    with pytest.raises(Stopped, match=re.escape(RED_PREVIEW.name)):
+        _ = world.merge(word='The dns preview is red on the Cloudflare outage; merge it.', past=['preview (dns)'])
+
+    assert world.forge.merges == 0
+    world.unmerged()
+
+
+@pytest.mark.parametrize(
+    ('word', 'refusal'), [('  ', claim.WordRefused), (None, PastRefused)], ids=['blank-word', 'past-without-a-word']
+)
+def test_a_word_that_licenses_nothing_is_refused_before_anything_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, word: str | None, refusal: type[Exception]
+) -> None:
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    world.forge.previews = [[RED_PREVIEW]]
+    branch, main = world.remote.ref(BRANCH), world.remote.ref('main')
+
+    with pytest.raises(refusal):
+        _ = world.merge(word=word, past=[RED_PREVIEW.name])
+
+    assert (world.remote.ref(BRANCH), world.remote.ref('main')) == (branch, main)
+    world.unmerged()
+
+
+def test_the_end_record_a_second_merge_posts_waits_for_the_word(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The merge went past the red preview on the word, and the close-out
+    # stopped before the end record. A second run without the word posts
+    # none; the command the stop names posts it, quoting the word.
+    world = _world(tmp_path, monkeypatch)
+    world.review(world.reported)
+    world.forge.previews = [[RED_PREVIEW]]
+    world.forge.fail = {'end-record'}
+    word = "The preview's credential is missing; merge it."
+
+    with pytest.raises(Stopped) as stopped:
+        _ = world.merge(word=word, past=[RED_PREVIEW.name])
+    assert world.forge.requests[PULL].state == 'MERGED'
+
+    with pytest.raises(Stopped, match=re.escape(RED_PREVIEW.name)):
+        _ = world.merge()
+    assert not _ends(world)
+    assert world.dispatches()
+
+    [named] = re.findall(r'`(dispatch merge [^`]*)`', str(stopped.value))
+    again = cli.build_parser().parse_args(shlex.split(named)[1:])
+    assert (again.operator_word, again.past) == (word, [RED_PREVIEW.name])
+    _ = world.merge(word=again.operator_word, past=again.past)
+
+    world.landed()
+    [ended] = _ends(world)
+    assert ended.waiver is not None and ended.waiver.quote == word
+    [passed] = ended.waiver.passed
+    assert RED_PREVIEW.name in passed

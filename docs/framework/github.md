@@ -329,10 +329,12 @@ in the component. It is the same shape, and the same name, as the
     request forever. The `preview` matrix is deliberately **not**
     required: its check names carry the stack (`preview (dns)`), so
     pinning them freezes the stack list into a setting that no longer
-    moves with the code, and its verdict is advisory — noop-automerge
-    runs a zero-diff proof of its own rather than reading it
-    (ci.md §3). `enforce_admins` is on, including for the account
-    owner: a gate the only person who can open it walks around is a
+    moves with the code, and its verdict is advisory to branch
+    protection and to noop-automerge, which runs a zero-diff proof of
+    its own rather than reading it (ci.md §3), while `dispatch merge`
+    holds a merge to it ([dispatch.md](dispatch.md) §2.1).
+    `enforce_admins` is on, including for the account owner: a gate
+    the only person who can open it walks around is a
     suggestion, and this one is why a merge to `main` implies a green
     `checks` and `changes` on an up-to-date branch. It implies **no**
     preview, and not for a code change either: the `preview` matrix is

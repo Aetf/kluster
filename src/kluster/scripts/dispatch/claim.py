@@ -147,7 +147,7 @@ class WordRefused(ValueError):
     """An operator's word that is blank: it would pass a gate and leave no quote behind."""
 
 
-def _word(word: str | None) -> None:
+def refuse_blank_word(word: str | None) -> None:
     """Refuse a given operator's word that holds nothing but whitespace."""
     if word is not None and not word.strip():
         raise WordRefused("the operator's word is blank; quote the words the operator gave")
@@ -174,7 +174,7 @@ class Dispatch:
     file: BriefFile | None = None
 
     def __post_init__(self) -> None:
-        _word(self.operator_word)
+        refuse_blank_word(self.operator_word)
 
 
 def _held(issue: Issue, own: Sequence[record.Dispatch], dispatch: Dispatch) -> Refusal | None:
@@ -470,7 +470,7 @@ def abandon(
     of another session, or a claim with no record or none that reads, takes
     the operator's word, which the `end` record quotes.
     """
-    _word(operator_word)
+    refuse_blank_word(operator_word)
     issue = forge.issue(number)
     if not ledger.claimed(issue):
         raise Refused([Refusal(Precondition.NOT_HELD, f'#{number} carries no claim label')])

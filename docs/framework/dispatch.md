@@ -756,7 +756,8 @@ retry starts afresh:
     request only partly addresses is named with `Refs` instead. It then
     fetches, compares the
     forge and the fetched branch again, rebases the branch onto the
-    forge's `main` and pushes it, waits for the required checks, and
+    forge's `main` and pushes it, waits for the required checks and then
+    for the stack previews, and
     merges with the pushed head as the one the forge must still hold.
     `jj git push` refuses a branch the forge moved since the fetch, so
     the push replaces only the head the comparison read, and the
@@ -776,6 +777,34 @@ retry starts afresh:
     dispatcher's rebase as the forge's head, which the same command
     takes up again, the review of `<head>` still standing: the routine
     retry after a check that failed and passed on a re-run of its job.
+
+    **A stack preview that did not pass stops the merge.** `main`'s
+    protection requires no preview ([github.md](github.md) §3), so the
+    forge merges a pull request whose preview is red, and a merge made
+    in the forge's UI is not held to the previews; this command holds
+    the merge to them instead. It reads them at the
+    head it pushed, its own rebase rather than `<head>`, once the
+    required checks have finished: each `preview (<stack>)` check, or
+    the one `preview` check of a change that touches no stack, whose job
+    is skipped whole. `preview.yml` reports one on every pull request,
+    so while any is pending, or none is reported yet, it waits under the
+    same bound as the required checks. A skipped preview passes. One
+    that failed or was cancelled stops the merge with nothing merged,
+    naming each such check and its run. A preview red for an outside
+    reason, such as a provider outage or a missing credential, is merged
+    past on the operator's word alone, and the word names what it
+    licenses: `--operator-word '<quote>'` with `--past '<check>'` for each
+    preview, by its check name, as `--past 'preview (k8s-base)'`. A red
+    preview the word does not name stops the merge as it would with no
+    word, naming itself, so a preview that goes red at a later head,
+    after a rebase onto a `main` that moved, is a stop and not a pass.
+    `--past` with no word is refused, and so is a blank word. The `end`
+    record the merge posts quotes the word beside each preview it named
+    that did not pass at the head that merged, with its run, as the
+    `end` record of `dispatch abandon` quotes it beside the dispatches it
+    ends. The word licenses those previews and nothing else the merge
+    checks.
+
     Once merged, it closes every issue the merge closes that the merge
     left open, except one that carries a live dispatch the merge does
     not end or records that do not read, which it leaves open with a
@@ -791,9 +820,14 @@ retry starts afresh:
     Each of those steps is skipped where it is done already, and run on
     a pull request that is already merged it finds the dispatch its
     `end` ended, so a close-out that stopped part way is finished by
-    running the command again. The commits `main` does not contain are listed
-    before each fetch (§1.2), and rule 5's rebase of the primary's `@`
-    after it stays the dispatcher's.
+    running the command again. A run that posts the `end` record of a
+    pull request merged already reads the stack previews at its head
+    first: while one is red that no word it is given names, it stops
+    without posting the record, naming each such preview. Where the
+    merge went past a preview, the stop of its close-out names the
+    command with the word and the previews it named. The commits `main`
+    does not contain are listed before each fetch (§1.2), and rule 5's
+    rebase of the primary's `@` after it stays the dispatcher's.
 
 `claim`, `abandon` and `merge` name the dispatcher by
 `CLAUDE_CODE_SESSION_ID`, which a Claude Code session's commands
@@ -809,7 +843,7 @@ forked from end and are claimed again on the operator's word.
 ledger issue whose first line is `**Dispatch record**`, then a line for
 a reader, then a fenced `json` block holding the event, the dispatcher's
 session, the front matter, the brief's sha256, and the operator's word
-where one was given, with the milestones it went past.
+where one was given, with what it went past.
 
 **A dispatch is one brief's, and the workspace and branch its front
 matter names are its name**, and a brief that names neither is

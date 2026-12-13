@@ -139,10 +139,12 @@ class Bucket(enum.StrEnum):
 
 @dataclass(frozen=True)
 class Check:
-    """A required check of a pull request, as reported at its head."""
+    """A check of a pull request, as reported at its head."""
 
     name: str
     bucket: Bucket
+    #: The page of the run that reports it, where the forge names one.
+    link: str = ''
 
 
 class Forge(Protocol):
@@ -332,7 +334,14 @@ class Gh:
         )
 
     def required_checks(self, number: int) -> list[Check]:
-        args = ['pr', 'checks', str(number), '--repo', CODE, '--required', '--json', 'name,bucket']
+        return self._checks(number, '--required')
+
+    def checks(self, number: int) -> list[Check]:
+        return self._checks(number)
+
+    def _checks(self, number: int, *narrowed: str) -> list[Check]:
+        """The checks `gh pr checks` reports at the pull request's head, `narrowed` by its flags."""
+        args = ['pr', 'checks', str(number), '--repo', CODE, *narrowed, '--json', 'name,bucket,link']
         try:
             done = sp.run(['gh', *args], capture_output=True, text=True, timeout=TIMEOUT, check=False)
         except (OSError, sp.TimeoutExpired) as exc:
@@ -347,7 +356,7 @@ class Gh:
                 return []
             raise ForgeError(f'`gh {" ".join(args)}` failed: {done.stderr.strip() or done.returncode}') from None
         try:
-            return [Check(name=str(c['name']), bucket=Bucket(c['bucket'])) for c in raw]
+            return [Check(name=str(c['name']), bucket=Bucket(c['bucket']), link=str(c.get('link') or '')) for c in raw]
         except (KeyError, ValueError) as exc:
             raise ForgeError(f'`gh {" ".join(args)}` answered in a shape this module does not read: {exc}') from exc
 

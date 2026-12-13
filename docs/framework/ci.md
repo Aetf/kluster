@@ -1862,9 +1862,11 @@ resources behind them too, as operator stacks that no job runs
 property of the phase rather than a fault to report, and how to tell it
 apart from a real one.
 
-**A merge is gated on `checks` and `changes`, and on nothing else.**
-`main` requires exactly those two contexts on an up-to-date branch,
-with `enforce_admins` on and no reviewer requirement (§3); `preview`,
+**`main`'s protection gates a merge on `checks` and `changes`, and on
+nothing else**, while `dispatch merge` holds a merge to the stack
+previews as well ([dispatch.md](dispatch.md) §2.1). `main` requires
+exactly those two contexts on an up-to-date branch, with
+`enforce_admins` on and no reviewer requirement (§3); `preview`,
 `noop-automerge`'s `prove`, `deploy` and `drift` are unrequired, so a
 pull request whose `checks` and `changes` are green is mergeable while
 the rest of the matrix is red. That much is standing and does not

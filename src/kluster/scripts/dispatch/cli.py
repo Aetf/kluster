@@ -8,7 +8,7 @@
     dispatch gates calibrate <gate>
     dispatch gates harvest <pr>...
     dispatch gates appeal <pr> <report>
-    dispatch merge <pr> <head> [--remains <what remains>]
+    dispatch merge <pr> <head> [--remains <what remains>] [--operator-word <quote> --past <check>...]
 
 Run from the dispatcher's checkout under `mise x uv -- uv run`, which puts the
 pinned `gh` and `jj` on `PATH`. `claim`, `abandon` and `merge` name
@@ -147,6 +147,20 @@ def build_parser() -> argparse.ArgumentParser:
     _ = merging.add_argument(
         '--remains', help='what is left of an issue the record leaves open, for the comment on it (§4)'
     )
+    _ = merging.add_argument(
+        '--operator-word',
+        help=(
+            "the operator's words, quoted whole, licensing a merge past the stack previews --past names; "
+            'recorded on the end record beside each of them that did not pass'
+        ),
+    )
+    _ = merging.add_argument(
+        '--past',
+        action='append',
+        default=[],
+        metavar='CHECK',
+        help='repeated, one stack preview each by its check name, as `preview (k8s-base)`: what the word licenses',
+    )
     return parser
 
 
@@ -238,7 +252,14 @@ def _run(args: argparse.Namespace) -> int:
         return DONE
     if args.command == 'merge':
         merged = merge.merge(
-            forge, merge.Jj(workstation.repo_root()), args.pr, args.head, session, remains=args.remains
+            forge,
+            merge.Jj(workstation.repo_root()),
+            args.pr,
+            args.head,
+            session,
+            remains=args.remains,
+            operator_word=args.operator_word,
+            past=list[str](args.past),
         )
         log.info('%s is merged, and its dispatch ended', merged.url)
         return DONE
@@ -280,6 +301,7 @@ def main(argv: list[str] | None = None) -> int:
         calibration.RecordUnreadable,
         cases.CasesUnreadable,
         claim.WordRefused,
+        merge.PastRefused,
         comment.EvidenceTooLong,
         comment.EvidenceUnreadable,
         gate.GateUnreadable,
