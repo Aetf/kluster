@@ -536,7 +536,14 @@ whole configuration, the split-horizon rewrites among it.
     (§4 item 1), and the hosts one client may not resolve. Each
     instance's `AdGuardConfiguration` owns the list and replaces it in
     one request, so a line added, edited or reordered in the UI is
-    drift. A rewrite
+    drift. **A name is answered by one block**: the blocks come from
+    different censuses and meet only in that rendering, which refuses a
+    name a second block answers too, whatever its answer. An instance
+    answers with every rewrite that matches, and a name with two sources
+    would stay answered by one after the change that deletes the other:
+    a cut that gives a route its `Bare` label and leaves the legacy row
+    that answers the label at the proxy is refused rather than rendered.
+    A rewrite
     takes the exact anchor, `|name^`, so a bare label answers for
     itself and not for a top-level domain of its spelling; its record
     type is its answer's; and no rule narrows the query type, so a

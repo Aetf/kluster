@@ -9,6 +9,7 @@ each instance is `test_dns_stack.py`; how the provider writes it is
 """
 
 import importlib
+import re
 from ipaddress import IPv4Address, IPv6Address
 
 import pytest
@@ -21,7 +22,6 @@ from kluster.components.dns.rewrites import (
     Blocklist,
     Rewrite,
     RuleBlock,
-    UnusableRow,
     blocklist_clients,
     gateway_rewrites,
     legacy_vhost_rewrites,
@@ -193,7 +193,7 @@ def test_the_clients_are_the_ones_the_blocklist_rows_hold_each_once() -> None:
 )
 def test_a_cname_target_outside_the_device_plane_is_refused_at_construction(answer: str) -> None:
     """An instance resolves a CNAME's target upstream, and only the gateway's resolver answers `home.arpa`."""
-    with pytest.raises(UnusableRow, match=r'not a name under home\.arpa'):
+    with pytest.raises(ValueError, match=rf'\bnas\b.*{re.escape(repr(answer))}'):
         _ = Rewrite(domain='nas', answer=answer)
 
 
@@ -203,13 +203,41 @@ def test_a_cname_target_on_the_device_plane_is_built() -> None:
 
 @pytest.mark.parametrize('domain', ['tube^', 'two words', '', 'a..b', '-lead.test', 'tube$client=x'])
 def test_a_name_that_would_end_the_rules_pattern_is_refused(domain: str) -> None:
-    with pytest.raises(UnusableRow, match='not a name a rule can match'):
+    with pytest.raises(ValueError, match=re.escape(repr(domain))):
         _ = Rewrite(domain=domain, answer=IPv4Address('192.0.2.1'))
 
 
 def test_a_client_name_that_would_need_quoting_is_refused() -> None:
-    with pytest.raises(UnusableRow, match='bare token'):
+    with pytest.raises(ValueError, match='Living room'):
         _ = Blocklist(client={**CONSOLE, 'name': 'Living room'}, hosts=('a.test',))
+
+
+#: `go` given its bare name twice: by its route, and by a legacy row the cut did not delete.
+BARE_GO = RuleBlock('exposures', rewrites([Exposure(routes=(Route(host='go', lan=BARE),))]))
+LEGACY_GO = RuleBlock(
+    'legacy',
+    legacy_vhost_rewrites(
+        (
+            conventions.gateway.LegacyVhost(
+                label='go',
+                upstream=conventions.gateway.PlainUpstream(host='host.home.arpa', port=8080),
+                wave=conventions.gateway.RetirementWave.C,
+                bare_name=True,
+            ),
+        ),
+        PROXY,
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    'second',
+    [LEGACY_GO, RuleBlock('alias', (Rewrite(domain='go', answer=IPv4Address(LAN_VIP[0])),))],
+    ids=['another-answer', 'the-same-answer'],
+)
+def test_a_name_two_blocks_answer_is_refused(second: RuleBlock) -> None:
+    with pytest.raises(ValueError, match=rf'\bgo\b.*{BARE_GO.source}.*{second.source}'):
+        _ = user_rules([BARE_GO, second])
 
 
 # --------------------------------------------------------------------------
