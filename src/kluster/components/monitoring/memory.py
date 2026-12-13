@@ -438,6 +438,15 @@ VMRESTORE = Resources(
     _JOB,
 )
 
+#: Where metrics-server's start was read: the pinned image, its binary's pages
+#: out of the page cache, on the host whose cores the worker's are, timed to
+#: its first `/livez` 200 against an API server holding four nodes and 130 pods.
+_METRICS_SERVER_START = (
+    'a start of metrics-server v0.9.0 under podman on the i9 host the worker runs on, read 2026-12-13 with its '
+    "binary's pages out of the page cache and timed to its first `/livez` 200 against a local API server holding "
+    'four nodes and 130 pods'
+)
+
 #: Every container the component runs for as long as the stack runs. The
 #: node exporter runs on every node, and its row is each copy's. The stack's
 #: operator also runs an init container beside each config reloader, from the
@@ -660,20 +669,37 @@ CONTAINERS: tuple[Container, ...] = (
             ),
         ),
     ),
+    # A start faults in the pages of its 78 MiB binary, which the kernel
+    # charges to the container wherever no other cgroup already holds them,
+    # and it must answer `/livez` before the chart's liveness probe kills it:
+    # three failures ten seconds apart with no initial delay, which leave a
+    # start 20 seconds at least (chart 3.14.0, `values.yaml` L106-113).
     Container(
         'metrics-server',
         METRICS_SERVER_CHART,
         ('resources',),
         Resources(
-            Memory(32, 64),
+            Memory(
+                32,
+                128,
+                reason=(
+                    f'in {_METRICS_SERVER_START}, its memory peaked at 87.4 to 92.4 MiB, the pages of its binary most '
+                    'of it. Under the 64Mi limit its running reading was taken under, the start ran into that limit '
+                    'thousands of times and read its binary back from disk as fast as the kernel reclaimed it, '
+                    '150,000 to 190,000 pages, which took 2.6 to 3.0 CPU-seconds and 51 to 60 seconds at a 50m '
+                    'limit, past the probe: the crash loop on this cluster, each of its attempts throttled at that '
+                    "limit for its whole life. 128Mi holds the start's peak with over a third of it to spare"
+                ),
+            ),
             Cpu(
                 request=10,
-                limit=50,
+                limit=100,
                 reason=(
-                    'its throttled periods are the bursts in which it reads every kubelet. Its busiest five minutes '
-                    'averaged 0.0114 cores, under 3.5 CPU-seconds, which at the 50m limit take at most 69 of those '
-                    '300 seconds, so a burst is stretched by seconds, and the throttling is no reason for a higher '
-                    'limit'
+                    f'in {_METRICS_SERVER_START}, under a 128Mi limit, it answered `/livez` in 4.7 to 5.0 seconds at '
+                    '100m, 0.45 to 0.48 CPU-seconds, a quarter of the 20 seconds its probe allows, and in 12.9 to '
+                    '18.4 seconds at 50m; with no limit, in 0.6 seconds on 0.29 to 0.37 CPU-seconds. Its running '
+                    'reading, whose throttled periods are the bursts in which it reads every kubelet, rests '
+                    'within either limit'
                 ),
             ),
             Measured(
@@ -690,8 +716,8 @@ CONTAINERS: tuple[Container, ...] = (
                     'its pod is held to no node class, and the reading covers the control planes alone. On '
                     'the worker its memory is unread too: what it holds is the latest metrics of each node and pod, '
                     "which do not depend on its node, beside what its Go runtime adds for the worker's sixteen CPUs "
-                    'where a control plane has two (cluster/nodes.md §4.4), and its limit leaves that room at twice '
-                    'its peak. Its CPU there is unread'
+                    'where a control plane has two (cluster/nodes.md §4.4). Its CPU there is unread, and its start '
+                    'is read on the worker alone'
                 ),
             ),
         ),
