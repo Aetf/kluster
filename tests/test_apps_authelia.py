@@ -65,7 +65,6 @@ from section_numbers import sections
 from kluster import conventions
 from kluster.components.apps import Backend
 from kluster.components.apps.authelia import (
-    ACCESS_RULES,
     AUTH_CANARY,
     CANARY_NAMESPACE,
     CANARY_PATH,
@@ -73,9 +72,10 @@ from kluster.components.apps.authelia import (
     CONFIGURATION,
     NAMESPACE,
     SECRETS,
-    AccessRule,
+    Admission,
     Group,
     User,
+    access_rules,
     gate_endpoints,
 )
 from kluster.components.apps.exim import HOST as SMTP_HOST
@@ -604,18 +604,28 @@ def test_the_access_control_denies_by_default_names_no_network_and_regulates_by_
     assert config['regulation']['modes'] == ['user']
 
 
-@pytest.mark.parametrize(
-    'build',
-    [
-        lambda: AccessRule((), Group('users'), Factor.ONE),
-        lambda: Group(''),
-        lambda: User(''),
-    ],
-    ids=['no-host', 'nameless-group', 'nameless-user'],
-)
-def test_an_access_rule_that_names_no_host_or_no_subject_is_refused(build: Any) -> None:
+@pytest.mark.parametrize('build', [lambda: Group(''), lambda: User('')], ids=['nameless-group', 'nameless-user'])
+def test_a_subject_that_names_nobody_is_refused(build: Any) -> None:
     with pytest.raises(ValueError, match='names no'):
         _ = build()
+
+
+#: A census of one gated row and one ungated, and an admission for each name.
+_CENSUS = (Exposure(routes=(Route('gated', internet=Proxied(Gate.SESSION)), Route('open', internet=PROXIED))),)
+_ADMIT = Admission(Group('users'), Factor.ONE)
+
+
+@pytest.mark.parametrize(
+    ('admissions', 'named'),
+    [({'gated': _ADMIT, 'open': _ADMIT}, 'open'), ({}, 'gated')],
+    ids=['ungated-row', 'unadmitted-row'],
+)
+def test_an_admission_on_no_gated_row_or_a_gated_row_with_none_is_refused(
+    admissions: Mapping[str, Admission], named: str
+) -> None:
+    """A rule exists for each gated row and no other name: one on a name the gate does not guard is refused, and so is a gated row that would deny everyone."""
+    with pytest.raises(ValueError, match=rf"\['{named}'\]"):
+        _ = access_rules(_CENSUS, admissions)
 
 
 # -- the canary ------------------------------------------------------------------
@@ -954,7 +964,7 @@ def policies(monitor: Recorder, checks: list[tuple[str, str]]) -> list[str]:
 
 def rule_urls() -> list[str]:
     """A URL every access rule matches: each of its names, and the canary's path on the portal's name."""
-    urls = [f'https://{host}.{conventions.ZONE_PRIMARY}/' for rule in ACCESS_RULES for host in rule.hosts]
+    urls = [f'https://{domain}/' for rule in access_rules() for domain in rule.domains]
     return [*urls, f'https://{PORTAL_HOST}{CANARY_PATH}']
 
 

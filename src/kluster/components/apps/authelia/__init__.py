@@ -28,15 +28,15 @@ secret.
 authorization policy, named after it, which denies whoever none of its grants
 holds (`default_policy: deny`, since Authelia's own default is `two_factor`),
 and its claims policy where it reads claims from the ID token; the
-access-control rules, `ACCESS_RULES` and the canary's, keyed by route and
-denying by default; and the notifier, plain SMTP to the relay
-(`kluster.components.apps.exim`), whose admission of a sender is the label
+access-control rules, denying by default, one for each gated row of the
+census (`access_rules`) and the canary's; and the notifier, plain SMTP to the
+relay (`kluster.components.apps.exim`), whose admission of a sender is the label
 the server's pods carry, `conventions.MAIL_SENDER_LABEL`.
 
 **What the gate does not guard is held here** (`Portal`):
 
--   An access rule names a subject, a group or a user, and a factor, and
-    nothing else (`AccessRule`): no rule admits a subject the portal has not
+-   An access rule admits a subject, a group or a user, with a factor, and
+    nothing else (`Admission`): no rule admits a subject the portal has not
     signed in, so no answer of the portal's lets a client's own identity
     headers through to an application that trusts them, since Authelia sets
     them only for a signed-in subject.
@@ -139,8 +139,9 @@ last gated legacy front is cut.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
 import pulumi
 import pulumi_crds as crds
@@ -156,7 +157,7 @@ from kluster.components.apps.storage import Claim, Database, Engine, SpotRestore
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import AlertRule, RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Playbook, Tier
-from kluster.conventions.routes import Exposure, Gate
+from kluster.conventions.routes import Exposure, Gate, Proxied, Route
 from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sso import Factor
 from kluster.lib import templates
@@ -183,7 +184,7 @@ from kluster.lib.versions import ImagePin
 from putils import Component
 
 __all__ = (
-    'ACCESS_RULES',
+    'ADMISSIONS',
     'AUTHELIA_USER',
     'AUTH_CANARY',
     'BASIC_CACHE',
@@ -203,9 +204,11 @@ __all__ = (
     'REDIS_USER',
     'SECRETS',
     'AccessRule',
+    'Admission',
     'Authelia',
     'Group',
     'User',
+    'access_rules',
     'gate_endpoints',
     'portal_configuration',
     'portal_url',
@@ -324,39 +327,73 @@ def _subject(subject: Group | User) -> str:
 
 
 @dataclass(frozen=True)
-class AccessRule:
-    """One rule of the portal's access control: who may pass a gate on some names, with how many factors.
+class Admission:
+    """Who passes the gate on some names, and with how many factors.
 
     It names a subject and never a network, and its policy is a factor: no
-    rule lets a subject through that the portal has not signed in, which is
-    what keeps a client's own identity headers away from an application that
-    trusts them (`kluster.components.apps.exposure.Portal`).
+    admission lets a subject through that the portal has not signed in, which
+    is what keeps a client's own identity headers away from an application
+    that trusts them (`kluster.components.apps.exposure.Portal`).
     """
 
-    hosts: tuple[str, ...]
-    """The labels the rule matches, each under the primary zone."""
     subject: Group | User
     factor: Factor
+
+
+#: Whom the portal admits through the gate on each gated row of the census,
+#: keyed by the row's host: each row's access rule is its names with the
+#: admission of its host (`access_rules`).
+ADMISSIONS: Mapping[str, Admission] = MappingProxyType(
+    {
+        'sync': Admission(Group('users'), Factor.TWO),
+        'dav': Admission(User('webdav'), Factor.ONE),
+        'spool': Admission(Group('users'), Factor.ONE),
+    }
+)
+
+
+@dataclass(frozen=True)
+class AccessRule:
+    """One rule of the portal's access control: the names it matches, the paths it is narrowed to, and whom it admits."""
+
+    domains: tuple[str, ...]
+    admission: Admission
     resources: tuple[str, ...] = ()
     """The paths the rule is narrowed to, as Authelia's regular expressions;
     every path where empty."""
 
-    def __post_init__(self) -> None:
-        if not self.hosts:
-            raise ValueError('an access rule names no host')
+
+def _gated(exposure: Exposure) -> Iterable[Route]:
+    """The routes of `exposure` the gate guards: on `internet` behind the proxy with a gate, held by the legacy VPS or not."""
+    for row in map(conventions.routes.unwrapped, exposure.routes):
+        if isinstance(row, Route) and isinstance(row.internet, Proxied) and row.internet.gate is not None:
+            yield row
 
 
-#: The access-control rules of the names behind the gate: which subject may
-#: pass the gate on each name, and with how many factors. A name a legacy
-#: forward-auth check guards is here too: it reaches this portal from the cut
-#: on.
-ACCESS_RULES: tuple[AccessRule, ...] = (
-    AccessRule(('k8s', 'mon'), Group('admins'), Factor.TWO),
-    AccessRule(('bt',), Group('users'), Factor.TWO),
-    AccessRule(('sync',), Group('users'), Factor.TWO),
-    AccessRule(('dav',), User('webdav'), Factor.ONE),
-    AccessRule(('spool',), Group('users'), Factor.ONE),
-)
+def access_rules(
+    exposures: Iterable[Exposure] | None = None, admissions: Mapping[str, Admission] = ADMISSIONS
+) -> tuple[AccessRule, ...]:
+    """The access rule of each gated row of `exposures`, in their order: the row's host in each of its zones, admitting whom `admissions` keys by that host.
+
+    `exposures` is the census unless given. Refused, naming the hosts, where
+    `admissions` keys a host no gated row has, whose rule would guard a name
+    the gate does not ask about, or where a gated row's host has no
+    admission, on which the portal would deny everyone.
+    """
+    rows = [
+        row
+        for exposure in (conventions.routes.EXPOSURES.values() if exposures is None else exposures)
+        for row in _gated(exposure)
+    ]
+    hosts = {row.host for row in rows}
+    if stray := sorted(admissions.keys() - hosts):
+        raise ValueError(
+            f'the admissions on {stray} name no gated row, so their rules would guard no name the gate asks about'
+        )
+    if unadmitted := sorted(hosts - admissions.keys()):
+        raise ValueError(f'the gated rows {unadmitted} admit nobody, so the portal would deny everyone on them')
+    return tuple(AccessRule(tuple(f'{row.host}.{zone}' for zone in row.zones), admissions[row.host]) for row in rows)
+
 
 #: Regulation: a user who fails `MAX_RETRIES` sign-ins within `FIND_TIME` is
 #: banned for `_BAN_TIME`. These are Authelia's own defaults
@@ -439,7 +476,7 @@ CANARY_PATH = '/canary'
 
 #: Who passes the gate in front of the canary's target: nobody the canary
 #: is, since it presents no credential.
-_CANARY_SUBJECT = Group('admins')
+_CANARY_ADMISSION = Admission(Group('admins'), Factor.ONE)
 
 #: The canary's run. A run the controller cannot start by its starting
 #: deadline is skipped rather than run late, so the next run is its retry.
@@ -621,10 +658,10 @@ def _client(client: conventions.sso.Client) -> _Client:
 
 def _rule(rule: AccessRule) -> _Rule:
     return _Rule(
-        domains=tuple(f'{host}.{conventions.ZONE_PRIMARY}' for host in rule.hosts),
+        domains=rule.domains,
         resources=rule.resources,
-        subject=_subject(rule.subject),
-        policy=rule.factor.value,
+        subject=_subject(rule.admission.subject),
+        policy=rule.admission.factor.value,
     )
 
 
@@ -637,14 +674,14 @@ def portal_url(exposure: Exposure) -> str:
     return conventions.sso.issuer(exposure).url
 
 
-def _canary_rule(host: str) -> AccessRule:
-    return AccessRule((host,), _CANARY_SUBJECT, Factor.ONE, resources=(f'^{CANARY_PATH}([/?].*)?$',))
+def _canary_rule(exposure: Exposure) -> AccessRule:
+    return AccessRule((_portal_host(exposure),), _CANARY_ADMISSION, resources=(f'^{CANARY_PATH}([/?].*)?$',))
 
 
 def portal_configuration(exposure: Exposure) -> str:
     """Authelia's configuration, rendered for the portal at `exposure`'s row, ahead of Authelia's own `template` filter."""
     portal = portal_url(exposure)
-    canary = _canary_rule(conventions.sso.portal_row(exposure).host)
+    canary = _canary_rule(exposure)
     clients = tuple(_client(client) for client in conventions.sso.CLIENTS)
     return templates.render(
         'kluster.components.apps.authelia',
@@ -667,7 +704,7 @@ def portal_configuration(exposure: Exposure) -> str:
         find_time=conventions.duration(FIND_TIME),
         ban_time=conventions.duration(_BAN_TIME),
         metrics=f'tcp://:{METRICS.port}{METRICS.path}',
-        rules=tuple(_rule(rule) for rule in (*ACCESS_RULES, canary)),
+        rules=tuple(_rule(rule) for rule in (*access_rules(), canary)),
         jwks_key=_secret(_JWKS_KEY),
         clients=clients,
         claims=tuple(client for client in clients if client.id_token),
