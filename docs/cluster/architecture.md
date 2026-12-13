@@ -820,7 +820,8 @@ issue.** That sentence is a definition, not a list: a rule is
 reaches the phone by default.
 
 A `routine` alert's issue is deduplicated by alert identity (one
-issue per alert; body = summary + playbook link) and closed by the
+issue per alert; body = summary and reading, start, playbook link,
+labels) and closed by the
 human as the playbook completes. The issue is the durable form of the
 alert: it tracks that the response actually happened, and **it is
 also the notification, by e-mail, with no SMTP credential anywhere**.
@@ -899,7 +900,8 @@ producers' shapes:
         set, which it writes into the issue's body, and opens it,
         rewrites it, or reopens it; it never comments and never closes
         one, so the human closes an issue as its playbook completes and
-        a repeat rewrites it to the text it holds (operations.md §4).
+        a repeat rewrites it to the text it holds unless the reading
+        has moved (operations.md §4).
 
     The routes, in order: `ClusterCheckIn` and every `urgent` alert go
     to Home Assistant; `IssueLegCheckIn` goes to the issue receiver

@@ -2845,11 +2845,19 @@ contract the issues and the Home Assistant side are built against:
     hash, and takes the newest as the alert's issue: it opens one where
     none holds it, rewrites the title and body of the one that does, and
     reopens it when the alert fires while it is closed. Each issue is
-    labeled `alert`. Its title is `cluster/<alertname>: <summary>`, with
-    ` (resolved)` after it once the alert resolves; its body is the
-    summary, the playbook linked to its document by the alert's
-    `playbook_url`, when the alert started and every label, and no time
-    of writing, so a repeat rewrites it to the text it holds. It never
+    labeled `alert`. Its title is `cluster/<alertname>: <summary>`: it
+    tells who is in trouble and what is wrong, stays the same at every
+    repeat, and has ` (resolved)` after it once the alert resolves. Its
+    body opens on the summary with the alert's `reading` beside it,
+    `<summary> · <reading>`, or on the summary alone where the alert has
+    none; then when the alert started, in UTC; then the playbook, linked
+    to its document by the alert's `playbook_url`; then every label. It
+    holds no time of writing, so a repeat rewrites it to the text it
+    holds unless the reading has moved, and the issue shows the reading
+    of the latest post. GitHub's mail of a new issue is that title and
+    body, so the mail carries the reading of the alert's first post. The
+    hash is of the label set alone, so a moved reading or a rewritten
+    title is still the one alert's issue. The receiver never
     comments and never closes an issue: the human closes it as the
     playbook completes, and an alert that still fires reopens it at its
     next repeat, so a silence in alertmanager is how one is muted. The
