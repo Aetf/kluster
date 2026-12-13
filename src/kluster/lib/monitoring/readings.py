@@ -101,6 +101,20 @@ reading counts what is wrong, a series of 0 stands beside it while its
 exporter reports, so an exporter gone silent reads as no value rather than
 as nothing wrong.
 
+**A series of kube-state-metrics is read over a range**, so a gap in it, as
+each restart of kube-state-metrics leaves, leaves the reading standing: over
+the reading's window, or, where a reading reads the series' value at a
+moment -- a workload or a pod present at the window's start, or the series
+of 0 beside a reading -- its last value within `jobs.SERIES_BRIDGE`
+(`jobs.bridged`). A move of kube-state-metrics to a new pod puts its series
+under a new `instance`, so a reading joins or aggregates them on the
+object's own labels and never on the whole label set, which would leave the
+new pod's series with nothing to pair with a window back. An alert over a
+reading that reads one at an instant is
+refused (`components.monitoring.rules.inputs`). The pods' limits are the
+exception, and no alert reads them: a pod counts there until its series
+ends.
+
 **The front door is read per route, at Envoy**, by the cluster each route
 forwards to (`ROUTES`), each reading budgeted by rule 6's routes item: a
 route's errors, a `5xx` other than `501`, and the 99th percentile of the time
@@ -166,6 +180,7 @@ from kluster.lib.monitoring.jobs import (
     KUBELET_JOB,
     NODE_EXPORTER_JOB,
     SCRAPE_INTERVAL,
+    bridged,
 )
 
 __all__ = (
@@ -1094,7 +1109,7 @@ def _limits(resource: str, window: dt.timedelta) -> str:
 
 
 def _unscheduled(window: dt.timedelta) -> str:
-    """1 for each pod left unscheduled over the whole window, and one series of 0 while kube-state-metrics reports a pod.
+    """1 for each pod left unscheduled over the whole window, and one series of 0 while kube-state-metrics reports a pod (`bridged`).
 
     kube-state-metrics publishes a pod's `PodScheduled` condition as one
     series per status, 1 on the condition's current status and 0 on the
@@ -1102,15 +1117,22 @@ def _unscheduled(window: dt.timedelta) -> str:
     and `addConditionMetrics`, `internal/store/utils.go`, at kube-state-metrics
     v2.19.1). A pod counts where its condition was false at every sample of
     the window and it was read at the window's start, so a pod created inside
-    the window counts only once a whole window of it has passed. The series
-    of 0 is what makes a kube-state-metrics gone silent read as no value
-    rather than as no pod left unscheduled.
+    the window counts only once a whole window of it has passed. The read at
+    the window's start is the last value before a gap in the series, as each
+    restart of kube-state-metrics leaves (`bridged`), and it is joined on the
+    pod's own `namespace`, `pod` and `uid`, so a move of kube-state-metrics,
+    which puts the series under a new `instance`, pairs the new pod's series
+    with the old one's read; `uid` keeps a pod created again under its name
+    apart from the one before it. The series of 0 is what makes a
+    kube-state-metrics gone silent read as no value rather than as no pod left
+    unscheduled.
     """
     unscheduled = series('kube_pod_status_scheduled', 'condition="false"', job=KUBE_STATE_METRICS_JOB)
     over = conventions.duration(window)
     return (
-        f'(max by (namespace, pod) (min_over_time({unscheduled}[{over}]) and {unscheduled} offset {over}) == 1)'
-        f' or (0 * count({unscheduled}))'
+        f'(max by (namespace, pod) (min_over_time({unscheduled}[{over}])'
+        f' and on (namespace, pod, uid) max by (namespace, pod, uid) ({bridged(unscheduled, window)})) == 1)'
+        f' or (0 * count({bridged(unscheduled)}))'
     )
 
 
@@ -1233,7 +1255,7 @@ _RESTART_REPEAT = _GLITCHES_APART
 
 
 def _restarts(window: dt.timedelta) -> str:
-    """How many times each container that restarted over the window did: its newest count less its least; and one series of 0 while kube-state-metrics reports a container.
+    """How many times each container that restarted over the window did: its newest count less its least; and one series of 0 while kube-state-metrics reports a container (`bridged`).
 
     `kube_pod_container_status_restarts_total` counts the restarts of one
     container of one pod (`docs/metrics/workload/pod-metrics.md` at
@@ -1255,12 +1277,12 @@ def _restarts(window: dt.timedelta) -> str:
     return (
         f'((max by ({_CONTAINER}) (last_over_time({counts}[{over}]))'
         f' - min by ({_CONTAINER}) (min_over_time({counts}[{over}]))) > 0)'
-        f' or (0 * count({counts}))'
+        f' or (0 * count({bridged(counts)}))'
     )
 
 
 def _oom_killed(window: dt.timedelta) -> str:
-    """1 for each container killed for its memory within the window, and one series of 0 while kube-state-metrics reports a container.
+    """1 for each container killed for its memory within the window, and one series of 0 while kube-state-metrics reports a container (`bridged`).
 
     kube-state-metrics publishes a container's last termination as two
     series: its reason, one series valued 1 under the reason's own label, and
@@ -1281,7 +1303,7 @@ def _oom_killed(window: dt.timedelta) -> str:
     return (
         f'count by ({_CONTAINER}) ('
         f'max_over_time(({joined})[{over}:{conventions.duration(SCRAPE_INTERVAL)}]) > time() - {int(window.total_seconds())}'
-        f') or (0 * count({restarts}))'
+        f') or (0 * count({bridged(restarts)}))'
     )
 
 
@@ -1298,14 +1320,15 @@ _REPLICAS: tuple[tuple[str, str, str], ...] = (
 
 
 def _short(window: dt.timedelta) -> str:
-    """1 for each workload short of its ready replicas at every sample of the window, and one series of 0 while kube-state-metrics reports a Deployment.
+    """1 for each workload short of its ready replicas at every sample of the window, and one series of 0 while kube-state-metrics reports a Deployment (`bridged`).
 
     A workload counts where its ready replicas were under those it asks for at
     each scrape of the window and it was read at the window's start, so one
     created inside the window counts only once a whole window of it has
     passed. A scrape with no sample, as across a restart of
-    kube-state-metrics, is no sample of the window. A workload scaled to zero
-    asks for none, and is never short.
+    kube-state-metrics, is no sample of the window, and the read at the
+    window's start is its last value before such a gap (`bridged`). A
+    workload scaled to zero asks for none, and is never short.
     """
     over = conventions.duration(window)
     step = conventions.duration(SCRAPE_INTERVAL)
@@ -1316,10 +1339,10 @@ def _short(window: dt.timedelta) -> str:
         held = series(ready, job=KUBE_STATE_METRICS_JOB)
         short = f'max by ({by}) ({wanted}) > bool max by ({by}) ({held})'
         kinds.append(
-            f'(min_over_time(({short})[{over}:{step}]) == 1 and on ({by}) max by ({by}) ({wanted} offset {over}))'
+            f'(min_over_time(({short})[{over}:{step}]) == 1 and on ({by}) max by ({by}) ({bridged(wanted, window)}))'
         )
     deployments = series(_REPLICAS[0][1], job=KUBE_STATE_METRICS_JOB)
-    return f'{" or ".join(kinds)} or (0 * count({deployments}))'
+    return f'{" or ".join(kinds)} or (0 * count({bridged(deployments)}))'
 
 
 #: The errors Envoy counts of the gate's ExternalAuth check: a check whose
