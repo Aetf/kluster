@@ -16,6 +16,7 @@ __all__ = (
     'CILIUM_AGENT_JOB',
     'CILIUM_ENVOY_JOB',
     'ETCD_JOB',
+    'HATH_JOB',
     'KUBELET_JOB',
     'KUBE_STATE_METRICS_JOB',
     'LOG_AGENT_JOB',
@@ -75,6 +76,10 @@ KUBE_STATE_METRICS_JOB = 'kube-state-metrics'
 #: The `job` the portal's own series carry, Authelia's, which its scrape
 #: writes (`components.apps.authelia.METRICS`, through `scraped`).
 AUTHELIA_JOB = 'authelia'
+
+#: The `job` hath's own series carry, its exporter's, which its scrape writes
+#: (`components.apps.hath.METRICS`, through `scraped`).
+HATH_JOB = 'hath'
 
 #: The `job` the log store's own series carry, which its scrape writes
 #: (`components.monitoring.logs`). Stated, because the operator's default is

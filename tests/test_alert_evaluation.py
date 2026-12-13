@@ -62,7 +62,7 @@ from client_kubeconfig import certificate_user, kubeconfig
 from k8s_base_installation import Run, applied
 
 from kluster import conventions
-from kluster.components.apps import authelia
+from kluster.components.apps import authelia, hath
 from kluster.components.apps.database import drill_job
 from kluster.components.monitoring import EVALUATION_INTERVAL, issues
 from kluster.components.monitoring.operator_objects import type_token
@@ -2852,6 +2852,221 @@ def _portal(group: Group) -> Iterator[Case]:
     )
 
 
+#: The labels the exporter of hath's readings writes beside its counters' own, as its scrape writes them.
+HATH_TARGET = {JOB_LABEL: hath.METRICS.job, 'instance': '10.0.0.1:2021'}
+
+#: hath's counters, and the labels the alerts read them by.
+HATH_CONTACTS = 'hath_server_contacts_total'
+HATH_FAILURES = 'hath_still_alive_failures_total'
+HATH_STARTS = 'hath_start_failures_total'
+HATH_REQUESTS = 'hath_requests_total'
+HATH_UNANSWERED = {**HATH_TARGET, 'kind': 'no_response'}
+HATH_REFUSED = {**HATH_TARGET, 'kind': 'refused'}
+HATH_ANSWERED = {**HATH_TARGET, 'kind': 'file', 'code': '200'}
+HATH_FORBIDDEN = {**HATH_TARGET, 'kind': 'file', 'code': '403'}
+
+#: The exporter's pod after a restart, which its scrape finds under an address of its own.
+HATH_RESTARTED = {**HATH_TARGET, 'instance': '10.0.0.2:2021'}
+
+#: A contact every two minutes, the client's turn, and a request every 30 seconds.
+HATH_CONTACT_RATE = 0.25
+HATH_REQUEST_RATE = 1.0
+
+
+def _hath(group: Group) -> Iterator[Case]:
+    """hath's alerts: each crossing its threshold, and each counter with no series, while the exporter reports and while it does not.
+
+    The exporter creates a counter at its first line, so a series of one
+    starts with it, and before it the counter has none. A restart of the
+    exporter is a pod with an address of its own, whose series start anew,
+    after the last pod's are marked stale.
+    """
+    offline, started, unreachable, traffic = (
+        group.rule(name) for name in ('HathOffline', 'HathStartFailed', 'HathServerUnreachable', 'HathNoTraffic')
+    )
+    names = [rule['alert'] for rule in (offline, started, unreachable, traffic)]
+    window, offline_hold, unreachable_hold = hath.CONTACT_WINDOW, hath.OFFLINE_HOLD, hath.UNREACHABLE_HOLD
+    zero = dt.timedelta(0)
+    until = hath.TRAFFIC_WINDOW + _minutes(30)
+
+    def reporting(value: float = 1) -> Series:
+        return series('up', HATH_TARGET, {zero: value}, until)
+
+    def contacts(stop: dt.timedelta | None = None) -> Series:
+        return counter(
+            HATH_CONTACTS, HATH_TARGET, {zero: HATH_CONTACT_RATE, **({stop: 0} if stop is not None else {})}, until
+        )
+
+    def answered(stop: dt.timedelta | None = None) -> Series:
+        return counter(
+            HATH_REQUESTS, HATH_ANSWERED, {zero: HATH_REQUEST_RATE, **({stop: 0} if stop is not None else {})}, until
+        )
+
+    def quiet(*at: dt.timedelta) -> list[Check]:
+        return [Check(time, name) for time in at for name in names]
+
+    def served(
+        metric: str,
+        labels: Labels,
+        slopes: Mapping[dt.timedelta, float],
+        span: tuple[dt.timedelta, dt.timedelta | None],
+        until: dt.timedelta,
+    ) -> Series:
+        """A counter of one pod of the exporter: no sample before `span` opens, then 0 and the slopes, and stale where it closes."""
+        begin, end = span
+
+        def none(steps: int) -> list[str]:
+            return [] if not steps else ['_' if steps == 1 else f'_x{steps}']
+
+        last = until if end is None else end - SCRAPE_INTERVAL
+        words = [
+            *none(begin // SCRAPE_INTERVAL),
+            counter(metric, labels, {at - begin: slope for at, slope in slopes.items()}, last - begin).values,
+        ]
+        if end is not None:
+            words += [STALE, *none(until // SCRAPE_INTERVAL - end // SCRAPE_INTERVAL)]
+        return Series(metric, labels, ' '.join(words))
+
+    yield Case('hath: contacts and answered requests throughout', [reporting(), contacts(), answered()], quiet(until))
+    stop = _minutes(10)
+    gone = stop + window + offline_hold
+    yield Case(
+        'HathOffline: the contacts stop',
+        [reporting(), contacts(stop), answered()],
+        [
+            Check(gone - 2 * MARGIN, offline['alert']),
+            Check(gone + 2 * MARGIN, offline['alert'], [Alert(offline)]),
+            Check(gone + 2 * MARGIN, unreachable['alert']),
+        ],
+    )
+    yield Case(
+        'hath: no counter has a series, and the exporter reports',
+        [reporting()],
+        [
+            Check(offline_hold - MARGIN, offline['alert']),
+            Check(offline_hold + MARGIN, offline['alert'], [Alert(offline)]),
+            *(Check(until, rule['alert']) for rule in (started, unreachable, traffic)),
+        ],
+    )
+    yield Case('hath: no counter has a series, and the exporter does not report', [reporting(0)], quiet(until))
+    refused = _minutes(5)
+    yield Case(
+        'HathStartFailed: a start refused',
+        [reporting(), contacts(), answered(), series(HATH_STARTS, HATH_TARGET, {refused: 1}, until)],
+        [
+            Check(refused - MARGIN, started['alert']),
+            Check(refused + MARGIN, started['alert'], [Alert(started)]),
+            Check(refused + hath.START_WINDOW - MARGIN, started['alert'], [Alert(started)]),
+            Check(refused + hath.START_WINDOW + MARGIN, started['alert']),
+        ],
+    )
+    unanswered = counter(HATH_FAILURES, HATH_UNANSWERED, {stop: HATH_CONTACT_RATE}, until)
+    lost = stop + window + unreachable_hold
+    yield Case(
+        'HathServerUnreachable: the network answers no call',
+        [reporting(), contacts(stop), answered(), unanswered],
+        [
+            Check(lost - 2 * MARGIN, unreachable['alert']),
+            Check(lost + 2 * MARGIN, unreachable['alert'], [Alert(unreachable)]),
+            Check(until, offline['alert']),
+        ],
+    )
+    yield Case(
+        'HathOffline: the contacts stop, and the network refuses the calls',
+        [
+            reporting(),
+            contacts(stop),
+            answered(),
+            counter(HATH_FAILURES, HATH_REFUSED, {stop: HATH_CONTACT_RATE}, until),
+        ],
+        [
+            Check(gone - 2 * MARGIN, offline['alert']),
+            Check(gone + 2 * MARGIN, offline['alert'], [Alert(offline)]),
+            Check(until, unreachable['alert']),
+        ],
+    )
+    yield Case(
+        'HathServerUnreachable: no contact has a series, and calls go unanswered',
+        [reporting(), counter(HATH_FAILURES, HATH_UNANSWERED, {zero: HATH_CONTACT_RATE}, until)],
+        [
+            Check(unreachable_hold - MARGIN, unreachable['alert']),
+            Check(unreachable_hold + 2 * MARGIN, unreachable['alert'], [Alert(unreachable)]),
+        ],
+    )
+    idle = stop + hath.TRAFFIC_WINDOW
+    yield Case(
+        'HathNoTraffic: the requests stop',
+        [reporting(), contacts(), answered(stop)],
+        [
+            Check(idle - 2 * MARGIN, traffic['alert']),
+            Check(idle + 2 * MARGIN, traffic['alert'], [Alert(traffic)]),
+        ],
+    )
+    yield Case(
+        'HathNoTraffic: the requests answered 200 stop, and refused ones go on',
+        [
+            reporting(),
+            contacts(),
+            answered(stop),
+            counter(HATH_REQUESTS, HATH_FORBIDDEN, {zero: HATH_REQUEST_RATE}, until),
+        ],
+        [
+            Check(idle - 2 * MARGIN, traffic['alert']),
+            Check(idle + 2 * MARGIN, traffic['alert'], [Alert(traffic)]),
+        ],
+    )
+    # The exporter reports through its first window but for an absence
+    # `ScrapeTargetDown` leaves unreported.
+    read = hath.TRAFFIC_WINDOW - TARGET_DOWN_PENDING
+    yield Case(
+        "HathNoTraffic: no request has a series, through the exporter's first window and after it",
+        [reporting(), contacts()],
+        [Check(read - MARGIN, traffic['alert']), Check(read + MARGIN, traffic['alert'], [Alert(traffic)])],
+    )
+    restart, away = _minutes(60), _minutes(2)
+    back = restart + away
+    later = restart + hath.TRAFFIC_WINDOW + _minutes(10)
+    yield Case(
+        'HathNoTraffic: the requests stop, and the exporter restarts while it fires',
+        [
+            series('up', HATH_TARGET, {zero: 1, restart: STALE}, later),
+            served(HATH_CONTACTS, HATH_TARGET, {zero: HATH_CONTACT_RATE}, (zero, restart), later),
+            served(HATH_REQUESTS, HATH_ANSWERED, {zero: HATH_REQUEST_RATE, stop: 0}, (zero, restart), later),
+            series('up', HATH_RESTARTED, {back: 1}, later),
+            served(HATH_CONTACTS, HATH_RESTARTED, {back: HATH_CONTACT_RATE}, (back, None), later),
+        ],
+        [
+            Check(idle - 2 * MARGIN, traffic['alert']),
+            *(
+                Check(at, traffic['alert'], [Alert(traffic)])
+                for at in (idle + 2 * MARGIN, restart + away / 2, restart + hath.TRAFFIC_WINDOW + away / 2, later)
+            ),
+        ],
+    )
+    gone_from, gone_until = _minutes(30), _minutes(66)
+    contact, request = gone_until + _minutes(1), gone_until + _minutes(6)
+    yield Case(
+        'HathNoTraffic: the exporter is away for longer than a restart, and the client serves throughout',
+        [
+            series('up', HATH_TARGET, {zero: 1, gone_from: STALE}, later),
+            served(HATH_CONTACTS, HATH_TARGET, {zero: HATH_CONTACT_RATE}, (zero, gone_from), later),
+            served(
+                HATH_REQUESTS,
+                HATH_ANSWERED,
+                {zero: HATH_REQUEST_RATE, gone_from - _minutes(5): 0},
+                (zero, gone_from),
+                later,
+            ),
+            series('up', HATH_RESTARTED, {gone_until: 1}, later),
+            served(HATH_CONTACTS, HATH_RESTARTED, {contact: HATH_CONTACT_RATE}, (contact, None), later),
+            served(
+                HATH_REQUESTS, {**HATH_ANSWERED, **HATH_RESTARTED}, {request: HATH_REQUEST_RATE}, (request, None), later
+            ),
+        ],
+        quiet(contact + MARGIN, request - MARGIN, request + MARGIN, later),
+    )
+
+
 #: The scheduled-job family's group, by the name the program declares it under.
 SCHEDULED_JOBS_GROUP = 'scheduled-jobs'
 
@@ -2897,6 +3112,7 @@ FAMILIES: Mapping[str, Family] = {
     'load-classes': Family(load_classes),
     'apiserver': Family(api_server),
     authelia.METRICS.job: scraped_family(_portal),
+    hath.METRICS.job: scraped_family(_hath),
 }
 
 

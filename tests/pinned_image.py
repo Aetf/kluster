@@ -124,6 +124,7 @@ DEPLOYED = (
     'etcd-verify-bucket',
     'exim',
     'hath',
+    'hath-exporter',
     'immich-database',
     'immich-server',
     'jellyfin',

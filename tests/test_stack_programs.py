@@ -534,6 +534,7 @@ APPS_WORKLOAD_PINS = (
     'static-site',
     'static-site-git-sync',
     'hath',
+    'hath-exporter',
     'device-relay',
     'golinks',
     'emailproxy',
