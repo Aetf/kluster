@@ -5,9 +5,10 @@
 of the SDK, its generated `Args` and output types running to tens of
 megabytes. A tree whose components declare
 the operator's kinds through those classes makes basedpyright evaluate them,
-and under `HEAP_MB` (`kluster.scripts.typecheck`, 7168 MiB) that run empties
-its type cache dozens of times, which the gate refuses; it runs clean under a
-heap of 9 to 10 GiB, a need every type check would carry, CI's included.
+which has not been shown to fit under `HEAP_MB` (`kluster.scripts.typecheck`):
+measured under a smaller heap than that, the run emptied its type cache dozens
+of times, which the gate refuses, and it ran clean under 9 to 10 GiB, a need
+every type check would carry, CI's included.
 What the classes would check is thin besides: basedpyright reads the
 parameter types of the nested `Args` as unknown, so it holds a spec's field
 names and not their values.

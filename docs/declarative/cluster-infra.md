@@ -750,8 +750,8 @@ where a definition carries two spellings of one field, as the
 definitions of the VictoriaMetrics operator do, the bundle keeps the one
 without an underscore (`update_crds.spellings`). The operator's kinds
 are still the exception in the components: their classes import, but a
-type check of a tree that evaluates them needs a far larger heap than
-the gate's, so the monitoring component declares them untyped, in a
+type check of a tree that evaluates them has not been shown to fit under
+the gate's heap, so the monitoring component declares them untyped, in a
 layer of its own that goes once such a check fits
 (`components.monitoring.operator_objects`).
 A chart pin carries where the chart is served and its version — with the

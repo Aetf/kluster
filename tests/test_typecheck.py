@@ -17,6 +17,7 @@ take that share out with `--max-semi-space-size=1`.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -76,6 +77,23 @@ def test_a_clean_run_that_emptied_its_cache_fails(
     assert typecheck.check(checker(*lines), os.environ) == typecheck.EVICTED
     assert capsys.readouterr().out.splitlines() == list(lines)
     assert 'emptied its type cache 2 times,' in caplog.text
+
+
+def test_a_run_logs_the_peak_resident_memory_of_the_check() -> None:
+    """The peak is the check's: a stand-in holding `held` MiB peaks above it, and not far above it.
+
+    `main` runs in an interpreter of its own, as the gate runs it: the peak
+    Linux reports for the check also counts the peak of the process it was
+    started from, which a test process would set (`check`).
+    """
+    held = 256
+    holder = (sys.executable, '-c', f'held = b"x" * ({held} << 20)')
+    program = f'from kluster.scripts import typecheck as t; t.COMMAND = {holder!r}; raise SystemExit(t.main([]))'
+    run = process_sessions.run([sys.executable, '-c', program], timeout=STOP_LOSS, text=True)
+    assert run.returncode == 0, run.stdout + run.stderr
+    peak = re.search(r'peaked at (\d+) MiB resident', run.stderr)
+    assert peak, run.stderr
+    assert held <= int(peak[1]) < held + 128
 
 
 def test_a_failed_run_that_emptied_its_cache_keeps_the_checks_status(caplog: pytest.LogCaptureFixture) -> None:
