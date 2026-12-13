@@ -29,6 +29,10 @@ its census as a parameter rather than reaching for it.
     upstream NXDOMAIN reaches a stub that would cache it for the whole name.
 -   **A blocking rule keeps the subtree form, `||host^`**, and names the one
     client it applies to.
+-   **A name is answered by one block.** The blocks are derived from
+    different censuses, so the rendering is the one place their names meet,
+    and a name that rows of a second block answer too is refused there,
+    whether or not the answers agree (dns.md §3).
 
 **A rewrite answers with an address, or with a name on the device plane.** That
 is `Rewrite.answer`'s type and its construction check, not a convention anyone
@@ -56,7 +60,6 @@ __all__ = (
     'Blocklist',
     'Rewrite',
     'RuleBlock',
-    'UnusableRow',
     'blocklist_clients',
     'gateway_rewrites',
     'legacy_vhost_rewrites',
@@ -82,10 +85,6 @@ _NAME = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9
 _CLIENT_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
 
 
-class UnusableRow(ValueError):
-    """A row that would render as a rule matching something else, or nothing at all."""
-
-
 @dataclass(frozen=True)
 class Rewrite:
     """One name, and what a client resolving it through an instance is answered with."""
@@ -96,11 +95,11 @@ class Rewrite:
 
     def __post_init__(self) -> None:
         if not _NAME.fullmatch(self.domain):
-            raise UnusableRow(f'{self.domain!r} is not a name a rule can match')
+            raise ValueError(f'{self.domain!r} is not a name a rule can match')
         if isinstance(self.answer, str) and not (
             _NAME.fullmatch(self.answer) and self.answer.endswith(f'.{DEVICE_PLANE_ZONE}')
         ):
-            raise UnusableRow(
+            raise ValueError(
                 f'{self.domain} would answer with {self.answer!r}, which is not a name under {DEVICE_PLANE_ZONE}: '
                 "an instance resolves a CNAME's target upstream, and only the gateway's resolver answers the "
                 'device plane'
@@ -126,12 +125,12 @@ class Blocklist:
 
     def __post_init__(self) -> None:
         if not _CLIENT_NAME.fullmatch(self.client['name']):
-            raise UnusableRow(f'client name {self.client["name"]!r} is not a bare token `$client=` takes unquoted')
+            raise ValueError(f'client name {self.client["name"]!r} is not a bare token `$client=` takes unquoted')
         if not self.hosts:
-            raise UnusableRow(f'the blocklist for {self.client["name"]} holds no host')
+            raise ValueError(f'the blocklist for {self.client["name"]} holds no host')
         for host in self.hosts:
             if not _NAME.fullmatch(host):
-                raise UnusableRow(f'{host!r} is not a name a rule can match')
+                raise ValueError(f'{host!r} is not a name a rule can match')
 
 
 @dataclass(frozen=True)
@@ -143,20 +142,29 @@ class RuleBlock:
 
     def __post_init__(self) -> None:
         if '\n' in self.source or '\r' in self.source:
-            raise UnusableRow(f'the source {self.source!r} would render as more than one line')
+            raise ValueError(f'the source {self.source!r} would render as more than one line')
 
 
 def user_rules(blocks: Iterable[RuleBlock]) -> tuple[str, ...]:
     """The whole list, in a fixed order: the header, then each block under a `!` comment naming its source.
 
     Every rendering rule in the module docstring is applied here and only here,
-    so the same rows render the same list on every run.
+    so the same rows render the same list on every run. A rewrite whose name a
+    row of an earlier block answers is refused, naming it and both blocks; rows
+    of one block may share a name, as a name's two address families do.
     """
     rendered = [HEADER]
-    for block in blocks:
+    answered: dict[str, tuple[int, str]] = {}
+    for position, block in enumerate(blocks):
         rendered.append(f'! {block.source}')
         for row in block.rows:
             if isinstance(row, Rewrite):
+                first, source = answered.setdefault(row.domain, (position, block.source))
+                if first != position:
+                    raise ValueError(
+                        f'{row.domain} is answered by two blocks, {source!r} and {block.source!r}: '
+                        'a name has one source'
+                    )
                 rendered.append(f'|{row.domain}^$dnsrewrite=NOERROR;{row.record_type};{row.answer}')
             else:
                 rendered.extend(f'||{host}^$client={row.client["name"]}' for host in row.hosts)
