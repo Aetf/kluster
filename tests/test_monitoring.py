@@ -99,7 +99,11 @@ from kluster.lib.k8s import (
     sealed_ciphertext,
 )
 from kluster.lib.monitoring import readings
-from kluster.lib.monitoring.jobs import LOG_AGENT_JOB, LOG_STORE_JOB
+from kluster.lib.monitoring.jobs import (
+    LOG_AGENT_JOB,
+    LOG_STORE_JOB,
+    SERIES_BRIDGE,
+)
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
 from kluster.lib.state_backend import settings as backend_settings
 from kluster.lib.versions import ImagePin, versions
@@ -1282,13 +1286,18 @@ def test_the_node_exporters_series_are_labeled_with_the_node_they_are_read_on(ap
 def test_each_reading_is_recorded_once_under_its_name_and_the_window_it_computes_over(
     applied: Run,
 ) -> None:
-    """The window a record's name carries is the range of every range selector and subquery of its expression."""
+    """The window a record's name carries is the range of every range selector and subquery of its expression.
+
+    The bridge a series of kube-state-metrics is read through at a moment
+    (`jobs.bridged`) is the one other range, which a reading over any window
+    reads that series' value through.
+    """
     records = _declared_records(applied)
 
     assert records == {reading.record: reading.expr for reading in readings.READINGS}
     for reading in readings.READINGS:
         assert reading.record.startswith(f'{readings.RECORD_PREFIX}:{reading.name}:'), reading.record
-        assert _ranges(reading.expr) == {reading.window}, reading.record
+        assert _ranges(reading.expr) - {SERIES_BRIDGE} == {reading.window}, reading.record
 
 
 def test_every_reading_selects_this_clusters_series_of_one_job(applied: Run) -> None:
@@ -1468,6 +1477,11 @@ def _dashboard(run: Run) -> dict[str, Any]:
     return json.loads(declared.inputs['data'][dashboard.FILE])
 
 
+def _series(expr: str) -> set[tuple[str, frozenset[str] | None]]:
+    """The series an expression reads, by metric and job, whatever range it reads each over."""
+    return {(selector.metric, selector.jobs) for selector in selectors(expr)}
+
+
 def _offset(expr: str) -> str:
     """A panel's query as Grafana sends it, the offset variable and the panel's step at durations."""
     return expr.replace('$__interval', '1m').replace(f'${dashboard.OFFSET_VARIABLE}', '1d')
@@ -1510,8 +1524,8 @@ def test_every_reading_has_a_panel_computing_it_and_an_earlier_period_from_the_h
         now, earlier = panel['targets']
         computed = reading.expr if reading.inputs_kept else reading.record
         assert {panel['datasource']['uid'], now['datasource']['uid'], earlier['datasource']['uid']} == {history}
-        assert set(selectors(now['expr'])) == set(selectors(computed)), reading.record
-        assert set(selectors(_offset(earlier['expr']))) == set(selectors(computed)), reading.record
+        assert _series(now['expr']) == _series(computed), reading.record
+        assert _series(_offset(earlier['expr'])) == _series(computed), reading.record
         assert f'offset ${dashboard.OFFSET_VARIABLE}' in earlier['expr'], reading.record
         shown = set(re.findall(r'"node", "([^"]+)"', now['expr']))
         assert shown == (set(conventions.CLOUD_NODES) if 'node' in reading.per else set()), reading.record
@@ -1541,27 +1555,42 @@ def _family(declared: Sequence[Mapping[str, Any]]) -> tuple[list[Mapping[str, An
 @pytest.mark.parametrize(
     ('expr', 'expected'),
     [
-        ('increase(a_total[15m]) > 0', (Selector('a_total', None),)),
+        ('increase(a_total[15m]) > 0', (Selector('a_total', None, dt.timedelta(minutes=15)),)),
         ('vector(1)', ()),
         (
             'time() - max by (namespace, name) (a_seconds{class="daily"}) > 36h',
-            (Selector('a_seconds', None),),
+            (Selector('a_seconds', None, None),),
         ),
         (
             'sum(rate(a_total{job="x"}[5m])) by (instance) / on(instance) group_left(node) b_info',
-            (Selector('a_total', frozenset({'x'})), Selector('b_info', None)),
+            (Selector('a_total', frozenset({'x'}), dt.timedelta(minutes=5)), Selector('b_info', None, None)),
         ),
         (
             'a offset 1h30m or b{namespace="n", job=~"x|y-z"} unless absent(c) > bool 0',
-            (Selector('a', None), Selector('b', frozenset({'x', 'y-z'})), Selector('c', None)),
+            (Selector('a', None, None), Selector('b', frozenset({'x', 'y-z'}), None), Selector('c', None, None)),
         ),
-        ('max without (cpu) (a) > 0', (Selector('a', None),)),
-        ('max_over_time((a > 0)[1h:5m])', (Selector('a', None),)),
-        ('a * on() group_left b', (Selector('a', None), Selector('b', None))),
+        ('max without (cpu) (a) > 0', (Selector('a', None, None),)),
+        (
+            'max_over_time((a > 0)[1h:5m]) and last_over_time(b[5m] offset 1h) and c',
+            (
+                Selector('a', None, dt.timedelta(hours=1)),
+                Selector('b', None, dt.timedelta(minutes=5)),
+                Selector('c', None, None),
+            ),
+        ),
+        (
+            'max_over_time(last_over_time(a[5m])[1h:5m]) + b',
+            (Selector('a', None, dt.timedelta(minutes=5)), Selector('b', None, None)),
+        ),
+        ('a * on() group_left b', (Selector('a', None, None), Selector('b', None, None))),
     ],
 )
 def test_the_reader_finds_each_selector_and_nothing_else(expr: str, expected: tuple[Selector, ...]) -> None:
-    """Functions, aggregations, keywords, grouping labels, durations and label values select nothing."""
+    """Functions, aggregations, keywords, grouping labels, durations and label values select nothing.
+
+    A selector is read over the range of its range selector or of the
+    innermost subquery that holds it, and at an instant outside both.
+    """
     assert selectors(expr) == expected
 
 
@@ -1631,6 +1660,29 @@ def test_an_imported_series_is_read_from_no_scrape_job() -> None:
     for namespace, metrics in oci_pull.METRICS.items():
         for metric in metrics:
             assert inputs(f'{namespace}_{metric} > 0', _scrape_jobs()) == frozenset(), metric
+
+
+@pytest.mark.parametrize(
+    ('expr', 'records'),
+    [
+        ('max by (node) (kube_node_info) == 0', {}),
+        ('kube_node_info{job="kube-state-metrics"} offset 10m > 0', {}),
+        ('max_over_time(kube_node_info[1m]) == 0', {}),
+        ('last_over_time((kube_node_info == 0)[1m:30s])', {}),
+        ('kluster:a:5m > 0', {'kluster:a:5m': 'max_over_time(kube_node_info[5m]) or 0 * count(kube_node_info)'}),
+    ],
+)
+def test_a_series_of_kube_state_metrics_read_over_less_than_an_unreported_gap_is_refused(
+    expr: str, records: Mapping[str, str]
+) -> None:
+    """A gap in kube-state-metrics' series goes unreported for `TARGET_DOWN_PENDING`, and a rule reads one over at least that.
+
+    Its series is told by the job it is read from, by its `job` or by the
+    job's exports, and an alert over a reading is held to what the reading
+    reads.
+    """
+    with pytest.raises(ValueError, match=re.escape("'kube_node_info'")):
+        _ = inputs(expr, _scrape_jobs(), records)
 
 
 def test_every_job_an_alerting_rule_reads_has_a_target_alert_and_no_other_job_has_one(

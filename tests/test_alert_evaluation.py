@@ -84,7 +84,6 @@ from kluster.components.monitoring.rules import (
     KUBECONFIG_COPY,
     SCRAPER_DOWN,
     SERVER_LABEL,
-    TARGET_DOWN_PENDING,
     RuleGroup,
     rule_group_spec,
     scheduled_job_rules,
@@ -105,6 +104,7 @@ from kluster.lib.monitoring.jobs import (
     LOG_STORE_JOB,
     NODE_EXPORTER_JOB,
     SCRAPE_INTERVAL,
+    TARGET_DOWN_PENDING,
 )
 from kluster.lib.monitoring.selectors import JOB_LABEL
 from kluster.lib.versions import CHART
@@ -163,6 +163,15 @@ TARGET_DOWN = target_down('a-job').alert
 
 #: The labels every series kube-state-metrics publishes carries beside its own.
 KSM = {JOB_LABEL: KUBE_STATE_METRICS_JOB, 'instance': '10.0.0.1:8080'}
+
+#: The target kube-state-metrics' series carry once it has moved to a new pod.
+MOVED = {**KSM, 'instance': '10.0.0.2:8080'}
+
+#: A restart of kube-state-metrics as vmagent records it, about as long as one
+#: takes on the cluster: a scrape that fails writes a stale marker on every
+#: series the last one held, and no series has a sample again until it serves,
+#: this long after.
+RESTART = dt.timedelta(minutes=2)
 
 #: How far to either side of a threshold a check looks: past an evaluation
 #: interval and a scrape interval both, so a check never lands on the step at
@@ -511,13 +520,25 @@ def alert_channel(group: Group) -> Iterator[Case]:
 # -- nodes --------------------------------------------------------------------------
 
 
-def _node(node: str, ready: Mapping[dt.timedelta, bool], until: dt.timedelta, publisher: Labels = KSM) -> list[Series]:
-    """kube-state-metrics' Ready condition of `node`, one series per status, each 1 where it holds, as `publisher` scrapes it."""
-    statuses = {
+def _node(
+    node: str,
+    ready: Mapping[dt.timedelta, bool],
+    until: dt.timedelta,
+    publisher: Labels = KSM,
+    stops: dt.timedelta | None = None,
+) -> list[Series]:
+    """kube-state-metrics' Ready condition of `node`, one series per status, each 1 where it holds, as `publisher` scrapes it.
+
+    Where `stops` is given, each series gets a stale marker there and no sample after it.
+    """
+    statuses: dict[str, dict[dt.timedelta, Point]] = {
         'true': {time: float(state) for time, state in ready.items()},
         'false': {time: float(not state) for time, state in ready.items()},
         'unknown': dict.fromkeys(ready, 0.0),
     }
+    if stops is not None:
+        for points in statuses.values():
+            points[stops] = STALE
     return [
         series(
             'kube_node_status_condition',
@@ -536,7 +557,9 @@ def nodes(group: Group) -> Iterator[Case]:
     intervals rather than by the rule, so it holds the floor of whatever `for`
     the rule declares. A node is one alert whatever reports it: a restart of
     kube-state-metrics leaves its series under a new `instance`, beside the
-    old, and the alert carries the node alone.
+    old, and the alert carries the node alone. A restart of it inside the
+    hold delays the alert by nothing, and one while the alert fires leaves it
+    firing through the gap in its series.
     """
     rule = group.rule('NodeNotReady')
     pending = _pending(rule)
@@ -573,6 +596,25 @@ def nodes(group: Group) -> Iterator[Case]:
         [*_node('node-a', {start: True, down: False, down + pending - MARGIN: True}, until), *ready],
         [Check(down + pending - 2 * MARGIN, rule['alert']), Check(down + pending + MARGIN, rule['alert'])],
     )
+    inside = down + pending / 2
+    firing = down + pending + 2 * MARGIN
+    again = {**KSM, 'instance': '10.0.0.3:8080'}
+    yield Case(
+        'kube-state-metrics moves to a new pod inside the hold of a node not ready, and again while it fires',
+        [
+            *_node('node-a', {start: True, down: False}, until, stops=inside),
+            *_node('node-a', {inside + RESTART: False}, until, MOVED, stops=firing),
+            *_node('node-a', {firing + RESTART: False}, until, again),
+        ],
+        [
+            Check(down + pending - MARGIN, rule['alert']),
+            Check(down + pending + MARGIN, rule['alert'], [Alert(rule, {'node': 'node-a'})]),
+            *(
+                Check(firing + EVALUATION_INTERVAL * k, rule['alert'], [Alert(rule, {'node': 'node-a'})])
+                for k in range((RESTART + 2 * SCRAPE_INTERVAL) // EVALUATION_INTERVAL + 1)
+            ),
+        ],
+    )
     # A Ready status wrong for two scrapes is read for at most two scrapes and
     # an evaluation, which no `for` worth declaring fires inside.
     blip = 2 * SCRAPE_INTERVAL
@@ -587,9 +629,6 @@ def nodes(group: Group) -> Iterator[Case]:
 
 
 # -- workloads ----------------------------------------------------------------------
-
-#: The target kube-state-metrics' series carry once it has moved to a new pod.
-MOVED = {**KSM, 'instance': '10.0.0.2:8080'}
 
 #: The container every pod of the workload family's cases runs.
 CONTAINER = 'server'
@@ -739,16 +778,26 @@ def _replicas(
     ready: Mapping[dt.timedelta, Point],
     until: dt.timedelta,
     created: dt.timedelta = dt.timedelta(0),
+    publisher: Labels = KSM,
+    stops: dt.timedelta | None = None,
 ) -> list[Series]:
-    """kube-state-metrics' replicas of the workload `name` of `kind`, in the namespace `app`: those it asks for from `created`, and those ready."""
+    """kube-state-metrics' replicas of the workload `name` of `kind`, in the namespace `app`: those it asks for from `created`, and those ready.
+
+    `publisher` is the target that scrapes them. Where `stops` is given, each
+    series gets a stale marker there and no sample after it.
+    """
     metrics = {
         'deployment': ('kube_deployment_spec_replicas', 'kube_deployment_status_replicas_ready'),
         'statefulset': ('kube_statefulset_replicas', 'kube_statefulset_status_replicas_ready'),
         'daemonset': ('kube_daemonset_status_desired_number_scheduled', 'kube_daemonset_status_number_ready'),
     }
-    labels = {'namespace': 'app', kind: name, **KSM}
+    labels = {'namespace': 'app', kind: name, **publisher}
     wanted, held = metrics[kind]
-    return [series(wanted, labels, {created: asked}, until), series(held, labels, ready, until)]
+    published: list[tuple[str, dict[dt.timedelta, Point]]] = [(wanted, {created: asked}), (held, dict(ready))]
+    if stops is not None:
+        for _, points in published:
+            points[stops] = STALE
+    return [series(metric, labels, points, until) for metric, points in published]
 
 
 def workloads(group: Group) -> Iterator[Case]:
@@ -757,7 +806,10 @@ def workloads(group: Group) -> Iterator[Case]:
     Where an expression reads more than one series, the case holds what the
     join or the difference decides: a pod recreated under its name and a
     move of kube-state-metrics for the restarts, and an OOM kill followed by
-    a termination of another reason for the kills.
+    a termination of another reason for the kills. A move of
+    kube-state-metrics while a workload is short leaves its alert firing
+    through the gap, and through the window's start passing over the gap a
+    window later.
     """
     start = dt.timedelta(0)
     hour = dt.timedelta(hours=1)
@@ -853,6 +905,22 @@ def workloads(group: Group) -> Iterator[Case]:
                     ({}, 0),
                 ],
             ),
+        ],
+    )
+    moves = down + held + 2 * MARGIN
+    back = moves + RESTART
+    until = back + held + 2 * MARGIN
+    db = [Alert(short, {'namespace': 'app', 'statefulset': 'db'})]
+    gap = range((RESTART + 2 * SCRAPE_INTERVAL) // EVALUATION_INTERVAL + 1)
+    yield Case(
+        'kube-state-metrics moves to a new pod while a StatefulSet stays short',
+        [
+            *_replicas('statefulset', 'db', 1, {start: 1, down: 0}, until, stops=moves),
+            *_replicas('statefulset', 'db', 1, {back: 0}, until, back, MOVED),
+        ],
+        [
+            Check(down + held + MARGIN, short['alert'], db),
+            *(Check(at + EVALUATION_INTERVAL * k, short['alert'], db) for at in (moves, moves + held) for k in gap),
         ],
     )
     # A Deployment created inside the window, short from its first sample as
@@ -1178,8 +1246,10 @@ def backup_freshness(group: Group) -> Iterator[Case]:
     throughout, which the rule keeps apart from it by kind. Every class's
     backups are written in every case, the classes apart from the case's own
     backing up throughout, so a rule that read another class's would fire on
-    them.
+    them. A move of kube-state-metrics leaves a stale backup's alert firing
+    through the gap in its series (`_backups_restarted`).
     """
+    yield from _backups_restarted(group)
     for retention in conventions.RETENTION_CLASSES:
         rule = group.rule('BackupStale', **{CLASS_LABEL: retention.name})
         age = conventions.max_age(retention.period)
@@ -1228,6 +1298,53 @@ def backup_freshness(group: Group) -> Iterator[Case]:
             BACKUP_CLOCK,
             evaluation=BACKUP_CLOCK,
         )
+
+
+#: The run of the backup-freshness family that restarts kube-state-metrics,
+#: whose case is evaluated at the evaluation interval rather than on
+#: `BACKUP_CLOCK`, which cannot spell a restart.
+BACKUPS_RESTARTED = 'kube-state-metrics restarts'
+
+
+def _backups_restarted(group: Group) -> Iterator[Case]:
+    """kube-state-metrics moving to a new pod while a source's last sync and a store's creation are past the class's age.
+
+    The case runs for minutes, so each time is written older than the class's
+    `max_age` at the case's start, and the alert fires from the first
+    evaluation on.
+    """
+    retention = conventions.RETENTION_CLASSES[0]
+    rule = group.rule('BackupStale', **{CLASS_LABEL: retention.name})
+    old = timestamp(-conventions.max_age(retention.period) - dt.timedelta(hours=1))
+    start = dt.timedelta(0)
+    moves = _minutes(5)
+    back = moves + RESTART
+    until = back + _minutes(5)
+
+    def published(publisher: Labels, points: Mapping[dt.timedelta, Point]) -> list[Series]:
+        source = {'namespace': 'app', 'name': 'synced', CLASS_LABEL: retention.name, **REPLICATION_SOURCE, **publisher}
+        store = {'namespace': 'app', 'name': 'never', CLASS_LABEL: retention.name, **OBJECT_STORE, **publisher}
+        return [
+            series(BACKUP_SYNC_TIME, source, points, until),
+            series(BASE_BACKUP_STORE_CREATED, store, points, until),
+        ]
+
+    stale = [
+        Alert(rule, {'namespace': 'app', 'name': 'synced', KIND_LABEL: 'ReplicationSource'}),
+        Alert(rule, {'namespace': 'app', 'name': 'never', KIND_LABEL: 'ObjectStore'}),
+    ]
+    yield Case(
+        f'{retention.name}: kube-state-metrics moves to a new pod while a source and a store are stale',
+        [*published(KSM, {start: old, moves: STALE}), *published(MOVED, {back: old})],
+        [
+            Check(MARGIN, rule['alert'], stale),
+            *(
+                Check(moves + EVALUATION_INTERVAL * k, rule['alert'], stale)
+                for k in range((RESTART + 2 * SCRAPE_INTERVAL) // EVALUATION_INTERVAL + 1)
+            ),
+        ],
+        part=BACKUPS_RESTARTED,
+    )
 
 
 # -- certificates -------------------------------------------------------------------
@@ -1516,12 +1633,6 @@ MARGIN_STEPS = 2
 RUN_STEPS = 3
 
 SECOND = dt.timedelta(seconds=1)
-
-#: A restart of kube-state-metrics as vmagent records it, about as long as one
-#: takes on the cluster: a scrape that fails writes a stale marker on every
-#: series the last one held, and no series has a sample again until it serves,
-#: this long after.
-RESTART = _minutes(2)
 
 #: The row whose cases restart kube-state-metrics (`RESTART_CASES`). Every
 #: row's rules read a gap the same way, and a restart takes minutes, which the
@@ -2508,15 +2619,32 @@ def _phase(
 
 
 def _scheduled(
-    name: str, points: Mapping[dt.timedelta, Point], until: dt.timedelta, namespace: str = 'blog'
+    name: str,
+    points: Mapping[dt.timedelta, float],
+    until: dt.timedelta,
+    namespace: str = 'blog',
+    publisher: Labels = KSM,
+    stops: dt.timedelta | None = None,
+    uid: str | None = None,
 ) -> list[Series]:
-    """kube-state-metrics' series of a pod's `PodScheduled` condition, one per status: `points` are the true one's."""
-    labels = {JOB_LABEL: KUBE_STATE_METRICS_JOB, 'namespace': namespace, 'pod': name, 'uid': f'uid-{name}'}
-    unscheduled = {at: 1 - point for at, point in points.items() if isinstance(point, (int, float))}
+    """kube-state-metrics' series of a pod's `PodScheduled` condition, one per status: `points` are the true one's.
+
+    `publisher` is the target that scrapes them, and `uid` the pod's, one of
+    its name by default. Where `stops` is given, each series gets a stale
+    marker there and no sample after it.
+    """
+    labels = {**publisher, 'namespace': namespace, 'pod': name, 'uid': uid or f'uid-{name}'}
+    statuses: dict[str, dict[dt.timedelta, Point]] = {
+        'true': dict[dt.timedelta, Point](points),
+        'false': {at: 1 - point for at, point in points.items()},
+        'unknown': dict.fromkeys(points, 0.0),
+    }
+    if stops is not None:
+        for status in statuses.values():
+            status[stops] = STALE
     return [
-        series('kube_pod_status_scheduled', {**labels, 'condition': 'true'}, points, until),
-        series('kube_pod_status_scheduled', {**labels, 'condition': 'false'}, unscheduled, until),
-        series('kube_pod_status_scheduled', {**labels, 'condition': 'unknown'}, dict.fromkeys(points, 0), until),
+        series('kube_pod_status_scheduled', {**labels, 'condition': condition}, status, until)
+        for condition, status in statuses.items()
     ]
 
 
@@ -2524,7 +2652,8 @@ def load_classes(group: Group) -> Iterator[Case]:
     """Two control planes, one running a workload and Envoy beside the platform, one running neither; a rollout; and the legacy cluster's.
 
     Each pod is reported by its own control group, which the readings read,
-    and by its containers' and its sandbox's, which they do not.
+    and by its containers' and its sandbox's, which they do not. A pod left
+    unscheduled is read through a move of kube-state-metrics.
     """
     until = _minutes(30)
     at = _minutes(20)
@@ -2678,6 +2807,38 @@ def load_classes(group: Group) -> Iterator[Case]:
             ),
         ],
     )
+    # kube-state-metrics moves to a new pod while a pod stays unscheduled: the
+    # pod is read through the gap, and through the window's start passing
+    # over the gap a window later, when the old pod's series is all there is
+    # to read it there by. Beside it a scheduled pod is deleted as
+    # kube-state-metrics moves and created again under its name, with another
+    # `uid`, never scheduled: it is read once a whole window of the new pod
+    # has passed, and not by the series of the pod before it.
+    window = _window('pods_unscheduled')
+    moves = _minutes(10)
+    back = moves + RESTART
+    pending = ({'namespace': 'blog', 'pod': 'blog-pending'}, 1.0)
+    again = ({'namespace': 'blog', 'pod': 'blog-1'}, 1.0)
+    yield Case(
+        'kube-state-metrics moves to a new pod while a pod stays unscheduled, and a pod is created again under its name',
+        [
+            *_scheduled('blog-pending', {start: 0}, until, stops=moves),
+            *_scheduled('blog-pending', {back: 0}, until, publisher=MOVED),
+            *_scheduled('blog-1', {start: 1}, until, stops=moves),
+            *_scheduled('blog-1', {back: 0}, until, publisher=MOVED, uid='uid-blog-1-again'),
+        ],
+        samples=[
+            Sample(
+                time,
+                group.record('pods_unscheduled'),
+                [pending, *([again] if time >= back + window else []), ({}, 0)],
+            )
+            for time in (
+                moves + EVALUATION_INTERVAL * k
+                for k in range((window + RESTART + 2 * SCRAPE_INTERVAL) // EVALUATION_INTERVAL + 1)
+            )
+        ],
+    )
     yield Case("the legacy cluster's nodes alone", _legacy([*inputs, *rollout, *scheduling]), samples=_empty(group, at))
 
 
@@ -2721,7 +2882,9 @@ class Family:
     long is split so that each run stays well inside `COMMAND_TIMEOUT`, and
     the runs are cases of their own, which the workers share. A case that
     alone would run long is evaluated on a coarser clock instead
-    (`BACKUP_CLOCK`, `_clock`), since no split shortens one case."""
+    (`BACKUP_CLOCK`, `_clock`), since no split shortens one case, and a case
+    evaluated at an interval the family's others are not is a run of its own,
+    since a run reads one interval."""
 
 
 # -- An application's scrape ---------------------------------------------------------
@@ -3097,7 +3260,7 @@ FAMILIES: Mapping[str, Family] = {
     'nodes': Family(nodes),
     'workloads': Family(workloads),
     'portal': Family(portal),
-    'backup-freshness': Family(backup_freshness),
+    'backup-freshness': Family(backup_freshness, parts=('', BACKUPS_RESTARTED)),
     'certificates': Family(certificates),
     'metrics-store': Family(metrics_store),
     'log-store': Family(log_store),

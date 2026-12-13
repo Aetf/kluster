@@ -80,6 +80,19 @@ watch instead (`IMPORTED`). A recording rule no alert reads adds no job.
 at all, and while it holds the per-job alerts hold back
 (operations.md §6.4).
 
+**Every alert reads kube-state-metrics' series over a range**, so a restart
+of it, which leaves a gap in every one of them, changes no alert's verdict:
+an alert that reads a series' value at a moment reads its last value across
+the gap (`jobs.bridged`), today `NodeNotReady`, `BackupStale`, the
+scheduled-job family and `CertificateRenewalOverdue`; an alert over a reading
+reads what the reading does, over its window and, at the window's start,
+through the same bridge. What decides a series is kube-state-metrics' is the
+job it is read from, by its `job` or by the job's `exports`, and `inputs`
+refuses an alert of `ALERT_GROUPS` that reads one at an instant or over a
+range shorter than `TARGET_DOWN_PENDING`, through the recording rules it
+reads too, so such an alert written to read one bare is refused where the
+program declares it.
+
 **Every certificate cert-manager issues is watched by
 `CertificateRenewalOverdue`** (`CERTIFICATE_RENEWAL_OVERDUE`), whatever
 program or chart declares it: kube-state-metrics publishes each
@@ -126,7 +139,14 @@ from kluster.conventions import schedule
 from kluster.conventions.alert import Playbook, Tier
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib.monitoring import readings
-from kluster.lib.monitoring.jobs import ETCD_JOB, LOG_AGENT_JOB, LOG_STORE_JOB, SCRAPE_INTERVAL
+from kluster.lib.monitoring.jobs import (
+    ETCD_JOB,
+    KUBE_STATE_METRICS_JOB,
+    LOG_AGENT_JOB,
+    LOG_STORE_JOB,
+    TARGET_DOWN_PENDING,
+    bridged,
+)
 from kluster.lib.monitoring.readings import Reading, Resource
 from kluster.lib.monitoring.selectors import JOB_LABEL, selectors
 
@@ -157,7 +177,6 @@ __all__ = (
     'SCRAPER_DOWN',
     'SERVER_LABEL',
     'SLO_ALERTS',
-    'TARGET_DOWN_PENDING',
     'TIER_LABEL',
     'AlertRule',
     'RecordingRule',
@@ -535,11 +554,14 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
     A backup is a VolSync source or a database's store, each its own series,
     and the newest of its series is its last success: for a source, its last
     sync, or its creation where it has none; for a store, its newest base
-    backup over every server name, or its creation where it has none.
+    backup over every server name, or its creation where it has none. A gap
+    in kube-state-metrics' series leaves it firing (`bridged`), and across a
+    move of kube-state-metrics `max by` reads the two pods' series of a backup
+    as one, the later of two times.
     """
     selector = f'{{{CLASS_LABEL}="{retention.name}"}}'
     last = ' or '.join(
-        f'{metric}{selector}'
+        bridged(f'{metric}{selector}')
         for metric in (BACKUP_SYNC_TIME, BACKUP_SOURCE_CREATED, BASE_BACKUP_TIME, BASE_BACKUP_STORE_CREATED)
     )
     return AlertRule(
@@ -552,58 +574,14 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
     )
 
 
-#: How long a job reports nothing before the scrape-target family's alert for
-#: it fires (`target_down`): past a single failed scrape and a restart, each a
-#: scrape interval or two. A target that leaves service discovery is marked
-#: stale, so its job is absent at the next evaluation and the alert fires this
-#: long after. A series that ends with no
-#: stale marker -- every series when vmagent stops, since it writes none on
-#: shutdown (`lib/promscrape/scrapework.go` L337-339) -- is read until its last
-#: sample is one query step old: vmalert sends each instant query with `step`
-#: set to `-datasource.queryStep`, five minutes at vmalert's default, which the
-#: stack leaves unset, and an instant query reads a bare selector over that
-#: step (`app/vmalert/datasource/init.go` L52, `app/vmselect/promql/rollup.go`
-#: L719-755, at VictoriaMetrics v1.150.0). So `ScraperDown` fires about ten
-#: minutes after vmagent stops. The jobs' last samples lie within one scrape
-#: interval of one another, so its condition holds the per-job alerts back
-#: long before any of them has waited this long. A test holds it above two
-#: scrape intervals and an evaluation.
-TARGET_DOWN_PENDING = dt.timedelta(minutes=5)
-
-#: How far back a rule reads each of kube-state-metrics' series, so that a
-#: gap in them leaves its verdict standing:
-#: `TARGET_DOWN_PENDING` and a scrape interval. A scrape of
-#: kube-state-metrics that fails, as each scrape does while it restarts,
-#: writes a stale marker on every series its last scrape held
-#: (`lib/promscrape/scrapework.go` L615-618 at VictoriaMetrics v1.150.0), and a
-#: bare selector reads none of them from the marker until the next scrape that
-#: succeeds; read so, a rule's hold would start over at every restart, and an
-#: alert that holds no `for` would resolve and fire again. `last_over_time`
-#: drops the markers and reads the last value before them (`dropStaleNaNs` in
-#: `app/vmselect/promql/eval.go` at v1.150.0). A longer gap is the
-#: scrape-target family's: one that begins with a failed scrape is
-#: `ScrapeTargetDown`'s, which fires as the window closes, since its hold
-#: starts at the first failed scrape, a scrape interval after the last sample;
-#: one where vmagent stopped, which writes no marker, is `ScraperDown`'s, about
-#: ten minutes after it, and the rules' alerts resolve in between. The window
-#: delays nothing the series say, since the value read is the newest one, so a
-#: success clears a job's failed alert at the scrape that publishes it; an
-#: object deleted for good is read for this long after its last sample, and
-#: then not at all. A restart that moves kube-state-metrics to a new pod
-#: changes the target's `instance`, so for the window the old series is read
-#: beside the new; each rule aggregates by the object's own labels, which
-#: reads them as one.
-_SERIES_BRIDGE = TARGET_DOWN_PENDING + SCRAPE_INTERVAL
-
 #: The labels kube-state-metrics publishes a CronJob's series under, which a
 #: job's alerts keep: they tell apart two jobs whose alerts share a name.
 _JOB_LABELS = 'namespace, cronjob'
 
 
-def _bridged(metric: str, job: ScheduledJob) -> str:
-    """The job's CronJob's series `metric`, read across a gap in kube-state-metrics' series (`_SERIES_BRIDGE`)."""
-    selector = f'namespace="{job.namespace}", cronjob="{job.cronjob}"'
-    return f'last_over_time({metric}{{{selector}}}[{conventions.duration(_SERIES_BRIDGE)}])'
+def _cronjob_series(metric: str, job: ScheduledJob) -> str:
+    """The job's CronJob's series `metric`, read across a gap in kube-state-metrics' series (`bridged`)."""
+    return bridged(f'{metric}{{namespace="{job.namespace}", cronjob="{job.cronjob}"}}')
 
 
 def _last_success(job: ScheduledJob) -> str:
@@ -617,7 +595,7 @@ def _last_success(job: ScheduledJob) -> str:
     """
     return (
         f'max by ({_JOB_LABELS}) ('
-        f'{_bridged("kube_cronjob_status_last_successful_time", job)} or {_bridged("kube_cronjob_created", job)})'
+        f'{_cronjob_series("kube_cronjob_status_last_successful_time", job)} or {_cronjob_series("kube_cronjob_created", job)})'
     )
 
 
@@ -626,7 +604,7 @@ def stale(job: ScheduledJob) -> AlertRule:
 
     It also reports a job that is no longer scheduled at all, suspended or
     with its controller stopped, since no success follows. A gap in
-    kube-state-metrics' series leaves it firing (`_SERIES_BRIDGE`).
+    kube-state-metrics' series leaves it firing (`bridged`).
     """
     return AlertRule(
         alert=f'{job.alert}Stale',
@@ -644,13 +622,13 @@ def failed(job: ScheduledJob) -> AlertRule:
     deadline, and one that does not has been cut off by then, so the alert
     reports a failed run within its deadline rather than after one and a half
     periods. It resolves when a later run succeeds. A gap in
-    kube-state-metrics' series leaves the hold running (`_SERIES_BRIDGE`), so
+    kube-state-metrics' series leaves the hold running (`bridged`), so
     a restart of it inside the deadline delays the alert by nothing.
     """
     return AlertRule(
         alert=f'{job.alert}Failed',
         expr=(
-            f'max by ({_JOB_LABELS}) ({_bridged("kube_cronjob_status_last_schedule_time", job)}) > {_last_success(job)}'
+            f'max by ({_JOB_LABELS}) ({_cronjob_series("kube_cronjob_status_last_schedule_time", job)}) > {_last_success(job)}'
         ),
         tier=Tier.ROUTINE,
         summary=f"{job.cronjob}'s last run failed",
@@ -693,13 +671,13 @@ CERTIFICATE_NOT_READY_BOUND = dt.timedelta(hours=2)
 
 
 def _certificate(metric: str) -> str:
-    """One series per certificate of `metric`, read across a gap in kube-state-metrics' series (`_SERIES_BRIDGE`).
+    """One series per certificate of `metric`, read across a gap in kube-state-metrics' series (`bridged`).
 
     Across a move of kube-state-metrics, `max by` reads the two pods' series
     of a certificate as one: the later of two times, and ready where either
     reads it so, which delays the alert by no more than the window.
     """
-    return f'max by (namespace, name) (last_over_time({metric}[{conventions.duration(_SERIES_BRIDGE)}]))'
+    return f'max by (namespace, name) ({bridged(metric)})'
 
 
 #: A certificate past its renewal time by more than the grace, or not ready
@@ -789,6 +767,11 @@ def _rule_spec(rule: AlertRule | RecordingRule) -> dict[str, object]:
     }
 
 
+#: Each node's `Ready` condition as kube-state-metrics publishes it: one series
+#: per node of the `true` status, 1 where the condition holds and 0 where it
+#: does not.
+_NODE_READY = 'kube_node_status_condition{condition="Ready",status="true"}'
+
 #: Every rule the component declares but the scrape-target family and the
 #: kubeconfig copy's, by group (rfc-007 §7.2): the rules whose inputs that
 #: family is derived from, so a new group of rules joins this tuple
@@ -825,10 +808,14 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
         (
             # One alert per node, its identity: kube-state-metrics' own
             # `instance` and `pod` on the series would make a restart of it a
-            # new alert for a node that is still down.
+            # new alert for a node that is still down. A gap in its series
+            # leaves the hold running and the alert firing (`bridged`); across
+            # a move of it, `max by` reads a node ready where either pod's
+            # series last read it so, which delays the alert by no more than
+            # the bridge.
             AlertRule(
                 alert='NodeNotReady',
-                expr='max by (node) (kube_node_status_condition{condition="Ready",status="true"}) == 0',
+                expr=f'max by (node) ({bridged(_NODE_READY)}) == 0',
                 tier=Tier.URGENT,
                 summary='A node is not ready',
                 playbook=Playbook('docs/operations.md', '3'),
@@ -972,7 +959,13 @@ def inputs(expr: str, jobs: Sequence[ScrapeJob], records: Mapping[str, str] = Ma
 
     A series one of `records` writes is read through the expression it is
     written from, so an alert over a reading reads the jobs the reading does.
-    One of `IMPORTED` is read from no job.
+    One of `IMPORTED` is read from no job. A series of kube-state-metrics --
+    one the selector reads from `KUBE_STATE_METRICS_JOB`, by its `job` or by
+    that job's `exports` -- read at an instant, or over a range shorter than
+    `TARGET_DOWN_PENDING`, is refused: each restart of kube-state-metrics
+    leaves a gap in it (`jobs.SERIES_BRIDGE`), and a gap may last that long
+    before `ScrapeTargetDown` reports it, so a shorter read would change the
+    verdict of the rule reading it in a gap nothing reports.
     """
     read: set[str] = set()
     for selector in selectors(expr):
@@ -980,14 +973,21 @@ def inputs(expr: str, jobs: Sequence[ScrapeJob], records: Mapping[str, str] = Ma
             read |= inputs(records[selector.metric], jobs, records)
             continue
         if selector.jobs is not None:
-            read |= selector.jobs
+            exporters = set(selector.jobs)
+        elif re.fullmatch(IMPORTED, selector.metric):
             continue
-        if re.fullmatch(IMPORTED, selector.metric):
-            continue
-        exporters = {job.job for job in jobs if re.fullmatch(job.exports, selector.metric)}
+        else:
+            exporters = {job.job for job in jobs if re.fullmatch(job.exports, selector.metric)}
         if not exporters:
             raise ValueError(
                 f'{expr!r} reads {selector.metric!r}, which it selects by no {JOB_LABEL} and no scrape job exports'
+            )
+        if KUBE_STATE_METRICS_JOB in exporters and (selector.over is None or selector.over < TARGET_DOWN_PENDING):
+            read_over = 'at an instant' if selector.over is None else f'over {conventions.duration(selector.over)}'
+            raise ValueError(
+                f'{expr!r} reads {selector.metric!r} of {KUBE_STATE_METRICS_JOB} {read_over}, '
+                'shorter than a gap in it may last before `ScrapeTargetDown` reports it: read it over a range of at least '
+                f'{conventions.duration(TARGET_DOWN_PENDING)}, through `jobs.bridged` for its value'
             )
         read |= exporters
     return frozenset(read)

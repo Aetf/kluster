@@ -447,7 +447,9 @@ preview with `denydefaultprovider not registered`.
 
 **`NodeNotReady`**, `urgent`: the node the alert's `node` label
 names has not had its `Ready` condition true for ten minutes, one alert
-per node. Most nodes that stop being ready come back without a
+per node. It reads the condition as kube-state-metrics publishes it,
+through its last value, so a restart of kube-state-metrics neither
+starts the hold over nor resolves the alert (§6.4). Most nodes that stop being ready come back without a
 replacement: a reboot, a kubelet that restarts, the node's network or
 its KubeSpan link coming back. The runbooks below are for a machine that is
 gone, so the readings come first, from the root of the checkout that
@@ -3422,10 +3424,13 @@ one-minute data for seven days.
 held for five minutes
 (`kluster.components.monitoring.rules`). A rule reads only what a scrape
 job reports, so a job that reports nothing leaves every rule that reads
-it evaluating over no series: silent, whatever it watches. The
-scheduled-job family's rules read the last value until this family's
-alert fires, a scrape interval and its hold after the last sample
-(§4). The family
+it evaluating over no series: silent, whatever it watches. An alert
+reads a series of kube-state-metrics over a range: its last value until
+this family's alert fires, a scrape interval and its hold after the
+last sample, or a reading's window. So a gap in it shorter than that,
+as each restart of kube-state-metrics leaves, changes no alert's
+verdict (`kluster.lib.monitoring.jobs`), and a longer one is this
+family's. The family
 watches every job some other alert reads, directly or through the
 recording rules it reads, which the program derives from the rules'
 expressions. An application's job is watched by the alert its component

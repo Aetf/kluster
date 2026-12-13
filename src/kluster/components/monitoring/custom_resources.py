@@ -18,9 +18,9 @@ its running collection and starts another on the new content three seconds
 later, the process and its container staying (`internal/wrapper.go` and
 `pkg/app/server.go` at v2.19.1): a reader that follows its object, which
 needs no roll (style/pulumi.md, "Resources and their contents"). Its series
-break across that restart as across a restart of its pod; a rule whose
-verdict must stand through the break reads them through
-`rules._SERIES_BRIDGE`. A configuration
+break across that restart as across a restart of its pod; every alert
+reads them over a range, a series' last value through `jobs.bridged`
+(`rules.inputs` refuses one that reads them at an instant). A configuration
 it refuses ends the process, and the container then fails again on each
 restart against the same file, so every series of kube-state-metrics stops
 and `ScrapeTargetDown` fires for its job, after the run has ended green.
