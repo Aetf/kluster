@@ -4768,8 +4768,9 @@ platform's. A platform container's restarts are a diagnostic, drawn in
 the same row: one that reaches an objective, as Envoy's does, is read
 where that objective is read, at the front door, in the backups'
 freshness, at the check-in, and a controller that holds a lease reaches
-none. Each alert's threshold is its reading's
-budget, the bound [cluster/migration.md](cluster/migration.md) §0 rule
+none, and item 3 of §13.1 reads its restart. Each alert's threshold is
+its reading's budget, the bound
+[cluster/migration.md](cluster/migration.md) §0 rule
 6 holds each wave to, so an alert here between soaks is what would stop
 the next wave, and the soak's end reads the same readings again (§8.6).
 The `Control planes` dashboard draws them in its `Workloads` row, and
@@ -4807,6 +4808,42 @@ leaves the 2 hours, the pod gone or not.
    kills it too, and the pod's events then list `Liveness probe failed`
    ahead of each restart: a probe whose timeout the container outgrew
    under load, or a container that stopped answering.
+
+   **A last run that ends `leader election lost`** is a controller that
+   could not renew its lease in time, and its exit is the designed
+   answer: its next run contends for the lease again. The lines ahead
+   of it say why it could not. Where the cause outlasts that exit, the
+   runs after it are starts that end on the same requests, with no
+   `leader election lost`, and the conditions below read them the same
+   way. The home uplink was lost when each of these holds:
+   -   those lines are requests to the API server that timed out, at
+       `10.96.0.1:443`, the `kubernetes` Service, or at KubePrism,
+       port 7445 on the node itself, which a log spells
+       `localhost:7445` or `127.0.0.1:7445`;
+   -   the pod runs at the home site, on the worker, and other
+       containers there restarted within a minute or two of it:
+       `mise x -- kubectl get pods -A -o wide` gives each pod's `NODE`
+       and, under `RESTARTS`, how long ago its last one was, to the
+       minute for eight hours and in whole hours after that, when the
+       `Workloads` row gives each container's minute;
+   -   no container on a control plane restarted with them. A restart
+       there puts the cause in the cloud, at etcd or an API server
+       ([declarative/physical.md](declarative/physical.md) §2, "A
+       leader lost without a handover can cost the controllers their
+       leases"), and this case does not read it.
+
+   Nothing in the cluster is repaired for a lost uplink. The gateway's
+   record of those minutes is the reading: "The uplink's own record of
+   a window" in [physical/gateway.md](physical/gateway.md) §3 says how
+   long the uplink was down around them. Whether the WAN port lost
+   carrier is `gateway-health`'s to say, run from the homelab host
+   (`ssh gw /data/custom/bin/gateway-health`,
+   [physical/gateway.md](physical/gateway.md) §1.6), for the 24 hours
+   before that run, and the first run of `check-gateway` after the
+   loss says the same in that host's journal
+   (`journalctl --user -u check-gateway.service`). "The WAN port lost
+   carrier" in [physical/gateway.md](physical/gateway.md) §3 is that
+   finding's entry.
 4. **`Completed`: the process exited with status 0, and its pod
    restarts it.** A process that leaves the foreground, or one that runs
    once, in a pod whose restart policy is `Always`.
