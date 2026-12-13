@@ -1236,9 +1236,9 @@ All decided behavior from architecture.md §3, expressed as config:
     each only where a row asks for it (rfc-008 §4.1): an **apex
     listener** on `internet-gw` for each zone an `Apex` names, HTTPS on
     the zone's own name with the zone's certificate; and a **bare
-    listener** on `lan-gw` for each `Bare` row, plain HTTP on the label,
-    where the row's route redirects the bare name to the full one over
-    HTTPS. Each admits routes from a namespace carrying the route label,
+    listener** on `lan-gw` for each bare name of a `Bare` row, plain HTTP
+    on the label and on the label under the device plane's zone, where
+    the row's route redirects the bare name to the full one over HTTPS. Each admits routes from a namespace carrying the route label,
     and a held row's listener stands while the legacy VPS holds its name,
     since its route attaches all the same. Cilium refuses two listeners
     of one protocol on one port only where their hostnames are

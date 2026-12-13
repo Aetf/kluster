@@ -99,6 +99,7 @@ from kluster.conventions.routes import (
     Route,
     SiteForward,
     Vip,
+    bare_names,
     public_names,
     unwrapped,
 )
@@ -278,6 +279,46 @@ def identity_stripped() -> crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs:
     )
 
 
+def https_location(hostname: str) -> crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs:
+    """The filter that answers a redirect to `hostname` over HTTPS with a `Location` naming no port.
+
+    **A workaround, a layer of its own.** The Gateway API says a redirect
+    that sets a scheme and no port does not add that scheme's default port,
+    and the pinned Cilium adds it: it translates such a redirect into an
+    Envoy redirect with `port_redirect` set to the scheme's port, which
+    Envoy writes into `Location` (`getRouteRedirect` in
+    `operator/pkg/model/translation/envoy_virtual_host.go`, v1.20.4;
+    cilium/cilium#49887). Envoy applies a route's response headers to the
+    redirect it answers after it writes `Location`, so the one this sets
+    replaces Envoy's; `%REQ(:PATH)%` is Envoy's command operator for the
+    request's path and query, which a redirect with no path modifier keeps.
+
+    **Its boundary** is everything that names `https_location`, which today
+    is this function, its call in `route` and the clause of `route`'s
+    docstring that names it, the clause of declarative/dns.md §5 that names
+    it, and in `tests/test_apps.py` the case
+    `test_a_bare_names_redirect_writes_its_location_with_no_port` and the
+    tripwire with its constant. Nothing else bends for it: the
+    `RequestRedirect` beside it already says everything the redirect means.
+
+    **It goes once the Cilium pin carries cilium/cilium#49888**, when a
+    redirect that sets the `https` scheme and no port leaves `port_redirect`
+    unset, and the two then write the same `Location`. **Its tripwire** is
+    `test_the_location_layer_stands_on_the_cilium_release_it_was_read_at`,
+    red once the pin leaves the release the translation was read at.
+    """
+    return crds.gateway.v1.HTTPRouteSpecRulesFiltersArgs(
+        type='ResponseHeaderModifier',
+        response_header_modifier=crds.gateway.v1.HTTPRouteSpecRulesFiltersResponseHeaderModifierArgs(
+            set=[
+                crds.gateway.v1.HTTPRouteSpecRulesFiltersResponseHeaderModifierSetArgs(
+                    name='Location', value=f'https://{hostname}%REQ(:PATH)%'
+                )
+            ]
+        ),
+    )
+
+
 def check_allow(
     resource_name: str,
     portal: Portal,
@@ -435,11 +476,11 @@ def route(
     and on no other, since the home has no gate (dns.md §5), so a gated
     name's home side is answered ungated. Every route that forwards a
     request without a gate removes the portal's identity headers from it
-    (`identity_stripped`). A `Bare` home
-    side adds one more
-    route on `lan-gw`: the bare label, at that Gateway's plain HTTP listener
-    for the label (`bare_listener`), answered with a redirect to the name in
-    the row's first zone over HTTPS, since a bare name has no certificate.
+    (`identity_stripped`). A `Bare` home side adds one more route on
+    `lan-gw`: the row's bare names (`bare_names`), each at that Gateway's
+    plain HTTP listener for it (`bare_listener`), answered with a redirect to
+    the name in the row's first zone over HTTPS, since a bare name has no
+    certificate, whose `Location` names no port (`https_location`).
 
     What the route publishes in DNS is not this helper's: the rewrite is the
     `dns` stack's, from the same row, and this declares no record.
@@ -477,6 +518,7 @@ def route(
             opts=opts,
         )
     if isinstance(row.lan, Bare):
+        names = bare_names(row.host)
         _ = crds.gateway.v1.HTTPRoute(
             f'{resource_name}-bare',
             metadata=k8s.meta.v1.ObjectMetaArgs(name=f'{row.host}-bare', namespace=namespace),
@@ -485,10 +527,11 @@ def route(
                     crds.gateway.v1.HTTPRouteSpecParentRefsArgs(
                         name=conventions.GATEWAY_LAN,
                         namespace=conventions.GATEWAY_NAMESPACE,
-                        section_name=bare_listener(row.host),
+                        section_name=bare_listener(name),
                     )
+                    for name in names
                 ],
-                hostnames=[row.host],
+                hostnames=list(names),
                 rules=[
                     crds.gateway.v1.HTTPRouteSpecRulesArgs(
                         filters=[
@@ -497,7 +540,8 @@ def route(
                                 request_redirect=crds.gateway.v1.HTTPRouteSpecRulesFiltersRequestRedirectArgs(
                                     hostname=hostnames[0], scheme='https', status_code=301
                                 ),
-                            )
+                            ),
+                            https_location(hostnames[0]),
                         ]
                     )
                 ],

@@ -890,8 +890,12 @@ Gateway's VIP in each zone it is published in, and `Bare` adds the bare
 label and the label under `home.arpa`, the device plane's zone (§4 item
 1). A client that resolves a single label only under its search domain,
 as `systemd-resolved` does by default and Windows does over DNS, asks
-for the second; either way it sends the bare label as its `Host`, which
-`lan-gw` redirects to the name. A raw port's `Vip`
+for the second. Whichever name a client asks for, it sends the name
+typed into it as its `Host`: the bare label where the label was typed,
+and the `home.arpa` form where that was. `lan-gw` has a plain HTTP
+listener on each, and redirects each once to the name, with a
+`Location` that names no port, which the pinned Cilium needs a layer of
+`expose`'s own to write (`https_location`). A raw port's `Vip`
 rewrites its host in the primary to its Gateway's VIP, and a heard side
 has no host and no rewrite: its client never dials a name, and a relay
 on the host carries what it hears to the VIP
@@ -919,9 +923,9 @@ the census by eye — so an application publishing a name `dns` never
 rewrites cannot be written. From that it emits the coherent set: an
 `HTTPRoute` per Gateway each `Route` sets (`route`),
 `internet`'s gate on that one alone, and a redirect for a bare name at
-`lan-gw`'s listener for the label; an `HTTPRoute` per Gateway each
-`PortRedirect` sets (`redirect_routes`), whose one rule
-redirects to its port, with no backend;
+`lan-gw`'s listeners for the label and its `home.arpa` form; an
+`HTTPRoute` per Gateway each `PortRedirect` sets (`redirect_routes`),
+whose one rule redirects to its port, with no backend;
 an `HTTPRoute` at `internet-gw`'s apex listeners for an `Apex`;
 and for each `Port`, a Service for each Gateway it sets, at that
 front's addresses, with one allow for the world on its port and

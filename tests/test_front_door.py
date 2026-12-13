@@ -38,6 +38,7 @@ from k8s_base_installation import (
 
 from kluster import conventions
 from kluster.components.cilium.gateways import PassthroughRefused
+from kluster.conventions.routes import bare_names
 
 GATEWAY = 'crds:gateway.networking.k8s.io/v1:Gateway'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -191,7 +192,7 @@ def _http(gateway: dict[str, Any]) -> dict[str, Any]:
 
 
 def _bare(gateway: dict[str, Any]) -> list[dict[str, Any]]:
-    """The HTTP listeners on a bare label."""
+    """The plain HTTP listeners on a bare name (`bare_names`)."""
     return [it for it in _protocol(gateway, 'HTTP') if 'hostname' in it]
 
 
@@ -465,8 +466,8 @@ async def test_a_census_holding_a_passthrough_is_refused_naming_it() -> None:
             _ = await applied()
 
 
-def test_a_bare_listener_exists_on_lan_gw_exactly_for_each_bare_row(moved: Run) -> None:
-    """Plain HTTP on the label, where the bare name arrives, on `lan-gw` alone.
+def test_a_bare_listener_exists_on_lan_gw_exactly_for_each_name_of_each_bare_row(moved: Run) -> None:
+    """Plain HTTP on each of the row's bare names, where they arrive, on `lan-gw` alone.
 
     The IoT VLAN reaches only 443, and a bare name is a value of `lan` alone,
     so neither other Gateway has one; a `Route` whose `lan` is a plain
@@ -475,8 +476,7 @@ def test_a_bare_listener_exists_on_lan_gw_exactly_for_each_bare_row(moved: Run) 
     gateways = _gateways(moved)
 
     assert [listener['hostname'] for listener in _bare(gateways[conventions.GATEWAY_LAN])] == [
-        *INSTALLED_BARE,
-        BARE_LABEL,
+        name for label in (*INSTALLED_BARE, BARE_LABEL) for name in bare_names(label)
     ]
     for name in (conventions.GATEWAY_INTERNET, conventions.GATEWAY_MEDIA):
         assert _bare(gateways[name]) == [], name

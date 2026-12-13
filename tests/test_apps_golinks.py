@@ -36,6 +36,7 @@ from kluster.conventions.routes import (
     Proxied,
     Route,
     Vip,
+    bare_names,
 )
 from kluster.lib.k8s import POD_SECURITY_ENFORCE_LABEL, PodSecurity
 
@@ -179,9 +180,10 @@ def test_the_bare_label_redirects_to_the_name(declared: Recorder) -> None:
         for it in in_namespace(declared, HTTP_ROUTE)
         if it['spec']['parentRefs'][0].get('sectionName') == bare_listener('gl-links')
     ]
-    ((redirect,),) = [rule['filters'] for rule in bare['spec']['rules']]
+    (rule,) = bare['spec']['rules']
+    (redirect,) = [it for it in rule['filters'] if it['type'] == 'RequestRedirect']
 
-    assert bare['spec']['hostnames'] == ['gl-links']
+    assert bare['spec']['hostnames'] == list(bare_names('gl-links'))
     assert redirect['requestRedirect']['hostname'] == f'gl-links.{conventions.ZONE_PRIMARY}'
 
 

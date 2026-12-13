@@ -52,10 +52,10 @@ from typing import Literal
 
 from kluster import conventions
 from kluster.components.dns.base import overlay_label
+from kluster.conventions.routes import DEVICE_PLANE_ZONE
 from kluster.providers.adguard import Client
 
 __all__ = (
-    'DEVICE_PLANE_ZONE',
     'HEADER',
     'Blocklist',
     'Rewrite',
@@ -67,10 +67,6 @@ __all__ = (
     'rewrites',
     'user_rules',
 )
-
-#: The zone the gateway's resolver answers from its leases (dns.md §4 item 1),
-#: the only one a rewrite may name as its answer.
-DEVICE_PLANE_ZONE = 'home.arpa'
 
 #: The first line of every list, so whoever opens the instance's UI reads why
 #: an edit there does not last.
@@ -187,10 +183,11 @@ def rewrites(exposures: Iterable[conventions.routes.Exposure]) -> tuple[Rewrite,
     Each row's home side decides its answer: a row on `lan` is rewritten to
     the LAN VIP and one on `media` to the media VIP, a `Route` in every zone
     it is published in and a `Passthrough` or a `PortRedirect` in the primary;
-    `Bare` adds the bare label, and the label under `DEVICE_PLANE_ZONE` for a
-    client that resolves a single label only under its search domain. Either
-    way the client sends the bare label as its `Host`, which the LAN Gateway
-    redirects to the name.
+    `Bare` adds the row's bare names (`conventions.routes.bare_names`): the
+    label, and the label under `DEVICE_PLANE_ZONE` for a client that resolves
+    a single label only under its search domain. Whichever name a client asks
+    for, it sends the name typed into it as its `Host`, and the LAN Gateway
+    redirects each bare name to the full one.
     A raw port's `Vip` rewrites its host in the primary to its Gateway's
     VIP, and a heard side has no host to rewrite. A name published nowhere
     else is rewritten all the same, since a home-only name resolves for a
@@ -222,7 +219,7 @@ def rewrites(exposures: Iterable[conventions.routes.Exposure]) -> tuple[Rewrite,
 
 
 def _fqdn(host: str, zone: str | None) -> str:
-    """The name a rewrite answers for: the host in its zone, or the bare label alone."""
+    """The name a rewrite answers for: the host in its zone, or a bare name as it is."""
     return host if zone is None else f'{host}.{zone}'
 
 
@@ -240,7 +237,7 @@ def _held_names(exposure: conventions.routes.Exposure) -> Iterable[tuple[str, st
 
 
 def _answers(exposure: conventions.routes.Exposure) -> Iterable[tuple[tuple[str, str | None], conventions.Vip]]:
-    """Each name an exposure's unheld rows rewrite, as host and zone (`None` for a bare label), with its VIP."""
+    """Each name an exposure's unheld rows rewrite, as host and zone (`None` for a bare name, which is whole), with its VIP."""
     routes = conventions.routes
     pool = conventions.LAN_POOL
     for row in exposure.routes:
@@ -251,7 +248,7 @@ def _answers(exposure: conventions.routes.Exposure) -> Iterable[tuple[tuple[str,
             continue
         yield from (((row.host, zone), vip) for zone in row.zones)
         if isinstance(row.lan, routes.Bare):
-            yield from (((row.host, zone), vip) for zone in (None, DEVICE_PLANE_ZONE))
+            yield from (((name, None), vip) for name in routes.bare_names(row.host))
     for port in exposure.ports:
         for side, vip in ((port.lan, pool.default_vip), (port.media, pool.media_vip)):
             if isinstance(side, routes.Vip):
