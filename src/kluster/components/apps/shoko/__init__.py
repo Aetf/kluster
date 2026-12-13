@@ -61,7 +61,6 @@ from kluster.lib.k8s import (
     Ciphertext,
     application_namespace,
     restricted_container,
-    restricted_pod,
 )
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -221,12 +220,7 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
                 # The SQLite database is one process's.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.configuration.pod_annotations)
-                    ),
-                    spec=self._pod(image),
-                ),
+                template=self._pod(image),
             ),
             opts=self.child_opts(),
         )
@@ -251,16 +245,17 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
 
         self.register_outputs({})
 
-    def _pod(self, image: ImagePin) -> k8s.core.v1.PodSpecArgs:
+    def _pod(self, image: ImagePin) -> k8s.core.v1.PodTemplateSpecArgs:
         status = k8s.core.v1.HTTPGetActionArgs(path=_STATUS, port='http')
-        return k8s.core.v1.PodSpecArgs(
+        return self.configuration.pod(
+            volume='configuration',
+            labels=LABELS,
             # It speaks HTTP to its clients and to AniDB alone, and never to
             # Kubernetes.
             automount_service_account_token=False,
-            **self.configuration.constraints.pod_fields(),
-            # The claim's root opens to the group its movers run in, the
-            # user's number, which the pod is in beside its own.
-            security_context=restricted_pod(USER, group=GROUP, fs_group=USER),
+            # The pod runs in its own group, and in the user's number beside
+            # it, which the claim's root opens to and its movers run in.
+            group=GROUP,
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
@@ -288,12 +283,7 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
                 )
             ],
             volumes=[
-                k8s.core.v1.VolumeArgs(
-                    name='configuration',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.configuration.claim.metadata.name
-                    ),
-                ),
+                self.configuration,
                 k8s.core.v1.VolumeArgs(
                     name='library',
                     persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(

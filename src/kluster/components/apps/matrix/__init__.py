@@ -69,7 +69,6 @@ from kluster.lib.k8s import (
     application_namespace,
     immutable_config_map,
     restricted_container,
-    restricted_pod,
     sealed_value,
 )
 from kluster.lib.versions import ImagePin
@@ -235,7 +234,7 @@ def _server(
     oidc_secret: pulumi.Input[str],
     data: Claim,
     issuer: conventions.sso.Issuer,
-) -> k8s.core.v1.PodSpecArgs:
+) -> k8s.core.v1.PodTemplateSpecArgs:
     """The server's pod: continuwuity, reading its configuration, the client's secret and its claim, placed as the claim records, reaching the issuer at its alias.
 
     `config` is the name of the ConfigMap holding the configuration.
@@ -309,15 +308,13 @@ def _server(
             k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA),
         ],
     )
-    return k8s.core.v1.PodSpecArgs(
+    return data.pod(
+        volume='data',
+        labels=LABELS,
         # It speaks Matrix and OpenID Connect, and never Kubernetes.
         automount_service_account_token=False,
         enable_service_links=False,
-        **data.constraints.pod_fields(),
         host_aliases=issuer_aliases(issuer),
-        # The server's user, which owns the claim's files, and the group the
-        # client secret's file is readable by.
-        security_context=restricted_pod(MATRIX_USER, fs_group=MATRIX_USER),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
@@ -330,12 +327,7 @@ def _server(
                     default_mode=0o440,
                 ),
             ),
-            k8s.core.v1.VolumeArgs(
-                name='data',
-                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                    claim_name=data.claim.metadata.name
-                ),
-            ),
+            data,
         ],
     )
 
@@ -426,12 +418,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
                 # one would open it too.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.data.pod_annotations)
-                    ),
-                    spec=_server(image, self.config.metadata.name, self.oidc.metadata.name, self.data, issuer),
-                ),
+                template=_server(image, self.config.metadata.name, self.oidc.metadata.name, self.data, issuer),
             ),
             opts=self.child_opts(),
         )

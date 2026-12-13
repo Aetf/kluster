@@ -162,8 +162,9 @@ be preserved (see the worked example).
 
 **A claim's pod writes in its component's `blockio` class.** `local-path`
 is held to no site, and on a control plane the class caps what the pod
-writes to the disk etcd shares (nodes.md §1.2). The `Claim` carries the
-annotation its pod takes (`pod_annotations`); a mover carries none.
+writes to the disk etcd shares (nodes.md §1.2). Every pod of the
+workload that mounts the claim carries the annotation the `Claim` holds for it
+(`pod_annotations`), which `Claim.pod` writes; a mover carries none.
 
 **A claim's root is its pod's group's, never its pod's own.** The pod
 states its `fsGroup`, which the root opens to (storage.md §2), and a
@@ -172,7 +173,7 @@ root nor change its mode. An application that must own a directory, or hold one 
 mode of its choosing, keeps it in a directory it creates inside its
 claim, never at the claim's root.
 
-**The calls.** The two calls are on the application base
+**The calls.** The calls are on the application base
 (`kluster.components.apps.storage`), and the class is a name:
 
 -   **`claim(resource_name, name, size, retention, *, namespace, uid,
@@ -198,7 +199,8 @@ claim, never at the claim's root.
     hold of a GPU the pod requests (`GPU_HOLD`); the returned
     `Claim` records them with the claim's own hold composed in, which
     keeps the pod to the claim's node at the held priority, the pod
-    states them from there, and every restic mover of the claim carries
+    that mounts the claim states them from there, which `Claim.pod`
+    writes, and every restic mover of the claim carries
     their node affinity and the label of the nodes that offer each
     device they hold the pod to (`Constraints.binder_requirements`), so
     that a mover that reaches the claim before the pod binds it only on
@@ -222,6 +224,23 @@ claim, never at the claim's root.
     volume's (storage.md §3.3). The caller's `opts` carries the
     dependency on the namespace, which `namespace` names as a plain
     string, since the repository's path is built from it.
+-   **`Claim.pod(*, volume, labels, containers, volumes,
+    init_containers=None, group=None, …)`** is the template of the pod
+    that mounts the claim, and **a backed claim's volume reaches a pod
+    through it alone**, so the claim, and not each component, decides
+    what a pod that mounts it carries. The component hands it what it
+    writes of its own pod: its containers, its labels, its volumes in
+    their order with the `Claim` itself standing where the claim's goes,
+    and the other fields of its pod spec that the call takes, under the
+    names `PodSpecArgs` gives them, which it passes on as they are. The
+    template carries the four things the claim makes its pod carry: the
+    claim's volume, named `volume`; the placement the `Claim` records;
+    the `blockio` annotation; and a security context that runs as `uid`,
+    in `group` where one is named, with `uid` as its `fsGroup`. The one
+    way around it is a component that writes a backed claim's name into
+    a volume by hand, and a test over every application component
+    holds that: every pod they declare that mounts a backed claim mounts
+    it through the call.
 -   **`nas_claim(resource_name, name, path, *, namespace, read_only)`**
     is a static PersistentVolume
     over `path` under the host's one export (`conventions.NAS_EXPORT`)

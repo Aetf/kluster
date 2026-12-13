@@ -63,7 +63,6 @@ from kluster.lib.k8s import (
     Start,
     application_namespace,
     restricted_container,
-    restricted_pod,
     sealed_value,
 )
 from kluster.lib.versions import ImagePin
@@ -271,7 +270,7 @@ def _server(
     auth_secret: pulumi.Input[str],
     database_secret: str,
     receipts: Claim,
-) -> k8s.core.v1.PodSpecArgs:
+) -> k8s.core.v1.PodTemplateSpecArgs:
     """The server's pod: SplitPro, reading the ported Secret and the database owner's, on its receipts and empty directories, reaching the issuer at its alias."""
     plain = {
         # The runtime sets `HOSTNAME` to the pod's name, which Next.js binds
@@ -359,23 +358,18 @@ def _server(
             *(k8s.core.v1.VolumeMountArgs(name=volume, mount_path=path) for volume, path, _ in _EMPTY_DIRECTORIES),
         ],
     )
-    return k8s.core.v1.PodSpecArgs(
+    return receipts.pod(
+        volume='receipts',
+        labels=LABELS,
         # It speaks HTTP, PostgreSQL and OpenID Connect, and never Kubernetes.
         automount_service_account_token=False,
         # SplitPro validates its environment at its start; a variable per
         # Service in the namespace is nothing it reads.
         enable_service_links=False,
-        # The claim binds where its first consumer is placed, so the pod
-        # states the constraints the claim and its movers were given.
-        **receipts.constraints.pod_fields(),
         host_aliases=issuer_aliases(issuer),
-        security_context=restricted_pod(SPLITPRO_USER, fs_group=SPLITPRO_USER),
         containers=[container],
         volumes=[
-            k8s.core.v1.VolumeArgs(
-                name='receipts',
-                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(claim_name=receipts.name),
-            ),
+            receipts,
             *(
                 k8s.core.v1.VolumeArgs(name=volume, empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit=limit))
                 for volume, _, limit in _EMPTY_DIRECTORIES
@@ -490,20 +484,15 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
                 # beside the old one would migrate under it.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.receipts.pod_annotations)
-                    ),
-                    spec=_server(
-                        image,
-                        client,
-                        issuer=issuer,
-                        auth_secret=self.auth.metadata.name,
-                        # CloudNativePG names the owner's Secret after the
-                        # cluster: `<cluster>-app`.
-                        database_secret=f'{DATABASE}-app',
-                        receipts=self.receipts,
-                    ),
+                template=_server(
+                    image,
+                    client,
+                    issuer=issuer,
+                    auth_secret=self.auth.metadata.name,
+                    # CloudNativePG names the owner's Secret after the
+                    # cluster: `<cluster>-app`.
+                    database_secret=f'{DATABASE}-app',
+                    receipts=self.receipts,
                 ),
             ),
             opts=self.child_opts(),

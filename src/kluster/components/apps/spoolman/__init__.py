@@ -41,7 +41,6 @@ from kluster.lib.k8s import (
     Resources,
     application_namespace,
     restricted_container,
-    restricted_pod,
 )
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -167,45 +166,33 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
                 # would write under it.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.data.pod_annotations)
-                    ),
-                    spec=k8s.core.v1.PodSpecArgs(
-                        # It speaks HTTP to its clients alone, and never Kubernetes.
-                        automount_service_account_token=False,
-                        **self.data.constraints.pod_fields(),
-                        security_context=restricted_pod(USER, fs_group=USER),
-                        containers=[
-                            k8s.core.v1.ContainerArgs(
-                                name=NAME,
-                                image=str(image),
-                                env=[
-                                    k8s.core.v1.EnvVarArgs(name=variable, value=value)
-                                    for variable, value in (
-                                        ('PUID', str(USER)),
-                                        ('PGID', str(USER)),
-                                        ('SPOOLMAN_PORT', str(PORT)),
-                                        ('SPOOLMAN_DIR_DATA', DATA),
-                                    )
-                                ],
-                                ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
-                                readiness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10),
-                                liveness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=60),
-                                resources=_RESOURCES.requirements(),
-                                security_context=restricted_container(),
-                                volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA)],
-                            )
-                        ],
-                        volumes=[
-                            k8s.core.v1.VolumeArgs(
-                                name='data',
-                                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                                    claim_name=self.data.claim.metadata.name
-                                ),
-                            )
-                        ],
-                    ),
+                template=self.data.pod(
+                    volume='data',
+                    labels=LABELS,
+                    # It speaks HTTP to its clients alone, and never Kubernetes.
+                    automount_service_account_token=False,
+                    containers=[
+                        k8s.core.v1.ContainerArgs(
+                            name=NAME,
+                            image=str(image),
+                            env=[
+                                k8s.core.v1.EnvVarArgs(name=variable, value=value)
+                                for variable, value in (
+                                    ('PUID', str(USER)),
+                                    ('PGID', str(USER)),
+                                    ('SPOOLMAN_PORT', str(PORT)),
+                                    ('SPOOLMAN_DIR_DATA', DATA),
+                                )
+                            ],
+                            ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
+                            readiness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10),
+                            liveness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=60),
+                            resources=_RESOURCES.requirements(),
+                            security_context=restricted_container(),
+                            volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA)],
+                        )
+                    ],
+                    volumes=[self.data],
                 ),
             ),
             opts=self.child_opts(),
