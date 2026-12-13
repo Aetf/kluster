@@ -299,6 +299,17 @@
     answers on, and the alert read route in §10's finding 7, in §12 and
     in §13's row for the migration's document no longer hold:
     monitoring's wave moves the dashboard's name alone.
+*   **Updated:** 2026-12-13 — Grafana's name has moved: since Wave B's
+    cut, Grafana answers at the `mon` row of the monitoring component,
+    whose record `k8s-base` declares
+    ([declarative/cluster-infra.md](../declarative/cluster-infra.md)
+    §1 and §3). So §7.1's "is reached by a port-forward until its name
+    moves" no longer holds: a browser reaches it by the name, through
+    the proxy from outside and at the `lan` VIP from home. And §9.1's
+    "the monitoring component calls `public_records` beside `route` for
+    its row" does not hold of what was built: the component calls
+    `expose`, the call every application makes, which declares a row's
+    route and its record together.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

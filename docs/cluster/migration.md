@@ -21,10 +21,13 @@ owns sequencing, data movement, and teardown.
     -   **The legacy application is stopped by a kluster-code change**,
         not by `kubectl scale`: kluster-code's deploy applies on every
         merge to its `main`, and would undo a scale made by hand. The
-        stop sets the application's workloads to no replicas, keeps
-        every claim it holds, and merges at the head of the window,
-        before the data move (§3). hath's stop is its client's
-        Deployment alone (§2).
+        stop is for an application with state to move: it sets that
+        application's workloads to no replicas, keeps every claim,
+        Service, front and Secret it holds, and merges at the head of
+        the window, before the data move (§3). hath's stop is its
+        client's Deployment alone (§2). An application with no state to
+        move is not stopped, and its legacy side answers until its cut
+        moves the name: Wave B's `haos`, the doors and Grafana.
     -   **Land.** A pull request wires the component into the `apps`
         program and adds its route rows held by the legacy estate
         (rfc-008 §3.3). The application runs on the new cluster and its
@@ -79,8 +82,10 @@ owns sequencing, data movement, and teardown.
         the one service whose sessions the portal issues until each is
         cut. A check cannot ask by the name ahead of the cut, since the
         legacy front deletes the forwarded headers it carries
-        (rfc-008 §3.5). That target goes with `spool`, the last of the
-        gated fronts, at Wave B's cut.
+        (rfc-008 §3.5). That target, and the portal's endpoints for it,
+        go with Wave B's retirement at the end of its soak (rule 3),
+        since the way back of `spool`, the last of the gated fronts, is
+        the legacy front behind those checks.
     -   **The legacy application is removed by a second kluster-code
         change at the end of its cut's soak**, one piece of the wave's
         retirement, which is recorded before the next head starts
@@ -517,13 +522,12 @@ spends its way back (rfc-008 §5.9).
     back also takes hath out of `apps` (rfc-008 §5.4). The VPS holds no
     ingress after Wave C's cut, and is cancelled when hath's soak ends
     (§4).
--   **Wave B — homelab VM, light**, and no window. **Its head waits**
-    for the operations handler's first push delivered over the overlay, which
-    the operations repository builds under Aetf/kluster-ops#715. If the
-    handler is late, Wave B's head and Wave C behind it move by the
-    delay; hath and Wave D need not, and nothing is stopped while they
-    wait. The applications: golinks, emailproxy, spoolman (its single
-    file streamed off the shared JuiceFS volume, §3); **`haos` on a
+-   **Wave B — homelab VM, light**, and no window. **Its head waited**
+    for `deploy.yml` to end in the `alert` job, so that a failed
+    deploy's alert does not ride `haos`. The applications: golinks, emailproxy and spoolman, the three
+    with a store, which kluster-code stops and whose stores are filled
+    once each has landed, spoolman's database and its backups off the
+    shared JuiceFS volume (§3); **`haos` on a
     device relay in the cluster**, a pod on the worker that backs the
     row on both Gateways, with its home side on `media`, the side that
     serves every home VLAN, the IoT one included, from the worker; the
@@ -539,9 +543,18 @@ spends its way back (rfc-008 §5.9).
     C's head, §2.1;
     what the wave moves is the dashboard's `mon` name from the legacy
     block to that component, published by `k8s-base` — rfc-007 §7.4).
-    **The legacy monitoring keeps running until Wave C's head**: it alerts on
+    The land and the cut are two merges each (rfc-008 §5.5): what no
+    stop holds back, the relays, the doors and `mon`, lands ahead of the
+    stop, and the three stopped applications behind it; the public names
+    move first, and the rows of `LEGACY_VHOSTS` after them, behind
+    `physical`'s gate. **The legacy monitoring keeps running until Wave
+    C's head**: it alerts on
     the legacy applications that have not moved, immich and jellyfin,
-    and on the legacy node they run on.
+    and on the legacy node they run on. So Wave B's retirement removes
+    `haos`'s legacy front and keeps its Service and Endpoints, through
+    which the legacy monitoring's alertmanager posts to Home Assistant;
+    and with it go the legacy forward-auth checks' target and the
+    portal's endpoints for it (§0 rule 1).
 -   **Wave C — homelab heavy, opened by the GPU window**: Wave B's
     legacy applications and the legacy JuiceFS stack, whose last
     consumer was spoolman, are removed with their claims kept at the end
@@ -785,9 +798,9 @@ The history's earliest sample, which the rebuild's baseline reads
 | Kind | Technique |
 | --- | --- |
 | CNPG databases | recovery from the legacy object store, not dump/restore reinvention. The legacy databases archive to Google Cloud Storage, one bucket per database, and the new cluster bootstraps from it through the barman plugin once, at the land, with the legacy credential ported; it then archives to the backup bucket under the database's name, where a land retried after a revert archives again once its rollback has hidden the first land's archive. The drill that stands behind this path is the legacy cluster's: its quarterly `immich-restore-drill` CronJob recovers a scratch cluster (`immich-db-restore`) from the same barman backup, on the legacy operator and against the legacy bucket. That is evidence the backup restores, not that a restore has run on this cluster — none has (operations.md §4) |
-| Legacy local-path PVCs | a legacy claim on the homelab host is copied onto the NAS on the host, where the data already is, and read from there by a pod that mounts both, which binds the new claim at the home site; a legacy claim on the VPS is streamed with `tar` through the new cluster's API server into a pod that mounts the target claim (`kubectl exec -i … tar -x`), since a Talos node runs no SSH server (VolSync takes over *after* landing) |
+| Legacy local-path PVCs | the files reach a pod that mounts the target claim in one of two ways. They are streamed with `tar` through the new cluster's API server (`kubectl exec -i … tar -x`), since a Talos node runs no SSH server, read in the legacy claim's directory on the homelab host or by a one-off pod of the legacy cluster on the claim's node that mounts the claim read-only. Or they are staged on the NAS export on the host and copied inside the application's own pod, which mounts the export beside the claim (syncthing's index, Wave A2). For a stream, the pod on the target claim is a receiver of the component's own where the server would start a store of its own on an empty claim (matrix, Wave A2), and otherwise a one-off pod of the application's user, with the new Deployment at zero for the fill and nothing merging until it is back at one (Wave B's three stores, rfc-008 §5.5). Each copy is read as equal by the digest of its files' digests on both sides (VolSync takes over *after* landing) |
 | NAS-backed data | **no movement** — PVs re-point at the same datasets; the NAS backup regime is untouched |
-| Legacy shared-JuiceFS data | **the cloud syncthing replica goes**, uncopied: the NAS instance holds the full set and serves roaming devices through the balancer. **Two copies are made**, each from the legacy pod's mount: the WebDAV server's own files (Wave A2) and spoolman's single database file (Wave B) |
+| Legacy shared-JuiceFS data | **the cloud syncthing replica goes**, uncopied: the NAS instance holds the full set and serves roaming devices through the balancer. **Two copies are made**, the WebDAV server's own files (Wave A2) and spoolman's database with its backups (Wave B), each read by a one-off pod of the legacy cluster held to the VPS, which mounts the claim read-only, and streamed with `tar` into a pod on the target claim. The reader runs on the VPS because the volume's metadata store is there: from the homelab host every metadata call crosses to it, and the copy crawls |
 | hath cache | copied warm ahead of its land, then the final delta + client state at the land (preserved, not backed — workloads.md §2) |
 | Monitoring TSDB | not migrated whole: the legacy monitoring runs until Wave C's head, whose first step imports the series of what moves to the control planes into the history store with `vmctl` (§2.1), and its claim is then kept cold until its retention would have aged out |
 

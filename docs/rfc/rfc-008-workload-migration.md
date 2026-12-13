@@ -427,6 +427,77 @@
     §5.5's "The alert read route rides `mon`, matched on method, path
     and header, and lands with the poller that reads it" no longer hold:
     Wave B moves `mon`'s dashboard, and no read route with it.
+*   **Updated:** 2026-12-13. Wave B ran, and §5.5 and §10.3's rows of
+    slices 36 to 38 state it as built: 36c
+    ([Aetf/kluster#1192](https://github.com/Aetf/kluster/pull/1192)),
+    the head's sitting
+    ([Aetf/kluster#1197](https://github.com/Aetf/kluster/pull/1197)),
+    37a ([Aetf/kluster#1198](https://github.com/Aetf/kluster/pull/1198)),
+    kluster-code's stop, 36k
+    ([Aetf/kluster-code#281](https://github.com/Aetf/kluster-code/pull/281)),
+    37b ([Aetf/kluster#1199](https://github.com/Aetf/kluster/pull/1199)),
+    38a ([Aetf/kluster#1200](https://github.com/Aetf/kluster/pull/1200))
+    and 38b ([Aetf/kluster#1201](https://github.com/Aetf/kluster/pull/1201)),
+    the land and the cut two pull requests each, as the operator ruled on
+    the wave's design
+    ([Aetf/kluster-ops#1225](https://github.com/Aetf/kluster-ops/issues/1225)).
+    The stop set to no replicas the Deployments of the three applications
+    with a store, the form
+    [Aetf/kluster-code#279](https://github.com/Aetf/kluster-code/pull/279)
+    took for hath's client, and stopped nothing else: `haos` has no workload,
+    the legacy server served the doors until their cut, and Grafana runs
+    with the legacy monitoring. The UPS card's address is a `Reservation`
+    row of `physical`'s controller census rather than one the operator
+    makes in the console. Grafana's values and the zones token for
+    `k8s-base` reached `main` from a sitting there ahead of the land, and
+    the DNS-01 token was minted on 37a's tree as its last commit, its
+    scope being read from the census that 37a widens (credentials.md §1
+    rule 6). Each store was filled by a one-off pod on its new claim,
+    with the new Deployment at zero for it, from a one-off reader of the
+    legacy claim on that claim's node (migration.md §3). golinks landed
+    on `lan=REWRITE` and took its bare name at 38b, which deleted the
+    `go` row of `LEGACY_VHOSTS`. The legacy forward-auth checks' target and the
+    portal's endpoints for it outlive the cut, since `spool`'s way back
+    is the legacy front behind those checks, and go with Wave B's
+    retirement (migration.md §0 rules 1 and 3), which removes `haos`'s
+    legacy front and keeps its Service and Endpoints, through which the
+    legacy monitoring's alertmanager posts until Wave C's head. With it
+    the legacy front's overlay entry leaves Home Assistant's trusted
+    proxies, so slice 39's row, which has not run, no longer takes
+    the legacy proxy's address out of them; and 38c deletes the portal's
+    forward-auth layer then.
+*   **Updated:** 2026-12-13. What Wave B's build overtook elsewhere in
+    the body:
+    §3.2's "the land deletes that rule, so the row's own rewrite is the
+    only one", where the resolvers derive that rule from the name's
+    row of `LEGACY_VHOSTS`, as they derive the bare `go`'s: the cut
+    deletes that row, and the application's row takes the name there; §3.2's land and §3.3, for an
+    `Apex` row, which lands at its cut: the census refuses one whose
+    zone's apex is not on the balancer's addresses (declarative/dns.md
+    §5), a relation 38a added after 37a had landed the doors' row; §3.5's "The stop sets the
+    application's workloads to no replicas", which holds of an
+    application with state to move, and its "it goes with the last
+    gated legacy front, `spool`, at Wave B's cut", the target and the
+    endpoints going with Wave B's retirement, where slice 38's part is
+    38c; §4.1's worked table, where `HOST_LEG` is
+    `conventions.HOMELAB_HOST_LEG_IPV4`, a device's address is its site
+    host's IPv4 address, and the rows of `haos`, `spool` and `mon` state
+    `answers=Answers.HELD_OPEN`, each holding a socket open
+    (declarative/workloads.md §1), and its table of devices, where the
+    card's address is reserved by a census row, not as Home Assistant's
+    is; §4.6's "which the program enumerates and the register does not",
+    since Grafana's values are a register row and a row of
+    `conventions.sealed`, carried by `credentials derived grafana-client
+    record` (credentials.md §1 rule 8); §5's data technique for a legacy
+    `local-path` claim, which migration.md §3 states as the waves ran
+    it; §5.3's "and the WebDAV server's own files likewise, from the
+    legacy pod's mount", since a one-off reader of the legacy claim on
+    the VPS copied those files into a one-off writer on the new claim
+    (migration.md §3); and slice 24's "arrive together with Wave B's land
+    (slice 37)", since Grafana's values and the zones token reached
+    `main` ahead of 37a, which handed the component the row and the
+    client, and the provider and the reference to `dns` came at 38a,
+    the first apply in which `mon` publishes its name.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -2547,10 +2618,35 @@ are refused by the network:
 
 Every application of Wave B, assumed at the home site (§6.1), has
 requests that fit the worker as it booted, so the wave needs no window.
+Its land and its cut are two pull requests each (§10.3). The first land
+takes what no stop holds back, the device relays, the doors and `mon`,
+ahead of the stop; the second takes the three applications with a store
+of their own, golinks, emailproxy and spoolman, behind it. The first cut
+moves the public names, and the second deletes the rows of the retiring
+LAN zone behind `physical`'s gate. Only those three applications are
+stopped (§3.5): `haos` has no workload, the legacy server serves the
+doors until their cut, and Grafana runs with the legacy monitoring.
 
-*   **golinks**: its row, with its bare name `go`, which is how it is
-    used. **Data**: its store through the NAS. **Verified** by a link
-    followed through the bare name. **Cut**: the `go` vhost row.
+**Each store is filled once its application has landed.** The new
+Deployment is scaled to zero; a one-off pod of the application's user
+mounts the new claim, and the legacy files are streamed into it with
+`tar`, read on the legacy cluster by a one-off pod on the legacy claim's
+node that mounts that claim read-only; the digest of the files' digests
+is read on both sides; and the Deployment is scaled back to one. The
+deploy workflow here is idle and nothing merges to `main` while a
+Deployment is at zero, so no apply undoes the scale, the form §3.5
+allows a stop made by hand. Each store is held open by one process and
+golinks's image holds no `tar`, which is why the fill is a pod of its
+own rather than the application's.
+
+*   **golinks**: its row, `Route('go', lan=REWRITE)` at the land. The
+    bare `go` is answered until the cut by the rule the `go` row of
+    `LEGACY_VHOSTS` derives, so the row takes `lan=BARE`, the bare label
+    and its form under `home.arpa`, which is how it is used, at the cut
+    that deletes that row. **Data**: its store, filled from the legacy
+    claim on the homelab host. **Verified** by a link followed through
+    its full name at the LAN VIP; the bare name is read after the cut.
+    **Cut**: the `go` vhost row, and `lan=BARE` on golinks's row.
     **Rollback** loses the links made since the land.
 *   **emailproxy**: its configuration ported (§4.6), and the `imap` row,
     which Home Assistant's mail integration and the two host jobs are
@@ -2562,69 +2658,88 @@ requests that fit the worker as it booted, so the wave needs no window.
     client is pointed at it with verification on, against the public
     roots: Home Assistant's integration with `verify_ssl`, and the host
     jobs with the name checked.
-    **Data**: the token cache through the NAS, so the account needs no
-    fresh consent. **Verified** by Home Assistant reading the mailbox
-    through it. **Cut**: none in DNS — the name is new. **Rollback**
-    points the clients back.
+    **Data**: the token cache, filled from the legacy claim on the
+    homelab host, so the account needs no fresh consent. The legacy
+    proxy writes the cache back whole as it exits, so the fill reads it
+    once the stop has left no pod terminating. **Verified** by Home
+    Assistant reading the mailbox through it. **Cut**: none in DNS — the
+    name is new. **Rollback** points the clients back.
 *   **spoolman**: its `spool` row, on `media`, which the printer's
     `server` and Home Assistant's integration are pointed at once the
-    name is cut. **Data**: the legacy claim is on the shared JuiceFS volume,
-    which migration.md §3 does not copy; its single file is streamed
-    from the legacy pod's mount. **Verified** by `curl --resolve` at the
-    balancer and at the media VIP; after the cut, by the printer reporting
+    name is cut. **Data**: the legacy claim is on the shared JuiceFS
+    volume, read by a one-off pod held to the VPS, where the volume's
+    metadata store is, and the copy is its database and the database's
+    backups; its logs, the cache of the external filament database and
+    JuiceFS's own files are left. **Verified** by `curl --resolve` at the
+    balancer, where a request with no session is sent to the portal, and
+    at the media VIP, where the interface answers with no gate and a
+    socket upgrade answers; after the cut, by the printer reporting
     connected, its upgrade to a socket through `media-gw` included, and
-    Home Assistant reading a spool. **Cut**: `spool`'s legacy
-    block, and its vhost row. **Rollback** loses the spool changes since
-    the land.
+    Home Assistant's integration loading through the name. **Cut**:
+    `spool`'s legacy block, and its vhost row. **Rollback** loses the
+    spool changes since the land.
 *   **The Home Assistant backend**: the device relay of §4.1 behind
     the `haos` row, with Home Assistant's trusted proxies gaining the
-    worker's address and Cloudflare's published ranges in the same
-    window, beside the legacy proxy's until Wave C's head.
+    worker's address and Cloudflare's published ranges before the first
+    land merges, held in its stored HTTP configuration, beside the
+    overlay entry by which the legacy front reaches it.
     **Verified** by a sign-in at the balancer and one at the media VIP,
     each with `curl --resolve`, and each showing its sender's own
     address in Home Assistant's log. After the cut, a sign-in through
     the name shows the client's own address from outside, from a client
     on the Default LAN and from one on the IoT VLAN, and the worker
-    serves both home clients. **Cut**:
-    `haos`, the operations handler posting over the overlay and
-    `deploy.yml` alerting through it since before the head (§4.1).
-    **Rollback** reverts the cut; the legacy route answers until Wave
-    C's head removes it, and the legacy proxy's address leaves the
-    trusted proxies then.
+    serves both home clients. **Cut**: `haos`. `deploy.yml` has ended
+    in the `alert` job since before the head (§10.3, slice 36), so no
+    alert of this repository rides the name.
+    **Rollback** reverts the cut; the legacy front answers until Wave
+    B's retirement removes it, and the overlay entry leaves the trusted
+    proxies with it. The retirement keeps the legacy `haos` Service and
+    its Endpoints, through which the legacy monitoring's alertmanager
+    posts until Wave C's head.
 *   **The UPS card and thread-dashboard**: a device relay each (§4.1),
-    behind the `ups` and `thread` rows. Both names are new and
+    behind the `ups` and `thread` rows, the card at
+    `conventions.site.UPS_CARD` and thread-dashboard at the host's leg,
+    `conventions.HOMELAB_HOST_LEG_IPV4`. Both names are new and
     home-only, so neither is held. The card's address is read at the
-    head, and a reservation holds it. **Verified** by each page loading at
-    the LAN VIP with `curl --resolve`, which is what proves the relay's
-    TLS to the card and the host's leg answering the worker on 8480.
+    head, and a `Reservation` row of `physical`'s controller census holds
+    it ([physical/gateway.md](../physical/gateway.md) §4.2 rule 8).
+    **Verified** by each page loading at the LAN VIP with
+    `curl --resolve`, which is what proves the relay's TLS to the card
+    and the host's leg answering the worker on 8480.
     **Cut**: none in DNS; the `ups` and `thread` rows of
     `LEGACY_VHOSTS`.
     **Rollback** restores the two rows.
 *   **The doors**: the `StaticSite`'s NAS instance, its content copied
-    once from the VPS's directory onto the NAS. Its rows name the
-    website co-host zone, served since Wave A2, and `jiahui.love`, which
-    is not, so the cluster's DNS-01 token is minted afresh at the head,
-    scoped to `jiahui.love` too, into the land's branch. The labels that
-    alias `jiahui.love`'s apex — `www`, `gift`, `ji`, `peifeng` — reach
-    the Gateway with no route, as they reach the legacy ingress today.
-    **Verified** at the balancer for each hostname. **Cut**: `games` and
-    `game`, and `jiahui.love`'s apex.
+    once from the VPS's directory onto the NAS at the head. Its rows name
+    the website co-host zone, served since Wave A2, and `jiahui.love`,
+    which is not, so the cluster's DNS-01 token is minted again, scoped
+    to `jiahui.love` too, on the tree of the land that adds that row, as
+    its last commit before the merge: its scope is read from the census
+    of the checkout it runs in ([credentials.md](../credentials.md) §1
+    rule 6). The labels that alias `jiahui.love`'s apex — `www`, `gift`,
+    `ji`, `peifeng` — reach the Gateway with no route. **Verified** at the balancer for each
+    hostname. **Cut**: `games` and `game`, and `jiahui.love`'s apex,
+    which takes the balancer's addresses as the website zones' apexes
+    do.
 *   **thread-dashboard** stays on the host, as ruled (§11.4): it needs
     multicast on the IoT bridge for its HomeKit names, which no pod has,
     and moving it would save 35 MB. Its name is a device row (above).
 *   **Monitoring's name.** `mon` becomes a row of the monitoring
-    component (rfc-007 §7.4): Grafana behind it with its single sign-on
-    client, and `k8s-base` publishing its record. A stack that declares
-    a public row's record, which the monitoring component does with
-    `public_records` beside `route`, builds a Cloudflare provider and
-    reads the `dns` stack's zone identifiers (rfc-007 §9.1), so at this
-    wave's land `k8s-base` gains the zones token, whose slot names it as a
-    target, and a StackReference to `dns` for the identifiers, the
-    recorded use `apps` already makes. `dns`, `k8s-base` and `apps`
-    share one passphrase, so no reader gains the token that does not
-    hold it already (credentials.md §1). Grafana's values are sealed
-    afresh at the head (§4.6). The alert read route rides `mon`, matched
-    on method, path and header, and lands with the poller that reads it.
+    component (rfc-007 §7.4), under the monitoring namespace's key:
+    Grafana behind it with its single sign-on client, and `k8s-base`
+    publishing its record. A stack that declares a public row's record,
+    which the monitoring component does through `expose`, builds a
+    Cloudflare provider and reads the `dns` stack's zone identifiers
+    (rfc-007 §9.1), so `k8s-base` does both from the cut, the first
+    apply in which `mon` publishes its name: the provider with the zones
+    token, whose slot names `k8s-base` as a target and which reaches its
+    stack file from `main` ahead of the land, and a StackReference to
+    `dns` for the identifiers, the recorded use `apps` already makes.
+    `dns`, `k8s-base` and `apps` share one passphrase, so no reader gains
+    the token that does not hold it already (credentials.md §1).
+    Grafana's values are a row of the census `conventions.sealed`,
+    carried from the legacy Secret by the row's `record` from `main`
+    ahead of the land (§4.6, credentials.md §1 rule 8).
     **Verified** by a sign-in to Grafana through its client at the
     balancer and at the LAN VIP. **Cut**: `mon`.
 
@@ -2639,9 +2754,11 @@ arrangement is recorded in row R12 (sources-of-truth.md rule 4).
 
 The same cut takes the gateway's resolver and console names out of
 `LEGACY_VHOSTS`, whose rows retire at Wave B: their public names have
-had rewrites since `dns`'s first up. It also ends the transitional target
-of the legacy forward-auth checks, whose last gated front is `spool`
-(§3.5).
+had rewrites since `dns`'s first up. The transitional target of the
+legacy forward-auth checks, whose last gated front is `spool`, outlives
+the cut: `spool`'s way back is the legacy front behind those checks, so
+the target, and the portal's endpoints for it, go with Wave B's
+retirement at the end of its soak (§3.5, migration.md §0 rule 3).
 
 ### 5.6 Wave C
 
@@ -3755,7 +3872,10 @@ Each window is a sequence of slices, in the order below within it;
 Wave B and hath overlap, and §5.9 gives the days. Each pull request is
 its own slice, save authelia's two in slice 28 and matrix's two in slice
 31, and so is each step with
-none. The kluster-code change of authelia's forward-auth checks is
+none. Wave B's head, land and cut are each several slices, 36c and 36k
+beside the head's 36, 37a and 37b, and 38a, 38b and 38c, and a
+reference to slice 36, 37 or 38 names them together. The kluster-code change of
+authelia's forward-auth checks is
 written at the head, slice 27, and merged at the cut, slice 29, since
 it waits for the cut's run. A removal waits for its
 wave's soak (§3.5), so a head carries only the retirements whose soak
@@ -3773,10 +3893,15 @@ has ended, and slice 45 carries the rest.
 | 34 | after A2 | The head: kluster-code stops legacy hath, its client's Deployment alone, read as no pod of the client left in the legacy cluster, not one merely at zero replicas, and the client offline at the network, read as its shutdown notification acknowledged in its log; its egress gateway, which carries that notification, its Services and its claim stay until slice 45; then the warm pass idle, read as `lastManualSync` holding the stage's tag and no `lastSyncStartTime` on the seed's source and destination. **Land**: `Stage('final', final=True)`, the final delta waited for, the client started behind it, which is where the network meets the new address | `src/kluster/stacks/apps.py`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`; kluster-code |
 | 35 | after A2, at the sitting after slice 34's | **Cut**: the stage, the seed and the NAS claim deleted, and nothing done at the network | `src/kluster/components/apps/hath/`, `tests/test_apps_hath.py`, `tests/apps_hath.py` (the stage its `declared()` reads), `src/kluster/stacks/apps.py`, `docs/sources-of-truth.md` |
 | 35a | after A2, once slice 35 merges | The seed's machinery deleted, which nothing calls after the cut: `Seeding`, `Seed`, `Claim.seed`, the seed's refusals, their tests and storage.md's paragraphs on them; the pair's timeout back to one every caller passes; the NAS-claim census relation back to pods alone | `src/kluster/components/apps/storage.py`, `tests/test_apps_storage.py`, `tests/test_apps_placement.py`, `docs/cluster/storage.md` |
-| 36 | B | The head: slice 47 merged; the doors' content; Home Assistant's configured addresses read; the UPS card's address read and reserved; the DNS-01 token minted for `jiahui.love` and Grafana's values sealed afresh, both into the land's branch; kluster-code stops Wave B's applications | kluster-code |
-| 37 | B | **Land**: Wave B's applications and the device relays, the UPS card's address and the host leg's beside their rows, the worker's address and Cloudflare's published ranges in Home Assistant's trusted proxies, `k8s-base` hands the monitoring component the held `mon` row and Grafana's client, and builds the Cloudflare provider and the reference to `dns` | as slice 28, and `src/kluster/conventions/__init__.py`, `src/kluster/conventions/site.py`, `src/kluster/conventions/homelab.py`, `docs/physical/homelab-host.md` (§2), `src/kluster/stacks/k8s_base.py`, `src/kluster/scripts/credentials/slots.py`, `Pulumi.k8s-base.yaml`, `tests/test_stack_programs.py`, `tests/test_slots.py`, `docs/credentials.md`, `docs/declarative/cluster-infra.md`, `docs/style/pulumi.md`, `docs/declarative/README.md`, `docs/declarative/dns.md` (§1) |
-| 38 | B | **Cut**: `spool`, `haos`, `mon`, `games`, `game`, `jiahui.love`'s apex, and the B rows of `LEGACY_VHOSTS`, with the UPS card's; R13 loses thread-dashboard; kluster-code drops the transitional target of the legacy forward-auth checks, and authelia's endpoints for them are deleted | as slice 32, and `src/kluster/conventions/gateway.py`, `docs/physical/gateway.md`, `docs/cluster/security-audit.md`, `docs/cluster/architecture.md`; kluster-code |
-| 39 | C | The head: the library re-owned on the host; Home Assistant's configured addresses read; Wave B's legacy applications and the JuiceFS stack removed; the legacy GPU plugin onto the iGPU; kluster-code stops legacy immich, jellyfin, shoko, the legacy monitoring and the legacy mail relay; the legacy proxy's address out of Home Assistant's trusted proxies; the host's unit for the `jellyfin-discovery` row pointed at the media VIP, with no `k3s` dependency, a task ceiling and a restart; then the window: growth and the A380's bind | `src/kluster/conventions/homelab.py`, `src/kluster/components/homelab/`, `tests/test_homelab.py`, `docs/physical/homelab-host.md`; aconfmgr; yadm; kluster-code |
+| 36c | B | Grafana's client a row of `conventions.sealed`, declared by `k8s-base` in the monitoring namespace and sealed strict, with the `record` that carries both of its values from the legacy Secret; the zones token's row naming `k8s-base` beside `dns` and `apps` | `src/kluster/conventions/sealed.py`, `src/kluster/scripts/credentials/`, `tests/test_sealing.py`, `docs/credentials.md`, `docs/declarative/workloads.md` |
+| 36 | B | The head: slice 47 merged, so `deploy.yml` ends in the `alert` job, which writes its issue and rides no `haos`; Home Assistant's configured addresses read; the UPS card's address and MAC read; the legacy claims, spoolman's store, emailproxy's clients and the printer's `server` read; the doors' content copied once onto the NAS; then a sitting from `main` mints the zones token into `dns`, `k8s-base` and `apps` and records Grafana's values, and its stack files merge as a pull request of their own | `Pulumi.dns.yaml`, `Pulumi.k8s-base.yaml`, `Pulumi.apps.yaml` |
+| 37a | B | **Land** with no stop, ahead of the window: the device relays behind `haos`, `ups` and `thread`, the doors, and `mon`, each `Route` on `internet` held; the UPS card a `SiteHost` with its `Reservation` in the controller census; `k8s-base` hands the monitoring component the `mon` row and Grafana's client with its sealed values. Before the merge, Home Assistant's trusted proxies gain the worker's address and Cloudflare's published ranges, and the DNS-01 token is minted on its tree, widened to `jiahui.love`, as its last commit | `src/kluster/stacks/apps.py`, `src/kluster/stacks/k8s_base.py`, `src/kluster/conventions/__init__.py`, `src/kluster/conventions/routes.py`, `src/kluster/conventions/sealed.py`, `src/kluster/conventions/site.py`, `src/kluster/conventions/sso.py`, `src/kluster/components/gateway/unifi.py`, `src/kluster/lib/monitoring/readings.py`, `src/kluster/scripts/update_crds/values.py`, `packages/crds/chart-values.json`, `Pulumi.k8s-base.yaml`, `tests/k8s_base_installation.py`, `tests/test_conventions.py`, `tests/test_front_door.py`, `tests/test_monitoring.py`, `tests/test_route_readings.py`, `tests/test_stack_programs.py`, `docs/sources-of-truth.md`, `docs/credentials.md`, `docs/operations.md`, `docs/cluster/architecture.md`, `docs/declarative/README.md`, `docs/declarative/cluster-infra.md`, `docs/declarative/dns.md`, `docs/declarative/physical.md`, `docs/declarative/workloads.md`, `docs/physical/gateway.md`, `docs/physical/homelab-host.md`, `docs/style/pulumi.md` |
+| 36k | B | The stop, in kluster-code: the Deployments of golinks, emailproxy and spoolman at no replicas, every claim, Service, front and Secret kept; read as no pod of the three running or terminating; its revert opened and held | kluster-code |
+| 37b | B | **Land** behind the stop: golinks, emailproxy and spoolman, wired with the ported `emailproxy` ciphertext, their writer keys and their pins, golinks on `lan=REWRITE` and spoolman held; then the three fills (§5.5), and emailproxy's clients pointed at `imap` | `src/kluster/stacks/apps.py`, `src/kluster/conventions/routes.py`, `src/kluster/components/apps/golinks/__init__.py`, `tests/apps_golinks.py`, `tests/test_apps_golinks.py`, `tests/k8s_base_installation.py`, `tests/test_stack_programs.py`, `docs/sources-of-truth.md`, `docs/declarative/dns.md` |
+| 38a | B | **Cut** of the public names: `haos`, `spool`, `mon`, `games` and `game` no longer held, their legacy blocks deleted, and `jiahui.love`'s apex on the balancer's addresses; `k8s-base` opens its Cloudflare provider and its reference to `dns` for `mon`'s record; the chain run to success; the printer and Home Assistant's integration pointed at `spool` | `src/kluster/conventions/routes.py`, `src/kluster/conventions/dns.py`, `src/kluster/components/dns/legacy.py`, `src/kluster/components/dns/base.py`, `src/kluster/components/apps/exposure.py`, `src/kluster/stacks/dns.py`, `src/kluster/scripts/credentials/slots.py`, `Pulumi.k8s-base.yaml`, `tests/k8s_base_installation.py`, `tests/test_conventions.py`, `tests/test_dns_records.py`, `tests/test_monitoring.py`, `tests/test_stack_programs.py`, `docs/sources-of-truth.md`, `docs/operations.md`, `docs/declarative/dns.md`, `docs/declarative/cluster-infra.md`, `docs/declarative/workloads.md`, `docs/cluster/security-audit.md` |
+| 38b | B | **Cut** of the retiring LAN zone's rows, behind `physical`'s gate: `LEGACY_VHOSTS` loses `spool`, `thread`, `go`, `ups`, `dns`, `dns-alice`, `dns-bob` and `gw`, and keeps `tube`, `bt` and `seedwatch`; golinks's row takes `lan=BARE`, which answers the bare `go` and `go.home.arpa`; R13 loses thread-dashboard | `src/kluster/conventions/gateway.py`, `src/kluster/conventions/routes.py`, `src/kluster/components/dns/rewrites.py`, `tests/test_device_services.py`, `tests/test_dns_rewrites.py`, `tests/test_front_door.py`, `docs/sources-of-truth.md`, `docs/declarative/dns.md`, `docs/physical/gateway.md` |
+| 38c | B, at the soak's end | The portal's forward-auth layer deleted, once kluster-code's retirement change has dropped the legacy checks and their target | `src/kluster/components/apps/authelia/`, `tests/test_apps_authelia.py`; kluster-code |
+| 39 | C | The head: the library re-owned on the host; Home Assistant's configured addresses read; Wave B's legacy applications and the JuiceFS stack removed; the legacy GPU plugin onto the iGPU; kluster-code stops legacy immich, jellyfin, shoko, the legacy monitoring and the legacy mail relay; the host's unit for the `jellyfin-discovery` row pointed at the media VIP, with no `k3s` dependency, a task ceiling and a restart; then the window: growth and the A380's bind | `src/kluster/conventions/homelab.py`, `src/kluster/components/homelab/`, `tests/test_homelab.py`, `docs/physical/homelab-host.md`; aconfmgr; yadm; kluster-code |
 | 40 | C | **Land**: immich, jellyfin and shoko | as slice 28 |
 | 41 | C | **Cut**: `photos`, `tube`, their rewrite rules, and the `tube` vhost row; immich's recovery from the legacy store deleted, once its database has archived a base backup of its own | as slice 38, and `src/kluster/components/apps/immich/`, `tests/test_apps_immich.py` |
 | 42 | D | The head: Home Assistant's configured addresses read; the host units stopped | aconfmgr; yadm |
