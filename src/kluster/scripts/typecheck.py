@@ -5,7 +5,9 @@
 It runs basedpyright with the project's configuration and `--stats`, under a
 Node heap limit of `HEAP_MB`, prints everything basedpyright prints as it
 prints it, and exits with basedpyright's own status, but for one case: a run
-that logged `EVICTION` and was otherwise clean exits `EVICTED`.
+that logged `EVICTION` and was otherwise clean exits `EVICTED`. Every run then
+logs its peak resident memory beside the heap at which basedpyright empties its
+type cache, so each run reads the margin the tree has left under `HEAP_MB`.
 
 basedpyright empties its type cache when its Node heap nears its limit, and a
 file it parses again after that loses one report, and only that one:
@@ -17,8 +19,12 @@ Node's default heap stops growing with the host's memory at an old space of
 full run of this tree empties the cache several times over under it. Under
 `HEAP_MB` a full run empties nothing, with room for the tree to grow. The
 limit is a ceiling rather than an allocation: a run's resident memory is set
-by the tree. A tree that outgrows it fails here by name, which is why the run
-is judged by its log as well as by its status.
+by the tree, and the heap Node lets the tree's garbage fill before collecting
+it, which grows with the limit. A tree that outgrows it fails here by name,
+which is why the run is judged by its log as well as by its status; the peak
+each run logs is what shows it coming. basedpyright also empties the cache
+once it holds too many entries, whatever the heap (`EVICTION_RATIO`), which
+no heap cures and no line a run prints shows coming.
 
 `--stats` is what makes basedpyright print the line: it raises the CLI's log
 level to the one the line is logged at, as `--verbose` does, without the
@@ -52,8 +58,29 @@ from collections.abc import Mapping, Sequence
 
 log = logging.getLogger(__name__)
 
-#: The Node heap limit a run gets, in MiB (`--max-old-space-size`).
-HEAP_MB = 7168
+#: The Node heap limit a run gets, in MiB (`--max-old-space-size`). The margin
+#: the tree grows into is the heap at which basedpyright empties its type cache,
+#: `EVICTION_RATIO` of this limit, less a run's peak, which every run logs; the
+#: limit is raised when that peak nears the point. It stays inside the memory of
+#: the runner CI's type check runs on, GitHub's standard Linux runner for a
+#: public repository, 16 GB (GitHub's "GitHub-hosted runners" reference,
+#: "Standard GitHub-hosted runners for public repositories"): a run at the point
+#: of eviction holds about 11 GiB with what Node keeps beside its heap, which
+#: leaves the runner its own, so a tree that outgrows the limit is stopped by
+#: the eviction check and not by the runner running out of memory.
+HEAP_MB = 12288
+
+#: The share of the heap limit past which basedpyright empties its type cache:
+#: it adds 5% to the heap it has used and empties the cache once that passes 0.9
+#: of the limit (`_handleMemoryHighUsage`, `packages/pyright-internal/src/analyzer/program.ts`,
+#: and `getUsedHeapRatio`, `cacheManager.ts`). The limit it reads also counts
+#: Node's young generation, which `HEAP_MB` leaves out, so the point this gives
+#: is a little early. It empties the cache as well, whatever the heap, once the
+#: cache holds more than 0.9 of 2^24 entries, which a larger heap does not cure;
+#: no line a run prints says how near that is. The line an eviction prints tells
+#: the two apart: a heap it reports below this share of the limit it reports
+#: means the entry count set it off.
+EVICTION_RATIO = 0.9 / 1.05
 
 #: How the line basedpyright logs each time it empties its type cache begins,
 #: at the start of the line, before the heap it had used and its limit
@@ -87,7 +114,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
     _ = build_parser().parse_args(argv)
-    log.info('type-checking the tree with basedpyright under a %d MiB heap; a run takes about half a minute', HEAP_MB)
+    log.info(
+        'type-checking the tree with basedpyright under a %d MiB heap; a run takes one to two minutes, '
+        'and basedpyright prints how long it took after its summary',
+        HEAP_MB,
+    )
     return check(COMMAND, environment(os.environ))
 
 
@@ -102,7 +133,16 @@ def environment(caller: Mapping[str, str]) -> dict[str, str]:
 
 
 def check(command: Sequence[str], env: Mapping[str, str]) -> int:
-    """Run `command`, print its output as it comes, and return its status, or `EVICTED` for a clean run that evicted."""
+    """Run `command`, print its output as it comes, and return its status, or `EVICTED` for a clean run that evicted.
+
+    It logs the run's peak resident memory, `command`'s and that of the
+    processes it waited for, `node` among them, beside the heap at which
+    basedpyright empties its type cache. The resident memory holds the heap
+    and what Node keeps beside it, so it overstates the heap, and the margin it
+    gives errs short. Linux also counts into a started process's peak the peak
+    of the process that started it, here this one, which is small beside the
+    check.
+    """
     evictions = 0
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env) as checker:
         for line in checker.stdout or ():
@@ -110,14 +150,23 @@ def check(command: Sequence[str], env: Mapping[str, str]) -> int:
             _ = sys.stdout.flush()
             if line.startswith(EVICTION):
                 evictions += 1
-    status = checker.returncode
+        _, wait_status, usage = os.wait4(checker.pid, 0)
+        status = checker.returncode = os.waitstatus_to_exitcode(wait_status)
+    log.info(
+        'basedpyright peaked at %d MiB resident; it empties its type cache once its heap passes about %d MiB',
+        usage.ru_maxrss // 1024,
+        HEAP_MB * EVICTION_RATIO,
+    )
     if not evictions:
         return status
     log.error(
         'basedpyright emptied its type cache %s, so files it parsed again went unchecked for unnecessary '
-        '`# pyright: ignore` comments: the tree needs a larger heap than the one it ran under (NODE_OPTIONS %r), '
-        'which is HEAP_MB in kluster.scripts.typecheck',
+        '`# pyright: ignore` comments. Where the heap that line reports is past %.3f of the limit it reports, '
+        'the tree needs a larger heap than the one it ran under (NODE_OPTIONS %r), which is HEAP_MB in '
+        'kluster.scripts.typecheck; below it, the type cache passed the count of entries basedpyright allows, '
+        'which no heap cures',
         'once' if evictions == 1 else f'{evictions} times',
+        EVICTION_RATIO,
         env.get('NODE_OPTIONS', ''),
     )
     return status or EVICTED
