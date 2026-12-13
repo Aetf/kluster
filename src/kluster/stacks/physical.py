@@ -237,6 +237,9 @@ async def main() -> None:
         # control plane's apid certificate carries.
         management_address=load_balancer.address,
         talos_version=talos_version,
+        # The Kubernetes release every node's configuration names, a pin apart
+        # from the Talos release's default (declarative/physical.md §2).
+        kubernetes_version=versions.kubernetes,
         # Every node, once, in the order the nodes take the cluster: the cloud
         # fleet, whose first node bootstraps etcd, and then the worker. Where
         # each node is: the fleet this stack creates as OCI instances is the
@@ -508,6 +511,8 @@ async def main() -> None:
     # anybody has to hold.
     pulumi.export(outputs.kubeconfig, day1.kubeconfig)
     pulumi.export(outputs.talosconfig, day1.talosconfig)
+    # The Kubernetes release the nodes' configurations name as this run applied them.
+    pulumi.export(outputs.kubernetes_version, versions.kubernetes)
 
     # Names, endpoints and credentials, because that is what a consumer of a
     # bucket is configured with (physical.md §0). The keys are one per scope:

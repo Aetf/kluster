@@ -147,6 +147,7 @@ def build_cluster(name: str = 'kluster', **kwargs: Any) -> TalosCluster:
         endpoint=ENDPOINT,
         management_address=BALANCER,
         talos_version='v1.11.0',
+        kubernetes_version='v1.34.0',
         **kwargs,
     )
 

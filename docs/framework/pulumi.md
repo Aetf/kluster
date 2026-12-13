@@ -422,14 +422,14 @@ namespace may carry a value but neither a type nor a default.
 
 Every version pin a stack program reads lives in that block, in one
 `versions:` namespace with **the kind in the key** —
-`versions:talos`, `versions:image-<name>`, `versions:chart-<name>`,
+`versions:talos`, `versions:kubernetes`, `versions:image-<name>`, `versions:chart-<name>`,
 `versions:manifest-<name>` and `versions:source-<name>`, a container
 root filesystem being an image like any other. One namespace because they are one kind of fact, a
 build somebody else produced and this repository selects by version;
 the prefix because it is what lets renovate's managers for a kind match
 its own entries and nothing else.
 
-The Talos release and an image are plain values. A chart, a manifest and
+The Talos and Kubernetes releases and an image are plain values. A chart, a manifest and
 a source are objects, and **an object is written under `value:`**, the one form
 Pulumi's project schema accepts for one: written directly under the key,
 the CLI refuses the whole file as an invalid type declaration. A chart
@@ -446,7 +446,8 @@ tree's root with the file's sha256.
 `lib/versions.py` exposes one accessor per kind, each checking the
 pin's shape and returning it parsed — a chart as `ChartPin`, a manifest
 as `ManifestPin`, a source as `SourcePin`, an image as its repository,
-tag and digest, the Talos release as a tag checked to be one — and each
+tag and digest, the Talos and Kubernetes releases each as a tag checked
+to be one — and each
 refusing a missing or malformed pin by naming the key, so a pin nobody
 set fails where it is read instead of somewhere downstream.
 
@@ -463,7 +464,8 @@ sha256 is the pin's: a manifest through `lib/release_assets.py`, a
 source pin's files from `raw.githubusercontent.com` at the commit
 rather than the tag, since a tag can be moved and a commit cannot, each
 file against the sha256 the pin writes beside its path. Renovate tracks
-every kind: a source pin through the `github-tags` data source, which
+every kind but the Kubernetes release, which moves by hand in the Talos
+pull request it belongs to (operations.md §1): a source pin through the `github-tags` data source, which
 resolves a tag to the commit it names and moves the two together. It
 cannot recompute the files' sha256s, so a bump arrives with the old
 ones and every run of the program refuses it, naming the file and both

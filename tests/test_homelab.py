@@ -141,6 +141,7 @@ def build_cluster(worker_nodes: tuple[str, ...] = (WORKER,)) -> Any:
         },
         volumes={},
         talos_version='v1.11.0',
+        kubernetes_version='v1.34.0',
     )
 
 

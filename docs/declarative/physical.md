@@ -51,7 +51,8 @@ anything speaking the k8s API (that's `k8s-base`/`apps`).
 Stack outputs (the machine facts other stacks may reference,
 [README.md](README.md) §2) are named by `conventions.PHYSICAL_OUTPUTS`
 (`conventions/outputs.py`), which is the list and which a test holds
-the stack's exports to: `kubeconfig`, `talosconfig`, each cloud
+the stack's exports to: `kubeconfig`, `talosconfig`, the Kubernetes
+release the nodes' configurations name (`kubernetes_version`, §2), each cloud
 node's private IP (`node_private_ips`, the name a Talos call gives
 the node, §2), each cloud node's GUA (`node_guas` — with the
 private IPv4s and the NLB's two addresses, the `internet` pool's
@@ -797,6 +798,29 @@ machine_secrets
     apply is what brings it current. The chain is two components because
     day 0 is knowable up front and day 1 needs the address each machine's
     apid listens on.
+-   **Kubernetes is a pin of its own.** The release every node's
+    configuration names for the kubelet and the control plane's
+    components is `versions:kubernetes`, which `TalosCluster` hands to
+    the provider. Left unset, the provider renders the default of the
+    Talos machinery it was built from, so a relock of the provider
+    would move Kubernetes on every node in one apply. The pin is apart
+    from the Talos release's default because a Talos release onto the
+    next minor reaches the nodes before Kubernetes may move: the deploy
+    chain applies `physical` before any node takes the release
+    (operations.md §2.1), and the release the nodes still run refuses
+    the next minor. The stack exports the pin as `kubernetes_version`,
+    the release the configurations it last applied name.
+
+    A node takes a configuration's `cluster` and `machine.kubelet`
+    sections without a reboot. An apply that carries a moved pin
+    therefore moves that node's components as it lands, node after
+    node, with none of `upgrade-k8s`'s checks, its pre-pull or its
+    bootstrap manifests, and an apply of an older pin moves them back.
+    So the running components move by `upgrade-k8s` (below) to the pin
+    first, while the pull request that moves the pin waits at
+    `up-physical`'s approval, and the apply approved after it writes no
+    image. The deploy chain does not run that step yet, so no pull
+    request moves the pin today.
 -   **Reboot-requiring config changes**: `apply_mode:
     staged_if_needing_reboot`, and CI applies node-serially, so the
     quorum never reboots together.

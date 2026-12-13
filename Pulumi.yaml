@@ -25,6 +25,14 @@ config:
   # The whole fleet's Talos release: machine configurations, the cloud image
   # imported from the factory, and the worker's `nocloud` disk image.
   versions:talos: v1.13.9
+  # The Kubernetes release every node's machine configuration names: the
+  # kubelet and the control plane's static pods. A pin of its own rather than
+  # the Talos release's default, since a Talos release onto the next minor
+  # reaches the nodes before Kubernetes may move. A moved pin moves every node's
+  # components at the next apply, so `upgrade-k8s` runs to it first, and no
+  # pull request moves it until the deploy chain runs that step
+  # (declarative/physical.md §2).
+  versions:kubernetes: v1.36.0
 
   # The gateway's container root filesystems, one pin per service and not one
   # per build -- the two resolvers run the same image, and separate keys are

@@ -1,12 +1,13 @@
 """Version pins: one configuration namespace, the kind in the key.
 
 Every pin a stack program reads is the same kind of fact — a build somebody
-else produced, selected by version — so the Talos release, the Helm charts, the
-release manifests, the files of a source tree and the container images share
-one `versions:` namespace and differ by a prefix on the key
-(docs/framework/pulumi.md §3.2):
+else produced, selected by version — so the Talos and Kubernetes releases, the
+Helm charts, the release manifests, the files of a source tree and the
+container images share one `versions:` namespace and differ by a prefix on the
+key (docs/framework/pulumi.md §3.2):
 
     versions:talos: v1.13.9
+    versions:kubernetes: v1.36.0
     versions:image-gateway-caddy: ghcr.io/aetf/homelab-containers/caddy:3@sha256:8258d234…
     versions:chart-cert-manager:
       value:
@@ -65,8 +66,9 @@ from ruamel.yaml import YAML
 #: The one namespace every pin a stack program reads lives in.
 NAMESPACE = 'versions'
 
-#: The whole key of the one pin there is exactly one of.
+#: The whole keys of the pins there is exactly one of.
 TALOS = 'talos'
+KUBERNETES = 'kubernetes'
 
 #: The key prefix of each kind with a name after it: `versions:<kind>-<name>`.
 CHART = 'chart'
@@ -81,6 +83,11 @@ SOURCE = 'source'
 #: this key reads `v[\d.]+`, so it would track a pre-release as the release it
 #: precedes and rewrite the pin into a tag that does not exist.
 _TALOS_RELEASE = re.compile(r'v\d+\.\d+\.\d+')
+
+#: A Kubernetes release as upstream tags one, and as the tags of the images a
+#: machine configuration names carry it: `v<major>.<minor>.<patch>`. A
+#: pre-release is refused, since the release a fleet runs is a release.
+_KUBERNETES_RELEASE = re.compile(r'v\d+\.\d+\.\d+')
 
 #: A registry digest, in the one form a reference carries it: algorithm-qualified
 #: and lower case, because that is what a registry serves and what a comparison
@@ -627,7 +634,7 @@ class Versions:
         installer image and its worker's disk image are one version by
         construction, and a second key would be a second place for it to be
         wrong. It has no `<name>` because there is one of it, which is also why
-        it is the one kind that is a whole key rather than a prefix.
+        its key is a whole key rather than a prefix.
 
         The value is the release tag itself, since that is what every reader
         passes on, and it is checked to be one before any of them does.
@@ -637,6 +644,26 @@ class Versions:
             raise KeyError(f'nothing pins the Talos release: set {NAMESPACE}:{TALOS} in Pulumi.yaml')
         if not isinstance(release, str) or _TALOS_RELEASE.fullmatch(release) is None:
             raise ValueError(f'{NAMESPACE}:{TALOS} is not a Talos release tag (`v<major>.<minor>.<patch>`)')
+        return release
+
+    @property
+    def kubernetes(self) -> str:
+        """The Kubernetes release every node's machine configuration names.
+
+        A pin apart from `talos` rather than that release's default: a Talos
+        release onto the next minor rolls out to the nodes while Kubernetes
+        stays where it is, and Kubernetes moves in a change of its own once
+        every node runs it (declarative/physical.md §2). One pin for the whole
+        fleet, for the reason `talos` is one.
+
+        The value is the release tag, `v<major>.<minor>.<patch>`, the spelling
+        the tags of the component images carry, and it is checked to be one.
+        """
+        release = self._source.plain(KUBERNETES)
+        if release is None:
+            raise KeyError(f'nothing pins the Kubernetes release: set {NAMESPACE}:{KUBERNETES} in Pulumi.yaml')
+        if not isinstance(release, str) or _KUBERNETES_RELEASE.fullmatch(release) is None:
+            raise ValueError(f'{NAMESPACE}:{KUBERNETES} is not a Kubernetes release tag (`v<major>.<minor>.<patch>`)')
         return release
 
 

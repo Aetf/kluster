@@ -82,6 +82,8 @@ class _PhysicalOutputs(Name):
     """The cluster-admin kubeconfig, secret; `k8s-base` and `apps` are built on it."""
     talosconfig = 'talosconfig'
     """The Talos client configuration, secret."""
+    kubernetes_version = 'kubernetes_version'
+    """The Kubernetes release tag every node's machine configuration names (`versions:kubernetes`)."""
     backup_bucket = 'backup_bucket'
     """The backup bucket's name, on the account that is not the cloud's."""
     backup_endpoint = 'backup_endpoint'
