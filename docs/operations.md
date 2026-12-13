@@ -645,6 +645,18 @@ replacement: §3.6, and §3.7 where no member is left.
     so until both have run the new node takes no traffic the balancer
     hands it.
 
+    **What the lost node held comes back by hand, §3.8.** The node's
+    `local-path` volumes went with its system disk, and their
+    PersistentVolume objects stay, naming the node, so reading 3 below lists
+    them for `<node>` after the loss as before it. A backed claim among
+    them is §3.8's, and so is a database's instance claim, which §3.8
+    holds and recovers no further than a cluster beside it. Until a
+    backed claim is made again, its source's mover cannot mount the lost
+    directory and copies nothing, so the source is held first, and the
+    claim is then made again and restored. A source left running copies
+    the claim once it is made again, and from then on counts down its
+    class's retention (§3.8, the deadline).
+
     **A deliberate replacement.** The node is up and is to be replaced
     by a new instance. The order is delete-first: the old instance is
     terminated, and the recovery is the lost node's. The A1 quotas hold
@@ -693,9 +705,16 @@ replacement: §3.6, and §3.7 where no member is left.
         (cluster/storage.md §2, "What local-path data outlives"), so each
         such claim is replicated, backed up, or moved by its owner's
         procedure before the sitting goes on, or given up by it, as the
-        log store's is (§15.2). A node volume's claim is
-        listed too and loses nothing: the block volume outlives the
-        instance.
+        log store's is (§15.2). A backed claim's copies are its backup,
+        and it comes back after the recovery by §3.8, its source held
+        before the claim is made again; what it took since its last
+        copy, up to its class's period (cluster/storage.md §5), is
+        given up, unless cluster/storage.md §3.1's move carries the
+        claim off the node first, which loses nothing. A node that holds
+        a database's instance claim, `<name>-1`, is not replaced
+        deliberately while it does: the database has no recovery into
+        itself (§3.8). A node volume's claim is listed too and loses
+        nothing: the block volume outlives the instance.
     4.  *On the dedicated VIP's node*, the outage is accepted for the
         sitting: the reserved address answers nothing and hath is
         offline until the chain's `up-apps`, where hath's Service asks
@@ -811,16 +830,23 @@ replacement: §3.6, and §3.7 where no member is left.
     replaces the disk, the domain and the seed, the seed from the
     current machine config (declarative/physical.md §3) — the way to a
     fresh worker, where a STATE wipe on the kept disk boots the seed as
-    it stood at the last rebuild; backed local-path
-    data returns by a restore from its VolSync repository (the DR path,
-    storage.md §3.1: each backed claim's weekly spot-restore drills its
-    data path, VolSync's restic mover restoring the claim's copies, and
-    the rebuild drills a destination's declaration once one exists, §4),
-    and a claim under
-    `off` keeps its pod pending, its volume's directory gone with the
-    disk, until the claim is made again, empty, and derived again; NAS claims
-    re-point untouched; BGP session re-establishes from the static IP
-    in the config.
+    it stood at the last rebuild; a backed claim on the worker comes
+    back by §3.8's hand restore, a database whose instance claim was
+    there is held by it and recovered no further than a cluster beside
+    it (§3.8, step 7), and a claim under `off` keeps its pod pending,
+    its volume's directory gone with the disk, until the claim is made
+    again, empty, and derived again; NAS claims re-point untouched; BGP
+    session re-establishes from the static IP in the config.
+
+    **What the worker held comes back by hand, §3.8.** §3.1's reading 3,
+    with `<node>` the worker, `worker`, lists its `local-path` volumes,
+    whose PersistentVolume objects outlive the disk and name the worker
+    still.
+    Each backed claim's source is held before the claim is made again,
+    and until then its mover cannot mount the lost directory and copies
+    nothing. Each copy a running source takes of the claim made again
+    counts toward its class's retention, which is the deadline of the
+    restore (§3.8).
 
     **The peak recorder runs around the `up`** (§8.5): `mise x uv -- uv
     run perf record .claude/peaks`, from the root of the checkout in a
@@ -1049,8 +1075,27 @@ replacement: §3.6, and §3.7 where no member is left.
     wait in `Init` for the monitoring namespace's writer key. Once it has run, each of them
     restores itself from the backup bucket before it starts
     (storage.md §5), and the readings below hold the history to its
-    baseline. Once an application holds data, its data comes back
-    by the restores of storage.md §5. This procedure carries neither.
+    baseline.
+
+    **Every backed claim and every database comes back empty**, and the
+    drill restores neither. After step 9, a claim is restored by §3.8,
+    and a database's data is recovered beside it and copied in (§3.8,
+    step 7), which gives the database back no archive.
+    Step 8's chain makes each claim and each database again, empty, and
+    the workloads start on them. Each claim's restic source and each
+    database's archive reach the backup bucket only through the
+    namespace's writer key, which step 9's sitting seals, so neither
+    copies anything until the chain that applies step 9's merge has
+    applied the key. **Every source is held, and every database's
+    `ScheduledBackup` suspended, between the end of step 8's chain and
+    that merge** (§3.8, step 1), and both are read back once the chain
+    that applies the merge has run. A source still running then copies
+    its emptied claim at once, on its first reconcile, and each such
+    copy counts toward its class's retention, the restore's deadline
+    (§3.8). Any time between the loss and that merge is a restore point
+    that selects the newest real copy, since no source holds a key
+    before it: for this run, step 3's termination, stamped in step 3's
+    transcript, `.claude/drill/step-3.log`, which the run's issue keeps.
 
     **A1 capacity is the risk it takes.** It gives up, by construction,
     the hold of cluster/nodes.md §3.2, never needing more than one
@@ -2032,6 +2077,345 @@ replacement: §3.6, and §3.7 where no member is left.
         read out of `physical`'s state, and a hidden snapshot listed with
         `--s3-versions` and downloaded by its version, which B2 offers
         once a snapshot is past its retention (cluster/storage.md §4).
+
+-   **§3.8 An emptied claim or database, restored by hand.** Trigger:
+    a node's disk is gone with `local-path` data on it: every node's at
+    §3.5, the lost node's at §3.1, the worker's at §3.2. Gist: the
+    program declares no restore of a claim or a database into itself,
+    so each comes back empty. A claim is restored by hand from its
+    restic repository: its source held first, its workload stopped, the
+    claim made again where its directory is gone, the newest copy from
+    before the loss that opens restored into it, and its source resumed.
+    A database's backups are held, and after §3.5 its data comes back
+    beside it, by its restore drill's own recovery, and is copied in;
+    its recovery into itself, which would give it back an archive,
+    waits on a restore of its own
+    ([Aetf/kluster-ops#1203](https://github.com/Aetf/kluster-ops/issues/1203)).
+    The commands run from the root of the checkout, with `kub` §3.1's,
+    and `<namespace>`, `<claim>` and `<name>` the census's.
+
+    **The census is the retention label.** `claim` puts
+    `conventions.RETENTION_LABEL` on the restic source of every claim
+    under a retention class, and `database` on every database's
+    `ScheduledBackup`, so
+
+        kub get replicationsource,scheduledbackup -A -l kluster.ucw.phd/retention -L kluster.ucw.phd/retention
+
+    lists every backed claim's source, named after its claim, and every
+    database's schedule, named after the database, each with its class.
+    A move's or a seed's source carries no such label. At §3.5 the
+    listing is read once step 8's chain has applied `apps`. After a
+    node's loss, §3.1's reading 3 for that node names the claims that
+    held data there: a backed claim by its own name, and a database's
+    instance claim as `<name>-1`.
+
+    **What an emptied claim's source does.** The claim made again holds
+    nothing, and its workload writes its own fresh state into it. Its
+    source opens the same repository in the backup bucket
+    (`conventions.volsync_repo_path`), under the password `apps`'s state
+    keeps, and copies the claim on its class's schedule, and at once
+    where the source is new, on its first reconcile (cluster/storage.md
+    §3.1). The mover skips a claim that holds nothing, and copies one the
+    workload has written to. After each copy it runs restic's `forget`
+    with the counts the source's `.spec.restic.retain` holds, which are
+    its class's (`conventions.backup.RETENTION_CLASSES`): restic keeps
+    the newest copy of each of the last `daily` days, `weekly` weeks or
+    `monthly` months that hold a copy, so each copy of the emptied claim
+    pushes a real one out.
+
+    **The deadline is the class's retention.** The newest real copy
+    leaves the repository once the emptied claim has been copied on as
+    many days as the class keeps under `daily`, or in as many weeks as
+    it keeps under `weekly`; `PRECIOUS` keeps its `monthly` copies of
+    earlier months beyond that. A copy of the emptied claim on the same
+    calendar day as the newest real copy, in UTC, the zone the class's
+    schedule is written in, or in the same week under a weekly class,
+    takes that copy's place at its own `forget`, and the restore point
+    is then the real copy before it.
+    `kub -n <namespace> get replicationsource <claim> -o jsonpath='{.spec.restic.retain}'`
+    reads the counts the source runs with. The source's
+    `.status.lastSyncTime` is the end of its last run, which copied the
+    claim only where `.status.latestMoverStatus.logs` holds
+    `snapshot <id> saved`: a run over a claim that holds nothing logs
+    `Directory is empty skipping backup` and moves `lastSyncTime` all
+    the same.
+
+    **A second clock runs past the deadline.** The writer key deletes
+    nothing, so what `forget` removes, and what a barman archive's
+    retention removes, is hidden in the bucket rather than deleted, and
+    the bucket's lifecycle rule purges a hidden version
+    `conventions.backup.BACKUP_VERSION_RETENTION_DAYS` after it was
+    hidden (cluster/storage.md §4). §6.2 brings a metrics store's backup
+    back from its hidden versions inside that clock; bringing a forgotten
+    copy back that way is not established for a restic repository or a
+    barman archive.
+
+    **A database comes back empty too, and its recovery into itself is
+    not declared.** `database` bootstraps a database from nothing, or
+    once from the legacy store (`Recovery`, which takes a `gs://` store
+    alone). Its WAL archiver archives nothing over the archive the
+    database had: barman archives a new cluster only into a server path
+    that lists no archive, and the server name is the database's name
+    (cluster/storage.md §5 item 3), so the database made again keeps no
+    archive of its own. What does reach the archive is a base backup,
+    which the database's `ScheduledBackup` asks for when it is created
+    (`immediate`) and then on its class's schedule, and which completes
+    with no check that archiving works. **The deadline is the archive's
+    retention**: the store keeps base backups for `recovery_window` of
+    the database's class (`kluster.components.apps.database`), its
+    `.spec.retentionPolicy`, read with
+    `kub -n <namespace> get objectstore <name>-backup -o jsonpath='{.spec.retentionPolicy}'`.
+    A base backup of the emptied database that completes starts that
+    window, at whose end the real base backups before it are removed.
+    While none completes, the newest real base backup and the WAL after
+    it stay. `kub -n <namespace> get backups` lists the base backups the
+    database has taken, with their phase. After a node's loss, a
+    database whose instance claim was on the node keeps its instance
+    pending on the lost directory, and nothing reaches its archive.
+
+    **`BackupStale` on what this section holds is the hold's own.** A
+    held source's last sync and a held database's newest base backup
+    age past the class's threshold, and `BackupStale` fires for each
+    (cluster/storage.md §5). That playbook's answers for a source VolSync
+    is not scheduling and for a `ScheduledBackup` that is not firing
+    resume them, which ends the hold. For a source or a database this
+    section holds, the alert is answered here, and nothing is resumed
+    before step 6, or a database's recovery. A manual run of a held
+    database's restore drill (§9.1, step 10), outside step 7, whose
+    recovered cluster a run removes, recovers from the archive
+    and writes nothing to it, so one that passes says the held archive
+    still restores the real data.
+
+    1.  **Hold.** Each backed claim's source is paused, and each
+        database's schedule suspended, and both are read back:
+
+            kub -n <namespace> patch replicationsource <claim> --type merge -p '{"spec":{"paused":true}}'
+            kub -n <namespace> patch scheduledbackup <name> --type merge -p '{"spec":{"suspend":true}}'
+            kub get replicationsource -A -l kluster.ucw.phd/retention -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,PAUSED:.spec.paused
+            kub get scheduledbackup -A -l kluster.ucw.phd/retention -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,SUSPEND:.spec.suspend
+
+        Each row of a held object reads `true`; `<none>` is one not
+        held. The program declares neither field. A suspended schedule
+        leaves alone a `Backup` it already made, so
+        `kub -n <namespace> get backups` is read too, and each of the
+        database's backups whose phase is neither `completed` nor
+        `failed` is deleted with
+        `kub -n <namespace> delete backup <backup>`, since it would
+        complete over the hold.
+
+        At §3.5 the hold goes on between the end of step 8's chain and
+        the merge of step 9's pull request, while nothing can reach the
+        bucket, and the two reads are taken again once the chain that
+        applies that merge has run. After a node's loss it goes on
+        before step 3. The restore point of step 5 is any time after the
+        newest real copy and before the first copy of the emptied claim.
+        After a node's loss it is the source's `.status.lastSyncTime`,
+        read here, the end of its last run before the hold. At §3.5 it
+        is any time between the loss and the merge of step 9's pull
+        request, since no source holds a key before that merge: for the
+        deliberate run, step 3's termination, stamped in step 3's
+        transcript, `.claude/drill/step-3.log`, which the run's issue
+        keeps.
+    2.  **The workload stops.** This names each pod that mounts the
+        claim and its owner, and its last line counts them:
+
+            pods=$(kub -n <namespace> get pods -o json) && mise x -- jq -r --arg c <claim> '[.items[] | select(any(.spec.volumes[]?; .persistentVolumeClaim.claimName == $c)) | "\(.metadata.name) \(.metadata.ownerReferences[0].kind)/\(.metadata.ownerReferences[0].name)"] | (.[]), "\(length) pods"' <<<"$pods"
+
+        A read that does not end on that line is no reading. A pod's
+        `ReplicaSet` is its Deployment's, which
+        `kub -n <namespace> get replicaset <replicaset> -o jsonpath='{.metadata.ownerReferences[0].name}'`
+        names. The workload's count,
+        `kub -n <namespace> get <kind>/<workload> -o jsonpath='{.spec.replicas}'`,
+        is what step 6 gives back. Then
+        `kub -n <namespace> scale <kind>/<workload> --replicas=0`, and
+        the read is taken again until it ends in `0 pods`: the scale
+        orders the pods to stop, and a pod can still write its shutdown
+        inside its grace period (cluster/storage.md §3.1). Nothing is
+        restored while a pod mounts the claim.
+    3.  **The claim is made again**, after a node's loss alone: at §3.5
+        step 8's chain has made every claim anew.
+
+            U=($(mise x uv -- uv run ci-stack apps stack export | mise x -- jq -r --arg n <namespace> --arg c <claim> '.deployment.resources[] | select(.type == "kubernetes:core/v1:PersistentVolumeClaim" and .outputs.metadata.namespace == $n and .outputs.metadata.name == $c) | .urn'))
+            printf '%s\n' "${U[@]}"
+            [ ${#U[@]} -eq 1 ] && kub -n <namespace> delete pvc <claim> volsync-src-<claim>-cache
+            [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack apps refresh "${U[@]/#/--target=}"
+            [ ${#U[@]} -eq 1 ] && mise x -- gh workflow run deploy.yml --repo Aetf/kluster
+
+        `U` is read first, and the delete, the refresh and the chain's
+        dispatch run only once it lists exactly one URN, so a claim the
+        export does not name once is still there when the step stops. The list goes to
+        the refresh as `"${U[@]/#/--target=}"`, which `bash` and `zsh`
+        expand alike, as §3.1's does. The delete takes the claim, and the source's restic cache,
+        which VolSync keeps on a claim of its own on the same node and
+        makes again on the source's next run. The refresh, confirmed at
+        `pulumi`'s prompt, is targeted at the claim's URN, which `U`
+        holds once it lists exactly one, and drops the claim from
+        `apps`'s state: a refresh of the whole stack would also read the
+        zero of step 2 into state, and the chain's `up-apps` would then
+        give every workload scaled by hand its declared count back. The
+        dispatched chain's `up-apps` makes the claim again, empty, under
+        the same name, and leaves the workload at zero.
+    4.  **The restore point is judged**, for a claim that declares an
+        embedded database: one whose spot-restore holds a second restore,
+        which
+        `kub -n <namespace> get cronjob <base>-spot-restore -o jsonpath='{.spec.jobTemplate.spec.template.spec.initContainers[*].name}'`
+        prints as `restore-latest restore-before`, `<base>` being the
+        source's `.spec.restic.repository`. The spot-restore reads the
+        bucket and nothing of the claim, and with the source held the
+        repository's newest copy is the newest real one, unless a copy
+        of the emptied claim was taken before the hold. A manual run
+        (§12.1, step 9) ending in `passed` keeps the restore point, with
+        `previous` at `0`; `torn: <path> refused in the newest copy; the
+        copy before opens` sets `previous` to `1`, which counts from the
+        copy `restoreAsOf` selects; any other outcome is §12.1's to
+        answer before step 5. A claim that declares none takes
+        `previous` at `0`.
+    5.  **The restore**, into the claim made again, with no pod
+        mounting it:
+
+            pods=$(kub -n <namespace> get pods -o json) && mise x -- jq -r --arg c <claim> '[.items[] | select(any(.spec.volumes[]?; .persistentVolumeClaim.claimName == $c)) | "\(.metadata.name) \(.metadata.ownerReferences[0].kind)/\(.metadata.ownerReferences[0].name)"] | (.[]), "\(length) pods"' <<<"$pods"
+            kub -n <namespace> get pvc <claim> -o jsonpath='{.metadata.creationTimestamp}'
+            kub -n <namespace> get replicationsource <claim> -o json | mise x -- jq --arg at '<restore point>' --argjson previous <previous> '{apiVersion, kind: "ReplicationDestination", metadata: {name: "\(.metadata.name)-restore", namespace: .metadata.namespace}, spec: {trigger: {manual: "restore"}, restic: ({repository: .spec.restic.repository, destinationPVC: .spec.sourcePVC, copyMethod: "Direct", restoreAsOf: $at, previous: $previous, enableFileDeletion: true} + (.spec.restic | {moverSecurityContext, moverPodLabels, moverResources, moverAffinity} | with_entries(select(.value != null))))}}' | kub apply -f -
+            kub -n <namespace> get replicationdestination <claim>-restore -o jsonpath='{.status.lastManualSync}'
+            kub -n <namespace> get replicationdestination <claim>-restore -o jsonpath='{.status.latestMoverStatus.logs}'
+
+        The first read is step 2's, taken again after step 3's chain,
+        and the destination is applied only once it ends in `0 pods`.
+        The second is later than the loss, which makes the claim one
+        made again: by step 8's chain at §3.5, by step 3 after a node's
+        loss. A claim made before the loss is a live claim, whose data
+        the restore would overwrite, and nothing is applied to it.
+        Claim names repeat across namespaces, so the namespace is part
+        of the reading.
+
+        The destination is the source turned round: the repository
+        Secret the source names, the claim as its destination, and the
+        mover's user, labels, resources and node affinity, copied from
+        the source the program declared, so the mover reads the bucket
+        through the claim's own allow and runs where the claim may bind.
+        `restoreAsOf`, in RFC 3339 and UTC, selects the newest copy
+        taken at or before the restore point, which passes over any copy
+        of the emptied claim, and `previous` counts back from it;
+        `enableFileDeletion` removes what the workload wrote into the
+        claim made again.
+
+        **The restore is done when** the read of `lastManualSync` prints `restore`
+        and the last holds restic's line
+        `restoring snapshot <id> of [<path>] at <time> by <user>@<host> to .`,
+        whose time is at or before the restore point and is the time of
+        the copy step 4 judged, the claim's last real copy where
+        `previous` is `0`. A log that reads `No eligible snapshots found`
+        and `No data will be restored` restored nothing, though the sync
+        reports success (§4): the destination is deleted and applied
+        again with the restore point corrected, before step 6. VolSync
+        removes the mover's Job when the sync ends, so
+        `kub -n <namespace> logs job/volsync-dst-<claim>-restore` reads
+        only a restore still running. Then
+        `kub -n <namespace> delete replicationdestination <claim>-restore`.
+    6.  **Release**: the workload back to its count, and the source
+        resumed.
+
+            kub -n <namespace> scale <kind>/<workload> --replicas=<count>
+            kub -n <namespace> patch replicationsource <claim> --type merge -p '{"spec":{"paused":false}}'
+
+        A source resumed with a sync pending runs it at once: always at
+        §3.5, where the source is new, and after a node's loss where its
+        schedule came due while it was held; otherwise it runs on its
+        class's schedule. Done when the source's
+        `.status.latestMoverStatus.logs`, from a run after the restore,
+        holds `snapshot <id> saved`, so that its newest copy is one of
+        the restored data, and a manual run of the claim's spot-restore
+        (§12.1, step 9) ends in `passed`.
+    7.  **A database's data comes back beside it, by the drill's own
+        recovery, and is copied in; the archive does not come back.**
+        After §3.5, with every workload of the application but the
+        database scaled to zero as step 2 scales one, and the drill's CronJob
+        suspended, since a run of it removes the `<name>-drill` it
+        finds:
+
+            kub -n <namespace> patch cronjob <name>-restore-drill -p '{"spec":{"suspend":true}}'
+            kub -n <namespace> get configmap <name>-restore-drill -o jsonpath='{.data.cluster\.json}' | kub apply -f -
+            kub -n <namespace> wait --for=condition=Ready cluster/<name>-drill --timeout=1h
+            kub -n <namespace> get cluster <name>-drill -o jsonpath='{.spec.bootstrap.recovery.database}'
+            kub -n <namespace> exec <name>-drill-1 -c postgres -- pg_dump -U postgres -Fc -d <database> | kub -n <namespace> exec -i <name>-1 -c postgres -- pg_restore -U postgres --clean --if-exists -d <database>
+            kub -n <namespace> get cronjob <name>-restore-drill -o jsonpath='{.spec.jobTemplate.spec.template.spec.containers[0].env[?(@.name=="TABLE")].value}'
+            kub -n <namespace> exec <name>-drill-1 -c postgres -- psql -U postgres -d <database> -tAc 'select count(*) from "<table>"'
+            kub -n <namespace> exec <name>-1 -c postgres -- psql -U postgres -d <database> -tAc 'select count(*) from "<table>"'
+            kub -n <namespace> delete cluster <name>-drill --cascade=foreground
+            kub -n <namespace> patch cronjob <name>-restore-drill -p '{"spec":{"suspend":false}}'
+
+        The apply is the drill's recovery, the manifest its CronJob
+        applies each month (§9.1): a `Cluster` `<name>-drill` that
+        recovers from the newest base backup in the database's archive
+        and the WAL after it, under the database's server name, and
+        archives nowhere. No manual run of the drill is made while it
+        stands: a run removes the `<name>-drill` it finds, and the
+        suspend does not stop `create job --from`.
+
+        Where `get backups` lists a completed base backup of the
+        emptied database, the newest base backup is that one, and the
+        manifest names the real one to start from before the apply,
+        `mise x -- jq --arg id '<backup ID>' '.spec.bootstrap.recovery.recoveryTarget = {backupID: $id}'`
+        between the read and the apply: CNPG then starts from that base
+        backup and applies every WAL after it. A target time at the
+        restore point would not do it, since the archive holds no WAL
+        that late, and PostgreSQL ends such a recovery with an error:
+        where a target is configured and "the archive recovery ends
+        before the target is reached, the server will shut down with a
+        fatal error"
+        ([PostgreSQL 17, Recovery Target](https://www.postgresql.org/docs/17/runtime-config-wal.html#RUNTIME-CONFIG-WAL-RECOVERY-TARGET)).
+
+        The fourth command reads the application's database from the
+        recovered cluster's manifest, which always names it; a read that
+        prints nothing is no reading, and the copy does not run on it.
+        The fifth copies the database from the recovered instance into
+        the database, each end through its instance's own socket, which
+        reads no Secret: `pg_dump`'s custom format into `pg_restore`,
+        which drops each object before it restores it. The pipeline's
+        exit is `pg_restore`'s alone, and `pg_restore` goes past errors
+        it reports, so its output is read, and the copy is read before
+        anything else: the drill's table, which its CronJob names, then
+        its rows on both ends, which are equal and not zero. Only then
+        does the recovered cluster go, its claim with it, the drill's
+        CronJob is resumed, and the application comes back to its
+        count.
+
+        **Its limits.** The database is still the one barman refuses
+        under its server name, so everything written from the copy on
+        sits on one node's disk with no WAL archive and no base backup.
+        Its schedule stays suspended, and the archive it was recovered
+        from stays its only backup, good as of the loss, until a restore
+        the program declares. After a node's loss the path ends at the
+        recovered `<name>-drill`: the database's instance is pending on
+        its lost claim, and there is no empty database to copy into.
+        From the hold until the copy, the application stays at zero: one
+        that serves from the emptied database writes what the copy then
+        drops, so where serving from empty is wanted, what it writes in
+        that time is given up.
+
+    **Not established, and read by the first run that meets it:**
+
+    -   step 5's destination whole: the restic mover's restore into a
+        claim with `enableFileDeletion` and `previous`, placed by the
+        affinity it copies, the cache claim VolSync makes for it, and its
+        `latestMoverStatus.logs` holding the `restoring` line, which the
+        reading of step 5 takes;
+    -   step 3 on a node that no longer holds the directories: the
+        provisioner's removal of each volume, VolSync's cache made again
+        on the source's next run, and the targeted refresh dropping the
+        claim alone, so that the chain makes it again and leaves its
+        workload at zero, which step 5's first read settles;
+    -   whether an apply of `apps` leaves the holds of step 1 in place,
+        which step 1's reads settle;
+    -   a copy brought back from the bucket's hidden versions, past the
+        deadline;
+    -   step 7 whole: the copy, with the database's extensions and the
+        objects `post_init_application_sql` made in the empty database,
+        and the drill's manifest under a `backupID`, whose value, the
+        real base backup's ID in the archive, no object in a rebuilt
+        cluster holds, so reading it is not established either;
+    -   a database's instance claim made again after a node's loss, and
+        what its database then holds to copy into.
 
 ## 4. Drill program
 
