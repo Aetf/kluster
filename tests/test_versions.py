@@ -116,7 +116,7 @@ def test_a_project_file_with_no_config_block_is_refused_by_name(tmp_path: Path) 
 def test_every_kind_shares_one_namespace_and_differs_by_key_prefix() -> None:
     """Which is what lets one renovate manager per kind match its own entries.
 
-    Five kinds and one `versions:` namespace, read the same way from any stack
+    Every kind in one `versions:` namespace, read the same way from any stack
     because the keys are project-level configuration rather than one copy of
     the same value per stack.
     """
@@ -213,12 +213,13 @@ def test_a_structured_pin_written_outside_value_is_refused_by_name() -> None:
     ('missing', 'read'),
     [
         ('the Talos release', lambda: versions.talos),
+        ('the Kubernetes release', lambda: versions.kubernetes),
         ('versions:chart-nowhere', lambda: versions.chart['nowhere']),
         ('versions:manifest-nowhere', lambda: versions.manifest['nowhere']),
         ('versions:source-nowhere', lambda: versions.source['nowhere']),
         ('versions:image-nowhere', lambda: versions.image['nowhere']),
     ],
-    ids=['talos', 'chart', 'manifest', 'source', 'image'],
+    ids=['talos', 'kubernetes', 'chart', 'manifest', 'source', 'image'],
 )
 def test_a_pin_nothing_configures_is_refused_by_name(missing: str, read: Callable[[], object]) -> None:
     """A half-filled configuration is the ordinary state of a first run.

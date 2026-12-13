@@ -88,6 +88,7 @@ GATEWAY_CONFIG = {
 #: from a stack's own key, which is exactly why one namespace works.
 VERSIONS_CONFIG = {
     'versions:talos': 'v1.11.0',
+    'versions:kubernetes': 'v1.34.0',
     **{
         f'versions:image-{conventions.gateway.image_pin(service)}': (
             f'{conventions.gateway.image_repository(service.artifact)}:{ROOTFS_TAG}@{DIGEST}'

@@ -719,6 +719,11 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         import, under the resource's own name, onto a resource that stays
         protected (declarative/physical.md §2, "Roots are adopted from a
         bundle"). `None` adopts nothing.
+    :param kubernetes_version: the Kubernetes release tag,
+        `v<major>.<minor>.<patch>`, that every node's configuration names for
+        the kubelet and the control plane's components. It is always handed to
+        the provider, whose own default is the release of the Talos machinery
+        the provider was built from rather than anything this program pins.
 
     A node named in `STATIC_ADDRESSES` boots with its own address rather
     than a lease.
@@ -733,6 +738,7 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         management_address: pulumi.Input[str],
         nodes: Mapping[str, TalosNode],
         talos_version: str,
+        kubernetes_version: str,
         volumes: Mapping[str, conventions.NodeVolumeEntry],
         secrets_import: str | None = None,
         opts: pulumi.ResourceOptions | None = None,
@@ -749,6 +755,7 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         self.cluster_name = cluster_name
         self._endpoint = endpoint
         self._talos_version = talos_version
+        self._kubernetes_version = kubernetes_version
         #: Where every Talos call is dialed, and what every control plane's
         #: certificates carry for it.
         self.management_address: pulumi.Output[str] = pulumi.Output.from_input(management_address)
@@ -776,6 +783,9 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
             machine_type=self.nodes[node].role,
             machine_secrets=self._machine_secrets,
             talos_version=self._talos_version,
+            # The provider trims a leading `v` itself and writes it into each
+            # image tag.
+            kubernetes_version=self._kubernetes_version,
             # The patches read outputs, the installer and the management
             # address among them, so they are computed in an `async_output`.
             config_patches=async_output(partial(self._patches, node)),
