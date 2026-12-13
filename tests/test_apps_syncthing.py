@@ -580,13 +580,17 @@ def merge_path_fixture(request: pytest.FixtureRequest, tmp_path_factory: pytest.
 def run_merge(
     monitor: Recorder, tmp_path: Path, path: str, kept: str | None
 ) -> tuple[subprocess.CompletedProcess[bytes], Path]:
-    """The declared init container run over `kept` in its home, or over a claim holding nothing, and the home it ran in."""
+    """The declared init container run over `kept` in its home, and the home it ran in.
+
+    With no `kept`, it runs over what the claim under `tmp_path` holds: nothing
+    on the first run, and what the runs before it left on each run after.
+    """
     pod = pod_of(monitor, syncthing_app.NAME)
     init = container(pod, 'config')
     state, mounted = tmp_path / 'state', tmp_path / 'rendered'
     home = state / PurePosixPath(syncthing_app.HOME).relative_to(syncthing_app.STATE_MOUNT)
-    state.mkdir()
-    mounted.mkdir()
+    state.mkdir(exist_ok=True)
+    mounted.mkdir(exist_ok=True)
     for name, text in rendered(monitor).items():
         _ = (mounted / name).write_text(text)
     if kept is not None:
@@ -632,6 +636,51 @@ def test_an_instance_with_no_home_takes_the_rendered_configuration_in_a_home_clo
         ET.fromstring(rendered(declared)['config.xml'])
     )
     assert stat.S_IMODE(home.stat().st_mode) & 0o077 == 0
+
+
+def test_an_instance_started_again_after_its_rendering_changed_takes_the_new_rendering(
+    declared: Recorder, tcp_only: Recorder, tmp_path: Path, merge_path: str
+) -> None:
+    """A pod replaced before syncthing rewrites its configuration starts on the file the first start installed.
+
+    That file holds no device, and a change to the declaration renders another
+    one, so the merge tells it by the record of what it installed.
+    """
+    first, home = run_merge(declared, tmp_path, merge_path, kept=None)
+    assert first.returncode == 0, first.stderr
+
+    second, _ = run_merge(tcp_only, tmp_path, merge_path, kept=None)
+
+    assert second.returncode == 0, second.stderr
+    assert (home / 'config.xml').read_text() == rendered(tcp_only)['config.xml']
+
+
+def test_an_instance_whose_home_holds_the_rendered_configuration_and_no_record_takes_it_again(
+    declared: Recorder, tmp_path: Path, merge_path: str
+) -> None:
+    """A run cut between writing the configuration and recording it leaves the rendered file with no record."""
+    text = rendered(declared)['config.xml']
+
+    ran, home = run_merge(declared, tmp_path, merge_path, kept=text)
+
+    assert ran.returncode == 0, ran.stderr
+    assert (home / 'config.xml').read_text() == text
+
+
+def test_the_merge_refuses_the_configuration_it_installed_cut_short_and_leaves_it_as_it_was(
+    declared: Recorder, tmp_path: Path, merge_path: str
+) -> None:
+    """A file cut short is neither the record nor the rendered file, and yq reads it as holding no device."""
+    first, home = run_merge(declared, tmp_path, merge_path, kept=None)
+    assert first.returncode == 0, first.stderr
+    text = rendered(declared)['config.xml']
+    cut = text[: len(text) // 2]
+    _ = (home / 'config.xml').write_text(cut)
+
+    second, _ = run_merge(declared, tmp_path, merge_path, kept=None)
+
+    assert second.returncode != 0
+    assert (home / 'config.xml').read_text() == cut
 
 
 def test_the_merge_replaces_the_rendered_parts_and_keeps_the_instances_devices_and_folders(
@@ -686,7 +735,7 @@ def test_the_merge_drops_a_retired_device_from_the_devices_and_from_every_folder
         pytest.param(KEPT_CONFIG[: KEPT_CONFIG.index('<device id=')], id='truncated'),
     ],
 )
-def test_the_merge_refuses_a_configuration_holding_no_device_and_leaves_it_as_it_was(
+def test_the_merge_refuses_a_configuration_that_holds_no_device_and_is_not_what_the_merge_installed_and_leaves_it_as_it_was(
     declared: Recorder, tmp_path: Path, merge_path: str, kept: str
 ) -> None:
     """yq reads a file cut short or emptied as nothing, and a merge over it would keep no device and no folder.

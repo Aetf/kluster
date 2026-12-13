@@ -27,10 +27,15 @@ A device the instance marks as an introducer adds a retired device back on its
 next connection if it still lists it, and the entry then stays until the pod
 next starts. An instance with no configuration yet takes the rendered one as
 its initial state, and the merge creates its home, closed to group and other,
-where the claim holds none yet. A configuration file that holds no device is
-refused, and the pod does not start: every configuration syncthing writes
-holds the instance's own, and yq reads a file cut short or emptied as nothing,
-which a merge would replace with no device and no folder.
+where the claim holds none yet. The merge records the file it installs beside
+the configuration, and a configuration file identical, byte for byte, to that
+record or to the rendered file is still the initial state, which syncthing has
+not rewritten: a pod that starts again on it takes the rendered one again,
+whatever was rendered when it was installed. Any
+other configuration file that holds no device is refused, and the pod does not
+start: every configuration syncthing writes holds the instance's own, and yq
+reads a file cut short or emptied as nothing, which a merge would replace with
+no device and no folder.
 
 **The interface's API key goes with the replaced part.** The instance's
 `<gui>` is the rendered one, which names no key, and syncthing writes none into

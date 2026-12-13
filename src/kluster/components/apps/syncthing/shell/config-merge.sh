@@ -16,8 +16,20 @@
 # to group and other: syncthing holds its home at 0700, and the merge runs as
 # syncthing's user, so the home is that user's from the start.
 #
-# A configuration file that exists and holds no device is refused, and left
-# as it is: every configuration syncthing writes holds the instance's own
+# The merge records the file it installs as the initial state beside the
+# configuration, as `config.xml.installed`. A configuration file identical to
+# that record, or to the rendered file, is still the initial state -- a file
+# nothing has written since the merge installed it, whatever was rendered then
+# -- and the rendered one is installed over it again. Whole bytes decide it,
+# not a parse: an identical file is the one case that holds nothing but what
+# the merge itself installed. The configuration is written before the record,
+# so a run cut between the two leaves the rendered file, which the next run
+# takes by the second comparison. A merge removes the record once its result is
+# in place: the file is the instance's from then on, and none is recorded as
+# installed.
+#
+# Any other configuration file that holds no device is refused, and left as
+# it is: every configuration syncthing writes holds the instance's own
 # device, and yq reads a file it cannot read whole -- emptied, or cut short --
 # as nothing, so a merge over it would keep no device and no folder. The
 # result is written beside the file and renamed over it, so a merge cut short
@@ -27,13 +39,29 @@ umask 077
 
 config=$1
 rendered=$2
+installed=$config.installed
+
+# The rendered configuration, installed as the instance's initial state, and
+# then recorded as the file installed.
+install_initial() {
+    cp "$rendered" "$config.merged"
+    mv "$config.merged" "$config"
+    cp "$rendered" "$installed.new"
+    mv "$installed.new" "$installed"
+    exit 0
+}
 
 if [ ! -f "$config" ]; then
     echo "$config does not exist yet: installing the rendered configuration as its initial state"
     mkdir -p -m 0700 "${config%/*}"
-    cp "$rendered" "$config.merged"
-    mv "$config.merged" "$config"
-    exit 0
+    install_initial
+fi
+
+# `cmp` exits non-zero on a file it cannot read, the record where there is
+# none among them, which reads here as a file that differs.
+if cmp -s "$config" "$installed" || cmp -s "$config" "$rendered"; then
+    echo "$config is the configuration the merge installed, which syncthing has not rewritten: installing the rendered configuration again as its initial state"
+    install_initial
 fi
 
 # Only the check's exit status is read. It names an output format all the
@@ -60,3 +88,4 @@ RENDERED=$rendered yq --input-format xml --output-format xml --xml-attribute-pre
     )
 ' "$config" >"$config.merged"
 mv "$config.merged" "$config"
+rm -f "$installed"
