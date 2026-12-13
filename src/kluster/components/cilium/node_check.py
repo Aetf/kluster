@@ -50,6 +50,7 @@ from kluster.lib.k8s import (
     Memory,
     NodeClass,
     Resources,
+    Start,
     at_home,
     immutable_config_map,
     restricted_container,
@@ -108,6 +109,15 @@ _RESOURCES = Resources(
         nodes=(NodeClass.WORKER,),
         window='2026-12-06 08:17Z to 2026-12-09 08:17Z',
         source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+        start=Start.bounded(
+            binary=9.6,
+            heap=10.6,
+            cpu_limit=50,
+            seconds=11,
+            nodes=(NodeClass.WORKER,),
+            window=600,
+            source='the start on the worker at 2026-12-07 01:24Z; its binary nginx and the libraries it links',
+        ),
         note='its pods first ran at 2026-12-06 11:27Z, inside the window, so the reading starts there',
     ),
 )

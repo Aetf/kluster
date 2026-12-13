@@ -65,6 +65,7 @@ from kluster.lib.k8s import (
     NodeClass,
     PortedSecret,
     Resources,
+    Start,
     application_namespace,
     immutable_config_map,
     restricted_container,
@@ -284,6 +285,15 @@ def _server(
                 nodes=(NodeClass.WORKER,),
                 window='2026-12-06 08:17Z to 2026-12-09 08:17Z',
                 source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+                start=Start.bounded(
+                    binary=93.6,
+                    heap=67.9,
+                    cpu_limit=1000,
+                    seconds=5,
+                    nodes=(NodeClass.WORKER,),
+                    window=595,
+                    source='the start on the worker at 2026-12-10 13:33Z',
+                ),
                 note=(
                     'its claim keeps it to the worker, where it was read. A claim made afresh binds where the pod '
                     'is next placed, which may be a control plane, where no reading covers its CPU and its 1000m '

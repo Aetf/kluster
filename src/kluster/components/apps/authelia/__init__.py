@@ -171,6 +171,7 @@ from kluster.lib.k8s import (
     NodeClass,
     PortedSecret,
     Resources,
+    Start,
     application_namespace,
     immutable_config_map,
     restricted_container,
@@ -760,6 +761,15 @@ def _server(
                 nodes=(NodeClass.WORKER,),
                 window='2026-12-04 05:05Z to 2026-12-05 00:59Z',
                 source=_READ_IN,
+                start=Start.bounded(
+                    binary=54.4,
+                    heap=31.9,
+                    cpu_limit=2000,
+                    seconds=5,
+                    nodes=(NodeClass.WORKER,),
+                    window=55,
+                    source='the start on the worker at 2026-12-07 11:18Z',
+                ),
                 note=(
                     'the window opens at the rollout of the 768Mi limit; under the 512Mi limit before it, '
                     'the server was killed for memory at a working set of 483.6 MiB, having run into that limit'
@@ -842,6 +852,18 @@ def _redis(image: ImagePin, secrets: pulumi.Input[str], constraints: Constraints
                 nodes=(NodeClass.WORKER,),
                 window=_READ_OVER,
                 source=_READ_IN,
+                start=Start.bounded(
+                    binary=24.0,
+                    heap=3.0,
+                    cpu_limit=100,
+                    seconds=0,
+                    nodes=(NodeClass.WORKER,),
+                    window=600,
+                    source=(
+                        'the start on the worker at 2026-12-07 01:45Z; its binary redis-server and the libraries it '
+                        'links'
+                    ),
+                ),
             ),
         ).requirements(),
         security_context=restricted_container(),
@@ -882,6 +904,17 @@ def _target(image: ImagePin) -> k8s.core.v1.ContainerArgs:
                 nodes=(NodeClass.WORKER,),
                 window=_READ_OVER,
                 source=_READ_IN,
+                start=Start.bounded(
+                    binary=9.6,
+                    heap=10.3,
+                    cpu_limit=50,
+                    seconds=31,
+                    nodes=(NodeClass.WORKER,),
+                    window=600,
+                    source=(
+                        'the start on the worker at 2026-12-05 10:45Z; its binary nginx and the libraries it links'
+                    ),
+                ),
             ),
         ).requirements(),
         security_context=restricted_container(),

@@ -70,6 +70,8 @@ from kluster.lib.k8s import (
     Memory,
     NodeClass,
     Resources,
+    Start,
+    Unprobed,
     application_namespace,
     immutable_config_map,
     restricted_container,
@@ -375,6 +377,9 @@ _SYNC_RESOURCES = Resources(
         nodes=(NodeClass.CONTROL_PLANE, NodeClass.WORKER),
         window=_READ_OVER,
         source=_READ_IN,
+        start=Unprobed(
+            "git-sync's containers, the clone ahead of the server and the sidecar beside it, carry no probe"
+        ),
         note=(
             f"{_READ_FROM}. The working set and the CPU peak are a control plane's, and the worker's were 32.2 MiB "
             "and 0.0101 cores; the throttled share is the worker's, and a control plane's was 7.3 %. The reading "
@@ -483,6 +488,19 @@ def _pod(
                 nodes=(NodeClass.CONTROL_PLANE, NodeClass.WORKER),
                 window=_READ_OVER,
                 source=_READ_IN,
+                start=Start.bounded(
+                    binary=9.6,
+                    heap=10.6,
+                    cpu_limit=100,
+                    seconds=10,
+                    nodes=(NodeClass.CONTROL_PLANE, NodeClass.WORKER),
+                    window=600,
+                    source=(
+                        "the slower of its two pods' starts, on cp1 at 2026-12-13 05:43Z, beside the worker's at "
+                        '2026-12-07 02:03Z in 1 s, whose heap is the higher; its binary nginx and the libraries it '
+                        'links'
+                    ),
+                ),
                 note=(
                     f"{_READ_FROM}. The reading is the blog's instance's, the one instance that has run on this "
                     "cluster. The working set and the CPU peak are the worker's, and a control plane's were 4.4 MiB "

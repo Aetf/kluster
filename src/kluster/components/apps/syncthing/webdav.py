@@ -42,6 +42,7 @@ from kluster.lib.k8s import (
     Memory,
     NodeClass,
     Resources,
+    Start,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -68,6 +69,15 @@ _RESOURCES = Resources(
         nodes=(NodeClass.WORKER,),
         window='2026-12-06 08:17Z to 2026-12-09 08:17Z',
         source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+        start=Start.bounded(
+            binary=4.0,
+            heap=2.9,
+            cpu_limit=500,
+            seconds=0,
+            nodes=(NodeClass.WORKER,),
+            window=120,
+            source='the start on the worker at 2026-12-10 13:33Z',
+        ),
     ),
 )
 
