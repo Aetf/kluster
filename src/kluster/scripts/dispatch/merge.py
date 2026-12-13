@@ -13,13 +13,16 @@ compared before anything rewrites the branch.
 
 `merge` then lands it as §2 rule 4 and github.md §3 have it, at most
 `ATTEMPTS` times while `main` moves under it: fetch, compare again, rebase
-onto the forge's `main`, push, wait for the required checks, merge with the
-pushed head as the one the forge must still hold. `jj git push` refuses a
-branch the forge moved since the fetch, so the push replaces only the head the
-comparison read. A conflict, a red check, a merge state other than `main`
-moving, or a wait that runs out stops it with nothing merged; a stop after the
-push leaves the forge's head as the dispatcher's own rebase, which a second
-run takes up. Once merged it ends the pull request's dispatches, which are
+onto the forge's `main`, push, wait for the required checks and then for the
+stack previews at the pushed head, merge with the pushed head as the one the
+forge must still hold. `jj git push` refuses a branch the forge moved since
+the fetch, so the push replaces only the head the comparison read. A
+conflict, a red required check, a merge state other than `main` moving, or a
+wait that runs out stops it with nothing merged, and so does a stack preview
+that failed or was cancelled, unless the operator's word names it (`Word`),
+which the `end` record then quotes beside each preview it went past. A stop after
+the push leaves the forge's head as the dispatcher's own rebase, which a
+second run takes up. Once merged it ends the pull request's dispatches, which are
 every dispatch on its branch and each on its issue whose `pr` it is, and nothing else on
 the issue: each issue the merge closes and left open closed, unless a
 live dispatch the merge does not end stands on it or its records do not
@@ -38,19 +41,20 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
 from . import hooks, ledger, prbody, record
 from .brief import Role
-from .claim import Precondition, Refusal, Refused
+from .claim import Precondition, Refusal, Refused, refuse_blank_word
 from .forge import Bucket, Check, ForgeError, PullForge, PullRequest, run_local
 from .prcheck import Dispatched, dispatched
-from .record import Event, Record, RecordUnreadable
+from .record import Event, Record, RecordUnreadable, Waiver
 
 log = logging.getLogger(__name__)
 
@@ -70,6 +74,13 @@ _HEX = re.compile(r'(?<![0-9A-Za-z])[0-9a-f]{12,40}(?![0-9A-Za-z])')
 #: What the comment on an issue left open says before what remains.
 REMAINS = 'What remains:'
 
+#: The name of a stack preview's check: preview.yml's `preview` job, a matrix
+#: over the stacks a change touches, reports `preview (<stack>)` for each, or
+#: `preview` alone where no stack is touched and the job is skipped whole.
+PREVIEW = re.compile(r'preview(?: \(.+\))?')
+#: Where the forge puts a check that did not pass: failed, or cancelled.
+RED = frozenset({Bucket.FAIL, Bucket.CANCEL})
+
 #: The merge states the forge reports once it has worked one out.
 BEHIND = 'BEHIND'
 BLOCKED = 'BLOCKED'
@@ -81,11 +92,49 @@ class Stopped(Exception):
     """The merge stopped part way: before the merge with nothing merged, or in the close-out after it."""
 
 
+class PastRefused(ValueError):
+    """Previews named to go past with no operator's word to license them; nothing was read or changed."""
+
+
+@dataclass(frozen=True)
+class Word:
+    """The operator's word, quoted whole, and the stack previews it licenses a merge past, by their check names.
+
+    A red preview it does not name stops the merge as it would with no word.
+    """
+
+    quote: str
+    past: frozenset[str]
+
+    def flags(self) -> str:
+        """The word as `dispatch merge` takes it on its command line."""
+        return ' '.join(
+            [f'--operator-word {shlex.quote(self.quote)}', *(f'--past {shlex.quote(p)}' for p in sorted(self.past))]
+        )
+
+
+def _licensed(red: list[Check], word: Word | None) -> tuple[list[Check], list[Check]]:
+    """`red` split into the previews `word` names, which it licenses, and the rest."""
+    past = word.past if word is not None else frozenset[str]()
+    return [c for c in red if c.name in past], [c for c in red if c.name not in past]
+
+
+#: How a stop on a red preview no word names says the way through.
+_WAY = (
+    'A preview red for an outside reason, such as a provider outage or a missing credential, goes past only on the '
+    "operator's word naming it, `--operator-word '<quote>' --past '<check>'` for each, which the end record quotes"
+)
+
+
 class MergeForge(PullForge, Protocol):
     """The forge, with what landing a pull request takes."""
 
     def required_checks(self, number: int) -> list[Check]:
         """The pull request's required checks reported at its head; empty while none is."""
+        ...
+
+    def checks(self, number: int) -> list[Check]:
+        """Every check reported at the pull request's head, required or not; empty while none is."""
         ...
 
     def required_contexts(self) -> frozenset[str]:
@@ -420,6 +469,21 @@ def _wait(what: str, deadline: float, wait: Wait, done: Callable[[], bool]) -> N
         wait.sleep(wait.poll)
 
 
+def _settled(what: str, read: Callable[[], list[Check]], deadline: float, wait: Wait) -> list[Check]:
+    """Read `read` until it reports a check and none of them is pending, and return that reading."""
+    seen: list[Check] = []
+
+    def finished() -> bool:
+        checks = read()
+        if checks != seen:
+            seen[:] = checks
+            log.info('  %s', ', '.join(f'{c.name}: {c.bucket}' for c in checks) or 'none reported yet')
+        return bool(checks) and all(c.bucket is not Bucket.PENDING for c in checks)
+
+    _wait(what, deadline, wait, finished)
+    return seen
+
+
 def _checks(forge: MergeForge, number: int, head: str, wait: Wait, deadline: float) -> list[Check]:
     """Wait for the reported required checks at `head` to finish, and return them; `Stopped` on any that failed."""
     log.info(
@@ -428,20 +492,43 @@ def _checks(forge: MergeForge, number: int, head: str, wait: Wait, deadline: flo
         head[:12],
         max(0.0, deadline - wait.clock()) / 60,
     )
-    seen: list[Check] = []
-
-    def finished() -> bool:
-        checks = forge.required_checks(number)
-        if checks != seen:
-            seen[:] = checks
-            log.info('  %s', ', '.join(f'{c.name}: {c.bucket}' for c in checks) or 'none reported yet')
-        return bool(checks) and all(c.bucket is not Bucket.PENDING for c in checks)
-
-    _wait(f"#{number}'s required checks", deadline, wait, finished)
-    red = [c for c in seen if c.bucket in (Bucket.FAIL, Bucket.CANCEL)]
+    seen = _settled(f"#{number}'s required checks", lambda: forge.required_checks(number), deadline, wait)
+    red = [c for c in seen if c.bucket in RED]
     if red:
         raise Stopped(f"#{number}'s required checks at {head}: {', '.join(f'{c.name} {c.bucket}' for c in red)}")
     return seen
+
+
+def _red_previews(checks: list[Check]) -> list[Check]:
+    return [c for c in checks if PREVIEW.fullmatch(c.name) and c.bucket in RED]
+
+
+def _named(check: Check, head: str) -> str:
+    """A check that did not pass, by its name, what it reported, the head, and its run."""
+    return f'{check.name} {check.bucket} at {head}' + (f', run {check.link}' if check.link else '')
+
+
+def _previews(forge: MergeForge, number: int, head: str, wait: Wait, deadline: float) -> list[Check]:
+    """Wait for the stack previews at `head` to finish, and return each that failed or was cancelled.
+
+    A skipped preview, the job standing down where no stack is touched,
+    passes. preview.yml reports a preview check on every pull request, the
+    skipped job included, so a head that reports none yet is waited on
+    rather than read as passing.
+    """
+    log.info(
+        "waiting for #%d's stack previews at %s, the checks named `preview` or `preview (<stack>)` (usually finished "
+        'beside the required checks, a preview taking a few minutes; giving up after %.0f minutes)',
+        number,
+        head[:12],
+        max(0.0, deadline - wait.clock()) / 60,
+    )
+
+    def previews() -> list[Check]:
+        return [c for c in forge.checks(number) if PREVIEW.fullmatch(c.name)]
+
+    what = f"#{number}'s stack previews, the checks named `preview` or `preview (<stack>)`"
+    return _red_previews(_settled(what, previews, deadline, wait))
 
 
 def _reports(forge: MergeForge, number: int, head: str) -> Callable[[], bool]:
@@ -462,9 +549,13 @@ def _merge_state(forge: MergeForge, number: int, wait: Wait) -> str:
     return state[0]
 
 
-def _merges(forge: MergeForge, number: int, head: str, wait: Wait) -> bool:
-    """Merge at `head` once the checks pass: True where it merged, False where `main` moved under it.
+def _merges(forge: MergeForge, number: int, head: str, wait: Wait, word: Word | None) -> tuple[str, ...] | None:
+    """Merge at `head` once the checks pass; None where `main` moved under it.
 
+    Where it merged, it returns the stack previews at `head` it went past on
+    the operator's `word`, each named. A stack preview that failed or was
+    cancelled and that `word` does not name stops it, naming each such
+    preview and its run.
     A merge the forge refuses is read by its merge state. `BEHIND` is `main`
     moving, which goes round again. `BLOCKED` while a required context is
     still unreported waits, within the same bound, until every required
@@ -474,6 +565,15 @@ def _merges(forge: MergeForge, number: int, head: str, wait: Wait) -> bool:
     deadline = wait.clock() + wait.checks
     while True:
         reported = _checks(forge, number, head, wait, deadline)
+        licensed, unlicensed = _licensed(_previews(forge, number, head, wait, deadline), word)
+        if unlicensed:
+            raise Stopped(
+                f"#{number}'s stack previews did not pass, and no operator's word names them: "
+                f'{"; ".join(_named(c, head) for c in unlicensed)}. Nothing was merged. {_WAY}'
+            )
+        named = tuple(_named(c, head) for c in licensed)
+        for passing in named:
+            log.warning("past on the operator's word: %s", passing)
         log.info('merging #%d at %s', number, head[:12])
         try:
             forge.merge(number, head)
@@ -481,10 +581,10 @@ def _merges(forge: MergeForge, number: int, head: str, wait: Wait) -> bool:
             log.warning('the forge did not merge #%d: %s', number, exc)
         state = _merge_state(forge, number, wait)
         if state == MERGED:
-            return True
+            return named
         if state == BEHIND:
             log.info('#%d is %s: main moved under it, going round again', number, BEHIND)
-            return False
+            return None
         contexts = forge.required_contexts() if state == BLOCKED else frozenset[str]()
         unreported = sorted(contexts - {c.name for c in reported})
         if not unreported:
@@ -503,11 +603,20 @@ def _all_reported(forge: MergeForge, number: int, contexts: frozenset[str]) -> C
     return lambda: contexts <= {c.name for c in forge.required_checks(number)}
 
 
-def _land(forge: MergeForge, repository: Repository, pull: PullRequest, head: str, reported: str, wait: Wait) -> None:
+def _land(
+    forge: MergeForge,
+    repository: Repository,
+    pull: PullRequest,
+    head: str,
+    reported: str,
+    wait: Wait,
+    word: Word | None,
+) -> tuple[str, ...]:
     """Bring the branch up to date, push it, and merge it once its checks pass; `Stopped` where it cannot.
 
     `head` is what the forge holds: the reported head, or the dispatcher's
-    rebase of it.
+    rebase of it. It returns the stack previews at the merged head it went
+    past on the operator's `word`, each named.
     """
     expected = head
     #: Whether this run has pushed, after which nothing it hits is a refusal.
@@ -553,8 +662,9 @@ def _land(forge: MergeForge, repository: Repository, pull: PullRequest, head: st
                 _reports(forge, pull.number, pushed),
             )
             expected = pushed
-            if _merges(forge, pull.number, pushed, wait):
-                return
+            passed = _merges(forge, pull.number, pushed, wait, word)
+            if passed is not None:
+                return passed
         except ForgeError as exc:
             if not pushing:
                 raise
@@ -569,6 +679,12 @@ def _under_workspaces(root: Path) -> bool:
     return root.parent.name == 'workspaces' and root.parent.parent.name == '.claude'
 
 
+def _ending(dispatch: Dispatched) -> tuple[record.Name, ...]:
+    """The live dispatches a merge of the pull request ends, which its `end` record names; empty once it is posted."""
+    live = {d.name for d in dispatch.live}
+    return tuple(d.name for d in dispatch.ending if d.name in live)
+
+
 def close_out(
     forge: MergeForge,
     repository: Repository,
@@ -576,13 +692,14 @@ def close_out(
     dispatch: Dispatched,
     session: str,
     remains: str | None,
+    waiver: Waiver | None = None,
 ) -> None:
     """End the dispatches of a merged pull request, skipping each step that is done already.
 
     The steps: each issue the merge closes (`_closing`) closed where the
     merge left it open, unless a live dispatch the merge does not end stands
     on it or its records do not read (`_standing`); or the comment on what remains; the
-    `end` record naming the dispatches it ends; the claim label, once no
+    `end` record naming the dispatches it ends, and quoting `waiver`; the claim label, once no
     dispatch on the issue is live; the workspaces of the dispatches it ends
     that no live dispatch names.
     """
@@ -602,11 +719,10 @@ def close_out(
         if not said:
             log.info('commenting on #%d what remains', number)
             forge.comment(number, f'{pull.url} merged, and leaves this issue open. {REMAINS} {remains}')
-    live = {d.name for d in dispatch.live}
-    ending = tuple(d.name for d in dispatch.ending if d.name in live)
+    ending = _ending(dispatch)
     if ending:
         log.info('posting the end record on #%d for %s', number, '; '.join(map(str, ending)))
-        forge.comment(number, Record(event=Event.END, session=session, ends=ending).render())
+        forge.comment(number, Record(event=Event.END, session=session, waiver=waiver, ends=ending).render())
     if others:
         log.info('leaving `%s` on #%d, where %d dispatches stay live', ledger.CLAIMED, number, len(others))
     elif ledger.CLAIMED in forge.issue(number).labels:
@@ -639,24 +755,47 @@ def merge(
     session: str,
     *,
     remains: str | None = None,
+    operator_word: str | None = None,
+    past: Sequence[str] = (),
     wait: Wait | None = None,
 ) -> PullRequest:
     """Merge pull request `number` at the head its builder `reported`, and end its dispatch.
 
-    Raises `Refused` with nothing changed, and `Stopped` part way.
+    `operator_word` licenses going past the stack previews `past` names
+    (`Word`), and the `end` record quotes it beside each of them that did
+    not pass at the head that merged. A run that posts the `end` record of
+    a pull request merged already reads the previews at its head first, and
+    stops without posting it while one is red that no word names. Raises
+    `WordRefused` for a blank word, `PastRefused` for previews named with no
+    word, `Refused` with nothing changed, and `Stopped` part way.
     """
+    refuse_blank_word(operator_word)
+    if past and operator_word is None:
+        raise PastRefused(f"{', '.join(past)} named to go past with no operator's word to license it")
+    word = Word(operator_word, frozenset(past)) if operator_word is not None else None
     checked = check(forge, repository, number, reported, session, remains)
     if checked.refusals:
         raise Refused(checked.refusals)
+    head = checked.pull.head
+    passed: tuple[str, ...] = ()
     if checked.pull.state != MERGED:
-        _land(forge, repository, checked.pull, checked.head, reported, wait or Wait())
+        passed = _land(forge, repository, checked.pull, checked.head, reported, wait or Wait(), word)
         log.info('#%d is merged', number)
+    elif _ending(checked.dispatch):
+        log.info('#%d is merged already; reading the stack previews at its head %s', number, head[:12])
+        licensed, unlicensed = _licensed(_red_previews(forge.checks(number)), word)
+        if unlicensed:
+            raise Stopped(
+                f"#{number} is merged with stack previews at its head that did not pass, and no operator's word "
+                f'names them: {"; ".join(_named(c, head) for c in unlicensed)}. Its end record is not posted. {_WAY}'
+            )
+        passed = tuple(_named(c, head) for c in licensed)
     else:
-        log.info('#%d is merged already; ending its dispatch', number)
+        log.info('#%d is merged already, and its end record is posted', number)
+    waiver = Waiver(quote=word.quote, passed=passed) if word is not None and passed else None
     try:
-        close_out(forge, repository, checked.pull, checked.dispatch, session, remains)
+        close_out(forge, repository, checked.pull, checked.dispatch, session, remains, waiver)
     except ForgeError as exc:
-        raise Stopped(
-            f'#{number} is merged, and its close-out stopped: {exc}. `dispatch merge {number} {reported}` finishes it'
-        ) from exc
+        again = f'dispatch merge {number} {reported}' + (f' {word.flags()}' if waiver is not None and word else '')
+        raise Stopped(f'#{number} is merged, and its close-out stopped: {exc}. `{again}` finishes it') from exc
     return forge.pull_request(number)

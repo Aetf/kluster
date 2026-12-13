@@ -45,9 +45,11 @@ from kluster.components.forge import ManagedRepository
 #: The `preview` matrix is deliberately not here. Its check names carry the
 #: stack (`preview (dns)`), so pinning them would freeze the stack list into a
 #: setting that no longer moves with the code. What leaving it out causes is
-#: that a red `preview` blocks nothing: this tuple is the whole of what a merge
-#: to `main` is gated on, and the unattended merge proves a zero diff of its own
-#: rather than reading this matrix (github.md §3).
+#: that a red `preview` blocks nothing in `main`'s protection: this tuple is
+#: the whole of what the protection gates a merge on, the unattended merge
+#: proves a zero diff of its own rather than reading this matrix, and
+#: `dispatch merge` holds a merge to the previews itself (github.md §3,
+#: dispatch.md §2.1).
 REQUIRED_CHECKS = ('checks', 'changes')
 
 #: Where the provider's credential is read: this stack's own committed
