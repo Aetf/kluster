@@ -1,20 +1,31 @@
-"""Reloader: rolls a workload when a Secret it reads is updated in place.
+"""Reloader: rolls a workload when a Secret it reads changes content.
 
-Reloader watches the ConfigMaps and Secrets that an annotated workload reads,
-and rolls the workload when one of them is updated and its data differs from
-what it was. As installed here it acts on an update alone: the chart's
-`reloadOnCreate` is left off, so an object created, or deleted and created
-again under its name, rolls nothing, and an update made while its pod is not
-running is never seen.
+Reloader watches the Secrets that an annotated workload reads, and records on
+the workload's pod template the hash of each Secret's data it last rolled the
+workload on. Whenever a Secret holds other content than that hash records, it
+rolls the workload: when the Secret is updated, when it is created, and at
+Reloader's own start, which compares every Secret it finds with what its
+readers last rolled on. A Secret updated while Reloader's pod is not running
+is therefore rolled onto when the pod starts, and a start that finds nothing
+changed rolls nothing. The chart's `reloadOnCreate` turns on the create, and
+its `syncAfterRestart` the comparison at start: with ConfigMaps ignored, the
+start is held back without it and acts on no create at all. A workload with
+no hash recorded is rolled once, so the first application of this contract
+rolls each annotated workload once.
+
+ConfigMaps are not watched (the chart's `ignoreConfigMaps`). Configuration the
+program writes reaches its pods by name instead
+(`kluster.lib.k8s.immutable_config_map`), and a chart's ConfigMaps roll its
+pods by the chart's own checksum. Watching them would roll a workload again,
+at Reloader's next start, onto each new ConfigMap its own run already rolled
+it onto, since the hash is recorded under the object's name.
 
 What the installation relies on it for is a Secret a controller in the
 cluster writes, whose content the program never holds and which changes
 outside a run: one the sealing controller unseals, one cert-manager renews,
-one a database operator writes. Each is updated in place. Configuration the
-program writes reaches its pods by name instead
-(`kluster.lib.k8s.immutable_config_map`), so a workload carries Reloader's
-annotation only where it reads such a Secret (style/pulumi.md, "Resources and
-their contents").
+one a database operator writes. A workload carries Reloader's annotation only
+where it reads such a Secret (style/pulumi.md, "Resources and their
+contents").
 
 One of the small standing set the legacy cluster proved, with no ordering
 constraint beyond the CNI (declarative/cluster-infra.md §1, item 8).
@@ -41,13 +52,19 @@ __all__ = ('Reloader', 'chart_values')
 
 
 def chart_values() -> dict[str, object]:
-    """The chart's values: a container that meets `restricted`, on a read-only root.
+    """The chart's values: Secrets alone, compared at every start, in a container that meets `restricted`.
 
-    The read-only root is the chart's own switch rather than the container
-    context's field, because the switch also mounts a writable `/tmp`.
+    `reloadOnCreate` and `syncAfterRestart` together make Reloader's start
+    compare each Secret with what its readers last rolled on; neither does
+    alone. The read-only root is the chart's own switch rather than the
+    container context's field, because the switch also mounts a writable
+    `/tmp`.
     """
     return {
         'reloader': {
+            'ignoreConfigMaps': True,
+            'reloadOnCreate': True,
+            'syncAfterRestart': True,
             'readOnlyRootFileSystem': True,
             'deployment': {
                 'containerSecurityContext': {
