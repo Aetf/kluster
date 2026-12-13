@@ -342,6 +342,9 @@ TRAFFIC_WINDOW = dt.timedelta(minutes=40)
 
 _PLAYBOOK = Playbook('docs/operations.md', '10.4')
 
+#: Who hath's alerts are about.
+_HATH = 'hath'
+
 
 def _counted(metric: str, *matchers: str, window: dt.timedelta) -> str:
     """The lines a counter of the job counted within `window`; no value where it has no series."""
@@ -376,7 +379,9 @@ METRICS = Metrics(
             alert='HathOffline',
             expr=f'({_REPORTS}) unless on() ({_CONTACTS} > 0) unless on() ({_UNANSWERED} > 0)',
             tier=Tier.URGENT,
-            summary='hath holds no session at the H@H network and is not calling it',
+            subject=_HATH,
+            state='holds no session at the H@H network and is not calling it',
+            reading=None,
             playbook=_PLAYBOOK,
             pending=OFFLINE_HOLD,
         ),
@@ -384,14 +389,18 @@ METRICS = Metrics(
             alert='HathStartFailed',
             expr=f'{_counted("hath_start_failures_total", window=START_WINDOW)} > 0',
             tier=Tier.ROUTINE,
-            summary='The H@H network refused a start of hath',
+            subject=_HATH,
+            state='the H@H network refused a start',
+            reading=f'refused starts in {conventions.duration(START_WINDOW)}: {{{{ $value | humanize }}}}',
             playbook=_PLAYBOOK,
         ),
         AlertRule(
             alert='HathServerUnreachable',
             expr=f'({_UNANSWERED} > 0) unless on() ({_CONTACTS} > 0)',
             tier=Tier.ROUTINE,
-            summary='The H@H network answers none of the calls hath keeps making to it',
+            subject=_HATH,
+            state='the H@H network answers none of the calls it keeps making',
+            reading=f'unanswered calls in {conventions.duration(CONTACT_WINDOW)}: {{{{ $value | humanize }}}}',
             playbook=_PLAYBOOK,
             pending=UNREACHABLE_HOLD,
         ),
@@ -399,7 +408,9 @@ METRICS = Metrics(
             alert='HathNoTraffic',
             expr=f'(({_CONTACTS} > 0) unless on() ({_ANSWERED} > 0)) and on() ({_READ_TRAFFIC_WINDOW})',
             tier=Tier.ROUTINE,
-            summary='hath holds a session at the H@H network and answers no request',
+            subject=_HATH,
+            state='holds a session at the H@H network and answers no request',
+            reading=None,
             playbook=_PLAYBOOK,
         ),
     ),

@@ -734,6 +734,32 @@ declares to that, with a playbook that names a document and a section
 the documentation has, so the rule this section opens with is a gate
 rather than a review question.
 
+Rule (2026-12-13): **a notification is short, and carries enough for
+its reader to decide whether to go and look.** What it carries is
+decided by what its reader does on seeing it: who is in trouble, what
+is wrong, how much, and since when, and then where the response is
+written. So every rule the cluster declares states who its alert is
+about, its `subject`; what is wrong, its `state`, in a few plain words;
+and how much, its `reading`, or none where the alert counts nothing.
+None of the three has a default, and the summary is assembled from the
+first two as `<subject>: <state>`, so every summary opens with the
+subject and a rule that names nobody cannot be written
+(`kluster.components.monitoring.rules`). The subject is a template over
+the alert's labels, or plain text, and reads no value; the reading is
+one over its value; the state holds neither. A subject that reads a
+value, and a state that holds a template, are refused when the rule is
+built, so the summary stays the same for the alert's whole life while
+the reading follows it. Since when is the start time every alert
+carries.
+
+**An alert's labels are its rule's own and the labels its subject
+names, and no other.** The expression aggregates to what tells one
+alert of the rule from another, so the summary names each of them, and
+a restart of an exporter, which changes `instance` and `pod`, never
+makes a new alert or a new issue. `tests/test_alert_evaluation.py`
+holds every rule to it over the labels each case's alerts keep, with
+each summary and reading as the rule engine renders them.
+
 **One channel, two producers (2026-08-24).** Every alert — cluster
 or physical layer — is delivered by its tier (below), an `urgent` one
 at the **same Home Assistant notify endpoint** (the phone push), with
@@ -1042,8 +1068,8 @@ issue tracker, which the public repo needs for real issues. Consequences on reco
     3 a.m. reader learns which machine without a round-trip to the
     monitoring stack over the overlay. The hard line is only that credentials,
     tokens, and secret-bearing URLs never enter alert labels or the
-    issue built from them. Summaries remain static strings authored
-    with the alert rule.
+    issue built from them. A summary names its alert's subject from
+    those labels, and holds no value (above).
 -   **Alternatives considered, so they are not re-litigated**: a
     self-hosted tracker lives inside the failure domain the channel
     must survive — disqualified outright; OCI Notifications is push

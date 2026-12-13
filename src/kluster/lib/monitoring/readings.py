@@ -197,6 +197,8 @@ __all__ = (
     'EXTERNAL_AUTH',
     'HELD_OPEN',
     'KUBESPAN',
+    'LEADERS',
+    'MEMBERS',
     'NODE_HEALTH',
     'OCI_WINDOW',
     'PLATFORM_NAMESPACES',
@@ -204,6 +206,7 @@ __all__ = (
     'QUORUM_HELD',
     'READINGS',
     'RECORD_PREFIX',
+    'REPLICAS',
     'ROUTES',
     'THIS_CLUSTER',
     'WAL_FSYNC_SECOND',
@@ -511,14 +514,18 @@ def _past(histogram: str, edge: str, window: dt.timedelta) -> str:
 
 #: etcd's members, one on each control plane, and how many of them make a
 #: quorum: a majority.
-_MEMBERS = len(conventions.CLOUD_NODES)
-_QUORUM = _MEMBERS // 2 + 1
+MEMBERS = len(conventions.CLOUD_NODES)
+_QUORUM = MEMBERS // 2 + 1
+
+#: How many of etcd's members have a leader, at an instant. Each member counts
+#: once, by its node, whatever series it is read under, and a member with no
+#: value, down or unscraped, counts as one without a leader; where no member
+#: has a value there is none.
+LEADERS = f'sum(max by (node) ({series("etcd_server_has_leader", job=ETCD_JOB)}))'
 
 #: 1 where a quorum of etcd's members has a leader, and 0 where it has not, at
-#: an instant. Each member counts once, by its node, whatever series it is read
-#: under, and a member with no value, down or unscraped, counts as one without
-#: a leader; where no member has a value there is none.
-QUORUM_HELD = f'sum(max by (node) ({series("etcd_server_has_leader", job=ETCD_JOB)})) >= bool {_QUORUM}'
+#: an instant, counted as `LEADERS` counts them.
+QUORUM_HELD = f'{LEADERS} >= bool {_QUORUM}'
 
 
 def _at_every_scrape(expr: str, window: dt.timedelta) -> str:
@@ -1312,7 +1319,7 @@ def _oom_killed(window: dt.timedelta) -> str:
 #: (`docs/metrics/workload/deployment-metrics.md`, `statefulset-metrics.md`
 #: and `daemonset-metrics.md` at kube-state-metrics v2.19.1). A DaemonSet asks
 #: for a pod on every node it is scheduled to.
-_REPLICAS: tuple[tuple[str, str, str], ...] = (
+REPLICAS: tuple[tuple[str, str, str], ...] = (
     ('deployment', 'kube_deployment_spec_replicas', 'kube_deployment_status_replicas_ready'),
     ('statefulset', 'kube_statefulset_replicas', 'kube_statefulset_status_replicas_ready'),
     ('daemonset', 'kube_daemonset_status_desired_number_scheduled', 'kube_daemonset_status_number_ready'),
@@ -1333,7 +1340,7 @@ def _short(window: dt.timedelta) -> str:
     over = conventions.duration(window)
     step = conventions.duration(SCRAPE_INTERVAL)
     kinds: list[str] = []
-    for kind, asked, ready in _REPLICAS:
+    for kind, asked, ready in REPLICAS:
         by = f'namespace, {kind}'
         wanted = series(asked, job=KUBE_STATE_METRICS_JOB)
         held = series(ready, job=KUBE_STATE_METRICS_JOB)
@@ -1341,7 +1348,7 @@ def _short(window: dt.timedelta) -> str:
         kinds.append(
             f'(min_over_time(({short})[{over}:{step}]) == 1 and on ({by}) max by ({by}) ({bridged(wanted, window)}))'
         )
-    deployments = series(_REPLICAS[0][1], job=KUBE_STATE_METRICS_JOB)
+    deployments = series(REPLICAS[0][1], job=KUBE_STATE_METRICS_JOB)
     return f'{" or ".join(kinds)} or (0 * count({bridged(deployments)}))'
 
 
@@ -1536,7 +1543,7 @@ def _workloads() -> tuple[Reading, ...]:
             unit='short',
             title='Workloads short of their ready replicas',
             resource=Resource.WORKLOADS,
-            per=('namespace', *(kind for kind, _, _ in _REPLICAS)),
+            per=('namespace', *(kind for kind, _, _ in REPLICAS)),
             budget=Budget(
                 limit=0,
                 bound=Bound.AT_MOST,

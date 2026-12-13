@@ -18,6 +18,24 @@ named for each one of a delivered tier, every tier but `heartbeat`
 the playbook rule -- an alert whose response procedure is not written down is
 not shipped (architecture.md §4.3).
 
+**Every summary names who is in trouble and what is wrong, and a reading
+says how much** (architecture.md §4.3). A rule declares its `subject`, its
+`state` and its `reading`, none with a default, and `rule_group_spec`
+renders them as the `subject` and `reading` annotations and the summary,
+`<subject>: <state>`, so a rule that names nobody cannot be written. The
+subject is a template over the alert's labels, or plain text, and reads no
+value; the reading is one over the alert's value, a `query`, and the bounds
+and dates the program holds; and the state, plain words, holds neither. A
+subject that reads a value, and a state that holds a template, are refused
+when the rule is built, so the summary stays the same for the alert's whole
+life while the reading follows it. **An alert's labels are its rule's own
+and the labels its subject names, and no other** (`named`): the
+expression aggregates to what tells one alert of the rule from another, so
+the summary names each of them, and a restart of an exporter, which changes
+`instance` and `pod`, is never a new alert. `tests/test_alert_evaluation.py`
+holds every rule to it over the labels each case's alerts keep, and an SLO
+alert's subject names its reading's `per` (`slo`).
+
 The expressions are MetricsQL, which vmalert evaluates: a duration such as
 `36h` stands for its number of seconds wherever a number does, which is how
 the freshness family compares an age with a retention class's threshold in the
@@ -185,6 +203,7 @@ __all__ = (
     'failed',
     'inputs',
     'kubeconfig_copy',
+    'named',
     'playbook_url',
     'recorded',
     'rule_group_spec',
@@ -316,20 +335,62 @@ CERTIFICATE_READY = 'kube_customresource_certmanager_certificate_ready'
 CERTIFICATE_READY_TRANSITION_TIME = 'kube_customresource_certmanager_certificate_ready_transition_time_seconds'
 
 
+#: An action of a template that reads a value rather than a label: the
+#: alert's own, `$value` or `.Value`, or one a `query` returns. A subject
+#: holds none, so the summary stays the same for the alert's whole life.
+_VALUE = re.compile(r'\{\{(?:(?!\}\}).)*?(\$value|\.Value\b|\bquery\b)')
+
+#: A label a subject names: `$labels.<name>` in its template.
+_NAMED = re.compile(r'\$labels\.([A-Za-z_][A-Za-z0-9_]*)')
+
+
+def named(subject: str) -> frozenset[str]:
+    """The labels a subject names: each one its template reads off the alert, as `$labels.<name>`."""
+    return frozenset(_NAMED.findall(subject))
+
+
 @dataclass(frozen=True, kw_only=True)
 class AlertRule:
-    """One alerting rule, with the three fields every rule here carries and no default for any of them."""
+    """One alerting rule, with the fields every rule here carries and no default for any of them.
+
+    Refused when built: a blank subject or state, either of them over more
+    than one line, a state that reads a label or a value, and a subject that
+    reads a value.
+    """
 
     alert: str
     expr: str
     tier: Tier
-    summary: str
-    """One line, static: what Home Assistant puts after the tier and the alert's name."""
+    subject: str
+    """Who the alert is about: a template over the alert's labels, or plain
+    text where the rule raises one alert. The labels the alert keeps beyond
+    `labels` are the ones it names (`named`)."""
+    state: str
+    """What is wrong, in a few plain words, with no label and no value in it,
+    so the summary, `<subject>: <state>`, holds for the alert's whole life."""
+    reading: str | None
+    """How much: a count against what is wanted, or a value against its
+    bound, as a template over `$value`, a `query` and the program's own
+    constants; `None` where the alert counts nothing."""
     playbook: Playbook
     pending: dt.timedelta | None = None
     """How long the expression holds before the alert fires; `None` fires on the first evaluation."""
     labels: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     """Labels beside the tier, which tell two alerts of one name apart."""
+
+    def __post_init__(self) -> None:
+        for name, text in (('subject', self.subject), ('state', self.state)):
+            if not text.strip() or '\n' in text:
+                raise ValueError(f'{self.alert}: its {name} is no line of text: {text!r}')
+        if '{{' in self.state:
+            raise ValueError(f'{self.alert}: its state reads a label or a value, which its subject or reading holds')
+        if _VALUE.search(self.subject):
+            raise ValueError(f'{self.alert}: its subject reads a value, which its reading holds')
+
+    @property
+    def summary(self) -> str:
+        """The alert's one line, its subject and then its state, which every notification of it leads with."""
+        return f'{self.subject}: {self.state}'
 
 
 @dataclass(frozen=True)
@@ -364,7 +425,9 @@ HEARTBEAT = AlertRule(
         f'[{conventions.duration(ISSUE_LEG_WINDOW)}])) > 0'
     ),
     tier=Tier.HEARTBEAT,
-    summary="The cluster's alerting is evaluating rules and delivering them",
+    subject='the cluster',
+    state='evaluating its alerts and delivering them',
+    reading=None,
     playbook=Playbook('docs/operations.md', '4'),
 )
 
@@ -379,7 +442,9 @@ ISSUE_LEG_CHECK_IN = AlertRule(
     alert='IssueLegCheckIn',
     expr='vector(1)',
     tier=Tier.HEARTBEAT,
-    summary="The cluster's issue leg is writing the ops repository's alert issues",
+    subject="the cluster's issue leg",
+    state="writing the ops repository's alert issues",
+    reading=None,
     playbook=Playbook('docs/operations.md', '4'),
 )
 
@@ -397,22 +462,35 @@ def _reading(name: str, window: dt.timedelta) -> Reading:
 
 
 def slo(
-    reading: Reading,
+    source: Reading,
     *,
     alert: str,
     tier: Tier,
-    summary: str,
+    subject: str,
+    state: str,
+    reading: str | None,
     section: str,
     pending: dt.timedelta | None = None,
 ) -> AlertRule:
-    """An SLO alert over a reading: its recorded series outside the budget the canon gives it."""
-    if reading.budget is None:
-        raise ValueError(f'{reading.record} has no budget to alert on')
+    """An SLO alert over a reading: its recorded series outside the budget the canon gives it.
+
+    Its subject names the labels that tell the reading's series apart, its
+    `per`, and no other, so an alert is one series of the reading and its
+    summary names which. Refused otherwise, and for a reading with no budget.
+    """
+    if source.budget is None:
+        raise ValueError(f'{source.record} has no budget to alert on')
+    if named(subject) != frozenset(source.per):
+        raise ValueError(
+            f'{alert}: its subject names {sorted(named(subject))}, where its reading is per {sorted(source.per)}'
+        )
     return AlertRule(
         alert=alert,
-        expr=reading.budget.breach(reading.record),
+        expr=source.budget.breach(source.record),
         tier=tier,
-        summary=summary,
+        subject=subject,
+        state=state,
+        reading=reading,
         playbook=Playbook(_SLO_PLAYBOOKS, section),
         pending=pending,
     )
@@ -433,6 +511,79 @@ _HAS_LEADER = readings.series('etcd_server_has_leader', job=ETCD_JOB)
 #: family's.
 _QUORUM_LOST = f'({readings.QUORUM_HELD}) == 0'
 
+#: How many of etcd's members have a leader, of how many there are: the count
+#: `_QUORUM_LOST`'s value, 0, does not hold, read by a query of its own, and
+#: nothing where no member reports.
+_LEADERS_READING = (
+    f'{{{{ with query `{readings.LEADERS}` }}}}{{{{ . | first | value }}}} of {readings.MEMBERS} members have a leader'
+    '{{ end }}'
+)
+
+#: A container, by its namespace, pod and name.
+_CONTAINER_SUBJECT = '{{ $labels.namespace }}/{{ $labels.pod }}/{{ $labels.container }}'
+
+#: A workload, by its namespace and its name under whichever kind's label it
+#: carries: the other two render empty.
+_WORKLOAD_SUBJECT = '{{ $labels.namespace }}/' + ''.join(
+    f'{{{{ $labels.{kind} }}}}' for kind, _, _ in readings.REPLICAS
+)
+
+
+def _replicas(*, ready: bool) -> str:
+    """A query of one workload's replicas, those ready or those it asks for, under whichever kind's label it carries.
+
+    Each kind's series is selected by the alert's namespace and that kind's
+    label, which is empty where the alert names another kind and so selects
+    nothing.
+    """
+    kinds = ' or '.join(
+        readings.series(held if ready else asked, 'namespace=%q', f'{kind}=%q', job=KUBE_STATE_METRICS_JOB)
+        for kind, asked, held in readings.REPLICAS
+    )
+    values = ' '.join(f'$labels.namespace $labels.{kind}' for kind, _, _ in readings.REPLICAS)
+    return f'query (printf `max({kinds})` {values})'
+
+
+#: How many of a workload's replicas are ready, of how many it asks for: the
+#: count the alert's value, 1, does not hold, read by two queries of
+#: kube-state-metrics' series, and nothing where either returns none, as
+#: across a restart of it.
+_REPLICAS_READING = (
+    f'{{{{ with {_replicas(ready=True)} }}}}{{{{ $ready := . | first | value }}}}'
+    f'{{{{ with {_replicas(ready=False)} }}}}{{{{ $ready }}}} of {{{{ . | first | value }}}} ready{{{{ end }}}}{{{{ end }}}}'
+)
+
+#: A route at the front door, by the backend Envoy names its cluster for and
+#: the Gateway: `gateways/cilium-gateway-internet-gw/app_web_8080` reads as
+#: `app/web:8080 at internet-gw` (`readings.ROUTES`). A name of another form
+#: reads as Envoy writes it.
+_ROUTE_SUBJECT = (
+    '{{ reReplaceAll "^[^/]+/cilium-gateway-([^/]+)/([^_]+)_(.+)_([0-9]+)$" "$2/$3:$4 at $1" '
+    '$labels.envoy_cluster_name }}'
+)
+
+_GATE_CHECK = "the gate's ExternalAuth check"
+
+#: A percentile in seconds, as the slow alerts read it.
+_P99 = 'p99 {{ $value | humanizeDuration }}'
+
+
+def _count(what: str, window: dt.timedelta) -> str:
+    """A reading of how many of `what` the alert's value counts within `window`."""
+    return f'{what} in {conventions.duration(window)}: {{{{ $value | humanize }}}}'
+
+
+#: An age the alert's value holds, in seconds.
+_AGE = '{{ $value | humanizeDuration }}'
+
+
+def _humanized(length: dt.timedelta) -> str:
+    """A length the program holds, written as `_AGE` writes the alert's value, so a bound and an age read alike."""
+    return f'{{{{ {int(length.total_seconds())} | humanizeDuration }}}}'
+
+
+_RESTARTS = _reading('container_restarts', dt.timedelta(hours=2))
+
 #: The alerts over the readings, by the resource whose readings they read
 #: (Aetf/kluster-ops#790 §5). `urgent` for the alerts the operator ruled must
 #: be acted on within minutes (cluster/architecture.md §4.3), and
@@ -449,56 +600,73 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 alert='EtcdDiskStall',
                 expr=f'{_reading("etcd_wal_fsyncs_over_1s", _FIVE).record}{{{readings.CONTROL_PLANE}}} > 0',
                 tier=Tier.ROUTINE,
-                summary='An etcd member waited over a second for a WAL fsync',
+                subject='etcd on {{ $labels.node }}',
+                state='a WAL fsync took over a second',
+                reading=_count('fsyncs over a second', _FIVE),
                 playbook=Playbook(_SLO_PLAYBOOKS, '8.1'),
             ),
             # Quorum lost is the control plane's objective breached (nodes.md
             # §1); one member without a leader fails the requests its own API
-            # server takes while its peers keep the cluster writing.
+            # server takes while its peers keep the cluster writing. The
+            # one-member rule is one alert per member, by its node, so a
+            # restart of the member's listener, under a new `instance`, is
+            # the same alert.
             AlertRule(
                 alert='EtcdNoLeader',
                 expr=_QUORUM_LOST,
                 tier=Tier.URGENT,
-                summary="Too few of etcd's members have a leader to make a quorum",
+                subject='etcd',
+                state='no quorum of its members has a leader',
+                reading=_LEADERS_READING,
                 playbook=Playbook(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
             ),
             AlertRule(
                 alert='EtcdNoLeader',
-                expr=f'{_HAS_LEADER} == 0 unless on() ({_QUORUM_LOST})',
+                expr=f'max by (node) ({_HAS_LEADER}) == 0 unless on() ({_QUORUM_LOST})',
                 tier=Tier.ROUTINE,
-                summary='An etcd member has no leader',
+                subject='etcd on {{ $labels.node }}',
+                state='no leader',
+                reading=None,
                 playbook=Playbook(_SLO_PLAYBOOKS, '8.2'),
                 pending=dt.timedelta(minutes=1),
             ),
         ),
         Resource.WORKLOADS: (
             slo(
-                _reading('container_restarts', dt.timedelta(hours=2)),
+                _RESTARTS,
                 alert='ContainerRestartLoop',
                 tier=Tier.ROUTINE,
-                summary="An application's container restarted twice within 2 hours",
+                subject=_CONTAINER_SUBJECT,
+                state='restarting',
+                reading=_count('restarts', _RESTARTS.window),
                 section='13.1',
             ),
             slo(
                 _reading('containers_oom_killed', _FIVE),
                 alert='ContainerOomKilled',
                 tier=Tier.ROUTINE,
-                summary='A container was killed for its memory',
+                subject=_CONTAINER_SUBJECT,
+                state='killed for its memory',
+                reading=None,
                 section='13.2',
             ),
             slo(
                 _reading('workloads_short', _TEN),
                 alert='WorkloadShort',
                 tier=Tier.URGENT,
-                summary='A workload has been short of its ready replicas for 10 minutes',
+                subject=_WORKLOAD_SUBJECT,
+                state='short of its ready replicas',
+                reading=_REPLICAS_READING,
                 section='13.3',
             ),
             slo(
                 _reading('gate_check_errors', _FIVE),
                 alert='GateCheckErrors',
                 tier=Tier.URGENT,
-                summary="The gate's ExternalAuth check is failing to reach the portal",
+                subject=_GATE_CHECK,
+                state='failing to reach the portal',
+                reading=_count('errors', _FIVE),
                 section='13.4',
                 pending=_TEN,
             ),
@@ -506,7 +674,9 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 _reading('gate_check_seconds', _FIVE),
                 alert='GateCheckSlow',
                 tier=Tier.ROUTINE,
-                summary="The gate's ExternalAuth check is answered slower than 1 s at the 99th percentile",
+                subject=_GATE_CHECK,
+                state='answered slower than 1 s at the 99th percentile',
+                reading=_P99,
                 section='13.5',
                 pending=_TEN,
             ),
@@ -514,7 +684,9 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 _reading('route_errors', _FIVE),
                 alert='RouteErrors',
                 tier=Tier.URGENT,
-                summary='A route at the front door is answering server errors',
+                subject=_ROUTE_SUBJECT,
+                state='answering server errors',
+                reading=_count('server errors', _FIVE),
                 section='13.6',
                 pending=_TEN,
             ),
@@ -522,7 +694,9 @@ SLO_ALERTS: Mapping[Resource, Sequence[AlertRule]] = MappingProxyType(
                 _reading('route_seconds', _FIVE),
                 alert='RouteSlow',
                 tier=Tier.ROUTINE,
-                summary='A route at the front door is answered slower than 1 s at the 99th percentile',
+                subject=_ROUTE_SUBJECT,
+                state='answered slower than 1 s at the 99th percentile',
+                reading=_P99,
                 section='13.7',
                 pending=_TEN,
             ),
@@ -568,7 +742,9 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
         alert='BackupStale',
         expr=f'time() - max by (namespace, name, {KIND_LABEL}) ({last}) > {retention.max_age}',
         tier=Tier.ROUTINE,
-        summary='A backup is older than its retention class allows',
+        subject=f'{{{{ $labels.namespace }}}}/{{{{ $labels.name }}}} ({{{{ $labels.{KIND_LABEL} }}}})',
+        state=f'older than its {retention.name} class allows',
+        reading=f'no success for {_AGE}, allowed {_humanized(conventions.max_age(retention.period))}',
         playbook=Playbook('docs/cluster/storage.md', '5'),
         labels={CLASS_LABEL: retention.name},
     )
@@ -577,6 +753,9 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
 #: The labels kube-state-metrics publishes a CronJob's series under, which a
 #: job's alerts keep: they tell apart two jobs whose alerts share a name.
 _JOB_LABELS = 'namespace, cronjob'
+
+#: A job's alerts' subject: its CronJob, by the labels they keep.
+_JOB_SUBJECT = '{{ $labels.namespace }}/{{ $labels.cronjob }}'
 
 
 def _cronjob_series(metric: str, job: ScheduledJob) -> str:
@@ -610,7 +789,9 @@ def stale(job: ScheduledJob) -> AlertRule:
         alert=f'{job.alert}Stale',
         expr=f'time() - {_last_success(job)} > {conventions.duration(conventions.max_age(job.period))}',
         tier=Tier.ROUTINE,
-        summary=f'{job.cronjob} has not succeeded for one and a half of its periods',
+        subject=_JOB_SUBJECT,
+        state='no success for one and a half of its periods',
+        reading=f'no success for {_AGE}, allowed {_humanized(conventions.max_age(job.period))}',
         playbook=job.playbook,
     )
 
@@ -631,7 +812,9 @@ def failed(job: ScheduledJob) -> AlertRule:
             f'max by ({_JOB_LABELS}) ({_cronjob_series("kube_cronjob_status_last_schedule_time", job)}) > {_last_success(job)}'
         ),
         tier=Tier.ROUTINE,
-        summary=f"{job.cronjob}'s last run failed",
+        subject=_JOB_SUBJECT,
+        state='its last run failed',
+        reading='the run scheduled at {{ ($value | toTime).Format "2006-01-02 15:04 MST" }}',
         playbook=job.playbook,
         pending=job.deadline,
     )
@@ -692,7 +875,9 @@ CERTIFICATE_RENEWAL_OVERDUE = AlertRule(
         f' and on (namespace, name) {_certificate(CERTIFICATE_READY)} == 0)'
     ),
     tier=Tier.ROUTINE,
-    summary='A certificate cert-manager renews is overdue for renewal, or has stayed not ready',
+    subject='{{ $labels.namespace }}/{{ $labels.name }}',
+    state='overdue for renewal, or not ready',
+    reading=f'for {_AGE}',
     playbook=Playbook('docs/operations.md', '14.1'),
 )
 
@@ -741,7 +926,9 @@ LOGS_DROPPED = AlertRule(
         )
     ),
     tier=Tier.ROUTINE,
-    summary='Lines are being lost on their way into the log store',
+    subject=f'{{{{ $labels.{JOB_LABEL} }}}}{{{{ with $labels.node }}}} on {{{{ . }}}}{{{{ end }}}} ({{{{ $labels.{_CAUSE_LABEL} }}}})',
+    state='losing lines on their way into the log store',
+    reading=_count('lines lost', _LOGS_DROPPED_WINDOW),
     playbook=Playbook('docs/operations.md', '15.1'),
 )
 
@@ -760,17 +947,26 @@ def _rule_spec(rule: AlertRule | RecordingRule) -> dict[str, object]:
         **({'for': conventions.duration(rule.pending)} if rule.pending is not None else {}),
         'labels': {**rule.labels, TIER_LABEL: rule.tier.value},
         'annotations': {
+            'subject': rule.subject,
             'summary': rule.summary,
+            **({'reading': rule.reading} if rule.reading is not None else {}),
             'playbook': str(rule.playbook),
             PLAYBOOK_URL_ANNOTATION: playbook_url(rule.playbook),
         },
     }
 
 
+#: The window `AlertNotificationsFailing` counts failed notifications over.
+_NOTIFICATIONS_WINDOW = dt.timedelta(minutes=15)
+_NOTIFICATIONS = conventions.duration(_NOTIFICATIONS_WINDOW)
+
 #: Each node's `Ready` condition as kube-state-metrics publishes it: one series
 #: per node of the `true` status, 1 where the condition holds and 0 where it
 #: does not.
 _NODE_READY = 'kube_node_status_condition{condition="Ready",status="true"}'
+
+#: The window `MetricsDropped` counts ignored rows over.
+_ROWS_WINDOW = dt.timedelta(minutes=30)
 
 #: Every rule the component declares but the scrape-target family and the
 #: kubeconfig copy's, by group (rfc-007 §7.2): the rules whose inputs that
@@ -789,14 +985,17 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             # by the cluster's check-in, which stops; while the issue leg
             # fails, this alert stands on alertmanager's own list
             # (operations.md §4).
-            # One alert per integration, its identity: the series' own
-            # `instance`, alertmanager's pod address, and its `reason` would
-            # make an alert of each, and a restart of alertmanager a new one.
+            # One alert per integration and reason, its identity: a refusal
+            # and a server error are answered at different receivers
+            # (operations.md §4). The series' own `instance`, alertmanager's
+            # pod address, would make a restart of alertmanager a new alert.
             AlertRule(
                 alert='AlertNotificationsFailing',
-                expr='sum by (integration) (increase(alertmanager_notifications_failed_total[15m])) > 0',
+                expr=f'sum by (integration, reason) (increase(alertmanager_notifications_failed_total[{_NOTIFICATIONS}])) > 0',
                 tier=Tier.ROUTINE,
-                summary='Alertmanager is failing to deliver notifications',
+                subject="alertmanager's {{ $labels.integration }} ({{ $labels.reason }})",
+                state='failing to deliver notifications',
+                reading=_count('failed notifications', _NOTIFICATIONS_WINDOW),
                 playbook=Playbook('docs/operations.md', '4'),
             ),
             HEARTBEAT,
@@ -817,7 +1016,9 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
                 alert='NodeNotReady',
                 expr=f'max by (node) ({bridged(_NODE_READY)}) == 0',
                 tier=Tier.URGENT,
-                summary='A node is not ready',
+                subject='{{ $labels.node }}',
+                state='not ready',
+                reading=None,
                 playbook=Playbook('docs/operations.md', '3'),
                 pending=dt.timedelta(minutes=10),
             ),
@@ -837,9 +1038,11 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
             # and `pod` would make a restart of it a new alert.
             AlertRule(
                 alert='MetricsDropped',
-                expr='sum by (job, reason) (increase(vm_rows_ignored_total[30m])) > 0',
+                expr=f'sum by (job, reason) (increase(vm_rows_ignored_total[{conventions.duration(_ROWS_WINDOW)}])) > 0',
                 tier=Tier.ROUTINE,
-                summary='The metrics store is ignoring rows it is sent',
+                subject='{{ $labels.job }} ({{ $labels.reason }})',
+                state='ignoring rows it is sent',
+                reading=_count('rows ignored', _ROWS_WINDOW),
                 playbook=Playbook('docs/operations.md', '6.1'),
             ),
         ),
@@ -875,7 +1078,9 @@ def kubeconfig_copy(expiry: dt.datetime) -> RuleGroup:
                 alert=KUBECONFIG_COPY,
                 expr=f'vector(time()) > {int(threshold.timestamp())}',
                 tier=Tier.ROUTINE,
-                summary="The cluster-admin kubeconfig's copies are near their client certificate's expiry",
+                subject="the cluster-admin kubeconfig's copies",
+                state='their client certificate is near its expiry',
+                reading=f'it expires at {expiry.astimezone(dt.UTC):%Y-%m-%d %H:%M} UTC',
                 playbook=Playbook('docs/operations.md', '2.5'),
             ),
         ),
@@ -907,7 +1112,9 @@ SCRAPER_DOWN = AlertRule(
     alert='ScraperDown',
     expr='absent(up)',
     tier=Tier.URGENT,
-    summary='No scrape target is reporting, so every alert that reads one is silent',
+    subject='the scraper',
+    state='no target is reporting, so every alert that reads one is silent',
+    reading=None,
     playbook=_TARGETS_PLAYBOOK,
     pending=TARGET_DOWN_PENDING,
 )
@@ -934,7 +1141,9 @@ def target_down(job: str) -> AlertRule:
         alert='ScrapeTargetDown',
         expr=f'(min by ({JOB_LABEL}) ({selector}) == 0 or absent({selector})) unless on() ({SCRAPER_DOWN.expr})',
         tier=Tier.ROUTINE,
-        summary=f'{job} reports nothing, so the alerts that read it are silent',
+        subject=job,
+        state='reports nothing, so the alerts that read it are silent',
+        reading=None,
         playbook=_TARGETS_PLAYBOOK,
         pending=TARGET_DOWN_PENDING,
         labels={JOB_LABEL: job},

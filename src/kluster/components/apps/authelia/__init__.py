@@ -432,6 +432,9 @@ _METRICS_PLAYBOOK = Playbook('docs/operations.md', '10.3')
 
 _EVENTS = conventions.duration(EVENT_WINDOW)
 
+#: Who the portal's alerts are about.
+_PORTAL = 'the portal'
+
 #: The server's metrics, the scrape of them and the alerts that read them
 #: (the module's docstring, under the server's own metrics).
 METRICS = Metrics(
@@ -443,7 +446,9 @@ METRICS = Metrics(
             alert='PortalServerErrors',
             expr=f'sum(increase(authelia_request{{job="{AUTHELIA_JOB}", code=~"5.."}}[{_EVENTS}])) > 0',
             tier=Tier.ROUTINE,
-            summary='The portal answered a server error: a panic, or an OpenID Connect sign-in that failed',
+            subject=_PORTAL,
+            state='answered a server error, a panic or an OpenID Connect sign-in that failed',
+            reading=f'server errors in {_EVENTS}: {{{{ $value | humanize }}}}',
             playbook=_METRICS_PLAYBOOK,
         ),
         AlertRule(
@@ -453,14 +458,18 @@ METRICS = Metrics(
                 f' > {MAX_RETRIES}'
             ),
             tier=Tier.ROUTINE,
-            summary='More sign-ins failed in one window than regulation lets one user fail',
+            subject=_PORTAL,
+            state='more sign-ins failed in one window than regulation lets one user fail',
+            reading=f'failed sign-ins in {conventions.duration(FIND_TIME)}: {{{{ $value | humanize }}}}, regulation allows {MAX_RETRIES}',
             playbook=_METRICS_PLAYBOOK,
         ),
         AlertRule(
             alert='PortalSecondFactorFailed',
             expr=f'sum(increase(authelia_authn_second_factor{{job="{AUTHELIA_JOB}", success="false"}}[{_EVENTS}])) > 0',
             tier=Tier.ROUTINE,
-            summary='A correct password was followed by a wrong second factor',
+            subject=_PORTAL,
+            state='a correct password was followed by a wrong second factor',
+            reading=f'wrong second factors in {_EVENTS}: {{{{ $value | humanize }}}}',
             playbook=_METRICS_PLAYBOOK,
         ),
     ),
