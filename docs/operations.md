@@ -2665,6 +2665,7 @@ own document, which
 | §10.1 here | `ImmichJobSlotWatchdogStale`, `ImmichJobSlotWatchdogFailed` |
 | §10.2 here | `AuthCanaryStale`, `AuthCanaryFailed` |
 | §10.3 here, an entry each | `PortalServerErrors`; `PortalSignInFailures`; `PortalSecondFactorFailed` |
+| §10.4 here, an entry each | `HathOffline`; `HathStartFailed`; `HathServerUnreachable`; `HathNoTraffic` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
 | §12.1 here | `VolumeSpotRestoreStale`, `VolumeSpotRestoreFailed` |
 | §13.1 here | `ContainerRestartLoop` |
@@ -2695,6 +2696,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The applications (immich's job-slot watchdog: a run that failed, a leak it released, or the watchdog gone stale) | §10 here |
 | The authentication canary (a run the gate did not refuse, or a canary gone stale) | §10.2 here |
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
+| hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
 | The volumes (a spot-restore that failed, found a copy torn, or went stale) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly) | §13 here |
@@ -4362,6 +4364,125 @@ until the new pod is ready, and the sessions survive it, since they live
 in the Redis beside it. Disabling or deleting the user, a ban, and a
 change of groups or rules need no restart: each takes effect on the
 next request.
+
+### 10.4 hath's own alerts
+
+**Trigger**: the alerts hath's component declares over the client's
+own account of its session (`kluster.components.apps.hath.METRICS`),
+in the namespace `hath`, beside `ScrapeTargetDown` on the job `hath`
+(§6.4). The exporter `hath-exporter` counts the lines of the client's
+log file: its contacts with the network, the calls the network left
+unanswered, the starts it refused, and the requests the client
+answered. While the exporter reports nothing, these alerts are silent
+and `ScrapeTargetDown` is the one that fires. A pod of the client
+missing or a container that keeps restarting is the workloads' (§13).
+
+The client's log, without its request lines, is the first reading of
+each:
+
+    log=$(mise x -- kubectl -n hath logs deploy/hath --since=1h) && grep -v ' Code=' <<<"$log"
+
+The container's output holds the client's info, warning and error
+lines; the debug line of each contact is in its log file alone. A read
+that failed prints its error. A running client writes few lines beside
+its requests once it has started, three every six hours and a warning
+now and then, so a reading that shows none is a client that wrote
+nothing but requests in that hour, and step 4 of `HathOffline` reads
+whether it wrote anything.
+
+-   **`HathOffline`**, `urgent`: no contact with the network and no
+    call left unanswered within 10 minutes, held 15. The client holds no
+    session and is not on its way to one: a failed start the liveness
+    probe did not cure, a start that hangs, a client that stopped calling,
+    or calls the network refuses.
+    1.  `Startup Failure: <code>` is a failed start. For
+        `FAIL_CONNECT_TEST` the fault is the inbound path, and the pod's
+        events list each restart the probe made:
+        `mise x -- kubectl -n hath get events --field-selector involvedObject.kind=Pod`.
+        A connection from outside the cluster to the dedicated address's
+        port that opens and closes at once is the path working and the
+        client in its failed start. One that times out is the path: the
+        Service, the node's own address, and the opening `physical`
+        declares. Any other code is `HathStartFailed`'s, below.
+    2.  `Failed stillAlive test: (<code>) - will retry later` is a call
+        the network refused. The client keeps running and calls again on
+        its next turn, about every two minutes, so nothing is restarted.
+        The code is the network's own word, which its wiki does not list:
+        the reading there is the client's page at the network, for its
+        status. The next call the network accepts resolves the alert.
+        `TERM_BAD_NETWORK` is the one refusal that ends the client, as
+        `Critical Error: Client is shutting down since the network is
+        misconfigured`, which the client puts at its firewall and
+        forwarding: the inbound path of step 1. The kubelet starts the
+        client again, so that line is the output of the container that
+        ended, which
+        `mise x -- kubectl -n hath logs deploy/hath --previous` reads.
+    3.  `CacheHandler: Initializing the cache system...` with no line
+        after it is the client scanning its whole cache after an unclean
+        stop, which takes minutes and is waited for: a restart repeats it.
+    4.  A client that hangs writes nothing at all, its request lines
+        among it, where a running one writes a line every few seconds and
+        went under 7 minutes without one over its first day. The
+        reading counts every line of the last 10 minutes:
+
+            log=$(mise x -- kubectl -n hath logs deploy/hath --since=10m) && grep -c . <<<"$log"
+
+        A read that failed prints its error and no count, and is no
+        reading. `0` is a client that hangs only where steps 1 and 3 found
+        nothing, since a failed start and a cache scan write nothing
+        either, and the step is
+        `mise x -- kubectl -n hath rollout restart deploy/hath`. A count
+        above `0` is a client that writes lines, none of steps 1 to 3
+        among them: a client that serves and makes no call, or an exporter
+        that counts none of its lines.
+        `sum(increase(hath_requests_total{job="hath"}[10m]))` in Grafana's
+        Explore tells the two apart. Requests counted there are a client
+        that stopped calling, restarted as a hang is. `0` or no data
+        beside an output that holds request lines is the exporter, and the
+        step is `mise x -- kubectl -n hath rollout restart deploy/hath-exporter`.
+    5.  Confirm: `Start notification successful` in the log, and the alert
+        resolves.
+-   **`HathStartFailed`**, `routine`: the network refused a start of the
+    client within the last 15 minutes. The code is in the log, after
+    `Startup Failure:`. `FAIL_CONNECT_TEST` is retried by the kubelet: the
+    liveness probe restarts the client within 5 minutes of the refusal,
+    and `Start notification successful` confirms it.
+    `FAIL_OTHER_CLIENT_CONNECTED`, another client at the address the
+    client's calls leave from, and `FAIL_CID_IN_USE`, another client
+    under its ID or the session of an unclean stop the network has not
+    yet timed out, end the client's process: `The program will now
+    terminate.` The kubelet starts it again, each start another refused
+    notification, so `ContainerRestartLoop` (§13.1) follows; stop the
+    other client, or wait out the old session. Any other code leaves the
+    client up with no session and is retried by nothing. The network's
+    wiki, its "Technical Issues" page under Startup Errors, answers by
+    the client's message rather than by its code, so what is read
+    against it is the lines the client writes after `Startup Failure:`.
+    A code the client explains with no line has no entry there, and the
+    client's page at the network, for its status, is the reading left.
+    Repair what they name by hand, and restart the client as
+    `HathOffline`'s step 4 does.
+-   **`HathServerUnreachable`**, `routine`: no contact with the network
+    within 10 minutes and a call left unanswered, held 10. Nothing is
+    restarted: the client keeps calling and resumes by itself once the
+    network answers, and a start meanwhile would fail at its login. Read
+    whether the client's node reaches the network at all,
+    `mise x -- kubectl -n hath exec deploy/hath -- wget -T 10 -O /dev/null http://rpc.hentaiathome.net/`,
+    which follows the network's redirect to a second host over TLS and
+    names each host it connects to, so a failure names the one it could
+    not reach; and whether the node's traffic leaves from the reserved address
+    (rfc-008 §5.4): the network knows the client by the address its calls
+    arrive from.
+-   **`HathNoTraffic`**, `routine`: the network holds the client's
+    session, and the client answered no request with a `200` within 40
+    minutes, which the exporter read but for a restart's 5. The inbound
+    path is down, or the network sends the client
+    nothing, which its standing there decides (the network's wiki, its
+    "Activity" page: the client's trust, quality and tested speed). Read the dedicated address's port
+    from outside the cluster, the client's page at the network for its
+    status, trust and quality, and when requests stopped:
+    `sum by (kind, code) (increase(hath_requests_total{job="hath"}[10m]))`
+    in Grafana's Explore.
 
 ## 11. The GPU's playbooks
 

@@ -279,6 +279,7 @@ async def main() -> None:
             HATH,
             exposure=exposures[HATH],
             image=versions.image['hath'],
+            exporter=versions.image['hath-exporter'],
             login=sealed_ciphertext(hath.PORTED, sealed),
             fronts=fronts,
             opts=opts,

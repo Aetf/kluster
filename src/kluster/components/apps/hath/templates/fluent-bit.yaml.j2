@@ -1,0 +1,150 @@
+# hath's readings, counted off the client's own log, `{{ log }}`, and served
+# for the scrape at port {{ port }} (the component's docstring, "The
+# readings").
+#
+# Every line the client writes opens with its timestamp, a word with no space,
+# and its level, and no text a requester chose can open one: the client ends a
+# request line it reads at a CR or an LF, and its logger writes the timestamp
+# and the level ahead of each piece, split at LF, of what it is handed. So
+# each pattern below is anchored there, and a label's value is the client's
+# own text or a literal written here. The client pads a request's fields with
+# runs of spaces, which ` +` allows, and writes no `Bytes=` for a `HEAD`.
+#
+# A line is classified once, into `series` and, where the series has one,
+# `kind`; a request's `code` is the status the client wrote ahead of the
+# method. Each counter then counts the lines of its `series`. A counter has
+# no series until its first line.
+service:
+  flush: 1
+  log_level: info
+
+parsers:
+  - name: request-code
+    format: regex
+    regex: '^[^ ]+ \[info\] \{[^}]*\} +Code=(?<code>[0-9]{3}) '
+
+pipeline:
+  inputs:
+    # The file of the current run alone. A file met at the exporter's start is
+    # read from its end, so a restart counts no line twice; one that appears
+    # later, the client's next `log_out` after it moves the last to
+    # `log_out.old`, is read from its first line. A line past the buffer is
+    # skipped, where without the setting the input stops reading the file. A
+    # requester makes no such line, since the client reads at most 1,000
+    # characters of a request line: the setting keeps the reading going
+    # whatever line the client itself writes.
+    - name: tail
+      tag: hath
+      path: {{ log }}
+      read_from_head: false
+      refresh_interval: 10
+      skip_long_lines: true
+
+  filters:
+    - name: parser
+      match: hath
+      key_name: log
+      parser: request-code
+      reserve_data: true
+      preserve_key: true
+
+    # The network's `OK` to a start notification, or to a still-alive call.
+    - name: modify
+      match: hath
+      condition: 'Key_value_matches log "^[^ ]+ \[info\] Start notification successful\."'
+      set: series server_contacts
+    - name: modify
+      match: hath
+      condition: 'Key_value_matches log "^[^ ]+ \[debug\] Successfully performed a stillAlive test for the server\."'
+      set: series server_contacts
+
+    # A still-alive call the network left unanswered, or answered with a
+    # failure code.
+    - name: modify
+      match: hath
+      condition: 'Key_value_matches log "^[^ ]+ \[WARN\] Failed to connect to the server for the stillAlive test"'
+      set:
+        - series still_alive_failures
+        - kind no_response
+    - name: modify
+      match: hath
+      condition: 'Key_value_matches log "^[^ ]+ \[WARN\] Failed stillAlive test: \("'
+      set:
+        - series still_alive_failures
+        - kind refused
+
+    # A start notification the network refused.
+    - name: modify
+      match: hath
+      condition: 'Key_value_matches log "^[^ ]+ \[WARN\] Startup Failure: "'
+      set: series start_failures
+
+    # A request the client answered, by what it asked for: a file, a peer's
+    # test of the port, or a command of the network.
+    - name: modify
+      match: hath
+      condition: 'Key_value_matches log "^[^ ]+ \[info\] \{[^}]*\} +Code=[0-9]{3}(?: Bytes=[0-9]+)? +(?:GET|HEAD) /h/"'
+      set:
+        - series requests
+        - kind file
+    - name: modify
+      match: hath
+      condition: 'Key_value_matches log "^[^ ]+ \[info\] \{[^}]*\} +Code=[0-9]{3}(?: Bytes=[0-9]+)? +(?:GET|HEAD) /t/"'
+      set:
+        - series requests
+        - kind test
+    - name: modify
+      match: hath
+      condition: 'Key_value_matches log "^[^ ]+ \[info\] \{[^}]*\} +Code=[0-9]{3}(?: Bytes=[0-9]+)? +(?:GET|HEAD) /servercmd/"'
+      set:
+        - series requests
+        - kind servercmd
+
+    # The counters: `hath_<name>`, the namespace left empty and the subsystem
+    # `hath`.
+    - name: log_to_metrics
+      match: hath
+      tag: readings
+      metric_mode: counter
+      metric_namespace: ''
+      metric_subsystem: hath
+      metric_name: server_contacts_total
+      metric_description: The network's OK to a start notification or a still-alive call.
+      regex: series ^server_contacts$
+    - name: log_to_metrics
+      match: hath
+      tag: readings
+      metric_mode: counter
+      metric_namespace: ''
+      metric_subsystem: hath
+      metric_name: still_alive_failures_total
+      metric_description: A still-alive call the network left unanswered (no_response) or refused (refused).
+      regex: series ^still_alive_failures$
+      label_field: kind
+    - name: log_to_metrics
+      match: hath
+      tag: readings
+      metric_mode: counter
+      metric_namespace: ''
+      metric_subsystem: hath
+      metric_name: start_failures_total
+      metric_description: A start notification the network refused.
+      regex: series ^start_failures$
+    - name: log_to_metrics
+      match: hath
+      tag: readings
+      metric_mode: counter
+      metric_namespace: ''
+      metric_subsystem: hath
+      metric_name: requests_total
+      metric_description: A request the client answered, by kind and by the status it wrote.
+      regex: series ^requests$
+      label_field:
+        - kind
+        - code
+
+  outputs:
+    - name: prometheus_exporter
+      match: readings
+      host: 0.0.0.0
+      port: {{ port }}

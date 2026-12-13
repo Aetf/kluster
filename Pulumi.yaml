@@ -189,8 +189,10 @@ config:
   # the names syncthing announces above lean on as well (operations.md §2.6).
   versions:image-stdiscosrv: docker.io/syncthing/discosrv:2.1.2@sha256:77f065d5d02555679eb746a0f0776c8afe9b386bf0d36ca9d416018cfc21a153
 
-  # hath, on the dedicated cloud node.
+  # hath, on the dedicated cloud node, and the exporter of its readings, which
+  # runs beside it there and so needs `linux/arm64`.
   versions:image-hath: docker.io/frosty5689/hath:1.6.5@sha256:d412b08d9a5ba6700c9674fb81824cca03b70fd02cd01041bbbf86d6bd90c6e1
+  versions:image-hath-exporter: ghcr.io/fluent/fluent-bit:5.2.1@sha256:8db4e4fc1009fd6dabac7e6a3366ad006ca0c3a140ea938db79044d52964943d
 
   # Wave B, and the device relay that backs every row naming a device.
   versions:image-spoolman: ghcr.io/donkie/spoolman:0.27.0@sha256:7aba565eff774c6dda212d4204de8fa30bf68d513127ef875cc7ef3197a4664e

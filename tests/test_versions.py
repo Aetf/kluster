@@ -590,6 +590,9 @@ SCHEMES = {
     'docker.io/sigoden/dufs': Scheme(('v0.46.0', 'v0.47.0')),
     'docker.io/syncthing/discosrv': Scheme(('2.0.16', '2.1.0')),
     'docker.io/frosty5689/hath': Scheme(('1.6.5', '1.6.6')),
+    # Each release is tagged on its own, for each architecture, and with a
+    # build date, and each of those with `-debug` for its image with a shell.
+    'ghcr.io/fluent/fluent-bit': Scheme(('5.1.5', '5.2.0'), ('5.2.1-debug', '5.2.1-arm64', '5.2.0-20261117')),
     'ghcr.io/donkie/spoolman': Scheme(('0.26.1', '0.27.0')),
     'docker.io/alpine/socat': Scheme(('1.8.0.3', '1.8.1.1'), ('1.7.4.4-r0',)),
     'ghcr.io/immich-app/immich-server': Scheme(('v3.3.6', 'v3.4.0'), ('v3.4.0-rc.1',)),

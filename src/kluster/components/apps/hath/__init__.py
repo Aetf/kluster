@@ -86,10 +86,87 @@ filesystem (cluster/architecture.md, workload-origin risk). The image is
 `frosty5689/hath`, pinned as `versions:image-hath`. Its image config names no
 user, so the pod states one, `USER`, which owns what the client writes in its
 claim and which any mover of the claim runs as.
+
+**The readings are the client's own account of its session, counted off its
+log file** by `EXPORTER`, fluent-bit's log-to-metrics filter behind its
+Prometheus exporter (`templates/fluent-bit.yaml.j2`), under the job
+`HATH_JOB`. The file is `log_out`, the claim's, since only it holds the debug
+line of a still-alive call the network answered: the container's own output
+carries info and above, and the kubelet's copy of it is a host path the
+namespace's level lets no pod mount. The client writes the file through a
+buffer of 8 KiB, so a running client's lines arrive in blocks some minutes
+apart. Four counters, each with no series until its first line:
+
+-   `hath_server_contacts_total`: the network's `OK` to a start notification
+    or to a still-alive call, the client's regular call to the network every
+    110 seconds or so;
+-   `hath_still_alive_failures_total`, by `kind`: a call the network left
+    unanswered, `no_response`, or `refused` with a failure code;
+-   `hath_start_failures_total`: a start notification the network refused;
+-   `hath_requests_total`, by `kind` and `code`: a request the client
+    answered, a `file`, a peer's `test` of the port or a network's
+    `servercmd`, by the status the client wrote.
+
+**A series taken from a log reads text the application wrote, and nothing a
+requester chose** (declarative/workloads.md §1, Monitoring). A request's line
+carries the requester's words from its method on, on a port open to the world,
+and none of them can open a line: the client ends a request line it reads at a
+CR or an LF, and its logger writes its timestamp and level ahead of each piece,
+split at LF, of what it is handed. So every pattern is anchored at that
+timestamp and level, `kind` is a literal of the configuration, and `code` the
+status the client wrote ahead of the method. A requester can neither write a
+contact or a failure into the readings nor mint a series. A line longer than
+the reader's buffer is skipped, where otherwise the reader stops reading the
+file. A requester makes no such line, since the client reads at most 1,000
+characters of a request line: the setting keeps the reading going whatever line
+the client itself writes.
+
+**The exporter is a Deployment of its own, not a container of the client's
+pod.** A pod is ready only while each of its containers is, so a container
+that failed would take the client's endpoint, and the network's test of it,
+away; and each move of its pin would roll the client's pod, which ends the
+client's session at the network. The claim is `ReadWriteOnce`, which a second
+pod on its node mounts, and the volume's node affinity places the exporter
+there: it mounts the claim's log directory alone, read-only, under the
+client's user, and its pods carry labels of their own, `EXPORTER_LABELS`, so
+the raw port's Service and its allow select none of them. It reads the file of
+the current run alone, from the end where it finds one at its start, so a
+restart counts no line twice, and from the first line where one appears
+later: the client's next `log_out`, which it opens at each start and after
+100,000 lines, moving the last to `log_out.old`. One exporter runs at a time,
+so a line is counted once.
+
+**Four alerts read the counters, each through `scraped` beside the job's
+`ScrapeTargetDown`** (`METRICS`), and each is answered in operations.md §10.4.
+Over `CONTACT_WINDOW`, ten minutes, which holds a block of the file with a
+contact in it through a missed call or two, *C* is the contacts and *U* the
+calls the network left unanswered:
+
+-   `HathOffline`, `urgent` by the operator's ruling: *C* and *U* both 0, held
+    `OFFLINE_HOLD`. The client holds no session and is not on its way to one.
+    The hold outlasts the liveness probe's restart and the start after it, so
+    a failed start the first restart cures pushes nothing.
+-   `HathStartFailed`: a start refused within `START_WINDOW`, the notice of
+    each failure, the one the probe acts on and every other.
+-   `HathServerUnreachable`: *C* 0 and *U* above 0, held `UNREACHABLE_HOLD`.
+    The client keeps calling and resumes by itself, so nothing restarts it.
+-   `HathNoTraffic`: *C* above 0, and no request answered `200` within
+    `TRAFFIC_WINDOW`, above the longest gap the clients' logs hold between two
+    such requests. It holds only where the job reported through the window
+    but for `TARGET_DOWN_PENDING` of it, counted in scrapes of the job: an
+    absence that long is a restart of the exporter, which `ScrapeTargetDown`
+    leaves unreported, and a longer one is what that alert reports. So a
+    restart within an outage leaves it firing, an exporter's first window
+    and the one after a longer absence hold it back, and a window it finds
+    idle is one the exporter read but for a restart.
+
+A counter with no series reads as 0 in each while the exporter reports, and
+gives the alert no value while it does not, which `ScrapeTargetDown` reports.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import shlex
 from collections.abc import Mapping
 
@@ -99,34 +176,50 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Fronts, declared_constraints, expose
+from kluster.components.apps.metrics import Metrics, scraped
 from kluster.components.apps.storage import Claim, claim, off
+from kluster.components.monitoring.rules import TARGET_DOWN_PENDING, AlertRule
+from kluster.conventions.alert import Playbook, Tier
 from kluster.conventions.routes import Dedicated, Exposure, Port
+from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Cpu,
+    Estimate,
     Legacy,
     LegacyNode,
     Memory,
     PortedSecret,
     Resources,
     application_namespace,
+    immutable_config_map,
     restricted_container,
     restricted_pod,
     sealed_value,
 )
+from kluster.lib.monitoring.jobs import HATH_JOB, SCRAPE_INTERVAL
 from kluster.lib.versions import ImagePin
 from putils import Component
 
 __all__ = (
     'CACHE_VOLUME',
+    'CONTACT_WINDOW',
     'DIRECTORIES',
+    'EXPORTER',
+    'EXPORTER_LABELS',
     'LABELS',
     'LOGIN',
+    'LOG_OUT',
+    'METRICS',
     'NAME',
     'NAMESPACE',
+    'OFFLINE_HOLD',
     'PORTED',
     'ROOT',
+    'START_WINDOW',
+    'TRAFFIC_WINDOW',
+    'UNREACHABLE_HOLD',
     'USER',
     'Hath',
 )
@@ -191,6 +284,127 @@ _PROBE_TIMEOUT_SECONDS = 30
 #: account, and this bounds it.
 _GRACE_SECONDS = 300
 
+#: The exporter's name: its Deployment, and the scrape's job's pods.
+EXPORTER = 'hath-exporter'
+
+#: The labels the exporter's pods carry, which no selector of the client's
+#: raw port matches.
+EXPORTER_LABELS: Mapping[str, str] = {'app.kubernetes.io/name': EXPORTER}
+
+#: The client's log directory, the one directory of the claim the exporter
+#: mounts, and the file of every line of the current run, which the exporter
+#: reads.
+_LOG = 'log'
+LOG_OUT = f'{ROOT}/{_LOG}/log_out'
+
+#: Where the exporter's configuration is mounted, and its file there; the
+#: suffix is what fluent-bit reads the file's format by.
+_EXPORTER_CONFIG_DIRECTORY = '/config'
+_EXPORTER_CONFIG = 'fluent-bit.yaml'
+
+#: The port the exporter serves the counters on, fluent-bit's Prometheus
+#: exporter's own default; the client does not serve it.
+_EXPORTER_PORT = 2021
+
+_EXPORTER_RESOURCES = Resources(
+    Memory(request=32, limit=128),
+    Cpu(request=10, limit=100),
+    Estimate(
+        "the exporter has run on neither cluster. A run of the pinned image over a day of the cluster client's "
+        '`log_out`, read at once, settled at about 15 MB; a running client adds a line every few seconds. The '
+        "dedicated node's requests leave tens of millicores unrequested, and the soak's end reads the exporter "
+        'there (cluster/migration.md §0 rule 7)'
+    ),
+)
+
+#: The window a contact, and a call the network left unanswered, is looked
+#: for in: the call's turn is about 110 seconds, a missed call or two
+#: stretches a gap to 330, and the file's blocks arrive some minutes apart.
+CONTACT_WINDOW = dt.timedelta(minutes=10)
+
+#: How long `HathOffline` holds: longer than one repair that holds, the
+#: liveness probe's five minutes, the stop, and a start, which after an
+#: unclean stop scans the whole cache.
+OFFLINE_HOLD = dt.timedelta(minutes=15)
+
+#: How long `HathServerUnreachable` holds: past a missed call and a pair of
+#: them, and short of a spell of the network's silence.
+UNREACHABLE_HOLD = dt.timedelta(minutes=10)
+
+#: The window a refused start is reported over.
+START_WINDOW = dt.timedelta(minutes=15)
+
+#: The window a request answered `200` is looked for in: above the longest gap
+#: between two such requests in the clients' logs, about 7 minutes on the
+#: cluster client's first day and 84 seconds on the legacy client's last 38
+#: hours, and above the 30 minutes between a peer's tests of the port.
+TRAFFIC_WINDOW = dt.timedelta(minutes=40)
+
+_PLAYBOOK = Playbook('docs/operations.md', '10.4')
+
+
+def _counted(metric: str, *matchers: str, window: dt.timedelta) -> str:
+    """The lines a counter of the job counted within `window`; no value where it has no series."""
+    selector = ', '.join((f'job="{HATH_JOB}"', *matchers))
+    return f'sum(increase({metric}{{{selector}}}[{conventions.duration(window)}]))'
+
+
+_CONTACTS = _counted('hath_server_contacts_total', window=CONTACT_WINDOW)
+_UNANSWERED = _counted('hath_still_alive_failures_total', 'kind="no_response"', window=CONTACT_WINDOW)
+_ANSWERED = _counted('hath_requests_total', 'code="200"', window=TRAFFIC_WINDOW)
+
+#: The exporter reports: a counter with no series then counts 0 by `unless`,
+#: where otherwise the alert has no value.
+_REPORTS = f'max(up{{job="{HATH_JOB}"}}) == 1'
+
+#: The exporter reported through `TRAFFIC_WINDOW` but for an absence that
+#: `ScrapeTargetDown` leaves unreported: the scrapes that answered within the
+#: window, at least those the window holds less that absence's.
+_READ_TRAFFIC_WINDOW = (
+    f'sum(sum_over_time(up{{job="{HATH_JOB}"}}[{conventions.duration(TRAFFIC_WINDOW)}]))'
+    f' >= {(TRAFFIC_WINDOW - TARGET_DOWN_PENDING) // SCRAPE_INTERVAL}'
+)
+
+#: The exporter's counters, the scrape of them and the alerts that read them
+#: (the module's docstring, under the alerts).
+METRICS = Metrics(
+    job=HATH_JOB,
+    pods=EXPORTER_LABELS,
+    port=_EXPORTER_PORT,
+    alerts=(
+        AlertRule(
+            alert='HathOffline',
+            expr=f'({_REPORTS}) unless on() ({_CONTACTS} > 0) unless on() ({_UNANSWERED} > 0)',
+            tier=Tier.URGENT,
+            summary='hath holds no session at the H@H network and is not calling it',
+            playbook=_PLAYBOOK,
+            pending=OFFLINE_HOLD,
+        ),
+        AlertRule(
+            alert='HathStartFailed',
+            expr=f'{_counted("hath_start_failures_total", window=START_WINDOW)} > 0',
+            tier=Tier.ROUTINE,
+            summary='The H@H network refused a start of hath',
+            playbook=_PLAYBOOK,
+        ),
+        AlertRule(
+            alert='HathServerUnreachable',
+            expr=f'({_UNANSWERED} > 0) unless on() ({_CONTACTS} > 0)',
+            tier=Tier.ROUTINE,
+            summary='The H@H network answers none of the calls hath keeps making to it',
+            playbook=_PLAYBOOK,
+            pending=UNREACHABLE_HOLD,
+        ),
+        AlertRule(
+            alert='HathNoTraffic',
+            expr=f'(({_CONTACTS} > 0) unless on() ({_ANSWERED} > 0)) and on() ({_READ_TRAFFIC_WINDOW})',
+            tier=Tier.ROUTINE,
+            summary='hath holds a session at the H@H network and answers no request',
+            playbook=_PLAYBOOK,
+        ),
+    ),
+)
+
 
 def _port(exposure: Exposure) -> Port:
     """The exposure's one row: a raw port on TCP at the `Dedicated` front, refused otherwise."""
@@ -222,10 +436,11 @@ def _cache_class() -> str:
 
 
 class Hath(Component, pulumi_type='kluster:apps:Hath'):
-    """The client's namespace, its login, its cache's claim, its Deployment, and its raw port.
+    """The client's namespace, its login, its cache's claim, its Deployment, its raw port, and its exporter with its scrape.
 
     `exposure` is its row of the census, one raw port at the `Dedicated`
-    front; `image` is the pin it runs; `login` the ciphertext of each key of
+    front; `image` is the pin it runs; `exporter` the pin its exporter runs;
+    `login` the ciphertext of each key of
     `PORTED`, as the program read it with
     `kluster.lib.k8s.sealed_ciphertext`; and `fronts` what the program read
     for `expose`. The providers arrive in `opts`: the Kubernetes provider for
@@ -236,6 +451,8 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
     login: crds.bitnami.v1alpha1.SealedSecret
     cache: Claim
     deployment: k8s.apps.v1.Deployment
+    exporter_config: k8s.core.v1.ConfigMap
+    exporter: k8s.apps.v1.Deployment
 
     def __init__(
         self,
@@ -243,6 +460,7 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
         *,
         exposure: Exposure,
         image: ImagePin,
+        exporter: ImagePin,
         login: Ciphertext,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
@@ -306,7 +524,75 @@ class Hath(Component, pulumi_type='kluster:apps:Hath'):
             opts=self.child_opts(),
         )
 
+        self.exporter_config = immutable_config_map(
+            f'{name}-exporter',
+            namespace=namespace,
+            data={
+                _EXPORTER_CONFIG: templates.render(
+                    __name__, 'templates/fluent-bit.yaml.j2', log=LOG_OUT, port=METRICS.port
+                )
+            },
+            opts=self.child_opts(),
+        )
+        self.exporter = k8s.apps.v1.Deployment(
+            f'{name}-exporter',
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=EXPORTER, namespace=namespace),
+            spec=k8s.apps.v1.DeploymentSpecArgs(
+                replicas=1,
+                # One reader of the file at a time, so a line is counted once.
+                strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
+                selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(EXPORTER_LABELS)),
+                template=k8s.core.v1.PodTemplateSpecArgs(
+                    metadata=k8s.meta.v1.ObjectMetaArgs(
+                        labels=dict(EXPORTER_LABELS), annotations=dict(self.cache.pod_annotations)
+                    ),
+                    spec=self._exporter_pod(exporter),
+                ),
+            ),
+            opts=self.child_opts(),
+        )
+        scraped(f'{name}-metrics', METRICS, namespace=namespace, opts=self.child_opts())
+
         self.register_outputs({})
+
+    def _exporter_pod(self, image: ImagePin) -> k8s.core.v1.PodSpecArgs:
+        return k8s.core.v1.PodSpecArgs(
+            automount_service_account_token=False,
+            # The claim's hold: the volume's node is where it is mounted.
+            **self.cache.constraints.pod_fields(),
+            # The client's user and group, which own the log it reads.
+            security_context=restricted_pod(USER, fs_group=USER),
+            containers=[
+                k8s.core.v1.ContainerArgs(
+                    name='exporter',
+                    image=str(image),
+                    args=['--config', f'{_EXPORTER_CONFIG_DIRECTORY}/{_EXPORTER_CONFIG}'],
+                    ports=[METRICS.container_port()],
+                    resources=_EXPORTER_RESOURCES.requirements(),
+                    security_context=restricted_container(),
+                    volume_mounts=[
+                        k8s.core.v1.VolumeMountArgs(
+                            name='log', mount_path=f'{ROOT}/{_LOG}', sub_path=_LOG, read_only=True
+                        ),
+                        k8s.core.v1.VolumeMountArgs(
+                            name='config', mount_path=_EXPORTER_CONFIG_DIRECTORY, read_only=True
+                        ),
+                    ],
+                )
+            ],
+            volumes=[
+                k8s.core.v1.VolumeArgs(
+                    name='log',
+                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
+                        claim_name=self.cache.claim.metadata.name, read_only=True
+                    ),
+                ),
+                k8s.core.v1.VolumeArgs(
+                    name='config',
+                    config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=self.exporter_config.metadata.name),
+                ),
+            ],
+        )
 
     def _pod(self, row: Port, *, image: ImagePin) -> k8s.core.v1.PodSpecArgs:
         return k8s.core.v1.PodSpecArgs(
