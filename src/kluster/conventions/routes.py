@@ -30,6 +30,9 @@ program reads each:
 -   **The raw ports** (`ports`), which `physical` reads for the balancer's
     listeners and the site's forward and pinhole, and `apps` for the
     Services.
+-   **A `Bare` row's bare names** (`bare_names`), which `dns` rewrites to
+    the LAN VIP, `k8s-base` gives a listener each on `lan-gw`, and `apps`
+    redirects to the full name.
 
 The **route label** (`ROUTE_LABEL`) is what a namespace carries for a route
 declared in it to attach to a Gateway: the Gateways' `allowedRoutes` select on
@@ -56,6 +59,7 @@ from kluster.conventions.site import HOME_ASSISTANT, HOME_ASSISTANT_PORT, UPS_CA
 
 __all__ = (
     'BARE',
+    'DEVICE_PLANE_ZONE',
     'EXPOSURES',
     'PROXIED',
     'RAW_PORT',
@@ -83,6 +87,7 @@ __all__ = (
     'RouteRow',
     'SiteForward',
     'Vip',
+    'bare_names',
     'ports',
     'public_names',
     'served_zones',
@@ -148,7 +153,25 @@ class Rewrite:
 
 @dataclass(frozen=True)
 class Bare:
-    """On `lan`: rewritten as `Rewrite` is, and the bare label too, which redirects to the name."""
+    """On `lan`: rewritten as `Rewrite` is, and the row's bare names too (`bare_names`), which redirect to the name."""
+
+
+#: The device plane's zone (declarative/dns.md §4 item 1): the gateway's
+#: resolver answers the names under it from its leases, and a home client's
+#: search domain is it.
+DEVICE_PLANE_ZONE = 'home.arpa'
+
+
+def bare_names(label: str) -> tuple[str, str]:
+    """The names a `Bare` row's label is answered at beside its full ones: the label, and the label under `DEVICE_PLANE_ZONE`.
+
+    A client that resolves a single label only under its search domain asks
+    for the second (declarative/dns.md §5). Whichever name a client asks
+    for, it sends the name typed into it as its `Host`, so each is a name
+    the resolvers answer at the LAN VIP and `lan-gw` redirects to the full
+    name.
+    """
+    return (label, f'{label}.{DEVICE_PLANE_ZONE}')
 
 
 #: The plain values: proxied with no gate, and the two home sides.

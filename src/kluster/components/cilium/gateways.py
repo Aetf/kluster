@@ -16,11 +16,13 @@ Two more kinds of listener are derived from the exposure census
 -   **An apex listener** on `internet-gw` for each zone an `Apex` names: HTTPS
     on the zone's own name, with the zone's certificate, which covers the
     apex beside the wildcard.
--   **A bare listener** on `lan-gw` for each `Bare` row: plain HTTP on the
-    row's label, where the route the row emits redirects the bare name to
-    the full one (`kluster.components.apps.exposure.route`). The HTTP listener above admits
-    only the Gateways' own namespace, so a route an application declares
-    attaches here instead.
+-   **A bare listener** on `lan-gw` for each bare name of a `Bare` row
+    (`conventions.routes.bare_names`): plain HTTP on the row's label, and
+    on the label under the device plane's zone, where the route the row
+    emits redirects either name to the full one
+    (`kluster.components.apps.exposure.route`). The HTTP listener above
+    admits only the Gateways' own namespace, so a route an application
+    declares attaches here instead.
 
 Cilium refuses two listeners of one protocol on one port only where their
 hostnames are identical, which neither kind ever is. **A `Passthrough` row is
@@ -72,7 +74,17 @@ import pulumi_crds as crds
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.conventions.routes import Apex, Bare, Exposure, Passthrough, PortRedirect, Route, served_zones, unwrapped
+from kluster.conventions.routes import (
+    Apex,
+    Bare,
+    Exposure,
+    Passthrough,
+    PortRedirect,
+    Route,
+    bare_names,
+    served_zones,
+    unwrapped,
+)
 from kluster.lib.k8s import lb_pool_labels, namespace
 from putils import Component, resolve
 
@@ -175,9 +187,14 @@ def apex_listener(zone: str) -> str:
     return f'apex-{zone}'
 
 
-def bare_listener(label: str) -> str:
-    """The name of `lan-gw`'s plain HTTP listener for a `Bare` row's label."""
-    return f'http-{label}'
+def bare_listener(name: str) -> str:
+    """The name of `lan-gw`'s plain HTTP listener on one of a `Bare` row's names (`conventions.routes.bare_names`).
+
+    Each bare name has one, where the row's route redirects it to the full
+    name: a name with none falls to the redirect off plain HTTP, which sends
+    it over HTTPS to a name no certificate covers.
+    """
+    return f'http-{name}'
 
 
 #: The plain HTTP listener, which the redirect off plain HTTP attaches to, and
@@ -263,7 +280,7 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
         for row in passthroughs(exposures):
             refuse_passthrough(row.host)
         self._apex_zones = apex_zones(exposures)
-        self._bare_labels = bare_labels(exposures)
+        self._bare_names = tuple(name for label in bare_labels(exposures) for name in bare_names(label))
 
         self.namespace = namespace(
             f'{name}-namespace', name=conventions.GATEWAY_NAMESPACE, opts=self.child_opts(depends_on=list(after))
@@ -346,7 +363,7 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
 
         Beside those, the listeners the census's rows ask of this Gateway:
         an apex listener per `Apex` zone on `internet-gw`, and a bare
-        listener per `Bare` row on `lan-gw`.
+        listener per name of each `Bare` row on `lan-gw`.
         """
         # A route attaches to the HTTPS listeners from a namespace that
         # carries the route label, and from no other: one a chart installs
@@ -393,13 +410,13 @@ class Gateways(Component, pulumi_type='kluster:cilium:Gateways'):
         if gateway == conventions.GATEWAY_LAN:
             listeners.extend(
                 crds.gateway.v1.GatewaySpecListenersArgs(
-                    name=bare_listener(label),
-                    hostname=label,
+                    name=bare_listener(name),
+                    hostname=name,
                     port=ports.http,
                     protocol='HTTP',
                     allowed_routes=from_labeled,
                 )
-                for label in self._bare_labels
+                for name in self._bare_names
             )
         listeners.append(
             crds.gateway.v1.GatewaySpecListenersArgs(

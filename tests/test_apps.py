@@ -19,11 +19,13 @@ from __future__ import annotations
 import pkgutil
 from dataclasses import replace
 from ipaddress import IPv4Address, IPv6Address
+from pathlib import Path
 from typing import Any
 
 import grimp
 import pytest
 import pytest_asyncio
+import yaml
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
 
@@ -69,6 +71,7 @@ from kluster.conventions.routes import (
     Route,
     SiteForward,
     Vip,
+    bare_names,
 )
 from kluster.lib.k8s import (
     UNCONSTRAINED,
@@ -289,31 +292,87 @@ def test_the_gate_copies_the_portals_identity_headers_and_nothing_else(exposed: 
     assert all(name.lower().startswith('remote-') for name in copied)
 
 
-def test_a_bare_name_redirects_at_lan_gws_listener_for_its_label_to_the_full_name(exposed: Recorder) -> None:
-    """The label is answered on plain HTTP, where it arrives, with a redirect to the name over HTTPS."""
+def test_each_bare_name_redirects_at_lan_gws_listener_for_it_to_the_full_name(exposed: Recorder) -> None:
+    """Each of the label's bare names is answered on plain HTTP, where it arrives, with a redirect to the name over HTTPS."""
     routes = {it['metadata']['name']: it for it in in_namespace(exposed, HTTP_ROUTE, 'links')}
-    (bare,) = [it for it in routes.values() if it['spec']['hostnames'] == ['links']]
+    names = list(bare_names('links'))
+    (bare,) = [it for it in routes.values() if it['spec']['hostnames'] == names]
 
     assert bare['spec']['parentRefs'] == [
         {
             'name': conventions.GATEWAY_LAN,
             'namespace': conventions.GATEWAY_NAMESPACE,
-            'sectionName': bare_listener('links'),
+            'sectionName': bare_listener(name),
         }
+        for name in names
     ]
     (rule,) = bare['spec']['rules']
     assert 'backendRefs' not in rule
-    assert rule['filters'] == [
-        {
-            'type': 'RequestRedirect',
-            'requestRedirect': {
-                'hostname': f'links.{conventions.ZONE_PRIMARY}',
-                'scheme': 'https',
-                'statusCode': 301,
-            },
-        }
-    ]
+    (redirect,) = [it for it in rule['filters'] if it['type'] == 'RequestRedirect']
+    assert redirect == {
+        'type': 'RequestRedirect',
+        'requestRedirect': {
+            'hostname': f'links.{conventions.ZONE_PRIMARY}',
+            'scheme': 'https',
+            'statusCode': 301,
+        },
+    }
     assert len(routes) == 2
+
+
+def test_a_bare_names_redirect_writes_its_location_with_no_port(exposed: Recorder) -> None:
+    """The `Location` is the redirect's own scheme and host, then the request's path and query, and no port.
+
+    `%REQ(:PATH)%` is Envoy's command operator for the request's path and
+    query, which Envoy expands in a header a route sets on the redirect it
+    answers.
+    """
+    (bare,) = [
+        it for it in in_namespace(exposed, HTTP_ROUTE, 'links') if it['spec']['hostnames'] == list(bare_names('links'))
+    ]
+    (rule,) = bare['spec']['rules']
+    (redirect,) = [it for it in rule['filters'] if it['type'] == 'RequestRedirect']
+    (location,) = [it for it in rule['filters'] if it['type'] == 'ResponseHeaderModifier']
+    target = redirect['requestRedirect']
+
+    assert location['responseHeaderModifier'] == {
+        'set': [{'name': 'Location', 'value': f'{target["scheme"]}://{target["hostname"]}%REQ(:PATH)%'}]
+    }
+
+
+#: The project file whose `config:` block pins the Cilium chart.
+PROJECT_FILE = Path(__file__).parent.parent / 'Pulumi.yaml'
+
+#: The Cilium release at which the operator's translation of a redirect was
+#: read to write the scheme's port into `Location` (`getRouteRedirect`), and
+#: to hand a response header's value to Envoy as written beside it
+#: (`getHeadersToAdd`, `envoyHTTPRoutes`): the defect `https_location`
+#: answers, and what it leans on.
+LOCATION_READ_AT = '1.20.4'
+
+
+def test_the_location_layer_stands_on_the_cilium_release_it_was_read_at() -> None:
+    """`https_location`'s tripwire: a Cilium pin that moves off the release the translation was read at turns this red.
+
+    What Cilium writes into Envoy is no object a preview shows, so a bump
+    that fixes the defect, or that stops passing the header's value through,
+    changes nothing a gate reads. The bump is held here until someone has
+    read the translation at the new release.
+    """
+    pin = yaml.safe_load(PROJECT_FILE.read_text())['config']['versions:chart-cilium']['value']['version']
+
+    assert pin == LOCATION_READ_AT, (
+        f'Cilium is pinned at {pin}, and `https_location` (kluster.components.apps.exposure) sets the `Location` '
+        f"of a bare name's redirect because Cilium {LOCATION_READ_AT} writes the scheme's port into it "
+        '(cilium/cilium#49887). First read `getRouteRedirect` in '
+        '`operator/pkg/model/translation/envoy_virtual_host.go` at the new tag: if a redirect with the `https` '
+        'scheme and no port leaves `PortRedirect` unset (cilium/cilium#49888), remove the layer, everything '
+        "`https_location`'s docstring lists, and note that the same bump takes the `:443` off the redirect off "
+        'plain HTTP. If it still sets the port, read `getHeadersToAdd` and `envoyHTTPRoutes` at the new tag '
+        'before the pin moves: if a `ResponseHeaderModifier` beside a `RequestRedirect` still reaches Envoy with '
+        'its value as written, unescaped, move LOCATION_READ_AT; if not, the layer no longer writes the '
+        '`Location`, and the bare names need another way to it first.'
+    )
 
 
 def test_a_held_row_attaches_all_the_same(exposed: Recorder) -> None:
