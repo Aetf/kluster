@@ -60,7 +60,6 @@ from kluster.lib.k8s import (
     Ciphertext,
     immutable_config_map,
     restricted_container,
-    restricted_pod,
 )
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -280,12 +279,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
                 # append to the same logs.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.data.pod_annotations)
-                    ),
-                    spec=self._pod(image, server, api_key),
-                ),
+                template=self._pod(image, server, api_key),
             ),
             opts=self.child_opts(),
         )
@@ -310,14 +304,16 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
 
         self.register_outputs({})
 
-    def _pod(self, image: ImagePin, server: str, api_key: k8s.core.v1.SecretKeySelectorArgs) -> k8s.core.v1.PodSpecArgs:
+    def _pod(
+        self, image: ImagePin, server: str, api_key: k8s.core.v1.SecretKeySelectorArgs
+    ) -> k8s.core.v1.PodTemplateSpecArgs:
         report = k8s.core.v1.HTTPGetActionArgs(path=_REPORT, port='http')
-        return k8s.core.v1.PodSpecArgs(
+        return self.data.pod(
+            volume='data',
+            labels=LABELS,
             # It speaks to the server's API alone, and never to Kubernetes.
             automount_service_account_token=False,
             enable_service_links=False,
-            **self.data.constraints.pod_fields(),
-            security_context=restricted_pod(USER, fs_group=USER),
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
@@ -351,12 +347,7 @@ class Seedwatch(Component, pulumi_type='kluster:apps:Seedwatch'):
                 )
             ],
             volumes=[
-                k8s.core.v1.VolumeArgs(
-                    name='data',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.data.claim.metadata.name
-                    ),
-                ),
+                self.data,
                 k8s.core.v1.VolumeArgs(
                     name='policy', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=self.policy.metadata.name)
                 ),

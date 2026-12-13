@@ -107,7 +107,6 @@ from kluster.lib.k8s import (
     application_namespace,
     immutable_config_map,
     restricted_container,
-    restricted_pod,
     sealed_value,
 )
 from kluster.lib.versions import ImagePin
@@ -348,12 +347,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
                 replicas=1,
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.profile.pod_annotations)
-                    ),
-                    spec=self._pod(image=image, peer=peer),
-                ),
+                template=self._pod(image=image, peer=peer),
             ),
             opts=self.child_opts(),
         )
@@ -393,17 +387,17 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
 
         self.register_outputs({})
 
-    def _pod(self, *, image: ImagePin, peer: Port) -> k8s.core.v1.PodSpecArgs:
+    def _pod(self, *, image: ImagePin, peer: Port) -> k8s.core.v1.PodTemplateSpecArgs:
         profile = k8s.core.v1.VolumeMountArgs(name='profile', mount_path=PROFILE)
         interface = k8s.core.v1.HTTPGetActionArgs(path='/', port='http')
-        return k8s.core.v1.PodSpecArgs(
+        return self.profile.pod(
+            volume='profile',
+            labels=LABELS,
             # It speaks to its peers, its trackers and its clients, and never
             # to Kubernetes.
             automount_service_account_token=False,
             # It finds no Service by the variables Kubernetes would hand it.
             enable_service_links=False,
-            **self.profile.constraints.pod_fields(),
-            security_context=restricted_pod(USER, fs_group=USER),
             init_containers=[
                 k8s.core.v1.ContainerArgs(
                     name='settings',
@@ -468,12 +462,7 @@ class Qbittorrent(Component, pulumi_type='kluster:apps:Qbittorrent'):
                 )
             ],
             volumes=[
-                k8s.core.v1.VolumeArgs(
-                    name='profile',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.profile.claim.metadata.name
-                    ),
-                ),
+                self.profile,
                 k8s.core.v1.VolumeArgs(
                     name='export',
                     persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(

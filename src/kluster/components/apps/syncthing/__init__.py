@@ -144,7 +144,6 @@ from kluster.lib.k8s import (
     application_namespace,
     immutable_config_map,
     restricted_container,
-    restricted_pod,
 )
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -445,12 +444,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                 # would find its database locked.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.state.pod_annotations)
-                    ),
-                    spec=self._pod(peer, retired, image=image, config_image=config_image),
-                ),
+                template=self._pod(peer, retired, image=image, config_image=config_image),
             ),
             opts=self.child_opts(),
         )
@@ -477,15 +471,15 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
 
     def _pod(
         self, peer: Port, retired: tuple[str, ...], *, image: ImagePin, config_image: ImagePin
-    ) -> k8s.core.v1.PodSpecArgs:
+    ) -> k8s.core.v1.PodTemplateSpecArgs:
         state = k8s.core.v1.VolumeMountArgs(name='state', mount_path=STATE_MOUNT)
         health = k8s.core.v1.HTTPGetActionArgs(path='/rest/noauth/health', port='gui')
-        return k8s.core.v1.PodSpecArgs(
+        return self.state.pod(
+            volume='state',
+            labels=LABELS,
             # It speaks to its peers and its interface's clients alone, and
             # never to Kubernetes.
             automount_service_account_token=False,
-            **self.state.constraints.pod_fields(),
-            security_context=restricted_pod(USER, fs_group=USER),
             init_containers=[
                 k8s.core.v1.ContainerArgs(
                     name='config',
@@ -542,12 +536,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
                 )
             ],
             volumes=[
-                k8s.core.v1.VolumeArgs(
-                    name='state',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.state.claim.metadata.name
-                    ),
-                ),
+                self.state,
                 k8s.core.v1.VolumeArgs(
                     name='sync',
                     persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(

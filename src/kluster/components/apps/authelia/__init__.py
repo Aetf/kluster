@@ -736,22 +736,13 @@ def _secret_volume(name: str, secret: pulumi.Input[str]) -> k8s.core.v1.VolumeAr
     )
 
 
-def _data_volume(storage: Claim) -> k8s.core.v1.VolumeArgs:
-    return k8s.core.v1.VolumeArgs(
-        name='storage',
-        persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-            claim_name=storage.claim.metadata.name
-        ),
-    )
-
-
 def _server(
     image: ImagePin,
     config: pulumi.Input[str],
     secrets: pulumi.Input[str],
     config_secrets: pulumi.Input[str],
     storage: Claim,
-) -> k8s.core.v1.PodSpecArgs:
+) -> k8s.core.v1.PodTemplateSpecArgs:
     """The server's pod: Authelia, reading its configuration, its Secrets and its claim, placed where the claim is.
 
     `config` is the name of the ConfigMap holding the configuration.
@@ -831,20 +822,21 @@ def _server(
             k8s.core.v1.VolumeMountArgs(name='storage', mount_path=DATA),
         ],
     )
-    return k8s.core.v1.PodSpecArgs(
+    return storage.pod(
+        volume='storage',
+        # The relay admits a sender by this label.
+        labels={**LABELS, **conventions.MAIL_SENDER_LABEL},
         automount_service_account_token=False,
         # A Service's link variables would land beside the server's own, and
         # Authelia reads every `AUTHELIA_` variable as configuration.
         enable_service_links=False,
-        **storage.constraints.pod_fields(),
-        security_context=restricted_pod(AUTHELIA_USER, fs_group=AUTHELIA_USER),
         containers=[container],
         volumes=[
             k8s.core.v1.VolumeArgs(name='config', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=config)),
             _secret_volume('secrets', secrets),
             _secret_volume('config-secrets', config_secrets),
             _secret_volume('storage-key', conventions.sealed.AUTHELIA_STORAGE_KEY.name),
-            _data_volume(storage),
+            storage,
         ],
     )
 
@@ -1136,18 +1128,12 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
                 # one would open it too.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    # The relay admits a sender by this label.
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels={**LABELS, **conventions.MAIL_SENDER_LABEL}, annotations=dict(self.data.pod_annotations)
-                    ),
-                    spec=_server(
-                        image,
-                        self.config.metadata.name,
-                        self.secrets.metadata.name,
-                        self.config_secrets.metadata.name,
-                        self.data,
-                    ),
+                template=_server(
+                    image,
+                    self.config.metadata.name,
+                    self.secrets.metadata.name,
+                    self.config_secrets.metadata.name,
+                    self.data,
                 ),
             ),
             opts=self.child_opts(depends_on=[self.storage_key]),

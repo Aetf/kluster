@@ -81,7 +81,6 @@ from kluster.lib.k8s import (
     Resources,
     application_namespace,
     restricted_container,
-    restricted_pod,
     sealed_value,
 )
 from kluster.lib.versions import ImagePin
@@ -294,12 +293,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
                 # The cache is one process's file, rewritten whole.
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.cache.pod_annotations)
-                    ),
-                    spec=self._pod(row, image=image, config_file=config_file),
-                ),
+                template=self._pod(row, image=image, config_file=config_file),
             ),
             opts=self.child_opts(),
         )
@@ -315,14 +309,13 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
 
         self.register_outputs({})
 
-    def _pod(self, row: Port, *, image: ImagePin, config_file: PurePosixPath) -> k8s.core.v1.PodSpecArgs:
+    def _pod(self, row: Port, *, image: ImagePin, config_file: PurePosixPath) -> k8s.core.v1.PodTemplateSpecArgs:
         cache_file = PurePosixPath(CACHE)
-        return k8s.core.v1.PodSpecArgs(
+        return self.cache.pod(
+            volume='cache',
+            labels=LABELS,
             # It speaks IMAP to its clients and to Gmail alone, and never Kubernetes.
             automount_service_account_token=False,
-            **self.cache.constraints.pod_fields(),
-            # The Secrets' files are the group's to read alone.
-            security_context=restricted_pod(USER, fs_group=USER),
             containers=[
                 k8s.core.v1.ContainerArgs(
                     name=NAME,
@@ -350,20 +343,17 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
                     secret=k8s.core.v1.SecretVolumeSourceArgs(
                         secret_name=PORTED.name,
                         items=[k8s.core.v1.KeyToPathArgs(key=config_file.name, path=config_file.name)],
+                        # The file is the pod's group's to read alone.
                         default_mode=0o440,
                     ),
                 ),
-                k8s.core.v1.VolumeArgs(
-                    name='cache',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.cache.claim.metadata.name
-                    ),
-                ),
+                self.cache,
                 k8s.core.v1.VolumeArgs(
                     name='tls',
                     secret=k8s.core.v1.SecretVolumeSourceArgs(
                         secret_name=TLS_SECRET,
                         items=[k8s.core.v1.KeyToPathArgs(key=key, path=key) for key in ('tls.crt', 'tls.key')],
+                        # The files are the pod's group's to read alone.
                         default_mode=0o440,
                     ),
                 ),

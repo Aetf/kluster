@@ -1,4 +1,4 @@
-"""The application base's storage, declared against mocks: `claim`, `off`, a move, a seed, and `nas_claim`.
+"""The application base's storage, declared against mocks: `claim`, `off`, the pod a claim writes, a move, a seed, and `nas_claim`.
 
 Every claim here is the test's own, each in a namespace of its own, so what is
 held is how a claim's arguments decide what is emitted. The retention class is
@@ -640,6 +640,28 @@ async def test_a_claim_nothing_backs_up_takes_a_device_after_it_was_made() -> No
     made, _ = await _backed(HOME, off('a cache, fetched again'))
 
     assert DEVICE.kept[0] in (made.constraints & DEVICE).kept
+
+
+# -- the pod ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('listed', ['nowhere', 'twice', 'beside another claim'])
+@pytest.mark.asyncio
+async def test_a_pod_whose_volumes_hold_its_claim_other_than_once_or_beside_another_claim_is_refused(
+    listed: str,
+) -> None:
+    """The call writes one claim's volume, where the `Claim` stands among the pod's volumes."""
+    made, _ = await _backed(UNCONSTRAINED, off('scratch'))
+    other, _ = await _backed(UNCONSTRAINED, off('scratch'))
+    volumes = {'nowhere': [], 'twice': [made, made], 'beside another claim': [made, other]}[listed]
+
+    with pytest.raises(ValueError, match="'data-g0'"):
+        _ = made.pod(
+            volume='data',
+            labels=SELECTOR,
+            containers=[k8s.core.v1.ContainerArgs(name='app', image='example.com/app')],
+            volumes=volumes,
+        )
 
 
 # -- a move -------------------------------------------------------------------

@@ -1,6 +1,6 @@
 """The application base's storage: a claim on a node, a claim on the NAS, and how a claim moves.
 
-Two calls, and a class for a node volume that is not a call at all
+Two calls make a claim, and a node volume takes a class rather than a call
 (declarative/workloads.md §2, rfc-008 §4.2):
 
 -   **`claim`** is the one claim on a node. Its `retention` is required:
@@ -66,17 +66,25 @@ backed claim's constraints that its mover was not given: a site, an
 architecture or a device the claim was not handed
 (`kluster.lib.k8s.Constraints`; cluster/storage.md §3.1).
 
-**The `Claim` says what the workload's pod carries for it.** Its
-`constraints` are the workload's with the claim's own hold composed in
-(`kluster.lib.k8s.kept`): a bound claim keeps its pod to its node, which the
-scheduler reads from the volume, so the pod states no affinity for it and
-runs at the held priority, ahead of free pods that could otherwise fill the
-node it can run nowhere else than. Its `pod_annotations` put a `local-path`
-claim's pod in the blockio class `conventions.ETCD_DISK_WRITER`, which caps
-what it writes to the disk etcd shares where its node is a control plane
-(cluster/nodes.md §1.2); a node volume is a disk of its own and takes no
-class. A mover carries no class: VolSync gives it labels alone. Nor
-does a spot-restore, which writes to no claim.
+**`Claim.pod` writes the workload's pod that mounts a claim.** It takes what the
+workload writes of its own pod, its containers, its other volumes and its
+labels, and returns the template with the four things the claim makes the
+pod carry: the claim's volume, its placement, its blockio annotation and the
+`fsGroup` its root opens to. A backed claim's volume reaches a pod through
+that call alone (declarative/workloads.md §2). A workload's pod that mounts
+a claim under `off` carries the same four things, through the call or
+written by hand. The placement is the
+`Claim`'s `constraints`, the workload's with the claim's own hold composed
+in (`kluster.lib.k8s.kept`): a bound claim keeps its pod to its node, which
+the scheduler reads from the volume, so the pod states no affinity for it
+and runs at the held priority, ahead of free pods that could otherwise fill
+the node it can run nowhere else than. The annotation is its
+`pod_annotations`: a `local-path` claim's pod writes in the blockio class
+`conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
+shares where its node is a control plane (cluster/nodes.md §1.2), and a node
+volume is a disk of its own and takes no class. A mover carries no class:
+VolSync gives it labels alone. Nor does a spot-restore, which writes to no
+claim.
 
 **A move is asked for, and it backs nothing up.** A claim's name and its restic
 source's carry a generation, the move generation, while its repository, its
@@ -494,10 +502,74 @@ class Claim:
     """The allow for the movers' traffic, emitted wherever a mover is: a restic source, a move's pair or a seed's."""
     spot_restore: SpotRestore | None
     """The weekly drill of the claim's repository, emitted for every claim under a class."""
+    uid: int
+    """The user the workload runs as, and the group its pod gives the claim's root to, which its movers share."""
     constraints: Constraints
     """What the workload's pod states: the constraints `claim` was handed, with the claim's hold composed in."""
     pod_annotations: Mapping[str, str]
     """What the workload's pod carries in its metadata for the claim: a `local-path` claim's blockio class, or nothing."""
+
+    def pod(
+        self,
+        *,
+        volume: str,
+        labels: Mapping[str, str],
+        containers: Sequence[k8s.core.v1.ContainerArgs],
+        volumes: Sequence[k8s.core.v1.VolumeArgs | Claim],
+        init_containers: Sequence[k8s.core.v1.ContainerArgs] | None = None,
+        group: int | None = None,
+        automount_service_account_token: bool | None = None,
+        enable_service_links: bool | None = None,
+        host_aliases: Sequence[k8s.core.v1.HostAliasArgs] | None = None,
+        resource_claims: Sequence[k8s.core.v1.PodResourceClaimArgs] | None = None,
+    ) -> k8s.core.v1.PodTemplateSpecArgs:
+        """The template of the workload's pod that mounts the claim: what the workload writes of its own, and what the claim makes it carry.
+
+        The claim makes the pod carry four things. Its volume is named
+        `volume` and stands in `volumes`, the pod's volumes in their order,
+        where the `Claim` itself does. Its placement is `constraints`, the
+        hold that keeps the pod to the claim's node composed in. Its
+        metadata carries `pod_annotations` beside `labels`. Its security
+        context is `restricted_pod`'s, running as `uid`, in `group` where
+        one is named, and with `uid` as the `fsGroup` the claim's root
+        opens to, which the claim's movers state too (cluster/storage.md
+        §2). The rest of the pod is passed on as it is given: `containers`
+        and `init_containers`, the other volumes, and the fields
+        `k8s.core.v1.PodSpecArgs` takes under the same names.
+
+        The fields it passes on are named one by one rather than taken as
+        free keyword arguments: the call stays strictly typed, and a pod
+        field reaches the template only once the call names it.
+
+        Refused unless `volumes` holds this `Claim` exactly once and no
+        other `Claim`: the call writes one claim's volume, and the pod's
+        other volumes are the workload's to write.
+        """
+        if sum(it is self for it in volumes) != 1 or any(isinstance(it, Claim) and it is not self for it in volumes):
+            raise ValueError(
+                f'the pod that mounts {self.name!r} lists its volumes with that claim standing once where its own '
+                'goes, and no other claim'
+            )
+        mounted = k8s.core.v1.VolumeArgs(
+            name=volume,
+            persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
+                claim_name=self.claim.metadata.name
+            ),
+        )
+        return k8s.core.v1.PodTemplateSpecArgs(
+            metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(labels), annotations=dict(self.pod_annotations)),
+            spec=k8s.core.v1.PodSpecArgs(
+                automount_service_account_token=automount_service_account_token,
+                enable_service_links=enable_service_links,
+                **self.constraints.pod_fields(),
+                host_aliases=host_aliases,
+                resource_claims=resource_claims,
+                security_context=restricted_pod(self.uid, group=group, fs_group=self.uid),
+                init_containers=init_containers,
+                containers=containers,
+                volumes=[mounted if isinstance(it, Claim) else it for it in volumes],
+            ),
+        )
 
 
 def claim(
@@ -555,7 +627,8 @@ def claim(
         to read and write the data as the workload does; the mover's group
         and its volumes' group take the same number. The claim's root opens
         to the `fsGroup` of the pod that mounts it alone (cluster/storage.md
-        §2), so the workload's pod states this number as its `fs_group`
+        §2), so the pod that mounts the claim states this number as its
+        `fs_group`, which `Claim.pod` writes
         (`kluster.lib.k8s.restricted_pod`), and the workload and its movers
         give the volume to one group.
     :param constraints: Every node constraint the workload is under: a pod
@@ -761,6 +834,7 @@ def claim(
         seed=seed,
         movers=movers,
         spot_restore=drill,
+        uid=uid,
         constraints=held,
         pod_annotations=writer_annotations(storage_class),
     )

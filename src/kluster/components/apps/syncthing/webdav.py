@@ -45,7 +45,6 @@ from kluster.lib.k8s import (
     Start,
     application_namespace,
     restricted_container,
-    restricted_pod,
 )
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -166,46 +165,36 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
             spec=k8s.apps.v1.DeploymentSpecArgs(
                 replicas=1,
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.files.pod_annotations)
-                    ),
-                    spec=k8s.core.v1.PodSpecArgs(
-                        # It speaks HTTP to its clients alone, and never Kubernetes.
-                        automount_service_account_token=False,
-                        **self.files.constraints.pod_fields(),
-                        security_context=restricted_pod(USER, fs_group=USER),
-                        containers=[
-                            k8s.core.v1.ContainerArgs(
-                                name=NAME,
-                                image=str(image),
-                                args=[f'--port={PORT}', '--allow-all', FILES],
-                                ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
-                                readiness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10),
-                                liveness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=60),
-                                resources=_RESOURCES.requirements(),
-                                security_context=restricted_container(read_only=False),
-                                volume_mounts=[
-                                    k8s.core.v1.VolumeMountArgs(name='files', mount_path=FILES),
-                                    k8s.core.v1.VolumeMountArgs(name='stuff', mount_path=STUFF_MOUNT),
-                                ],
-                            )
-                        ],
-                        volumes=[
-                            k8s.core.v1.VolumeArgs(
-                                name='files',
-                                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                                    claim_name=self.files.claim.metadata.name
-                                ),
+                template=self.files.pod(
+                    volume='files',
+                    labels=LABELS,
+                    # It speaks HTTP to its clients alone, and never Kubernetes.
+                    automount_service_account_token=False,
+                    containers=[
+                        k8s.core.v1.ContainerArgs(
+                            name=NAME,
+                            image=str(image),
+                            args=[f'--port={PORT}', '--allow-all', FILES],
+                            ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
+                            readiness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10),
+                            liveness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=60),
+                            resources=_RESOURCES.requirements(),
+                            security_context=restricted_container(read_only=False),
+                            volume_mounts=[
+                                k8s.core.v1.VolumeMountArgs(name='files', mount_path=FILES),
+                                k8s.core.v1.VolumeMountArgs(name='stuff', mount_path=STUFF_MOUNT),
+                            ],
+                        )
+                    ],
+                    volumes=[
+                        self.files,
+                        k8s.core.v1.VolumeArgs(
+                            name='stuff',
+                            persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
+                                claim_name=self.stuff.claim.metadata.name
                             ),
-                            k8s.core.v1.VolumeArgs(
-                                name='stuff',
-                                persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                                    claim_name=self.stuff.claim.metadata.name
-                                ),
-                            ),
-                        ],
-                    ),
+                        ),
+                    ],
                 ),
             ),
             opts=self.child_opts(),

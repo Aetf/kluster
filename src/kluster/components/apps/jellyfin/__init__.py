@@ -150,7 +150,6 @@ from kluster.lib.k8s import (
     application_namespace,
     immutable_config_map,
     restricted_container,
-    restricted_pod,
 )
 from kluster.lib.versions import ImagePin
 from putils import Component
@@ -382,12 +381,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                 replicas=1,
                 strategy=k8s.apps.v1.DeploymentStrategyArgs(type='Recreate'),
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(LABELS)),
-                template=k8s.core.v1.PodTemplateSpecArgs(
-                    metadata=k8s.meta.v1.ObjectMetaArgs(
-                        labels=dict(LABELS), annotations=dict(self.data.pod_annotations)
-                    ),
-                    spec=self._pod(image=image, published_url=client.served, discovery=discovery, issuer=issuer),
-                ),
+                template=self._pod(image=image, published_url=client.served, discovery=discovery, issuer=issuer),
             ),
             opts=self.child_opts(),
         )
@@ -412,10 +406,14 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
 
         self.register_outputs({})
 
-    def _pod(self, *, image: ImagePin, published_url: str, discovery: Port, issuer: Issuer) -> k8s.core.v1.PodSpecArgs:
+    def _pod(
+        self, *, image: ImagePin, published_url: str, discovery: Port, issuer: Issuer
+    ) -> k8s.core.v1.PodTemplateSpecArgs:
         data = k8s.core.v1.VolumeMountArgs(name='data', mount_path=DATA_DIR)
         health = k8s.core.v1.HTTPGetActionArgs(path='/health', port='http')
-        return k8s.core.v1.PodSpecArgs(
+        return self.data.pod(
+            volume='data',
+            labels=LABELS,
             # It speaks to its clients, the portal and metadata providers, and
             # never to Kubernetes.
             automount_service_account_token=False,
@@ -423,10 +421,8 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
             # `JELLYFIN_*` variables, the prefix the server reads its
             # configuration from.
             enable_service_links=False,
-            **self.data.constraints.pod_fields(),
             **self.gpu.pod_fields(),
             host_aliases=issuer_aliases(issuer),
-            security_context=restricted_pod(USER, fs_group=USER),
             init_containers=[
                 # The runtime would create the parent of a mount inside the
                 # claim as root, and the server writes its marker there.
@@ -486,12 +482,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                 )
             ],
             volumes=[
-                k8s.core.v1.VolumeArgs(
-                    name='data',
-                    persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
-                        claim_name=self.data.claim.metadata.name
-                    ),
-                ),
+                self.data,
                 k8s.core.v1.VolumeArgs(
                     name='derived',
                     persistent_volume_claim=k8s.core.v1.PersistentVolumeClaimVolumeSourceArgs(
