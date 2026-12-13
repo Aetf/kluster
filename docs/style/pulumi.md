@@ -513,16 +513,19 @@ creation. A change to its content is then a new object under a new
 name: the pod template that names it changes, and the workload rolls
 onto it inside the run. Under a stated name the provider deletes the
 object and creates it again, nothing in the template changes, and the
-pods keep what they started with. The one construction path of such a
-`ConfigMap` is `kluster.lib.k8s.immutable_config_map`, whose docstring
-holds the provider's mechanism. `reloader` is for a Secret a controller
-in the cluster writes, whose content the program never holds and which
-changes outside a run; as installed here it watches Secrets alone, and
-rolls a workload whenever a Secret it reads holds other content than the
-workload last rolled on, at an update, at a create and at its own start.
-A workload carries the annotation of
-`reloader` only where it reads such a Secret. A reader that ends reads
-the object as it is at its next start: a CronJob's pod, and an entry of
+pods keep what they started with, unless the object is a Secret and its
+reader carries the annotation of `reloader`: `reloader` then rolls it on
+the create, after the run and outside it. The one construction path of
+such a `ConfigMap` is `kluster.lib.k8s.immutable_config_map`, whose
+docstring holds the provider's mechanism. `reloader` is for a Secret a
+controller in the cluster writes, whose content the program never holds
+and which changes outside a run; as installed here it watches Secrets
+alone, and rolls a workload, at an update, at a create and at its own
+start, whenever a Secret it reads holds other content than the hash it
+recorded on the workload, or the workload carries none. A workload
+carries the annotation of `reloader` only where it reads such a Secret.
+A reader that ends reads the object as it is at its next start: a
+CronJob's pod, and an entry of
 `initContainers` that carries nothing of the object into what a
 container of the pod then reads: a restore's scripts decide what is
 restored, and the store that then starts reads none of them. An entry of

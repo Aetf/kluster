@@ -4,21 +4,35 @@ Reloader watches the Secrets that an annotated workload reads, and records on
 the workload's pod template the hash of each Secret's data it last rolled the
 workload on. Whenever a Secret holds other content than that hash records, it
 rolls the workload: when the Secret is updated, when it is created, and at
-Reloader's own start, which compares every Secret it finds with what its
-readers last rolled on. A Secret updated while Reloader's pod is not running
-is therefore rolled onto when the pod starts, and a start that finds nothing
+Reloader's own start, which compares every Secret it finds with the hash its
+readers carry. A Secret updated while Reloader's pod is not running is
+therefore rolled onto when the pod starts, and a start that finds nothing
 changed rolls nothing. The chart's `reloadOnCreate` turns on the create, and
-its `syncAfterRestart` the comparison at start: with ConfigMaps ignored, the
-start is held back without it and acts on no create at all. A workload with
-no hash recorded is rolled once, so the first application of this contract
-rolls each annotated workload once.
+its `syncAfterRestart` the comparison at start. With ConfigMaps ignored it is
+also what lets any create through: a create is acted on only once every watch
+counts as started, and the ConfigMap watch never starts.
+
+A workload that carries no hash for a Secret it reads is rolled once for that
+Secret, at the Secret's next update or create or at Reloader's next start,
+whichever comes first: a workload installed since Reloader last saw the Secret
+created, one that newly names a Secret, one whose Deployment was replaced.
+Each Secret is its own change to the pod template, and a start takes the
+Secrets in turn, about a second apart, so a workload that reads several gets
+as many changes moments apart. How many times its pods start is the
+Deployment controller's. Under `Recreate` the new ReplicaSet is created only
+once no pod of an older one is still running, from the template as it then
+is, so the changes that land while the old pod is still stopping start one
+pod; a pod that stops sooner than the next change arrives is started again
+for it. Under `RollingUpdate` each change starts a pod of its own, and the
+pod serving stays until the last of them is ready.
 
 ConfigMaps are not watched (the chart's `ignoreConfigMaps`). Configuration the
 program writes reaches its pods by name instead
-(`kluster.lib.k8s.immutable_config_map`), and a chart's ConfigMaps roll its
-pods by the chart's own checksum. Watching them would roll a workload again,
-at Reloader's next start, onto each new ConfigMap its own run already rolled
-it onto, since the hash is recorded under the object's name.
+(`kluster.lib.k8s.immutable_config_map`), and a chart's ConfigMaps are the
+chart's to roll, by its checksum on the pod template where it carries one;
+none reaches a pod through Reloader. Watching them would roll a workload
+again, at Reloader's next start, onto each new ConfigMap its own run already
+rolled it onto, since the hash is recorded under the object's name.
 
 What the installation relies on it for is a Secret a controller in the
 cluster writes, whose content the program never holds and which changes
