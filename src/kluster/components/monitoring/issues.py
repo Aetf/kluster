@@ -25,12 +25,18 @@ for good: its timeline is that alert's history. alertmanager groups every
 alert it posts here by every label (`components.monitoring.receiver_spec`),
 so each post carries one alert and its group's labels are that alert's.
 
-**The issue holds no time of writing.** The title is `TITLE_TEMPLATE`'s and
-the body `BODY_TEMPLATE`'s, each read from the alert alone, so a repeat
-rewrites the issue to the text it already holds. The body leaves out the
-addresses alertmanager and vmalert give an alert, which are the cluster's
-own Services and open nowhere a reader is. The receiver appends the hash
-under the body inside an HTML comment, which no rendered page shows.
+**The issue reads the alert alone** (operations.md §4 says what it
+carries, cluster/architecture.md §4.3 why). `TITLE_TEMPLATE` reads the
+alert's name, its summary and its status, none of which moves while the
+alert fires. `BODY_TEMPLATE` reads the summary, the reading, the start,
+the playbook and every label, and reads the reading only under `with`,
+since a rule may declare none. Neither reads a time of writing, nor the
+addresses alertmanager and vmalert give an alert, which are the
+cluster's own Services and open nowhere a reader is. The receiver
+appends the hash under the body inside an HTML comment, which no
+rendered page shows, and the hash is of the label set alone
+(`ALERT_ID_TEMPLATE`), so no text either template renders can make a
+second issue for one alert.
 
 **It authenticates as the alerts App's installation**
 (`conventions.forge.ALERTS_APP`), by the App's id and the installation's,
@@ -114,16 +120,19 @@ TITLE_TEMPLATE = (
     '{{ if eq (print .Payload.Status) "resolved" }} (resolved){{ end }}\n'
 )
 
-#: The issue's body: the summary, the playbook as a link to its document, when
-#: the alert started, and every label.
+#: The issue's body: the summary and the reading on its first line, then when
+#: the alert started, in UTC, the playbook as a link to its document, and every
+#: label. The reading is read only under `with`: a rule without one renders no
+#: `reading` annotation, and Go's template prints a missing key as
+#: `<no value>`.
 BODY_TEMPLATE = """\
 {{- $payload := .Payload -}}
-{{ $payload.CommonAnnotations.summary }}
-
-Playbook: [{{ $payload.CommonAnnotations.playbook }}]({{ $payload.CommonAnnotations.playbook_url }})
+{{ $payload.CommonAnnotations.summary }}{{ with $payload.CommonAnnotations.reading }} · {{ . }}{{ end }}
 {{ range $payload.Alerts }}
 Started at {{ .StartsAt.UTC.Format "2006-01-02 15:04 UTC" }}.
 {{ end }}
+Playbook: [{{ $payload.CommonAnnotations.playbook }}]({{ $payload.CommonAnnotations.playbook_url }})
+
 Labels:
 {{ range $name, $value := $payload.CommonLabels }}
 - `{{ $name }}`: `{{ $value }}`

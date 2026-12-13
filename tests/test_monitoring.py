@@ -2039,17 +2039,31 @@ def test_the_issue_receivers_series_carry_its_job_whatever_the_scrape_is_named(a
         assert [series['job'] for series in written] == [issues.JOB], name
 
 
-def test_the_issue_templates_read_annotations_every_rule_carries(applied: Run, wired: Recorder) -> None:
-    """An annotation a template reads that a rule lacks renders as nothing, which no run reports.
+#: An annotation an issue template reads, a common one (`$payload.` or
+#: `.Payload.`, then `CommonAnnotations.<name>`) or an alert's own inside
+#: `range` (`.Annotations.<name>`), opened by `with` where the read is guarded.
+_TEMPLATE_READ = re.compile(r'(\{\{-?\s*with\s+)?(?:\$payload|\.Payload)?\.(?:Common)?Annotations\.(\w+)')
 
-    So the summary, the playbook and its address the issue shows are each one
-    every declared rule carries.
+
+def test_the_issue_shows_what_every_rule_says_of_its_alert_and_reads_any_other_only_where_given(
+    applied: Run, wired: Recorder
+) -> None:
+    """Every annotation a rule renders is shown, and one some rule lacks is read only under `with`.
+
+    The first holds the issue to what the rules say of their alerts, the
+    reading among it; the subject alone is not read, since the summary opens
+    with it (`rules.AlertRule.summary`). The second holds it to the alerts
+    whose rule has no reading: a missing key that a template prints renders
+    as `<no value>`, which no run reports.
     """
-    read = set(re.findall(r'CommonAnnotations\.(\w+)', issues.TITLE_TEMPLATE + issues.BODY_TEMPLATE))
+    reads = _TEMPLATE_READ.findall(issues.TITLE_TEMPLATE + issues.BODY_TEMPLATE)
+    unguarded = {name for guard, name in reads if not guard}
+    rules = [*_declared_rules(applied), *_alert_rules(wired)]
+    rendered = {name for rule in rules for name in rule['annotations']}
 
-    assert read
-    for rule in [*_declared_rules(applied), *_alert_rules(wired)]:
-        assert read <= set(rule['annotations']), rule['alert']
+    assert rendered - {'subject'} <= {name for _, name in reads}
+    for rule in rules:
+        assert unguarded <= set(rule['annotations']), rule['alert']
 
 
 def test_every_rules_playbook_url_is_its_playbooks_document_on_the_forge(applied: Run, wired: Recorder) -> None:
