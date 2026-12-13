@@ -60,6 +60,7 @@ from kluster.lib.k8s import (
     NodeClass,
     PortedSecret,
     Resources,
+    Start,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -203,6 +204,18 @@ _DATABASE_RESOURCES = Resources(
         nodes=(NodeClass.WORKER,),
         window=_READ_OVER,
         source=_READ_IN,
+        start=Start.bounded(
+            binary=65.1,
+            heap=25.7,
+            cpu_limit=500,
+            seconds=7,
+            nodes=(NodeClass.WORKER,),
+            window=3590,
+            source=(
+                "its instance's start on the worker at 2026-12-10 13:36Z; its binary postgres and the libraries it "
+                'links'
+            ),
+        ),
         note=(
             'its claim keeps the instance to the worker, where it was read. A claim made afresh binds where the '
             "instance is next placed, as the drill's recovered instance's does on each run, which may be a control "
@@ -322,6 +335,17 @@ def _server(
                 nodes=(NodeClass.WORKER,),
                 window=_READ_OVER,
                 source=_READ_IN,
+                start=Start.bounded(
+                    binary=135.0,
+                    heap=176.5,
+                    cpu_limit=1000,
+                    seconds=5,
+                    nodes=(NodeClass.WORKER,),
+                    window=295,
+                    source=(
+                        "the start on the worker at 2026-12-07 01:45Z; its binary node and its query engine's library"
+                    ),
+                ),
                 note=(
                     'its claim keeps it to the worker, where it was read. A claim made afresh binds where the pod '
                     'is next placed, which may be a control plane, where no reading covers its CPU and its 1000m '

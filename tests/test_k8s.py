@@ -67,6 +67,7 @@ from kluster.lib.k8s import (
     NodeRequirement,
     PortedSecret,
     Resources,
+    Start,
     TwoBackedVolumes,
     at_home,
     client_certificate_expiry,
@@ -1796,6 +1797,11 @@ def test_the_home_sites_selector_selects_the_home_nodes_alone_in_both_forms() ->
 
 # -- A container's resources -----------------------------------------------------
 
+#: A start of the container that fits every limit the cases below declare:
+#: 50 MiB, read under a quarter-core limit, answering in 5 of the 20 seconds
+#: its probes allow.
+START = Start(memory=50, cpu_limit=250, seconds=5, nodes=(NodeClass.WORKER,), window=20, source='a run')
+
 #: A container's reading on this cluster: 100 MiB of working set under a
 #: 128 MiB limit and half a core under a one-core limit, which it did not run
 #: into.
@@ -1809,6 +1815,7 @@ READING = Measured(
     nodes=(NodeClass.WORKER,),
     window='a day',
     source='a store',
+    start=START,
 )
 
 #: The limits `READING` was taken under, which it holds.
@@ -1845,6 +1852,43 @@ def test_a_limit_gives_a_reason_exactly_where_its_reading_does_not_hold_it(
         _ = replace(HELD, **{field: replace(getattr(HELD, field), reason=reason)})
     with pytest.raises(ValueError, match='argues nothing'):
         _ = replace(HELD, basis=Estimate('no reading yet'), **{field: replace(unheld, reason=reason)})
+
+
+#: Limits moved off those `READING` was taken under, each giving its reason.
+MOVED = {
+    'memory': Memory(64, 256, reason='a batch the reading missed'),
+    'cpu': Cpu(100, 2000, reason='a batch the reading missed'),
+}
+
+
+@pytest.mark.parametrize(
+    ('field', 'start'),
+    [
+        pytest.param('memory', replace(START, memory=250), id='memory-near-its-start'),
+        pytest.param('memory', replace(START, memory=300), id='memory-under-its-start'),
+        pytest.param('cpu', replace(START, cpu_limit=None), id='cpu-start-read-under-none'),
+        pytest.param('cpu', replace(START, cpu_limit=4000), id='cpu-start-read-under-more'),
+        pytest.param('cpu', replace(START, seconds=21), id='cpu-start-past-its-window'),
+    ],
+)
+def test_a_limit_its_start_does_not_fit_is_refused_whatever_its_reason(field: str, start: Start) -> None:
+    """A limit is refused where the start of its reading does not fit it: one its running reading holds, and one moved with a reason (declarative/workloads.md §1).
+
+    Under a start that fits, the same limits stand.
+    """
+    reading = replace(READING, start=start)
+
+    for limits in (HELD, replace(HELD, **{field: MOVED[field]})):
+        with pytest.raises(ValueError) as refusal:
+            _ = replace(limits, basis=reading)
+        assert str(getattr(limits, field).limit) in str(refusal.value)
+    _ = replace(HELD, basis=replace(READING, start=START), **{field: MOVED[field]})
+
+
+def test_a_start_that_names_no_node_class_is_refused() -> None:
+    """A start's time is the work of the cores it ran on, so it holds on the classes it names alone (cluster/nodes.md §4.4)."""
+    with pytest.raises(ValueError):
+        _ = replace(START, nodes=())
 
 
 def test_a_cpu_request_above_its_limit_is_refused() -> None:

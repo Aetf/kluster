@@ -689,7 +689,13 @@ The architecture reviewer's standing questions, for the review stage
     the reading cover each node class
     the container can be scheduled onto, or does the declaration say
     which it does not cover and why that is acceptable
-    ([cluster/nodes.md](../cluster/nodes.md) §4.4)?
+    ([cluster/nodes.md](../cluster/nodes.md) §4.4)? Does each start's
+    `window` match what the rendered pod's probes allow, its memory
+    count its binary's pages, read under no memory limit it ran into,
+    and its time come from a node class the pod can be scheduled onto?
+    Does each `Unprobed` reason hold of the rendered pod, which carries
+    no startup, liveness or readiness probe
+    ([declarative/workloads.md](../declarative/workloads.md) §1)?
 -   Does every `ConfigMap` or Secret the program writes for a container
     that keeps running on what it read at its start carry no stated
     name, does the pod template of a chart's workload change with each

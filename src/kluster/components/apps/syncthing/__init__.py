@@ -140,6 +140,7 @@ from kluster.lib.k8s import (
     Memory,
     NodeClass,
     Resources,
+    Start,
     application_namespace,
     immutable_config_map,
     restricted_container,
@@ -349,6 +350,15 @@ _RESOURCES = Resources(
         nodes=(NodeClass.WORKER,),
         window=_READ_OVER,
         source=_READ_IN,
+        start=Start.bounded(
+            binary=28.3,
+            heap=52.1,
+            cpu_limit=1000,
+            seconds=1,
+            nodes=(NodeClass.WORKER,),
+            window=420,
+            source='the start on the worker at 2026-12-13 10:49Z',
+        ),
     ),
 )
 

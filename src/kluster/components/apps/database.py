@@ -107,6 +107,7 @@ from kluster.lib.k8s import (
     NodeClass,
     Resources,
     SecretTemplate,
+    Start,
     restricted_container,
     restricted_pod,
     sealed_secret,
@@ -288,6 +289,18 @@ SIDECAR_RESOURCES = Resources(
         nodes=(NodeClass.WORKER,),
         window=_READ_OVER,
         source=_READ_IN,
+        start=Start.bounded(
+            binary=76.4,
+            heap=10.5,
+            cpu_limit=250,
+            seconds=2,
+            nodes=(NodeClass.WORKER,),
+            window=29,
+            source=(
+                "the start of the sidecar of splitpro's instance on the worker at 2026-12-10 13:36Z, timed to the "
+                "start of the database's container, which waits on the sidecar's startup probe"
+            ),
+        ),
         note=(
             'the reading is the sidecar of the instance in the `splitpro` namespace, whose claim keeps it to the '
             "worker. A claim made afresh binds where an instance is next placed, as the drill's recovered "

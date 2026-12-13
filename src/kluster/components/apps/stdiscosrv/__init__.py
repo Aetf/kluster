@@ -79,6 +79,7 @@ from kluster.lib.k8s import (
     Memory,
     NodeClass,
     Resources,
+    Start,
     application_namespace,
     restricted_container,
     restricted_pod,
@@ -209,6 +210,15 @@ def _container(image: ImagePin, row: Port) -> k8s.core.v1.ContainerArgs:
                 nodes=(NodeClass.WORKER,),
                 window='2026-12-06 08:17Z to 2026-12-09 08:17Z',
                 source="this cluster's metrics store, `vmsingle-monitoring-victoria-metrics-k8s-stack`",
+                start=Start.bounded(
+                    binary=18.8,
+                    heap=6.7,
+                    cpu_limit=100,
+                    seconds=0,
+                    nodes=(NodeClass.WORKER,),
+                    window=60,
+                    source='the start on the worker at 2026-12-06 06:59Z',
+                ),
                 note=(
                     'its database is an `emptyDir`, so the scheduler places it on any node; no reading covers a '
                     'control plane, where its 100m limit is a twentieth of the two cores'

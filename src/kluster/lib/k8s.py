@@ -92,7 +92,9 @@ __all__ = (
     'Resources',
     'SealingScope',
     'SecretTemplate',
+    'Start',
     'TwoBackedVolumes',
+    'Unprobed',
     'application_namespace',
     'at_home',
     'await_admission_path',
@@ -1809,9 +1811,10 @@ def _reason(what: str, reason: str | None) -> None:
 class Memory:
     """A container's memory in MiB: what the scheduler reserves for it, and where the kernel stops it.
 
-    `reason` is why the limit stands where its `Measured` basis does not hold
-    it: `Resources` refuses such a limit without one, and refuses one on any
-    other limit.
+    `reason` is why the limit stands where its `Measured` basis's running
+    reading does not hold it: `Resources` refuses such a limit without one,
+    and refuses one on any other limit. No reason lets a limit stand that its
+    basis's start does not fit under (`Start`).
     """
 
     request: int
@@ -1828,9 +1831,10 @@ class Memory:
 class Cpu:
     """A container's CPU in millicores: what the scheduler reserves for it, and where the kernel throttles it.
 
-    `reason` is why the limit stands where its `Measured` basis does not hold
-    it: `Resources` refuses such a limit without one, and refuses one on any
-    other limit.
+    `reason` is why the limit stands where its `Measured` basis's running
+    reading does not hold it: `Resources` refuses such a limit without one,
+    and refuses one on any other limit. No reason lets a limit stand that its
+    basis's start does not fit under (`Start`).
     """
 
     request: int
@@ -1877,6 +1881,123 @@ _NEAR_LIMIT = 0.95
 _THROTTLED_AT_LIMIT = 5.0
 
 
+#: The share of a memory limit a start's peak may not reach. One start's peak
+#: says only so much of the next one's: the starts of one image, its binary's
+#: pages charged to each, spread by about 5 % of their peak from run to run,
+#: so a limit one start came this close to is one the next may run into.
+_START_MARGIN = 0.95
+
+
+@dataclass(frozen=True, kw_only=True)
+class Start:
+    """A start of the container, from its process starting to its first healthy answer, and the time its probes allow it.
+
+    A start faults in the pages of the container's binary, which the kernel
+    charges to the container wherever no other cgroup already holds them.
+    Under a memory limit that binary and the heap of its start do not fit
+    in, the start reads its own binary back from disk as fast as the kernel
+    reclaims it, and spends on that the CPU its CPU limit throttles. A
+    container that runs within its limits can therefore fail every start
+    under them, and loop once it restarts (declarative/workloads.md §1).
+
+    It holds a memory limit its `memory` stays under 95 % of, and a CPU limit
+    at or above the one it was read under, where it answered within the
+    `window` its probes allow. Its time is a CPU reading, the work of the
+    cores it ran on, so it holds on the classes in `nodes` alone, as any CPU
+    reading does (cluster/nodes.md §4.4).
+    """
+
+    memory: float
+    """The start's peak, in MiB, with the whole of its binary charged to it: read on a start whose binary's pages the page cache did not hold, under no memory limit or under one it did not reach, or bounded by the binary's size and the heap of a start (`bounded`)."""
+    cpu_limit: int | None
+    """The CPU limit, in millicores, it was read under; `None` where it ran under none."""
+    seconds: float
+    """The seconds from its process starting to its first healthy answer, or to its pod's `Ready` condition, which comes no sooner."""
+    nodes: tuple[NodeClass, ...]
+    """The node classes the start was read on, a host's being the class whose cores are that host's."""
+    window: int
+    """The seconds its probes allow a start: until a liveness or startup probe kills it, or, under a readiness probe alone, which kills nothing, until its Deployment's progress deadline."""
+    source: str
+    note: str = ''
+    """What the start is read beside that no other field states."""
+
+    def __post_init__(self) -> None:
+        if not self.nodes:
+            raise ValueError(f'a start read from {self.source} names no node class it was read on')
+
+    @classmethod
+    def bounded(
+        cls,
+        *,
+        binary: float,
+        heap: float,
+        cpu_limit: int | None,
+        seconds: float,
+        nodes: tuple[NodeClass, ...],
+        window: int,
+        source: str,
+        note: str = '',
+    ) -> Start:
+        """A start read on the cluster it runs on, its memory bounded rather than read.
+
+        The start is its pod's, under its limits, and `seconds` runs to the
+        pod's `Ready` condition. `heap` is the peak, in MiB, of its anonymous
+        memory over the start's first two minutes, as the cluster's metrics
+        read it, and `binary` the size, in MiB, of the files its process
+        maps, read in its pinned image. Together they bound from above what
+        its binary and its heap charge a start; kernel memory, and the pages
+        of files other than the binary's, are not in them. `source` names the
+        start, by its node and its time, and what `binary` counts where it is
+        more than the one executable.
+        """
+        return cls(
+            memory=round(binary + heap, 1),
+            cpu_limit=cpu_limit,
+            seconds=seconds,
+            nodes=nodes,
+            window=window,
+            source=source,
+            note='; '.join(
+                part
+                for part in (
+                    f'its memory is the {binary} MiB of its binary beside the {heap} MiB peak of its heap',
+                    note,
+                )
+                if part
+            ),
+        )
+
+    def unfit_memory(self, limit: int) -> str | None:
+        """How the start does not fit a memory limit of `limit` MiB, or `None` where it fits."""
+        if self.memory >= _START_MARGIN * limit:
+            return f'its start peaks at {self.memory} MiB, 95 % of it or above'
+        return None
+
+    def unfit_cpu(self, limit: int) -> str | None:
+        """How the start does not fit a CPU limit of `limit` millicores, or `None` where it fits."""
+        if self.cpu_limit is None:
+            return 'its start was read under no CPU limit, which says nothing of a start under one'
+        if limit < self.cpu_limit:
+            return f'its start was read under a {self.cpu_limit}m limit, which says nothing of a start under less'
+        if self.seconds > self.window:
+            return f'its start answered in {self.seconds} s, past the {self.window} s its probes allow'
+        return None
+
+
+@dataclass(frozen=True)
+class Unprobed:
+    """A container whose start no probe bounds: nothing kills it or holds it out of service while it starts, so its limits answer to its running reading alone.
+
+    `reason` says why no probe watches it.
+    """
+
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not self.reason.strip():
+            raise ValueError('a container with no probe says why it has none')
+
+
 @dataclass(frozen=True, kw_only=True)
 class Measured:
     """The container's own peaks on this cluster, over a window, the limits they were read under, and the node classes the reading covers.
@@ -1887,7 +2008,8 @@ class Measured:
     that limit; a five-minute rate within 5 % of the CPU limit, or 5 % or more
     of the CFS periods throttled, ran into that one. The CPU peak and
     `throttled` hold on the classes in `nodes` alone; a class it leaves out is
-    one no reading covers.
+    one no reading covers. The peaks are a running container's, which say
+    nothing of its start, so the reading carries its `start` beside them.
     """
 
     working_set: float
@@ -1905,6 +2027,8 @@ class Measured:
     nodes: tuple[NodeClass, ...]
     window: str
     source: str
+    start: Start | Unprobed
+    """The container's start, which its limits fit beside its peaks, or why no probe bounds it."""
     note: str = ''
     """What the peaks are read beside that no other field states, such as a reading under an earlier limit."""
 
@@ -1964,9 +2088,11 @@ class Resources:
     limit, one moved from where it was read, one under its peak, or one its
     reading ran into, is refused unless the value gives the reason it stands
     (`reason`), and a reason on a limit the reading holds is refused, so that
-    one a later reading has made unnecessary cannot stand. A `Legacy` or
-    `Estimate` basis is no reading of this container here: it holds no limit,
-    refuses none, and refuses every reason.
+    one a later reading has made unnecessary cannot stand. A limit its
+    basis's start does not fit under (`Start`) is refused whatever reason it
+    gives. A `Legacy` or `Estimate` basis is no reading
+    of this container here: it holds no limit, refuses none, and refuses
+    every reason.
 
     It renders as a pod spec's `resources` (`requirements`) and as the map a
     chart's values or an operator object take (`rendered`).
@@ -2000,6 +2126,14 @@ class Resources:
                 raise ValueError(
                     f'{what} is held by its reading over {basis.window}, so its reason argues nothing: {reason}'
                 )
+        start = basis.start
+        if isinstance(start, Start):
+            for what, unfit in (
+                (memory, start.unfit_memory(self.memory.limit)),
+                (cpu, start.unfit_cpu(self.cpu.limit)),
+            ):
+                if unfit is not None:
+                    raise ValueError(f'{what} does not fit its start: {unfit}')
 
     def rendered(self) -> dict[str, dict[str, str]]:
         """The `resources` map a chart's values, an operator object or a container as JSON take: each request and each limit."""
