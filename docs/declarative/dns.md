@@ -893,9 +893,10 @@ as `systemd-resolved` does by default and Windows does over DNS, asks
 for the second. Whichever name a client asks for, it sends the name
 typed into it as its `Host`: the bare label where the label was typed,
 and the `home.arpa` form where that was. `lan-gw` has a plain HTTP
-listener on each, and redirects each once to the name, with a
-`Location` that names no port, which the pinned Cilium needs a layer of
-`expose`'s own to write (`https_location`). A raw port's `Vip`
+listener on each, and redirects each once to the name over HTTPS. That
+redirect's `Location` carries `:443`, as the Gateways' redirect off
+plain HTTP does, until the Cilium pin carries cilium/cilium#49888. A
+raw port's `Vip`
 rewrites its host in the primary to its Gateway's VIP, and a heard side
 has no host and no rewrite: its client never dials a name, and a relay
 on the host carries what it hears to the VIP
