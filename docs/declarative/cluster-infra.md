@@ -597,8 +597,8 @@ classes its objects fall into (§1.2):
     reads no series, so no scrape job stands behind it.
     Alertmanager has two receivers, routed by tier (architecture.md
     §4.3). One is a Home Assistant webhook of its own, an automation
-    apart from the one the operations repository posts to, because
-    alertmanager's body is fixed: it reads the tier, the summary and the
+    apart from the one the operations repository posts to
+    (operations.md §4 says why). It reads the tier, the summary and the
     playbook off each alert and delivers each by its tier (operations.md
     §4). Only the webhook's id is a sealed value (`conventions.sealed`'s
     alert-webhook row, §1.1); the SealedSecret renders the URL in the

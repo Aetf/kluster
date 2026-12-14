@@ -173,7 +173,7 @@ started, and none of them reads a datasource this cluster has.
 **The alert leg** is alertmanager's two receivers and the routes between
 them (`receiver_spec`, cluster/architecture.md §4.3). One is Home Assistant's
 webhook for alertmanager, an automation apart from the one the operations
-repository posts to, because alertmanager's body is fixed (rfc-007 §7.3). Only
+repository posts to (operations.md §4 says why). Only
 the webhook's id is sealed, `conventions.sealed.ALERT_WEBHOOK`; its
 SealedSecret renders the URL around it, Home Assistant's own address from
 `conventions.HOME_ASSISTANT` with its port and webhook path (`webhook_url`),

@@ -1429,9 +1429,8 @@ ROWS: dict[str, Row] = {
         # The ops repository's secret and no copy in `kluster`: CI holds no Home
         # Assistant credential, because a workflow's alert is an issue the run
         # writes itself (cluster/architecture.md §4.3).
-        # alertmanager is not a consumer: its body is fixed and this
-        # automation takes the ops repository's payload, so alertmanager posts
-        # to a webhook of its own, the row below (rfc-007 §7.3).
+        # alertmanager is not a consumer: it posts to a webhook of its own,
+        # the row below (operations.md §4 says why).
         targets=(Slot(repository=conventions.forge.OPS.full_name, name=HA_WEBHOOK_URL),),
     ),
     derived.AUTHELIA_STORAGE_KEY_ROW: _escrowed(

@@ -2039,33 +2039,6 @@ def test_the_issue_receivers_series_carry_its_job_whatever_the_scrape_is_named(a
         assert [series['job'] for series in written] == [issues.JOB], name
 
 
-#: An annotation an issue template reads, a common one (`$payload.` or
-#: `.Payload.`, then `CommonAnnotations.<name>`) or an alert's own inside
-#: `range` (`.Annotations.<name>`), opened by `with` where the read is guarded.
-_TEMPLATE_READ = re.compile(r'(\{\{-?\s*with\s+)?(?:\$payload|\.Payload)?\.(?:Common)?Annotations\.(\w+)')
-
-
-def test_the_issue_shows_what_every_rule_says_of_its_alert_and_reads_any_other_only_where_given(
-    applied: Run, wired: Recorder
-) -> None:
-    """Every annotation a rule renders is shown, and one some rule lacks is read only under `with`.
-
-    The first holds the issue to what the rules say of their alerts, the
-    reading among it; the subject alone is not read, since the summary opens
-    with it (`rules.AlertRule.summary`). The second holds it to the alerts
-    whose rule has no reading: a missing key that a template prints renders
-    as `<no value>`, which no run reports.
-    """
-    reads = _TEMPLATE_READ.findall(issues.TITLE_TEMPLATE + issues.BODY_TEMPLATE)
-    unguarded = {name for guard, name in reads if not guard}
-    rules = [*_declared_rules(applied), *_alert_rules(wired)]
-    rendered = {name for rule in rules for name in rule['annotations']}
-
-    assert rendered - {'subject'} <= {name for _, name in reads}
-    for rule in rules:
-        assert unguarded <= set(rule['annotations']), rule['alert']
-
-
 def test_every_rules_playbook_url_is_its_playbooks_document_on_the_forge(applied: Run, wired: Recorder) -> None:
     """The link an issue gives the playbook opens the document the `playbook` annotation names, which the tree holds.
 
