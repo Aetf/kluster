@@ -140,6 +140,12 @@ config:
   # `renovate.json5` re-enables them in a rule naming it. The digest is the
   # image index's.
   versions:image-issue-receiver: ghcr.io/pfnet-research/alertmanager-to-github:v0.3.2@sha256:f509dde2b1ec5d1cdddc9a73a426a0cb35a3384bf9e7ec98777a19c1e2874c3c
+  # The runtime the issue receiver's commenter runs in: the interpreter and
+  # PyGithub, built by this repository (`docker/github-sdk.conf`), with the
+  # program a ConfigMap of the monitoring component's
+  # (`kluster.components.monitoring.commenter`). The digest is the image
+  # index's.
+  versions:image-github-sdk: ghcr.io/aetf/github-sdk:2.11.0-82092348f841@sha256:c3fe33e0326854fce15b5bf3ba79e4492396fa181da2bc137de7c7788c081199
 
   # The images the applications' components run, `apps` and the shapes it
   # builds them from (rfc-008 §4 and §5): one pin per container a component
