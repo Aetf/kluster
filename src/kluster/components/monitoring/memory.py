@@ -1,12 +1,12 @@
 """Monitoring's resources: the memory and CPU each container is given.
 
 Every container the component runs for as long as the stack runs, the
-charts', the history store's, the log store's, the log agents' and the issue
-receiver's, is a row of `CONTAINERS`: each chart takes its rows' requests
-and limits from there (`chart_values`), and the history store, the log
-store, the log agents and the issue receiver, which the component declares
-itself, each its own (`HISTORY_STORE`, `LOG_STORE`, `LOG_AGENT`,
-`ISSUE_RECEIVER`), the log store with the bound on its caches beside its row
+charts', the history store's, the log store's, the log agents' and the two
+of the issue receiver's pod, is a row of `CONTAINERS`: each chart takes its
+rows' requests and limits from there (`chart_values`), and the history store,
+the log store, the log agents, the issue receiver and the commenter, which
+the component declares itself, each its own (`HISTORY_STORE`, `LOG_STORE`,
+`LOG_AGENT`, `ISSUE_RECEIVER`, `ISSUE_COMMENTER`), the log store with the bound on its caches beside its row
 (`LOG_STORE_CACHES`). A job's
 container is no row: its resources are declared here beside the rows
 (`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`,
@@ -32,6 +32,7 @@ __all__ = (
     'GRAFANA',
     'GRAFANA_GOGC',
     'HISTORY_STORE',
+    'ISSUE_COMMENTER',
     'ISSUE_RECEIVER',
     'LOG_AGENT',
     'LOG_STORE',
@@ -313,7 +314,8 @@ LOG_AGENT = Container(
     ),
 )
 
-#: The issue receiver, a Deployment's one container (`issues`): a Go server
+#: The issue receiver, a container of its Deployment's pod beside the
+#: commenter (`issues`): a Go server
 #: holding a GitHub client, which answers a post every few minutes, each a
 #: search and a write or two at GitHub, and a scrape every 30 seconds.
 ISSUE_RECEIVER = Container(
@@ -327,6 +329,30 @@ ISSUE_RECEIVER = Container(
             'no reading on this cluster covers it, since the receiver is new to it. Its figures are those of a '
             "small Go web server and its runtime, with the limit four times the request for the client's buffers "
             'during a burst of posts'
+        ),
+    ),
+)
+
+#: The commenter, the issue receiver's pod's second container (`issues`,
+#: `commenter`): the interpreter with PyGithub loaded, serving one post at a
+#: time, each a relay and, on a recurrence, a search, two reads and a comment
+#: at GitHub.
+ISSUE_COMMENTER = Container(
+    'commenter',
+    None,
+    ('resources',),
+    Resources(
+        Memory(request=56, limit=128),
+        Cpu(request=10, limit=200),
+        Estimate(
+            'no reading on this cluster covers it, since the commenter is new to it. Run in its pinned image '
+            'under podman on a workstation, as user 65534 with a read-only root and every capability dropped, '
+            'between local stand-ins of the receiver and of GitHub, the latter over TLS with a CA bundle of '
+            "the image's certifi and the stand-in's certificate, it held 46.5 MiB resident at start, 52.0 MiB "
+            'after its first recurrence, which minted the token, searched, read the issue and its comments and '
+            'commented, and 52.1 MiB after 20 more recurrences, each commented. The request is that reading '
+            'with a margin, and the limit leaves room for larger answers from GitHub. Its CPU is a '
+            "start's imports and a post's handful of requests, with the limit room for the start"
         ),
     ),
 )
@@ -891,6 +917,7 @@ CONTAINERS: tuple[Container, ...] = (
     LOG_STORE,
     LOG_AGENT,
     ISSUE_RECEIVER,
+    ISSUE_COMMENTER,
 )
 
 

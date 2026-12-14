@@ -18,6 +18,14 @@ fewer annotations than another is rendered as it is. An annotation's value
 is the rule's text as declared, which the payload carries as it is: what is
 held is where each value lands, not what the rule engine expands it to.
 
+Two cases hold the commenter (`kluster.components.monitoring.commenter`) to
+what the receiver writes, each a relation between the receiver's Go and the
+commenter's Python: the commenter's hash of a label set is the hash the
+receiver writes, the SHA-256 of `ALERT_ID_TEMPLATE`'s rendering, over labels
+Go's `json` escapes and a non-ASCII letter; and the body holds the firing's
+marker the commenter reads for the post's start, after everything a
+recurrence's comment copies.
+
 The cases run as `pinned_image` has it: skipped where podman is not on
 `PATH`, failed on CI's runner, which has podman, the image pulled by its
 digest, and every container carrying `--rm`, a `--timeout` and the module's
@@ -32,6 +40,7 @@ key its map lacks.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import uuid
@@ -47,7 +56,7 @@ from k8s_base_installation import applied
 from mock_monitor import Recorder
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
-from kluster.components.monitoring import issues
+from kluster.components.monitoring import commenter, issues
 from kluster.components.monitoring.operator_objects import type_token
 
 VM_RULE = type_token('VMRule')
@@ -155,6 +164,24 @@ def render(reference: str, directory: Path, template: str) -> subprocess.Complet
         )
 
 
+#: The bound on a case that renders one template: the image's pull, the check
+#: for a local copy, and the render's run and removal. A stop-loss, which
+#: nothing asserts on.
+RENDER_TIMEOUT = PULL_TIMEOUT + 3 * COMMAND_TIMEOUT
+
+
+def rendered_once(reference: str, directory: Path, template: str, post: Mapping[str, Any]) -> str:
+    """What the image renders of `template` for `post`, without the line `test-template` ends its output with."""
+    directory.mkdir()
+    for file, text in (('template.tmpl', template), (PAYLOAD_FILE, json.dumps(post))):
+        (directory / file).write_text(text)
+        (directory / file).chmod(0o644)
+    directory.chmod(0o755)
+    done = render(reference, directory, 'template.tmpl')
+    assert done.returncode == 0, done.stderr.strip()
+    return done.stdout.removesuffix('\n')
+
+
 def rendered(reference: str, directory: Path, rule: Mapping[str, Any], status: str) -> tuple[str, str]:
     """The title and the body the receiver writes for `rule`'s alert at a post of `status`, each render's failure failing the case."""
     directory.mkdir()
@@ -206,3 +233,50 @@ def test_the_issue_carries_every_value_its_alert_has_and_its_title_opens_with_th
         named = title.removeprefix(summary)
         assert rule['alert'] in named, f'{alert}: {title}'
         assert ('resolved' in named) == (status == 'resolved'), f'{alert}: {title}'
+
+
+@pytest.mark.timeout(RENDER_TIMEOUT)
+def test_the_commenters_hash_of_a_label_set_is_the_one_the_receiver_writes(
+    kinds: Sequence[Mapping[str, Any]], tmp_path: Path
+) -> None:
+    """The SHA-256 of the alert id the image renders, over labels Go's `json` writes escaped, a quote and a non-ASCII letter.
+
+    The commenter finds the issue the receiver wrote by this hash, so one that
+    differs finds no issue, and comments nothing.
+    """
+    require_podman(WHY)
+    reference = pulled(pinned(issues.NAME))
+    post = payload(kinds[0], 'firing')
+    post['groupLabels'] = {**post['groupLabels'], 'subject': 'a <b> & "c" \\ für'}
+
+    alert_id = rendered_once(reference, tmp_path / 'id', issues.ALERT_ID_TEMPLATE, post)
+
+    assert commenter.alert_id(post['groupLabels']) == hashlib.sha256(alert_id.encode()).hexdigest()
+
+
+@pytest.mark.timeout(RENDER_TIMEOUT)
+def test_the_body_holds_the_marker_the_commenter_reads_after_what_a_comment_copies(
+    kinds: Sequence[Mapping[str, Any]], tmp_path: Path
+) -> None:
+    """The body renders the post's start as the commenter reads it, and the commenter's head of the body ends there.
+
+    alertmanager posts a start to the nanosecond, in any offset; the marker is
+    its second in UTC. The head holds the summary and the playbook, and none of
+    the labels after them.
+    """
+    require_podman(WHY)
+    reference = pulled(pinned(issues.NAME))
+    rule = kinds[0]
+    post = payload(rule, 'firing')
+    post['alerts'][0]['startsAt'] = '2026-12-14T03:50:13.987654321+01:00'
+    read = commenter.Post.read(json.dumps(post).encode())
+    assert read is not None
+
+    body = rendered_once(reference, tmp_path / 'body', issues.BODY_TEMPLATE, post)
+    marker = commenter.firing_marker(read.starts_at)
+    head = commenter.head(body, marker)
+
+    assert head is not None, body
+    assert head.startswith(rule['annotations']['summary'])
+    assert rule['annotations']['playbook'] in head
+    assert 'Labels:' not in head

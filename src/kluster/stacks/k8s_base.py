@@ -75,7 +75,7 @@ pin in `Pulumi.yaml`'s `config:` block, which renovate moves
 `versions:manifest-<name>` pin, the volume snapshot definitions a
 `versions:source-<name>` pin and the images a component runs beside a chart,
 local-path-provisioner's two, the snapshot controller's, the monitoring stack's history store, log store,
-log agents, backups, restores, OCI pull and issue receiver, the etcd snapshot, its restore-verify, the state
+log agents, backups, restores, OCI pull, issue receiver and its commenter, the etcd snapshot, its restore-verify, the state
 table's upkeep and the node check's responder, `versions:image-<name>` pins; a component installs what the program reads
 through `kluster.lib.versions` and hands it. The custom resources are written
 against `sdks/crds`, which `mise x -- uv run update_crds` regenerates from the
@@ -254,6 +254,7 @@ async def main() -> None:
         alert_webhook=sealed_ciphertext(conventions.sealed.ALERT_WEBHOOK, sealed),
         github_alerts_key=sealed_ciphertext(conventions.sealed.GITHUB_ALERTS_KEY, sealed),
         issue_receiver_image=versions.image['issue-receiver'],
+        github_sdk_image=versions.image['github-sdk'],
         kubeconfig_expiry=kubeconfig_expiry,
         writer_key=sealed_ciphertext(
             conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, conventions.BackupFamily.VM), sealed

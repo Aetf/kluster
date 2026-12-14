@@ -2862,7 +2862,9 @@ contract the issues and the Home Assistant side are built against:
     body opens on the summary with the alert's `reading` beside it,
     `<summary> · <reading>`, or on the summary alone where the alert has
     none; then when the alert started, in UTC; then the playbook, linked
-    to its document by the alert's `playbook_url`; then every label. It
+    to its document by the alert's `playbook_url`; then the firing's
+    marker, `<!-- firing <start> -->`, the start in UTC to the second,
+    which no rendered page shows; then every label. It
     holds no time of writing, so a repeat rewrites it to the text it
     holds unless the reading has moved, and the issue shows the reading
     of the latest post. GitHub's mail of a new issue is that title and
@@ -2871,13 +2873,33 @@ contract the issues and the Home Assistant side are built against:
     title is still the one alert's issue. The receiver never
     comments and never closes an issue: the human closes it as the
     playbook completes, and an alert that still fires reopens it at its
-    next repeat, so a silence in alertmanager is how one is muted. The
+    next repeat, so a silence in alertmanager is how one is muted.
+    **A recurrence is commented**, by the commenter, a container of the
+    receiver's pod (`kluster.components.monitoring.commenter`) that
+    alertmanager's posts reach first, through the receiver's Service. It
+    relays each post to the receiver unchanged and answers with the
+    receiver's answer, or with a 502 where the receiver is out of its
+    reach, or with a 500 where the comment fails; once the receiver has
+    written the issue, it comments on it where the post is a firing, other than a check-in,
+    that started after the issue was opened, and no comment yet holds
+    that firing's marker. The comment is the body up to and including
+    that marker: the summary and the reading, the start and the playbook,
+    and none of the labels or the hash below them. GitHub mails it under the title the
+    receiver has just written, so a firing of an alert whose issue was
+    left open under `resolved` is mailed with the alert's present
+    reading, and one whose issue was closed is mailed twice, as the
+    reopening and as the comment. A repeat of one firing, the first
+    firing, whose new issue is the mail, and a resolve comment nothing.
+    The commenter writes under its own installation token of the alerts
+    App, minted from the receiver's key. The
     receiver writes the hash under the body inside an HTML comment, the
-    marker line, which no rendered page shows, and the search reads
+    hash line, which no rendered page shows, and the search reads
     every issue and comment of the ops repo for it. **Text that quotes
-    an alert issue leaves its marker line out**: a quote that keeps it
+    an alert issue leaves its hash line out**: a quote that keeps it
     is taken as that alert's issue, and its title and body are rewritten.
-    An issue rewritten so is restored from its edit history.
+    An issue rewritten so is restored from its edit history. A
+    recurrence's comment quotes the body down to the firing's marker,
+    which it keeps, and leaves the hash line below it out.
 -   **`IssueLegCheckIn`**, `heartbeat`: a rule that always fires,
     which alertmanager posts to the issue receiver alone, once per
     repeat interval, ten minutes, as it posts the cluster's check-in.
@@ -2912,18 +2934,29 @@ contract the issues and the Home Assistant side are built against:
     3.  **Home Assistant unreachable** is Home Assistant down, or its
         address moved: the address is the one `conventions.HOME_ASSISTANT`
         holds, and a moved one is a change to it.
-    4.  **A 500 from the issue receiver** is GitHub refusing it or out of
-        its reach: read its log,
-        `mise x -- kubectl -n monitoring logs deploy/issue-receiver`.
+    4.  **A 500 or a 502 from the issue receiver.** A 502 is the receiver
+        out of the reach of the commenter in front of it: its container
+        not running, which `get pods` below shows as the pod's restarts,
+        or not answering within the relay's bound
+        (`commenter.RELAY_TIMEOUT`). A 500 is GitHub refusing the
+        receiver or the commenter, or out of their reach. Read the
+        commenter's log first,
+        `mise x -- kubectl -n monitoring logs deploy/issue-receiver -c commenter`,
+        which says for each post whether the receiver was out of reach,
+        or failed, with the receiver's answer, or the comment did, with
+        GitHub's; then the log of the one that failed, the receiver's being
+        `mise x -- kubectl -n monitoring logs deploy/issue-receiver -c issue-receiver`.
         Authentication refused, or no installation token minted, is
         the App's key revoked, or the App uninstalled from the ops repo
         or stripped of its Issues permission: reinstall it as
         architecture.md §4.3 gives it, or make a new key on the App's
         page, run `credentials derived github-alerts-key record` with
         the downloaded key, and merge the stack file it writes. A search
-        refused for GitHub's search rate limit, 30 a minute, passes at
-        alertmanager's next attempt. The receiver unreachable is its
-        pod not running
+        refused for GitHub's search rate limit, 30 a minute, which the
+        receiver's and the commenter's searches share, passes at
+        alertmanager's next attempt, which comments where the failed one
+        did not. The issue receiver unreachable, with no answer at all, is
+        its pod not running or not ready
         (`mise x -- kubectl -n monitoring get pods -l app.kubernetes.io/name=issue-receiver`).
     5.  **Meanwhile**, the firing alerts are on alertmanager's own list:
         `mise x -- kubectl -n monitoring port-forward
@@ -3010,8 +3043,8 @@ contract the issues and the Home Assistant side are built against:
     pods`); whether the receiver's configuration is in use (`mise x --
     kubectl -n monitoring get vmalertmanagerconfig`, whose status names
     a missing Secret); whether the issue receiver's log (`mise x --
-    kubectl -n monitoring logs deploy/issue-receiver`) shows GitHub
-    refusing it, which step 4 of alertmanager's playbook for failing
+    kubectl -n monitoring logs deploy/issue-receiver -c issue-receiver`)
+    shows GitHub refusing it, which step 4 of alertmanager's playbook for failing
     notifications answers; and, with all of that in order, that
     playbook (above).
 

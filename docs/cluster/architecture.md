@@ -825,6 +825,14 @@ labels) and closed by the
 human as the playbook completes. The issue is the durable form of the
 alert: it tracks that the response actually happened, and **it is
 also the notification, by e-mail, with no SMTP credential anywhere**.
+GitHub mails an issue's creation, a comment and a reopening, and no
+rewrite of a title or a body, so a firing after the first is commented
+on its issue, once, by the issue receiver's commenter (below), with the
+head of the body: the summary and the reading, the start and the
+playbook. Each firing of an alert is thereby mailed, its first as the
+new issue and every later one as a comment; a resolve is mailed by
+neither, since the response it asks for outlives it and the title
+shows it.
 **The issue's title opens with the alert's summary**, so with who is
 in trouble and what is wrong, and names the alert after it
 (operations.md §4): GitHub's mail of a `routine` issue is read on a
@@ -914,7 +922,18 @@ producers' shapes:
         rewrites it, or reopens it; it never comments and never closes
         one, so the human closes an issue as its playbook completes and
         a repeat rewrites it to the text it holds unless the reading
-        has moved (operations.md §4).
+        has moved (operations.md §4). **The commenter**
+        (`kluster.components.monitoring.commenter`), a program of this
+        repository in the receiver's pod, run in the `github-sdk` image,
+        takes alertmanager's posts first: it relays each to the receiver
+        unchanged and, once the receiver has written the issue, comments
+        on it where the post is a firing that started after the issue was
+        opened. A firing is keyed by its start, which the body carries in a
+        hidden line, so a repeat is not commented twice. It mints its own
+        token from the same App key, so the key stays the cluster's one
+        GitHub credential. Should the receiver ever comment on a new firing
+        itself, the commenter goes, and the Service's port returns to the
+        receiver.
 
     The routes, in order: `ClusterCheckIn` and every `urgent` alert go
     to Home Assistant; `IssueLegCheckIn` goes to the issue receiver
@@ -944,9 +963,11 @@ producers' shapes:
     that no longer matches Home Assistant's automation: make the
     automation's webhook again, run `credentials derived alert-webhook
     record`, and merge the stack file it writes. Unreachable is Home
-    Assistant down, or its address moved. A 500 from the issue receiver
-    is GitHub refusing it or out of reach, which the receiver's own log
-    names (operations.md §4). While the issue leg fails, a firing
+    Assistant down, or its address moved. A 502 from the issue receiver
+    is the receiver out of the commenter's reach, and a 500 is GitHub
+    refusing the receiver or the commenter, or out of their reach: the
+    commenter's log says which, and the log of the one that failed names
+    the answer (operations.md §4). While the issue leg fails, a firing
     `routine` alert reaches nobody but the alert list itself (`kubectl
     -n monitoring port-forward` to alertmanager).
 
@@ -1033,7 +1054,7 @@ Costs and facts on record:
     per-App: the dispatch App's key also merges pull requests on this
     repo, and that key stays out of the cluster. Its private key is
     escrowed, sealed into the monitoring namespace for the issue
-    receiver, and a repository secret of this repo for the alert
+    receiver and its commenter, and a repository secret of this repo for the alert
     producer, and what is minted from it is a one-hour installation
     token (credentials.md §3). Whatever the cluster holds, an unmerged
     ref's runs hold too (ci.md §3), and a same-repo branch's runs read

@@ -622,6 +622,11 @@ SCHEMES = {
     'ghcr.io/aetf/oci-sdk': Scheme(
         ('2.191.0-0123456789ab', '2.192.0-ba9876543210'), ('2.191.0-cc74b1a9273b-amd64', '2.191.0-cc74b1a9273b-arm64')
     ),
+    # The GitHub SDK runtime's tag is the PyGithub release it installs and the
+    # fingerprint of its build, beside a tag per architecture of each build.
+    'ghcr.io/aetf/github-sdk': Scheme(
+        ('2.11.0-0123456789ab', '2.12.0-ba9876543210'), ('2.11.0-82092348f841-amd64', '2.11.0-82092348f841-arm64')
+    ),
     # The Postgres client runtime's tag is the client's major, which is the
     # state backend's server major, and the fingerprint of its build.
     'ghcr.io/aetf/postgres-client': Scheme(

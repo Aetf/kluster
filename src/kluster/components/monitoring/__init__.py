@@ -182,7 +182,11 @@ is in no rendered configuration. The other is the issue receiver (`issues`),
 a Deployment and a Service of this component, which writes each alert's issue
 in the ops repository under the alerts App's key, which `k8s-base` holds
 sealed (`conventions.sealed.GITHUB_ALERTS_KEY`), and which vmagent scrapes for
-its count of the writes it completed. The rules are `rules.rule_groups`,
+its count of the writes it completed. Beside it in its pod, the commenter
+(`commenter`), a program of this repository rendered into a ConfigMap and
+run in the `github-sdk` image under the same key, takes alertmanager's posts
+first, relays each to the receiver, and comments once on the issue of each
+recurrence; a check-in is never commented. The rules are `rules.rule_groups`,
 among them the two check-ins, each repeated on a short interval, the
 cluster's to Home Assistant, which holds only while that count rises, and
 the issue leg's to the issue receiver, and
@@ -808,7 +812,8 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     `alert_webhook` is the ciphertext the stack's configuration holds for
     `conventions.sealed.ALERT_WEBHOOK`, and `github_alerts_key` the one it
     holds for `conventions.sealed.GITHUB_ALERTS_KEY`, which the issue
-    receiver reads. `issue_receiver_image` is the pin the issue receiver runs.
+    receiver and its commenter read. `issue_receiver_image` is the pin the
+    issue receiver runs, and `github_sdk_image` the pin the commenter runs.
 
     `kubeconfig_expiry` is the `NotAfter` of the client certificate in the
     stack's copy of the cluster-admin kubeconfig, declassified, from which
@@ -848,6 +853,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         alert_webhook: Ciphertext,
         github_alerts_key: Ciphertext,
         issue_receiver_image: ImagePin,
+        github_sdk_image: ImagePin,
         kubeconfig_expiry: pulumi.Output[dt.datetime],
         writer_key: Ciphertext,
         history_image: ImagePin,
@@ -1018,8 +1024,15 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             data={issues.TITLE_FILE: issues.TITLE_TEMPLATE, issues.BODY_FILE: issues.BODY_TEMPLATE},
             opts=self.child_opts(depends_on=[self.namespace]),
         )
+        # The commenter reads its program at its start.
+        self.issue_commenter_program = immutable_config_map(
+            f'{name}-{issues.NAME}-commenter',
+            namespace=self.namespace.metadata.name,
+            data={issues.PROGRAM_FILE: issues.PROGRAM},
+            opts=self.child_opts(depends_on=[self.namespace]),
+        )
         issue_receiver = k8s.meta.v1.ObjectMetaArgs(name=issues.NAME, namespace=self.namespace.metadata.name)
-        # Behind what its pod reads: the templates and the key.
+        # Behind what its pod reads: the templates, the program and the key.
         self.issue_receiver = k8s.apps.v1.Deployment(
             f'{name}-{issues.NAME}',
             metadata=issue_receiver,
@@ -1028,10 +1041,19 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
                 selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(issues.LABELS)),
                 template=k8s.core.v1.PodTemplateSpecArgs(
                     metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(issues.LABELS)),
-                    spec=issues.pod_spec(image=issue_receiver_image, templates=self.issue_templates.metadata.name),
+                    spec=issues.pod_spec(
+                        image=issue_receiver_image,
+                        commenter_image=github_sdk_image,
+                        templates=self.issue_templates.metadata.name,
+                        program=self.issue_commenter_program.metadata.name,
+                        # The issue leg's check-in rewrites its standing issue, and is never commented.
+                        excepted={rules.TIER_LABEL: Tier.HEARTBEAT.value},
+                    ),
                 ),
             ),
-            opts=self.child_opts(depends_on=[self.issue_templates, self.github_alerts_key]),
+            opts=self.child_opts(
+                depends_on=[self.issue_templates, self.issue_commenter_program, self.github_alerts_key]
+            ),
         )
         self.issue_receiver_service = k8s.core.v1.Service(
             f'{name}-{issues.NAME}',

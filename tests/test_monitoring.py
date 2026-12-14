@@ -250,9 +250,18 @@ def _issue_receiver(run: Run) -> dict[str, Any]:
     return deployment.inputs
 
 
-def _issue_receiver_container(run: Run) -> dict[str, Any]:
-    (container,) = _issue_receiver(run)['spec']['template']['spec']['containers']
+def _issue_pod_container(run: Run, name: str) -> dict[str, Any]:
+    """The container of the issue receiver's pod that `name` names."""
+    (container,) = [it for it in _issue_receiver(run)['spec']['template']['spec']['containers'] if it['name'] == name]
     return container
+
+
+def _issue_receiver_container(run: Run) -> dict[str, Any]:
+    return _issue_pod_container(run, memory.ISSUE_RECEIVER.name)
+
+
+def _commenter_container(run: Run) -> dict[str, Any]:
+    return _issue_pod_container(run, memory.ISSUE_COMMENTER.name)
 
 
 # -- The installation -------------------------------------------------------------
@@ -1061,14 +1070,15 @@ def _installed_memory(
     """Each container's `resources`, read where its chart reads them in the values the program installs.
 
     A container the component declares itself is read in its declaration: each
-    store's in that object's declared inputs, and the issue receiver's in its
-    Deployment's container.
+    store's in that object's declared inputs, and the issue receiver's and the
+    commenter's in their containers of its Deployment.
     """
     declared = {
         memory.HISTORY_STORE.name: lambda: _history(run),
         memory.LOG_STORE.name: lambda: _log_store(run),
         memory.LOG_AGENT.name: lambda: _log_agents(run),
         memory.ISSUE_RECEIVER.name: lambda: _issue_receiver_container(run),
+        memory.ISSUE_COMMENTER.name: lambda: _commenter_container(run),
     }
     found: dict[str, Mapping[str, Any]] = {}
     for container in containers:
@@ -1968,11 +1978,19 @@ def test_the_clusters_check_in_repeats_inside_its_timer(applied: Run) -> None:
 # -- The issue receiver ---------------------------------------------------------------
 
 
+def _flag(command: Sequence[str], name: str) -> str:
+    """The value of the flag `--<name>=<value>` on a command line."""
+    (value,) = [it.removeprefix(f'--{name}=') for it in command if it.startswith(f'--{name}=')]
+    return value
+
+
 def test_alertmanager_posts_to_the_issue_receivers_service_naming_the_ops_repository(applied: Run) -> None:
-    """The webhook's address is the receiver's Service, on the port that reaches the container, and the query names the repository.
+    """The webhook's address is the receiver's Service, on the port that reaches the commenter, and the query names the repository.
 
     The Service selects the receiver's pods, and its port targets the
-    container's by name; the receiver reads the repository its issues are
+    commenter's container port by name, the one the commenter listens on;
+    the commenter relays each post to the receiver's container port, the one
+    the receiver listens on. The receiver reads the repository its issues are
     written in from the post's query (`resolveRepository` in
     `pkg/notifier/github.go` at alertmanager-to-github v0.3.2).
     """
@@ -1981,24 +1999,32 @@ def test_alertmanager_posts_to_the_issue_receivers_service_naming_the_ops_reposi
     (service,) = [it.inputs for it in applied.monitor.of_type(SERVICE) if it.inputs['metadata']['name'] == issues.NAME]
     pod = _issue_receiver(applied)['spec']['template']
     (port,) = service['spec']['ports']
-    container_ports = {it['name']: it['containerPort'] for it in _issue_receiver_container(applied)['ports']}
+    commenter, receiver = _commenter_container(applied), _issue_receiver_container(applied)
+    commenter_ports = {it['name']: it['containerPort'] for it in commenter['ports']}
+    receiver_ports = {it['containerPort'] for it in receiver['ports']}
+    relayed = urlsplit(_flag(commenter['command'], 'receiver'))
     query = dict(parse_qsl(url.query))
 
     assert url.hostname == f'{service["metadata"]["name"]}.{service["metadata"]["namespace"]}.svc'
     assert url.port == port['port']
-    assert port['targetPort'] in container_ports
+    assert int(_flag(commenter['command'], 'port')) == commenter_ports[port['targetPort']]
+    assert relayed.port == int(_flag(receiver['args'], 'listen').removeprefix(':'))
+    assert relayed.port in receiver_ports
     assert service['spec']['selector'].items() <= pod['metadata']['labels'].items()
     assert f'{query["owner"]}/{query["repo"]}' == conventions.forge.OPS.full_name
 
 
-def test_the_issue_receiver_reads_the_alerts_apps_key_from_its_sealed_secret(applied: Run) -> None:
-    """The key is in no rendered object: the receiver's variable names the Secret the census row is sealed into, beside it.
+@pytest.mark.parametrize('name', [memory.ISSUE_RECEIVER.name, memory.ISSUE_COMMENTER.name])
+def test_the_issue_receiver_and_its_commenter_read_the_alerts_apps_key_from_its_sealed_secret(
+    applied: Run, name: str
+) -> None:
+    """The key is in no rendered object: each container's variable names the Secret the census row is sealed into, beside it.
 
     Sealed in, the value becomes a Secret of the row's name in the row's
-    namespace, which is the namespace the receiver runs in, at the scope the
-    row seals it.
+    namespace, which is the namespace the receiver's pod runs in, at the scope
+    the row seals it.
     """
-    container = _issue_receiver_container(applied)
+    container = _issue_pod_container(applied, name)
     namespace = _issue_receiver(applied)['metadata']['namespace']
     variables = {it['name']: it for it in container.get('env', [])}
     (secret,) = [
@@ -2017,7 +2043,8 @@ def test_the_issue_receiver_reads_the_alerts_apps_key_from_its_sealed_secret(app
 def test_the_issue_receivers_series_carry_its_job_whatever_the_scrape_is_named(applied: Run) -> None:
     """vmagent scrapes the receiver's pods, and its count of the writes it completed is read under `issues.JOB`.
 
-    The scrape selects the pods the Deployment runs, on the container's port.
+    The scrape selects the pods the Deployment runs, on the receiver's own
+    port rather than the commenter's.
     """
     (scrape,) = [
         it
