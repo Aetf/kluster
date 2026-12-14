@@ -656,6 +656,15 @@
       versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
     },
     {
+      // The GitHub SDK runtime, tagged with the PyGithub release it installs,
+      // a semantic version. Its base's moves are rebuilds under that version,
+      // which compare equal and are moved to by hand.
+      matchDepNames: [
+        'ghcr.io/aetf/github-sdk',
+      ],
+      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
+    },
+    {
       // The Postgres client runtime, tagged with the client's major, which is
       // the state backend's server major. A new major is the server's, and
       // the base's moves are rebuilds under the same major, which compare
@@ -699,17 +708,19 @@
       versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
     },
     {
-      // The patches of emailproxy, golinks, seedwatch, the OCI SDK runtime
-      // and syncthing, re-enabled: a release on emailproxy's calendar within
-      // a month, a golinks or seedwatch commit within a month, an `oci` or a
-      // syncthing patch release. Each is a new version, published once its
-      // conf's bump merges, and a pin that waited for the next minor would
-      // leave that image unrun. The operands' versionings read no patch.
+      // The patches of emailproxy, golinks, seedwatch, the OCI SDK and GitHub
+      // SDK runtimes and syncthing, re-enabled: a release on emailproxy's
+      // calendar within a month, a golinks or seedwatch commit within a month,
+      // an `oci`, a PyGithub or a syncthing patch release. Each is a new
+      // version, published once its conf's bump merges, and a pin that
+      // waited for the next minor would leave that image unrun. The
+      // operands' versionings read no patch.
       matchDepNames: [
         'ghcr.io/aetf/emailproxy',
         'ghcr.io/aetf/golinks',
         'ghcr.io/aetf/seedwatch',
         'ghcr.io/aetf/oci-sdk',
+        'ghcr.io/aetf/github-sdk',
         'ghcr.io/aetf/syncthing',
       ],
       matchUpdateTypes: [
@@ -1191,6 +1202,7 @@
       // red until all of them have moved. Matched by file, since emailproxy
       // builds from the same image on a line of its own.
       matchFileNames: [
+        'docker/github-sdk.Containerfile',
         'docker/oci-sdk.Containerfile',
         'docker/postgres-client.Containerfile',
         'docker/volume-judge.Containerfile',
