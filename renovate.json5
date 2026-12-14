@@ -37,9 +37,10 @@
   // Pulumi providers, the bridged providers and their bridge, which run in
   // `plan-physical` and the previews with the stack secrets; and the
   // packages and releases a self-built image's recipe fetches while CI
-  // builds it. The Talos release moves with `talosctl` and the appliance's
-  // age with the `age` of `mise.toml`, in one pull request each, so both
-  // pairs wait whole. The
+  // builds it, other than a release read off an image, today TopoLVM's in
+  // `docker/topolvm.conf` (the exemption's rule says when). The Talos
+  // release moves with `talosctl` and the appliance's age with the `age` of
+  // `mise.toml`, in one pull request each, so both pairs wait whole. The
   // routes the cluster only pulls are the container images, by tag and by
   // digest, and the Helm charts: the first rule under `packageRules` takes
   // the age off them. The age is set here rather than per route, so a
@@ -151,8 +152,11 @@
       // Containerfile's `FROM`, a `.conf` pin, a `versions:image-` pin in
       // `Pulumi.yaml`, the appliance's images in its settings. A self-built
       // image's base is an image too, and exempt with the rest, though CI's
-      // image build runs its layers. A test holds this rule to these two data
-      // sources.
+      // image build runs its layers; so is a release read off its upstream's
+      // image whose source the recipe builds and runs in place of the image's
+      // own binary, since what the build runs is the release the image
+      // carries, today `docker/topolvm.conf`'s. A test holds this rule to
+      // these two data sources.
       matchDatasources: [
         'docker',
         'helm',
@@ -725,13 +729,23 @@
       versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
     },
     {
+      // TopoLVM, tagged with the upstream release it is built from
+      // (`docker/topolvm.conf`), a semantic version. A move of a base is a
+      // rebuild under that version, which compares equal and is moved to by
+      // hand.
+      matchDepNames: [
+        'ghcr.io/aetf/topolvm',
+      ],
+      versioning: 'regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-[0-9a-f]{12}$',
+    },
+    {
       // The patches of emailproxy, golinks, seedwatch, the OCI SDK and GitHub
-      // SDK runtimes and syncthing, re-enabled: a release on emailproxy's
-      // calendar within a month, a golinks or seedwatch commit within a month,
-      // an `oci`, a PyGithub or a syncthing patch release. Each is a new
-      // version, published once its conf's bump merges, and a pin that
-      // waited for the next minor would leave that image unrun. The
-      // operands' versionings read no patch.
+      // SDK runtimes, syncthing and TopoLVM, re-enabled: a release on
+      // emailproxy's calendar within a month, a golinks or seedwatch commit
+      // within a month, an `oci`, a PyGithub, a syncthing or a TopoLVM patch
+      // release. Each is a new version, published once its conf's bump
+      // merges, and a pin that waited for the next minor would leave that
+      // image unrun. The operands' versionings read no patch.
       matchDepNames: [
         'ghcr.io/aetf/emailproxy',
         'ghcr.io/aetf/golinks',
@@ -739,6 +753,7 @@
         'ghcr.io/aetf/oci-sdk',
         'ghcr.io/aetf/github-sdk',
         'ghcr.io/aetf/syncthing',
+        'ghcr.io/aetf/topolvm',
       ],
       matchUpdateTypes: [
         'patch',
@@ -1259,6 +1274,66 @@
       prBodyNotes: [
         'This moves the syncthing release `docker/syncthing.Containerfile` builds. Re-read upstream\'s `.github/workflows/build-syncthing.yaml` at the new tag: another `GO_VERSION` line moves the `golang` base of the build stage and its `allowedVersions` bound in `renovate.json5`, and another `TAGS_LINUX`, or another build of the binary in the `docker-ghcr` job, moves the build\'s. Re-read its `Dockerfile` too: the runtime stage copies its packages, environment, ports and volume, so a change there moves the runtime stage\'s. Read too whether that job still builds with Zig 0.16 or later and its own `malloc` (syncthing/syncthing#10913): once an upstream release is built with an allocator that returns memory, `versions:image-syncthing` in `Pulumi.yaml` returns to upstream\'s image, and `docker/syncthing.Containerfile`, its conf, and every rule and line that names this image are removed with it.',
       ],
+    },
+    {
+      // TopoLVM's Go, the `golang` base of its build stage, held to the line
+      // upstream builds the release with (the `build-topolvm` stage of its
+      // `Dockerfile`), as syncthing's is above. A release that moves upstream
+      // to another line or Debian release moves the base and this bound by
+      // hand, in the pull request of the rule below.
+      matchFileNames: [
+        'docker/topolvm.Containerfile',
+      ],
+      matchDepNames: [
+        'docker.io/library/golang',
+      ],
+      allowedVersions: '/^1\\.26[.-]/',
+    },
+    {
+      // The TopoLVM release `docker/topolvm.conf` builds, read off upstream's
+      // image of each release. The build rebuilds upstream's binary at the
+      // release with two patches, and only the conf's version moves on its
+      // own, so the pull request says what else to read at the new release.
+      // A digest refresh of the same release, in the monthly group, is not
+      // one and carries no note.
+      matchFileNames: [
+        'docker/topolvm.conf',
+      ],
+      matchDepNames: [
+        'ghcr.io/topolvm/topolvm-with-sidecar',
+      ],
+      matchUpdateTypes: [
+        'major',
+        'minor',
+        'patch',
+      ],
+      prBodyNotes: [
+        'This moves the TopoLVM release `docker/topolvm.Containerfile` builds. Its build applies two patches, and a release that changed a line either one reads, rather than only shifting it, fails the build: rewrite that patch against the new release, or, where the release already does what the patch does, read the removal condition in the Containerfile\'s header. Read whether the release carries topolvm/topolvm#1074, a StorageClass parameter for a volume root\'s mode, and what `CreateVolume` in `internal/driver/controller.go` answers for a volume made from a source that is refused for room: once both hold, the chart returns to upstream\'s image, and `docker/topolvm.Containerfile`, its conf, and every rule and line that names this image are removed with it. Re-read the `build-topolvm` stage of upstream\'s `Dockerfile` and `build/hypertopolvm` in its `Makefile` too: another Go line or Debian release moves the `golang` base of the build stage and its `allowedVersions` bound in `renovate.json5`, and another build of the binary moves the build\'s. A green build proves only that each patch\'s lines still read as written. Re-read `nodePublishFilesystemVolume` in `internal/driver/node.go`, and the rest of the driver, for any other place that sets a volume root\'s mode, and `CreateVolume` in `internal/driver/controller.go` for any other place that refuses a volume with a source for room, or answers it with a code on which the provisioner drops the claim\'s selected node: either is a path its patch does not reach, and the patch is extended to it.',
+      ],
+    },
+    {
+      // TopoLVM's release and its chart travel together: the chart's
+      // templates start the components the image carries, so a chart and an
+      // image of different releases are a pairing upstream never published.
+      // A chart pin `versions:chart-topolvm` of `Pulumi.yaml` is read as the
+      // dependency `topolvm`, and the image's release as the conf's. A digest
+      // refresh of upstream's image stays in the monthly group above.
+      //
+      // Position is load-bearing, as for the `jdx/mise-action` rule: this sits
+      // *after* the in-cluster rule, which matches a chart pin of
+      // `Pulumi.yaml` by file and data source, so its group wins for the
+      // chart's pin.
+      matchDepNames: [
+        'ghcr.io/topolvm/topolvm-with-sidecar',
+        'topolvm',
+      ],
+      matchUpdateTypes: [
+        'major',
+        'minor',
+        'patch',
+      ],
+      groupName: 'topolvm',
+      groupSlug: 'topolvm',
     },
     {
       // The OCI SDK the runtime image installs, which releases about weekly:
