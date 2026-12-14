@@ -792,8 +792,8 @@ it. This repo's producer builds its issue from the census, and
 `tests/test_conventions.py` holds every workflow that calls it to the
 census; the ops repo's workflows spell it in their own inline
 scripts, which nothing here can read. The in-cluster path reads the
-tiers and the playbook from it and carries them in alertmanager's
-fixed body (below).
+tiers and the playbook from it and carries them in the body
+alertmanager's webhook documents (below).
 
 **The tier is what an alert asks of a human, and it decides
 delivery.** The payload convention carries it, as
@@ -825,6 +825,13 @@ labels) and closed by the
 human as the playbook completes. The issue is the durable form of the
 alert: it tracks that the response actually happened, and **it is
 also the notification, by e-mail, with no SMTP credential anywhere**.
+**The issue's title opens with the alert's summary**, so with who is
+in trouble and what is wrong, and names the alert after it
+(operations.md §4): GitHub's mail of a `routine` issue is read on a
+phone as well as at a desk, and a phone's notification of the mail
+shows one line of its subject, `[Aetf/kluster-ops] <title> (Issue #N)`,
+cut at the screen's width, so the title's opening words are the ones
+read.
 Every alert's issue is opened by an App and names and assigns nobody,
 and GitHub mails such an issue only to a watcher whose watch on the
 repository subscribes to issues; the default watch, Participating and
@@ -869,11 +876,17 @@ producers' shapes:
     *theirs* to write their issues; CI's producer takes the alerts
     App's only because a token cannot cross repos.)
 -   **Cluster (state-shaped): both legs are pushed from the
-    cluster.** Alertmanager *cannot* trigger the ops repo — its
-    webhook body is a fixed schema that can neither take GitHub's
-    `{event_type, client_payload}` shape nor push a commit, and
-    GitHub exposes no arbitrary-body trigger (the first cut's
-    direct-dispatch receiver was infeasible; correction on record).
+    cluster.** Alertmanager does not trigger the ops repo. Its
+    webhook's URL and, since v0.32.0, its body are templates (`url`,
+    `payload`), but the operator renders no `payload` from the
+    `VMAlertmanagerConfig` the receivers are declared in, and
+    alertmanager's documentation marks `payload` unsupported
+    (operations.md §4). Nor does it hold a credential the repository's
+    dispatch endpoint takes: an App's installation token lasts an hour
+    and alertmanager mints none, while a personal token is a long-lived
+    credential with no API to mint it (below). And a run the dispatch
+    started would spend the ops repo's Actions minutes, which neither
+    leg of the cluster's alerts does (below).
     So alertmanager posts to two receivers of its own, routed by tier
     (`kluster.components.monitoring.receiver_spec`):
     -   **Home Assistant stays a native receiver** (instant, no

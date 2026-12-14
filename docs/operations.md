@@ -2800,8 +2800,14 @@ contract the issues and the Home Assistant side are built against:
     no GitHub token. The legacy deploy-failure automation beside it
     is kluster-code's and keeps its own id until that repository's
     cutover.
--   **alertmanager's post to Home Assistant.** alertmanager's body is
-    fixed, so the cluster posts to a second intake automation, a
+-   **alertmanager's post to Home Assistant.** alertmanager posts the
+    body its webhook documents. Since v0.32.0 its `payload` option
+    templates the body instead, but the receivers are a
+    `VMAlertmanagerConfig`, whose webhook the VictoriaMetrics operator
+    renders with no `payload`, and alertmanager's documentation marks
+    the option unsupported, to be used at one's own risk. So the
+    cluster posts alertmanager's own body to a second intake
+    automation, a
     webhook trigger that accepts `POST` from the home site alone, where
     the post comes from. Only its id is sealed, the value
     `conventions.sealed.ALERT_WEBHOOK`; the URL is assembled around it
@@ -2847,9 +2853,12 @@ contract the issues and the Home Assistant side are built against:
     hash, and takes the newest as the alert's issue: it opens one where
     none holds it, rewrites the title and body of the one that does, and
     reopens it when the alert fires while it is closed. Each issue is
-    labeled `alert`. Its title is `cluster/<alertname>: <summary>`: it
-    tells who is in trouble and what is wrong, stays the same at every
-    repeat, and has ` (resolved)` after it once the alert resolves. Its
+    labeled `alert`. Its title is `<summary> (<alertname>)`, and
+    `<summary> (<alertname>, resolved)` once the alert resolves: it opens
+    with who is in trouble and what is wrong, so the subject line of
+    GitHub's mail of it names them right after the repository's name;
+    it names the alert after them, and stays the same at every repeat
+    (architecture.md §4.3 says why the summary comes first). Its
     body opens on the summary with the alert's `reading` beside it,
     `<summary> · <reading>`, or on the summary alone where the alert has
     none; then when the alert started, in UTC; then the playbook, linked

@@ -113,11 +113,12 @@ BODY_FILE = 'body.tmpl'
 #: order, so one label set renders one id.
 ALERT_ID_TEMPLATE = '{{ json .Payload.GroupLabels }}'
 
-#: The issue's title: the alert's name and summary as Home Assistant titles a
-#: push, and its state once it resolves, since the receiver never comments.
+#: The issue's title: `<summary> (<alertname>)`, and `<summary> (<alertname>,
+#: resolved)` once the alert resolves (cluster/architecture.md §4.3 says why it
+#: opens with the summary).
 TITLE_TEMPLATE = (
-    'cluster/{{ .Payload.CommonLabels.alertname }}: {{ .Payload.CommonAnnotations.summary }}'
-    '{{ if eq (print .Payload.Status) "resolved" }} (resolved){{ end }}\n'
+    '{{ .Payload.CommonAnnotations.summary }} ({{ .Payload.CommonLabels.alertname }}'
+    '{{ if eq (print .Payload.Status) "resolved" }}, resolved{{ end }})\n'
 )
 
 #: The issue's body: the summary and the reading on its first line, then when

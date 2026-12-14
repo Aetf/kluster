@@ -127,6 +127,7 @@ DEPLOYED = (
     'hath-exporter',
     'immich-database',
     'immich-server',
+    'issue-receiver',
     'jellyfin',
     'matrix',
     'metrics-backup',
