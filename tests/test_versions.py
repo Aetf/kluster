@@ -585,6 +585,7 @@ SCHEMES = {
     'docker.io/nginxinc/nginx-unprivileged': Scheme(('1.30.6', '1.31.0'), ('1.31.0-alpine',)),
     'ghcr.io/pfnet-research/alertmanager-to-github': Scheme(('v0.3.2', 'v0.3.3'), ('v0.3.3-amd64', 'v0.3.3-arm64')),
     'registry.k8s.io/git-sync/git-sync': Scheme(('v4.7.1', 'v4.8.0')),
+    'registry.k8s.io/sig-storage/snapshot-controller': Scheme(('v8.6.0', 'v8.7.0')),
     'ghcr.io/oss-apps/splitpro': Scheme(('v2.0.3', 'v2.1.0')),
     'ghcr.io/continuwuity/continuwuity': Scheme(('v26.8.1', 'v26.9.0')),
     'docker.io/mikefarah/yq': Scheme(('4.53.6', '4.54.1')),
