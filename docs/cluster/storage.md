@@ -229,10 +229,10 @@ controller watches `VolumeSnapshot` objects whatever a source's
 `copyMethod`, and does not start on a cluster that does not serve the
 kind, so `k8s-base` installs `external-snapshotter`'s
 `snapshot.storage.k8s.io` definitions ahead of it
-(declarative/cluster-infra.md §1, item 5). That is all it installs of
-`external-snapshotter`: VolSync creates a snapshot only for
-`copyMethod: Snapshot`, and every mover here copies `Direct`, so
-nothing creates one and no snapshot controller runs.
+(declarative/cluster-infra.md §1, item 5), with the snapshot
+controller of the same release behind them. VolSync creates a snapshot
+only for `copyMethod: Snapshot`, and every mover here copies `Direct`,
+so nothing creates one for the controller to act on.
 
 **A move is asked for, and it backs nothing up.** VolSync 0.16.0 has no
 idle mover to leave standing: every source syncs on its first
@@ -582,8 +582,8 @@ the cluster's Talos release is standing:
 
 -   a second provisioner, because `local-path` stays for the node
     volumes, for the claims a chart makes and for `off` claims;
--   a cluster-wide snapshot controller, where `k8s-base` serves only the
-    definitions today (§3.1);
+-   a cluster-wide snapshot controller, which `k8s-base` runs beside
+    the definitions (§3.1), its rent paid ahead of any driver;
 -   under a ZFS or an LVM driver, a storage pool that no
     machine-configuration document declares, so a privileged Job builds
     it;

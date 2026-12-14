@@ -269,6 +269,9 @@ RELOADER_NAMESPACE = 'reloader'
 #: The namespace the VolSync operator runs in, its upstream's default. It
 #: watches every namespace, so no other object names this one.
 VOLSYNC_NAMESPACE = 'volsync-system'
+#: The namespace the volume snapshot controller runs in. It watches every
+#: namespace, so no other object names this one.
+SNAPSHOT_CONTROLLER_NAMESPACE = 'snapshot-controller'
 
 #: The metrics history store, by the name of its vmsingle object
 #: (`components.monitoring.stores`), which the monitoring component declares

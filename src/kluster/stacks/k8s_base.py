@@ -1,11 +1,12 @@
 """The `k8s-base` stack: everything cluster-scoped that speaks the k8s API.
 
 Gateway API CRDs, Cilium, sealed-secrets, cert-manager, CNPG and VolSync with
-the volume snapshot definitions it watches, VictoriaMetrics, NFD and the GPU
-plugin, the small standing set the legacy cluster proved, the hourly etcd
-snapshot with its daily restore-verify, the state table's daily upkeep, the
-`PriorityClass` a held pod runs at and the patches that put a replica of the
-cluster's DNS on each site — in the dependency order
+the volume snapshot definitions it watches and the snapshot controller,
+VictoriaMetrics, NFD and the GPU plugin, the small standing set the legacy
+cluster proved, the hourly etcd snapshot with its daily restore-verify, the
+state table's daily upkeep, the `PriorityClass` a held pod runs at and the
+patches that put a replica of the cluster's DNS on each site — in the
+dependency order
 docs/declarative/cluster-infra.md §1 states. The component list is closed:
 additions argue for themselves in writing first.
 
@@ -73,7 +74,7 @@ pin in `Pulumi.yaml`'s `config:` block, which renovate moves
 (framework/pulumi.md §3.2), as the Gateway API definitions are a
 `versions:manifest-<name>` pin, the volume snapshot definitions a
 `versions:source-<name>` pin and the images a component runs beside a chart,
-local-path-provisioner's two, the monitoring stack's history store, log store,
+local-path-provisioner's two, the snapshot controller's, the monitoring stack's history store, log store,
 log agents, backups, restores, OCI pull and issue receiver, the etcd snapshot, its restore-verify, the state
 table's upkeep and the node check's responder, `versions:image-<name>` pins; a component installs what the program reads
 through `kluster.lib.versions` and hands it. The custom resources are written
@@ -94,7 +95,7 @@ import pulumi_random as random
 from kluster import conventions
 from kluster.components.apps.exposure import Fronts
 from kluster.components.backup.etcd import EtcdRestoreVerify, EtcdSnapshots
-from kluster.components.backup.snapshots import SnapshotDefinitions
+from kluster.components.backup.snapshots import SnapshotController, SnapshotDefinitions
 from kluster.components.backup.volsync import VolSync
 from kluster.components.certificates import CertManager
 from kluster.components.cilium import BgpSession, Cilium, InternetPoolMembers, NodeCheck, internet_pool_members
@@ -233,6 +234,10 @@ async def main() -> None:
     # VolSync's controller watches volume snapshots, so it is behind their
     # definitions.
     snapshots = SnapshotDefinitions('snapshot-definitions', definitions=snapshot_definitions, after=[cilium], opts=opts)
+    # The controller exits at its start when the kinds are not served.
+    _ = SnapshotController(
+        'snapshot-controller', image=versions.image['snapshot-controller'], after=[cilium, snapshots], opts=opts
+    )
     _ = VolSync(
         'volsync',
         chart=versions.chart['volsync'],

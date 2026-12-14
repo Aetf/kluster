@@ -432,6 +432,23 @@
       ],
     },
     {
+      // The volume snapshot controller, which `k8s-base` declares as
+      // resources after the release's own files rather than applying them
+      // (`components/backup/snapshots.py`), so a bump says to re-read them.
+      // Its image and the definitions' source pin travel in the in-cluster
+      // group, and the note joins that pull request, since this rule names
+      // no group.
+      matchFileNames: [
+        'Pulumi.yaml',
+      ],
+      matchDepNames: [
+        'registry.k8s.io/sig-storage/snapshot-controller',
+      ],
+      prBodyNotes: [
+        'This moves the volume snapshot controller. Re-read `deploy/kubernetes/snapshot-controller/`, `cmd/snapshot-controller/main.go` and `pkg/features/features.go` in external-snapshotter at the new tag: a rule its account gains, a flag the Deployment\'s arguments name that is gone, or a feature gate `_FEATURE_GATES` turns off that is renamed, locked to its default or removed, moves `SnapshotController` in `src/kluster/components/backup/snapshots.py` with it. The controller exits at its start on a gate it does not know and on one set against a default it is locked to (`SetFromMap` in `main.go`), so any of the three crash-loops it at the bump\'s `up`. `versions:source-external-snapshotter` moves to the same tag, and its files\' sha256s are a person\'s to record.',
+      ],
+    },
+    {
       // The VictoriaMetrics stack chart and every pin held to its release,
       // out of the groups that would otherwise take them and into one of
       // their own: the three images the monitoring component runs at the

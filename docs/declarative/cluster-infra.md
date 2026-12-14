@@ -124,16 +124,30 @@ classes its objects fall into (§1.2):
     `inheritedMetadata` of every database drill's cluster to the drill's
     manifest (workloads.md §4). Both are behind cert-manager, the
     operator because its Barman Cloud plugin declares cert-manager's
-    objects. VolSync is
-    behind the **volume
-    snapshot definitions** (`snapshot.storage.k8s.io`, from
-    `external-snapshotter`), which its controller watches whatever a
-    mover's copy method; they are served and nothing more, with no
-    snapshot controller (storage.md §3.1). `external-snapshotter`
-    publishes them only in its source tree, so they are a
-    `versions:source-external-snapshotter` pin
+    objects. VolSync is behind the **volume snapshot definitions**
+    (`snapshot.storage.k8s.io`, from `external-snapshotter`), which its
+    controller watches whatever a mover's copy method (storage.md
+    §3.1). `external-snapshotter` publishes them only in its source
+    tree, so they are a `versions:source-external-snapshotter` pin
     (framework/pulumi.md §3.2) and a component of their own,
-    `components/backup/snapshots.py`.
+    `components/backup/snapshots.py`. Behind them, in the same module,
+    is the **snapshot controller**, which exits at its start when the
+    kinds are not served: the cluster-wide half of a CSI snapshot,
+    which binds a `VolumeSnapshot` to the content a driver cuts and
+    marks it ready. It is the definitions' release, its image a
+    `versions:image-snapshot-controller` pin whose tag a test holds to
+    the source pin's. It is declared as resources after the release's
+    own files rather than applied from them, which install into
+    `kube-system` and run an image by tag: one replica under leader
+    election, placed by the scheduler, in a namespace of its own at
+    `restricted`, its account granted the release's rules on the
+    volume snapshot kinds and on the claims and volumes they are cut
+    from. The volume group snapshot is off, by its feature gate,
+    since the pin serves none of its kinds, and the account holds no
+    permission on them. Its requests are an estimate beside the
+    declaration until a reading on the cluster replaces it. It takes
+    no snapshot until a driver with snapshots brings a
+    `VolumeSnapshotClass` (storage.md §3.4).
 6.  **Monitoring**: VictoriaMetrics (vmsingle + vmagent + vmalert) +
     grafana, PromQL-compatible replacement for the legacy
     prometheus-operator stack at ~1/5 the RAM (nodes.md §4.4), from the

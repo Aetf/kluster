@@ -256,6 +256,7 @@ PLATFORM_NAMESPACES: tuple[str, ...] = (
     conventions.LOCAL_PATH_NAMESPACE,
     conventions.CNPG_NAMESPACE,
     conventions.RELOADER_NAMESPACE,
+    conventions.SNAPSHOT_CONTROLLER_NAMESPACE,
     conventions.STATE_UPKEEP_NAMESPACE,
     conventions.VOLSYNC_NAMESPACE,
 )

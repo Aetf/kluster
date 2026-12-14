@@ -58,6 +58,13 @@ config:
   versions:image-local-path-provisioner: docker.io/rancher/local-path-provisioner:v0.0.37@sha256:e757967a5ec338f6a9b371c5a9688bedaa8c3578ea3dd4db329ea0084be0a86f
   versions:image-local-path-helper: docker.io/library/busybox:1.38.0@sha256:fd7dc98638c8e305f4dc34e979f1c0fdfdcaeb0fbf8fcff77ae834b6da3d7e6e
 
+  # The volume snapshot controller, which `k8s-base` declares as resources
+  # beside the definitions (`components/backup/snapshots.py`). Its tag is the
+  # release `versions:source-external-snapshotter` names, which a test holds,
+  # and the two move in one pull request. It is placed by the scheduler on
+  # either architecture, so the digest is the image index's.
+  versions:image-snapshot-controller: registry.k8s.io/sig-storage/snapshot-controller:v8.7.1@sha256:d3c3893704c86f0fe428a6429c705b7103a653bea151db0fc5ab0fdb25bb2290
+
   # The hourly etcd snapshot, Sidero's `talos-backup`: it takes the snapshot
   # through the Talos API, encrypts it to the escrowed backup generations and
   # the restore-verify's recipient, and uploads it to the backup bucket
@@ -388,10 +395,10 @@ config:
       asset: experimental-install.yaml
       sha256: d7fa77650e4ef28fca0411536fcb5e237deb4d50301cfded3be49d9a1b7bbd02
 
-  # The volume snapshot definitions VolSync's controller watches
-  # (storage.md §3.1), which external-snapshotter publishes only in its
-  # source tree: fetched at `commit` by the program, through
-  # `kluster.lib.source_files.fetch_source_files`, which refuses a file whose
+  # The volume snapshot definitions VolSync's controller watches and the
+  # snapshot controller acts on (storage.md §3.1), which external-snapshotter
+  # publishes only in its source tree: fetched at `commit` by the program,
+  # through `kluster.lib.source_files.fetch_source_files`, which refuses a file whose
   # sha256 is not the one written beside its path. `update_crds` reads
   # nothing here, since no program declares a snapshot object. Renovate moves
   # `tag` and `commit` together; the digests are a person's to record, and the
@@ -399,8 +406,8 @@ config:
   versions:source-external-snapshotter:
     value:
       repository: kubernetes-csi/external-snapshotter
-      tag: v8.7.0
-      commit: 9cc6050ab00a0c56d84ba0279e518a00367363e7
+      tag: v8.7.1
+      commit: 9aea5b81a82aa262567bb4345c1caf2510d026dc
       files:
         client/config/crd/snapshot.storage.k8s.io_volumesnapshotclasses.yaml: 75e6565aac2c0f2949ed13ea884bbaa388cb7be576b558b709cf1168e011828d
         client/config/crd/snapshot.storage.k8s.io_volumesnapshotcontents.yaml: 895a3c1e73b60f06a0deb566dd123d01bdf1b2efc5d5ff5231ff8bbcf42dafc7
