@@ -42,6 +42,11 @@ dependencies = [
     "pulumi-kubernetes-cert-manager>=0.3,<0.4",
     "cryptography>=50.0.0,<51",
     "oci>=2.184.2,<3",
+    # The GitHub API for Python that runs in the cluster: the `github-sdk`
+    # image installs a release inside this range (`docker/github-sdk.conf`),
+    # so the gate checks that Python against the client it runs with
+    # (framework/ci.md §4).
+    "PyGithub>=2.11.0,<3",
     "pulumi-oci>=5.1.0,<6",
     "pulumiverse-talos>=0.8.1,<0.9",
     "pykeepass>=4.2.0,<5",
