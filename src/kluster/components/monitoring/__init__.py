@@ -116,6 +116,16 @@ with, which the backup-freshness family reads under the class's reach
 (`rules`), so a database is watched from its declaration on. It reads the
 stores in every namespace, under a grant the chart adds to its role.
 
+**Each backed claim's size at its last sync is served by a reader of its
+own** (`backup_sizes`): a Deployment that lists the VolSync sources carrying a
+retention class, reads off each one's status the files and bytes its mover's
+last copy read, and serves them to vmagent's scrape, under a role that reads
+those sources and nothing else. VolSync publishes no copy's size, so the
+reader is a layer of its own, whose boundary and removal condition
+`backup_sizes` states. A copy far smaller than its claim's copies before it
+raises `BackupShrunk`, and a size the reader cannot read `BackupSizeUnread`
+(`rules`).
+
 **The control planes and the workloads are read by
 `kluster.lib.monitoring.readings`**, each reading defined once: its
 recording rule and the SLO alerts over it are rule groups of their own
@@ -232,6 +242,7 @@ import pulumi_random as random
 from kluster import conventions
 from kluster.components.apps.exposure import Fronts, expose
 from kluster.components.monitoring import (
+    backup_sizes,
     custom_resources,
     dashboard,
     grafana,
@@ -432,7 +443,9 @@ def scrape_jobs(release: str, chart: str) -> tuple[rules.ScrapeJob, ...]:
 
     What each exports is the namespace its exporter names its families in:
     `kube_` for kube-state-metrics, the API server's own `kube_apiserver_`
-    families apart, and `alertmanager_` and `vmagent_` for those two.
+    families apart, `alertmanager_` and `vmagent_` for those two, and
+    `backup_claim_` for the backup-sizes reader, whose job is its own
+    (`backup_sizes.JOB`).
     VictoriaMetrics names every one of its components' series `vm_`, so a
     `vm_` name is claimed by the components whose source registers it: the
     count of rows a limit ignored by the stores' ingestion and by vmagent
@@ -451,6 +464,7 @@ def scrape_jobs(release: str, chart: str) -> tuple[rules.ScrapeJob, ...]:
         rules.ScrapeJob(f'vmalertmanager-{fullname}', 'alertmanager_.+'),
         rules.ScrapeJob(stores.vmagent_service(release, chart), f'vmagent_.+|{ignored_rows}'),
         *(rules.ScrapeJob(store.workload, ignored_rows) for store in stores.stores(release, chart)),
+        rules.ScrapeJob(backup_sizes.JOB, backup_sizes.EXPORTS),
     )
 
 
@@ -815,6 +829,9 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     receiver and its commenter read. `issue_receiver_image` is the pin the
     issue receiver runs, and `github_sdk_image` the pin the commenter runs.
 
+    `backup_sizes_image` is the pin the backup-sizes reader runs
+    (`backup_sizes`).
+
     `kubeconfig_expiry` is the `NotAfter` of the client certificate in the
     stack's copy of the cluster-admin kubeconfig, declassified, from which
     `KubeconfigCopyExpiring` is built (`rules.kubeconfig_copy`).
@@ -854,6 +871,7 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         github_alerts_key: Ciphertext,
         issue_receiver_image: ImagePin,
         github_sdk_image: ImagePin,
+        backup_sizes_image: ImagePin,
         kubeconfig_expiry: pulumi.Output[dt.datetime],
         writer_key: Ciphertext,
         history_image: ImagePin,
@@ -1062,6 +1080,8 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             opts=self.child_opts(depends_on=[self.namespace]),
         )
 
+        self._backup_sizes(name, image=backup_sizes_image, after=after)
+
         # Instances of the chart's definitions, so behind the chart. Declared
         # through `operator_objects`, while the type check cannot afford the
         # SDK for them.
@@ -1108,6 +1128,16 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             )
             for scrape in CILIUM_SCRAPES
         ]
+        self.backup_sizes_scrape = operator_object(
+            f'{name}-{backup_sizes.NAME}-scrape',
+            kind='VMPodScrape',
+            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=self.namespace.metadata.name),
+            spec={
+                'selector': {'matchLabels': dict(backup_sizes.LABELS)},
+                'podMetricsEndpoints': [dict(backup_sizes.SCRAPE_ENDPOINT)],
+            },
+            opts=after_the_chart,
+        )
         self.issue_receiver_scrape = operator_object(
             f'{name}-{issues.NAME}-scrape',
             kind='VMPodScrape',
@@ -1282,6 +1312,58 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
         )
 
         self.register_outputs({})
+
+    def _backup_sizes(self, name: str, *, image: ImagePin, after: Sequence[pulumi.Resource]) -> None:
+        """The backup-sizes reader: its program, its service account and its grant, its Deployment and its policy."""
+        namespace = self.namespace.metadata.name
+        reader = k8s.meta.v1.ObjectMetaArgs(name=backup_sizes.NAME, namespace=namespace)
+        self.backup_sizes_program = immutable_config_map(
+            f'{name}-{backup_sizes.NAME}',
+            namespace=namespace,
+            data={backup_sizes.PROGRAM_FILE: backup_sizes.PROGRAM},
+            opts=self.child_opts(depends_on=[self.namespace]),
+        )
+        self.backup_sizes_account = k8s.core.v1.ServiceAccount(
+            f'{name}-{backup_sizes.NAME}',
+            metadata=reader,
+            opts=self.child_opts(depends_on=[self.namespace]),
+        )
+        self.backup_sizes_role = k8s.rbac.v1.ClusterRole(
+            f'{name}-{backup_sizes.NAME}',
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=backup_sizes.NAME),
+            rules=backup_sizes.role_rules(),
+            opts=self.child_opts(depends_on=list(after)),
+        )
+        self.backup_sizes_binding = k8s.rbac.v1.ClusterRoleBinding(
+            f'{name}-{backup_sizes.NAME}',
+            metadata=k8s.meta.v1.ObjectMetaArgs(name=backup_sizes.NAME),
+            role_ref=k8s.rbac.v1.RoleRefArgs(
+                api_group='rbac.authorization.k8s.io', kind='ClusterRole', name=self.backup_sizes_role.metadata.name
+            ),
+            subjects=[k8s.rbac.v1.SubjectArgs(kind='ServiceAccount', name=backup_sizes.NAME, namespace=namespace)],
+            opts=self.child_opts(depends_on=[self.backup_sizes_account]),
+        )
+        # Behind what its pod reads: the program, and the grant its account lists the sources under.
+        self.backup_sizes = k8s.apps.v1.Deployment(
+            f'{name}-{backup_sizes.NAME}',
+            metadata=reader,
+            spec=k8s.apps.v1.DeploymentSpecArgs(
+                replicas=1,
+                selector=k8s.meta.v1.LabelSelectorArgs(match_labels=dict(backup_sizes.LABELS)),
+                template=k8s.core.v1.PodTemplateSpecArgs(
+                    metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(backup_sizes.LABELS)),
+                    spec=backup_sizes.pod_spec(image=image, program=self.backup_sizes_program.metadata.name),
+                ),
+            ),
+            opts=self.child_opts(depends_on=[self.backup_sizes_program, self.backup_sizes_binding]),
+        )
+        # Behind Cilium, whose chart defines the kind, and the namespace.
+        self.backup_sizes_policy = crds.cilium.v2.CiliumNetworkPolicy(
+            f'{name}-{backup_sizes.NAME}-policy',
+            metadata=reader,
+            spec=backup_sizes.policy_spec(),
+            opts=self.child_opts(depends_on=[*after, self.namespace]),
+        )
 
 
 def _backup_cronjob(store: Store, *, images: stores.Images, writer_secret: str) -> k8s.batch.v1.CronJobSpecArgs:

@@ -1,13 +1,14 @@
 """Monitoring's resources: the memory and CPU each container is given.
 
 Every container the component runs for as long as the stack runs, the
-charts', the history store's, the log store's, the log agents' and the two
-of the issue receiver's pod, is a row of `CONTAINERS`: each chart takes its
-rows' requests and limits from there (`chart_values`), and the history store,
-the log store, the log agents, the issue receiver and the commenter, which
-the component declares itself, each its own (`HISTORY_STORE`, `LOG_STORE`,
-`LOG_AGENT`, `ISSUE_RECEIVER`, `ISSUE_COMMENTER`), the log store with the bound on its caches beside its row
-(`LOG_STORE_CACHES`). A job's
+charts', the history store's, the log store's, the log agents', the two
+of the issue receiver's pod and the backup-sizes reader's, is a row of
+`CONTAINERS`: each chart takes its rows' requests and limits from there
+(`chart_values`), and the history store, the log store, the log agents, the
+issue receiver, the commenter and the reader, which the component declares
+itself, each its own (`HISTORY_STORE`, `LOG_STORE`, `LOG_AGENT`,
+`ISSUE_RECEIVER`, `ISSUE_COMMENTER`, `BACKUP_SIZES`), the log store with the
+bound on its caches beside its row (`LOG_STORE_CACHES`). A job's
 container is no row: its resources are declared here beside the rows
 (`OCI_PULL`, `STATE_BACKEND_DUMPS`, `STATE_BACKEND_CERTIFICATE`,
 `STATE_BACKEND_CHECKPOINT`, `VMBACKUP`, `BUCKET_STEP`, `SNAPSHOT_STEP`, and
@@ -27,6 +28,7 @@ from dataclasses import dataclass
 from kluster.lib.k8s import Cpu, Estimate, Measured, Memory, NodeClass, Resources, Start, Unprobed
 
 __all__ = (
+    'BACKUP_SIZES',
     'BUCKET_STEP',
     'CONTAINERS',
     'GRAFANA',
@@ -353,6 +355,25 @@ ISSUE_COMMENTER = Container(
             'commented, and 52.1 MiB after 20 more recurrences, each commented. The request is that reading '
             'with a margin, and the limit leaves room for larger answers from GitHub. Its CPU is a '
             "start's imports and a post's handful of requests, with the limit room for the start"
+        ),
+    ),
+)
+
+#: The backup-sizes reader, a Deployment's one container (`backup_sizes`): the
+#: interpreter serving a scrape every 30 seconds, each a listing of the VolSync
+#: sources, a few dozen objects, and their text turned into series.
+BACKUP_SIZES = Container(
+    'backup-sizes',
+    None,
+    ('resources',),
+    Resources(
+        Memory(request=40, limit=128),
+        Cpu(request=10, limit=100),
+        Estimate(
+            'no reading on this cluster covers it, since the reader is new to it. Its memory is the interpreter in '
+            "the same image, about 25 MiB resident as the state backend's certificate check reads it, with room "
+            'for a listing of the sources; its CPU is a listing and a parse every 30 seconds, at the 10m floor a '
+            'request takes'
         ),
     ),
 )
@@ -918,6 +939,7 @@ CONTAINERS: tuple[Container, ...] = (
     LOG_AGENT,
     ISSUE_RECEIVER,
     ISSUE_COMMENTER,
+    BACKUP_SIZES,
 )
 
 

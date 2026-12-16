@@ -883,6 +883,19 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     each `claim` under a class declares its `ReplicationSource`
     (`kluster.components.apps.storage`), and its freshness is the
     backup-freshness family's (declarative/workloads.md §3).
+    -   **Its size** is the backup-size family's: the files and bytes
+        each sync's mover read, which the backup-sizes reader in
+        `monitoring` reads off the source's status
+        (`kluster.components.monitoring.backup_sizes`). A copy that
+        succeeded read every file under the claim's root but
+        `lost+found`, so under `Direct` its size is the live claim's at
+        that sync, and a copy is judged against the claim's own history:
+        one under half of every non-empty size the claim had in the
+        month before raises `BackupShrunk`, which holds while the claim
+        stays under half of that month's largest (operations.md
+        §12.1). That is how an emptied claim, which the mover skips and
+        VolSync records as a sync that succeeded, is told from one that
+        is written.
     -   **The repository** is at `conventions.volsync_repo_path` of the
         namespace and the claim's base name, `volsync/<namespace>/<name>`.
         A land retried after a revert initializes the path again once its

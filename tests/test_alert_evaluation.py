@@ -69,9 +69,10 @@ from k8s_base_installation import Run, applied
 from kluster import conventions
 from kluster.components.apps import authelia, hath
 from kluster.components.apps.database import drill_job
-from kluster.components.monitoring import EVALUATION_INTERVAL, issues
+from kluster.components.monitoring import EVALUATION_INTERVAL, backup_sizes, issues
 from kluster.components.monitoring.operator_objects import type_token
 from kluster.components.monitoring.rules import (
+    BACKUP_SIZE_GROUP,
     BACKUP_SYNC_TIME,
     BASE_BACKUP_STORE_CREATED,
     BASE_BACKUP_TIME,
@@ -80,6 +81,9 @@ from kluster.components.monitoring.rules import (
     CERTIFICATE_READY_TRANSITION_TIME,
     CERTIFICATE_RENEWAL_GRACE,
     CERTIFICATE_RENEWAL_TIME,
+    CLAIM_BYTES,
+    CLAIM_FILES,
+    CLAIM_UNREAD,
     CLASS_LABEL,
     HEARTBEAT,
     HEARTBEAT_REPEAT,
@@ -87,8 +91,11 @@ from kluster.components.monitoring.rules import (
     ISSUE_LEG_WINDOW,
     KIND_LABEL,
     KUBECONFIG_COPY,
+    RESTORED_AT,
     SCRAPER_DOWN,
     SERVER_LABEL,
+    SHRUNK_AT,
+    SIZE_WINDOW,
     RuleGroup,
     named,
     rule_group_spec,
@@ -1466,6 +1473,261 @@ def _backups_restarted(group: Group) -> Iterator[Case]:
             ),
         ],
         part=BACKUPS_RESTARTED,
+    )
+
+
+# -- backup-sizes -------------------------------------------------------------------
+
+#: The step of the backup-size family's series and of its evaluation. A size
+#: holds from one sync to the next, a day or a week, and the family compares
+#: it with a month of sizes, so its cases run for weeks.
+SIZE_CLOCK = dt.timedelta(hours=1)
+
+#: How far to either side of a sync a check looks: past the evaluation that
+#: writes the family's records and the one that reads them.
+SIZE_MARGIN = 3 * SIZE_CLOCK
+
+#: The labels each series the reader serves carries beside its own, and the
+#: target of a pod that replaced it.
+READER = {JOB_LABEL: backup_sizes.JOB, 'instance': '10.0.0.9:8080'}
+REPLACED = {**READER, 'instance': '10.0.0.10:8080'}
+
+#: The claim every case's series are of: its namespace and its repository.
+SIZED = {'namespace': 'app', 'repository': 'data'}
+
+#: The runs of the family beyond the first: a claim emptied, whose case runs
+#: past a whole window; the classes whose period is a week; and the unread
+#: marker across a gap in the reader's series, at the scrape and evaluation
+#: intervals, which the family's clock cannot spell.
+SIZES_EMPTIED = 'a claim emptied'
+SIZES_WEEKLY = 'weekly classes'
+SIZES_UNREAD_GAP = 'unread across a gap'
+
+type Sized = tuple[float, float]
+
+
+def _sized(
+    retention: conventions.RetentionClass,
+    sizes: Sequence[Sized | None],
+    until: dt.timedelta,
+    reader: Labels = READER,
+    points: Mapping[dt.timedelta, Sized | Literal['stale']] | None = None,
+) -> list[Series]:
+    """A claim of the class, synced once a period from the case's start, at each of `sizes` in files and bytes.
+
+    A `None` size is a sync that failed, which the reader serves no size of,
+    so the series ends there with a staleness marker. `points` gives the
+    sizes by time instead, for a pod of the reader whose series starts or
+    ends between two syncs.
+    """
+    labels = {**SIZED, CLASS_LABEL: retention.name, **reader}
+    at: Mapping[dt.timedelta, Sized | Literal['stale'] | None] = (
+        {retention.period * k: size for k, size in enumerate(sizes)} if points is None else points
+    )
+
+    def of(index: int) -> dict[dt.timedelta, Point]:
+        return {time: STALE if size is None or size == STALE else size[index] for time, size in at.items()}
+
+    return [
+        series(CLAIM_FILES, labels, of(0), until, SIZE_CLOCK),
+        series(CLAIM_BYTES, labels, of(1), until, SIZE_CLOCK),
+    ]
+
+
+def humanized_bytes(value: float) -> str:
+    """A size as the reading writes it: vmalert's `humanize1024`, four significant digits of the largest binary prefix under it, then the unit.
+
+    `humanize1024` is vmalert's template function (`app/vmalert/templates/template.go`
+    at VictoriaMetrics v1.150.0), and the reading writes its prefix as restic
+    does, `KiB` for its `ki`, apart from the number by a space.
+    """
+    if abs(value) <= 1:
+        return f'{value:.4g} B'
+    for prefix in ('', 'Ki', 'Mi', 'Gi', 'Ti'):
+        if abs(value) < 1024:
+            return f'{value:.4g} {prefix}B'
+        value /= 1024
+    return f'{value:.4g} PiB'
+
+
+def _shrunk(rule: Rule, last: Sized, low: Sized, high: Sized) -> Alert:
+    """The claim's `BackupShrunk`: its size at its last sync, and the low and the high of the window before it."""
+    (files, data), (low_files, low_data), (high_files, high_data) = last, low, high
+    return Alert(
+        rule,
+        SIZED,
+        'app/data',
+        f'{files:.0f} files, {humanized_bytes(data)} at its last sync; {low_files:.0f} to {high_files:.0f} files, '
+        f'{humanized_bytes(low_data)} to {humanized_bytes(high_data)} in the {SIZE_WINDOW.days} days before',
+    )
+
+
+def backup_sizes_family(group: Group) -> Iterator[Case]:
+    """For each retention class, a claim that falls to a fresh store's few files, holds there, and is restored.
+
+    Beside it, on the daily standard class: a store compacting within the
+    sizes its window holds, below half of its largest but not of its
+    smallest, which the alert's hold alone would read as a fall; a claim at
+    zero at every sync; a claim that starts empty, holds data and is emptied,
+    whose alert holds until every size from before the fall has left the
+    window; a sync whose size the reader could not read, held across a gap
+    in the reader's series; a reader replaced in the hours before a fall; a
+    sync that fails after a fall; a fall at a claim's second sync, before it
+    ever read as restored; and falls and restores in one quantity alone.
+    """
+    full, few, more, back = (100, 100000.0), (3, 2000.0), (4, 2500.0), (60, 60000.0)
+    margin = SIZE_MARGIN
+    for retention in conventions.RETENTION_CLASSES:
+        rule = group.rule('BackupShrunk', **{CLASS_LABEL: retention.name})
+        period = retention.period
+        part = '' if period == dt.timedelta(days=1) else SIZES_WEEKLY
+        until = 8 * period + 2 * margin
+        claim = {**SIZED, CLASS_LABEL: retention.name}
+        yield Case(
+            f'{retention.name}: a claim falls to a fresh store, holds through small syncs, and is restored',
+            _sized(retention, [full] * 5 + [few, more, more, back], until),
+            [
+                Check(5 * period - margin, rule['alert']),
+                Check(5 * period + margin, rule['alert'], [_shrunk(rule, few, full, full)]),
+                Check(7 * period + margin, rule['alert'], [_shrunk(rule, more, (3, 2000), full)]),
+                Check(8 * period + margin, rule['alert']),
+            ],
+            SIZE_CLOCK,
+            samples=[
+                *_empty(group, margin),
+                Sample(5 * period - margin, RESTORED_AT, [(claim, timestamp(5 * period - margin))]),
+                Sample(5 * period + margin, SHRUNK_AT, [(claim, timestamp(5 * period + margin))]),
+            ],
+            part=part,
+            evaluation=SIZE_CLOCK,
+        )
+    standard = conventions.STANDARD
+    day = standard.period
+    rule = group.rule('BackupShrunk', **{CLASS_LABEL: standard.name})
+    compacting = [(80, 80000.0), (200, 200000.0), (90, 90000.0), (150, 150000.0), (85, 85000.0), (190, 190000.0)]
+    until = len(compacting) * day + 2 * margin
+    yield Case(
+        'standard: a store compacts below half of its largest size, within the sizes its window holds',
+        _sized(standard, compacting, until),
+        [Check(k * day + margin, rule['alert']) for k in range(1, len(compacting))],
+        SIZE_CLOCK,
+        evaluation=SIZE_CLOCK,
+    )
+    until = 6 * day + 2 * margin
+    yield Case(
+        'standard: a claim at zero at every sync',
+        _sized(standard, [(0, 0.0)] * 6, until),
+        [Check(k * day + margin, rule['alert']) for k in range(1, 6)],
+        SIZE_CLOCK,
+        evaluation=SIZE_CLOCK,
+    )
+    unread = group.rule('BackupSizeUnread')
+    labels = {**SIZED, CLASS_LABEL: standard.name, **READER}
+    yield Case(
+        'standard: a sync succeeds and the reader reads no size off it',
+        [
+            *_sized(standard, [full], until),
+            series(CLAIM_UNREAD, labels, {dt.timedelta(0): 0, day: 1, 2 * day: 0}, until, SIZE_CLOCK),
+        ],
+        [
+            Check(day - margin, unread['alert']),
+            Check(day + margin, unread['alert'], [Alert(unread, SIZED, 'app/data')]),
+            Check(2 * day + margin, unread['alert']),
+        ],
+        SIZE_CLOCK,
+        evaluation=SIZE_CLOCK,
+    )
+    yield from _sizes_beside(group, full, few, back)
+    # The claim starts empty, as one does before its workload's first write,
+    # and holds data from the third sync. The last size from before the fall
+    # is the fifth sync's, held until the sixth; it leaves the window a whole
+    # window after that.
+    fall, empty = 5 * day, (0, 0.0)
+    gone = fall + SIZE_WINDOW
+    until = gone + 2 * margin
+    yield Case(
+        'standard: a claim emptied after holding data, which it was first written with',
+        _sized(standard, [empty] * 2 + [full] * 3 + [empty] * (gone // day - 4), until),
+        [
+            Check(fall - margin, rule['alert']),
+            Check(fall + margin, rule['alert'], [_shrunk(rule, empty, full, full)]),
+            Check(gone - day, rule['alert'], [_shrunk(rule, empty, full, full)]),
+            Check(gone + margin, rule['alert']),
+        ],
+        SIZE_CLOCK,
+        part=SIZES_EMPTIED,
+        evaluation=SIZE_CLOCK,
+    )
+
+
+def _sizes_beside(group: Group, full: Sized, few: Sized, back: Sized) -> Iterator[Case]:
+    """The standard class's cases of how a claim's sizes are read, on the family's clock but for the unread gap."""
+    standard = conventions.STANDARD
+    day, margin = standard.period, SIZE_MARGIN
+    rule = group.rule('BackupShrunk', **{CLASS_LABEL: standard.name})
+    fall = 5 * day
+    until = 8 * day + 2 * margin
+    replaced = fall - 6 * SIZE_CLOCK
+    yield Case(
+        'standard: the reader is replaced six hours before a fall, the old pod read up to its last scrape',
+        [
+            *_sized(standard, [], until, points={dt.timedelta(0): full, replaced: STALE}),
+            *_sized(standard, [], until, REPLACED, points={replaced: full, fall: few}),
+        ],
+        [
+            Check(fall - margin, rule['alert']),
+            Check(fall + margin, rule['alert'], [_shrunk(rule, few, full, full)]),
+        ],
+        SIZE_CLOCK,
+        evaluation=SIZE_CLOCK,
+    )
+    yield Case(
+        "standard: a sync fails after a fall, and the reading keeps the last success's size",
+        _sized(standard, [full] * 5 + [few, None], until),
+        [Check(6 * day + margin, rule['alert'], [_shrunk(rule, few, few, full)])],
+        SIZE_CLOCK,
+        evaluation=SIZE_CLOCK,
+    )
+    yield Case(
+        'standard: a claim falls at its second sync, before it ever read as restored',
+        _sized(standard, [full, few, few, few], until),
+        [Check(day + margin, rule['alert'], [_shrunk(rule, few, full, full)])],
+        SIZE_CLOCK,
+        evaluation=SIZE_CLOCK,
+    )
+    files_alone = (few[0], full[1])
+    yield Case(
+        'standard: a claim falls in files alone, and comes back',
+        _sized(standard, [full] * 5 + [files_alone, files_alone, (back[0], full[1])], until),
+        [
+            Check(fall + margin, rule['alert'], [_shrunk(rule, files_alone, full, full)]),
+            Check(7 * day + margin, rule['alert']),
+        ],
+        SIZE_CLOCK,
+        evaluation=SIZE_CLOCK,
+    )
+    files_back = (back[0], few[1])
+    yield Case(
+        'standard: a claim falls in both, and comes back in files alone',
+        _sized(standard, [full] * 5 + [few, few, files_back], until),
+        [Check(7 * day + margin, rule['alert'], [_shrunk(rule, files_back, few, full)])],
+        SIZE_CLOCK,
+        evaluation=SIZE_CLOCK,
+    )
+    unread = group.rule('BackupSizeUnread')
+    labels = {**SIZED, CLASS_LABEL: standard.name}
+    gone, back_at, later = _minutes(10), _minutes(10) + RESTART, _minutes(20)
+    yield Case(
+        "standard: an unread size across a gap in the reader's series, its pod replaced",
+        [
+            series(CLAIM_UNREAD, {**labels, **READER}, {dt.timedelta(0): 1, gone: STALE}, later),
+            series(CLAIM_UNREAD, {**labels, **REPLACED}, {back_at: 1}, later),
+        ],
+        [
+            Check(at, unread['alert'], [Alert(unread, SIZED, 'app/data')])
+            for at in (gone - MARGIN, gone + MARGIN, back_at + MARGIN, later)
+        ],
+        part=SIZES_UNREAD_GAP,
     )
 
 
@@ -3447,6 +3709,7 @@ FAMILIES: Mapping[str, Family] = {
     'workloads': Family(workloads),
     'portal': Family(portal),
     'backup-freshness': Family(backup_freshness, parts=('', BACKUPS_RESTARTED)),
+    BACKUP_SIZE_GROUP: Family(backup_sizes_family, parts=('', SIZES_WEEKLY, SIZES_EMPTIED, SIZES_UNREAD_GAP)),
     'certificates': Family(certificates),
     'metrics-store': Family(metrics_store),
     'log-store': Family(log_store),

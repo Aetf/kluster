@@ -63,6 +63,7 @@ from kluster.components.apps.database import Drill, database, drill_job
 from kluster.components.monitoring import (
     ISSUE_RECEIVER,
     RECEIVER,
+    backup_sizes,
     custom_resources,
     dashboard,
     grafana,
@@ -128,6 +129,9 @@ VL_AGENT = type_token('VLAgent')
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 CONFIGMAP = 'kubernetes:core/v1:ConfigMap'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
+CLUSTER_ROLE = 'kubernetes:rbac.authorization.k8s.io/v1:ClusterRole'
+CLUSTER_ROLE_BINDING = 'kubernetes:rbac.authorization.k8s.io/v1:ClusterRoleBinding'
+POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 SERVICE = 'kubernetes:core/v1:Service'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 
@@ -262,6 +266,16 @@ def _issue_receiver_container(run: Run) -> dict[str, Any]:
 
 def _commenter_container(run: Run) -> dict[str, Any]:
     return _issue_pod_container(run, memory.ISSUE_COMMENTER.name)
+
+
+def _backup_sizes(run: Run) -> dict[str, Any]:
+    (deployment,) = [it for it in run.monitor.of_type(DEPLOYMENT) if it.inputs['metadata']['name'] == backup_sizes.NAME]
+    return deployment.inputs
+
+
+def _backup_sizes_container(run: Run) -> dict[str, Any]:
+    (container,) = _backup_sizes(run)['spec']['template']['spec']['containers']
+    return container
 
 
 # -- The installation -------------------------------------------------------------
@@ -878,7 +892,9 @@ def _pod_scraped(
     the object's namespace and name and an `endpoint` from the port, and runs
     the endpoint's own relabeling after all of them (`podscrape.go` L87-94,
     L119-133, L144-177 at operator v0.74.0). A label of the target's that
-    starts with `__` is gone once relabeling ends.
+    starts with `__` is gone once relabeling ends. A sample's own label wins
+    over the target's of the same name where the endpoint honors labels, and
+    loses otherwise.
     """
     target = {
         '__address__': f'{node}.internal:9962',
@@ -901,7 +917,8 @@ def _pod_scraped(
         return None
     relabeled.setdefault('instance', relabeled['__address__'])
     kept = {name: value for name, value in relabeled.items() if not name.startswith('__')}
-    return relabeled, _relabel({**sample, **kept}, endpoint.get('metricRelabelConfigs', []))
+    written = {**kept, **sample} if endpoint.get('honorLabels') else {**sample, **kept}
+    return relabeled, _relabel(written, endpoint.get('metricRelabelConfigs', []))
 
 
 def test_the_cilium_agents_series_reach_the_readings_that_select_them_labeled_with_their_node(
@@ -1070,8 +1087,9 @@ def _installed_memory(
     """Each container's `resources`, read where its chart reads them in the values the program installs.
 
     A container the component declares itself is read in its declaration: each
-    store's in that object's declared inputs, and the issue receiver's and the
-    commenter's in their containers of its Deployment.
+    store's in that object's declared inputs, the issue receiver's and the
+    commenter's in their containers of its Deployment, and the backup-sizes
+    reader's in its Deployment's container.
     """
     declared = {
         memory.HISTORY_STORE.name: lambda: _history(run),
@@ -1079,6 +1097,7 @@ def _installed_memory(
         memory.LOG_AGENT.name: lambda: _log_agents(run),
         memory.ISSUE_RECEIVER.name: lambda: _issue_receiver_container(run),
         memory.ISSUE_COMMENTER.name: lambda: _commenter_container(run),
+        memory.BACKUP_SIZES.name: lambda: _backup_sizes_container(run),
     }
     found: dict[str, Mapping[str, Any]] = {}
     for container in containers:
@@ -1351,7 +1370,11 @@ def test_each_reading_is_recorded_once_under_its_name_and_the_window_it_computes
     (`jobs.bridged`) is the one other range, which a reading over any window
     reads that series' value through.
     """
-    records = _declared_records(applied)
+    records = {
+        record: expr
+        for record, expr in _declared_records(applied).items()
+        if record.startswith(f'{readings.RECORD_PREFIX}:')
+    }
 
     assert records == {reading.record: reading.expr for reading in readings.READINGS}
     for reading in readings.READINGS:
@@ -1365,7 +1388,8 @@ def test_every_reading_selects_this_clusters_series_of_one_job(applied: Run) -> 
     A sum by node, pod or namespace over both adds the two together, so every
     selector names this cluster, and every scraped one its job.
     """
-    for record, expr in _declared_records(applied).items():
+    for reading in readings.READINGS:
+        record, expr = reading.record, _declared_records(applied)[reading.record]
         for selector in _vector_selectors(expr):
             assert (readings.CLUSTER_LABEL, '') in _equalities(selector), f'{record}: {selector}'
             scraped = not re.fullmatch(rules.IMPORTED, selector.name or '')
@@ -2064,6 +2088,80 @@ def test_the_issue_receivers_series_carry_its_job_whatever_the_scrape_is_named(a
         ]
         assert {endpoint['port'] for endpoint in scrape.inputs['spec']['podMetricsEndpoints']} <= ports
         assert [series['job'] for series in written] == [issues.JOB], name
+
+
+# -- The backup-sizes reader ------------------------------------------------------------
+
+
+def test_the_backup_sizes_readers_series_carry_its_job_and_the_sources_namespace(applied: Run) -> None:
+    """vmagent scrapes the reader's pods, and each claim's size is read under `backup_sizes.JOB` in the claim's namespace.
+
+    The scrape selects the pods the Deployment runs, on the container's port,
+    and keeps the namespace the reader serves, the source's, over the
+    monitoring namespace its pod runs in, whatever the scrape is named.
+    """
+    (scrape,) = [
+        it
+        for it in applied.monitor.of_type(VM_POD_SCRAPE)
+        if it.inputs['spec']['selector']['matchLabels'] == dict(backup_sizes.LABELS)
+    ]
+    pod = _backup_sizes(applied)['spec']['template']
+    ports = {it['name'] for it in _backup_sizes_container(applied)['ports']}
+    sample = {'__name__': rules.CLAIM_FILES, 'namespace': 'golinks', 'class': 'standard', 'repository': 'data'}
+
+    assert scrape.inputs['spec']['selector']['matchLabels'].items() <= pod['metadata']['labels'].items()
+    for name in (scrape.name, 'another-name'):
+        written = [
+            scraped[1]
+            for endpoint in scrape.inputs['spec']['podMetricsEndpoints']
+            if (scraped := _pod_scraped(endpoint, name, 'worker', sample)) is not None and scraped[1] is not None
+        ]
+        assert {endpoint['port'] for endpoint in scrape.inputs['spec']['podMetricsEndpoints']} <= ports
+        assert [(series['job'], series['namespace']) for series in written] == [(backup_sizes.JOB, 'golinks')], name
+
+
+def test_the_backup_sizes_reader_reads_the_sources_kube_state_metrics_reads_and_nothing_else(applied: Run) -> None:
+    """Its account's one grant reads `ReplicationSource` objects, without a verb that writes, and is bound to the account its pod runs as."""
+    source = custom_resources.REPLICATION_SOURCE
+    pod = _backup_sizes(applied)['spec']['template']['spec']
+    namespace = _backup_sizes(applied)['metadata']['namespace']
+    (role,) = [
+        it.inputs for it in applied.monitor.of_type(CLUSTER_ROLE) if it.inputs['metadata']['name'] == backup_sizes.NAME
+    ]
+    (binding,) = [
+        it.inputs
+        for it in applied.monitor.of_type(CLUSTER_ROLE_BINDING)
+        if it.inputs['roleRef']['name'] == role['metadata']['name']
+    ]
+
+    for rule in role['rules']:
+        assert (rule['apiGroups'], rule['resources']) == ([source.group], [source.plural])
+        assert set(rule['verbs']) <= {'get', 'list', 'watch'}
+    assert binding['subjects'] == [
+        {'kind': 'ServiceAccount', 'name': pod['serviceAccountName'], 'namespace': namespace}
+    ]
+
+
+def test_the_backup_sizes_reader_admits_the_scraper_at_its_port_and_reaches_the_api_server_alone(applied: Run) -> None:
+    """Its policy selects its pods, admits vmagent's at the container's port, and lets them out to the API server's port only."""
+    (policy,) = [
+        it.inputs for it in applied.monitor.of_type(POLICY) if it.inputs['metadata']['name'] == backup_sizes.NAME
+    ]
+    spec = policy['spec']
+    pod = _backup_sizes(applied)['spec']['template']
+    (port,) = _backup_sizes_container(applied)['ports']
+    scraper = conventions.SCRAPER
+
+    assert spec['endpointSelector']['matchLabels'].items() <= pod['metadata']['labels'].items()
+    assert spec['enableDefaultDeny'] == {'ingress': True, 'egress': True}
+    (ingress,) = spec['ingress']
+    assert ingress['fromEndpoints'] == [
+        {'matchLabels': {**scraper.labels, 'k8s:io.kubernetes.pod.namespace': scraper.namespace}}
+    ]
+    assert ingress['toPorts'] == [{'ports': [{'port': str(int(port['containerPort'])), 'protocol': 'TCP'}]}]
+    (egress,) = spec['egress']
+    assert egress['toEntities'] == ['kube-apiserver']
+    assert egress['toPorts'] == [{'ports': [{'port': str(conventions.MANAGEMENT_PORTS.kubernetes), 'protocol': 'TCP'}]}]
 
 
 def test_every_rules_playbook_url_is_its_playbooks_document_on_the_forge(applied: Run, wired: Recorder) -> None:

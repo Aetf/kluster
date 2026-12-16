@@ -85,7 +85,7 @@ wave's gate judges them (cluster/migration.md §0 rule 6).
 | Interactive | a person waiting on a page, a sign-in or an app | the route answers at the front door without a spell of errors longer than 10 minutes, and without a second spell within 2 hours; a route of single requests and answers also answers within 1 s at the 99th percentile over 5 minutes, but for a spell past it of at most 10 minutes, at most once in any 2 hours |
 | Retrying client | a device or a server that retries on its own | reachable within its retry interval: no loss longer than an hour |
 | Scored by a third party | the network that scores the client | time online, with no outage longer than about an hour, and the network's test of its port answered while online |
-| Durability and freshness | a restore, and the person who needs one | a backup no older than its period allows, and a restore that works: the backup-freshness and scheduled-job families' bounds, a backup stale at one and a half periods (cluster/storage.md §5) |
+| Durability and freshness | a restore, and the person who needs one | a backup no older than its period allows, a copy that holds what its claim held, and a restore that works: the backup-freshness and scheduled-job families' bounds, a backup stale at one and a half periods (cluster/storage.md §5), and the backup-size family's, a copy under half of every non-empty size its claim had in the month before (operations.md §12.1) |
 | Mail | a person waiting for a message | an accepted message reaches its recipient within 5 minutes |
 | Alerting | the operator | an urgent alert reaches the phone within minutes |
 
@@ -348,7 +348,20 @@ per-app number:
     source's creation stands for it where the source has never synced.
     Its class is the label `claim` puts on the source
     (`conventions.RETENTION_LABEL`), since VolSync's own metrics carry
-    neither, so a new claim is covered with nothing added. Restore drills are designed as unattended automations —
+    neither, so a new claim is covered with nothing added.
+-   **Size is monitored centrally too**: one family over the size each
+    source's mover read at its last sync, the files and bytes of
+    restic's summary of the copy, or zero where the mover found the
+    claim empty, which the backup-sizes reader in `monitoring` reads
+    off each source's status, since VolSync publishes no copy's size
+    (`kluster.components.monitoring.backup_sizes`). A copy whose size,
+    in files or in bytes, is under half of every non-empty size its
+    claim had in the month before is a finding, held while the claim
+    stays under half of that month's largest (operations.md §12.1). The
+    reader reads every source carrying the retention label, under the
+    claim's repository, its base name, so a new claim is covered with
+    nothing added, and its history runs across the claim's generations.
+    Restore drills are designed as unattended automations —
     the weekly spot-restore of each backed claim, which `claim` emits,
     among them — because a backup that
     hasn't restored recently is assumed broken; each drill, and how to
