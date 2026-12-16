@@ -1522,8 +1522,11 @@ All decided behavior from architecture.md §3, expressed as config:
 -   No application's backup schedules — VolSync `ReplicationSource`s
     are declared beside their claims in `apps` by `claim` and the
     retention classes, each with its repository Secret (workloads.md
-    §3); this stack installs the controller and the backup-freshness
-    vmalert rule family. The platform's own backups are this stack's:
+    §3); this stack installs the controller, the backup-freshness
+    vmalert rule family, and the backup-size family with the reader it
+    reads, the backup-sizes reader in `monitoring`, which reads each
+    source's size at its last sync off its status
+    (`components/monitoring/backup_sizes.py`). The platform's own backups are this stack's:
     the metrics stores' (§1 item 6) and etcd's (§1 item 9).
 -   No DNS records (declarative/dns.md) but those of its own route
     rows that publish a name (first bullet), and none while it holds no

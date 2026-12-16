@@ -2893,7 +2893,7 @@ reads it from outside.
 | --- | --- | --- | --- |
 | etcd snapshot, hourly | The cluster: `siderolabs/talos-backup` as a CronJob in `etcd-backup`, a free pod (storage.md §5) | A certificate Talos issues for `os:etcd:backup` and renews itself; the `etcd` writer key, sealed | The family's rules (§7.1), then the cluster's check-in |
 | Age of the newest object under `etcd/` | No job of its own: the snapshot job's stale rule stands in for it, since a run that succeeded is an object uploaded, and the daily restore-verify reads the newest object's age off the bucket as a second, independent reading | None | The snapshot job's rules, and the restore-verify's (§7.2) |
-| VolSync backups, one `ReplicationSource` per backed claim | The cluster: VolSync's own schedule, the claim's retention class (`conventions.backup.RETENTION_CLASSES`, storage.md §5) | The namespace's writer key and each repository's password, sealed | The backup-freshness family (declarative/workloads.md §3), then the cluster's check-in |
+| VolSync backups, one `ReplicationSource` per backed claim | The cluster: VolSync's own schedule, the claim's retention class (`conventions.backup.RETENTION_CLASSES`, storage.md §5) | The namespace's writer key and each repository's password, sealed | The backup-freshness family, and the backup-size family over the size each source's mover read at its last sync (§12.1, declarative/workloads.md §3), then the cluster's check-in |
 | CNPG barman backups, per database cluster | The cluster: the operator's own schedule, its retention class's, beside continuous WAL archiving (storage.md §5) | The namespace's writer key, sealed | The backup-freshness family, which reads each database's last successful base backup, as kube-state-metrics publishes it off the database's `ObjectStore` under its retention class (`components.monitoring.custom_resources`), and the store's creation where it holds none; then the cluster's check-in |
 | cert-manager's renewal of each certificate it issues, at its renewal time: two thirds of the way through the leaf's life, or `renewBefore` ahead of its expiry where the certificate sets one | The cluster: cert-manager's own controller, which renews every `Certificate` whatever declares it (declarative/cluster-infra.md §1, item 4) | For the `letsencrypt` issuer, the DNS-01 token, sealed, and the ACME account key, which cert-manager generates into a Secret of its own; none for an issuer of a chart's own | `CertificateRenewalOverdue` (§14.1), which reads each certificate's renewal time and `Ready` condition as kube-state-metrics publishes them off the `Certificate` (`components.monitoring.custom_resources`); then the cluster's check-in |
 | The metrics stores' backups, hourly | The cluster: a CronJob per store, in `monitoring` (storage.md §5) | The `vm` writer key, sealed | The family's rules (§6.2), then the cluster's check-in |
@@ -3322,7 +3322,7 @@ own document, which
 | §10.3 here, an entry each | `PortalServerErrors`; `PortalSignInFailures`; `PortalSecondFactorFailed` |
 | §10.4 here, an entry each | `HathOffline`; `HathStartFailed`; `HathServerUnreachable`; `HathNoTraffic` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
-| §12.1 here | `VolumeSpotRestoreStale`, `VolumeSpotRestoreFailed` |
+| §12.1 here, an entry each | `BackupShrunk`; `BackupSizeUnread`; `VolumeSpotRestoreStale`, `VolumeSpotRestoreFailed` |
 | §13.1 here | `ContainerRestartLoop` |
 | §13.2 here | `ContainerOomKilled` |
 | §13.3 here | `WorkloadShort` |
@@ -3353,7 +3353,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
-| The volumes (a spot-restore that failed, found a copy torn, or went stale) | §12 here |
+| The volumes (a copy far smaller than the copies before it, or one whose size went unread; a spot-restore that failed, found a copy torn, or went stale) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
@@ -3791,9 +3791,10 @@ nothing the program declares holds those claims. In Grafana's Explore,
 each one `scrape_jobs` names among them; and each of
 `count by (job) ({__name__=~"kube_.+", __name__!~"kube_apiserver_.+"})`,
 `count by (job) ({__name__=~"alertmanager_.+"})`,
-`count by (job) ({__name__=~"vmagent_.+"})` and
-`count by (job) (vm_rows_ignored_total)` lists the jobs `scrape_jobs`
-claims for it and no other. A job that answers and is not claimed is
+`count by (job) ({__name__=~"vmagent_.+"})`,
+`count by (job) (vm_rows_ignored_total)` and
+`count by (job) ({__name__=~"backup_claim_.+"})` lists the jobs
+`scrape_jobs` claims for it and no other. A job that answers and is not claimed is
 one whose stopping would silence a rule: its claim goes into
 `scrape_jobs` in the pull request that brings the change.
 
@@ -5251,19 +5252,82 @@ start until this is answered.
 
 ## 12. The volumes' playbooks
 
-What to do when a backed claim's spot-restore reports on itself. A
-backed claim is declared through `claim` on the application base under
-a retention class (`kluster.components.apps.storage`,
+What to do when a backed claim's copies read far smaller than the copies
+before them, when their size goes unread, or when its spot-restore
+reports on itself. A backed claim is declared through `claim` on the
+application base under a retention class
+(`kluster.components.apps.storage`,
 [declarative/workloads.md](declarative/workloads.md) §3), in its
 application's namespace: the claim, its restic source, its repository
 at `volsync/<namespace>/<name>` in the backup bucket
 ([cluster/storage.md](cluster/storage.md) §5), the repository's Secret
 `<name>`, and its drill, the CronJob `<name>-spot-restore` in the same
-namespace, which declares the claim's embedded databases. The commands
-below run from the root of the checkout, with `<namespace>` and `<name>`
-the claim's namespace and base name.
+namespace, which declares the claim's embedded databases. Its backup is
+watched by two families: its freshness, `BackupStale`
+([cluster/storage.md](cluster/storage.md) §5), and the size its source's
+mover read at each sync, which the backup-sizes reader in `monitoring`
+serves under the claim's namespace and repository, its base name
+(`kluster.components.monitoring.backup_sizes`). The commands below run
+from the root of the checkout, with `<namespace>` and `<name>` the
+claim's namespace and base name.
 
-### 12.1 A volume's spot-restore failed or is stale
+### 12.1 A volume's copies, their size and their spot-restore
+
+**Trigger: `BackupShrunk`**, `routine`, one rule per retention class,
+one alert per claim, by its namespace and repository: a sync whose
+size, in files or in bytes, is under half of every non-empty size the
+claim had in the 31 days before the class's last period. It fires at
+that sync, and holds while the claim stays under half of the largest
+size of that window. Its reading is the size at the last sync, and the
+low and the high of the window, in files and bytes. A claim at zero at
+every sync never fires: it has no non-empty size to fall from.
+
+1.  **Read the sync.** The alert's repository is its source's
+    `.spec.restic.repository`:
+    `mise x -- kubectl -n <namespace> get replicationsource -o custom-columns=NAME:.metadata.name,REPOSITORY:.spec.restic.repository`
+    names the source, and
+    `mise x -- kubectl -n <namespace> get replicationsource <source> -o jsonpath='{.status.latestMoverStatus.logs}'`
+    prints its `processed` line, or the empty-claim line,
+    `Directory is empty skipping backup`.
+2.  **Which case:**
+    -   **The claim was emptied or started afresh**: a rebuild, a
+        node's loss, a claim made again. Hold the source now, as §3.8
+        step 1 does, so no further copy pushes a real one out. Then
+        restore by §3.8. The deadline is §3.8's, counted from the
+        first shrunk sync, which the alert's start is.
+    -   **A deletion that was meant**: the application's own
+        retention, an upgrade that rewrote its store in another form,
+        or its user. Confirm it with the application, then silence the
+        alert until the copies from before the fall leave the window.
+    -   **The application writes somewhere other than its claim**,
+        because its configuration moved its data path. Repair its
+        component.
+3.  **Done when** the alert resolves: a sync at half of the window's
+    largest size or above, or the window passed.
+
+**Trigger: `BackupSizeUnread`**, `routine`, one alert per claim, by its
+namespace and repository: the claim's last sync succeeded, and its
+source's status holds neither line the reader reads, restic's
+`processed` line or the mover's empty-claim line. Read the status as
+`BackupShrunk`'s step 1 does. What has been behind it:
+
+-   **A log VolSync could not read.** Where the mover's pod is gone, or
+    its log does not read, VolSync records the sync as `Successful`
+    with an empty log. The size is lost for that sync alone, and the
+    alert resolves at the next sync, which is a week under `BULKY`.
+-   **A log cut short.** The status keeps the tail of VolSync's filter of
+    the log, the last `MOVER_LOG_MAX_BYTES` of it, 1024 by default, cut
+    from the front, which a copy's kept lines do not fill. A status whose
+    log starts mid-line and holds no `processed` line is one cut there.
+-   **A release that moved a line.** A release of VolSync that moved its
+    filter, or of restic that moved its summary: repair the reader
+    (`kluster.components.monitoring.backup_size_reader`), whose
+    tripwire, `tests/test_backup_sizes.py`, reads the pinned mover's
+    script's output.
+-   **VolSync publishing the size itself**, which is the reader's
+    removal condition (`kluster.components.monitoring.backup_sizes`).
+
+Done when a sync's size is read and the alert resolves.
 
 **Trigger: `VolumeSpotRestoreStale` and `VolumeSpotRestoreFailed`**,
 the scheduled-job family's two alerts on the drill's CronJob, which the

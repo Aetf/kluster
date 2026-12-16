@@ -58,6 +58,24 @@ read on the dashboard when an objective's alert sends someone there
 whether each member has a leader, urgent where too few have one to make a
 quorum.
 
+**Every backed claim's copies are watched by their size as well as by their
+freshness** (`BACKUP_SIZE_GROUP`), over the size the backup-sizes reader
+serves for each claim's last sync (`components.monitoring.backup_sizes`),
+by the claim's namespace and repository, which every generation of the claim
+shares. `BackupShrunk`, one rule per retention class beside `BackupStale`,
+fires at a sync whose size, in files or in bytes, is under `SHRUNK_FACTOR` of
+every non-empty size the claim had in `SIZE_WINDOW` before the class's last
+period, and holds while the claim stays under that factor of the largest size
+of that window: it resolves at a sync at least that large again, or once
+every size from before the fall has left the window. A claim at zero at
+every sync has no non-empty size to fall from, and never fires. Whether the
+alert holds is history, so two recording rules per class keep it: the last
+time the claim's sync read as shrunk (`SHRUNK_AT`), and the last time it read
+at the factor of the window's largest or above (`RESTORED_AT`); the alert
+holds while the first is the later of the two within the window.
+`BackupSizeUnread` fires where a sync succeeded and the reader read no size
+off it. Both are `routine`, and their playbook is operations.md §12.1.
+
 **Every CronJob a stack program declares is watched by the scheduled-job
 family**: its `ScheduledJob` gives a *stale* alert (`stale`) and a *failed*
 one (`failed`), together `scheduled_job_rules`, read off kube-state-metrics'
@@ -147,12 +165,12 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from kluster import conventions
-from kluster.components.monitoring import issues, logs
+from kluster.components.monitoring import backup_size_reader, issues, logs, stores
 from kluster.conventions import schedule
 from kluster.conventions.alert import Playbook, Tier
 from kluster.conventions.schedule import ScheduledJob
@@ -170,6 +188,9 @@ from kluster.lib.monitoring.selectors import JOB_LABEL, selectors
 
 __all__ = (
     'ALERT_GROUPS',
+    'BACKUP_SIZE_GROUP',
+    'BACKUP_SIZE_RULES',
+    'BACKUP_SIZE_UNREAD',
     'BACKUP_SOURCE_CREATED',
     'BACKUP_SYNC_TIME',
     'BASE_BACKUP_STORE_CREATED',
@@ -180,6 +201,9 @@ __all__ = (
     'CERTIFICATE_RENEWAL_GRACE',
     'CERTIFICATE_RENEWAL_OVERDUE',
     'CERTIFICATE_RENEWAL_TIME',
+    'CLAIM_BYTES',
+    'CLAIM_FILES',
+    'CLAIM_UNREAD',
     'CLASS_LABEL',
     'HEARTBEAT',
     'HEARTBEAT_REPEAT',
@@ -192,8 +216,12 @@ __all__ = (
     'LOGS_DROPPED',
     'PLAYBOOK_URL_ANNOTATION',
     'READING_GROUPS',
+    'RESTORED_AT',
     'SCRAPER_DOWN',
     'SERVER_LABEL',
+    'SHRUNK_AT',
+    'SHRUNK_FACTOR',
+    'SIZE_WINDOW',
     'SLO_ALERTS',
     'TIER_LABEL',
     'AlertRule',
@@ -750,6 +778,192 @@ def _freshness(retention: conventions.RetentionClass) -> AlertRule:
     )
 
 
+# -- The size of each backed claim's copies -------------------------------------
+
+#: The fraction of a claim's sizes in the window that a sync falling under
+#: raises `BackupShrunk`: the family's one constant, as `max_age`'s three
+#: halves is the freshness family's. Every bound it scales is the claim's own
+#: reading.
+SHRUNK_FACTOR = 0.5
+
+#: How far back a claim's sizes are compared: the recent store's retention,
+#: the history vmalert reads, which reaches past each class's finest tier of
+#: copies.
+SIZE_WINDOW = stores.RECENT_RETENTION
+
+#: The step a window of sizes is read at. A size holds from one sync to the
+#: next, a period of at least a day, so an hour's step reads every sync's.
+_SIZE_STEP = dt.timedelta(hours=1)
+
+#: The two quantities a claim's size is read in, by the series the reader
+#: serves each under, and the unread marker beside them.
+CLAIM_FILES = backup_size_reader.FILES
+CLAIM_BYTES = backup_size_reader.BYTES
+CLAIM_UNREAD = backup_size_reader.UNREAD
+
+#: The labels a claim's alerts keep: the namespace and the repository, the
+#: claim's base name, which its copies are kept under across its generations.
+_CLAIM = 'namespace, repository'
+
+#: The records of when each claim last read as shrunk, and as restored, one
+#: series per claim and class, whose value is the evaluation's time.
+SHRUNK_AT = 'backup_claim:shrunk_at'
+RESTORED_AT = 'backup_claim:restored_at'
+
+#: The group the family's rules are declared in.
+BACKUP_SIZE_GROUP = 'backup-sizes'
+
+#: The family's playbook.
+_SIZE_PLAYBOOK = Playbook('docs/operations.md', '12.1')
+
+#: A claim, by the labels its alerts keep.
+_CLAIM_SUBJECT = '{{ $labels.namespace }}/{{ $labels.repository }}'
+
+
+def _of_class(metric: str, retention: conventions.RetentionClass, scope: str = '') -> str:
+    return f'{metric}{{{CLASS_LABEL}="{retention.name}"{scope}}}'
+
+
+#: The step the newest of a claim's sizes is read at (`_last`): how late a
+#: sync's size can be read, ten scrapes, against a period of a day or more.
+_LAST_STEP = dt.timedelta(minutes=5)
+
+
+def _last(metric: str, retention: conventions.RetentionClass, scope: str = '') -> str:
+    """A claim's size at its last sync: the newest sample of the claim within the class's `max_age`, so a failed sync leaves it.
+
+    The newest of the claim's samples, whichever pod of the reader served it:
+    each pod's series carries its target's `instance` and `pod`, since a
+    series is one target's, so a reader replaced leaves the old pod's last
+    sample beside the new one's for `max_age`. The claim's series are folded
+    into one at each step before the last of them is taken, so the old pod's
+    size is read only up to its last scrape, and a fall the new pod serves
+    is read at once.
+    """
+    selector = _of_class(metric, retention, scope)
+    folded = f'max by ({_CLAIM}, {CLASS_LABEL}) ({selector})'
+    return f'last_over_time(({folded})[{retention.max_age}:{conventions.duration(_LAST_STEP)}])'
+
+
+def _before(retention: conventions.RetentionClass) -> tuple[str, str]:
+    """The window before the class's last period, as a range and its offset: what a sync is compared with."""
+    return conventions.duration(SIZE_WINDOW - retention.period), conventions.duration(retention.period)
+
+
+def _low(metric: str, retention: conventions.RetentionClass, scope: str = '') -> str:
+    """The smallest non-empty size of the claim in the window before its last period."""
+    span, offset = _before(retention)
+    selector = _of_class(metric, retention, scope)
+    step = conventions.duration(_SIZE_STEP)
+    return f'min by ({_CLAIM}, {CLASS_LABEL}) (min_over_time(({selector} > 0)[{span}:{step}] offset {offset}))'
+
+
+def _high(metric: str, retention: conventions.RetentionClass, scope: str = '') -> str:
+    """The largest size of the claim in the window before its last period."""
+    span, offset = _before(retention)
+    selector = _of_class(metric, retention, scope)
+    return f'max by ({_CLAIM}, {CLASS_LABEL}) (max_over_time({selector}[{span}] offset {offset}))'
+
+
+def _shrunk(retention: conventions.RetentionClass) -> str:
+    """A claim whose last sync, in files or in bytes, is under the factor of its smallest non-empty size before."""
+    return ' or '.join(
+        f'({_last(metric, retention)} < {SHRUNK_FACTOR} * {_low(metric, retention)})'
+        for metric in (CLAIM_FILES, CLAIM_BYTES)
+    )
+
+
+def _restored(retention: conventions.RetentionClass) -> str:
+    """A claim whose last sync, in files and in bytes, is at the factor of its largest size before or above."""
+    return ' and '.join(
+        f'({_last(metric, retention)} >= {SHRUNK_FACTOR} * {_high(metric, retention)})'
+        for metric in (CLAIM_FILES, CLAIM_BYTES)
+    )
+
+
+def _when(condition: str) -> str:
+    """The evaluation's time, for each series of `condition`."""
+    return f'({condition}) * 0 + time()'
+
+
+#: The labels of the alert's claim, as a query over the reading's series spells them.
+_CLAIM_SCOPE = ', namespace=%q, repository=%q'
+
+
+def _rendered(expr: str, form: str) -> str:
+    """A template that renders the one value `expr` returns for the alert's claim in `form`, and nothing where it returns none."""
+    return (
+        f'{{{{ with query (printf `{expr}` $labels.namespace $labels.repository) }}}}'
+        f'{{{{ . | first | value | {form} }}}}{{{{ end }}}}'
+    )
+
+
+def _shrunk_reading(retention: conventions.RetentionClass) -> str:
+    """The claim's size at its last sync, and the low and the high of the window before, in files and in bytes."""
+    # vmalert's `humanize1024` writes a KiB as `ki`; the reading writes a unit
+    # as restic does, `13.745 KiB`, apart from its number by a space.
+    files, data = (
+        'printf "%.0f"',
+        'humanize1024 | reReplaceAll "ki$" "Ki" | reReplaceAll "^([^A-Za-z]*)(.*)$" "$1 ${2}B"',
+    )
+
+    def at(build: Callable[[str, conventions.RetentionClass, str], str], metric: str, form: str) -> str:
+        return _rendered(build(metric, retention, _CLAIM_SCOPE), form)
+
+    return (
+        f'{at(_last, CLAIM_FILES, files)} files, {at(_last, CLAIM_BYTES, data)} at its last sync; '
+        f'{at(_low, CLAIM_FILES, files)} to {at(_high, CLAIM_FILES, files)} files, '
+        f'{at(_low, CLAIM_BYTES, data)} to {at(_high, CLAIM_BYTES, data)} in the {SIZE_WINDOW.days} days before'
+    )
+
+
+def _shrunk_rule(retention: conventions.RetentionClass) -> AlertRule:
+    """`BackupShrunk` for one retention class: a claim shrunk at a sync within the window, and not restored since."""
+    window = conventions.duration(SIZE_WINDOW)
+    shrunk = f'max by ({_CLAIM}) (max_over_time({_of_class(SHRUNK_AT, retention)}[{window}]))'
+    restored = f'max by ({_CLAIM}) (max_over_time({_of_class(RESTORED_AT, retention)}[{window}]))'
+    return AlertRule(
+        alert='BackupShrunk',
+        expr=f'({shrunk} > {restored}) or ({shrunk} unless {restored})',
+        tier=Tier.ROUTINE,
+        subject=_CLAIM_SUBJECT,
+        state='fell far below its copies before',
+        reading=_shrunk_reading(retention),
+        playbook=_SIZE_PLAYBOOK,
+        labels={CLASS_LABEL: retention.name},
+    )
+
+
+#: A sync that succeeded and whose status holds neither line the reader reads
+#: (operations.md §12.1 lists what that has been). The marker is read through
+#: the bridge, so a gap in the reader's series as short as a restart's, a
+#: listing that failed or a rollout, leaves the alert where it was, and the
+#: two pods' series of a claim across one read as one.
+BACKUP_SIZE_UNREAD = AlertRule(
+    alert='BackupSizeUnread',
+    expr=f'max by ({_CLAIM}) ({bridged(CLAIM_UNREAD)}) > 0',
+    tier=Tier.ROUTINE,
+    subject=_CLAIM_SUBJECT,
+    state="its last sync's size is unread",
+    reading=None,
+    playbook=_SIZE_PLAYBOOK,
+)
+
+#: The family's rules: each class's records ahead of its alert, then the unread alert.
+BACKUP_SIZE_RULES: tuple[AlertRule | RecordingRule, ...] = (
+    *(
+        rule
+        for retention in conventions.RETENTION_CLASSES
+        for rule in (
+            RecordingRule(SHRUNK_AT, _when(_shrunk(retention))),
+            RecordingRule(RESTORED_AT, _when(_restored(retention))),
+            _shrunk_rule(retention),
+        )
+    ),
+    BACKUP_SIZE_UNREAD,
+)
+
+
 #: The labels kube-state-metrics publishes a CronJob's series under, which a
 #: job's alerts keep: they tell apart two jobs whose alerts share a name.
 _JOB_LABELS = 'namespace, cronjob'
@@ -1025,6 +1239,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
         ),
     ),
     RuleGroup('backup-freshness', tuple(_freshness(retention) for retention in conventions.RETENTION_CLASSES)),
+    RuleGroup(BACKUP_SIZE_GROUP, BACKUP_SIZE_RULES),
     RuleGroup('certificates', (CERTIFICATE_RENEWAL_OVERDUE,)),
     RuleGroup(
         'metrics-store',
@@ -1159,8 +1374,20 @@ IMPORTED = f'({"|".join(conventions.OCI_PULLED_METRICS)})_.+'
 
 
 def recorded(groups: Sequence[RuleGroup]) -> dict[str, str]:
-    """Each series the groups' recording rules write, and the expression each is written from."""
-    return {rule.record: rule.expr for group in groups for rule in group.rules if isinstance(rule, RecordingRule)}
+    """Each series the groups' recording rules write, and the expression it is written from.
+
+    A series several rules write, each under labels of its own, is written
+    from all of their expressions, joined by `or`.
+    """
+    found: dict[str, list[str]] = {}
+    for group in groups:
+        for rule in group.rules:
+            if isinstance(rule, RecordingRule):
+                found.setdefault(rule.record, []).append(rule.expr)
+    return {
+        record: ' or '.join(f'({expr})' if len(exprs) > 1 else expr for expr in exprs)
+        for record, exprs in found.items()
+    }
 
 
 def inputs(expr: str, jobs: Sequence[ScrapeJob], records: Mapping[str, str] = MappingProxyType({})) -> frozenset[str]:

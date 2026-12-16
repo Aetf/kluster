@@ -255,6 +255,7 @@ async def main() -> None:
         github_alerts_key=sealed_ciphertext(conventions.sealed.GITHUB_ALERTS_KEY, sealed),
         issue_receiver_image=versions.image['issue-receiver'],
         github_sdk_image=versions.image['github-sdk'],
+        backup_sizes_image=versions.image['backup-sizes'],
         kubeconfig_expiry=kubeconfig_expiry,
         writer_key=sealed_ciphertext(
             conventions.sealed.writer_key(conventions.MONITORING_NAMESPACE, conventions.BackupFamily.VM), sealed
