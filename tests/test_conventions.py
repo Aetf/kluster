@@ -2378,13 +2378,14 @@ def _jobs_an_alert_reads(findings: list[str]) -> dict[str, dict[str, object]]:
     `<caller>: <job> -> <file>: <job>`. A job that calls another repository's
     workflow cannot be read here, and is a finding by name. The alerting job
     is not followed: it is the alert, and the producer it calls is no job an
-    alert reads.
+    alert reads. Nor is any other job that calls the producer, which writes
+    an alert of its own rather than doing work an alert reports on.
     """
     jobs: dict[str, dict[str, object]] = {}
 
     def read(prefix: str, workflow_jobs_by_name: dict[str, dict[str, object]], alerting: str | None) -> None:
         for job_name, job in workflow_jobs_by_name.items():
-            if job_name == alerting:
+            if job_name == alerting or job.get('uses') == PRODUCER_USES:
                 continue
             where = f'{prefix}{job_name}'
             if 'uses' not in job:
@@ -2464,7 +2465,7 @@ def test_every_step_of_a_job_an_alert_reads_is_bounded_inside_its_job() -> None:
     up_steps = [mapping(step, 'a step') for step in cast('list[object]', jobs['deploy.yml: up-physical']['steps'])]
     assert [step for step in up_steps if step.get('name') == 'Up'], 'deploy.yml: up-physical has no `Up` step'
     # The alerting job is the alert, not a job it reads, and the producer it
-    # calls is not followed.
+    # and every other caller call is not followed.
     assert not [where for where in jobs if 'alert.yml' in where], 'the producer was read as a job an alert reads'
 
     counted = 0

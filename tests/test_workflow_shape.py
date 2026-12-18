@@ -96,7 +96,8 @@ from workflow_files import (
 from kluster import conventions
 from kluster.components.overlay.flow_rules import SSH_PORT
 from kluster.conventions import forge
-from kluster.lib import stack_environment
+from kluster.lib import stack_environment, versions
+from kluster.scripts import kubernetes_upgrade
 from kluster.scripts.credentials import slots
 from kluster.scripts.stack_plan import cli as stack_plan_cli
 
@@ -976,8 +977,10 @@ PROJECT_SCRIPTS = frozenset(tomllib.loads((ROOT / 'pyproject.toml').read_text())
 #: runs `pulumi refresh` with the arguments it is given and targets of its own
 #: (`kluster.scripts.refresh_before_update`), `state-backend` prints
 #: pins, `typecheck` runs `basedpyright`, `prose` runs the prose checker,
-#: and `interpreter`, `appliance-image`, `ltex-config` and `ci-bundle` print
-#: or write what they read and run nothing.
+#: `kubernetes-upgrade` reads `physical`'s outputs with `pulumi stack output`
+#: and runs no program (`kluster.scripts.kubernetes_upgrade`), and
+#: `interpreter`, `appliance-image`, `ltex-config` and `ci-bundle` print or
+#: write what they read and run nothing.
 SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'stack-plan': 'preview',
     'stack-up': 'up',
@@ -989,6 +992,7 @@ SCRIPT_SUBCOMMANDS: Mapping[str, str | None] = {
     'ltex-config': None,
     'prose': None,
     'ci-bundle': None,
+    'kubernetes-upgrade': None,
 }
 
 
@@ -1174,15 +1178,33 @@ PLAN_STEP_TIMEOUT = 20
 VERDICT = 'needs.plan-physical.outputs.verdict'
 
 
-def _plan_step() -> dict[str, object]:
-    """`deploy.yml`'s `plan-physical` step whose verdict the job hands on."""
+def _plan_physical_steps() -> list[dict[str, object]]:
     jobs = workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))
-    job = jobs['plan-physical']
-    outputs = mapping(job.get('outputs'), 'deploy.yml plan-physical outputs:')
-    reference = re.fullmatch(r'\$\{\{\s*steps\.([\w-]+)\.outputs\.verdict\s*\}\}', str(outputs.get('verdict')))
+    return [mapping(step, 'a plan-physical step') for step in cast('list[object]', jobs['plan-physical'].get('steps'))]
+
+
+def _plan_step() -> dict[str, object]:
+    """`deploy.yml`'s `plan-physical` step that previews `physical` through `stack-plan`, and writes the preview's verdict."""
+    where = f'{github_name(DEPLOY)}: plan-physical'
+    (step,) = [
+        step
+        for step in _plan_physical_steps()
+        if any(command.script == 'stack-plan' for command in _step_pulumi_commands(step, where))
+    ]
+    return step
+
+
+#: A step output as an expression reads it.
+STEP_OUTPUT = re.compile(r'^\$\{\{\s*steps\.([\w-]+)\.outputs\.([\w-]+)\s*\}\}$')
+
+
+def _reading_step() -> dict[str, object]:
+    """`deploy.yml`'s `plan-physical` step whose verdict the job hands on: the Kubernetes reading."""
+    jobs = workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))
+    outputs = mapping(jobs['plan-physical'].get('outputs'), 'deploy.yml plan-physical outputs:')
+    reference = STEP_OUTPUT.fullmatch(str(outputs.get('verdict')))
     assert reference, f'plan-physical outputs.verdict is not a step output: {outputs.get("verdict")!r}'
-    steps = [mapping(step, 'a plan-physical step') for step in cast('list[object]', job.get('steps'))]
-    (step,) = [step for step in steps if step.get('id') == reference.group(1)]
+    (step,) = [step for step in _plan_physical_steps() if step.get('id') == reference.group(1)]
     return step
 
 
@@ -1253,28 +1275,188 @@ def _waits_for_a_reviewer(routed: Mapping[str, str]) -> set[bool]:
     return {declared[environment].gated for environment in routed.values()}
 
 
+#: A stand-in for a CLI the reading step runs, `kubectl`, `talosctl` or
+#: `pulumi`: it prints the recording named for itself and the first of its
+#: arguments that names one, `<tool>.<argument>` in `RECORDED`.
+RECORDED_STAND_IN = """#!/bin/sh
+for word in "$@"; do
+  if [ -f "$RECORDED/$(basename "$0").$word" ]; then exec cat "$RECORDED/$(basename "$0").$word"; fi
+done
+echo "no recording answers $(basename "$0") $*" >&2
+exit 90
+"""
+
+
+#: The nodes of the recorded cluster, the control planes first, each with its address.
+RECORDED_NODES = {'cp-1': '10.0.0.11', 'cp-2': '10.0.0.12', 'cp-3': '10.0.0.13', 'worker-1': '10.0.0.21'}
+
+
+def _listed(items: list[dict[str, object]]) -> str:
+    """What `kubectl get … -o json` prints for a list of objects."""
+    return json.dumps({'apiVersion': 'v1', 'items': items, 'kind': 'List', 'metadata': {'resourceVersion': ''}})
+
+
+def _recorded_cluster(directory: Path, *, behind: bool) -> None:
+    """The recordings the reading step reads, for a cluster at the pin `Pulumi.yaml` holds, or one release behind it.
+
+    Each `kubectl` listing carries the fields of a `Node` and a `Pod` the
+    reading reads, as Kubernetes v1.36 serves them; `tests/test_kubernetes_upgrade.py`
+    says where each recording's form comes from. The pinned Talos release
+    defaults to the pin itself, so a cluster at it is at the pin.
+    """
+    pinned = versions.Versions(versions.read_project(ROOT / 'Pulumi.yaml'))
+    pin = kubernetes_upgrade.Release.parse(pinned.kubernetes)
+    running = str(kubernetes_upgrade.Release(pin.major, pin.minor - 1, 0) if behind else pin)
+    nodes: list[dict[str, object]] = [
+        {
+            'kind': 'Node',
+            'metadata': {
+                'name': name,
+                'labels': {kubernetes_upgrade.CONTROL_PLANE_LABEL: ''} if name.startswith('cp-') else {},
+            },
+            'status': {
+                'addresses': [{'address': address, 'type': 'InternalIP'}],
+                'conditions': [{'type': 'Ready', 'status': 'True'}],
+                'nodeInfo': {'kubeletVersion': running, 'osImage': f'Talos ({pinned.talos})'},
+            },
+        }
+        for name, address in RECORDED_NODES.items()
+    ]
+    pods: list[dict[str, object]] = [
+        {
+            'kind': 'Pod',
+            'metadata': {'name': f'{app}-{name}', 'namespace': 'kube-system', 'labels': {'k8s-app': app}},
+            'spec': {'nodeName': name, 'containers': [{'name': app, 'image': f'registry.k8s.io/{app}:{running}'}]},
+        }
+        for app in kubernetes_upgrade.CONTROL_PLANE
+        for name in RECORDED_NODES
+        if name.startswith('cp-')
+    ]
+    names = conventions.PHYSICAL_OUTPUTS
+    directory.mkdir(parents=True)
+    recordings = {
+        'kubectl.nodes': _listed(nodes),
+        'kubectl.pods': _listed(pods),
+        'kubectl.diff': '',
+        'talosctl.images': f'registry.k8s.io/kube-apiserver:{pin}\n',
+        'talosctl.manifests': '',
+        'pulumi.output': json.dumps(
+            {
+                names.kubeconfig: 'apiVersion: v1\nkind: Config\n',
+                names.talosconfig: 'context: kluster\n',
+                names.kubernetes_version: str(pin),
+            }
+        ),
+    }
+    for name, text in recordings.items():
+        _ = (directory / name).write_text(text)
+
+
+def _run_plan_job(tmp_path: Path, answer: int, *, behind: bool) -> dict[str, str]:
+    """`plan-physical`'s preview and reading steps in turn, as written, with the preview answering `answer`.
+
+    The reading step takes the preview's outputs through the expressions in
+    its `env:`, its secrets as stand-in text, and runs its console script
+    against `RECORDED_STAND_IN` for each CLI. Returns what the job hands on.
+    """
+    code, output, preview = _run_plan_step_on_a_verdict(tmp_path / 'preview', answer)
+    assert code == 0, output
+    preview_id = _plan_step().get('id')
+    reading = _reading_step()
+    env: dict[str, str] = {}
+    for name, value in mapping(reading.get('env') or {}, 'the reading step env:').items():
+        reference = STEP_OUTPUT.fullmatch(str(value))
+        if reference is not None:
+            assert reference.group(1) == preview_id, f'{name} reads step {reference.group(1)!r}, not the preview'
+            env[name] = preview[reference.group(2)]
+        else:
+            env[name] = 'stand-in' if '${{' in str(value) else str(value)
+    uv = shutil.which('uv')
+    assert uv is not None
+    stand_ins = {
+        'mise': MISE_STAND_IN,
+        'uv': UV_RUNS_THE_PROJECTS_SCRIPT.format(
+            python=shlex.quote(sys.executable),
+            stack_up_released=STACK_UP_RELEASED,
+            scripts=' '.join(shlex.quote(script) for script in sorted(PROJECT_SCRIPTS)),
+            installed=shlex.quote(str(Path(sys.executable).parent)),
+            uv=shlex.quote(uv),
+        ),
+        'kubectl': RECORDED_STAND_IN,
+        'talosctl': RECORDED_STAND_IN,
+        'pulumi': RECORDED_STAND_IN,
+    }
+    job = tmp_path / 'reading'
+    _recorded_cluster(job / 'recorded', behind=behind)
+    bin_dir = _stand_ins_on_path(job, stand_ins)
+    outputs = job / 'outputs'
+    outputs.touch()
+    (job / 'runner').mkdir()
+    full = {
+        **env,
+        'HOME': str(tmp_path),
+        'PATH': f'{bin_dir}:{os.environ["PATH"]}',
+        'GITHUB_OUTPUT': str(outputs),
+        'RUNNER_TEMP': str(job / 'runner'),
+        'RECORDED': str(job / 'recorded'),
+    }
+    run = reading.get('run')
+    assert isinstance(run, str)
+    # A step that names no shell runs as `bash -e {0}` on a Linux runner.
+    done = process_sessions.run(['bash', '-e', '-c', run], cwd=job, env=full, text=True, timeout=ENGINE_COMMAND_TIMEOUT)
+    assert done.returncode == 0, done.stdout + done.stderr
+    # A value of one line is written `<name>=<value>`; the summary, which
+    # spans lines, under a delimiter, which this read steps over.
+    return dict(line.split('=', 1) for line in outputs.read_text().splitlines() if re.fullmatch(r'[\w-]+=.*', line))
+
+
 @pytest.mark.parametrize(
-    ('answer', 'reviewed'),
+    ('answer', 'behind', 'reviewed'),
     [
-        pytest.param(stack_plan_cli.NOTHING, set[bool](), id='nothing to write'),
-        pytest.param(stack_plan_cli.STEP, {True}, id='a resource step'),
-        pytest.param(stack_plan_cli.STATE_ONLY, {False}, id='state rewritten with no step'),
+        pytest.param(stack_plan_cli.NOTHING, False, set[bool](), id='nothing to write'),
+        pytest.param(stack_plan_cli.STEP, False, {True}, id='a resource step'),
+        pytest.param(stack_plan_cli.STATE_ONLY, False, {False}, id='state rewritten with no step'),
+        pytest.param(stack_plan_cli.NOTHING, True, {True}, id='nothing to write, Kubernetes behind its pin'),
+        pytest.param(stack_plan_cli.STATE_ONLY, True, {True}, id='state rewritten with no step, Kubernetes behind'),
     ],
 )
-def test_each_answer_of_the_plan_runs_the_apply_it_calls_for(tmp_path: Path, answer: int, reviewed: set[bool]) -> None:
+def test_each_answer_of_the_plan_runs_the_apply_it_calls_for(
+    tmp_path: Path, answer: int, behind: bool, reviewed: set[bool]
+) -> None:
     """Nothing to write skips both applies of `physical`; a resource step waits for the reviewer; state alone does not.
 
-    The plan step's verdict is read through the conditions of the jobs that
-    act on it, so a verdict no condition names, or one that two name, fails
-    here rather than skipping an apply or running two.
+    The job's verdict is the Kubernetes reading's, which is handed the
+    preview's: at the pin it is the preview's, and with the cluster behind
+    its pin it waits for the reviewer whatever the preview found, so a gap
+    never reaches the ungated apply. The verdict is read through the
+    conditions of the jobs that act on it, so a verdict no condition names,
+    or one that two name, fails here rather than skipping an apply or
+    running two.
     """
-    code, output, written = _run_plan_step_on_a_verdict(tmp_path, answer)
+    written = _run_plan_job(tmp_path, answer, behind=behind)
 
-    assert code == 0, output
-    assert set(written) == {'verdict'}, written
     routed = _routed(written['verdict'])
     assert len(routed) == len(reviewed), routed
     assert _waits_for_a_reviewer(routed) == reviewed, routed
+
+
+def test_the_upgrade_step_outlasts_the_bound_the_script_stops_upgrade_k8s_at() -> None:
+    """`kubernetes-upgrade apply` stops `upgrade-k8s` itself, so the report says where it stopped.
+
+    That holds only while the step's own bound fires later: a step killed at
+    its bound writes no report, and the issue hears nothing.
+    """
+    where = f'{github_name(DEPLOY)}: up-physical'
+    steps = [
+        mapping(step, f'{where} step')
+        for step in cast(
+            'list[object]', workflow_jobs(read_workflow(DEPLOY), github_name(DEPLOY))['up-physical']['steps']
+        )
+    ]
+    (step,) = [step for step in steps if 'kubernetes-upgrade apply' in str(step.get('run', ''))]
+    bound = step.get('timeout-minutes')
+    assert isinstance(bound, int)
+    assert bound * 60 > kubernetes_upgrade.UPGRADE_TIMEOUT
 
 
 @pytest.mark.parametrize('verdict', [stack_plan_cli.NO_ANSWER, 2, 255])

@@ -1358,8 +1358,10 @@ ROWS: dict[str, Row] = {
     'talos': Row(
         register='Talos machine secrets + talosconfig',
         source=StateRead(PHYSICAL_STACK, conventions.PHYSICAL_OUTPUTS.talosconfig),
-        # State alone: its readers are workstations, which read it there under
-        # `physical`'s passphrase. The etcd snapshot job is no reader of it:
+        # State alone: its readers are workstations, and the deploy chain's
+        # `plan-physical` and `up-physical` and the drift check's `physical`
+        # entry, each of which reads it there under `physical`'s passphrase
+        # (`kluster.scripts.kubernetes_upgrade`). The etcd snapshot job is no reader of it:
         # it speaks Talos with a certificate Talos issues it inside the
         # cluster (storage.md §5).
         targets=(Recorded('Pulumi state', f'{PHYSICAL_STACK}: the cluster PKI roots'),),

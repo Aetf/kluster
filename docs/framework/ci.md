@@ -356,20 +356,29 @@ PR      preview.yml:        changes ─→ preview (dns | k8s-base | apps)
 
 merge   deploy.yml:         plan-physical ──writes nothing──→ (both ups of physical skipped)
                                    ├── resource step ───────→ up-physical [gate]
+                                   │   or Kubernetes behind its pin
                                    └── state, no step ──────→ up-physical-state [guard]
                             ──→ up-dns ──any result──→ up-k8s-base ──needs──→ up-apps
                                    └──────────────── any result ─────────────────┘
+                            Kubernetes behind its pin ──→ kubernetes-issue
+                            up-physical's Kubernetes report ──→ kubernetes-report
+                              (both write the `kubernetes` issue through
+                               alert.yml — see the Kubernetes bullet)
                             any of them failed ──→ alert
 
 weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
                               (workflow_dispatch only, fired Mondays by
                                the ops repo's drift-trigger.yml as the
-                               trigger App — see the drift bullet)
+                               trigger App — see the drift bullet;
+                               physical's entry also reads Kubernetes
+                               against its pin)
                             any entry failed ──→ alert
 
         alert.yml:          write
                               (called, never triggered: it is the `alert`
-                               job above, and checks.yml's and images.yml's
+                               job above, and checks.yml's and images.yml's,
+                               and deploy.yml's kubernetes-issue and
+                               kubernetes-report
                                — see the alert-producer bullet)
 ```
 
@@ -546,14 +555,15 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
 
 -   **Every job that runs a stack's program sets up through one action,
     `stack-tools`.** A stack job — every job of `deploy.yml` but
-    `alert`, `preview`, `drift`, and the `prove` job of
+    those that call the alert producer, `preview`, `drift`, and the `prove` job of
     noop-automerge — reads its checkout, the
     `.github/actions/stack-tools` composite action, the state-backend
     action, its join where it joins, and then its own steps: the
     `pulumi` command it runs (`up-physical` runs two, the refresh before
     its update and the apply, and `up-physical-state` two, the guarding
-    plan and the apply), and, in a job that joined, the join's reading
-    again on failure. The composite holds what every such job needs on the runner before the
+    plan and the apply); in `plan-physical` and `up-physical`, the
+    Kubernetes reading (the Kubernetes bullet below); and, in a job that
+    joined, the join's reading again on failure. The composite holds what every such job needs on the runner before the
     program runs, in one place: mise at its pin (the installer bullet
     below), `uv sync --locked`, and the plugin install of the next
     bullet. `checks` and `sdk-regenerate` run no stack and set up on
@@ -606,6 +616,11 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     | a resource step | `up-physical` runs in the gated `physical` environment, and the whole chain waits for the approval (correct: downstream layers may depend on the physical change) |
     | state, with no resource step | `up-physical-state` applies it in `physical-plan`, unattended, and the chain proceeds |
 
+    Whatever the preview found, a cluster that runs a Kubernetes release
+    behind its pin is routed as a resource step is, to `up-physical`,
+    whose approval upgrades it before the apply (the Kubernetes bullet
+    below).
+
     **The approval gate guards every resource change of `physical`, not
     every apply of it.** A layer that can root the gateway changes
     nothing a provider holds before a human has read the plan; a
@@ -617,7 +632,8 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     `physical`'s credentials (the partitioning bullet below), so
     `up-physical-state` moves none.
     **A job skips an `up` only on a verdict that the `up` would write
-    nothing, and that verdict is `stack-plan`'s; the exit of
+    nothing, and that verdict is `stack-plan`'s, which the Kubernetes
+    reading after it only ever turns into `step`; the exit of
     `pulumi preview --expect-no-changes` counts steps, and an `up`
     writes more than steps.** An `up` whose preview plans no step still
     rewrites the state the program registers: a resource option on an
@@ -681,8 +697,10 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     own for each state-only change to `physical`, which previews and
     applies with no click.
     `tests/test_workflow_shape.py` runs the plan step against a
-    stand-in for the command for each outcome, and reads the jobs each
-    verdict runs through their conditions. It runs the plan step and
+    stand-in for the command for each outcome, then the Kubernetes
+    reading as written against a recorded cluster at its pin and one
+    behind it, and reads the jobs each verdict the job hands on runs
+    through their conditions. It runs the plan step and
     `up-physical-state`'s steps as written against the pinned CLI over
     a scratch stack: a `protect` set with no other change routes to
     `up-physical-state`, which writes it; a changed input routes to the
@@ -757,6 +775,64 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     earlier in its job, and `tests/test_refresh_before_update_engine.py`
     holds, against the pinned CLI, that the `up` after the command hands
     the provider's update what the refresh read.
+-   **The chain moves Kubernetes to its pin, on `up-physical`'s
+    approval.** `physical` renders `versions:kubernetes` into every
+    node's configuration, so `up-physical` is where a move of the pin
+    reaches the nodes, and `upgrade-k8s` runs there, ahead of the apply
+    (declarative/physical.md §2). The `kubernetes-upgrade` console
+    script (`kluster.scripts.kubernetes_upgrade`) reads the release each
+    control-plane component and each kubelet runs against the pin, and
+    each consumer acts on the row of operations.md §2.9's table it finds:
+    -   **`plan-physical`** runs it after the preview, as *Read
+        Kubernetes against its pin*, handed the preview's verdict. The
+        job's `verdict` is that step's: the preview's, except `step` for
+        a cluster behind its pin, or for a pin that moved while the API
+        server did not answer, whatever the preview found. A cluster
+        ahead of its pin fails the step and the job with no verdict.
+        The step writes nothing: the issue's account of what the
+        bootstrap manifests' re-apply changes is a `kubectl diff
+        --server-side`, a dry run on the server, and no `upgrade-k8s`
+        runs, because its `--dry-run` at Talos v1.13.9 applies each
+        control plane's configuration again (operations.md §2.9 says
+        where).
+    -   **`kubernetes-issue`** follows `plan-physical` where the reading
+        raises the issue, and writes it through the producer, keyed
+        `kubernetes`, with the step's summary as its details.
+    -   **`up-physical`** runs it first after the join, as *Upgrade
+        Kubernetes to its pin*, ahead of `refresh-before-update`. Behind,
+        with every node `Ready`, and every node's configuration read and
+        holding nothing staged, it runs `upgrade-k8s --to <pin>`, so the apply
+        after it writes no image. Ahead, or silent with the pin moved,
+        it fails the job before the apply; otherwise it does nothing.
+    -   **`kubernetes-report`** follows `up-physical`, whatever its
+        result, wherever the step wrote a report, and comments it on
+        the same issue through the producer.
+    -   **The drift check's `physical` entry** runs it after its
+        preview, whatever the preview found, and fails at every finding
+        but the pin.
+
+    **Credentials.** The step reads the kubeconfig and the talosconfig
+    out of `physical`'s state with the passphrase `physical-plan` and
+    `physical` already hold, writes each `0600` under the runner's
+    temporary directory and removes them when it ends; nothing is added
+    to either Environment. From `physical-plan`, which is ungated, the
+    talosconfig's `os:admin` role reaches every node's API, a reach that
+    Environment's passphrase already gives through `physical`'s state,
+    the cluster's roots among it. The logs are public, so every line the
+    script prints and every text it writes for the issue has each
+    address replaced, a node's by its name and any other by `<address>`.
+    **Bounds**, by the step-bound rule below: fifteen minutes for the
+    plan's step and the drift entry's, and an hour for `up-physical`'s,
+    derived from what `upgrade-k8s` waits on: each control-plane
+    component on each control plane, waiting on its pod, then each
+    node's kubelet, and a manifest wait of five minutes. The script
+    stops `upgrade-k8s` inside the step's bound, so a hung upgrade is
+    reported by where it stopped, and `tests/test_workflow_shape.py`
+    holds the step's bound above the script's.
+    `tests/test_kubernetes_upgrade.py` holds the table, the refusals, the
+    summary and the address filter over recorded `kubectl` and
+    `talosctl` output, and `tests/test_workflow_shape.py` runs the plan's
+    preview and its reading as written.
 -   **`up-k8s-base` and `up-apps` run after `up-dns`, whatever its
     result.** Both name `up-dns` among their `needs`; `up-k8s-base`
     keeps its condition on the physical gate and `up-apps` its condition
@@ -975,9 +1051,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     it calls, so those are jobs an alert reads, and a call they make is
     read through the same way. A call to another repository's workflow
     cannot be read here, and the test refuses one. The alerting job is
-    not followed: it is the alert, not a job one reads, so `alert.yml`'s
-    own job keeps its job bound alone, as do the pull-request-only
-    workflows. **Residual, accepted:** a hang outside every step — in
+    not followed, nor is any other job that calls the producer: each is
+    an alert, not a job one reads, so `alert.yml`'s own job keeps its
+    job bound alone, as do the pull-request-only workflows. **Residual, accepted:** a hang outside every step — in
     the runner's own `Set up job` or `Complete job` — is stopped by the
     job's bound, ends `cancelled`, and raises no alert. At those two
     points no step has started, or every step has finished, so no apply is left half done, and the job's bound still
@@ -1147,7 +1223,10 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     fails the step, so the alert job goes red rather than passing with
     a warning. Every alert these callers raise is `routine`, keyed by
     its workflow, and names its playbook: §3.1 for `checks` and
-    `images`, §3.2 for `drift`, §3.4 for `deploy`.
+    `images`, §3.2 for `drift`, §3.4 for `deploy`. `deploy.yml`'s
+    `kubernetes-issue` and `kubernetes-report` call the producer too,
+    each keyed `kubernetes`: the issue a cluster behind its pin waits on,
+    whose playbook is operations.md §2.9.
 -   **§3.1 A `checks` or `images` alert is fixed forward.** Read the
     run. A `checks` failure on `main` is a merged change the gate now
     refuses, or a step that failed on something outside the
@@ -1238,7 +1317,12 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     step is the update of the `Kubeconfig`, `<cluster>-kubeconfig`, is
     no drift: it is the renewal window of the cluster-admin client
     certificate, in which every plan of `physical` plans a new one, and
-    the apply and the copy that follow it are operations.md §2.5's.
+    the apply and the copy that follow it are operations.md §2.5's. A
+    `physical` entry that failed at *Read Kubernetes against its pin*
+    names its finding, a Kubernetes release the cluster runs that is not
+    its pin, and operations.md §2.9 is what follows: the drift run
+    previews and never applies, so a gap it finds reaches `up-physical`
+    by a run of the chain.
 
     An alert keyed `kluster-ops/drift-trigger` is the trigger's: no
     drift run started that week, and the step that failed in the ops
@@ -1404,6 +1488,12 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     -   **`plan-physical` failed, or `up-physical-state` refused** a
         resource step: the bullets on the plan job's verdict above say
         what each answer means.
+    -   **`plan-physical` failed at *Read Kubernetes against its pin*,
+        or `up-physical` at *Upgrade Kubernetes to its pin***: a
+        Kubernetes release the cluster runs ahead of its pin, a refusal
+        or an upgrade that stopped, which operations.md §2.9 answers;
+        a refusal or a stop is also a comment on the `kubernetes`
+        issue.
     -   **A failure outside the repository** — a tool download, the
         state backend, a provider's API — is gone once the outside is
         back. **A failure in the change** is a merge the chain refuses,

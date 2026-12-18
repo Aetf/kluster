@@ -33,7 +33,7 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop for what no step bound reaches
     # (framework/ci.md §3).
-    timeout-minutes: 106
+    timeout-minutes: 121
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +54,10 @@ jobs:
             # program first, this fresh checkout has neither file when the
             # refresh dials (physical/homelab-host.md §6).
             run_program: --run-program
+            # The Kubernetes release the cluster runs, read against its pin,
+            # beside the preview: a gap that no merge carries fails the entry
+            # (operations.md §2.9).
+            kubernetes: true
           - stack: dns
             environment: dns
             # The AdGuard rewrites are on the UDM (declarative/dns.md §3).
@@ -121,6 +125,18 @@ jobs:
         # from values its inputs in state carry whole, so a refresh needs
         # nothing on disk. An entry without it expands to nothing.
         run: mise x -- pulumi preview --stack ${{ matrix.stack }} --refresh ${{ matrix.run_program }} --diff --expect-no-changes
+      - name: Read Kubernetes against its pin
+        # The entry whose matrix row sets `kubernetes`, `physical`'s, whose
+        # state holds the kubeconfig and the talosconfig. It runs whatever the
+        # preview found, so a diff does not hide a gap, and fails at every
+        # finding but the pin (operations.md §2.9).
+        if: ${{ !cancelled() && matrix.kubernetes }}
+        timeout-minutes: 15
+        env:
+          # `physical`'s own passphrase, which only this entry's Environment
+          # holds among the drift check's (credentials.md §3).
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+        run: mise x -- uv run kubernetes-upgrade drift
       # The join's reading again, once the job has failed: how each member
       # the run dials was reached at the failure, and not only at the join
       # (framework/ci.md §2). The join kept what its

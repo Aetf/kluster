@@ -816,11 +816,10 @@ machine_secrets
     therefore moves that node's components as it lands, node after
     node, with none of `upgrade-k8s`'s checks, its pre-pull or its
     bootstrap manifests, and an apply of an older pin moves them back.
-    So the running components move by `upgrade-k8s` (below) to the pin
-    first, while the pull request that moves the pin waits at
-    `up-physical`'s approval, and the apply approved after it writes no
-    image. The deploy chain does not run that step yet, so no pull
-    request moves the pin today.
+    So the running components move by `upgrade-k8s` to the pin first:
+    the deploy chain runs it in `up-physical`, once its reviewer has
+    approved and before the apply, which then writes no image
+    (operations.md §2.9).
 -   **Reboot-requiring config changes**: `apply_mode:
     staged_if_needing_reboot`, and CI applies node-serially, so the
     quorum never reboots together.
@@ -913,7 +912,12 @@ machine_secrets
 
 **Day-2 is talosctl, deliberately.** OS upgrades (`talosctl upgrade`)
 and `upgrade-k8s` are imperative operations — not wrapped in
-fake-declarative command resources. The scheduled etcd snapshot is not
+fake-declarative command resources. `talosctl upgrade` is run by hand,
+node by node (operations.md §2.1). `upgrade-k8s` runs in the deploy
+chain: `up-physical` runs it ahead of its apply, on its reviewer's
+approval, through the `kubernetes-upgrade` console script, which reads
+the release every component runs against the pin first (operations.md
+§2.9). The scheduled etcd snapshot is not
 one of them: it is the cluster's to take, under the Talos grant above
 (cluster/storage.md §5, which says what of it is declared). mise only *provides* the
 tools; the procedures themselves are `just` recipes or, where real
