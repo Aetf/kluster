@@ -508,6 +508,16 @@ process outside every session that the helper's own test holds it leaves
 alone; and the helper itself, whose one start is the rule's own and whose
 functions name the `Popen` type, which starts nothing.
 
+**A case that takes its owner's read, write or search permission off a
+directory gives it back in its own teardown**, on every way out: a
+`finally` opened right after the permission is taken, or a fixture's
+code after its `yield`. A directory left without its owner's
+permission is one `rm -rf` cannot empty, so the run's
+`--basetemp` directory would fail a removal by hand. When `pytest`
+removes an old one, it gives the permission back first, as the removal
+of a dispatch's directory does ([dispatch.md](dispatch.md) §1.2); a
+removal by hand does not.
+
 ## 2. Writing Tests
 
 A suite that declares resources starts from `tests/mock_monitor.py`, which

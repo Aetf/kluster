@@ -214,10 +214,27 @@ repository tracks there, which the workspace checks out like any other
 tracked file — and a tool's config or a dump written there never enters
 the change at all.
 
+**What a dispatch keeps off its checkout is in one directory of its
+own**, named by its workspace, `<root>/<workspace>/`, under the root
+`products.ROOT` declared in `src/kluster/scripts/dispatch/products.py`.
+uv's environment is its `venv/`, the directory given to `pytest` as
+`--basetemp` is its `pytest/`, and anything else the dispatch keeps off
+the checkout's disk sits beside them, a clone of another repository of
+the project among them. That holds for every dispatch of the project,
+on any of its repositories, and nothing else writes under the root, so
+every directory there is a dispatch's. **Whether that dispatch is live
+is the ledger's answer**: the live dispatches the claim records name,
+not the list of `jj` workspaces, so a clone of another repository is
+judged as a workspace here is. `dispatch merge` removes the directory
+of each dispatch it ends, and `dispatch audit` names a directory no
+live dispatch names (§2.1). A brief names a dispatch's directory by
+that rule.
+
 **An environment kept outside the workspace changes no gate command.**
 uv can keep a workspace's environment in a directory of the agent's own
-elsewhere, with `UV_PROJECT_ENVIRONMENT=<dir>/venv`, so that the
-workspace holds nothing but the checkout. `pyproject.toml` names no
+elsewhere, with `UV_PROJECT_ENVIRONMENT=<dir>/venv`, where `<dir>` is
+the dispatch's directory above, so that the workspace holds nothing
+but the checkout. `pyproject.toml` names no
 environment for `basedpyright`, which therefore resolves imports
 through the first `python` on `PATH`: under `uv run`, the environment's
 own, in the tree or out of it, so the gate's command is the one AGENTS.md
@@ -244,20 +261,30 @@ No workspace outlives the dispatch that created it:
     workspace with `The working copy is stale` and removes nothing, and
     stale is the state a merged branch's workspace is in once the
     dispatcher has fetched (below), so the two-command form is the one
-    that works in every case.
+    that works in every case. Its directory under the root goes with
+    it, by `chmod -R u+rwX` and then `rm -rf`: a test can leave a
+    directory without its owner's permission, which `rm -rf` alone
+    cannot empty. A reviewer is the exception (below).
 -   An agent that **opened** a pull request leaves the workspace
     standing and names its path in the report. Removing it is the
     merging dispatcher's closing step, beside the label, because each
     dispatcher merges only its own pull requests (§2): `dispatch merge`
     takes it, with the workspace of each dispatch the merge ends and of
-    none it leaves live (§2.1).
+    none it leaves live (§2.1). With each it removes that dispatch's
+    directory under the root, the workspace standing or removed
+    already. It first gives every directory in it its owner's read,
+    write and search permission back, which takes no `sudo` on a tree
+    the operator owns, and logs each removal before it starts, since a
+    tree of several GiB takes a while to remove.
 -   An agent that **stops** to ask, for a path outside its brief or a
     ruling, has not finished: it leaves the workspace standing, with
     whatever it holds, and its report opens with `Stopped:` (§2.2). The
     dispatcher's answer resumes it there, or ends the dispatch, and the
     workspace then goes by one of the cases above.
 -   A reviewer's throwaway workspace is deleted when the review is
-    written (§3.2).
+    written (§3.2). Its directory under the root stays, for the
+    review's next round to build in, and the merge that ends the
+    review's dispatch removes it as above.
 
 Neither `/tmp` nor the home directory keeps a dead workspace. One whose
 work is merged or abandoned is a trap for the next agent, which can
@@ -683,15 +710,23 @@ retry starts afresh:
     once no dispatch on the issue stays live: the way to end a dispatch
     that has no pull request of its own to merge, a design, a builder
     that died, or the review of a pull request that was superseded.
-    Neither form touches a workspace. Ending a dispatch another session
+    Neither form touches a workspace, nor the dispatch's directory off
+    its checkout (§1.2): a dispatch ended this way may be claimed again
+    under the same workspace, and goes on in the directory it left. An
+    agent that finishes without a pull request removes
+    both itself (§1.2), and what a dispatch that never comes back
+    leaves, `dispatch audit` names. Ending a dispatch another session
     holds, or a claim with no record, takes the operator's word, which
     the `end` record quotes.
 -   **`dispatch audit`** lists the ledger's anomalies and changes
     nothing. Each kind is a member of `audit.Anomaly`, among them an
     open issue lacking a label family or a milestone (an `alert`
     aside), a claim label with no record, a claimed build with no open
-    pull request naming its issue, and a `jj` workspace no live dispatch
-    names.
+    pull request naming its issue, a `jj` workspace no live dispatch
+    names, and a dispatch's directory (§1.2) no live dispatch names,
+    with the command that removes it. While some claimed issue's
+    records do not read, or its claim label stands with no live
+    dispatch, what is live is unknown, and it names no directory.
 -   **`dispatch gates <pr>`** checks a pull request's content against
     its dispatch, then asks the model gates its paths trigger (§3), and
     exits non-zero on any finding of the first kind, on any finding of a
@@ -814,7 +849,12 @@ retry starts afresh:
     `in-flight` off once no dispatch on the issue is live; and forgets and
     removes each workspace a dispatch it ends names and no live dispatch
     does, that stands under `.claude/workspaces/` and is not the
-    checkout it runs in (§1.2). The issue's other dispatches, their
+    checkout it runs in; and removes the directory off its checkout
+    (§1.2) of each such dispatch, wherever its workspace stands or
+    whether it stands at all. A workspace name that is not one path
+    segment names no directory, and that dispatch's workspace and
+    directory are left with a warning. The
+    issue's other dispatches, their
     workspaces and the claim label they stand under are left as they
     are, and so is the issue itself, open, while any of them is live.
     Each of those steps is skipped where it is done already, and run on

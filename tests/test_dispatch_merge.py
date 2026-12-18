@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -32,6 +33,7 @@ from kluster.scripts.dispatch import audit, brief, claim, cli, hooks, ledger, pr
 from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import Bucket, Check, Comment, ForgeError, Milestone, PullRequest
 from kluster.scripts.dispatch.merge import ATTEMPTS, Jj, PastRefused, Stopped, Wait, merge
+from kluster.scripts.dispatch.products import NameRefused, Products
 
 #: Each command's bound: a stop-loss, which nothing asserts on.
 TIMEOUT = 60
@@ -241,12 +243,13 @@ class FailingPush(Jj):
 
 @dataclass
 class World:
-    """The remote, the dispatcher's checkout, the forge, and the head the builder reported."""
+    """The remote, the dispatcher's checkout, the forge, the head the builder reported, and the build roots."""
 
     remote: Remote
     checkout: Path
     forge: Forge
     reported: str
+    built: Products
 
     def review(self, head: str, heading: str = '## Review (combined)') -> None:
         held = self.forge.requests[PULL]
@@ -270,6 +273,7 @@ class World:
             operator_word=word,
             past=past,
             wait=Clock().wait(),
+            built=self.built,
         )
 
     def head(self, revision: str = BRANCH) -> str:
@@ -374,11 +378,57 @@ def _world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, closes: bool = Tr
     forge.requests[PULL] = PullRequest(PULL, 'dispatch: the merge', BODY.format(line=line), 'OPEN', BRANCH, '', '', ())
     reviewing = _brief(tmp_path, f'---\n{front}role: review\nowned: []\npr: {PULL}\n---\n')
     _ = claim.claim(forge, claim.Dispatch(reviewing, SESSION), ISSUE, frozenset({'AGENTS.md'}))
-    return World(remote, checkout, forge, reported)
+    built = Products(tmp_path / 'dispatch')
+    return World(remote, checkout, forge, reported, built)
 
 
 def _workspaces(world: World) -> list[str]:
     return _run(world.checkout, 'jj', 'workspace', 'list', '-T', 'name ++ "\\n"').split()
+
+
+def _build(world: World, workspace: str) -> Path:
+    """The directory of the dispatch in `workspace`, holding an environment and a basetemp, each with a file."""
+    directory = world.built.of(workspace)
+    for inner in (directory / 'venv' / 'bin', directory / 'pytest' / 'test_a_case0'):
+        inner.mkdir(parents=True)
+        _ = (inner / 'built').write_text('')
+    return directory
+
+
+@pytest.mark.parametrize('workspace', ['standing', 'forgotten', 'removed'])
+def test_a_merge_removes_the_directory_of_each_dispatch_it_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workspace: str
+) -> None:
+    """The dispatch's directory goes with its workspace, a directory a test left unwritable in it too.
+
+    So does the directory of a dispatch whose workspace is removed already,
+    and the workspace's own directory where a run stopped after forgetting it.
+    """
+    world = _world(tmp_path, monkeypatch)
+    directory = _build(world, WORKSPACE)
+    if workspace != 'standing':
+        _ = _run(world.checkout, 'jj', 'workspace', 'forget', WORKSPACE)
+    if workspace == 'removed':
+        shutil.rmtree(world.checkout / '.claude' / 'workspaces' / WORKSPACE)
+    world.review(world.reported)
+    unwritable = directory / 'pytest' / 'test_a_case0' / 'unwritable'
+    unwritable.mkdir()
+    _ = (unwritable / 'held').write_text('')
+    unwritable.chmod(0o555)
+    try:
+        _ = world.merge()
+    finally:
+        if unwritable.is_dir():
+            unwritable.chmod(0o755)
+
+    world.landed()
+    assert not directory.exists()
+
+
+@pytest.mark.parametrize('name', ['', '.', '..', 'a/b', '../outside', '/absolute'])
+def test_a_name_that_is_not_one_path_segment_names_no_directory(name: str) -> None:
+    with pytest.raises(NameRefused):
+        _ = Products(Path('/root-of-the-case')).of(name)
 
 
 @pytest.mark.parametrize(('closes', 'remains'), [(True, None), (False, 'the live drill')], ids=['closes', 'refs'])
@@ -544,6 +594,7 @@ def test_a_merge_ends_its_own_dispatch_and_leaves_the_issues_other_one_live(
     """Aetf/kluster-ops#949: one slice of #917 merged, and the close-out ended every slice and removed its workspace."""
     world = _world(tmp_path, monkeypatch, closes=False)
     sibling = world.sibling()
+    built = _build(world, SIBLING)
     world.review(world.reported)
 
     _ = world.merge(remains='the other slices')
@@ -552,6 +603,7 @@ def test_a_merge_ends_its_own_dispatch_and_leaves_the_issues_other_one_live(
     assert ledger.CLAIMED in world.forge.issue(ISSUE).labels
     assert WORKSPACE not in _workspaces(world) and SIBLING in _workspaces(world)
     assert (world.checkout / '.claude' / 'workspaces' / SIBLING).is_dir()
+    assert built.is_dir()
     # Every reader of the ledger still holds the other slice live: the claim
     # amends it, the hooks pass its spawn, report and pull request, the gates
     # find its dispatch, and the audit finds its workspace named.
@@ -563,7 +615,7 @@ def test_a_merge_ends_its_own_dispatch_and_leaves_the_issues_other_one_live(
     assert hooks.pr_create(hooks.Event({'command': opening}, agent_type=hooks.BUILDER), world.forge) is None
     pull = PullRequest(PULL + 1, 'the slice', body.read_text(), 'OPEN', SIBLING_BRANCH, '', '', ())
     assert prcheck.dispatched(world.forge, pull).builder.name.workspace == SIBLING
-    found = audit.audit(world.forge, _workspaces(world))
+    found = audit.audit(world.forge, _workspaces(world), world.built)
     assert not [f for f in found if f.anomaly is audit.Anomaly.WORKSPACE_WITHOUT_RECORD]
 
 
@@ -581,12 +633,14 @@ def test_a_merge_leaves_a_workspace_a_live_dispatch_still_names(
     """Two dispatches share a workspace on different branches, and one merges."""
     world = _world(tmp_path, monkeypatch, closes=False)
     _ = _claim_beside(world, WORKSPACE, 'b-917-other', closes=False)
+    built = _build(world, WORKSPACE)
     world.review(world.reported)
 
     _ = world.merge(remains='the other branch')
 
     assert [d.name.branch for d in world.dispatches()] == ['b-917-other']
     assert WORKSPACE in _workspaces(world)
+    assert built.is_dir()
 
 
 def test_a_merge_ends_every_dispatch_on_its_branch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

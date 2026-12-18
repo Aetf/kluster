@@ -31,7 +31,7 @@ import anthropic
 
 from kluster.lib import workstation
 
-from . import audit, brief, claim, filing, hooks, merge, prcheck, record, serialized
+from . import audit, brief, claim, filing, hooks, merge, prcheck, products, record, serialized
 from .forge import ForgeError, Gh
 from .gates import appeal, calibrate, calibration, cases, comment, gate, harvest, model, run
 from .gates.forge import GateGh
@@ -233,7 +233,7 @@ def _run(args: argparse.Namespace) -> int:
         )
         return DONE
     if args.command == 'audit':
-        findings = audit.audit(forge, hooks.Jj(workstation.repo_root()).workspaces())
+        findings = audit.audit(forge, hooks.Jj(workstation.repo_root()).workspaces(), products.Products())
         for finding in findings:
             print(finding)
         log.info('%d findings', len(findings))
@@ -260,6 +260,7 @@ def _run(args: argparse.Namespace) -> int:
             remains=args.remains,
             operator_word=args.operator_word,
             past=list[str](args.past),
+            built=products.Products(),
         )
         log.info('%s is merged, and its dispatch ended', merged.url)
         return DONE

@@ -1,7 +1,8 @@
 """`dispatch audit`: the ledger's anomalies, listed for the dispatcher to act on.
 
-It changes nothing on the forge. What it lists is `Anomaly`'s; each finding
-names the issue, pull request or workspace it is about.
+It changes nothing, on the forge or on disk. What it lists is `Anomaly`'s;
+each finding names the issue, pull request, workspace or dispatch directory
+it is about.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from . import ledger, record
+from . import ledger, products, record
 from .brief import Role
 from .forge import Forge
 
@@ -42,12 +43,15 @@ class Anomaly(enum.StrEnum):
     TWO_DECISIONS = 'two-decisions'
     #: A `jj` workspace no live dispatch names (dispatch.md §1.2).
     WORKSPACE_WITHOUT_RECORD = 'workspace-without-record'
+    #: A dispatch's directory off its checkout that no live dispatch names (dispatch.md §1.2).
+    DIRECTORY_WITHOUT_RECORD = 'directory-without-record'
 
 
 @dataclass(frozen=True)
 class Finding:
     anomaly: Anomaly
-    #: The issue, pull request or workspace: `#N`, `pull request #N`, `workspace <name>`.
+    #: The issue, pull request, workspace or dispatch directory: `#N`, `pull request #N`, `workspace <name>`,
+    #: `directory <path>`.
     about: str
     detail: str
 
@@ -55,8 +59,14 @@ class Finding:
         return f'{self.anomaly.value}: {self.about} {self.detail}'
 
 
-def audit(forge: Forge, workspaces: Sequence[str]) -> list[Finding]:
-    """Every anomaly on the ledger, its open pull requests, and the `jj` workspaces named."""
+def audit(forge: Forge, workspaces: Sequence[str], built: products.Products) -> list[Finding]:
+    """Every anomaly on the ledger, its open pull requests, the `jj` workspaces named, and the dispatch directories.
+
+    A directory under `built`'s root is named where no live dispatch names
+    its workspace, and none is while some claimed issue's records do not
+    read or its claim label stands with no live dispatch, since what is
+    live is then unknown.
+    """
     findings: list[Finding] = []
     log.info('reading the open issues')
     for issue in forge.issues():
@@ -82,14 +92,17 @@ def audit(forge: Forge, workspaces: Sequence[str]) -> list[Finding]:
     ]
     log.info('reading the records of every claimed issue')
     named: set[str] = set()
+    unknown = False
     for number in sorted(issue.number for issue in forge.issues(label=ledger.CLAIMED)):
         try:
             live = record.dispatches(number, forge.comments(number))
         except record.RecordUnreadable as exc:
             findings.append(Finding(Anomaly.RECORD_UNREADABLE, f'#{number}', str(exc)))
+            unknown = True
             continue
         if not live:
             findings.append(Finding(Anomaly.CLAIM_WITHOUT_RECORD, f'#{number}', f'carries `{ledger.CLAIMED}`'))
+            unknown = True
             continue
         named |= {d.name.workspace for d in live if d.name.workspace is not None}
         building = any(r.front is not None and r.front.role is Role.BUILDER for d in live for r in d.records)
@@ -105,5 +118,21 @@ def audit(forge: Forge, workspaces: Sequence[str]) -> list[Finding]:
         Finding(Anomaly.WORKSPACE_WITHOUT_RECORD, f'workspace {name}', 'is named by no live dispatch')
         for name in workspaces
         if name != PRIMARY_WORKSPACE and name not in named
+    ]
+    if unknown:
+        log.warning(
+            'not judging the directories under %s: a claimed issue has records that do not read, or no live dispatch',
+            built.root,
+        )
+        return findings
+    log.info('reading the dispatch directories under %s', built.root)
+    findings += [
+        Finding(
+            Anomaly.DIRECTORY_WITHOUT_RECORD,
+            f'directory {directory}',
+            f'is named by no live dispatch; `{products.by_hand(directory)}` removes it',
+        )
+        for directory in built.found()
+        if directory.name not in named
     ]
     return findings

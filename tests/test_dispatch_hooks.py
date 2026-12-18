@@ -30,6 +30,7 @@ from memory_forge import MemoryForge
 
 from kluster.scripts.dispatch import brief, claim, hooks, serialized
 from kluster.scripts.dispatch.forge import ForgeError, Milestone, PullRequest
+from kluster.scripts.dispatch.products import Products
 
 PARALLEL = 'Parallel — non-blocking'
 LABELS = ('area/apps', 'kind/task')
@@ -53,6 +54,14 @@ class Repository:
 
     def parents(self, workspace: str) -> list[str]:
         return self.parents_[workspace]
+
+
+@pytest.fixture(autouse=True)
+def dispatch_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """The root of the dispatches' directories `main` reaches, the case's own."""
+    root = tmp_path / 'dispatch'
+    monkeypatch.setattr(hooks, 'Products', lambda: Products(root))
+    return root
 
 
 @pytest.fixture
@@ -534,10 +543,14 @@ def test_a_session_starts_with_the_audits_findings(
     capsys: pytest.CaptureFixture[str],
     forge: MemoryForge,
     repository: Repository,
+    dispatch_root: Path,
 ) -> None:
     forge.add(1, PARALLEL, 'area/apps')
+    (dispatch_root / 'b-done').mkdir(parents=True)
     assert _session_start(monkeypatch, forge, repository) == hooks.RAN
-    assert '- unlabeled: #1 lacks a label from `kind/*`' in capsys.readouterr().out.splitlines()
+    lines = capsys.readouterr().out.splitlines()
+    assert '- unlabeled: #1 lacks a label from `kind/*`' in lines
+    assert any(line.startswith(f'- directory-without-record: directory {dispatch_root / "b-done"} ') for line in lines)
 
 
 def test_a_session_starts_when_the_audit_cannot_run(

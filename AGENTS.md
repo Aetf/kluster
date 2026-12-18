@@ -305,6 +305,16 @@ These references are not provenance, and stay:
   removes it after the merge, each with `jj workspace forget <name>` from
   the primary and then `rm -rf` of the directory, which `forget` leaves
   on disk.
+  **What a dispatch keeps off its checkout** — uv's environment, the
+  `pytest` `--basetemp`, a clone of another repository — **is in one
+  directory of its own**, `<workspace>/` under the root that
+  `src/kluster/scripts/dispatch/products.py` declares, and it dies with
+  the dispatch as well. The agent that finishes with no pull request
+  removes it beside its workspace, with `chmod -R u+rwX` and then
+  `rm -rf`, since a test can leave a directory there that `rm -rf` alone
+  cannot empty; `dispatch merge` removes it for each dispatch it ends.
+  A reviewer's stays until then, for the review's next round to build
+  in.
   **Scratch goes under the workspace's own `.claude/`**, which
   `.gitignore` covers apart from the tracked `agents/` and
   `settings.json`: a workspace root is a checkout, so a file written

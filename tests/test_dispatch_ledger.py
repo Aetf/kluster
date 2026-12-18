@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from memory_forge import MemoryForge
@@ -22,6 +24,7 @@ from kluster.scripts.dispatch import audit, brief, claim, filing, ledger, milest
 from kluster.scripts.dispatch.claim import Precondition
 from kluster.scripts.dispatch.forge import Comment, ForgeError, Milestone, Pull
 from kluster.scripts.dispatch.paths import OwnedPath
+from kluster.scripts.dispatch.products import Products
 
 M1 = 'M1 — bring-up'
 M2 = 'M2 — platform'
@@ -128,8 +131,14 @@ def test_filing_files_an_issue_carrying_area_kind_and_a_milestone(forge: MemoryF
 # -- dispatch audit ------------------------------------------------------------
 
 
-def _found(forge: MemoryForge, workspaces: Sequence[str] = ()) -> set[tuple[audit.Anomaly, str]]:
-    return {(f.anomaly, f.about) for f in audit.audit(forge, workspaces)}
+#: A root no directory can stand under, for the cases that judge something else.
+NOWHERE = Products(Path(os.devnull) / 'dispatch')
+
+
+def _found(
+    forge: MemoryForge, workspaces: Sequence[str] = (), built: Products = NOWHERE
+) -> set[tuple[audit.Anomaly, str]]:
+    return {(f.anomaly, f.about) for f in audit.audit(forge, workspaces, built)}
 
 
 def test_the_audit_lists_an_open_unlabeled_issue(forge: MemoryForge) -> None:
@@ -154,6 +163,49 @@ def test_the_audit_lists_a_workspace_no_live_record_names(forge: MemoryForge) ->
     assert {about for anomaly, about in found if anomaly is audit.Anomaly.WORKSPACE_WITHOUT_RECORD} == {
         'workspace b-gone'
     }
+
+
+def test_the_audit_lists_a_directory_no_live_dispatch_names(forge: MemoryForge, tmp_path: Path) -> None:
+    """A finished dispatch's directory is named, a clone of another repository in it too; a live one's is not.
+
+    The live dispatches are a build and the review of its pull request, which
+    stays live until the merge ends it, its workspace long removed.
+    """
+    forge.add(1, PARALLEL, *LABELS)
+    _ = claim.claim(forge, _dispatch(1, 'tests/test_one.py', workspace='b-live'), 1, serialized.read())
+    _ = claim.claim(forge, _dispatch(1, role='review', workspace='r-live', pr=7), 1, serialized.read())
+    built = Products(tmp_path)
+    for workspace in ('b-live', 'r-live', 'b-done'):
+        (built.of(workspace) / 'venv').mkdir(parents=True)
+    (built.of('c-done') / 'kluster-code' / '.git').mkdir(parents=True)
+
+    found = _found(forge, ['default', 'b-live'], built)
+
+    assert {about for anomaly, about in found if anomaly is audit.Anomaly.DIRECTORY_WITHOUT_RECORD} == {
+        f'directory {tmp_path / "b-done"}',
+        f'directory {tmp_path / "c-done"}',
+    }
+
+
+@pytest.mark.parametrize('unreadable', [True, False], ids=['records-unreadable', 'label-without-record'])
+def test_the_audit_names_no_directory_while_what_is_live_is_unknown(
+    forge: MemoryForge, tmp_path: Path, unreadable: bool
+) -> None:
+    """A claimed issue whose records do not read, or that has no live dispatch, may hold the directory's dispatch.
+
+    The finding would then carry the command that removes a live dispatch's directory.
+    """
+    if unreadable:
+        _plant(forge, 30, UNREADABLE['no block'])
+    else:
+        forge.add(30, PARALLEL, *LABELS, ledger.CLAIMED)
+    (tmp_path / 'b-30').mkdir()
+
+    found = _found(forge, built=Products(tmp_path))
+
+    anomaly = audit.Anomaly.RECORD_UNREADABLE if unreadable else audit.Anomaly.CLAIM_WITHOUT_RECORD
+    assert (anomaly, '#30') in found
+    assert not [about for anomaly, about in found if anomaly is audit.Anomaly.DIRECTORY_WITHOUT_RECORD]
 
 
 # -- the milestone gate --------------------------------------------------------

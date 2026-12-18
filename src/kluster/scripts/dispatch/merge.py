@@ -29,7 +29,8 @@ live dispatch the merge does not end stands on it or its records do not
 read, or, where the record leaves its issue open, a comment saying what
 remains; an `end` record naming those dispatches; the claim label off once
 no dispatch on the issue is live; and each workspace those dispatches name,
-and no live one does, forgotten and removed. Each of those steps is skipped
+and no live one does, forgotten and removed, and the directory each keeps off
+its checkout (`products`), the workspace gone already or not. Each of those steps is skipped
 where it is done already, so a close-out that stopped part way is finished by
 running `merge` again.
 
@@ -42,14 +43,13 @@ from __future__ import annotations
 import logging
 import re
 import shlex
-import shutil
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from . import hooks, ledger, prbody, record
+from . import hooks, ledger, prbody, products, record
 from .brief import Role
 from .claim import Precondition, Refusal, Refused, refuse_blank_word
 from .forge import Bucket, Check, ForgeError, PullForge, PullRequest, run_local
@@ -693,6 +693,8 @@ def close_out(
     session: str,
     remains: str | None,
     waiver: Waiver | None = None,
+    *,
+    built: products.Products,
 ) -> None:
     """End the dispatches of a merged pull request, skipping each step that is done already.
 
@@ -700,8 +702,9 @@ def close_out(
     merge left it open, unless a live dispatch the merge does not end stands
     on it or its records do not read (`_standing`); or the comment on what remains; the
     `end` record naming the dispatches it ends, and quoting `waiver`; the claim label, once no
-    dispatch on the issue is live; the workspaces of the dispatches it ends
-    that no live dispatch names.
+    dispatch on the issue is live; the directory under `built`'s root of each
+    dispatch it ends that no live dispatch names, and its workspace, where the
+    workspace is gone already as where it stands.
     """
     number = dispatch.issue.number
     others = dispatch.others
@@ -733,18 +736,25 @@ def close_out(
         d.name.workspace for d in dispatch.ending if d.name.workspace is not None and d.name.workspace not in kept
     )
     for name in names:
-        if name not in standing:
+        try:
+            directory = built.of(name)
+        except products.NameRefused as exc:
+            log.warning('left the workspace %s and its directory standing: %s', name, exc)
             continue
-        root = repository.workspace_root(name)
-        if root.resolve() == repository.root.resolve() or not _under_workspaces(root):
-            log.warning(
-                'left the workspace %s standing: %s is the checkout this runs in, or not a workspace', name, root
-            )
-            continue
-        log.info('forgetting the workspace %s and removing %s', name, root)
-        repository.forget(name)
-        if root.is_dir():
-            shutil.rmtree(root)
+        products.remove(directory, f'the directory of the dispatch in the workspace {name}')
+        if name in standing:
+            root = repository.workspace_root(name)
+            if root.resolve() == repository.root.resolve() or not _under_workspaces(root):
+                log.warning(
+                    'left the workspace %s standing: %s is the checkout this runs in, or not a workspace', name, root
+                )
+                continue
+            log.info('forgetting the workspace %s', name)
+            repository.forget(name)
+        else:
+            # Forgotten already, by a run that stopped before its directory went.
+            root = repository.root / '.claude' / 'workspaces' / name
+        products.remove(root, f'the workspace {name}')
 
 
 def merge(
@@ -758,8 +768,12 @@ def merge(
     operator_word: str | None = None,
     past: Sequence[str] = (),
     wait: Wait | None = None,
+    built: products.Products,
 ) -> PullRequest:
     """Merge pull request `number` at the head its builder `reported`, and end its dispatch.
+
+    `built` is where the close-out finds the directory of each dispatch it
+    ends.
 
     `operator_word` licenses going past the stack previews `past` names
     (`Word`), and the `end` record quotes it beside each of them that did
@@ -794,8 +808,8 @@ def merge(
         log.info('#%d is merged already, and its end record is posted', number)
     waiver = Waiver(quote=word.quote, passed=passed) if word is not None and passed else None
     try:
-        close_out(forge, repository, checked.pull, checked.dispatch, session, remains, waiver)
-    except ForgeError as exc:
+        close_out(forge, repository, checked.pull, checked.dispatch, session, remains, waiver, built=built)
+    except (ForgeError, OSError) as exc:
         again = f'dispatch merge {number} {reported}' + (f' {word.flags()}' if waiver is not None and word else '')
         raise Stopped(f'#{number} is merged, and its close-out stopped: {exc}. `{again}` finishes it') from exc
     return forge.pull_request(number)
