@@ -111,6 +111,7 @@ images = 'kluster.scripts.images:main'
 alert = 'kluster.scripts.alert:main'
 noop-automerge = 'kluster.scripts.noop_automerge:main'
 ci-bundle = 'kluster.scripts.ci_bundle:main'
+kubernetes-upgrade = 'kluster.scripts.kubernetes_upgrade:main'
 
 [dependency-groups]
 dev = [

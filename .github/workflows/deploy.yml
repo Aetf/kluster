@@ -43,7 +43,7 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop for what no step bound reaches
     # (framework/ci.md §3).
-    timeout-minutes: 106
+    timeout-minutes: 121
     # Ungated on purpose: reading the diff is the approval moment, so the
     # reading itself must not need approval.
     environment: physical-plan
@@ -55,8 +55,12 @@ jobs:
       group: zt-physical
       cancel-in-progress: false
       queue: max
+    # The verdict the `up` jobs route on is the reading's: the preview's,
+    # combined with the Kubernetes release the cluster runs against its pin.
     outputs:
-      verdict: ${{ steps.plan.outputs.verdict }}
+      verdict: ${{ steps.kubernetes.outputs.verdict }}
+      kubernetes-issue: ${{ steps.kubernetes.outputs.issue }}
+      kubernetes-summary: ${{ steps.kubernetes.outputs.summary }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -119,6 +123,25 @@ jobs:
               exit "$status"
               ;;
           esac
+      - name: Read Kubernetes against its pin
+        # The release every control-plane component and kubelet runs, read
+        # against `versions:kubernetes` (operations.md §2.9). The step's
+        # `verdict` is the preview's, unless the reading calls for the
+        # reviewer: `step` for a cluster behind its pin, or for a moved pin
+        # the API server did not answer for. A cluster ahead of its pin fails
+        # the job, writing no verdict. Behind, `summary` is the issue the job
+        # below writes: each component's move by node, and the bootstrap
+        # objects' change as a server-side diff, which writes nothing; no
+        # `upgrade-k8s` runs here, whose dry run re-applies each control
+        # plane's configuration. It reads the kubeconfig and the talosconfig
+        # out of `physical`'s state under this step's passphrase.
+        id: kubernetes
+        timeout-minutes: 15
+        env:
+          # `physical`'s own passphrase, as in `Plan`.
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+          PREVIEW: ${{ steps.plan.outputs.verdict }}
+        run: mise x -- uv run kubernetes-upgrade plan --preview "$PREVIEW"
       # The join's reading again, once the job has failed: how each member
       # the run dials was reached at the failure, and not only at the join
       # (framework/ci.md §2). The join kept what its
@@ -136,7 +159,7 @@ jobs:
     # The sum of its steps' bounds, a `uses:` step twice, plus five minutes
     # for the runner's own phases: a backstop, since the `Up` step's bound
     # fires first and fails the job (framework/ci.md §3).
-    timeout-minutes: 211
+    timeout-minutes: 271
     # Reviewer-gated: this is the layer that can root the gateway, and every
     # resource change of it is read before it is made.
     environment: physical
@@ -144,6 +167,8 @@ jobs:
       group: zt-physical
       cancel-in-progress: false
       queue: max
+    outputs:
+      kubernetes-report: ${{ steps.kubernetes.outputs.report }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         timeout-minutes: 5
@@ -163,6 +188,26 @@ jobs:
           identity: ${{ secrets.ZEROTIER_IDENTITY }}
           # The gateway's shell and the homelab host's, as in `plan-physical`.
           wait_for: '10.144.1.1:22 10.144.180.10:22'
+      - name: Upgrade Kubernetes to its pin
+        # Reads the release the cluster runs against its pin again, and acts
+        # on it (operations.md §2.9). At the pin, or with the API server
+        # silent and the pin unmoved, it does nothing: the `Up` cannot move
+        # Kubernetes, and a down cluster may need `physical` applied. Ahead,
+        # or silent with the pin moved, it fails the job before the `Up`.
+        # Behind, it refuses while a node is not Ready, holds a staged
+        # configuration, or has a configuration it cannot read, then runs `talosctl upgrade-k8s --to <pin>` through
+        # one control plane, without Talos's comments, so the `Up` after it
+        # writes no image, and reads each control plane's CPU weights. Its
+        # `report` is the outcome the `kubernetes-report` job comments on the
+        # issue. The command stops `upgrade-k8s` inside this bound, so a hung
+        # upgrade is reported by where it stopped; an
+        # `upgrade-k8s` stopped partway resumes on the next approval.
+        id: kubernetes
+        timeout-minutes: 60
+        env:
+          # `physical`'s own passphrase, as in `plan-physical`.
+          PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+        run: mise x -- uv run kubernetes-upgrade apply
       - name: Refresh before update
         # The `Up` below may update a resource whose provider builds the
         # update from a value it reads from state, which goes stale whenever
@@ -420,6 +465,41 @@ jobs:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
         run: mise x -- uv run stack-up --stack apps --yes --diff --parallel "$CLUSTER_APPLY_PARALLEL"
 
+  kubernetes-issue:
+    # The `kubernetes` issue in the ops repository (operations.md §2.9): a
+    # cluster behind its pin, or a moved pin the API server did not answer
+    # for, waits for `up-physical`'s reviewer, and the issue says what
+    # approving does. One issue per key while it stays open; a later run
+    # comments on it. Its text is the plan's reading step's `summary`.
+    needs: plan-physical
+    if: needs.plan-physical.outputs.kubernetes-issue == 'true'
+    uses: ./.github/workflows/alert.yml
+    with:
+      tier: routine
+      key: kubernetes
+      summary: 'the control planes and kubelets: behind the pin'
+      playbook: docs/operations.md §2.9
+      details: ${{ needs.plan-physical.outputs.kubernetes-summary }}
+    secrets:
+      alerts-app-private-key: ${{ secrets.ALERTS_APP_PRIVATE_KEY }}
+
+  kubernetes-report:
+    # The outcome of `up-physical`'s Kubernetes step, commented on the same
+    # issue: each component's release and the CPU weights after an upgrade,
+    # or the refusal or the failure and where it stopped. The step writes a
+    # report whenever it found anything but nothing to do, failed or not.
+    needs: up-physical
+    if: always() && needs.up-physical.outputs.kubernetes-report != ''
+    uses: ./.github/workflows/alert.yml
+    with:
+      tier: routine
+      key: kubernetes
+      summary: 'the control planes and kubelets: behind the pin'
+      playbook: docs/operations.md §2.9
+      details: ${{ needs.up-physical.outputs.kubernetes-report }}
+    secrets:
+      alerts-app-private-key: ${{ secrets.ALERTS_APP_PRIVATE_KEY }}
+
   alert:
     # Nothing stands between a merge and a live apply, so a broken chain is
     # otherwise entirely silent: you would believe main was deployed when it
@@ -427,7 +507,7 @@ jobs:
     # on `main` ends in (framework/ci.md §3): it needs every other job, so a
     # failure in any of them raises one `routine` alert, keyed by this
     # workflow, whose playbook is framework/ci.md §3.4.
-    needs: [plan-physical, up-physical, up-physical-state, up-dns, up-k8s-base, up-apps]
+    needs: [plan-physical, up-physical, up-physical-state, up-dns, up-k8s-base, up-apps, kubernetes-issue, kubernetes-report]
     if: always() && github.event_name != 'pull_request' && contains(needs.*.result, 'failure')
     uses: ./.github/workflows/alert.yml
     with:

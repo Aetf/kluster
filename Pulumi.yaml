@@ -29,9 +29,8 @@ config:
   # kubelet and the control plane's static pods. A pin of its own rather than
   # the Talos release's default, since a Talos release onto the next minor
   # reaches the nodes before Kubernetes may move. A moved pin moves every node's
-  # components at the next apply, so `upgrade-k8s` runs to it first, and no
-  # pull request moves it until the deploy chain runs that step
-  # (declarative/physical.md §2).
+  # components at the next apply, so the deploy chain runs `upgrade-k8s` to it
+  # first, in `up-physical` (operations.md §2.9).
   versions:kubernetes: v1.36.0
 
   # The gateway's container root filesystems, one pin per service and not one

@@ -19,9 +19,10 @@ says so.
 **Which rows can be applied today.** The `physical` stack carries the
 Talos and Kubernetes pins, the Image Factory schematic and the nspawn rootfs
 references, so those rows apply through a deploy of that stack. The
-node-by-node Talos upgrade that follows the apply is run by hand. So is
-`upgrade-k8s`, which comes before the apply of a moved Kubernetes pin
-(the Kubernetes version row). No task wraps either. The state-backend pins apply through
+node-by-node Talos upgrade that follows the apply is run by hand, and no
+task wraps it. `upgrade-k8s`, which comes before the apply of a moved
+Kubernetes pin, runs in the deploy chain on `up-physical`'s approval
+(the Kubernetes version row, §2.9). The state-backend pins apply through
 a run of the `state-backend` stack, `operator-stack state-backend up --issue N`.
 The rows whose apply path is the CI chain apply through a merge, as far
 as a stack's program reads their pin: the Cilium and k8s-base charts,
@@ -176,7 +177,7 @@ preview with `denydefaultprovider not registered`.
 | Surface | PR opened by | Applied by | Policy |
 | --- | --- | --- | --- |
 | Talos version (machine-config pin + Image Factory schematic + `mise.toml`'s `talosctl`) | renovate (GitHub-releases datasource) | `physical` stack for the pin and the schematic; `talosctl upgrade` by hand, one node at a time in §2.1's order (declarative/physical.md §2) | Reviewed; one pull request moves `versions:talos` and the `talosctl` pin together, because `tests/test_talos_validate.py` holds the two equal; §2.1 runbook |
-| Kubernetes version (`versions:kubernetes`, the release every node's machine configuration names) | same PR family (Talos-coupled) | `talosctl upgrade-k8s --to <pin>` while the pull request that moves the pin waits at `up-physical`'s approval, then the `physical` stack, whose apply then writes no image. Approved first, that apply moves every node's components itself, without `upgrade-k8s`'s checks (declarative/physical.md §2). The deploy chain does not run `upgrade-k8s` yet, so no pull request moves the pin today | Reviewed; after the Talos bump it belongs to. The `kubectl` pin in `mise.toml` and the `allowedVersions` bound on it in `renovate.json5` move in that Talos pull request, by hand, when the release defaults to another Kubernetes minor: `tests/test_cluster_clients.py` holds the pin's minor equal to that default. `CONTROL_PLANE_PINS` in `tests/control_plane.py` moves in that pull request too, by hand, whenever the release defaults to another `kube-apiserver` or `etcd` tag: its `kube-apiserver`, `etcd` and `kube-controller-manager` entries to the tags `talosctl images default` names, the controller manager's following the server's, and to the digests the registry serves for them, which `test_the_control_plane_pins_are_the_images_the_pinned_talos_release_runs` holds red until then |
+| Kubernetes version (`versions:kubernetes`, the release every node's machine configuration names) | same PR family (Talos-coupled) | the deploy chain: `plan-physical` reads every component against the pin and routes a cluster behind it to `up-physical`'s reviewer, with the `kubernetes` issue; once approved, `up-physical` runs `talosctl upgrade-k8s --to <pin>` and then the apply of the `physical` stack, which writes no image (§2.9, declarative/physical.md §2) | Reviewed. A move within a minor rides the Talos pull request that moves the release's default; a move onto the next minor is a pull request of its own, once every node runs the Talos release that defaults to it (§2.1). The `kubectl` pin in `mise.toml` and the `allowedVersions` bound on it in `renovate.json5` move in that Talos pull request, by hand, when the release defaults to another Kubernetes minor: `tests/test_cluster_clients.py` holds the pin's minor equal to that default. `CONTROL_PLANE_PINS` in `tests/control_plane.py` moves in that pull request too, by hand, whenever the release defaults to another `kube-apiserver` or `etcd` tag: its `kube-apiserver`, `etcd` and `kube-controller-manager` entries to the tags `talosctl images default` names, the controller manager's following the server's, and to the digests the registry serves for them, which `test_the_control_plane_pins_are_the_images_the_pinned_talos_release_runs` holds red until then |
 | Cilium chart | renovate — the custom manager for an OCI chart's `versions:chart-` pin in `Pulumi.yaml`, moving its version and digest together; alone in a `cilium` group, out of the `in-cluster` one, the way Talos travels alone | CI chain (merge = deploy) | Reviewed, **never automerged** — §2.2 runbook; ≥1.20.2 floor (ExternalAuth, which from that release fails closed on a backend it cannot use, [cilium/cilium#47929](https://github.com/cilium/cilium/pull/47929)), checked by `update_crds`, which the bump is finished by running on its branch: the chart's version is the ref Cilium's definitions are rendered from |
 | k8s-base charts (cert-manager, CNPG, VolSync, sealed-secrets, VictoriaMetrics, …) and the Gateway API definitions | renovate — custom managers on the `versions:chart-` pins (the Helm data source for an HTTP repository, the docker one for an OCI registry, which moves the digest with the version) and on the `versions:manifest-` pin (its release and sha256 together); one `in-cluster` group, Cilium excepted, with the cluster images the block pins | CI chain | Reviewed — chart bumps always produce a real diff; major behind dashboard approval. A bump of a pin `update_crds` reads is red until `update_crds` runs on its branch, because `packages/crds` records the pins it was generated from (framework/pulumi.md §4). `mise.toml`'s `kubeseal` moves in this group's pull request with the sealed-secrets chart: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into this one, because a test holds it equal to the chart's `appVersion` (framework/pulumi.md §4). The tool's half waits out the release age, which the chart's does not, and is finished by `mise lock`, as a bump in the `toolchain` group is |
 | **Cluster images, infra and app alike** (CNPG operands, self-built, third-party app images) | renovate | CI chain (merge = deploy) | **Minor automerge** (patch stream folded into minor — the legacy `patch: enabled: false` precedent — except where a pin's release line moves by patches alone, as local-path-provisioner's does, each of its releases being a `v0.0.N` patch: a package rule in `renovate.json5` names each such dependency and re-enables its patches); **major behind dashboard approval + review**; CNPG operand major additionally gated on the self-built image line (workloads.md §4). The safety valve is the deploy-failure alert, not a per-bump eyeball — this deliberately reverses legacy's "applications get eyeballed" stance. A self-built image (ci.md §4) is published under a fingerprinted tag, `<TAG>-<12 hex digits>`, and a published tag never changes, so a consumer takes a new build by moving to its new tag; renovate offers that move only under a versioning that matches the fingerprint without capturing it, such as `regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-[0-9a-f]{12}$` for emailproxy. Two consumers pin these images today: kluster-code, by plain tag, and this repository's `Pulumi.yaml`, by fingerprinted tag and digest, under a versioning `renovate.json5` gives each image. Of what a self-built image is built from, the commit each of golinks and seedwatch is built from moves by hand, because neither upstream publishes releases; seedwatch's `python` base stays on the line its pinned lock carries wheels for, so another minor or major waits on dashboard approval, given with the `SEEDWATCH_COMMIT` bump whose lock carries that line; the `uv` its build stage installs that lock with arrives once a month, in the window of the digest refreshes, since uv releases about weekly and is no part of the image; a `pgvecto.rs` or `vchord` release (both in `vchord-cnpg.conf`) waits on dashboard approval, because each is an extension upgrade of immich's existing database; `oci-sdk`'s `oci` release arrives once a month, in the window of the digest refreshes, since the SDK releases about weekly; the `python` base of each image that runs this repository's Python, today `oci-sdk`, `github-sdk`, `postgres-client` and `volume-judge`, is held to its line by an `allowedVersions` bound in `renovate.json5`, because such an image carries the line `.python-version` names (ci.md §4), so a person moves the bases and the bound in the pull request that moves `.python-version`, which `tests/test_images.py` holds red until all of them have moved; `postgres-client`'s Postgres major moves by hand in the pull request that moves the state backend's, which the same test holds red until it has; `etcd-age`'s etcd follows the minor the cluster's etcd runs, so its minors and majors wait on dashboard approval, given with the Talos release that moves that minor, whose pull request says so, and its patches are not offered; `volume-judge`'s Debian release, which decides the SQLite it carries, is named in its base's tag and in its conf's `TAG`, and moves in both by hand, since renovate offers no tag of another release, and the build refuses a base of a release other than the conf's; `syncthing`'s release is read off upstream's releases, since its build fetches a release's signed source tarball, and the pull request that moves it names what else to re-read at the new release: the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request), upstream's build tags, upstream's runtime `Dockerfile`, which the image's runtime stage copies, and whether upstream's build now carries an allocator that returns memory, which retires the image; `topolvm`'s release is read off upstream's image, the image this one is built over, so it waits out no release age, as a base does; it moves in a `topolvm` group, which also takes a `versions:chart-topolvm` pin of `Pulumi.yaml`, and the pull request that moves it names what else to re-read at the new release: the two patches its build applies, which fail the build where the release changed a line they read and apply at an offset where it only shifted them, and whether each still reaches every place that sets a volume root's mode or refuses a volume with a source for room, which a green build does not show; whether the release carries [`topolvm/topolvm#1074`](https://github.com/topolvm/topolvm/issues/1074) and answers a code the provisioner retries in place for a volume with a source refused for room, which together retire the image; and the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request); every other version and base digest arrives as an ordinary renovate pull request, the digest refreshes grouped once a month |
@@ -195,9 +196,18 @@ preview with `denydefaultprovider not registered`.
     settle), then the remaining nodes serially — never two quorum
     members at once (the CI-serialization rule,
     declarative/physical.md §2);
-    homelab worker last. Kubernetes does not move in this rollout:
-    `upgrade-k8s` comes before the apply of a moved Kubernetes pin (§1,
-    the Kubernetes version row). A control plane that leads etcd is upgraded after the other two, once
+    homelab worker last. Kubernetes does not move in this rollout; it
+    moves in the deploy chain, before the apply of a moved pin (§2.9).
+    A Talos pull request within a minor moves `versions:kubernetes` to
+    the new release's default with `versions:talos`, so its chain runs
+    `upgrade-k8s` first, on the release the nodes still run, which
+    accepts every patch of its own minor; the nodes take the Talos
+    release after it. A Talos pull request onto the next minor leaves
+    the pin where it is, because the release the nodes still run refuses
+    that minor. Once every node runs the new release, the weekly drift
+    check reads the pin trailing the fleet, and a pull request of its
+    own moves the pin to the release's default: its chain runs
+    `upgrade-k8s` by one minor, afterward. A control plane that leads etcd is upgraded after the other two, once
     `mise x -- talosctl -n <node> etcd forfeit-leadership` has moved the
     leadership off it and §2.7 step 1's `etcd status` names another
     leader (§2.7 step 3 says why).
@@ -250,7 +260,9 @@ preview with `denydefaultprovider not registered`.
     still lists both extensions.
 
     **After the Talos upgrade, and again after `upgrade-k8s`, each
-    control plane's CPU weights are read** (cluster/nodes.md §1.1). The
+    control plane's CPU weights are read** (cluster/nodes.md §1.1): by
+    hand after the Talos upgrade, and by the chain's report after
+    `upgrade-k8s` (§2.9). The
     control plane's reservation keeps `/podruntime`, the group etcd runs
     in, ahead of the pods through two upstream formulas, the weights
     Talos gives its own groups and the one the kubelet gives
@@ -446,6 +458,114 @@ preview with `denydefaultprovider not registered`.
         `mise x -- talosctl -n <cp> processes | grep -- '/usr/local/bin/etcd'`
         prints etcd's command line, which carries every flag of
         `cluster.etcd.extraArgs` as `--<flag>=<value>`.
+-   **§2.9 Kubernetes behind its pin, the `kubernetes` issue.**
+    Trigger: the `kubernetes` issue in the ops repository, which the
+    deploy chain writes when `plan-physical` reads the cluster behind
+    `versions:kubernetes`, or reads no answer from the API server while
+    the pin differs from the release `physical` last applied; or the
+    weekly drift check's `physical` entry failing at its step *Read
+    Kubernetes against its pin*. Gist: Kubernetes moves to its pin in
+    the chain, on `up-physical`'s approval, never by hand.
+
+    **The reading.** `kubernetes-upgrade`
+    (`kluster.scripts.kubernetes_upgrade`) reads the image tag of
+    `kube-apiserver`, `kube-controller-manager` and `kube-scheduler` on
+    each control plane, off their static pods, which is how `upgrade-k8s`
+    detects the cluster's version, and each node's kubelet version, which
+    is what it waits on for each node. It reads them against the pin, the `kubernetes_version` output
+    of `physical`, the Talos release each node runs and the Kubernetes
+    release the pinned Talos release defaults to (`talosctl images
+    default`). It runs after the preview in `plan-physical`, as the
+    first step of `up-physical`, and in the drift check's `physical`
+    entry, and finds one row:
+
+    | Finding | When | `plan-physical` | `up-physical`'s step | The drift check |
+    | --- | --- | --- | --- | --- |
+    | At the pin | Every component runs the pin | The preview's verdict | Nothing | Passes |
+    | Behind | Every component runs the pin or an earlier release, and one runs an earlier one | `step` whatever the preview found, and the `kubernetes` issue | The upgrade, after its checks | Fails |
+    | Ahead | A component runs a release after the pin | Fails, with no plan to approve: the apply would write older images, and `upgrade-k8s` takes no downward path | Refuses before the apply | Fails |
+    | Unread | The API server does not answer | With the pin moved, `step` and the issue, since the apply would move Kubernetes; otherwise the preview's verdict | With the pin moved, refuses before the apply; otherwise nothing, so `physical`, the layer a down cluster may need, still applies | Fails |
+    | The pin trails the fleet | Every node runs `versions:talos`, every component the pin, and the pin is on the minor before that release's default | The preview's verdict | Nothing | Fails |
+
+    **What the issue says.** Each component's move and the nodes it runs
+    on, then what approving does: `upgrade-k8s --to <pin>` restarts the
+    API server, the controller manager and the scheduler on each control
+    plane in turn, then the kubelet on each node, and applies Talos's
+    bootstrap manifests again, the cluster DNS among them; etcd is not
+    touched. Last is what applying those manifests again changes, each
+    object by kind and name with its diff, read by `kubectl diff
+    --server-side` as Talos's field manager, which writes nothing.
+    Secrets are left out of that diff, and so are the objects the
+    re-apply prunes. `plan-physical` runs no `upgrade-k8s`: at Talos
+    v1.13.9 its `--dry-run` applies each control plane's configuration
+    again, since the patch it makes for kube-proxy reports no skip in a
+    dry run and the apply follows it (`patchKubeProxy` and `patchNodeConfig` in
+    `pkg/cluster/kubernetes`). That apply would discard a configuration
+    staged for a node's next reboot, and a plan writes nothing
+    (framework/ci.md §3). The check for API resources the target
+    release removes runs where `upgrade-k8s` runs, in `up-physical`,
+    before it changes anything. One approval covers the upgrade and
+    every other step of `plan-physical`'s diff, so the preview is read
+    with it.
+
+    **Act.**
+
+    1.  **Read the issue and the run it names**: the moves, the
+        bootstrap objects' diff, and `plan-physical`'s preview. An
+        object the diff changes that this repository also declares,
+        the `coredns` Deployment for one, is read against
+        declarative/cluster-infra.md §2.
+    2.  **Approve `up-physical`** in that run, or reject it. Rejected,
+        nothing moves, and the next run of the chain asks again.
+    3.  **The step's checks.** It refuses, changing nothing, while a
+        node is not `Ready`, since `upgrade-k8s` waits on the rollout of
+        the `coredns` Deployment; while a node holds a configuration
+        staged for its next reboot, which the `NO_REBOOT` apply each
+        patch makes would discard: its `persistent` machine configuration
+        differs from its active one; and while a node's configuration
+        cannot be read or does not parse, since it may hold a staged one.
+        The report on the issue names the node. A node not `Ready` is
+        §3's `NodeNotReady`. A staged configuration is taken by that
+        node's reboot, one node at a time in the form §2.7 step 2 gives.
+        A configuration that cannot be read is the node's Talos API not
+        answering the runner through `physical`'s talosconfig: §8 reads
+        the control planes, and `mise x -- talosctl -n <node> version`
+        from the checkout tells a node that does not answer from a
+        runner that cannot reach it. Then start
+        the chain, `mise x -- gh workflow run deploy.yml --repo
+        Aetf/kluster`, and approve its `up-physical`.
+    4.  **The upgrade.** `upgrade-k8s` runs through one control plane,
+        without Talos's documentation and examples in the documents it
+        writes, so each stays as `physical` renders it. Before it
+        changes anything, it refuses a target the Talos release on any
+        node does not support, a path longer than one minor, and API
+        resources still in use that the target removes. Its lines are
+        in the step's log with every address replaced by the node's
+        name. The command stops it inside the step's bound of an hour.
+    5.  **The report**, a comment on the issue: every component's release
+        after the run, and each control plane's CPU weights against the
+        values §2.1 gives, a difference called out. A difference goes by
+        §2.1's rule.
+    6.  **A run that failed or stopped partway** leaves some components
+        at the pin and the rest where they were, and the report carries
+        the last lines. The configurations still name the pin, so the
+        next run of the chain reads `behind` again, and its approval
+        resumes: `upgrade-k8s` skips each component already at its
+        target. Re-running the failed job does the same.
+    7.  **Close the issue** once the report shows every component at the
+        pin and the weights as derived.
+
+    **A drift check that fails at the step** names its finding. Behind:
+    start the chain with the command in step 3, whose plan writes the
+    issue. The pin trails the fleet: open the pull request that moves
+    `versions:kubernetes` to the release `mise x -- talosctl images
+    default` names for `kube-apiserver`, whose chain upgrades by one
+    minor. Unread: the API server did not answer, and §8 reads the
+    control planes. Ahead: a pin moved back, or a
+    component moved outside the chain; no path goes back down, so the
+    answer is a later pin, or Talos's manual procedure, under the
+    operator. A release that misbehaves after a run that succeeded has
+    the same answer.
 
 -   **§2.8 The controller's objects took new ids.** Trigger: a release
     of the Network application, the controller the UniFi resources of
@@ -3345,7 +3465,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | Node replacement (CP node, worker VM, block volume and VIP extras; the whole cluster with the account intact) | §3 here |
 | etcd quorum lost (two control planes of three down, one member left) | §3.6 here |
 | etcd restored from the backup bucket (no member left, the account intact) | §3.7 here |
-| Upgrades (Talos serial, Cilium canary); the cluster credential's copies near their expiry (`KubeconfigCopyExpiring`) | §2 here |
+| Upgrades (Talos serial, Cilium canary); the cluster credential's copies near their expiry (`KubeconfigCopyExpiring`); Kubernetes behind its pin (the deploy chain's `kubernetes` issue, and the drift check's reading of Kubernetes against its pin) | §2 here |
 | Backup restores (CNPG, VolSync, etcd) | storage.md §5; the drills are §4 here |
 | The databases (a restore drill that failed or went stale) | §9 here |
 | The applications (immich's job-slot watchdog: a run that failed, a leak it released, or the watchdog gone stale) | §10 here |
