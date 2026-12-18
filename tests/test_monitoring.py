@@ -613,6 +613,27 @@ def test_grafana_refuses_a_roll_or_a_client_it_could_not_sign_in_at(
         _ = grafana.values(routes, None if row is None else _portal_client(row))
 
 
+def test_the_stack_chart_still_installs_the_grafana_the_token_filter_answers() -> None:
+    """The stack chart's pin is on the release line the token filter of Grafana's sign-in was read against.
+
+    The filter is a workaround for a Grafana that prints the portal's access
+    token at warn, and the chart's pin is what moves the Grafana it installs.
+    Nothing here records that Grafana's own release, so the case is red on any
+    move off the line, which is when the Grafana the new chart installs is to
+    be read against the removal condition at the filter.
+    """
+    from kluster.lib.versions import Versions, read_project
+
+    pinned = Versions(read_project(ROOT / 'Pulumi.yaml')).chart[memory.STACK_CHART].version
+
+    assert pinned.split('.')[:2] == grafana.TOKEN_FILTER_CHART_LINE.split('.'), (
+        f'the stack chart moves to {pinned}, off {grafana.TOKEN_FILTER_CHART_LINE}: where the Grafana it installs is '
+        'v13.1.6 or later on 13.1, v13.2.2 or later on 13.2, or any release from 13.3, the token filter of '
+        "components.monitoring.grafana's sign-in goes, with TOKEN_FILTER_CHART_LINE and this case; otherwise read "
+        "that Grafana's retrieveRawJWTPayload and move TOKEN_FILTER_CHART_LINE to the new line"
+    )
+
+
 def test_the_chart_is_installed_behind_grafanas_secret(applied: Run) -> None:
     """Grafana's pod reads the Secret when it starts, and pulumi-kubernetes waits for the pod to be ready."""
     admin, _ = _grafana_admin(applied)
