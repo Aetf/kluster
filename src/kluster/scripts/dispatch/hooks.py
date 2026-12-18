@@ -24,8 +24,9 @@ the session's context ("SessionStart decision control"); a `SessionStart`
 hook blocks nothing, so it reports a failure there rather than exiting with it.
 
 Each check reads the forge through `Forge`, or `PullForge` where it reads a
-pull request, and the `jj` repository through `Repository`, so the cases run
-against stand-ins and the real ones are reached only from `Gh` and `Jj`.
+pull request, the `jj` repository through `Repository`, and the dispatches'
+directories through `Products`, so the cases run against stand-ins and the
+real ones are reached only from `Gh`, `Jj` and `Products()`.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from kluster.lib import workstation
 
 from . import audit, brief, ledger, prbody, record
 from .forge import CODE, Forge, Gh, PullForge, run_local
+from .products import Products
 
 log = logging.getLogger(__name__)
 
@@ -591,10 +593,10 @@ def builder_bash(event: Event) -> Deny | None:
     return Deny('; '.join(refusals)) if refusals else None
 
 
-def session_start(forge: Forge, repository: Repository) -> str:
+def session_start(forge: Forge, repository: Repository, built: Products) -> str:
     """The context a session starts with: `dispatch audit`'s findings, or why it could not run."""
     try:
-        findings = audit.audit(forge, repository.workspaces())
+        findings = audit.audit(forge, repository.workspaces(), built)
     except Exception as exc:  # noqa: BLE001 -- the audit only informs; a session starts whatever it hit
         return f'`dispatch audit` could not run at session start: {type(exc).__name__}: {exc}'
     if not findings:
@@ -628,7 +630,7 @@ def main(argv: list[str] | None = None) -> int:
     root = workstation.repo_root()
     try:
         if args.hook == SESSION_START:
-            print(session_start(Gh(), Jj(root)))
+            print(session_start(Gh(), Jj(root), Products()))
             return RAN
         decision = _PRE_TOOL_USE[args.hook](Event.read(sys.stdin.read()), root)
     except Exception as exc:  # noqa: BLE001 -- a hook fails closed: whatever it hit refuses the call
