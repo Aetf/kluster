@@ -9,9 +9,8 @@ the file it names. The cases that need Authelia to read it run the image
 `Pulumi.yaml` pins, with podman, with the filter on and a test value in every
 file a `secret` and an `AUTHELIA_*_FILE` variable name: Authelia's own
 validation, its own evaluation of the access-control rules, and its answers to
-requests composed as Envoy's ext_authz and Traefik's `forwardAuth` compose
-them, beside the pinned Redis, are what say the configuration holds, not a
-reading of the file. The canary's run is run the same way, in the pinned curl
+requests composed as Envoy's ext_authz composes them, beside the pinned Redis,
+are what say the configuration holds, not a reading of the file. The canary's run is run the same way, in the pinned curl
 image, against a stand-in for `curl` that answers as the gate would.
 
 Those cases run as `pinned_image` has them: skipped where podman is not on
@@ -21,12 +20,10 @@ container carrying `--rm`, a `--timeout` and the module's label
 
 Literals written here are the upstream projects' contracts: Authelia's
 configuration keys, template functions, CLI, endpoints, users file and
-messages; the headers Envoy's ext_authz and Traefik's `forwardAuth` send;
-curl's options and `--write-out` variables; the Kubernetes, Gateway API and
+messages; the headers Envoy's ext_authz sends; curl's options and `--write-out` variables; the Kubernetes, Gateway API and
 Cilium fields, the kubelet's layout of a Secret's files and its expansion of
 `$(NAME)` in a container's command and args, the sealed-secrets controller's
-scope annotations, and the label Pod Security Admission reads;
-and the addresses kluster-code's forward-auth checks ask at.
+scope annotations, and the label Pod Security Admission reads.
 """
 
 from __future__ import annotations
@@ -322,7 +319,7 @@ def test_a_portal_path_the_server_serves_no_gate_endpoint_at_is_refused(paths: M
 
 
 def test_every_basic_strategy_caches_for_the_basic_forms_lifespan(portal: Recorder) -> None:
-    """The Basic form's cache rides each endpoint that checks Basic credentials, its forward-auth twin's included."""
+    """The Basic form's cache rides each endpoint that checks Basic credentials."""
     (basic,) = [it for endpoint in gate_endpoints(PORTAL) for it in endpoint.strategies if 'Basic' in it.schemes]
     held = [
         strategy
@@ -1009,9 +1006,8 @@ def test_a_rule_on_a_user_admits_that_user_in_no_group_and_no_one_else(portal: R
 # The pinned server serves the declared configuration beside the pinned
 # Redis, in one network namespace with nothing but its loopback, and a client
 # of the pinned curl image asks it every request below in one run, each as the
-# gateway's or the legacy check's proxy composes it. Four users are in its
-# users file: `member` in `users`, `admin` in `admins`, and `nobody` and
-# `webdav` in no group, the second the subject of the `dav` rule.
+# gateway composes it. Two users are in its users file: `admin` in `admins`,
+# and `nobody` in no group.
 
 #: The password of every user of the served portal's users file.
 USER_PASSWORD = 'the-password-of-every-test-user'
@@ -1020,37 +1016,14 @@ USER_PASSWORD = 'the-password-of-every-test-user'
 USERS = """hash=$(authelia crypto hash generate argon2 --password "$USER_PASSWORD" --no-confirm | sed 's/^Digest: //')
 cat > {users} <<EOF
 users:
-  member: {{displayname: Member, email: member@example.com, password: '$hash', groups: [users]}}
   admin: {{displayname: Admin, email: admin@example.com, password: '$hash', groups: [admins]}}
   nobody: {{displayname: Nobody, email: nobody@example.com, password: '$hash', groups: []}}
-  webdav: {{displayname: WebDAV, email: webdav@example.com, password: '$hash', groups: []}}
 EOF
 """
 
 #: The headers Envoy's ext_authz sends the portal beside the request's own
 #: `Host` and path: the scheme and the client's address the filter forwards.
 ENVOY_HEADERS = ('X-Forwarded-Proto: https', 'X-Forwarded-For: 192.0.2.1')
-
-#: The headers Traefik's `forwardAuth` sends, its `Host` the check's address,
-#: the portal's own name, and the request named in the forwarded headers.
-TRAEFIK_HEADERS = (
-    'X-Forwarded-Method: GET',
-    'X-Forwarded-Proto: https',
-    'X-Forwarded-Host: {host}',
-    'X-Forwarded-Uri: /',
-    'X-Forwarded-For: 192.0.2.1',
-)
-
-#: The addresses kluster-code's forward-auth checks ask at, under the portal's
-#: name: the session check and the Basic check.
-FORWARD_AUTH = '/api/authz/forward-auth'
-FORWARD_AUTH_BASIC = '/api/authz/forward-auth-basic'
-
-
-def _traefik(label: str, *extra: str) -> tuple[str, ...]:
-    """Traefik's headers for a request to `label`'s front, and any the client sent of its own, which Traefik copies."""
-    host = f'{label}.{conventions.ZONE_PRIMARY}'
-    return (*(header.format(host=host) for header in TRAEFIK_HEADERS), *extra)
 
 
 @dataclass(frozen=True)
@@ -1060,7 +1033,6 @@ class Ask:
     path: str
     headers: tuple[str, ...]
     session: str | None = None
-    basic: str | None = None
 
 
 def _asks() -> dict[str, Ask]:
@@ -1072,18 +1044,6 @@ def _asks() -> dict[str, Ask]:
         'session-admin': Ask(session + CANARY_PATH, ENVOY_HEADERS, session='admin'),
         'session-forged-groups': Ask(session + CANARY_PATH, (*ENVOY_HEADERS, 'Remote-Groups: admins'), 'nobody'),
         'session-no-slash': Ask(session.rstrip('/') + CANARY_PATH, ENVOY_HEADERS),
-        'forward-auth-member': Ask(FORWARD_AUTH, _traefik('spool'), session='member'),
-        'forward-auth-nobody': Ask(FORWARD_AUTH, _traefik('spool'), session='nobody'),
-        'forward-auth-basic-none': Ask(FORWARD_AUTH_BASIC, _traefik('dav')),
-        'forward-auth-basic-webdav': Ask(FORWARD_AUTH_BASIC, _traefik('dav'), basic='webdav'),
-        'forward-auth-basic-member': Ask(FORWARD_AUTH_BASIC, _traefik('dav'), basic='member'),
-        # A request to `dav` that names, of the client's own, a name `member`
-        # may reach.
-        'forward-auth-basic-member-elsewhere': Ask(
-            FORWARD_AUTH_BASIC,
-            _traefik('dav', f'X-Original-URL: https://spool.{conventions.ZONE_PRIMARY}/'),
-            basic='member',
-        ),
     }
 
 
@@ -1099,14 +1059,12 @@ def _client_script() -> str:
         '    --data "{\\"username\\":\\"$1\\",\\"password\\":\\"$USER_PASSWORD\\",\\"keepMeLoggedIn\\":false}" \\',
         '    "$A/api/firstfactor" | sed -n "s/^[Ss]et-[Cc]ookie: \\(authelia_session=[^;]*\\).*/\\1/p"',
         '}',
-        *(f'COOKIE_{user}=$(signin {user})' for user in ('member', 'admin', 'nobody')),
+        *(f'COOKIE_{user}=$(signin {user})' for user in ('admin', 'nobody')),
     ]
     for case, ask in _asks().items():
         flags = [f'-H "Host: {PORTAL_HOST}"', *(f'-H "{header}"' for header in ask.headers)]
         if ask.session:
             flags.append(f'-H "Cookie: $COOKIE_{ask.session}"')
-        if ask.basic:
-            flags.append(f'-u "{ask.basic}:$USER_PASSWORD"')
         lines += [f'echo "== {case}"', f'curl -sS -o /dev/null -D - {" ".join(flags)} "$A{ask.path}"']
     return '\n'.join(lines) + '\n'
 
@@ -1266,44 +1224,6 @@ def test_the_trailing_slash_of_a_form_path_is_what_keeps_the_requests_path(serve
     """Without it, the request's path runs into the endpoint's name and the portal authorizes no request at all."""
     assert all(path.endswith('/') for path in PORTAL.paths.values())
     assert served['session-no-slash'].status == 400
-
-
-# -- the forward-auth layer ------------------------------------------------------
-
-
-def test_the_legacy_session_check_passes_a_member_with_the_identity_headers(served: dict[str, Answer]) -> None:
-    """The check asks as Traefik does: the portal's own `Host`, the request in the forwarded headers."""
-    answer = served['forward-auth-member']
-
-    assert answer.status == 200
-    assert answer.headers['remote-user'] == 'member'
-    assert answer.headers['remote-groups'] == 'users'
-    assert set(PORTAL.identity_headers) <= set(answer.headers)
-
-
-def test_the_legacy_session_check_refuses_a_subject_with_no_groups(served: dict[str, Answer]) -> None:
-    assert served['forward-auth-nobody'].status == 403
-
-
-def test_the_legacy_basic_check_challenges_a_request_with_no_credential(served: dict[str, Answer]) -> None:
-    answer = served['forward-auth-basic-none']
-
-    assert answer.status == 401
-    assert answer.headers['www-authenticate'].startswith('Basic ')
-
-
-def test_the_legacy_basic_check_passes_the_user_a_rule_names_and_refuses_another(served: dict[str, Answer]) -> None:
-    """`dav` is `webdav`'s alone, a user in no group: a member of `users` with a good password is refused there."""
-    assert served['forward-auth-basic-webdav'].status == 200
-    assert served['forward-auth-basic-webdav'].headers['remote-user'] == 'webdav'
-    assert served['forward-auth-basic-member'].status == 403
-
-
-def test_the_legacy_basic_check_authorizes_the_request_the_proxy_names_not_one_the_client_names(
-    served: dict[str, Answer],
-) -> None:
-    """A client's own `X-Original-URL`, which Traefik copies, naming a front the member may reach, changes nothing."""
-    assert served['forward-auth-basic-member-elsewhere'].status == 403
 
 
 # -- the canary's run ------------------------------------------------------------

@@ -5131,10 +5131,10 @@ server that keeps restarting is the workloads' (§13).
 
 **A password changed because it leaked stops passing the Basic gate
 only after five minutes, or at the server's restart.** The Basic form of
-the gate, and the legacy forward-auth check's, trusts a credential it
-verified for five minutes (`BASIC_CACHE`), in the server's memory, so
-the old password keeps passing on each Basic endpoint until the entry
-it last wrote expires; a request with the new password ends that entry
+the gate trusts a credential it verified for five minutes
+(`BASIC_CACHE`), in the server's memory, so the old password keeps
+passing on the Basic endpoint until the entry it last wrote expires; a
+request with the new password ends that entry
 sooner. A change of the users file and a reset through the portal are
 alike in this. The restart empties every entry, and it is the step:
 `mise x -- kubectl -n serving-system rollout restart deploy/authelia`.
