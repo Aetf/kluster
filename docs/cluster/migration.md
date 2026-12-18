@@ -296,12 +296,16 @@ owns sequencing, data movement, and teardown.
         of the soak, each time from the wave's first land, since a pod
         starts at its land and what it logged then is the application's
         own. What is read is every container of each pod the wave
-        moved, its `initContainers` and a container's previous run
-        included, as far back as the kubelet keeps them, and, where a
-        moved application is a peer of devices the operator runs, as
-        syncthing is, the log each device keeps of it. A log that
-        reaches back less than the span is read again at intervals no
-        longer than its reach, so that the whole span is read. Every
+        moved, its `initContainers` and a container's previous runs
+        included, from the log store, which keeps each line for 31 days
+        whatever became of its pod or its run, with the kubelet read
+        beside it for what the store does not hold and as a check of
+        the store's counts where it still holds a container; and, where
+        a moved application is a peer of devices the operator runs, as
+        syncthing is, the log each device keeps of it. A container read
+        from the kubelet, or a device's log, that reaches back less
+        than the span is read again at intervals no longer than its
+        reach, so that the whole span is read. Every
         line at warning level or above, and every line that reports a
         failure at any level, is explained on the wave's issue, with the
         reason it needs no fix, or fixed: its fix merged and live, and a
@@ -311,12 +315,14 @@ owns sequencing, data movement, and teardown.
         reached, a failed read's included, stops it as a bound with no
         value does. The next head waits until no such line is left and
         every stretch a read can still reach is read, as it waits for
-        `perf gate`. A stretch no read can reach any longer, its pod
-        deleted or replaced, its lines rotated out or a peer's log
-        emptied, goes to the operator with what the wave's issue records
-        of it, as a breach does. A moved pod is read before anything
-        planned deletes or replaces it, a deploy, a restart by hand or a
-        drain of its node, since its logs go with it. How the logs are
+        `perf gate`. A stretch no read can reach any longer, one the
+        store does not hold whose pod is deleted or replaced or whose
+        lines the kubelet rotated out, or a peer's log emptied, goes to
+        the operator with what the wave's issue records of it, as a
+        breach does. A moved pod read from the kubelet is read before
+        anything planned deletes or replaces it, a deploy, a restart by
+        hand or a drain of its node, since the kubelet's files of it go
+        with it. How the logs are
         read, and what the wave's issue records of them, is
         [operations.md](../operations.md) §8.7.
 7.  **Every workload is sized from evidence**, stated at its

@@ -4638,25 +4638,158 @@ its first start logged falls before the cut, and a failure logged
 during a planned peak is a failure all the same. The first land is the
 time the wave's issue records for §8.6.
 
-A container or a peer device whose reach, below, is shorter than the
-span is read again in between, at intervals no longer than its reach,
-each read from where the one before it ended, so that every stretch of
-the span is read; or the line that fills its log is fixed first, which
-lengthens its reach for every later read. A moved pod is read before
-anything planned deletes or replaces it, since its logs go with it: a
-deploy that changes its pod template, a restart or a delete by hand, a
-drain of its node, and whichever of them makes a line's fix live. A pod
-lost with no plan leaves the stretch that goes to the operator, below.
+**The log store is where the cluster's side is read.** It keeps every
+line a container writes for 31 days, whatever became of its pod or its
+run ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1
+item 6), so a reading takes each moved pod's containers from it over
+the whole span at once, a pod replaced or evicted since the first land
+and each run before a container's current one included. The kubelet is
+read beside it for two things: a check of the store's counts against
+its own, on each container it still holds, and what the store does not
+hold, below, for which the kubelet stays the source.
+
+A container read from the kubelet, or a peer device, whose reach, below,
+is shorter than the span is read again in between, at intervals no
+longer than its reach, each read from where the one before it ended, so
+that every stretch of the span is read; or the line that fills its log
+is fixed first, which lengthens its reach for every later read. Such a
+pod is read before anything planned deletes or replaces it, since the
+kubelet's files of it go with it: a deploy that changes its pod
+template, a restart or a delete by hand, a drain of its node, and
+whichever of them makes a line's fix live. A pod lost with no plan
+leaves the stretch that goes to the operator, below.
 
 **What is read**: every container of each pod the wave moved, in each
 namespace its applications run in, its `initContainers` and each
-container's previous run included; and, where a moved application is a
+container's previous runs included; and, where a moved application is a
 peer of devices the operator runs, what each such device logs of it.
 
 **The cluster's side**, from the root of the checkout that holds
 `.credentials/`, with `kub` and `physical` as §3.1 defines them, `tal`,
-`ip_of` and `WORKER` the setup of physical/gateway-cutover.md §8.1, and
-`<first land>` in RFC 3339, in UTC and ending `Z`:
+`ip_of` and `WORKER` the setup of physical/gateway-cutover.md §8.1,
+`<first land>` in RFC 3339, in UTC and ending `Z`, and `<end>` the same
+form of the reading's end: the moment of reading at the cut's
+verification, and the soak's end at the end of the soak. A reader
+reaches the store through the API server's service proxy, at the
+store's Service, `vlsingle-logs`, on the port it serves its queries at,
+9428 (`kluster.components.monitoring.logs`). `vl` sends it one query,
+in the query language of `VictoriaLogs`, at its endpoint for queries,
+`/select/logsql/query`, and prints its answer, a JSON object per line.
+The endpoint, the query language and the fields the agent records on
+each line are those of the pinned release, `VictoriaLogs` v1.55.0:
+`docs/victorialogs/querying/README.md` and `docs/victorialogs/logsql.md`
+there, the agent's collector,
+`app/vlagent/kubernetescollector/collector.go` and `processor.go`, and
+its reader of the kubelet's files, `app/vlagent/tail/`.
+
+    vl() { kub get --raw "/api/v1/namespaces/monitoring/services/vlsingle-logs:9428/proxy/select/logsql/query?query=$(mise x -- jq -rn --arg q "$1" '$q | @uri')"; }
+    vl '* | first 5 by (_time) | fields _time, kubernetes.pod_name, kubernetes.container_name'
+    vl '_time:[<first land>, <end>) kubernetes.pod_namespace:="<namespace>" | stats by (kubernetes.pod_name, kubernetes.container_name, kubernetes.container_id) count() lines, min(_time) first, max(_time) last'
+    vl '_time:[<first land>, <end>) kubernetes.pod_namespace:="<namespace>" | delete kubernetes.pod_labels.*'
+
+-   **The store's reach** is its oldest line, which the first query
+    prints with the four after it. It reaches back 31 days, less where
+    its bound on disk dropped its oldest day sooner, and a store that
+    started empty at a node's replacement (§15.2) holds nothing from
+    before it started. A line's `_time` can be a JSON line's own time
+    field (below), so where the oldest line stands apart from the
+    rest, from a container that stamps its lines itself, it is that
+    container's stamp rather than the store's reach, which is then the
+    oldest of the rest. Where the reach is later than the span's start, the
+    stretch between the two is not in the store.
+-   **Each run of a container is a `kubernetes.container_id`**, the
+    runtime's ID of that run, which the agent records on each line
+    beside the pod's namespace and name and the container's name. The
+    second query lists every run of every container of the namespace's
+    pods that logged inside the span, however many runs there were,
+    with its count of lines and the times of its first and last.
+-   The third prints the lines, each with its `_time`, its `_msg`, its
+    `output_stream`, `stdout` or `stderr`, and the pod, its node and
+    address, the container and the run it came from, in no particular
+    order. It leaves out the pod's labels, which the agent records on
+    every line too. A line that is a JSON object is kept as its
+    members: its message as `_msg`, and the rest, a level among them,
+    as fields of their own beside it. A line in the format of `klog`,
+    the logging library of Kubernetes' own components and of many Go
+    programs, is kept the same way: its `level`, `INFO`, `WARNING`, `ERROR` or `FATAL`, its
+    `thread_id` and its `source_line` as fields, and the text after
+    them as `_msg`. So the level of a line the agent split is in its
+    `level` field, or the field its JSON names, and its `_msg` holds no
+    header; every other line, plain text or `logfmt`, is `_msg` whole,
+    and its level is read there. A filter for the levels at warning or
+    above reads both, a `level` where there is one and `_msg` where
+    there is none, beside the namespace's filter of the third query:
+
+        (level:i(warn*) OR level:i(err*) OR level:i(crit*) OR level:i(fatal*) OR level:i(panic*) OR (level:"" (i(warn*) OR i(err*) OR i(crit*) OR i(fatal*) OR i(panic*))))
+
+    It takes `WARNING` and `error` as levels, and `WARN …` and
+    `level=error …` from `_msg`, and leaves a split line at `INFO` or
+    `debug` out whatever its `_msg` says. A line that reports a failure
+    at a lower level, under a word or number of its own, or in a field
+    of another name, such as a JSON `severity`, which neither half of
+    the filter reads, is read beside it. A line's `_time` is the time the runtime stamped on it,
+    or a JSON line's own time field where one parses.
+-   `_time:[<a>, <b>)` takes the lines from `<a>` up to `<b>` and not
+    including it, and `[<a>, <b>]` includes `<b>`. Adding
+    `kubernetes.pod_name:="<pod>"` to a query reads one pod.
+
+**What the store does not hold** is every line no agent read, that an
+agent or the store dropped, or that the store's retention let go, and it
+is read from the kubelet, while the kubelet still holds it. Its
+instances:
+
+-   **The lines `LogsDropped` counts lost** (§15.1). Each firing is in
+    the metrics store's `ALERTS` series, which vmalert writes at every
+    evaluation, delivered by the issue leg or not (§4), and
+    which the store keeps 31 days. It is read through the API server's
+    service proxy, as `perf gate` reads the history store
+    (`kluster.scripts.perf.gate`), from the first land to `<alerts end>`,
+    36 minutes past `<end>` or the moment of reading, whichever is
+    earlier, since a loss in the span's last minutes fires after it:
+
+        kub get --raw "/api/v1/namespaces/monitoring/services/vmsingle-monitoring-victoria-metrics-k8s-stack:8428/proxy/api/v1/query_range?start=<first land>&end=<alerts end>&step=5m&query=$(mise x -- jq -rn --arg q 'max_over_time(ALERTS{alertname=~"LogsDropped|IssueLegCheckIn",alertstate="firing"}[5m])' '$q | @uri')"
+
+    The answer holds a series for each job, node and reason of
+    `LogsDropped` that fired, with a point for each five minutes it was
+    firing in, and the series of `IssueLegCheckIn`, a rule that always
+    fires (§4), which has a point in every five minutes the series were
+    written in. A point of `IssueLegCheckIn` stands for the five
+    minutes before it, and the first evaluation after a stretch with
+    none reads the alert's 30 minutes back over it, so up to four
+    missing points in a row are covered. Of a longer run, the part from
+    its start to 30 minutes before its next point is one this reading
+    does not cover, and goes as a stretch no read reached. The minutes
+    after the last point, less than a step, are no such stretch. A firing of `LogsDropped` lost lines inside the stretch
+    from 36 minutes before its first point, the alert's window of 30
+    minutes, a scrape and the step, to its last point. Under
+    `log-agent`, they are lines of the containers on the series' node;
+    under `log-store`, the store's log names them (§15.1). Those
+    containers are read from the kubelet over that stretch. Where the
+    answer holds no series of `LogsDropped` and leaves no such stretch
+    uncovered, the store and its agents lost no line they count.
+    The firing's alert issue in the ops repository is where it is
+    answered (§15.1).
+-   **A run no agent read.** An agent learns of a run from the API
+    server, so on a node cut off from the API servers a run that started
+    and ended inside the loss is not in the store, and no counter moves
+    for it ([declarative/cluster-infra.md](declarative/cluster-infra.md)
+    §1 item 6). A container of a pod that started inside the span has
+    had one run more than its `Restart Count`, which `describe pod`
+    gives, so a count of runs the second query lists that is smaller
+    names a run to read from the kubelet. A run that logged nothing is
+    listed by no query either, which the kubelet's read of it tells
+    apart.
+-   **An ephemeral container**, which the agents do not read.
+-   **What a node's agent skipped while it was not running**: a file
+    the kubelet rotated away, or truncated, before the agent read it.
+    The agent logs a warning that opens `skipping log file` and moves
+    no counter, so `LogsDropped` does not report it, and the agent's
+    log, read as §15.1 reads it, names the file; on a run the kubelet
+    still holds, the counts below find it too.
+-   **The stretch before the store's reach**, where its oldest line is
+    later than the span's start.
+
+From the kubelet, with the same setup:
 
     kub -n <namespace> get pods -o wide
     kub -n <namespace> describe pod <pod>
@@ -4672,8 +4805,8 @@ peer of devices the operator runs, what each such device logs of it.
     now.
 -   `--previous` reads the run before the current one, for each
     container whose `Restart Count` is above 0. A container that
-    restarted more than once since the first land has lost the runs
-    before that.
+    restarted more than once since the first land has lost from the
+    kubelet the runs before that.
 -   **The kubelet's reach**: the kubelet keeps a container's current
     run and the one before it, on the node the pod runs on, each as a
     live file and the files it has rotated out of it, up to the
@@ -4695,10 +4828,57 @@ peer of devices the operator runs, what each such device logs of it.
     one that the next line continues, then the text. So the lines
     before the span are left aside by their time, and a filter written
     for `kubectl logs` output is rewritten for this form. A pod deleted
-    or replaced since the start of the span took its runs' logs with
-    it, and a run that wrote more than the kubelet keeps has lost its
-    oldest lines. So the first line of the oldest file read marks where
-    the container's reach started, at the latest.
+    or replaced since the start of the span took the kubelet's files of
+    its runs with it, and a run that wrote more than the kubelet keeps
+    has lost its oldest lines there. So the first line of the oldest
+    file read marks where the container's reach on the kubelet started,
+    at the latest.
+
+**The counts against the kubelet** check the store on each run the
+kubelet still holds, a container's current run and the one before it:
+the lines the kubelet's read of the run returned, `--previous` for the
+one before, against the store's lines of the same run from the first of
+those lines to the last, both ends included:
+
+    kub -n <namespace> get pod <pod> -o jsonpath='{range .status.initContainerStatuses[*]}{.name} {.containerID} {.lastState.terminated.containerID}{"\n"}{end}{range .status.containerStatuses[*]}{.name} {.containerID} {.lastState.terminated.containerID}{"\n"}{end}'
+    kub -n <namespace> logs <pod> -c <container> --timestamps --since-time=<first land> > <file>
+    kub -n <namespace> logs <pod> -c <container> --previous --timestamps --since-time=<first land> > <file>
+    grep -c -v -E '^[^ ]+ ?$' <file>
+    vl '_time:[<first line>, <last line>] kubernetes.container_id:="<container ID>" | stats count() lines'
+    vl '_time:[<first line>, <last line>] kubernetes.container_id:="<container ID>" | pack_json as row | uniq by (row) | stats count() lines'
+
+-   The first command prints, for each container, its name, the ID of
+    its current run and the ID of the run before it, which is empty
+    where it has none; the agent records the same ID on each line.
+-   The two reads are the current run's and the run before it, each to
+    a file of its own. The kubelet's count is of the lines that hold
+    text after their time, which `grep` counts in the file a read
+    wrote, once the read succeeded. `<first line>` and `<last line>` are the times on the
+    first and last of those lines.
+-   Equal counts show the store holding that run's lines over the
+    stretch. These differences are the agent's own and leave the store
+    whole. The agent sends no empty line, which is why the kubelet's
+    count leaves them out. A JSON line whose own time field stands
+    apart from the runtime's time can fall outside the stretch in the
+    store and inside it on the kubelet, which comparing the lines at
+    the stretch's ends shows. A current run's newest lines reach the
+    store when its agent delivers them, at once while the store
+    answers and from its buffer after a spell it did not, so a count
+    short at that end is taken again. And the store can hold a line
+    twice: the agent saves its position in each file once a minute and
+    at a graceful stop, so an agent that ended any other way read again
+    from the position it last saved, up to a minute back. Where the
+    store counts more, the last query counts the run with each line
+    read twice taken once: it packs every field of a line, its `_time`
+    among them, into one value and counts the distinct values, so a line
+    that differs from another in any field stays a line of its own. Two
+    JSON lines alike in every member, within one tick of their own
+    clock, are the one thing it counts once.
+-   Any other shortfall, the store's count, or its count with each
+    line taken once, below the kubelet's, means the store does not hold
+    that container whole: it is read from the kubelet as the store's
+    gaps are, above, and what the kubelet no longer holds of it is a
+    stretch no read reached.
 
 **The peers' side** is read on each device, over the same span. For
 syncthing, each device that shares a folder with the moved instance
@@ -4743,10 +4923,16 @@ last time.
 
 **Record**, on the wave's issue, at each reading:
 
--   each container read, by pod and container, and each peer device
-    read, each with where its reach started; and, where that is later
-    than the end of the read before it, or than the span's start for a
-    first read, the stretch between the two, which went unread;
+-   the store's reach, and each `LogsDropped` firing inside the span,
+    by its job, node and reason and its first and last point, or that
+    none fired;
+-   each container read, by pod and container, with its runs, each by
+    its ID with its count of lines, and each count against the kubelet,
+    the two figures and the stretch they cover;
+-   each container read from the kubelet and each peer device read, each
+    with where its reach started; and, where that is later than the end
+    of the read before it, or than the span's start for a first read,
+    the stretch between the two, which went unread;
 -   each line kept as it was logged, and with it either **explained**,
     with the reason it needs no fix, or **fixed**, with a pointer to
     the merged fix and to the read after it went live that shows the
@@ -4757,9 +4943,10 @@ neither explained nor fixed stops the next wave as a breach does, and a
 stretch no read reached stops it as a bound with no value does
 ([cluster/migration.md](cluster/migration.md) §0 rule 6). The next head
 waits until no such line is left and every stretch a read can still
-reach is read. A stretch no read can reach any longer, its pod deleted
-or replaced, its lines rotated out or a peer's log emptied, goes to the
-operator with what the wave's issue records of it, as a breach does.
+reach is read. A stretch no read can reach any longer, one the store
+does not hold whose pod is deleted or replaced or whose lines the
+kubelet rotated out, or a peer's log emptied, goes to the operator with
+what the wave's issue records of it, as a breach does.
 
 ## 9. The databases' playbooks
 
