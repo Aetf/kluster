@@ -45,19 +45,18 @@ the server's pods carry, `conventions.MAIL_SENDER_LABEL`.
     hands the portal is the client's own word.
 -   A Basic credential the portal verified passes again without a
     verification for `BASIC_CACHE` after it (`scheme_basic_cache_lifespan`),
-    on the Basic form of the gate and its forward-auth twin, each endpoint
-    with a cache of its own in the server's memory. So a password changed
-    keeps passing the Basic gate until its entry expires, a request with
-    the new password replaces the entry, or the server restarts, which
-    empties every cache; a password changed because it leaked is dead at
-    that restart (operations.md §10.3). Nothing else waits on the cache: the
-    ban check comes before it, a wrong password is never cached and is
-    verified and counted by regulation in full, and the users file, the
-    user's groups and the access rules are read on every request, so a
-    disabled or deleted user, a ban, and a change of groups or rules take
-    effect on the next request (`internal/handlers/handler_authz_authn.go`
-    L179-218 and L311-351, and `internal/authentication/cached.go`, at
-    Authelia v4.39.4).
+    on the Basic form of the gate, from a cache in the server's memory. So
+    a password changed keeps passing the Basic gate until its entry
+    expires, a request with the new password replaces the entry, or the
+    server restarts, which empties the cache; a password changed because it
+    leaked is dead at that restart (operations.md §10.3). Nothing else waits
+    on the cache: the ban check comes before it, a wrong password is never
+    cached and is verified and counted by regulation in full, and the users
+    file, the user's groups and the access rules are read on every request,
+    so a disabled or deleted user, a ban, and a change of groups or rules
+    take effect on the next request
+    (`internal/handlers/handler_authz_authn.go` L179-218 and L311-351, and
+    `internal/authentication/cached.go`, at Authelia v4.39.4).
 
 **The users and the second factors live on one claim**, the users file and the
 SQLite database, `PRECIOUS` and protected: the database's second factors and
@@ -130,10 +129,6 @@ constraints, which compose its hold in, and runs in its blockio class;
 the claim's movers bind it at home, where the pod runs.
 The server's, Redis's and the curl image's users are stated as numbers
 (rfc-008 §10.2). Nothing here calls the Kubernetes API.
-
-**A migration layer** is the component's own, described where it is declared
-below: the endpoints the legacy cluster's forward-auth checks ask until the
-last gated legacy front is cut.
 """
 
 from __future__ import annotations
@@ -575,36 +570,6 @@ def gate_endpoints(portal: Portal) -> tuple[_Endpoint, ...]:
     return tuple(found)
 
 
-# -- the forward-auth layer ------------------------------------------------------
-#
-# The legacy cluster's forward-auth checks, Traefik `forwardAuth` middlewares
-# in front of the gated legacy fronts, ask this portal from Wave A1's cut on,
-# at its public name (rfc-008 §3.5): the session check at
-# `/api/authz/forward-auth`, and the Basic check at
-# `/api/authz/forward-auth-basic`, each naming the request in
-# `X-Forwarded-Host` and `X-Forwarded-Uri` beside the portal's own `Host`.
-# Declaring any endpoint replaces Authelia's default ones, so the two are
-# declared here beside the gate's, each `ForwardAuth` on the strategy of the
-# gate's form it stands for. `ForwardAuth` reads the request from the
-# forwarded headers alone, which Traefik's entry point takes off a client's
-# request and writes itself, so a client names no request of its own.
-#
-# The layer is `_FORWARD_AUTH_ENDPOINTS` here, with its use in
-# `portal_configuration`; and in `tests/test_apps_authelia.py`,
-# `TRAEFIK_HEADERS`, `FORWARD_AUTH`, `FORWARD_AUTH_BASIC` and `_traefik`, the
-# `forward-auth-*` entries of `_asks`, `Ask.basic`, which only they set, the
-# `webdav` user of `USERS`, which only they sign in as, the module
-# docstring's words on Traefik and kluster-code, and the cases under "the
-# forward-auth layer". It goes when
-# nothing asks it: kluster-code drops the checks' transitional target with the
-# last gated legacy front, `spool`, at Wave B's cut (rfc-008 §10.3, slice 38).
-
-_FORWARD_AUTH_ENDPOINTS: tuple[_Endpoint, ...] = (
-    _Endpoint('forward-auth', 'ForwardAuth', (_GATE_STRATEGIES[Gate.SESSION],)),
-    _Endpoint('forward-auth-basic', 'ForwardAuth', (_GATE_STRATEGIES[Gate.BASIC],)),
-)
-
-
 @dataclass(frozen=True)
 class _Rule:
     domains: tuple[str, ...]
@@ -697,7 +662,7 @@ def portal_configuration(exposure: Exposure) -> str:
         'templates/configuration.yml.j2',
         address=f'tcp://:{PORTAL.port}/',
         request_wait=conventions.duration(_REQUEST_WAIT),
-        endpoints=(*gate_endpoints(PORTAL), *_FORWARD_AUTH_ENDPOINTS),
+        endpoints=gate_endpoints(PORTAL),
         zone=conventions.ZONE_PRIMARY,
         users=_USERS,
         redis_host=f'{_REDIS}.{NAMESPACE}.svc',

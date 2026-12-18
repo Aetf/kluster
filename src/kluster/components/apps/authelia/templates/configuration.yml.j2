@@ -20,8 +20,8 @@ server:
   timeouts:
     read: {{ request_wait | tojson }}
     idle: {{ request_wait | tojson }}
-  # A forward-auth request carries the request's own headers, the session
-  # cookie among them; the default buffer answers a large one with a 431.
+  # A check of the gate's session form carries the request's cookies, the
+  # session's among them; the default buffer answers a large one with a 431.
   buffers:
     read: 8192
   # The kubelet's probes read `/api/health`; the image's own check is not run.
@@ -55,7 +55,7 @@ telemetry:
     address: {{ metrics | tojson }}
 
 log:
-  # Debug writes several lines per forward-auth request.
+  # Debug writes several lines per authorization request.
   level: info
 
 totp:
