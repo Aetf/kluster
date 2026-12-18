@@ -21,9 +21,9 @@
 # `ip link show` in its machine's network namespace and in the device's, the
 # BGP daemon with `vtysh -c 'show bgp neighbors <peer> json'`, a bridge's
 # addresses with `ip -6 -o addr show`, the PD lease with `awk`, the networks
-# that opt in to UPnP with a `find` through the controller's own database
-# client, the WAN port's carrier with `awk` through the kernel's log, the dash
-# package with `dpkg-query -W`, and networkd's state with
+# that opt in to UPnP with a `select` from the controller's database, in a
+# read-only session, the WAN port's carrier with `awk` through the kernel's
+# log, the dash package with `dpkg-query -W`, and networkd's state with
 # `ip rule show`, `networkctl list` and `systemd-analyze cat-config`.
 #
 # A healthy device gives no output and exit status 0. Otherwise it prints one
@@ -310,7 +310,7 @@ delegation {{ delegation }}
 # first.
 apart {{ upnp_read }}
 if [ "$status" -ne 0 ]; then
-    said=$(printf '%s\n' "$out" "$err" | oneline)
+    said=$(printf '%s\n' "$err" | oneline)
     finding networkconf "the controller's database answered ${said:-nothing} (exit $status)" {{ playbooks.upnp }}
 else
     served=$(printf '%s\n' "$out" | awk -F '\t' '

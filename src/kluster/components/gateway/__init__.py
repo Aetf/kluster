@@ -105,19 +105,21 @@ HEALTH_PROGRAM = 'gateway-health'
 #: compares this against every unit source the program declares.
 DELIVERED_UNITS: tuple[str, ...] = (UDM_BOOT_UNIT, WATCHDOG_UNIT, access.CONVERGER_UNIT)
 
-#: The controller's database as its own client on the device reaches it: the
-#: client, the port the controller's MongoDB answers on, and the database that
-#: holds the site's configuration. The reading through it is read-only.
-MONGO = 'mongo'
-CONTROLLER_DB_PORT = 27117
-CONTROLLER_DB = 'ace'
+#: The controller's database, `unifi-network`, as the device's own PostgreSQL
+#: client reaches it: `psql`, as the account its server admits over the socket
+#: without a password. The session is read-only, so the server refuses a
+#: statement that writes.
+PSQL = 'psql'
+CONTROLLER_DB_USER = 'postgres'
+CONTROLLER_DB = 'port=5434 dbname=unifi-network options=-cdefault_transaction_read_only=on'
 
 #: What the health reading asks the controller's database for: each network
 #: object that opts in to the controller's UPnP and NAT-PMP service, as its
 #: subnet in the controller's spelling (the gateway's address and the prefix)
 #: and its name, a tab between them. It reads and writes nothing else.
 UPNP_QUERY = (
-    'db.networkconf.find({upnp_lan_enabled: true}).forEach(function (n) { print((n.ip_subnet || "") + "\t" + n.name) })'
+    "select concat(ip_subnet, E'\\t', name) from config.network_conf "
+    "where (dynamic_part->>'upnp_lan_enabled')::boolean order by name"
 )
 
 #: The kernel's log on the device, as the firmware's syslog writes it: one line
@@ -333,10 +335,12 @@ def health_program(
         # census's port-mapping row: one word each, and all of them as one.
         upnp_subnets=tuple(shlex.quote(str(network.v4)) for network in port_mapping().networks),
         upnp_wanted=shlex.quote(' '.join(str(network.v4) for network in port_mapping().networks)),
-        # The command that answers which networks opt in to it.
+        # The command that answers which networks opt in to it. The query is an
+        # argument and not standard input, where `psql` exits 0 on a query the
+        # server refuses.
         upnp_read=' '.join(
             shlex.quote(word)
-            for word in (MONGO, '--quiet', '--port', str(CONTROLLER_DB_PORT), CONTROLLER_DB, '--eval', UPNP_QUERY)
+            for word in ('runuser', '-u', CONTROLLER_DB_USER, '--', PSQL, '-XAt', CONTROLLER_DB, '-c', UPNP_QUERY)
         ),
         playbooks={field: shlex.quote(title) for field, title in asdict(PLAYBOOKS).items()},
     )
