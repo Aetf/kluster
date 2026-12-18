@@ -179,13 +179,22 @@ UNIFI_ZONE_CLUSTER = CLUSTER_NAME
 #: by id, as a plain value when it is declared, and a lookup by id fails the
 #: preview by name where the site holds no such object, so the id is recorded
 #: here, as `conventions.overlay.NETWORK_ID` records the overlay's: it is what
-#: the object is, and another id is another object. The site's gateway
-#: settings, the `setting` document of key `usg`, which the census adopts. The
-#: server LAN's network object, the untagged network every site starts with,
-#: which a reservation on the server LAN is keyed on. Both read off the
-#: controller's database on 2026-11-26.
-UNIFI_SETTING_USG_ID = '6596c2b69fc3510dc8295ddd'
-UNIFI_NETWORK_SERVER_LAN_ID = '6596c2b69fc3510dc8295de7'
+#: the object is, and another id is another object. A lookup by name would hold
+#: only where the name is stock, and neither object has such a name: the
+#: server LAN's is the console's to edit, and the gateway settings have none.
+#:
+#: Each id is the `id` column of the object's row in the controller's own
+#: database, `unifi-network`, which PostgreSQL serves on the device's port
+#: 5434; a network's row also holds an `external_id`, the integration API's,
+#: which names nothing here. The site's gateway settings, which the census
+#: adopts, are the row of `config.setting` whose key is `usg`. The server LAN's
+#: network object, the untagged network every site starts with, which a
+#: reservation on the server LAN is keyed on, is the row of
+#: `config.network_conf` named `Default`. Both read 2026-12-17. A Network
+#: release that gives the controller's objects new ids moves both, with the
+#: stack's state (operations.md §2.8).
+UNIFI_SETTING_USG_ID = '015193af-4e6e-4604-82bc-1711f1b30c72'
+UNIFI_NETWORK_SERVER_LAN_ID = '4cc635fa-d02c-4e36-8bf5-bb1e53396d6c'
 
 
 @dataclass(frozen=True)

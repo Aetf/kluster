@@ -186,7 +186,7 @@ preview with `denydefaultprovider not registered`.
 | Pulumi SDK + providers, Python deps, Actions versions, `jdx/mise-action` excepted (the row of the `toolchain` and `mise release` groups) | renovate | **noop-automerge workflow** — merges a bump that changes nothing but paths on its allow-list (`uv.lock`, the `packages:` block with the `sdks/` it regenerates) once the preview is proven empty (the zero-diff rule, ci.md) | Automerged when on the list and diff-free; a bump that edits any other path — `pyproject.toml`, an action pin in a workflow — or that produces a real diff is human review; major behind dashboard approval. A `pulumi-kubernetes` release that embeds another Helm SDK than the last moves `mise.toml`'s `helm` and its `mise.lock` entry, by hand, in its own pull request: `update_crds` renders the chart set with that Helm, `tests/test_update_crds.py` holds the pin equal to the release the provider's plugin embeds, and renovate offers the pin nothing (the tools row). physical/gateway.md §4.2 rule 8 holds the server LAN's UPnP opt-in in the console until the bridged `filipowm/unifi` provider's network update keeps the fields it does not model; a bump to a release that does is the trigger to declare it and remove that layer |
 | Every tool `mise.toml` pins under `[tools]`, and every tool `mise.ci.toml` pins for the `checks` job (the podman its cases run containers on), with uv's second pin (`renovate.json5`'s `constraints.uv`) and mise itself (the `jdx/mise-action` pins, with the `version:` input passed to it, in `checks.yml`, `sdk-regenerate.yml` and the `stack-tools` action, and `renovate.json5`'s `constraints.mise`), but a pin a rule after the `toolchain` rule takes into another group, today `talosctl` (the Talos row), `age` (the state-backend row), `kubeseal` (the k8s-base charts row) and the `vmutils` archive, `github:VictoriaMetrics/VictoriaMetrics` (below); `helm`, which renovate offers nothing because the Kubernetes provider's pull request moves it (the Pulumi SDK and providers row); and `http:dash`, which renovate does not read (the gateway's dash row) | renovate — its `toolchain` group: the mise manager's dependencies and the `renovate-config` manager's `uv`, read from the releases the `mise.toml` pin is read from. mise under its three names, `jdx/mise-action`, `jdx/mise` and the `renovate-config` manager's `mise`, is a group of its own, `mise release`. Rules after the `toolchain` rule take pins out of the group, today `talosctl`, `age`, `kubeseal` and the `vmutils` archive, and with them a major release of the local `postgres` client, which goes into the state-backend appliance group because a test holds its major equal to the appliance image's. `kubeseal` goes into the `in-cluster` group, the k8s-base charts row's, because a test holds it equal to the sealed-secrets chart's `appVersion`. The `vmutils` archive, which puts `vmctl` and `vmalert-tool` on the path, goes into the `victoriametrics` group with the VictoriaMetrics stack chart and the images the monitoring component runs at its release, because a test holds it equal to that chart's `appVersion`. A rule after the `toolchain` rule also takes `helm` out, offering it nothing: the pin is the Helm SDK the Kubernetes provider's plugin embeds, and moves by hand in that provider's pull request (the Pulumi SDK and providers row) | the merge: every CI job that runs a `mise` command installs mise at the workflows' pin and the tools from `mise.toml` and `mise.lock`, and `checks` those from `mise.ci.toml` and `mise.ci.lock` beside them; a workstation takes the tools at its next `mise install` | Reviewed — every file either group edits, `mise.toml` and the workflows among them, is off noop-automerge's allow-list, so a person merges it; each group travels alone because a pulumi, uv or mise bump changes how every other check runs; major behind dashboard approval. A bump of a `mise.toml` pin is finished by the `mise lock` that moves its entry in `mise.lock`, and of a `mise.ci.toml` pin by the one under `MISE_ENV=ci` that moves its entry in `mise.ci.lock` (the paragraph on recorded bytes above): renovate runs it on the branch with the mise `constraints.mise` names, which a test holds equal to the workflows' pin. Renovate reads that constraint from `main`, so it is the mise a branch's install runs on every branch but the one moving mise, and that is why `mise release` travels apart from the `toolchain` group: it moves no `mise.toml` pin, so it writes no lock, and its pins of mise need none, since they have no entry there and name a version alone (threat-model.md §2.5). Every `mise.lock` change renovate writes is therefore written by the mise that installs it. The `mise release` pull request is where a new mise first reads entries earlier ones wrote, `main`'s lock under its `checks`, and a refusal there is answered by `mise lock` with the new mise onto that branch. A run that fails marks `renovate/artifacts` red and leaves the entry unmoved. Without the host's allow-list, a run whose `mise version` probe fails is skipped: the pull request arrives without the entry and without that mark, and `checks` refuses it at the install. Either way a person runs `mise lock <tool>` onto the branch. The `gawk` pin stays on the appliance's line, within which renovate offers nothing: the appliance's Fedora CoreOS major moves it, by the re-check its comment in `mise.toml` describes, which renovate's pull request for that major asks for in its body. The `kubectl` and `cmctl` pins stay on lines the same way, each under an `allowedVersions` bound in `renovate.json5`: `kubectl` on the cluster's Kubernetes minor, which the Talos pull request moves (the Kubernetes version row), and `cmctl` on the line built against the cert-manager chart's minor, which a person moves beside a chart bump onto another minor |
 | The gateway's dash (`mise.toml`'s `http:dash`, the shell the suite runs the device's `#!/bin/sh` templates under) | `gateway-health`'s reading of the device's base, in place of a pull request: no dash release makes the pin stale; a UniFi firmware that changes the gateway's base, its `dash` package or its `/bin/sh` does, and the vendor applies firmware on its own schedule (the UDM firmware row). The reading compares the device's Debian release, the version of its `dash` package, Debian revision included, and what its `/bin/sh` resolves to with the base `Gateway` declares, and the daily run of `check-gateway` mails a mismatch (physical/gateway.md §1.6), naming the playbook "The device's base moved" in physical/gateway.md §3, which is the trigger to move the pin. The pin's version is the package's version, which `tests/test_dash_pin.py` holds equal to the declared base's | a person, from that playbook: for another `dash` package, a revision within the release or another release's, the pin moved to that package, its version, snapshot URL and sha256 with it, then `mise lock`; for a `/bin/sh` other than dash, the suite's shell for the device's `#!/bin/sh` templates replaced (`tests/device_shell.py`), with the pin that installs it; then `Gateway`'s declared base moved to what the device reads, which a `physical` push delivers and which clears the finding | Reviewed, with no preview to read: no stack reads the pin, so what the reviewer reads is the suite's run of the device templates' cases under the new pin. The pin follows the device's `dash` package rather than dash's newest release (`mise.toml` says why beside it) |
-| UDM firmware | **vendor-controlled** (auto-update schedule; outage history on record) | — | Not ours to pin; the device's services self-heal via on_boot.d, overlay recovery runbook gateway.md §3. A firmware that changes the device's base or its `/bin/sh` is the gateway's dash row's trigger |
+| UDM firmware | **vendor-controlled** (auto-update schedule; outage history on record) | — | Not ours to pin; the device's services self-heal via on_boot.d, overlay recovery runbook gateway.md §3. A firmware that changes the device's base or its `/bin/sh` is the gateway's dash row's trigger. A Network application release that gives the controller's objects new ids is §2.8's trigger |
 
 ## 2. Upgrade runbooks (census)
 
@@ -446,6 +446,223 @@ preview with `denydefaultprovider not registered`.
         `mise x -- talosctl -n <cp> processes | grep -- '/usr/local/bin/etcd'`
         prints etcd's command line, which carries every flag of
         `cluster.etcd.extraArgs` as `--<flag>=<value>`.
+
+-   **§2.8 The controller's objects took new ids.** Trigger: a release
+    of the Network application, the controller the UniFi resources of
+    `physical` are declared against, that gives the controller's
+    objects new ids and keeps the map from each old id to its new one,
+    `config.id_mapping` in the controller's `unifi-network` database
+    (PostgreSQL, on the device's port 5434). Its signal is
+    `plan-physical` failing at the lookup of a recorded id, `get_network`
+    answering `network not found` for
+    `conventions.gateway.UNIFI_NETWORK_SERVER_LAN_ID`, or a refreshed
+    preview of `physical`, the drift run's, planning the create of a
+    UniFi resource the state already holds, which the refresh read as
+    gone by its old id. The renumbering this runbook is written for is
+    the move of the controller's store from MongoDB to PostgreSQL, whose
+    old ids are MongoDB object ids, 24 lowercase hex digits: every
+    pattern below matches that shape.
+
+    Gist: nothing on the controller moves. `physical`'s state is
+    rewritten once, offline, through the controller's own map, and the
+    recorded ids in `conventions.gateway` move to their new values in a
+    pull request of their own, from whose head the run goes. The
+    URNs stand and only the ids move, so `aliases` do nothing; an import
+    through the program would put every new id into the program, values
+    that exist only for this move; and a refresh is what must not run
+    (below). The export is taken without `--show-secrets`, so every
+    secret stays the ciphertext it was, and `physical`'s state is in the
+    state backend rather than committed, so the refusal of a `stack
+    import` for a stack whose state is committed
+    ([framework/pulumi.md](framework/pulumi.md) §3.3) does not reach it.
+    The rewrite is a run with its record here, not code that stays.
+
+    **Until the rewrite lands, no written refresh of `physical` that
+    reaches its UniFi resources runs.** A refresh reads each resource by
+    the id in state; an old id reads as absent, the refresh drops the
+    resource from state, and the next `up` creates a second copy on the
+    controller. The `pulumi up --refresh` of
+    [framework/ci.md](framework/ci.md) §3.2 is such a refresh.
+    `refresh-before-update` reaches only the network load balancer's
+    backend sets, and the drift run's refresh is a preview's and writes
+    nothing, so neither is one.
+
+    Every command runs from the root of the checkout that holds
+    `.credentials/`, with its working copy on the head of the pull
+    request that moves the recorded ids. `ci-stack` refuses a working
+    copy that does not hold the forge's `main`
+    ([framework/pulumi.md](framework/pulumi.md) §3.4), and a workspace
+    under `.claude/` as well, so the branch is first rebased onto the
+    forge's `main` and pushed, as the merging dispatcher's rebase does
+    ([framework/dispatch.md](framework/dispatch.md) §2 rule 4), and the
+    checkout's working copy, whatever it holds, is then carried onto it
+    rather than replaced, with `<branch>` the pull request's:
+
+        jj rebase -b @ -d <branch>
+
+    After the merge and the fetch that follows it, `jj rebase -b @ -d
+    main` carries it back. The run's files go under `.claude/renumber`,
+    and the device's database is read as its `postgres` user, with the
+    query on standard input. `before.json` is the whole state and the
+    rollback until the merge; once the merge's apply has run it is
+    neither, and the directory goes.
+
+        R=.claude/renumber && mkdir -p "$R"
+        gwsql() { ssh gw 'su postgres -s /bin/sh -c "psql -p 5434 -d unifi-network -At"'; }
+
+    The census read under "The proof" below is taken here, ahead of step
+    2.
+
+    1.  **Prove the API's ids are the map's targets**, writing nothing:
+        `mise x uv -- uv run ci-stack physical preview --diff`. It gets
+        past `get_network`, and the zone ids it plans for the pair
+        orders are the `id` of each zone's row, not its `external_id`:
+
+            echo "select name, id, external_id from config.firewall_zone order by name;" | gwsql
+
+        While the state still holds the old ids, this preview plans
+        updates and replacements across the UniFi resources, each
+        between an old id in state and its new one in the program or on
+        the controller. That is the state step 4 rewrites, and no
+        finding. A failure at `get_network` stops the run.
+    2.  **Export**, with the deploy chain idle, as
+        [framework/ci.md](framework/ci.md) §3.3 step 1 reads it:
+        `mise x uv -- uv run ci-stack physical stack export --file
+        "$R/before.json"`. A pending operation stops the run; the export
+        of a state with none carries no `pending_operations`, and this
+        prints `0`:
+
+            mise x -- jq '.deployment.pending_operations // [] | length' "$R/before.json"
+    3.  **Read the map**, one JSON object from each old id to its new
+        one:
+
+            echo "select json_object_agg(source, target) from config.id_mapping;" | gwsql > "$R/id-map.json"
+
+    4.  **Rewrite**, with the pinned `jq`. Every string of a resource of
+        a `unifi:` type or a `pulumi-python:dynamic/unifi_` type that is
+        an old id, or holds one as a whole token, takes the map's target
+        for it: the resource's id, the import id of an adopted object
+        (`default:<id>`), the id of a zone pair's order (`default|<source
+        zone>|<destination zone>`), and every input and output that
+        carries another object's id. A resource of any other type is
+        left as it is.
+
+            mise x -- jq --slurpfile map "$R/id-map.json" '
+              def mapped: gsub("(?<![0-9A-Za-z])(?<o>[0-9a-f]{24})(?![0-9A-Za-z])"; $map[0][.o] // error("unmapped id \(.o)"));
+              .deployment.resources |= map(
+                if (.type | test("^unifi:|^pulumi-python:dynamic/unifi_"))
+                then walk(if type == "string" then mapped else . end) else . end)' "$R/before.json" > "$R/after.json"
+
+        An old id the map lacks makes `jq` exit non-zero naming it, and
+        the run stops there. Then two reads. The first lists every
+        substitution, one line each, with its URN, its field, the old
+        string and the new one, and is the run's record of what moved:
+        today the cluster's zone and network, its address groups, the
+        census's zone policies and pair orders, the gateway settings, and
+        the reservations of the homelab host and the UPS card.
+
+            mise x -- jq -r --slurpfile after "$R/after.json" '
+              .deployment.resources as $b | range($b | length) as $i | $b[$i] as $r | $after[0].deployment.resources[$i] as $a
+              | $r | paths(strings) as $p | select(($r | getpath($p)) != ($a | getpath($p)))
+              | [$r.urn, ($p | map(tostring) | join(".")), ($r | getpath($p)), ($a | getpath($p))] | @tsv' "$R/before.json" | tee "$R/substitutions.tsv"
+
+        The second finds no string anywhere in `after.json` that still
+        holds an old id of the map, and prints `[]`:
+
+            mise x -- jq --slurpfile map "$R/id-map.json" '[.. | strings | scan("(?<![0-9A-Za-z])[0-9a-f]{24}(?![0-9A-Za-z])") | select($map[0][.])] | unique' "$R/after.json"
+
+    5.  **Import**:
+        `mise x uv -- uv run ci-stack physical stack import --file
+        "$R/after.json"`. Importing `before.json` the same way puts the
+        state back exactly, and is the rollback at any point before the
+        merge.
+    6.  **A plain preview**,
+        `mise x uv -- uv run ci-stack physical preview --diff`, plans no
+        step on any UniFi resource.
+    7.  **A refreshed preview**, writing nothing. The access log's
+        length is read first, so that the lines the preview adds can be
+        read apart from the ones before it:
+
+            n=$(ssh gw 'wc -l < /data/unifi/logs/access.log')
+            mise x uv -- uv run ci-stack physical preview --refresh --run-program --diff
+
+        It plans no create, delete or replace of a UniFi resource, and
+        its only updates of one are of each reservation's `network_id`,
+        from the old id the controller still holds there to
+        `UNIFI_NETWORK_SERVER_LAN_ID`, or none where the controller
+        answers the new id. A zone policy it reads back with
+        `match_ip_sec_type` set stops the run as well: an update of such
+        a policy turns on `match_ip_sec`, narrowing it to IPsec traffic
+        ([filipowm/terraform-provider-unifi#217](https://github.com/filipowm/terraform-provider-unifi/issues/217)).
+        A step on a resource of any other type does not stop this run:
+        it is a merge the chain has not applied, or drift, read as
+        [framework/ci.md](framework/ci.md) §3.2 reads a drift.
+
+        The provider reads by its id each object of a `unifi:` type but
+        the gateway settings, which it reads by key from the settings'
+        listing; a pair's order is read through the zone policies'
+        listing. So the Network application's access log, from the line
+        after `n`, holds a `GET` answered `200` at a path ending in the
+        new id of each of those objects, the zone, the network, the
+        address groups, the zone policies and the reservations, and no
+        `POST`, `PUT` or `DELETE` on any of their paths or on the
+        settings'. Both reads below print nothing:
+
+            ssh gw "tail -n +$((n + 1)) /data/unifi/logs/access.log" > "$R/access.log"
+            mise x -- jq -r '.deployment.resources[] | select(.type | test("^unifi:") and (test("^unifi:index/setting") | not)) | .id' "$R/after.json" > "$R/read-by-id"
+            while read -r id; do grep -F -- "$id" "$R/access.log" | grep -w GET | grep -qw 200 || echo "no read of $id"; done < "$R/read-by-id"
+            grep -wE 'POST|PUT|DELETE' "$R/access.log" | grep -F -e set/setting/ -f "$R/read-by-id"
+
+    8.  **Where step 7 planned a reservation's update, record what the
+        controller holds**:
+        `mise x uv -- uv run ci-stack physical refresh --run-program
+        --yes --target '<urn>'`, once for each reservation it planned.
+        The chain's preview does not refresh, so without it the value
+        the controller holds would show only in the weekly drift run.
+
+    A result of steps 6 to 8 other than the one each step names stops
+    the run, with step 5's rollback, and the preview's lines go on the
+    run's issue.
+
+    Then the pull request merges. **The proof**:
+
+    -   The merge's `plan-physical` plans no create, delete or replace
+        on any resource of a `unifi:` or `pulumi-python:dynamic/unifi_`
+        type. Its one expected step there is the update of `network_id`
+        on `kluster-homelab-host` and `kluster-ups-card`, to
+        `UNIFI_NETWORK_SERVER_LAN_ID`, or nothing, where step 7 found
+        the controller answering the new id. `up-physical` applies the
+        update at the operator's approval, and it is the first write the
+        provider makes on the release, `PUT rest/user/<id>`.
+    -   Nothing was duplicated: the census read on the controller,
+        before step 2 and again after the apply, gives the same answer
+        both times. The reservations are named by the MAC addresses of
+        the hosts of the `Reservation` rows of `CENSUS` in
+        `components/gateway/unifi.py`, today `conventions.HOMELAB_HOST`
+        and `conventions.UPS_CARD`.
+
+            gwsql <<'EOF'
+            select 'network', count(*) from config.network_conf where name = 'kluster'
+            union all select 'zone', count(*) from config.firewall_zone where name = 'kluster'
+            union all select 'groups', count(*) from config.firewall_group where name like 'kluster-%'
+            union all select 'policies', count(*) from config.firewall_policy where name like 'kluster %'
+            union all select 'reservations', count(*) from config.user_client where mac in ('50:eb:f6:b5:79:fd', '00:c0:b7:dc:4a:a0');
+            EOF
+
+        After the apply, `network_id` of both reservations reads
+        `UNIFI_NETWORK_SERVER_LAN_ID`:
+
+            echo "select mac, dynamic_part->>'network_id' from config.user_client where mac in ('50:eb:f6:b5:79:fd', '00:c0:b7:dc:4a:a0');" | gwsql
+    -   The next drift run on `physical` plans nothing on the UniFi
+        resources.
+
+    The release change is also the trigger of the order's tripwire
+    ([declarative/physical.md](declarative/physical.md) §6), which runs
+    apart from this one.
+
+    **Done on 2026-12-18** (`kluster-ops#1280`): 187 substitutions over
+    29 resources; the refreshed preview planned the two reservations'
+    `networkId` and nothing else.
 
 ## 3. Node replacement and resize runbooks (census)
 
