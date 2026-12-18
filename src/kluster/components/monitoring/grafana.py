@@ -21,6 +21,10 @@ authenticates at the token endpoint and whether it sends a PKCE challenge;
 the redirect path and the `groups` scope are needs of Grafana's own
 (`GRAFANA_SIGN_IN`, `kluster.components.apps.sign_in`). The roles are read
 from the groups (`ROLES`), and a subject none of them holds is refused.
+Grafana's generic OAuth logger keeps only its errors while the Grafana the
+stack chart installs prints the portal's access token in that logger's warn
+lines, a workaround whose boundary and removal condition are at its key in
+`sign_in_values`.
 
 A client is refused unless the roll gives Grafana the address the client is
 served at (`Client.served`), since the portal sends a browser back under that
@@ -46,6 +50,7 @@ __all__ = (
     'GRAFANA_SIGN_IN',
     'ROLES',
     'SECRETS_DIR',
+    'TOKEN_FILTER_CHART_LINE',
     'GrafanaRoute',
     'PortalClient',
     'address',
@@ -81,6 +86,11 @@ ROLES: tuple[tuple[str, str], ...] = (
     ('dev', 'Admin'),
     ('grafana-users', 'Editor'),
 )
+
+#: The release line of the stack chart (`memory.STACK_CHART`) whose Grafana,
+#: v13.1.1, prints the portal's access token in its generic OAuth logger's warn
+#: lines: the line the token filter of `sign_in_values` was read against.
+TOKEN_FILTER_CHART_LINE = '0.91'
 
 #: Where Grafana's pod mounts the client's Secret, a file per data key.
 SECRETS_DIR = f'/etc/secrets/{conventions.sealed.GRAFANA_CLIENT.name}'
@@ -178,6 +188,23 @@ def sign_in_values(client: PortalClient) -> dict[str, object]:
         # client's Secret; Grafana expands its files only at its start.
         'annotations': {'reloader.stakater.com/auto': 'true'},
         'grafana.ini': {
+            # A workaround for a defect of the Grafana the stack chart installs,
+            # v13.1.1. At each sign-in it reads the access token as a JWT,
+            # whatever its settings, and the portal's is opaque, so the refusal
+            # is a warn line of Grafana's generic OAuth logger,
+            # `oauth.generic_oauth`, holding the token whole
+            # (`extractFromAccessToken` in `pkg/login/social/connectors/
+            # generic_oauth.go`, `retrieveRawJWTPayload` in `social_base.go`);
+            # its warn lines on an ID token that is no JWT print the whole token
+            # response. The filter keeps that logger's errors and drops its warn
+            # lines, the ones that hold no token with them; a refused sign-in is
+            # still logged, by `authn.service`. The layer is this key, this
+            # comment, `TOKEN_FILTER_CHART_LINE`, the sentence of the module
+            # docstring that points here, and the tripwire in
+            # `tests/test_monitoring.py`. It goes once the chart installs a
+            # Grafana whose error no longer holds the token: v13.1.6 on the 13.1
+            # line, v13.2.2 on the 13.2 line, any release from 13.3.
+            'log': {'filters': 'oauth.generic_oauth:error'},
             'auth': {'disable_login_form': True},
             'auth.generic_oauth': {
                 'enabled': True,
