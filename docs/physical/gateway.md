@@ -1466,10 +1466,16 @@ What it reads:
 10. **UPnP answers the networks §4.2 rule 8 names, and no other**: the
     controller's database, read with the device's own client, lists the
     network objects that opt in to the controller's UPnP and NAT-PMP
-    service, read-only:
+    service, in a session the server holds read-only:
 
-        mongo --quiet --port 27117 ace --eval 'db.networkconf.find({upnp_lan_enabled: true}).forEach(function (n) { print((n.ip_subnet || "") + "\t" + n.name) })'
+        runuser -u postgres -- psql -XAt \
+          'port=5434 dbname=unifi-network options=-cdefault_transaction_read_only=on' \
+          -c "select concat(ip_subnet, E'\t', name) from config.network_conf where (dynamic_part->>'upnp_lan_enabled')::boolean order by name"
 
+    The database is the Network application's, `unifi-network`, on the
+    device's PostgreSQL cluster at port 5434, which admits the `postgres`
+    account over its socket without a password. The query is an argument
+    because `psql` exits 0 when one given on standard input fails.
     Each network is compared by its subnet, taken to its network address
     (the controller spells it as the gateway's address and the prefix),
     against the subnets of the networks the census's port-mapping row
@@ -1477,7 +1483,7 @@ What it reads:
     and a network that opts in and is not named, are each one finding,
     "UPnP answers other networks than rule 8 names", naming the subnet.
     The client's standard output alone is parsed. A client that exits
-    other than 0 is one more finding, quoting both its streams and its
+    other than 0 is one more finding, quoting its standard error and its
     exit status. The server LAN's opt-in is set in the console, and this
     reading is what holds it to the census: it belongs to the layer
     §4.2 rule 8 removes once the census declares that opt-in, and leaves
@@ -3631,88 +3637,95 @@ unless the entry says otherwise.
     join that does not reach the gateway, a stale check against B2, or
     a node's lost watches of the API server; or any question of whether
     the home's internet was down at a given time. The device keeps a
-    record of its WAN in the controller's statistics database, which
-    answers on the device alone, and `mongo`, which the device ships,
-    reads it without writing. The window's ends are UTC times, such as
-    `2026-11-22T04:35:00Z`; `<start>` is in the window and `<end>` is
+    record of its WAN in the controller's database, which answers on the
+    device alone (§1.6 reading 10). It holds each bucket of statistics as
+    one binary document (RFC 8949), so the homelab host reads the rows
+    over SSH and decodes them there, from the root of a checkout, and
+    nothing is written. The window's ends are UTC times, such as
+    `2026-12-18T04:35:00Z`; `<start>` is in the window and `<end>` is
     not:
 
     ```sh
-    mongo --quiet --port 27117 ace_stat --eval '
-      var from = ISODate("<start>").getTime(), to = ISODate("<end>").getTime();
-      db.stat_5minutes.find({o: "gw", time: {$gte: from, $lt: to}}).sort({time: 1}).forEach(function (r) {
-        print(new Date(r.time).toISOString(), r["wan-downtime"], r["wan-latency-avg"], r.latency_avg);
-      });'
+    ssh gw 'runuser -u postgres -- psql -v ON_ERROR_STOP=1 -qXAt "port=5434 dbname=unifi-network options=-cdefault_transaction_read_only=on"' <<'SQL' |
+    set timezone = 'UTC';
+    select to_char(timestamp, 'YYYY-MM-DD"T"HH24:MI"Z"'), encode(data, 'hex')
+    from stats.stat_buckets_of_5_minutes
+    where schema_name = 'wanBySite' and timestamp >= '<start>' and timestamp < '<end>'
+    order by timestamp;
+    SQL
+    mise x uv -- uv run --no-project --with cbor2==6.3.0 python -c '
+    import sys, cbor2
+    for line in sys.stdin:
+        at, data = line.strip().split("|")
+        for group in cbor2.loads(bytes.fromhex(data))["nested"]["byNetworkGroup"]:
+            if group["keys"] == ["WAN"]:
+                wan = group["values"]
+                total, weight = wan["avgLatencyMs"] or (0, 0)
+                print(at, wan["downtimeS"] or 0, wan["uptimeS"] or 0, total / weight if weight else None)'
     ```
 
-    For a longer window, `stat_hourly`, `stat_daily` or `stat_monthly`
-    takes the place of `stat_5minutes`.
-    -   **The rows.** `o: "gw"` selects the gateway's rows. `time` is
-        the bucket's start, in milliseconds since the epoch. The daily
-        and monthly rows start at the controller's local midnight, in
-        `America/Los_Angeles`: 08:00 UTC, or 07:00 UTC under daylight
-        saving time. A bucket has a row only once it has closed, so
-        the newest stretch of a window is the finer resolution's to
-        read.
-    -   **The fields.** `wan-downtime` is the seconds the uplink was
-        down in the bucket, and `wan-uptime` the seconds it was up.
-        `wan-availability-avg` and `wan-availability-min` are percent.
-        `wan-latency-avg`, `wan-latency-min` and `wan-latency-max` are
-        the WAN's latency to its monitors, in ms; `latency_avg`,
-        `latency_min` and `latency_max` are the gateway's own internet
-        latency, in ms. Each `x-samples-*` field counts the samples
-        behind an average.
-    -   **`wan-*` and `wan2-*`.** `wan-*` is the controller's WAN
-        network group `WAN`, "Internet 1", which carries the uplink.
-        `wan2-*` is `WAN2`, the second WAN port, which carries none: it
-        reads its whole bucket as downtime, about 300 s in every
-        5-minute row, so `wan2-downtime` is never an outage.
+    It prints each bucket's start, the seconds the uplink was down in it,
+    the seconds it was up, and the WAN's average latency in ms. The two
+    sum to the bucket's span. Where they fall short of it, or a bucket
+    has no row, the controller recorded nothing for the rest, which says
+    nothing of the uplink. For a longer window, `stat_buckets_of_1_hour`,
+    `stat_buckets_of_8_hours` or `stat_buckets_of_1_month` takes the
+    place of `stat_buckets_of_5_minutes`. `ON_ERROR_STOP` makes a query
+    the server refuses exit other than 0, so an empty answer is never a
+    failed one.
+    -   **The rows.** `schema_name` selects the statistic, and
+        `wanBySite` is the site's WAN. `timestamp` is the bucket's start;
+        the 8-hour buckets start at 00:00, 08:00 and 16:00 UTC. A bucket
+        has a row only once it has closed, so the newest stretch of a
+        window is the 5-minute table's to read.
+    -   **The fields.** `stats.stat_bucket_schema_versions` names every
+        field of a statistic, in its `bucket_shape`. `downtimeS` is the
+        seconds the uplink was down in the bucket and `uptimeS` the
+        seconds it was up, and either is null where it has none. A field
+        whose shape is `average`, such as `avgLatencyMs` and
+        `avgAvailabilityPct`, is a pair: a weighted sum, and the weight
+        it is divided by.
+    -   **`WAN` and `WAN2`.** `WAN` is the controller's network group for
+        "Internet 1", which carries the uplink. `WAN2` is the second WAN
+        port, which carries none: it reads its whole bucket as downtime,
+        about 300 s in every 5-minute row, so its `downtimeS` is never an
+        outage.
     -   **How long each resolution is kept.** The controller's settings
-        `data_retention_time_in_hours_for_<scale>_scale`, in
-        `ace.setting` under the key `super_mgmt`, name it, and the rows
-        the device held on 2026-11-22 agree with them:
-
-        | Collection | Kept | Rows held on 2026-11-22 |
-        | --- | --- | --- |
-        | `stat_5minutes` | 24 hours | 288 |
-        | `stat_hourly` | 168 hours | 169 |
-        | `stat_daily` | 2,160 hours | 91 |
-        | `stat_monthly` | 8,760 hours | 13 |
-
-    -   **Each outage as an event.** The `downtime` collection holds one
-        document per outage of a WAN port: `timestamp` is its start, in
-        milliseconds since the epoch, and `downtime` its length in
-        seconds. The query selects outages by their start, so one
-        already under way at `<start>` is listed only by a window that
-        starts earlier, while the rows show it regardless.
+        `data_retention_time_in_hours_for_<scale>_scale`, in the
+        `dynamic_part` of the row of `config.setting` whose key is
+        `super_mgmt`, name 24 hours for the 5-minute scale, 168 hours for
+        the hourly one and 8,760 hours for the monthly one. None names
+        the 8-hour scale. How far back a table reaches is read off its
+        oldest row, and an outage older than that is an event alone.
+    -   **Each outage as an event.** The table `logs.downtime` holds one
+        row per outage of a WAN port: `timestamp` is its start, in
+        milliseconds since the epoch, and `downtime_in_seconds` its
+        length. The query selects outages by their start, so one already
+        under way at `<start>` is listed only by a window that starts
+        earlier, while the buckets show it regardless.
 
         ```sh
-        mongo --quiet --port 27117 ace_stat --eval '
-          var from = ISODate("<start>").getTime(), to = ISODate("<end>").getTime();
-          db.downtime.find({wan_networkgroup: "WAN", timestamp: {$gte: NumberLong(from), $lt: NumberLong(to)}}).sort({timestamp: 1}).forEach(function (e) {
-            print(new Date(Number(e.timestamp)).toISOString(), Number(e.downtime));
-          });'
+        ssh gw 'runuser -u postgres -- psql -v ON_ERROR_STOP=1 -qXAt "port=5434 dbname=unifi-network options=-cdefault_transaction_read_only=on"' <<'SQL'
+        set timezone = 'UTC';
+        select to_char(to_timestamp(timestamp / 1000), 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), downtime_in_seconds
+        from logs.downtime
+        where wan_network_group = 'WAN'
+          and to_timestamp(timestamp / 1000.0) >= '<start>' and to_timestamp(timestamp / 1000.0) < '<end>'
+        order by timestamp;
+        SQL
         ```
 
-        The second port's outages are there too, under `WAN2`, and
-        they are no outage of the uplink. No setting names its
-        retention; on 2026-11-22 it held events from 2026-10-22 on.
+        An outage still under way has its row already, and the
+        controller extends its length every five minutes. The second
+        port's outages are there too, under `WAN2`, and they are no
+        outage of the uplink. No setting names the table's retention, so
+        how far back it reaches is read off its oldest row. Where the
+        events and the buckets disagree, the buckets are the record.
     -   **What the reading tells apart.** Downtime in the window means
         the uplink failed, and the failures in it that cross the uplink
-        share that cause. No downtime and a steady latency mean the
-        uplink held, and the failures are separate faults.
-
-    The readings agree with each other. Run on 2026-11-22, on UniFi OS
-    6.0.17 and UniFi Network 10.6.109, with `<start>`
-    `2026-11-22T04:35:00Z` and `<end>` `2026-11-22T07:45:00Z`, the
-    event query lists 72 `WAN` events, the first starting at 04:39:52
-    and the last at 07:42:32, summing to 1,645 s. The 5-minute query
-    lists the rows 04:35 through 07:40, whose `wan-downtime` sums to the
-    same. So do the hourly rows of 04:00 through 07:00, and the daily
-    row that holds the window, the controller's local 2026-11-21, which
-    starts at 2026-11-21T08:00Z. The first event lasts 35 s, which puts
-    8 s in the 04:35 bucket, and that bucket reads 9: `timestamp` is the
-    outage's start, not its end.
+        share that cause. No downtime and a steady latency, in buckets
+        whose uptime fills them, mean the uplink held, and the failures
+        are separate faults.
 -   **UPnP answers other networks than rule 8 names** — trigger:
     `gateway-health` reports a subnet whose network does not opt in to
     UPnP, a network that opts in and §4.2 rule 8 does not name, or the
@@ -3737,10 +3750,16 @@ unless the entry says otherwise.
         pinned provider writes whole, sending the fields it does not
         model at zero (§4.2, the adoption rules).
     -   **The database does not answer**: the finding quotes what the
-        client said. A controller that is restarting answers again
-        within minutes, and the next run reads it; one that stays
-        silent is a fault of the controller itself, which its console
-        shows.
+        client said, and its exit status says which end failed. At 2,
+        `psql` opened no session. The database is the device's own
+        PostgreSQL server, which the controller is a client of, so it
+        answers while the controller restarts, and one that stays silent
+        is a fault of that server, or a firmware that moved its port. At
+        1, the server refused the query: a release of the Network
+        application moved the table or a column the query names, and
+        `UPNP_QUERY` follows it. A release that renamed the key inside
+        `dynamic_part` reads as the server LAN not opting in while the
+        console shows that it does.
 
     Then run `gateway-health --state` again; it reports nothing once
     the networks that opt in are rule 8's.
@@ -4155,8 +4174,13 @@ recorded document. Only the document shows what the whole-object write
 changed beside the owned fields. Rule 8's document:
 
 ```sh
-mongo --port 27117 ace --quiet --eval 'printjson(db.setting.findOne({key:"usg"}))'
+ssh gw 'runuser -u postgres -- psql -v ON_ERROR_STOP=1 -qXAt "port=5434 dbname=unifi-network options=-cdefault_transaction_read_only=on"' <<'SQL'
+select jsonb_pretty(to_jsonb(s)) from config.setting s where key = 'usg';
+SQL
 ```
+
+It prints the table's row: the document's fields are its
+`dynamic_part`, and the rest are the table's columns.
 
 A difference beyond the expected one is a key the write clobbered: it
 is restored from the dump, in the console where the console shows the
@@ -4453,13 +4477,13 @@ leg itself, and the controller stores the shape with the flag off (read
     -   `CONSOLE_HELD` in `components/gateway/unifi.py`, the networks
         whose opt-in is held in the console, which `PortMapping`
         accepts in its networks beside the cluster VLAN;
-    -   `gateway-health`'s reading: `MONGO`, `CONTROLLER_DB_PORT`,
+    -   `gateway-health`'s reading: `PSQL`, `CONTROLLER_DB_USER`,
         `CONTROLLER_DB`, `UPNP_QUERY`, the `upnp_*` keywords
         `health_program` renders its template with and `Playbooks.upnp` in
         `components/gateway/__init__.py`, the template's block that reads
         the opted-in networks, and §1.6's reading 10;
     -   §3's "UPnP answers other networks than rule 8 names";
-    -   the reading's cases and their `mongo` stand-in in
+    -   the reading's cases and their `runuser` stand-in in
         `tests/test_gateway_health.py`;
     -   the tripwire, `test_the_console_held_opt_in_stands_on_the_provider_release_it_was_read_at`
         in `tests/test_unifi.py`, red once the `filipowm/unifi` pin in

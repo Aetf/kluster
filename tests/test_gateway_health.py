@@ -12,8 +12,9 @@ leader's network namespace, the package script, whose `--check` the reading
 relays, `ip`, which lists the policy rules, the device's links and a bridge's
 global addresses,
 `vtysh`, which answers for the routing session's peer with what the BGP daemon
-was recorded answering, and `mongo`, which answers the controller's database's
-query for the networks that opt in to UPnP with the networks a case sets, are
+was recorded answering, and `runuser`, which runs `psql` on the controller's
+database and answers the query for the networks that opt in to UPnP with the
+networks a case sets, are
 stand-ins that answer what a case sets and record what they were asked.
 `networkctl` and `systemd-analyze` are the stand-in systemd's own: the links it
 reports are the ones a case set, and the configuration it assembles is the
@@ -289,15 +290,15 @@ class _Device:
     neighbor: Path
     vtysh_fails: Path
     vtysh_calls: Path
-    #: What `mongo` answers for the networks that opt in to UPnP; where
+    #: What `psql` answers for the networks that opt in to UPnP; where
     #: present, what it writes to stderr first, whether it then answers or
     #: fails; and, where present, the file
     #: that makes it fail instead: its output, and its exit status beside it
     #: in `<file>.status`.
     upnp: Path
-    mongo_warns: Path
-    mongo_fails: Path
-    mongo_calls: Path
+    psql_warns: Path
+    psql_fails: Path
+    psql_calls: Path
 
 
 def _stub(path: Path, body: str) -> None:
@@ -408,9 +409,9 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         vtysh_fails=root / 'vtysh-fails',
         vtysh_calls=logs / 'vtysh',
         upnp=root / 'upnp',
-        mongo_warns=root / 'mongo-warns',
-        mongo_fails=root / 'mongo-fails',
-        mongo_calls=logs / 'mongo',
+        psql_warns=root / 'psql-warns',
+        psql_fails=root / 'psql-fails',
+        psql_calls=logs / 'psql',
     )
     # `machinectl` as the device's systemd answers for a machine whose init is
     # not systemd: `show` names the leader of a running machine and knows no
@@ -524,17 +525,17 @@ def _device(tmp_path: Path, *, legacy: tuple[conventions.gateway.LegacyVhost, ..
         'esac\n',
     )
     _ = device.neighbor.write_text(NEIGHBOR)
-    # `mongo --quiet --port <port> <database> --eval <script>`, the controller's
-    # own client, which prints what the case set for the networks that opt in
-    # to UPnP, or fails with what it set; nothing else is modeled.
+    # `runuser -u postgres -- psql -XAt <connection> -c <query>`, which prints
+    # what the case set for the networks that opt in to UPnP, or fails with
+    # what it set; nothing else is modeled.
     _stub(
-        tools / gateway.MONGO,
-        f'printf "%s\\n" "$*" >>{device.mongo_calls}\n'
-        f'if [ "$1 $2 $3 $4 $5" != "--quiet --port {gateway.CONTROLLER_DB_PORT} {gateway.CONTROLLER_DB} --eval" ]; then\n'
-        '    echo "stand-in mongo: modeled for --quiet --port <port> <database> --eval <script> only, not $*" >&2; exit 1\n'
+        tools / 'runuser',
+        f'printf "%s\\n" "$*" >>{device.psql_calls}\n'
+        f'if [ "$1 $2 $3 $4 $5 $7" != "-u {gateway.CONTROLLER_DB_USER} -- {gateway.PSQL} -XAt -c" ] || [ $# -ne 8 ]; then\n'
+        '    echo "stand-in runuser: modeled for -u <user> -- psql -XAt <connection> -c <query> only, not $*" >&2; exit 1\n'
         'fi\n'
-        f'[ ! -e {device.mongo_warns} ] || cat {device.mongo_warns} >&2\n'
-        f'if [ -e {device.mongo_fails} ]; then cat {device.mongo_fails}; exit "$(cat {device.mongo_fails}.status)"; fi\n'
+        f'[ ! -e {device.psql_warns} ] || cat {device.psql_warns} >&2\n'
+        f'if [ -e {device.psql_fails} ]; then cat {device.psql_fails} >&2; exit "$(cat {device.psql_fails}.status)"; fi\n'
         f'cat {device.upnp}\n',
     )
     _ = device.upnp.write_text(SERVER_LAN_OPTED_IN)
@@ -803,8 +804,11 @@ def _opt_another_network_in(device: _Device) -> None:
 
 
 def _stop_the_controller_database(device: _Device) -> None:
-    _ = device.mongo_fails.write_text("Error: couldn't connect to server 127.0.0.1:27117\n")
-    _ = Path(f'{device.mongo_fails}.status').write_text('1')
+    _ = device.psql_fails.write_text(
+        'psql: error: connection to server on socket "/var/run/postgresql/.s.PGSQL.5434" failed: No such file or directory\n'
+        '\tIs the server running locally and accepting connections on that socket?\n'
+    )
+    _ = Path(f'{device.psql_fails}.status').write_text('2')
 
 
 def _misshape_the_bridges_lease_line(device: _Device) -> None:
@@ -1390,9 +1394,8 @@ def test_the_reading_writes_nothing(tmp_path: Path, deviation: Callable[[_Device
     machine only to show its `host0`, in its leader's network namespace.
     networkd is asked only to list its links and to assemble its configuration,
     the kernel only to list its rules and its links, the BGP daemon only to
-    show the session's peer, and the controller's database only to find the
-    networks that opt in to UPnP, with a script that calls no method that
-    writes.
+    show the session's peer, and the controller's database only for the
+    networks that opt in to UPnP, in a session the server holds read-only.
     """
     device = _device(tmp_path)
     deviation(device)
@@ -1416,9 +1419,8 @@ def test_the_reading_writes_nothing(tmp_path: Path, deviation: Callable[[_Device
     assert {call.split()[0] for call in device.systemd.take_calls(NETWORKCTL)} == {'list'}
     assert {call.split()[-2] for call in device.systemd.take_calls(SYSTEMD_ANALYZE)} == {'cat-config'}
     assert set(device.vtysh_calls.read_text().splitlines()) == {f'-c show bgp neighbors {PEER} json'}
-    (script,) = {call.split(' --eval ', 1)[1] for call in device.mongo_calls.read_text().splitlines()}
-    assert '.find(' in script
-    assert not re.search(r'\.(insert|update|replace|delete|remove|save|drop|bulkWrite|findAndModify)\w*\(', script)
+    (asked,) = set(device.psql_calls.read_text().splitlines())
+    assert 'default_transaction_read_only=on' in asked
     assert (_tree(device.root), device.systemd.enabled, device.systemd.active) == before
 
 
@@ -1462,25 +1464,25 @@ def test_a_lease_line_of_another_subnet_is_quoted_whole(tmp_path: Path) -> None:
 def test_what_the_database_client_writes_to_stderr_is_not_read_as_a_network(tmp_path: Path) -> None:
     """A client that answers and warns is an answer: its warning is no network, and the networks it printed are read."""
     device = _device(tmp_path)
-    _ = device.mongo_warns.write_text('WARNING: shell and server versions do not match\n')
+    _ = device.psql_warns.write_text('could not change directory to "/root": Permission denied\n')
 
     reading = _read(device)
 
     assert (reading.status, reading.lines) == (0, [])
 
 
-def test_a_database_that_fails_is_quoted_from_both_streams(tmp_path: Path) -> None:
-    """The finding carries what the client printed and what it wrote to stderr, and its exit status."""
+def test_a_database_that_fails_is_quoted_with_its_exit_status(tmp_path: Path) -> None:
+    """A database that does not answer is one finding, with every line the client said and its exit status."""
     device = _device(tmp_path)
     _stop_the_controller_database(device)
-    _ = device.mongo_warns.write_text('connecting to: mongodb://127.0.0.1:27117/ace\n')
+    _ = device.psql_warns.write_text('could not change directory to "/root": Permission denied\n')
 
     (finding,) = _findings(_read(device))
 
     assert finding['subject'] == 'networkconf'
-    assert "couldn't connect to server" in finding['state']
-    assert 'connecting to: mongodb://' in finding['state']
-    assert finding['state'].endswith('(exit 1)')
+    assert 'could not change directory' in finding['state']
+    assert '.s.PGSQL.5434" failed: No such file or directory' in finding['state']
+    assert finding['state'].endswith('(exit 2)')
 
 
 def test_a_lease_renewed_with_the_same_prefix_is_no_finding(tmp_path: Path) -> None:
