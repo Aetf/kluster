@@ -394,13 +394,17 @@ def test_every_store_holds_the_plugins_sidecar_to_a_cpu_limit(declared: Recorder
 
 
 def _api_denied(monitor: Recorder, namespace: str, labels: Mapping[str, str]) -> bool:
-    """Whether the namespace's egress block denies a pod carrying `labels` the API's port on a node."""
+    """Whether the namespace's egress block denies a pod carrying `labels` the API's port on a node.
+
+    The block names a label with its source, which for a pod's is `k8s`.
+    """
+    sourced = {f'k8s:{key}': value for key, value in labels.items()}
     port = str(conventions.MANAGEMENT_PORTS.kubernetes)
     block = named(monitor, POLICY, namespace, 'egress-block')
     for spec in block['specs']:
         for deny in spec.get('egressDeny', []):
             ports = [it['port'] for rule in deny.get('toPorts', []) for it in rule['ports']]
-            if deny.get('toEntities') and ports == [port] and matches(spec['endpointSelector'], labels):
+            if deny.get('toEntities') and ports == [port] and matches(spec['endpointSelector'], sourced):
                 return True
     return False
 

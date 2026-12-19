@@ -140,8 +140,8 @@ def sealed_secret(monitor: Recorder, name: str) -> dict[str, Any]:
 
 
 def holds(expression: Mapping[str, Any], labels: Mapping[str, str]) -> bool:
-    """Whether `labels` satisfy one requirement of a Kubernetes or Cilium selector."""
-    present = expression['key'] in labels
+    """Whether `labels` satisfy one requirement of a Kubernetes or Cilium selector, whose key may name the label's source."""
+    present = expression['key'].removeprefix('k8s:') in labels
     match expression['operator']:
         case 'Exists':
             return present

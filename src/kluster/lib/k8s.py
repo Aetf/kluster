@@ -973,7 +973,13 @@ def _egress_block(
         else crds.cilium.v2.CiliumNetworkPolicySpecsEndpointSelectorArgs(
             match_expressions=[
                 crds.cilium.v2.CiliumNetworkPolicySpecsEndpointSelectorMatchExpressionsArgs(
-                    key=client_key, operator='DoesNotExist'
+                    # The key names its label's source, `k8s`. Cilium's operator
+                    # sends a policy back with its status, and a key that names
+                    # no source goes back with one added. The API server then
+                    # records the operator as the owner of `specs`, and the
+                    # next change to the policy conflicts with it.
+                    key=f'k8s:{client_key}',
+                    operator='DoesNotExist',
                 )
             ]
         )
