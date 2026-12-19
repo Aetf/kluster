@@ -151,7 +151,10 @@ changes what the engine does with it passes every check. Today those are
 `depends_on` (one naming a component, a chart included, orders after
 that component's children: `after_the_chart` in
 `components/certificates`, `components/cilium` and
-`components/monitoring`), `additional_secret_outputs`, `aliases`,
+`components/monitoring`; on an invoke, the engine makes no call in a
+preview while a resource it names is still to be created or replaced,
+which is what lets a recovery's preview past the health gate in
+`components/talos`), `additional_secret_outputs`, `aliases`,
 `import_`, `transforms` and the resource hooks (`before_create`, `after_create`, `before_delete`), a
 delete running the binding the state recorded, by name. For each, the
 review reads what the engine does under a targeted run (`--replace`,
@@ -979,11 +982,26 @@ replacement: §3.6, and §3.7 where no member is left.
     instance's primary private IP, and changes to the day-1 resources
     that name the node's address. Any other plan, the volume
     itself above all, is a diff nobody expected, and nothing is applied
-    until it has been read. The `up` ends on the Talos health gate,
-    every node named. **The deploy chain follows it, dispatched as at
-    the end of §3.4**: `plan-physical` finds no diff, `up-physical` is
-    skipped, and `up-k8s-base` and `up-apps` run. OCI picks a
-    re-created instance's addresses again, so the node's entries in the
+    until it has been read.
+
+    **The gate is read once, at the end of the `up`.** The refresh reads
+    the instance as gone, which leaves its address unknown to the
+    program, and the gate's check is not made while an input of it is
+    unknown (declarative/physical.md §2). The preview, and the one that
+    opens the `up`, pass the same way, on the address of an instance
+    still to be created. The `up` makes the check once the instance is
+    created and every node applied, every node named, and waits the
+    provider's ten minutes there for the new node. An `up` that fails
+    there has made every step and written none of the stack's outputs,
+    which hold Pulumi's unknown sentinel for the node's address and for
+    the kubeconfig from the refresh on (framework/pulumi.md §1.4). The
+    same `up`, once the node reads `Ready`, reads the gate in its
+    preview and writes them.
+
+    **The deploy chain follows the `up`, dispatched as at the end of
+    §3.4**: `plan-physical` finds no diff, `up-physical` is skipped, and
+    `up-k8s-base` and `up-apps` run. OCI picks a re-created instance's
+    addresses again, so the node's entries in the
     `node_private_ips` and `node_guas` outputs move (§3.5).
     `k8s-base` reads them for the `internet` pool's blocks and the
     Gateways' addresses (`components/cilium`), and `apps` for the
@@ -1124,8 +1142,8 @@ replacement: §3.6, and §3.7 where no member is left.
 
     **Not established, and read by the first run that meets it:**
 
-    -   whether the health gate, which the refresh's run of the program
-        reaches, waits on the missing node and fails the refresh;
+    -   whether a re-created control plane passes the gate inside the
+        provider's ten minutes, counted from its last apply;
     -   a re-created control plane joining a live cluster under its old
         name: the join removing the old member, the new one listed as a
         learner and then promoted, with two members live throughout;
@@ -1161,16 +1179,25 @@ replacement: §3.6, and §3.7 where no member is left.
     included. `physical`'s health gate, `TalosDay1.health`, fails while
     any node is cordoned or down, and the node is one or the other from
     the reset until its closing readings, so any run in between fails
-    the gate. `deploy.yml` runs on every push to `main`, so any merge,
-    a dispatcher's or an automerge, starts the chain, and whatever else
+    the gate. It fails ahead of its first step, unless its plan creates
+    or replaces a resource the check waits on, such as the worker's
+    domain: that preview does not make the check (declarative/physical.md
+    §2), and an `up` from the checkout fails only at its end.
+    `deploy.yml` runs on every push to `main`, so any merge, a
+    dispatcher's or an automerge, starts the chain, and whatever else
     runs the program meets the same gate. Before the reset,
 
         mise x -- gh run list --workflow deploy.yml --repo Aetf/kluster
 
     lists no run `queued` or `in_progress`, and no merge lands until the
-    closing readings pass. A run that starts anyway fails at `physical`'s
-    health gate, having written nothing and left no lock, and is
-    dispatched again once the closing readings pass, with
+    closing readings pass. A run of the chain that starts anyway applies
+    nothing: it fails at the gate in `plan-physical`, leaving no lock,
+    or, where its plan creates or replaces such a resource, waits at
+    `up-physical`'s approval, which is not given inside a sitting.
+    Approved with the node still down, a plan that creates goes on to
+    its `up`, and one that replaces fails at the gate in the refresh
+    ahead of it, which writes what it read (framework/ci.md §3). The
+    chain is dispatched again once the closing readings pass, with
     `mise x -- gh workflow run deploy.yml --repo Aetf/kluster`.
 
     The setup is the deliberate replacement's, with `<node>` the node
@@ -1271,13 +1298,13 @@ replacement: §3.6, and §3.7 where no member is left.
     the run declares, and the run fails with `before hook
     "kluster-worker-disk-source" failed: no file is at <path>, …`,
     naming the two-flag command. The seed and the domain go ahead of
-    the disk, so the worker is down by then and the disk is kept. An `up`
-    from there is a lost worker's, below, whose preview stops at the
-    health gate. Past it, an `up` with no `--replace` creates the two
-    again on the kept disk and protects it again. The two-flag command
-    rebuilds it: straight after the refusal the disk is still
-    unprotected, and after an `up` with no `--replace` the unprotect
-    comes first again. The hook guards a disk once an
+    the disk, so the worker is down by then and the disk is kept. An
+    `up` with no `--replace` from there creates the two again on the
+    kept disk and protects it again: its preview passes the health gate,
+    the domain being still to be created (declarative/physical.md §2).
+    The two-flag command rebuilds it: straight after the refusal the
+    disk is still unprotected, and after an `up` with no `--replace` the
+    unprotect comes first again. The hook guards a disk once an
     `up` has run with it, since a delete runs the hooks state
     recorded, and it covers a missing file only: a create that fails
     for another reason fails after the delete, the disk pending
@@ -1313,32 +1340,75 @@ replacement: §3.6, and §3.7 where no member is left.
     the system disk alone loses none of them.
 
     **A lost worker takes no window**, having nothing to hold, and its
-    rebuild is the two commands above. **As they stand they stop at
-    `physical`'s health gate.** Every run of the program reads it and
-    fails while the worker is down (§3.1), the deploy chain's runs and
-    the preview that opens a `physical up` alike, after the gate's ten
-    minutes and with nothing written.
+    rebuild is run from the checkout, since the deploy chain names no
+    `--replace`. Each run of the chain fails at `physical`'s health gate
+    with nothing applied (§3.1), until the refresh below has dropped the
+    domain or a rebuild has deleted it. From then until an `up` has made
+    the domain again, a run plans its create or its replacement and
+    waits at `up-physical`'s approval, which is not given while the
+    rebuild is run from the checkout. The chain is dispatched once the
+    closing readings below pass.
+
+    **Ahead of a rebuild's first run, `virsh -c qemu:///system domstate
+    kluster-worker`, on the host (§3's step 5), says which rebuild it
+    is.** Where the host defines the domain, running or not, the rebuild
+    is:
+
+        physical state unprotect '<disk URN>'
+        physical up --replace '<image URN>' --replace '<disk URN>'
+
+    Where it answers that it has no such domain, the domain leaves the
+    state first, its URN listed as `…:Domain::kluster-worker`:
+
+        physical refresh --run-program --target '<domain URN>'
+
+    To delete a domain, the provider first looks it up, and errors where
+    there is none, while its read drops one libvirt does not know
+    (`terraform-provider-libvirt` v0.8.1,
+    `libvirt/resource_libvirt_domain.go`). The rebuild's commands follow,
+    and create the domain where they would have replaced it. Where only
+    the domain is gone, a plain `physical up` after that refresh defines
+    it again on the kept disk. From the refresh until an `up` succeeds,
+    the stack's `kubeconfig` output holds Pulumi's unknown sentinel
+    (§3.1). A disk the pool has lost needs no step: the provider deletes
+    a volume already gone without an error.
+
+    **A rebuild that deleted the domain and stopped does not come back
+    to that reading.** Its own `up` continues from there, a plain one
+    once the new disk exists. The refresh would not drop the domain,
+    which the state keeps as pending replacement, and would fail after
+    the gate's ten minutes.
+
+    **These runs pass the gate before the worker exists.** The gate
+    waits on the worker's domain, and its check is not made in a preview
+    while the domain is still to be created or replaced, nor in a
+    refresh that reads it as gone (declarative/physical.md §2). So the
+    preview that opens the `up` plans the image, the disk, the seed and
+    the domain, and beside them whatever merged while the chain was
+    refused, and nothing is applied until that plan has been read. The
+    `up` makes the check once the new domain is created, and waits the
+    provider's ten minutes from there for the worker. One that fails
+    there has made every step but one: the image's replacement creates
+    the new image first, and deletes the old one only at the end of a
+    run that succeeds. The closing readings below say whether the worker
+    is back, and a plain `physical up` after them reads the gate again
+    and deletes the old image.
+
+    Where the plan also updates the worker's `ConfigurationApply`, that
+    apply does not wait for the domain. It retries for ten minutes of its
+    own, and an `up` that fails there may have stopped before the seed
+    and the domain were made. Where the run's output shows the new disk
+    created, a plain `physical up` makes them.
 
     **Not established, and read by the first run that meets it:**
 
-    -   the way past that preview, which is `--skip-preview`, on the
-        rebuild's `up` and on one with no `--replace` alike:
-
-            physical up --skip-preview --replace '<image URN>' --replace '<disk URN>'
-
-        On a scratch stack whose gate fails, the pinned engine run this
-        way makes every step and reads the gate beside them; it has not
-        been run on this cluster. It prints no plan and asks nothing
-        before it writes. What is read in the plan's place is
-        `physical stack --show-urns`, for the two URNs the flags name;
-        it does not show what else the run would change. After the run,
-        whatever its exit, the closing readings below say whether the
-        worker is back;
-    -   whether that run gets past a domain the host no longer defines.
-        To delete it, the provider first looks the domain up, and errors
-        where there is none (`terraform-provider-libvirt` v0.8.1,
-        `libvirt/resource_libvirt_domain.go`), and the run deletes the
-        domain ahead of the disk.
+    -   whether a worker on a rebuilt disk is `Ready` inside the gate's
+        ten minutes, counted from its domain's start;
+    -   what the provider and the disk's hook do in an `up` that
+        continues a rebuild stopped at that apply before the new disk
+        was created;
+    -   the refresh of a domain the host no longer defines, which is
+        read from the provider's source.
 
     **The window that replaces the worker's domain.** **Rule: a run that
     replaces the domain on purpose is made with the worker held empty by
@@ -1346,9 +1416,10 @@ replacement: §3.6, and §3.7 where no member is left.
     rebuild, a resize (cluster/nodes.md §4.2), and a disk or a host
     device added to the domain or taken from it (declarative/physical.md
     §3). The window is the same whether the deploy chain makes the run or
-    the checkout does: each run of the program reads `physical`'s health
-    gate, the chain's preview and its refresh ahead of the `up` among
-    them, and the gate fails while any node is cordoned or down (§3.1).
+    the checkout does: the run reads `physical`'s health gate once the
+    new domain is created, and in the chain at the refresh ahead of the
+    `up` as well, and the gate fails while any node is cordoned or down
+    (§3.1).
 
     **The rebuild of the whole cluster takes no window** (§3.5): it
     destroys the etcd that would carry the taint, and has to replace the
@@ -1372,7 +1443,10 @@ replacement: §3.6, and §3.7 where no member is left.
     `unready` is taken first and kept, as the baseline the window closes
     against. It passes as a reading only where its last line is the count.
 
-    **The worker is emptied**:
+    **The worker is emptied**, once `kub get nodes` shows every node
+    `Ready` and none `SchedulingDisabled`. Where one is not, the window
+    does not start: no preview refuses the run for it
+    (declarative/physical.md §2).
 
         kub taint node worker kluster.ucw.phd/window:NoSchedule
         kub drain worker --ignore-daemonsets --delete-emptydir-data
@@ -1423,15 +1497,14 @@ replacement: §3.6, and §3.7 where no member is left.
     `r-local` that is not `ready` with `-o yaml`, recorded on the issue
     before anything else. The taint stays on meanwhile.
 
-    The run's exit is not one of them. The window's preview passes the
-    gate on the held worker, and the gate's read inside the `up` after it
-    can pass on the old domain, before the delete. Where that read
-    outlasts its ten minutes waiting for the new domain, the `up` fails
-    with every step made. Once the worker is back, a plain `physical up`,
-    or the chain dispatched again (§3.1), reads the gate again, and after
-    a rebuild drops the replaced image. A rebuild's two-flag command is
-    not run again for it: the new disk is protected already, and nothing
-    is left to rebuild.
+    The run's exit is not one of them: the `up` reads the gate once the
+    new domain is created, and where the worker is not `Ready` inside
+    its ten minutes the `up` fails with every step made, a rebuild's
+    deletion of the old image aside. Once the worker is back, a plain
+    `physical up`, or the chain dispatched again (§3.1), reads the gate
+    again, and after a rebuild deletes the old image. A rebuild's
+    two-flag command is not run again for it: the new disk is protected
+    already, and nothing is left to rebuild.
 
     **The taint comes off**, and the pods that waited on it return, each
     claim of `local` mounted where it was:
@@ -2206,7 +2279,11 @@ replacement: §3.6, and §3.7 where no member is left.
         termination of step 3 stands either way;
     -   after an actual loss, whether step 1's deletes go through with
         no node to reach; a resource whose delete does not go through
-        leaves state with `physical state delete`.
+        leaves state with `physical state delete`. Step 1's destroy runs
+        the program, and with every instance still in state its own
+        preview reads the health gate and stops there; step 4's refresh,
+        run ahead of it, leaves the addresses unknown and the gate
+        unread.
 
 -   **§3.6 Quorum lost, one member left.** Trigger: two of the three
     control planes are lost, so etcd has no quorum and the API server
@@ -2517,7 +2594,10 @@ replacement: §3.6, and §3.7 where no member is left.
         etcd. Where a control plane is re-created, step 3's `up`
         ends failing at its health gate, because no etcd exists yet.
         That failure is expected there, and step 8's `up` is the same
-        run repeated.
+        run repeated. Step 3's has made every step by the time it fails
+        and has written none of the stack's outputs, so
+        `node_private_ips` holds Pulumi's unknown sentinel for each
+        re-created node until step 8.
     -   **The cluster comes back behind both cluster stacks.** Every
         object written after the snapshot is in the state of `k8s-base`
         or `apps` and not in the cluster, so both states are refreshed
@@ -2551,8 +2631,12 @@ replacement: §3.6, and §3.7 where no member is left.
     physical/gateway-cutover.md §8.1, and
     `F=~/.talos/kluster-etcd-recover.snapshot`. `<boot>` is the control
     plane chosen at step 5, and `BT=$(ip_of <boot>)` its address. A
-    control plane re-created at step 3 has a new address, so the setup
-    is taken again from the new outputs after it.
+    control plane re-created at step 3 has a new address, which the
+    stack's outputs do not hold until step 8. These two lines, run where
+    step 3 says, read each address off the instance in the state:
+
+        ip_of() { physical stack export | mise x -- jq -r --arg n "kluster-$1" '.deployment.resources[] | select(.type == "oci:Core/instance:Instance" and .outputs.displayName == $n) | .outputs.privateIp'; }
+        CPS=$(for n in cp1 cp2 cp3; do ip_of "$n"; done | paste -sd,)
 
     0.  **The deploy chain is held.**
         `mise x -- gh workflow disable deploy.yml --repo Aetf/kluster`,
@@ -2606,7 +2690,8 @@ replacement: §3.6, and §3.7 where no member is left.
             snapshot, under the name the new machine registers with. The
             `up` creates them and ends failing at the Talos health gate,
             which is this step's expected end, and the chain §3.1
-            dispatches after it waits for step 10.
+            dispatches after it waits for step 10. `ip_of` and `CPS` are
+            then set again by the setup's two lines.
     4.  **Every control plane waits.** On each,
         `tal -n "$(ip_of <node>)" service etcd` reads `Preparing`, etcd
         waiting in its pre-start, or `Failed`, where its join window has
@@ -2633,7 +2718,8 @@ replacement: §3.6, and §3.7 where no member is left.
     7.  **The worker restarts.** `tal -n "$WORKER" reboot`, and every node
         reads `Ready` in `kub get nodes`.
     8.  **`physical` converges.** Where step 3 re-created a control plane,
-        `physical up` again, which passes the health gate. Then
+        `physical up` again, which passes the health gate and writes the
+        outputs, and the setup is taken again from them. Then
         `mise x uv -- uv run ci-stack physical preview --expect-no-changes`
         passes.
     9.  **The bucket takes the restored state.** §3.6's step 7: the
@@ -2668,12 +2754,9 @@ replacement: §3.6, and §3.7 where no member is left.
         the snapshot and one after it (`kluster-ops#792`);
     -   step 3's re-creation of every control plane at once: whether a
         `physical up` with no control plane in existence gets through
-        its creates and fails only at the health gate, how long that
-        gate waits, and whether the failed run writes the outputs `ip_of`
-        reads, which `physical stack export` holds where it does not; and
-        whether a re-created node's kubelet takes over the Node object
-        the snapshot restored under its name, cordon and status
-        included, which §3.1 deletes before its create. The closing reading
+        its creates and fails only at the health gate; and whether a
+        re-created node's kubelet takes over the Node object the
+        snapshot restored under its name, cordon and status included, which §3.1 deletes before its create. The closing reading
         of step 10, that the node is `Ready` and not cordoned, settles it.
         A node that reads cordoned has the cordon lifted with
         `kub uncordon <node>`; one that is not `Ready` loses the restored

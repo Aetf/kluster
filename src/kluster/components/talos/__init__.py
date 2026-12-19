@@ -975,6 +975,13 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         names of the cluster's `nodes`: every node needs one, since a cluster
         is not healthy because the nodes somebody listed are, and a name the
         cluster does not have is refused.
+    :param machines: node name to the resource that is that node's machine,
+        one for every one of the cluster's `nodes`. The health check depends
+        on each of them, so it is made only once each machine it reads exists,
+        and in a preview that creates or replaces one it is not made. An
+        address says where a node is named, and not that its machine exists
+        (declarative/physical.md §2, "The health gate is ordered behind every
+        machine it reads").
     :param forward: what carries a call from the management address to apid:
         the listener on 50000 and the backends behind it. Every call here
         depends on them explicitly: the management address exists before
@@ -988,6 +995,7 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         *,
         cluster: TalosCluster,
         addresses: Mapping[str, pulumi.Input[str]],
+        machines: Mapping[str, pulumi.Resource],
         forward: Sequence[pulumi.Resource],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -1077,12 +1085,22 @@ class TalosDay1(Component, pulumi_type='kluster:talos:TalosDay1'):
         #
         # It names each node as the applies do, which is the address the
         # node's kubelet reports to Kubernetes, and the check compares the two.
+        # An address can be a constant, which orders nothing, so the check
+        # waits on every node's machine as well.
         self.health = get_health_output(
             client_configuration=_client_configuration_input(generated, GetHealthClientConfigurationArgs),
             control_plane_nodes=async_output(partial(self._addresses_of, cluster.control_plane_nodes)),
             worker_nodes=async_output(partial(self._addresses_of, cluster.worker_nodes)),
             endpoints=endpoint.apply(lambda address: [address]),
-            opts=pulumi.InvokeOutputOptions(parent=self, depends_on=[*forward, self.bootstrap, *self.applies.values()]),
+            opts=pulumi.InvokeOutputOptions(
+                parent=self,
+                depends_on=[
+                    *forward,
+                    *(machines[node] for node in cluster.nodes),
+                    self.bootstrap,
+                    *self.applies.values(),
+                ],
+            ),
         )
         self._kubeconfig = pulumi.Output.secret(async_output(self._healthy_kubeconfig))
 

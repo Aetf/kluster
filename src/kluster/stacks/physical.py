@@ -13,7 +13,8 @@ lines. Inside the fleet the endpoint dictates the rest: a node's machine
 configuration names the cluster endpoint, which is the load balancer's
 address, so the balancer is declared before the configuration that names it
 and before the nodes that carry that configuration; the backends pointing
-back at those nodes come last.
+back at those nodes come last. The worker's domain is declared ahead of the
+chain's day 1, whose health check waits for every node's machine.
 
 **Every area of the design appears below, and every one of them is
 written.** The stack is the inventory: an area with no implementation would
@@ -294,6 +295,29 @@ async def main() -> None:
         opts=on_cloud,
     )
 
+    # §3: the VM the worker's disk image boots in. The image itself is
+    # declared beside the cloud one above, because the cluster names its
+    # installer.
+    #
+    # No endpoint and no credential among the VM's arguments: the libvirt
+    # session is the component's own, so it builds its provider and reads the
+    # key that opens it (rfc-002 §8.1). The home-automation domain on the same
+    # host is declared nowhere here (rfc-002 §13).
+    homelab = HomelabHost(
+        conventions.CLUSTER_NAME,
+        cluster=cluster,
+        host=str(conventions.overlay.member(conventions.overlay.MEMBER_HOMELAB).address),
+        storage_dir=conventions.HOMELAB_STORAGE_DIR,
+        pool_disk_dir=conventions.HOMELAB_POOL_DISK_DIR,
+        bridge=conventions.HOMELAB_BRIDGE,
+        mac=conventions.HOMELAB_NODE_MAC,
+        vcpus=conventions.HOMELAB_VCPUS,
+        memory_gib=conventions.HOMELAB_MEMORY_GIB,
+        disk_gib=conventions.HOMELAB_DISK_GIB,
+        pool_disk_gib=conventions.HOMELAB_POOL_DISK_GIB,
+        image_path=worker_image.path,
+    )
+
     # §2: the tail of the Talos chain, and the two credentials it produces. The
     # cloud nodes read their configuration from instance metadata at first boot
     # and the worker reads it from a seed image; this is everything after that.
@@ -321,6 +345,10 @@ async def main() -> None:
             **{node: instance.private_ip for node, instance in nodes.instances.items()},
             conventions.HOMELAB_NODE: str(conventions.HOMELAB_NODE_IPV4),
         },
+        # What each node runs on, which the health check waits for: the
+        # worker's address above is a convention, known whether or not its
+        # domain exists.
+        machines={**nodes.instances, conventions.HOMELAB_NODE: homelab.domain},
         # The forward the calls go through: the balancer's listeners and the
         # backends behind them, the machine API's among them. Both components
         # hold these as lists rather than by port, so day 1 waits on every
@@ -378,29 +406,6 @@ async def main() -> None:
         recipients=recipients.apply(lambda value: lib_config.strings(value, BUDGET_ALERT_RECIPIENTS)),
         alert_rules=BUDGET_ALERT_RULES,
         opts=on_cloud,
-    )
-
-    # §3: the VM the worker's disk image boots in. The image itself is
-    # declared beside the cloud one above, because the cluster names its
-    # installer.
-    #
-    # No endpoint and no credential among the VM's arguments: the libvirt
-    # session is the component's own, so it builds its provider and reads the
-    # key that opens it (rfc-002 §8.1). The home-automation domain on the same
-    # host is declared nowhere here (rfc-002 §13).
-    _ = HomelabHost(
-        conventions.CLUSTER_NAME,
-        cluster=cluster,
-        host=str(conventions.overlay.member(conventions.overlay.MEMBER_HOMELAB).address),
-        storage_dir=conventions.HOMELAB_STORAGE_DIR,
-        pool_disk_dir=conventions.HOMELAB_POOL_DISK_DIR,
-        bridge=conventions.HOMELAB_BRIDGE,
-        mac=conventions.HOMELAB_NODE_MAC,
-        vcpus=conventions.HOMELAB_VCPUS,
-        memory_gib=conventions.HOMELAB_MEMORY_GIB,
-        disk_gib=conventions.HOMELAB_DISK_GIB,
-        pool_disk_gib=conventions.HOMELAB_POOL_DISK_GIB,
-        image_path=worker_image.path,
     )
 
     # §5: the backup bucket, on the other account deliberately — a backup kept

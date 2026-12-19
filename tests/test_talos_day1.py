@@ -159,20 +159,29 @@ class Forward(pulumi.CustomResource):
         super().__init__('kluster:test:Forward', name, {})
 
 
+class Machine(pulumi.CustomResource):
+    """A stand-in for what a node runs on: an instance, or a domain."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__('kluster:test:Machine', name, {})
+
+
 def build(name: str = 'kluster', **kwargs: Any) -> TalosDay1:
     """Day 1, on top of a day 0 the caller may hand in to inspect.
 
     Day 0 is built only when none is handed in: a second `build_cluster()`
     beside the caller's would be a second cluster under the same logical
     name, which the recorder refuses as the engine does. The forward is built
-    the same way. `name` is the logical name, for the reason `build_cluster`
-    takes one.
+    the same way, and so is a machine for each node `addresses` names. `name`
+    is the logical name, for the reason `build_cluster` takes one.
     """
     if 'cluster' not in kwargs:
         kwargs['cluster'] = build_cluster()
     if 'forward' not in kwargs:
         kwargs['forward'] = [Forward(f'{name}-forward')]
     kwargs.setdefault('addresses', ADDRESSES)
+    if 'machines' not in kwargs:
+        kwargs['machines'] = {node: Machine(f'{name}-{node}') for node in kwargs['addresses']}
     return TalosDay1(name, **kwargs)
 
 
@@ -380,6 +389,20 @@ async def test_no_call_is_made_before_the_forward_it_is_dialed_through(fake: Tal
     for name in calls:
         assert urn in fake.depends_on(f'kluster-{name}'), f'{name} is not ordered behind the forward'
     assert urn in await urns_of(day1.health), 'the health check is not ordered behind the forward'
+
+
+@pytest.mark.asyncio
+async def test_the_health_check_waits_on_every_nodes_machine(fake: Talos) -> None:
+    """A node's address can be known before its machine exists, and the check would read a machine that is not there.
+
+    The addresses here are constants, as the worker's is, so no input of the
+    check carries the order and it is declared or is missing.
+    """
+    machines = {node: Machine(f'kluster-{node}') for node in ADDRESSES}
+    day1 = build(machines=machines)
+    waits_for = await urns_of(day1.health)
+    for node, stand_in in machines.items():
+        assert await stand_in.urn.future() in waits_for, f'the health check does not wait on the machine of {node}'
 
 
 @pytest.mark.asyncio
