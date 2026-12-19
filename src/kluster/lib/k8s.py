@@ -1759,12 +1759,16 @@ def kept(
 def writer_annotations(storage_class: str) -> Mapping[str, str]:
     """What a pod that writes to a claim of `storage_class` carries in its metadata: its blockio class, or nothing.
 
-    A `local-path` claim is on the disk the node's other writers share, etcd's
-    among them on a control plane, so its pod writes in
-    `conventions.ETCD_DISK_WRITER` (cluster/nodes.md §1.2). Any other class is
-    a disk of its own, a node volume or the NAS, and takes none.
+    A `local` or a `local-path` claim is on the disk the node's other writers
+    share, etcd's among them on a control plane, so its pod writes in
+    `conventions.ETCD_DISK_WRITER` (cluster/nodes.md §1.2). A `local-clone`
+    claim takes none: a backup's mover mounts it and no workload does
+    (cluster/storage.md §3.4). Nor does any other class, a disk of its own: a
+    node volume or the NAS.
     """
-    return conventions.ETCD_DISK_WRITER.pod_annotation if storage_class == conventions.SC_LOCAL_PATH else {}
+    if storage_class in (conventions.SC_LOCAL, conventions.SC_LOCAL_PATH):
+        return conventions.ETCD_DISK_WRITER.pod_annotation
+    return {}
 
 
 def on_architecture(architecture: Architecture, declaration: str) -> Constraints:

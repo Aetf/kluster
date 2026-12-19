@@ -157,10 +157,9 @@ THIN_POOL_VOLUME = 'local'
 #: A node carries this label, with `THIN_POOL_VOLUME` as its value, exactly
 #: when its machine configuration declares the raw volume `THIN_POOL_VOLUME`
 #: and loads the kernel module a thin pool needs. It states the declaration
-#: and not the partition: a node whose EPHEMERAL still fills its disk carries
-#: it while its raw volume finds no room (operations.md §3.1). Whatever runs on
-#: every node with a thin pool is placed by it and waits where the partition is
-#: not made, and a node without it is never offered a thin pool's work.
+#: and not the partition. Whatever runs on every node with a thin pool is
+#: placed by it and waits where the partition is not made, and a node without
+#: it is never offered a thin pool's work.
 THIN_POOL_LABEL = f'{LABEL_DOMAIN}/thin-pool'
 
 #: A control plane's thin pool, in GiB: a partition of its boot volume
@@ -305,6 +304,9 @@ VOLSYNC_NAMESPACE = 'volsync-system'
 #: The namespace the volume snapshot controller runs in. It watches every
 #: namespace, so no other object names this one.
 SNAPSHOT_CONTROLLER_NAMESPACE = 'snapshot-controller'
+#: The namespace TopoLVM's driver runs in, its controller and its pod on every
+#: node with a thin pool: its upstream's default.
+TOPOLVM_NAMESPACE = 'topolvm-system'
 
 #: The metrics history store, by the name of its vmsingle object
 #: (`components.monitoring.stores`), which the monitoring component declares
@@ -439,6 +441,13 @@ GATEWAY_PORTS = GatewayPorts(http=80, https=443)
 NODE_CHECK_PATH = '/kluster-node-check'
 
 SC_LOCAL_PATH = 'local-path'
+#: The class of a claim on a node's thin pool, and the cluster's default: a
+#: logical volume of the claim's declared size, on the node its first pod is
+#: scheduled to, with snapshots and clones (cluster/storage.md §3.4).
+SC_LOCAL = 'local'
+#: The same pools' class for a claim made from a snapshot or from another
+#: claim, which binds at once: its node is its source's, so no pod decides it.
+SC_LOCAL_CLONE = 'local-clone'
 #: The class a NAS claim's static PersistentVolume and its claim name, which no
 #: StorageClass object answers to: it is what binds the one to the other, and
 #: keeps every provisioner off both (`kluster.components.apps.storage`).

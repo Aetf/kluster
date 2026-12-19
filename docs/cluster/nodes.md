@@ -321,38 +321,45 @@ took 9 writes a second on a thin volume and 10 on `local-path`
     containers in the `blockio` class. The shaping below bounds the
     first two, and rule 5 the third.
 4.  **hath's cache I/O is on its own volume**, outside this budget.
-5.  **Rule: an application's writes to a `local-path` claim run in
-    containerd's `blockio` class `etcd-disk-writer`**, which caps each
-    container's write bandwidth and write operations on every whole disk
-    of a control plane, the system disk among them (`components.talos`).
-    The class is on every node, and a pod runs in it when it writes to a
-    `local-path` claim, which is on the disk the node's other writers
-    share: `kluster.lib.k8s.writer_annotations` gives the class to the
-    pod of every such claim (`components.apps.storage`), to a database
-    instance on `local-path` and to its restore drill
-    (`components.apps.database`), and to monitoring's two metrics
-    stores and its log store (`components.monitoring`). A claim on a node volume or on the NAS is
+5.  **Rule: an application's writes to a claim of `local` or
+    `local-path` run in containerd's `blockio` class
+    `etcd-disk-writer`**, which caps each container's write bandwidth
+    and write operations on every whole disk of a control plane, the
+    system disk among them (`components.talos`). The class is on every
+    node, and a pod runs in it when it writes to such a claim, which is
+    on the disk the node's other writers share, a `local-path` directory
+    in EPHEMERAL and a volume of `local` in the thin pool beside it:
+    `kluster.lib.k8s.writer_annotations` gives the class to the pod of
+    every such claim (`components.apps.storage`), to a database instance
+    on either and to its restore drill (`components.apps.database`), and
+    to monitoring's two metrics stores and its log store
+    (`components.monitoring`). A claim on a node volume or on the NAS is
     a disk of its own and takes none. **A per-node agent that writes to
     the node's system disk through a host path runs in the class too**,
-    as a pod on a `local-path` claim does: monitoring's log agent, whose
+    as a pod on such a claim does: monitoring's log agent, whose
     position and buffer are on the disk etcd shares on a control plane
-    (`components.monitoring.logs`). The capped containers that could all be
-    placed on one control plane, those held at home left out, times the
-    class's rates stay within 12 MB/s and 300 write operations a second;
-    planning alone holds that sum, which counts one agent on each control
-    plane beside the claims' pods. The class fails open on a device that
-    matches nothing and on a rate that does not parse, which a live read
-    of a pod's `io.max` catches on the class's first apply and nothing
-    catches after. VolSync's movers carry no class and are uncapped.
-    So are a pod's `emptyDir` and writable layer, which the class does
-    not reach, and containerd's unpack of a pod's image, which is
-    containerd's own write: each is an uncapped writer whose effect on
-    etcd is a diagnostic (rules 1 and 3). The
-    300 sits below what the volume takes: random 4 KiB overwrites at
-    1,200 a second held etcd within rule 1 beside a probe shaped like
-    its log, and 2,400 broke it (Aetf/kluster-ops#78, 2026-11-21). It stays at
-    300 because a write into space a file has allocated but not written
-    costs more than its own operation (the `blockio` class, below).
+    (`components.monitoring.logs`). The capped containers that could all
+    be placed on one control plane, those held at home left out, times
+    the class's rates stay within 12 MB/s and 300 write operations a
+    second; planning alone holds that sum, which counts one agent on
+    each control plane beside the claims' pods. The class fails open on
+    a device that matches nothing and on a rate that does not parse,
+    which a live read of a pod's `io.max` catches on the class's first
+    apply and nothing catches after. VolSync's movers carry no class and
+    are uncapped, which is why a claim of `local-clone`, a mover's
+    alone, takes none. So are a pod's `emptyDir` and writable layer,
+    which the class does not reach; containerd's unpack of a pod's
+    image, which is containerd's own write; and the thin pool's own
+    writes, which are the kernel's: the zeroing of a chunk first
+    written, the copy of one a snapshot or a clone shares, and the
+    pool's metadata. Each is an uncapped writer whose effect on etcd is
+    a diagnostic (rules 1 and 3), and `EtcdDiskStall` is where it would
+    show. The 300 sits below what the volume takes: random 4 KiB
+    overwrites at 1,200 a second held etcd within rule 1 beside a probe
+    shaped like its log, and 2,400 broke it (Aetf/kluster-ops#78,
+    2026-11-21). It stays at 300 because a write into space a file has
+    allocated but not written costs more than its own operation (the
+    `blockio` class, below).
 
 **What the readings show** (2026-11-17, on the cluster a from-scratch
 rebuild brought up):
