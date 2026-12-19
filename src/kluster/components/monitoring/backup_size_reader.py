@@ -33,6 +33,9 @@ read as the one whose last sync is the later.
 
 A scrape whose listing fails is answered with an error, so vmagent records the
 target down, and nothing is served from an earlier listing.
+
+**It stops serving and exits 0 on SIGTERM**, without waiting for a scrape
+it is answering, whose reading the next scrape takes afresh.
 """
 
 from __future__ import annotations
@@ -44,9 +47,11 @@ import logging
 import math
 import os
 import re
+import signal
 import socket
 import ssl
 import sys
+import threading
 import urllib.parse
 import urllib.request
 from collections.abc import Iterable, Mapping, Sequence
@@ -293,15 +298,21 @@ def server(cluster: Cluster, label: str, port: int) -> ThreadingHTTPServer:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Serves the sizes on the port named on the command line, read under the label named there, until stopped."""
+    """Serves the sizes on the port named on the command line, read under the label named there, until SIGTERM."""
     parser = argparse.ArgumentParser(description="Serve each backed claim's size at its last sync.")
     parser.add_argument('--port', type=int, required=True, help='the port the metrics are served on')
     parser.add_argument('--label', required=True, help='the retention label the read sources carry')
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s', stream=sys.stderr)
     label, port = cast('str', args.label), cast('int', args.port)
+    serving = server(Cluster.in_cluster(), label, port)
+    # The kernel drops a signal process 1 has no handler for. `shutdown` waits
+    # for `serve_forever` to return, which the handler interrupts, so it is
+    # called from a thread.
+    _ = signal.signal(signal.SIGTERM, lambda _signum, _frame: threading.Thread(target=serving.shutdown).start())
     log.info('serving the sizes of the sources labelled %s on port %d', label, port)
-    server(Cluster.in_cluster(), label, port).serve_forever()
+    serving.serve_forever()
+    log.info('stopped by SIGTERM')
     return 0
 
 

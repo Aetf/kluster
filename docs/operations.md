@@ -929,6 +929,7 @@ replacement: §3.6, and §3.7 where no member is left.
 
         kub() { mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" "$@"; }
         ocid() { physical stack export | mise x -- jq -r --arg t "$1" --arg n "$2" '.deployment.resources[] | select(.type == $t and .outputs.displayName == $n) | .id'; }
+        ask() { timeout 20 mise x -- talosctl --talosconfig "$TC" "$@"; }
         credentials derived oci-physical read "$(ocid oci:Core/instance:Instance kluster-<node>)"
         kub delete node <node>
         urns() { physical stack --show-urns | sed -n 's|.*URN: \(urn:.*\)$|\1|p' | grep -E "$1"; }
@@ -940,7 +941,9 @@ replacement: §3.6, and §3.7 where no member is left.
         physical up
 
     `ocid` prints the identifier that `physical`'s state records for
-    the resource of that type and display name. `read` prints the
+    the resource of that type and display name. `ask` is `tal` with a
+    bound on each call, for the waits on a node that is going down.
+    `read` prints the
     instance's state, `TERMINATED` for a node OCI terminated, as OCI
     reports it under `physical`'s own OCI credential, read out of the
     stack's configuration with the passphrase in its workstation slot
@@ -1042,8 +1045,8 @@ replacement: §3.6, and §3.7 where no member is left.
     a claim reading 3 lists, and the dedicated VIP's node is replaced
     this way only once one has passed.
 
-    The setup is the lost node's above, the `kub` and `ocid` lines of
-    its block included, with `ip_of` from the same setup of
+    The setup is the lost node's above, the `kub`, `ocid` and `ask` lines
+    of its block included, with `ip_of` from the same setup of
     physical/gateway-cutover.md §8.1 and `<node>` the node to be
     replaced.
 
@@ -1239,16 +1242,40 @@ replacement: §3.6, and §3.7 where no member is left.
 
         tal -n "$(ip_of <node>)" etcd forfeit-leadership
         (umask 077; tal -n "$(ip_of <another node>)" etcd snapshot ~/.talos/kluster-etcd-before-<node>.snapshot)
-        timeout 1800 mise x -- talosctl --talosconfig "$TC" -n "$(ip_of <node>)" reset --graceful --reboot --system-labels-to-wipe EPHEMERAL
+        N=$(ip_of <node>); B=$(tal -n "$N" read /proc/sys/kernel/random/boot_id); echo "$B"
+        [ -n "$B" ] && tal -n "$N" reset --graceful --reboot --system-labels-to-wipe EPHEMERAL --wait=false
 
-    The snapshot is the deliberate replacement's, kept the same way.
+    The snapshot is the deliberate replacement's, kept the same way. The
+    reset starts only where `$B` holds the id of the boot it ends.
     `--graceful` has Talos cordon the node, drain it, and remove its etcd
     member before the wipe, so the other two members form the cluster,
     two of two its quorum: etcd tolerates no failure from here until
     the new member is promoted, and a second node lost in that window
-    is §3.6. `talosctl` follows the reset through the reboot. It can stay
-    waiting on a node that is running again, so `timeout` bounds it, and
-    its exit says nothing about the node: the closing readings decide.
+    is §3.6. With `--wait=false`, `talosctl` returns once the node has
+    taken the request, and the wait is on the node:
+
+        SECONDS=0
+        until
+            b=$(ask -n "$N" read /proc/sys/kernel/random/boot_id); v=$(ask -n "$N" etcd members | grep -c 'false$')
+            s=$(kub --request-timeout=20s get node <node> --no-headers | awk '{print $2}')
+            echo "${SECONDS}s: boot ${b:-unread}, not ${B:?was not read before the reset}; $v voters of 3; node ${s:-unread}, for Ready"
+            [ -n "$b" ] && [ "$b" != "$B" ] && [ "$v" = 3 ] && [ "$s" = Ready ]
+        do [ "$SECONDS" -lt 1800 ] || { echo 'not back within 30 minutes'; break; }; sleep 10; done
+
+    Each pass prints three readings beside what each waits for: a boot id
+    other than `$B`, three etcd members that are no learners, and the
+    node `Ready`, which reads `Ready,SchedulingDisabled` while it is
+    cordoned. The last two count only beside a changed boot id, which is
+    read ahead of them, since the old boot passes both until it is
+    cordoned. A read that fails counts as not met, as the reads of the
+    node do while it is down; it prints its error, or nothing where `ask`
+    cuts it at its bound. The wait refuses to run where `$B` is empty,
+    since the old boot would pass it, and it ends at the first pass that
+    meets all three, or after 30 minutes; a node that meets the first two
+    and stays cordoned is closing reading 3's, and need not be waited
+    out. A node that rebooted without the wipe meets all three too, so
+    the closing readings decide, and their first tells the two apart.
+
     On the way up, Talos makes EPHEMERAL first, at its cap, and then the
     raw volume; etcd's data went with EPHEMERAL, so the member joins
     again as a learner and is promoted; and the kubelet registers into
@@ -1257,8 +1284,9 @@ replacement: §3.6, and §3.7 where no member is left.
     which it marks with the annotation `talos.dev/cordoned`; the closing
     readings read the cordon rather than assume it gone.
 
-    **A node that does not come back.** One that does not answer once
-    `talosctl` gives up is read by §3's steps 2 to 5. One that stays
+    **A node that does not come back.** One the wait ran out on is read by
+    §3's steps 2 to 5. One that still answers with `$B` never rebooted,
+    and `tal -n "$N" dmesg` says where its reset stopped. One that stays
     down is given up by the deliberate replacement above, from its
     termination step on, its etcd steps left out: its member has already
     left, so there is no leadership to forfeit and no member for the new
@@ -2421,8 +2449,8 @@ replacement: §3.6, and §3.7 where no member is left.
         refuses is retried by the same `up`.
 
     **The setup** is the lost node's of §3.1, from the root of the
-    checkout that holds `.credentials/`, its `kub` and `ocid` lines
-    included, with `ip_of` from the same setup of
+    checkout that holds `.credentials/`, its `kub`, `ocid` and `ask`
+    lines included, with `ip_of` from the same setup of
     physical/gateway-cutover.md §8.1. `<survivor>` is the name of the
     control plane chosen at step 1, `SV=$(ip_of <survivor>)` its
     address, and `F=~/.talos/kluster-etcd-recover.snapshot` the file
@@ -2501,19 +2529,78 @@ replacement: §3.6, and §3.7 where no member is left.
         out of this runbook, and the second goes on from the step after
         the last one that passed. A timeout cannot tell an etcd that is
         still publishing itself after a quorum returned from one that has
-        none, and step 5's stop point is what catches that case. Then
-        `tal -n "$SV" reset --graceful=false --reboot --system-labels-to-wipe=EPHEMERAL`,
-        and the same on each kept node.
+        none, and the stop on `Running` below is what catches that case.
+        Then the survivor and each kept node are reset, one at a time:
+
+            for n in <survivor> <each kept node>; do
+                N=$(ip_of "$n"); B=$(ask -n "$N" read /proc/sys/kernel/random/boot_id); echo "$n ${B:-unread}"
+                [ -n "$B" ] && tal -n "$N" reset --graceful=false --reboot --system-labels-to-wipe=EPHEMERAL --wait=false || { echo "$n: not reset"; break; }
+                SECONDS=0
+                until
+                    b=$(ask -n "$N" read /proc/sys/kernel/random/boot_id); e=$(ask -n "$N" service etcd | awk '$1 == "STATE" {print $2}')
+                    [ "$(ask -n "$N" dmesg | grep -c 'etcd is waiting to join the cluster')" -ge 2 ] || e=${e/Preparing/Preparing but not waiting yet}
+                    echo "$n ${SECONDS}s: boot ${b:-unread}, not $B; etcd ${e:-unread}, for Preparing or Failed"
+                    [ -n "$b" ] && [ "$b" != "$B" ] && grep -qxE 'Preparing|Failed|Running' <<<"$e"
+                do [ "$SECONDS" -lt 1800 ] || { echo "$n: not back within 30 minutes"; break 2; }; sleep 10; done
+                [ "$e" != Running ] || { echo "$n: etcd runs on the new boot, so the recovery stops"; break; }
+            done
+
         A graceful reset leaves etcd first, which needs the quorum that
         is gone, and the wipe names `EPHEMERAL` alone, so `STATE` and the
-        machine configuration stay.
-    5.  **The survivor boots and waits.** `tal -n "$SV" service etcd`
-        reads `Preparing`, etcd waiting in its pre-start to join a member
-        or be bootstrapped, or `Failed`, where the 30-minute join window
-        of its boot has run out (declarative/physical.md §6); the
-        bootstrap takes either. **No control plane reads `Running`
-        before step 6**: a bootstrap beside a live member makes a second
-        cluster.
+        machine configuration stay. Each node is seen back before the
+        next is reset, because what keeps one from coming back can keep
+        them all. The nodes not reset yet are then the machines the
+        recovery goes on with, where one to be re-created waits on A1
+        capacity (§3.1). To look at the first before the rest go, the
+        `for` is entered with its name alone, and then with the others.
+
+        A node is back on a new boot whose `service etcd` reads
+        `Preparing`, etcd waiting in its pre-start to join a member or
+        be bootstrapped, or `Failed`, where the 30-minute join window of
+        its boot has run out (declarative/physical.md §6). The state
+        counts only on the new boot, since an etcd that was still
+        joining reads the same before its reset. The `Node` objects are
+        not read here, since the API server comes back at step 6. A read
+        that fails shows as `unread` and counts as not back.
+
+        `Preparing` counts once the node has logged twice that
+        `etcd is waiting to join the cluster`, and until then the pass
+        prints `Preparing but not waiting yet`. Every boot's etcd is
+        `Preparing` while its image is pulled, before Talos looks at the
+        data directory, so the state alone also fits a node that was not
+        wiped. Talos logs the line only where the directory is empty, at
+        the first attempt to join and again at the first attempt more
+        than 30 seconds later
+        ([`etcd.go` L328–356](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/system/services/etcd.go#L328-L356)).
+        One line is also what a node logs that then joins a live member;
+        two are half a minute of attempts that joined none.
+
+        The `for` ends by itself at the first node that goes wrong,
+        whose name and reason are its last line, and resets none after
+        it:
+
+        -   `not reset`: its boot id was not read, or `talosctl` printed
+            why the reset was refused. With that settled, the `for` is
+            entered again for this node and those after it.
+        -   `not back within 30 minutes`, counted for each node: the
+            cause is found before another node is reset. One that still
+            answers with its old boot never rebooted, and
+            `tal -n "$N" dmesg` says where its reset stopped.
+        -   `etcd runs on the new boot`: its etcd was not wiped, or has
+            joined a live member. Nothing more is reset, and nothing is
+            bootstrapped.
+    5.  **Every control plane that is up waits**, read once more just
+        before the bootstrap, when step 4 has gone through all of them:
+
+            for n in <survivor> <each kept node>; do
+                e=$(ask -n "$(ip_of "$n")" service etcd | awk '$1 == "STATE" {print $2}'); echo "$n etcd ${e:-unread}"
+            done
+
+        Each reads `Preparing` or `Failed`, and the bootstrap takes
+        either. **None reads `Running`**: a bootstrap beside a live
+        member makes a second cluster, so that answer stops the
+        recovery. Any other, `unread` among them, is read again until it
+        is one of these.
     6.  **etcd is bootstrapped from the file.**
         `tal -n "$SV" bootstrap --recover-from="$F"` prints
         `recovering from snapshot "<file>": hash …, revision …, total keys …, total size …`,
@@ -2669,8 +2756,8 @@ replacement: §3.6, and §3.7 where no member is left.
         the worker stayed up across the restore, and step 7 reboots it.
 
     **The setup** is §3.6's: the lost node's of §3.1, from the root of
-    the checkout that holds `.credentials/`, its `kub` and `ocid` lines
-    included, with `ip_of`, `CPS` and `WORKER` from the same setup of
+    the checkout that holds `.credentials/`, its `kub`, `ocid` and `ask`
+    lines included, with `ip_of`, `CPS` and `WORKER` from the same setup of
     physical/gateway-cutover.md §8.1, and
     `F=~/.talos/kluster-etcd-recover.snapshot`. `<boot>` is the control
     plane chosen at step 5, and `BT=$(ip_of <boot>)` its address. A
@@ -2719,9 +2806,9 @@ replacement: §3.6, and §3.7 where no member is left.
     3.  **Every control plane gets an empty etcd directory**, once step
         2's file has a second copy, as private as the first, on another
         disk: from here that file is the cluster.
-        -   On each control plane that is up,
-            `tal -n "$(ip_of <node>)" reset --graceful=false --reboot --system-labels-to-wipe=EPHEMERAL`,
-            as §3.6's step 4 resets, for its reasons.
+        -   The control planes that are up are reset by the lines of
+            §3.6's step 4, with their names in the `for`: one at a time,
+            for its reasons, and under its stops.
         -   The control planes that are lost come back by §3.1's
             lost-node recovery, its `read` line, its refresh and its
             `up`, with the peak recorder around them, in one refresh,
@@ -2735,12 +2822,10 @@ replacement: §3.6, and §3.7 where no member is left.
             which is this step's expected end, and the chain §3.1
             dispatches after it waits for step 10. `ip_of` and `CPS` are
             then set again by the setup's two lines.
-    4.  **Every control plane waits.** On each,
-        `tal -n "$(ip_of <node>)" service etcd` reads `Preparing`, etcd
-        waiting in its pre-start, or `Failed`, where its join window has
-        run out (declarative/physical.md §6); the bootstrap takes either.
-        **None reads `Running`**: a bootstrap beside a live member makes
-        a second cluster.
+    4.  **Every control plane waits**, read by the lines of §3.6's step
+        5 with `cp1 cp2 cp3` in the `for`, the re-created ones included,
+        when step 3 has gone through all of them. Each reads `Preparing`
+        or `Failed`, and none `Running`, as there.
     5.  **etcd is bootstrapped from the file**, on one control plane,
         `<boot>`. `tal -n "$BT" bootstrap --recover-from="$F"` prints
         `recovering from snapshot "<file>": hash …, revision …, total keys …, total size …`,
@@ -6604,17 +6689,37 @@ a pool, and the alert is silenced while the question is open.
     Anything else stops the sitting here.
 
     Then empty the node and drop the partition. On a control plane,
-    `tal -n "$ADDR" etcd forfeit-leadership` goes between the two lines.
+    `tal -n "$ADDR" etcd forfeit-leadership` goes after the drain.
 
         kub drain "$NODE" --ignore-daemonsets --delete-emptydir-data
-        timeout 1800 mise x -- talosctl --talosconfig ~/.talos/kluster -n "$ADDR" reset --graceful=false --reboot --system-labels-to-wipe r-local
+        B=$(kub get node "$NODE" -o jsonpath='{.status.nodeInfo.bootID}'); echo "$B"
+        [ -n "$B" ] && tal -n "$ADDR" reset --wait=false --graceful=false --reboot --system-labels-to-wipe r-local
 
-    The last two options are checked before the line is entered.
+    Two options of the reset are checked before its line is entered.
     `--system-labels-to-wipe r-local` is what holds the reset to this one
     partition: without it the reset wipes the node's whole system disk.
     `--graceful=false` keeps a control plane a member of etcd, whose data
-    the reset leaves where it is.
-4.  **Let the node back.** Once `kub get node "$NODE"` reads `Ready`:
+    the reset leaves where it is. The reset starts only where `$B` holds the
+    id of the boot it ends, and `talosctl` returns once the node has taken
+    the request.
+4.  **Let the node back**, once its kubelet reports a new boot and `Ready`:
+
+        SECONDS=0
+        until
+            b=$(kub --request-timeout=20s get node "$NODE" -o jsonpath='{.status.nodeInfo.bootID}')
+            r=$(kub --request-timeout=20s get node "$NODE" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')
+            echo "${SECONDS}s: boot ${b:-unread}, not ${B:?was not read before the reset}; Ready ${r:-unread}, for True"
+            [ -n "$b" ] && [ "$b" != "$B" ] && [ "$r" = True ]
+        do [ "$SECONDS" -lt 1800 ] || { echo 'not back within 30 minutes'; break; }; sleep 10; done
+
+    The old boot's `Ready` stays on the `Node` object until the node
+    controller has gone a while without word from the kubelet, so `Ready`
+    counts only beside a boot id other than `$B`, which the new kubelet
+    writes in one update with its conditions. The wait refuses to run where
+    `$B` is empty, since the old boot would pass it. A node the wait ran out
+    on stays cordoned and is read by §3's steps 2 to 5. The cordon is the
+    drain's, and Talos lifts only its own, so a node that is back has it
+    lifted by hand:
 
         kub uncordon "$NODE"
 

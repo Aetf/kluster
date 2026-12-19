@@ -28,7 +28,9 @@ import ast
 import base64
 import datetime as dt
 import json
+import os
 import re
+import signal
 import socket
 import socketserver
 import sys
@@ -36,16 +38,18 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import process_sessions
 import pytest
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from pinned_image import COMMAND_TIMEOUT
 
 from kluster.components.monitoring import commenter
 
@@ -295,7 +299,8 @@ class Receiver:
     `status` other than 200 answers every post so, writing nothing. With
     `writes` false, a post that succeeds writes nothing either: GitHub's
     search then returns an issue the receiver did not write. An issue it
-    opens is created at `opened_at`.
+    opens is created at `opened_at`. `relayed` is called once a post has
+    arrived, before it is answered.
     """
 
     github: GitHub
@@ -303,6 +308,7 @@ class Receiver:
     writes: bool = True
     opened_at: dt.datetime = START + dt.timedelta(seconds=30)
     posts: list[tuple[str, str, bytes]] = field(default_factory=list)
+    relayed: Callable[[], None] = lambda: None
 
 
 @pytest.fixture
@@ -314,6 +320,7 @@ def receiver(github: tuple[GitHub, str]) -> Generator[tuple[Receiver, str]]:
         def do_POST(self) -> None:
             body = self.rfile.read(int(self.headers['Content-Length']))
             held.posts.append((self.path, self.headers['Content-Type'], body))
+            held.relayed()
             if held.status != 200:
                 self._reply(held.status, {'error': f'the receiver answers {held.status}'})
                 return
@@ -368,22 +375,27 @@ class _serving:
         self.thread.join()
 
 
-def _commenter(app_key: rsa.RSAPrivateKey, receiver: str, github: str) -> socketserver.TCPServer:
-    pem = app_key.private_bytes(
+def _arguments(receiver: str, github: str) -> list[str]:
+    """The commenter's command line between the two stand-ins, on a port the kernel picks."""
+    return [
+        '--port=0',
+        f'--receiver={receiver}',
+        f'--github-app-id={APP_ID}',
+        f'--github-app-installation-id={INSTALLATION_ID}',
+        f'--key-variable={KEY_VARIABLE}',
+        f'--github-api={github}',
+        '--except-label=tier=heartbeat',
+    ]
+
+
+def _pem(app_key: rsa.RSAPrivateKey) -> str:
+    return app_key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
     ).decode()
-    return commenter.server(
-        [
-            '--port=0',
-            f'--receiver={receiver}',
-            f'--github-app-id={APP_ID}',
-            f'--github-app-installation-id={INSTALLATION_ID}',
-            f'--key-variable={KEY_VARIABLE}',
-            f'--github-api={github}',
-            '--except-label=tier=heartbeat',
-        ],
-        {KEY_VARIABLE: pem},
-    )
+
+
+def _commenter(app_key: rsa.RSAPrivateKey, receiver: str, github: str) -> socketserver.TCPServer:
+    return commenter.server(_arguments(receiver, github), {KEY_VARIABLE: _pem(app_key)})
 
 
 @pytest.fixture
@@ -616,6 +628,30 @@ def test_an_issue_that_holds_no_marker_of_the_firing_answers_500(
 
 
 # -- The program -----------------------------------------------------------------------
+
+
+def test_the_program_told_to_stop_answers_the_post_in_hand_and_exits_0(
+    app_key: rsa.RSAPrivateKey, receiver: tuple[Receiver, str], github: tuple[GitHub, str]
+) -> None:
+    """SIGTERM arriving while a recurrence is relayed: the post is still commented and answered, and the program ends."""
+    held, _ = github
+    issue = _opened_earlier(held)
+    command = [sys.executable, '-I', '-B', commenter.__file__, *_arguments(receiver[1], github[1])]
+    # The environment is the key alone, so no proxy stands between the program and the stand-ins.
+    with process_sessions.started(
+        command, env={KEY_VARIABLE: _pem(app_key)}, stderr=process_sessions.PIPE, text=True
+    ) as program:
+        log = program.stderr
+        assert log is not None
+        serving = next((found for line in log if (found := re.search(r'on port (\d+)', line))), None)
+        assert serving, 'the program ended before it served'
+        receiver[0].relayed = lambda: os.kill(program.pid, signal.SIGTERM)
+
+        status, _ = post(f'http://127.0.0.1:{serving[1]}', payload())
+
+        assert status == 200
+        assert len(issue.comments) == 1
+        assert program.wait(timeout=COMMAND_TIMEOUT) == 0, log.read()
 
 
 def test_the_program_imports_nothing_the_image_does_not_carry() -> None:

@@ -56,6 +56,17 @@ issue and its comments, and a comment at most; PyGithub's own pacing between
 requests and its retries are off, so a post answers as soon as GitHub does
 and a failure reaches alertmanager, which sends the post again.
 
+**On SIGTERM it finishes the post in hand, stops serving and exits 0**, so a
+post whose issue the receiver has written is commented and answered, rather
+than sent again. A post still in the relay is answered `502` if the receiver,
+which the same signal stops, goes without answering it. A connection not yet
+taken up, or one cut where the post outlasts the pod's grace period, carries
+no answer. alertmanager sends each of these again: it retries a `5xx` and a
+connection that fails (`Notify` in `notify/webhook/webhook.go` and `Check` in
+`notify/util.go`, at v0.32.1) until the attempt's bound, its route's group
+interval (the comment on `READ_TIMEOUT`), and a group whose attempt failed is
+sent again at its next interval.
+
 **It authenticates as the App's installation**, by the App's id and the
 installation's, which it is given as arguments, and the App's key, read
 from the environment variable `--key-variable` names. PyGithub mints the
@@ -71,9 +82,11 @@ import hashlib
 import json
 import logging
 import os
+import signal
 import socket
 import socketserver
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -372,11 +385,16 @@ def server(arguments: Sequence[str], environ: Mapping[str, str]) -> socketserver
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
-    """Serves posts until the process is stopped."""
+    """Serves posts until SIGTERM, and returns once the post in hand is answered."""
     logging.basicConfig(level=logging.INFO, format='%(levelname)s %(message)s', stream=sys.stderr)
     with server(sys.argv[1:] if arguments is None else arguments, os.environ) as serving:
+        # The kernel drops a signal process 1 has no handler for. `shutdown`
+        # waits for `serve_forever` to return, which the handler interrupts,
+        # so it is called from a thread; the post in hand is finished first.
+        _ = signal.signal(signal.SIGTERM, lambda _signum, _frame: threading.Thread(target=serving.shutdown).start())
         log.info('relaying posts on port %s', serving.server_address[1])
         serving.serve_forever()
+    log.info('stopped by SIGTERM')
     return 0
 
 

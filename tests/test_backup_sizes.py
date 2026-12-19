@@ -28,7 +28,9 @@ from __future__ import annotations
 
 import ast
 import http.client
+import os
 import re
+import signal
 import sys
 import threading
 import uuid
@@ -311,6 +313,19 @@ def test_a_scrape_whose_listing_fails_is_answered_with_an_error() -> None:
     """Nothing is served from an earlier listing: vmagent records the target down, which `ScrapeTargetDown` reads."""
     with _scraped(_Listed(None)) as response:
         assert response.status == 503
+
+
+def test_the_program_told_to_stop_exits_0() -> None:
+    """SIGTERM ends the program by its own exit, where a program without a handler ends by the signal, and as process 1 not at all."""
+    command = [sys.executable, '-I', '-B', backup_size_reader.__file__, '--port=0', f'--label={RETENTION}']
+    api_server = {'KUBERNETES_SERVICE_HOST': 'api.invalid', 'KUBERNETES_SERVICE_PORT': '443'}
+    with process_sessions.started(command, env=api_server, stderr=process_sessions.PIPE, text=True) as program:
+        log = program.stderr
+        assert log is not None
+        # Its first line says it serves.
+        assert log.readline()
+        os.kill(program.pid, signal.SIGTERM)
+        assert program.wait(timeout=COMMAND_TIMEOUT) == 0, log.read()
 
 
 # -- The tripwire ----------------------------------------------------------------------
