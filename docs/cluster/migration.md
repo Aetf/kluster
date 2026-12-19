@@ -212,8 +212,10 @@ owns sequencing, data movement, and teardown.
             bound on a rollout that has stopped progressing, and a spell
             of check errors or of slow checks that short is the portal's
             own rollout, which replaces its one server and waits at most
-            a minute for the next to start. An OOM kill is a limit under what its
-            container needed, which rule 7 does not allow. The readings
+            a minute for the next to start. An OOM kill is a container at
+            its memory limit: a limit under what it needed, which rule 7
+            does not allow, or a file written faster than its disk took it
+            (operations.md §13.2). The readings
             are kube-state-metrics' restart, termination and replica
             series, and the ExternalAuth check's errors Envoy counts and
             the time it waits for the portal's answer, and the

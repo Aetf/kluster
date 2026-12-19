@@ -309,7 +309,8 @@ machine_secrets
     `ETCD_METRICS_PORT` (2381) at every address of the node, both
     families, which serves the fsync histogram §6 reads; on the control
     planes, **etcd's heartbeat and election timeout** (an item below);
-    the kubelet's
+    the **kubelet's throttle on a container's memory**, below its limit
+    (an item below); the kubelet's
     `systemReserved`, without which eviction does not work (the legacy
     CP-starvation lesson, architecture.md §6.5), and on the control
     planes **the control plane's reservation**: enough CPU to keep
@@ -555,6 +556,99 @@ machine_secrets
     nothing and on a rate that does not parse, which a live read of a
     pod's `io.max` shows, and otherwise only a warning in containerd's
     log.
+-   **The kubelet slows a container before its memory limit**, on every
+    node. `memory_throttle_documents` turns on its `MemoryQoS` gate and
+    sets `memoryThrottlingFactor` to 0.9, and the kubelet then gives each
+    container it creates a `memory.high`: its request and nine tenths of
+    what lies between that and its limit, or the node's allocatable
+    memory where it has a request and no limit. From that threshold up
+    the kernel makes the container wait while its memory is reclaimed.
+
+    It is there for a container that writes a file faster than the disk
+    takes it. The file's pages are charged to the container until they
+    are on the disk. At the limit the kernel does not wait for a page on
+    its way there: it finds nothing to free, and kills a container that
+    may hold next to no memory of its own. The kernel's own throttle on
+    such a writer reads the container's counters seconds late
+    (`mem_cgroup_wb_stats`, `mm/memcontrol.c`, Linux 6.18), by when a
+    fast one is at its limit, and over NFS it keeps none for a container
+    at all. A larger limit only takes longer to fill.
+
+    -   **A container whose request equals its limit gets no threshold**,
+        and is killed as it would be without the setting. Neither does
+        one that states no request and no limit.
+    -   **The room above the threshold is a tenth of what lies between
+        request and limit**, and a writer can still outrun a small one:
+        eight writers at once were killed where they had `6Mi` of it, and
+        one writer on a disk of 5 MB/s where its request was three
+        quarters of its limit. A lower request widens it.
+    -   **A container that needs more than its limit is still killed**,
+        only later, since it is slowed on its way there. Where a
+        container's own memory stays over the threshold and under the
+        limit, the kernel all but stops it for as long as it does, and
+        does not kill it. Its probes fail.
+    -   **It reserves no memory.** The gate writes a container's
+        `memory.min` and `memory.low` only under
+        `memoryReservationPolicy: TieredReservation`, and writes 0 under
+        the default, `None`, which is left in place
+        (`generateLinuxContainerResources` and `setMemoryQoS`,
+        Kubernetes v1.36.3).
+
+    **Talos' own OOM handler would kill another pod for it**, so every
+    node also carries an `OOMConfig` document. The kernel counts a
+    container's wait at its threshold as memory pressure, in the whole
+    node's figure too. By default, the handler kills a pod in either of
+    two cases (`DefaultOOMTriggerExpression`, Talos v1.13.9): while Talos'
+    own groups, `system` and `podruntime`, are under memory pressure, and
+    while the whole node is, its `memory_full_avg10` over 75. One
+    container of a quiet node that outgrows its threshold meets the
+    second. The handler then kills another pod, since it passes over any
+    whose containers all have a memory limit: on a control plane first
+    `cilium-envoy`, which has no request and no limit, and the front door
+    on that node with it; with no such pod left, the largest that has a
+    request and no limit, such as the API server. The document's
+    `triggerExpression` is the first case alone (`OOM_TRIGGER`). A node
+    that is short of memory still has that case, the kubelet's eviction
+    and the kernel's own OOM killer.
+
+    The threshold reaches a container when the container is created; one
+    that runs keeps what it was created with. `talosctl validate` passes a
+    kubelet field it does not know, so that a node has both keys is read
+    from its kubelet:
+    `mise x -- kubectl get --raw /api/v1/nodes/<node>/proxy/configz`.
+
+    **Kubernetes 1.37 turns the gate on by itself and gives the factor no
+    default**, so the change that moves `versions:kubernetes` onto it
+    drops the gate and keeps the factor. Without the factor that release
+    sets no threshold.
+
+    **All of it goes once the kernel the nodes run no longer kills such a
+    writer.** The reading: eight pods on `local-path`, each with a memory
+    request and limit of `256Mi`, write
+    `dd if=/dev/zero of=<new file> bs=1M count=1024` on a node holding
+    5 GiB of clean page cache. `/sys/fs/cgroup/memory.high` reads `max`
+    in each, a request that equals the limit being given no threshold, and
+    none of the eight is killed. The clean cache is part of the reading,
+    since a kernel can pass without it and fail with it. What goes:
+
+    -   `memory_throttle_documents` with `OOM_TRIGGER`, both kubelet keys
+        and the `OOMConfig` together, and its call in `patches`;
+    -   here, this item, the throttle in the first item's list and in the
+        list of what stays in `v1alpha1`, and the `OOMConfig` entry under
+        "Document kinds";
+    -   in operations.md §1, the sentence on 1.37 in the Kubernetes row
+        and the one that names this reading in the Talos row;
+    -   in operations.md §12.2, reading 4, the last sentence on a killed
+        mover;
+    -   in operations.md §13.2, step 2, the case of `file_writeback` and
+        the paragraph that ends the step;
+    -   in cluster/nodes.md §4.4, from "all but the pages on their way to
+        the disk" to where a limit is set, and the sentence on a working
+        set that peaked between the threshold and the limit;
+    -   in cluster/migration.md §0, rule 6, the file written faster than
+        its disk took it;
+    -   in `components.monitoring.memory`, the threshold in the reason of
+        the recent store's limit and in Grafana's comment.
 -   **The Talos ingress firewall is the only filter on ports.** It is a
     `NetworkDefaultActionConfig` of `block` plus a `NetworkRuleConfig`
     per opening, and the subnet in front of it narrows no port (§1;
@@ -690,6 +784,9 @@ machine_secrets
     -   `HostnameConfig`, on every node: the node's declared name as a
         static hostname, with `auto: off` (the item on node names
         above).
+    -   `OOMConfig`, on every node: when Talos' own OOM handler kills a
+        pod, its one field `triggerExpression` (the item on the kubelet's
+        throttle above).
     -   `LinkAliasConfig`, naming the node's one physical link
         `uplink`, and a `LinkConfig` on that alias — on the node whose
         machine configuration states an address, the homelab worker. The
@@ -799,7 +896,8 @@ machine_secrets
     Everything else stays in `v1alpha1`, because v1.13 has no document
     for it: the node labels as `machine.nodeLabels`, a pool's kernel
     module as `machine.kernel.modules`, the kubelet's
-    `systemReserved`, eviction threshold and pull bound as
+    `systemReserved`, eviction threshold, pull bound and throttle on a
+    container's memory as
     `machine.kubelet.extraConfig`, and the API server's requests as
     `cluster.apiServer.resources` among it, and the `blockio` class's
     files as `machine.files`.
