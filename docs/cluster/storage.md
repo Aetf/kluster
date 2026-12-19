@@ -1166,8 +1166,9 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         position in the last line of `pg_wal/<new timeline>.history`. It
         is past the start of the last segment the archive lists on its
         newest timeline before the new one: inside that segment, whose
-        last record can run on into the next; at its end, which is
-        written as the start of the next; or past that. The new timeline
+        last record can run on into the next, or at its end, which is
+        written as the start of the next. It is never past that end, since
+        the recovery takes its WAL from the archive alone. The new timeline
         is the successor of that one. A fork at the very start of the
         last segment is a recovery that never had it: where the last is
         `…3B`, a fork at `0/3B000000` is the end of `…3A`, and all of
