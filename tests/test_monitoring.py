@@ -235,8 +235,11 @@ def _declared_rules(run: Run) -> list[dict[str, Any]]:
 
 
 def _declared_records(run: Run) -> dict[str, str]:
-    """Every recording rule the program declares: the series it writes, and its expression."""
-    return {rule['record']: rule['expr'] for rule in _declared(run) if 'record' in rule}
+    """Each series the declared recording rules write, and the expression it is written from."""
+    written = tuple(
+        rules.RecordingRule(record=rule['record'], expr=rule['expr']) for rule in _declared(run) if 'record' in rule
+    )
+    return rules.recorded([rules.RuleGroup('declared', written)])
 
 
 def _receiver(run: Run) -> dict[str, Any]:
