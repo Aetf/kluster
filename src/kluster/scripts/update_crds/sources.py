@@ -143,54 +143,6 @@ def find_helm() -> Path:
     return Path(located)
 
 
-#: The binary the Kubernetes release is read from, by the name `mise.toml` pins it under.
-TALOSCTL = 'talosctl'
-
-#: The line of `talosctl version --client --short` naming the client's release.
-_TALOS_CLIENT = re.compile(r'^Talos (v\S+)$', re.MULTILINE)
-
-#: The image line of `talosctl images default` whose tag is the Kubernetes release.
-_KUBE_APISERVER = re.compile(r'/kube-apiserver:(v\d+\.\d+\.\d+)$', re.MULTILINE)
-
-
-def kube_version(*, talos: str) -> str:
-    """The Kubernetes release the cluster runs, which every chart is rendered for.
-
-    The release the fleet's Talos, `talos` (`versions:talos`), defaults to,
-    which is the one the cluster runs (operations.md §1, the Kubernetes
-    version row): the tag of the `kube-apiserver` image `talosctl images
-    default` names, read off the release itself with no network. `mise x`
-    puts the `talosctl` `mise.toml` pins on `PATH`, which a test holds to
-    `versions:talos`; a run outside it finds whichever `talosctl` the host
-    has, so the binary is asked its own release and held to `talos` first,
-    as `find_helm` holds Helm to its pin. Without the release, `helm template`
-    renders for the one its own build names, which is no cluster's, and a
-    chart that branches on `.Capabilities.KubeVersion` or gates on
-    `kubeVersion` renders as the cluster would not. Asked before anything is
-    fetched.
-    """
-    located = shutil.which(TALOSCTL)
-    if located is None:
-        raise Refused(
-            f'no `{TALOSCTL}` on PATH to read the Kubernetes release from; run under `mise x --`, '
-            f'which puts the {talos} mise.toml pins there'
-        )
-    client = sp.check_output([located, 'version', '--client', '--short'], text=True)
-    reported = _TALOS_CLIENT.search(client)
-    found = None if reported is None else reported[1]
-    if found != talos:
-        raise Refused(
-            f"the `{TALOSCTL}` on PATH, {located}, is {found or 'no Talos release'}, not the fleet's {talos} "
-            f'(versions:talos); run under `mise x --`'
-        )
-    images = sp.check_output([located, 'images', 'default'], text=True)
-    default = _KUBE_APISERVER.search(images)
-    if default is None:
-        raise Refused(f'`{located} images default` names no kube-apiserver image:\n{images}')
-    log.info(f'Rendering for Kubernetes {default[1]}, the release Talos {talos} defaults to')
-    return default[1]
-
-
 # --- The project file -------------------------------------------------------
 
 
@@ -286,7 +238,9 @@ def render_chart(helm: Path, pin: ChartPin, *, workdir: Path, kube_version: str)
 
     `--kube-version` is what the chart sees as `.Capabilities.KubeVersion` and
     checks its `Chart.yaml` `kubeVersion` against; left out, it is the release
-    the Helm binary was built with (`kube_version`).
+    the Helm binary was built with, which is no cluster's: a chart that
+    branches on the first, or is gated by the second, would render for a
+    release the cluster does not run.
     """
     command = ['template', pin.name, *_chart_location(pin), '--namespace', 'render', '--include-crds']
     command += ['--kube-version', kube_version]

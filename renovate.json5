@@ -851,7 +851,8 @@
       dependencyDashboardApproval: true,
       prBodyNotes: [
         'A Talos release may move the cluster\'s etcd to another minor (`DefaultEtcdVersion` in Talos\' constants). If it does, approve the `registry.k8s.io/etcd` bump of `docker/etcd-age.conf` on the dependency dashboard with it, so the restore-verify restores with the minor the cluster runs.',
-        'A Talos release may default to another `kube-apiserver` or `etcd` tag. If it does, move each entry of `CONTROL_PLANE_PINS` in `tests/control_plane.py` -- `kube-apiserver`, `etcd` and `kube-controller-manager`, whose tag follows the server\'s -- in this pull request to the tag `talosctl images default` names and the digest the registry serves for it; `test_the_control_plane_pins_are_the_images_the_pinned_talos_release_runs` is red until then.',
+        'A Talos release may default to another `etcd` tag. If it does, move the `etcd` entry of `CONTROL_PLANE_PINS` in `tests/control_plane.py` in this pull request to the tag `talosctl images default` names and the digest the registry serves for it; `test_the_etcd_pin_is_the_image_the_pinned_talos_release_runs` is red until then.',
+        'A Talos release may default to another Kubernetes release. Within the minor `versions:kubernetes` is on, move that pin to it in this pull request, and with the pin the digests of `kube-apiserver` and `kube-controller-manager` in `tests/control_plane.py`, to the ones the registry serves for that release. Onto the next minor, leave the pin, those digests and `kubectl` where they are: a pull request of their own moves them once every node runs this Talos release (docs/operations.md §1, the Kubernetes version row).',
       ],
     },
     {
@@ -1119,18 +1120,17 @@
       overridePackageName: 'conda-forge/libarchive',
     },
     {
-      // The local kubectl's line: the minor of the Kubernetes the pinned
-      // Talos release defaults to, the cluster's, which kubectl's skew policy
-      // ties the client to (its comment in `mise.toml`). Kubernetes' newest
-      // release is on a later line, so the line bounds what renovate may
-      // offer, as gawk's rule above bounds gawk's, and a test holds the bound
-      // to the pin's line and the pin's line to the Talos release's. Within
-      // the line every release is a patch, which the global
-      // `patch: enabled: false` drops, so nothing here moves the pin: a Talos
-      // release that defaults to another minor moves the pin and this bound
-      // by hand in the Talos pull request, which that test holds red until
-      // both have moved. The pin stays in the toolchain group: this rule sets
-      // no group.
+      // The local kubectl's line: the minor of `versions:kubernetes`, the
+      // cluster's, which kubectl's skew policy ties the client to (its comment
+      // in `mise.toml`). Kubernetes' newest release is on a later line, so the
+      // line bounds what renovate may offer, as gawk's rule above bounds
+      // gawk's, and a test holds the bound to the pin's line and the pin's
+      // line to that minor. Within the line every release is a patch, which
+      // the global `patch: enabled: false` drops, so nothing here moves the
+      // pin: the pull request that moves `versions:kubernetes` onto another
+      // minor, which nothing here offers either, moves the pin and this bound
+      // by hand, and that test holds it red until both have moved. The pin
+      // stays in the toolchain group: this rule sets no group.
       matchDepNames: [
         'kubectl',
       ],

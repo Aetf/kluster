@@ -1,9 +1,11 @@
 """The images the pinned Talos release runs by default, as `talosctl images default` lists them.
 
 `talosctl` reads the listing off the release's own constants, with no
-network, so it names the control plane the cluster runs: the Kubernetes
-release among them, as the tag of the `kube-apiserver` image. The binary is
-the one `mise.toml` pins, found on `PATH` (`pinned_tools.located`).
+network. Its `etcd` is the one the cluster runs. The tag of its
+`kube-apiserver` is the Kubernetes release that Talos release defaults to,
+and the cluster runs the one `versions:kubernetes` pins, which may be on the
+minor before it. The binary is the one `mise.toml` pins, found on `PATH`
+(`pinned_tools.located`).
 """
 
 from __future__ import annotations

@@ -1,14 +1,15 @@
 """The control plane's API server, in containers, for the suites that have it judge or mutate a write: `running`.
 
 An admission policy is evaluated by the API server the cluster runs: the
-`kube-apiserver` and `etcd` images the pinned Talos release names by default
-(`talosctl images default`), which is what the cluster's control plane runs.
-Each image of the control plane run here, those two and the
-`kube-controller-manager` below, is pinned by the tag the release names and
-that tag's digest (`CONTROL_PLANE_PINS`), and pulled by the digest
-(`tests/pinned_image.py`); `tests/test_apps_database.py` holds the tags to
-the release's, so a Talos bump onto another Kubernetes is red until the pins
-move with it.
+`kube-apiserver` of the Kubernetes release `versions:kubernetes` pins, over
+the `etcd` the pinned Talos release names by default (`talosctl images
+default`). Each image of the control plane run here, those two and the
+`kube-controller-manager` below, is pinned by its tag and that tag's digest
+(`CONTROL_PLANE_PINS`), and pulled by the digest (`tests/pinned_image.py`).
+The tag of each Kubernetes image is the pin itself, and its digest is held by
+the release it belongs to, so a moved Kubernetes pin is refused by name until
+the digests of its release are here. `tests/test_apps_database.py`
+holds `etcd`'s tag to the Talos release's.
 
 The server and `etcd` share one network namespace of their own and publish
 nothing, so the client runs inside it too, the way a suite hands it
@@ -23,7 +24,7 @@ admission judges and mutates as it does the write itself.
 controller beside the server, in that network namespace, as the server's
 `ADMIN` through a kubeconfig (`ApiServer.alongside`): the suite's own image
 and arguments, for an operator a suite pins itself. The workload
-controllers are the release's `kube-controller-manager`, pulled and run
+controllers are the Kubernetes release's `kube-controller-manager`, pulled and run
 only for a suite that names the controllers it runs (`running`'s
 `controllers`), today the tripwire of `tests/test_operator_updates.py`. No
 node registers and no scheduler runs, so a workload of zero replicas is the
@@ -47,24 +48,44 @@ import process_sessions
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 
-from kluster.lib.versions import ImagePin
+from kluster.lib.versions import ImagePin, Versions, read_project
 
-#: The control plane's images, each the tag the pinned Talos release names
-#: and the digest the registry serves for it, by the name the release lists
-#: it under.
+#: The Kubernetes components whose images run here, each published as
+#: `registry.k8s.io/<name>` under the release's tag.
+_KUBERNETES_IMAGES = ('kube-apiserver', 'kube-controller-manager')
+#: The digest the registry serves for each component's image, by release.
+_KUBERNETES_DIGESTS = {
+    'v1.36.3': {
+        'kube-apiserver': 'sha256:b4bc06c81fd76f81174e6c19ddacf477acdf1583e7a5846ebbd513493aef6e43',
+        'kube-controller-manager': 'sha256:ed56454bf514916079a227f5765b64524fde52106dfcc52978b28634765b78b8',
+    },
+}
+
+
+def _kubernetes_pins() -> dict[str, ImagePin]:
+    """Each Kubernetes component's image, at the release `versions:kubernetes` pins.
+
+    An image is pulled by its digest, so a digest of another release would
+    run that release under the pin's name. A pin whose release lacks a digest
+    in `_KUBERNETES_DIGESTS` is refused, naming every image it lacks one for.
+    """
+    release = Versions(read_project(pinned_image.ROOT / 'Pulumi.yaml')).kubernetes
+    digests = _KUBERNETES_DIGESTS.get(release, {})
+    lacking = [f'registry.k8s.io/{name}:{release}' for name in _KUBERNETES_IMAGES if name not in digests]
+    if lacking:
+        raise LookupError(
+            f'versions:kubernetes is {release}: put under that release in _KUBERNETES_DIGESTS, in '
+            f'tests/control_plane.py, the digest the registry serves for each of {", ".join(lacking)}. A pin moved onto '
+            'another minor also moves kubectl and its bound (docs/operations.md §1, the Kubernetes version row)'
+        )
+    return {name: ImagePin(f'registry.k8s.io/{name}', release, digests[name]) for name in _KUBERNETES_IMAGES}
+
+
+#: The control plane's images, by component.
 CONTROL_PLANE_PINS = {
-    'kube-apiserver': ImagePin(
-        'registry.k8s.io/kube-apiserver',
-        'v1.36.3',
-        'sha256:b4bc06c81fd76f81174e6c19ddacf477acdf1583e7a5846ebbd513493aef6e43',
-    ),
+    **_kubernetes_pins(),
     'etcd': ImagePin(
         'registry.k8s.io/etcd', 'v3.6.12', 'sha256:3c2ced08f23b1183e8bd4613064c3fb6b8db5057a4d1f13c3518c76e357a07a8'
-    ),
-    'kube-controller-manager': ImagePin(
-        'registry.k8s.io/kube-controller-manager',
-        'v1.36.3',
-        'sha256:ed56454bf514916079a227f5765b64524fde52106dfcc52978b28634765b78b8',
     ),
 }
 #: The images every server runs; the controller manager runs only where a

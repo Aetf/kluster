@@ -1132,7 +1132,7 @@ a cluster, selects the definitions, writes them as one bundle to
 `packages/crds/crds.yaml` — the path the entry names — and ends by
 running `pulumi install`, which regenerates every `sdks/<name>` from the
 block. It is run as `mise x -- uv run update_crds`, which puts the
-pinned `pulumi`, `helm` and `talosctl` on `PATH`, and running it is the
+pinned `pulumi` and `helm` on `PATH`, and running it is the
 only supported way to change the bundle or the SDK. Around
 `pulumi install` it puts back
 the `pyproject.toml` the command rewrites and re-locks `uv.lock` with
@@ -1149,11 +1149,10 @@ the release the plugin embeds, at the `pulumi-kubernetes` release
 `uv.lock` pins, and a test reads the release out of the plugin's Go
 build information and holds the pin equal to it. Renovate offers the pin
 nothing; it moves by hand in the provider's pull request (operations.md
-§1). Each render is for the Kubernetes release the fleet's Talos
-defaults to, which `helm template` takes as `--kube-version`: the tag of
-the `kube-apiserver` image the pinned `talosctl`'s `images default`
-names. The script refuses a `helm` that is not the pinned release and a
-`talosctl` that is not `versions:talos`, before it fetches anything.
+§1). Each render is for the Kubernetes release `versions:kubernetes`
+pins (§3.2), which `helm template` takes as `--kube-version`. The script
+refuses a `helm` that is not the pinned release before it fetches
+anything.
 
 Two tests hold the bundle and the SDK to each
 other. The bundle is a fixed point of the script's own selection, so a
