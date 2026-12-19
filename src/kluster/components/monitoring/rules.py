@@ -845,7 +845,7 @@ def _of_class(metric: str, retention: conventions.RetentionClass, scope: str = '
 
 
 #: The step the newest of a claim's sizes is read at (`_last`): how late a
-#: sync's size can be read, ten scrapes, against a period of a day or more.
+#: sync's size can be read, against a period of a day or more.
 _LAST_STEP = dt.timedelta(minutes=5)
 
 
@@ -857,8 +857,8 @@ def _last(metric: str, retention: conventions.RetentionClass, scope: str = '') -
     series is one target's, so a reader replaced leaves the old pod's last
     sample beside the new one's for `max_age`. The claim's series are folded
     into one at each step before the last of them is taken, so the old pod's
-    size is read only up to its last scrape, and a fall the new pod serves
-    is read at once.
+    size is read only up to its last scrape, or a step past it where the
+    series ends unmarked, and a fall the new pod serves is read at once.
     """
     selector = _of_class(metric, retention, scope)
     folded = f'max by ({_CLAIM}, {CLASS_LABEL}) ({selector})'
@@ -921,7 +921,7 @@ def _rendered(expr: str, form: str) -> str:
 def _shrunk_reading(retention: conventions.RetentionClass) -> str:
     """The claim's size at its last sync, and the low and the high of the window before, in files and in bytes."""
     # vmalert's `humanize1024` writes a KiB as `ki`; the reading writes a unit
-    # as restic does, `13.745 KiB`, apart from its number by a space.
+    # as restic does, `13.74 KiB`, apart from its number by a space.
     files, data = (
         'printf "%.0f"',
         'humanize1024 | reReplaceAll "ki$" "Ki" | reReplaceAll "^([^A-Za-z]*)(.*)$" "$1 ${2}B"',
@@ -955,7 +955,7 @@ def _shrunk_rule(retention: conventions.RetentionClass) -> AlertRule:
 
 
 #: A sync that succeeded and whose status holds neither line the reader reads
-#: (operations.md §12.1 lists what that has been). The marker is read through
+#: (operations.md §12.1 lists what leaves one so). The marker is read through
 #: the bridge, so a gap in the reader's series as short as a restart's, a
 #: listing that failed or a rollout, leaves the alert where it was, and the
 #: two pods' series of a claim across one read as one.
