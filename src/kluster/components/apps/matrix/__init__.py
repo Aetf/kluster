@@ -387,6 +387,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
             namespace=NAMESPACE,
             uid=MATRIX_USER,
             constraints=self.constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
             protect=True,
             opts=behind,
         )

@@ -164,6 +164,7 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
             namespace=NAME,
             uid=USER,
             constraints=self.constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
             opts=self.child_opts(depends_on=[self.namespace.namespace]),
         )
 
