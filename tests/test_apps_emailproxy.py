@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from apps_emailproxy import CIPHERTEXT, CIPHERTEXT_DATA, IMAGE, MAIL, PROXY, SPOT_RESTORE, WRITER_KEY, WRITER_KEY_DATA
+from apps_emailproxy import CIPHERTEXT, CIPHERTEXT_DATA, IMAGE, MAIL, PROXY, WRITER_KEY, WRITER_KEY_DATA
 from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 
@@ -57,7 +57,6 @@ def declare(**changed: Any) -> None:
         'image': IMAGE,
         'config': CIPHERTEXT,
         'writer_key': WRITER_KEY,
-        'spot_restore': SPOT_RESTORE,
         'fronts': FRONTS,
     } | changed
     _ = EmailProxy('emailproxy', **arguments)

@@ -8,7 +8,6 @@ from exposure_fronts import FRONTS
 
 from kluster import conventions
 from kluster.components.apps.golinks import NAME, Golinks
-from kluster.components.apps.storage import SpotRestoreImages
 from kluster.conventions.routes import (
     BARE,
     Exposure,
@@ -29,13 +28,6 @@ WRITER_KEY = Ciphertext(
 )
 
 
-#: The images the spot-restore of each backed claim runs, of the test's own.
-SPOT_RESTORE = SpotRestoreImages(
-    mover=ImagePin('registry.example.invalid/volsync', 'v9.9.9', f'sha256:{"7" * 64}'),
-    judge=ImagePin('registry.example.invalid/volume-judge', 'v9.9.9', f'sha256:{"8" * 64}'),
-)
-
-
 def declared() -> Sequence[Component]:
     """golinks on a home route with its bare label, for the run that declares every application component (`test_apps_placement.py`)."""
     return (
@@ -44,7 +36,6 @@ def declared() -> Sequence[Component]:
             exposure=LINKS,
             image=IMAGE,
             writer_key=WRITER_KEY,
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         ),
     )

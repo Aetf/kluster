@@ -66,7 +66,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Fronts, declared_constraints, expose
 from kluster.components.apps.exposure import dialed_names
-from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
+from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.certificates import ISSUER
 from kluster.conventions.routes import Exposure, Port
 from kluster.lib import templates
@@ -226,11 +226,9 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
     `exposure` is its row of the census, one raw port; `image` is the pin it
     runs; `config` the ciphertext of each key of `PORTED`, as the program read
     it with `kluster.lib.k8s.sealed_ciphertext`; `writer_key` the namespace's
-    sealed writer key as the program read it; `spot_restore` the images its
-    claim's weekly drill runs; and `fronts` what
-    the program read for `expose`. The providers arrive in `opts`: the
-    Kubernetes provider for the cluster's objects and the Cloudflare one for
-    its records.
+    sealed writer key as the program read it; and `fronts` what the program
+    read for `expose`. The providers arrive in `opts`: the Kubernetes provider
+    for the cluster's objects and the Cloudflare one for its records.
     """
 
     namespace: ApplicationNamespace
@@ -247,7 +245,6 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
         image: ImagePin,
         config: Ciphertext,
         writer_key: Ciphertext,
-        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -292,7 +289,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
             f'{name}-cache',
             'cache',
             _CACHE_SIZE,
-            backed(conventions.STANDARD, writer_key, databases=(), images=spot_restore),
+            backed(conventions.STANDARD, writer_key),
             namespace=NAMESPACE,
             uid=USER,
             constraints=self.constraints,

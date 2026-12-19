@@ -48,7 +48,7 @@ from typing import Any
 import process_sessions
 import pytest
 import pytest_asyncio
-from apps_jellyfin import DISCOVERY, IMAGE, ROUTE, SPOT_RESTORE, writer_key
+from apps_jellyfin import DISCOVERY, IMAGE, ROUTE, writer_key
 from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import (
@@ -64,7 +64,6 @@ from pinned_image import (
 from kluster import conventions
 from kluster.components.apps import jellyfin as jellyfin_app
 from kluster.components.apps.jellyfin import Jellyfin
-from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX
 from kluster.components.gpu import GPU_RESOURCE
 from kluster.conventions.routes import (
     Balancer,
@@ -148,7 +147,6 @@ async def declared() -> Recorder:
             issuer=ISSUER,
             image=IMAGE,
             writer_key=writer_key(jellyfin_app.NAME),
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         )
     return monitor
@@ -219,11 +217,7 @@ def network_init(pod: dict[str, Any]) -> dict[str, Any]:
 
 def rendered_files(monitor: Recorder) -> dict[str, str]:
     """The files the ConfigMap holds, by name."""
-    (config_map,) = [
-        it
-        for it in in_namespace(monitor, CONFIG_MAP)
-        if not it['metadata'].get('name', '').endswith(SPOT_RESTORE_SUFFIX)
-    ]
+    (config_map,) = in_namespace(monitor, CONFIG_MAP)
     return dict(config_map['data'])
 
 
@@ -916,7 +910,6 @@ def declare_jellyfin(**changed: Any) -> None:
         'issuer': ISSUER,
         'image': IMAGE,
         'writer_key': writer_key(jellyfin_app.NAME),
-        'spot_restore': SPOT_RESTORE,
         'fronts': FRONTS,
     } | changed
     _ = Jellyfin('jellyfin', **arguments)

@@ -14,11 +14,11 @@ movers that touch a volume run in the namespace of the PVC they back up, not
 here (cluster-infra.md §0).
 
 **Its restic movers run the mover pin**, `versions:image-volsync-mover`,
-rather than the chart's default of its own release by tag: every backed
-claim's spot-restore restores in that pin too
-(`kluster.components.apps.storage`), so a backup and the drill of its copies
-run one image by digest. A test holds the pin's tag to the chart's version,
-the release the controller expects its movers at.
+rather than the chart's default of its own release by tag. So a mover is an
+image by digest, as every other image here is, and the backup-sizes reader's
+tripwire (`tests/test_backup_sizes.py`) runs the script the movers run. A
+test holds the pin's tag to the chart's version, the release the controller
+expects its movers at.
 """
 
 from __future__ import annotations

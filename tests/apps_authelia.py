@@ -14,7 +14,6 @@ from kluster.components.apps.authelia import (
     SECRETS,
     Authelia,
 )
-from kluster.components.apps.storage import SpotRestoreImages
 from kluster.conventions.routes import PROXIED, REWRITE, Exposure, Route
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
@@ -46,13 +45,6 @@ WRITER_KEY = Ciphertext(conventions.sealed.writer_key(NAMESPACE, conventions.Bac
 GATED = 'some-application'
 
 
-#: The images the spot-restore of each backed claim runs, of the test's own.
-SPOT_RESTORE = SpotRestoreImages(
-    mover=ImagePin('registry.example.invalid/volsync', 'v9.9.9', f'sha256:{"7" * 64}'),
-    judge=ImagePin('registry.example.invalid/volume-judge', 'v9.9.9', f'sha256:{"8" * 64}'),
-)
-
-
 def declare(*, exposure: Exposure = EXPOSURE) -> Authelia:
     return Authelia(
         'authelia',
@@ -65,7 +57,6 @@ def declare(*, exposure: Exposure = EXPOSURE) -> Authelia:
         config_secrets=CONFIG_CIPHERTEXT,
         storage_key=STORAGE_KEY,
         writer_key=WRITER_KEY,
-        spot_restore=SPOT_RESTORE,
         gated=(GATED,),
         fronts=FRONTS,
     )

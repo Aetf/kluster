@@ -42,7 +42,6 @@ from apps_splitpro import (
     IMAGE,
     RECEIPTS_WRITER_KEY,
     RECEIPTS_WRITER_KEY_DATA,
-    SPOT_RESTORE,
 )
 from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
@@ -51,7 +50,7 @@ from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinne
 
 from kluster import conventions
 from kluster.components.apps.splitpro import AUTH, NAMESPACE, SplitPro
-from kluster.components.apps.storage import SPOT_RESTORE_SUFFIX, claim_name
+from kluster.components.apps.storage import claim_name
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import Ciphertext
 
@@ -95,7 +94,6 @@ def declare(
         auth=auth,
         database_writer_key=DATABASE_WRITER_KEY,
         receipts_writer_key=RECEIPTS_WRITER_KEY,
-        spot_restore=SPOT_RESTORE,
         fronts=FRONTS,
     )
 
@@ -286,11 +284,7 @@ def test_pg_cron_is_preloaded_into_the_database_the_server_uses_and_drilled_for(
     """`pg_cron` keeps its jobs in one database, which has to be the application's, and the drill checks it is there."""
     cluster = database(declared)
     postgresql = cluster['spec']['postgresql']
-    (drill,) = [
-        it.inputs
-        for it in declared.of_type(CRONJOB)
-        if not it.inputs['metadata'].get('name', '').endswith(SPOT_RESTORE_SUFFIX)
-    ]
+    drill = the_one(declared, CRONJOB)
     (container,) = drill['spec']['jobTemplate']['spec']['template']['spec']['containers']
     drilled = {it['name']: it['value'] for it in container['env']}
 

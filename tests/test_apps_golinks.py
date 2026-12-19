@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from apps_golinks import IMAGE, LINKS, SPOT_RESTORE, WRITER_KEY
+from apps_golinks import IMAGE, LINKS, WRITER_KEY
 from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 
@@ -62,7 +62,6 @@ async def _declared(exposure: Exposure) -> Recorder:
             exposure=exposure,
             image=IMAGE,
             writer_key=WRITER_KEY,
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         )
     return monitor
@@ -248,7 +247,6 @@ def test_an_exposure_other_than_one_route_is_refused(exposure: Exposure) -> None
             exposure=exposure,
             image=IMAGE,
             writer_key=WRITER_KEY,
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         )
 
@@ -267,7 +265,6 @@ def test_an_ungated_internet_side_is_refused(internet: Proxied | Direct) -> None
             exposure=exposure,
             image=IMAGE,
             writer_key=WRITER_KEY,
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         )
 
@@ -287,6 +284,5 @@ def test_a_row_that_is_no_route_of_its_own_is_refused(exposure: Exposure) -> Non
             exposure=exposure,
             image=IMAGE,
             writer_key=WRITER_KEY,
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         )

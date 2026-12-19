@@ -121,10 +121,7 @@ from kluster.components.apps import Backend, Fronts, declared_constraints, expos
 from kluster.components.apps.exposure import dialed_names
 from kluster.components.apps.storage import (
     Claim,
-    Database,
-    Engine,
     NasClaim,
-    SpotRestoreImages,
     backed,
     claim,
     nas_claim,
@@ -183,17 +180,9 @@ USER = 1000
 #: Where the instance's claim is mounted: the image's `VOLUME`.
 STATE_MOUNT = '/var/syncthing'
 
-#: The instance's home, by its path in the claim: the directory the image's
-#: `STHOMEDIR` names under its volume.
-_HOME_IN_CLAIM = 'config'
-
-#: The instance's home: its configuration, key, certificate and index.
-HOME = f'{STATE_MOUNT}/{_HOME_IN_CLAIM}'
-
-#: The index, by its path in the claim: the directory of SQLite databases
-#: syncthing 2.x keeps under its home (`databaseName` in its
-#: `lib/locations/locations.go`).
-_INDEX = f'{_HOME_IN_CLAIM}/index-v2'
+#: The instance's home, the directory the image's `STHOMEDIR` names under its
+#: volume: its configuration, key, certificate and index.
+HOME = f'{STATE_MOUNT}/config'
 
 #: The path under the export that holds every folder the instance syncs, the
 #: WebDAV server's among them.
@@ -369,10 +358,10 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
     port; `discovery` is the discovery server's raw port, which the instance
     announces to; `retired_devices` the device IDs the instance drops. `image`
     and `config_image` are the pins of syncthing and of the merge, `writer_key`
-    the namespace's sealed writer key as the program read it, `spot_restore`
-    the images its claim's weekly drill runs, and `fronts` what the program
-    read for `expose`. The providers arrive in `opts`: the Kubernetes provider
-    for the cluster's objects and the Cloudflare one for its records.
+    the namespace's sealed writer key as the program read it, and `fronts` what
+    the program read for `expose`. The providers arrive in `opts`: the
+    Kubernetes provider for the cluster's objects and the Cloudflare one for
+    its records.
     """
 
     namespace: ApplicationNamespace
@@ -392,7 +381,6 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
         image: ImagePin,
         config_image: ImagePin,
         writer_key: Ciphertext,
-        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -421,7 +409,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
             f'{name}-state',
             'state',
             _STATE_SIZE,
-            backed(conventions.STANDARD, writer_key, databases=(Database(Engine.SQLITE, _INDEX),), images=spot_restore),
+            backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.sync.constraints,

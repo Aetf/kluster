@@ -53,7 +53,7 @@ import pulumi_kubernetes as k8s
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
-from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
+from kluster.components.apps.storage import Claim, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib import templates
 from kluster.lib.k8s import (
@@ -155,13 +155,6 @@ _SECRET_DIRECTORY = '/etc/continuwuity/oidc'
 
 #: Where the claim is mounted: the database and the media store.
 DATA = '/data'
-#: continuwuity's RocksDB, by its path in the claim: the claim's root, which
-#: the configuration's `database_path` names and the media store sits under.
-_DATABASE_PATH = '.'
-#: The media store, by its path under the database's: `<database_path>/media`
-#: (`src/service/media/mod.rs` at continuwuity v26.9.1), which is no part of
-#: the database and is what grows.
-_MEDIA = 'media'
 
 #: The claim's base name, and its size in GiB. The database and the media
 #: store share it, and the media store keeps a copy of what federated rooms
@@ -344,10 +337,10 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
     reaches at the issuer's addresses (`issuer_aliases`). `image` is the pin it runs.
     `oidc` is the ciphertext `kluster.lib.k8s.sealed_ciphertext` reads for the
     ported client Secret, `OIDC`, and `writer_key` the ciphertext of the
-    namespace's sealed writer key, which the claim's backups carry, and
-    `spot_restore` the images their weekly drill runs. `fronts` is what the
-    program read for `expose`. The providers arrive in `opts`: the Kubernetes
-    provider for the cluster's objects and the Cloudflare one for its record.
+    namespace's sealed writer key, which the claim's backups carry. `fronts` is
+    what the program read for `expose`. The providers arrive in `opts`: the
+    Kubernetes provider for the cluster's objects and the Cloudflare one for
+    its record.
     """
 
     namespace: ApplicationNamespace
@@ -367,7 +360,6 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
         image: ImagePin,
         oidc: Ciphertext,
         writer_key: Ciphertext,
-        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -391,12 +383,7 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
             f'{name}-data',
             _CLAIM,
             _CLAIM_GIB,
-            backed(
-                conventions.PRECIOUS,
-                writer_key,
-                databases=(Database(Engine.ROCKSDB, _DATABASE_PATH, excluding=(_MEDIA,)),),
-                images=spot_restore,
-            ),
+            backed(conventions.PRECIOUS, writer_key),
             namespace=NAMESPACE,
             uid=MATRIX_USER,
             constraints=self.constraints,

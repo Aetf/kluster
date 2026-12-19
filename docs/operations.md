@@ -180,7 +180,7 @@ preview with `denydefaultprovider not registered`.
 | Kubernetes version (`versions:kubernetes`, the release every node's machine configuration names) | same PR family (Talos-coupled) | the deploy chain: `plan-physical` reads every component against the pin and routes a cluster behind it to `up-physical`'s reviewer, with the `kubernetes` issue; once approved, `up-physical` runs `talosctl upgrade-k8s --to <pin>` and then the apply of the `physical` stack, which writes no image (§2.9, declarative/physical.md §2) | Reviewed. A move within a minor rides the Talos pull request that moves the release's default; a move onto the next minor is a pull request of its own, once every node runs the Talos release that defaults to it (§2.1). `tests/test_kubernetes_pin.py` holds the pin to the release `talosctl images default` names for `kube-apiserver`, or to a release on the minor before it. The `kubectl` pin in `mise.toml` and the `allowedVersions` bound on it in `renovate.json5` move in that Talos pull request, by hand, when the release defaults to another Kubernetes minor: `tests/test_cluster_clients.py` holds the pin's minor equal to that default. `CONTROL_PLANE_PINS` in `tests/control_plane.py` moves in that pull request too, by hand, whenever the release defaults to another `kube-apiserver` or `etcd` tag: its `kube-apiserver`, `etcd` and `kube-controller-manager` entries to the tags `talosctl images default` names, the controller manager's following the server's, and to the digests the registry serves for them, which `test_the_control_plane_pins_are_the_images_the_pinned_talos_release_runs` holds red until then |
 | Cilium chart | renovate — the custom manager for an OCI chart's `versions:chart-` pin in `Pulumi.yaml`, moving its version and digest together; alone in a `cilium` group, out of the `in-cluster` one, the way Talos travels alone | CI chain (merge = deploy) | Reviewed, **never automerged** — §2.2 runbook; ≥1.20.2 floor (ExternalAuth, which from that release fails closed on a backend it cannot use, [cilium/cilium#47929](https://github.com/cilium/cilium/pull/47929)), checked by `update_crds`, which the bump is finished by running on its branch: the chart's version is the ref Cilium's definitions are rendered from |
 | k8s-base charts (cert-manager, CNPG, VolSync, sealed-secrets, VictoriaMetrics, …) and the Gateway API definitions | renovate — custom managers on the `versions:chart-` pins (the Helm data source for an HTTP repository, the docker one for an OCI registry, which moves the digest with the version) and on the `versions:manifest-` pin (its release and sha256 together); one `in-cluster` group, Cilium excepted, with the cluster images the block pins | CI chain | Reviewed — chart bumps always produce a real diff; major behind dashboard approval. A bump of a pin `update_crds` reads is red until `update_crds` runs on its branch, because `packages/crds` records the pins it was generated from (framework/pulumi.md §4). `mise.toml`'s `kubeseal` moves in this group's pull request with the sealed-secrets chart: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into this one, because a test holds it equal to the chart's `appVersion` (framework/pulumi.md §4). The tool's half waits out the release age, which the chart's does not, and is finished by `mise lock`, as a bump in the `toolchain` group is |
-| **Cluster images, infra and app alike** (CNPG operands, self-built, third-party app images) | renovate | CI chain (merge = deploy) | **Minor automerge** (patch stream folded into minor — the legacy `patch: enabled: false` precedent — except where a pin's release line moves by patches alone, as local-path-provisioner's does, each of its releases being a `v0.0.N` patch: a package rule in `renovate.json5` names each such dependency and re-enables its patches); **major behind dashboard approval + review**; CNPG operand major additionally gated on the self-built image line (workloads.md §4). The safety valve is the deploy-failure alert, not a per-bump eyeball — this deliberately reverses legacy's "applications get eyeballed" stance. A self-built image (ci.md §4) is published under a fingerprinted tag, `<TAG>-<12 hex digits>`, and a published tag never changes, so a consumer takes a new build by moving to its new tag; renovate offers that move only under a versioning that matches the fingerprint without capturing it, such as `regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-[0-9a-f]{12}$` for emailproxy. Two consumers pin these images today: kluster-code, by plain tag, and this repository's `Pulumi.yaml`, by fingerprinted tag and digest, under a versioning `renovate.json5` gives each image. Of what a self-built image is built from, the commit each of golinks and seedwatch is built from moves by hand, because neither upstream publishes releases; seedwatch's `python` base stays on the line its pinned lock carries wheels for, so another minor or major waits on dashboard approval, given with the `SEEDWATCH_COMMIT` bump whose lock carries that line; the `uv` its build stage installs that lock with arrives once a month, in the window of the digest refreshes, since uv releases about weekly and is no part of the image; a `pgvecto.rs` or `vchord` release (both in `vchord-cnpg.conf`) waits on dashboard approval, because each is an extension upgrade of immich's existing database; `oci-sdk`'s `oci` release arrives once a month, in the window of the digest refreshes, since the SDK releases about weekly; the `python` base of each image that runs this repository's Python, today `oci-sdk`, `github-sdk`, `postgres-client` and `volume-judge`, is held to its line by an `allowedVersions` bound in `renovate.json5`, because such an image carries the line `.python-version` names (ci.md §4), so a person moves the bases and the bound in the pull request that moves `.python-version`, which `tests/test_images.py` holds red until all of them have moved; `postgres-client`'s Postgres major moves by hand in the pull request that moves the state backend's, which the same test holds red until it has; `etcd-age`'s etcd follows the minor the cluster's etcd runs, so its minors and majors wait on dashboard approval, given with the Talos release that moves that minor, whose pull request says so, and its patches are not offered; `volume-judge`'s Debian release, which decides the SQLite it carries, is named in its base's tag and in its conf's `TAG`, and moves in both by hand, since renovate offers no tag of another release, and the build refuses a base of a release other than the conf's; `syncthing`'s release is read off upstream's releases, since its build fetches a release's signed source tarball, and the pull request that moves it names what else to re-read at the new release: the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request), upstream's build tags, upstream's runtime `Dockerfile`, which the image's runtime stage copies, and whether upstream's build now carries an allocator that returns memory, which retires the image; `topolvm`'s release is read off upstream's image, the image this one is built over, so it waits out no release age, as a base does; it moves in a `topolvm` group, which also takes a `versions:chart-topolvm` pin of `Pulumi.yaml`, and the pull request that moves it names what else to re-read at the new release: the two patches its build applies, which fail the build where the release changed a line they read and apply at an offset where it only shifted them, and whether each still reaches every place that sets a volume root's mode or refuses a volume with a source for room, which a green build does not show; the version of the external provisioner the release pins, which the build holds and which decides what the code the second patch answers does, so a release that moves it fails the build until the provisioner at the new version is read again for whether that code is still a final answer, on which the provisioner keeps the claim's selected node, asks again, and drops a claim that was deleted, and whether it still drops the selected node on `ResourceExhausted` for a volume with a source, which the removal condition turns on; whether the release carries [`topolvm/topolvm#1074`](https://github.com/topolvm/topolvm/issues/1074) and answers a volume with a source refused for room with a code the provisioner retries in place and drops once its claim is deleted (`Unavailable` and `Aborted` are not), which together retire the image; and the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request); every other version and base digest arrives as an ordinary renovate pull request, the digest refreshes grouped once a month |
+| **Cluster images, infra and app alike** (CNPG operands, self-built, third-party app images) | renovate | CI chain (merge = deploy) | **Minor automerge** (patch stream folded into minor — the legacy `patch: enabled: false` precedent — except where a pin's release line moves by patches alone, as local-path-provisioner's does, each of its releases being a `v0.0.N` patch: a package rule in `renovate.json5` names each such dependency and re-enables its patches); **major behind dashboard approval + review**; CNPG operand major additionally gated on the self-built image line (workloads.md §4). The safety valve is the deploy-failure alert, not a per-bump eyeball — this deliberately reverses legacy's "applications get eyeballed" stance. A self-built image (ci.md §4) is published under a fingerprinted tag, `<TAG>-<12 hex digits>`, and a published tag never changes, so a consumer takes a new build by moving to its new tag; renovate offers that move only under a versioning that matches the fingerprint without capturing it, such as `regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-[0-9a-f]{12}$` for emailproxy. Two consumers pin these images today: kluster-code, by plain tag, and this repository's `Pulumi.yaml`, by fingerprinted tag and digest, under a versioning `renovate.json5` gives each image. Of what a self-built image is built from, the commit each of golinks and seedwatch is built from moves by hand, because neither upstream publishes releases; seedwatch's `python` base stays on the line its pinned lock carries wheels for, so another minor or major waits on dashboard approval, given with the `SEEDWATCH_COMMIT` bump whose lock carries that line; the `uv` its build stage installs that lock with arrives once a month, in the window of the digest refreshes, since uv releases about weekly and is no part of the image; a `pgvecto.rs` or `vchord` release (both in `vchord-cnpg.conf`) waits on dashboard approval, because each is an extension upgrade of immich's existing database; `oci-sdk`'s `oci` release arrives once a month, in the window of the digest refreshes, since the SDK releases about weekly; the `python` base of each image that runs this repository's Python, today `oci-sdk`, `github-sdk` and `postgres-client`, is held to its line by an `allowedVersions` bound in `renovate.json5`, because such an image carries the line `.python-version` names (ci.md §4), so a person moves the bases and the bound in the pull request that moves `.python-version`, which `tests/test_images.py` holds red until all of them have moved; `postgres-client`'s Postgres major moves by hand in the pull request that moves the state backend's, which the same test holds red until it has; `etcd-age`'s etcd follows the minor the cluster's etcd runs, so its minors and majors wait on dashboard approval, given with the Talos release that moves that minor, whose pull request says so, and its patches are not offered; `syncthing`'s release is read off upstream's releases, since its build fetches a release's signed source tarball, and the pull request that moves it names what else to re-read at the new release: the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request), upstream's build tags, upstream's runtime `Dockerfile`, which the image's runtime stage copies, and whether upstream's build now carries an allocator that returns memory, which retires the image; `topolvm`'s release is read off upstream's image, the image this one is built over, so it waits out no release age, as a base does; it moves in a `topolvm` group, which also takes a `versions:chart-topolvm` pin of `Pulumi.yaml`, and the pull request that moves it names what else to re-read at the new release: the two patches its build applies, which fail the build where the release changed a line they read and apply at an offset where it only shifted them, and whether each still reaches every place that sets a volume root's mode or refuses a volume with a source for room, which a green build does not show; the version of the external provisioner the release pins, which the build holds and which decides what the code the second patch answers does, so a release that moves it fails the build until the provisioner at the new version is read again for whether that code is still a final answer, on which the provisioner keeps the claim's selected node, asks again, and drops a claim that was deleted, and whether it still drops the selected node on `ResourceExhausted` for a volume with a source, which the removal condition turns on; whether the release carries [`topolvm/topolvm#1074`](https://github.com/topolvm/topolvm/issues/1074) and answers a volume with a source refused for room with a code the provisioner retries in place and drops once its claim is deleted (`Unavailable` and `Aborted` are not), which together retire the image; and the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request); every other version and base digest arrives as an ordinary renovate pull request, the digest refreshes grouped once a month |
 | blog image / built branch | blog repo CI | git-sync | Automatic — content, not code |
 | nspawn rootfs (caddy, AdGuard, ZeroTier) | renovate here — docker datasource, reading whole references off the `versions:image-gateway-…` pins | `physical` stack: the device pulls the pinned manifest itself and unpacks it beside the tree it is running, then the boot chain's machine script restarts what changed | Reviewed; the run-number tag reads as a major bump, so every one waits on dashboard approval |
 | State-backend pins: the Fedora CoreOS release the image is imported from, with its artifact's digest (`settings.FCOS_RELEASE`, `settings.FCOS_ARTIFACT_SHA256`); the Postgres image, its major line's tag with the digest the box runs (`settings.POSTGRES_IMAGE`, rendered into the Butane file); the pooler's image, a release's tag with the digest the box runs (`settings.PGBOUNCER_IMAGE`); the image the box uploads its dumps with, a release tag of `rclone` with the digest the box pulls (`settings.RCLONE_IMAGE`); the age release (`settings.AGE_VERSION`) | Zincati (periodic window) for the running OS; renovate for the five settings, one custom manager each on `state_backend/settings.py` — the release and its digest captured together, read off the stream's own metadata through a custom data source; each image's tag and digest captured together | Zincati: auto. Nothing on the box moves any of the images. A Fedora CoreOS release bump: `operator-stack state-backend up --issue N`, which imports a new image and replaces nothing. A move of an image's digest or tag, or an age bump: `operator-stack state-backend up --force --issue N`, which dumps the box, replaces it and restores into the new one (state-backend.md §7.2) | Reviewed. The releases are grouped apart from everything else, in the `state-backend appliance` group, because each changes the box, and all but the Fedora CoreOS release replace it; no window holds them. The images' digest moves under an unchanged tag — the tag rebuilt for a new base, or Postgres's for a minor release — are a group of their own, `state-backend image refreshes`, whose pull request opens on the first of the month only: renovate opens a grouped branch on the schedule of the update it sorts first, so a window holds only for a group in which every update carries it. A month that brings a release of an image or of age and a rebuild opens two pull requests, each of them a replacement of the box. An age bump is one pull request moving `settings.AGE_VERSION` and the `age` pin in `mise.toml` together: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into the `state-backend appliance` one, because `tests/test_age.py` holds the two pins equal. The pull request is finished by hand: `AGE_SHA256` beside `settings.AGE_VERSION` is a digest renovate cannot recompute, and the `checks` workflow's `state-backend pins` refuses it stale. state-backend.md §1–2, and §7 for the age pin |
@@ -2861,38 +2861,26 @@ replacement: §3.6, and §3.7 where no member is left.
         give every workload scaled by hand its declared count back. The
         dispatched chain's `up-apps` makes the claim again, empty, under
         the same name, and leaves the workload at zero.
-    4.  **The restore point is judged**, for a claim that declares an
-        embedded database: one whose spot-restore holds a second restore,
-        which
-        `kub -n <namespace> get cronjob <base>-spot-restore -o jsonpath='{.spec.jobTemplate.spec.template.spec.initContainers[*].name}'`
-        prints as `restore-latest restore-before`, `<base>` being the
-        source's `.spec.restic.repository`. The spot-restore reads the
-        bucket and nothing of the claim, and with the source held the
-        repository's newest copy is the newest real one, unless a copy
-        of the emptied claim was taken before the hold. A manual run
-        (§12.1, step 9) ending in `passed` keeps the restore point, with
-        `previous` at `0`; `torn: <path> refused in the newest copy; the
-        copy before opens` sets `previous` to `1`, which counts from the
-        copy `restoreAsOf` selects; any other outcome is §12.1's to
-        answer before step 5. A claim that declares none takes
-        `previous` at `0`.
-    5.  **The restore**, into the claim made again, with no pod
-        mounting it:
+    4.  **The claim is read before it is written.**
 
             pods=$(kub -n <namespace> get pods -o json) && mise x -- jq -r --arg c <claim> '[.items[] | select(any(.spec.volumes[]?; .persistentVolumeClaim.claimName == $c)) | "\(.metadata.name) \(.metadata.ownerReferences[0].kind)/\(.metadata.ownerReferences[0].name)"] | (.[]), "\(length) pods"' <<<"$pods"
             kub -n <namespace> get pvc <claim> -o jsonpath='{.metadata.creationTimestamp}'
+
+        The first read is step 2's, taken again after step 3's chain,
+        and the destination of step 5 is applied only once it ends in
+        `0 pods`. The second is later than the loss, which makes the
+        claim one made again: by step 8's chain at §3.5, by step 3 after
+        a node's loss. A claim made before the loss is a live claim,
+        whose data the restore would overwrite, and nothing is applied
+        to it. Claim names repeat across namespaces, so the namespace is
+        part of the reading.
+    5.  **The restore**, into the claim made again, with no pod
+        mounting it. `previous` is `0`, and step 6 raises it where the
+        application does not open the copy:
+
             kub -n <namespace> get replicationsource <claim> -o json | mise x -- jq --arg at '<restore point>' --argjson previous <previous> '{apiVersion, kind: "ReplicationDestination", metadata: {name: "\(.metadata.name)-restore", namespace: .metadata.namespace}, spec: {trigger: {manual: "restore"}, restic: ({repository: .spec.restic.repository, destinationPVC: .spec.sourcePVC, copyMethod: "Direct", restoreAsOf: $at, previous: $previous, enableFileDeletion: true} + (.spec.restic | {moverSecurityContext, moverPodLabels, moverResources, moverAffinity} | with_entries(select(.value != null))))}}' | kub apply -f -
             kub -n <namespace> get replicationdestination <claim>-restore -o jsonpath='{.status.lastManualSync}'
             kub -n <namespace> get replicationdestination <claim>-restore -o jsonpath='{.status.latestMoverStatus.logs}'
-
-        The first read is step 2's, taken again after step 3's chain,
-        and the destination is applied only once it ends in `0 pods`.
-        The second is later than the loss, which makes the claim one
-        made again: by step 8's chain at §3.5, by step 3 after a node's
-        loss. A claim made before the loss is a live claim, whose data
-        the restore would overwrite, and nothing is applied to it.
-        Claim names repeat across namespaces, so the namespace is part
-        of the reading.
 
         The destination is the source turned round: the repository
         Secret the source names, the claim as its destination, and the
@@ -2908,20 +2896,69 @@ replacement: §3.6, and §3.7 where no member is left.
         **The restore is done when** the read of `lastManualSync` prints `restore`
         and the last holds restic's line
         `restoring snapshot <id> of [<path>] at <time> by <user>@<host> to .`,
-        whose time is at or before the restore point and is the time of
-        the copy step 4 judged, the claim's last real copy where
-        `previous` is `0`. A log that reads `No eligible snapshots found`
+        whose time is at or before the restore point: the claim's last
+        real copy where `previous` is `0`, and otherwise the copy that
+        many before it. A log that reads `No eligible snapshots found`
         and `No data will be restored` restored nothing, though the sync
-        reports success (§4): the destination is deleted and applied
-        again with the restore point corrected, before step 6. VolSync
-        removes the mover's Job when the sync ends, so
+        reports success. Where `previous` is `0`, the restore point is
+        before every copy the repository holds: the destination is
+        deleted and applied again with the restore point corrected,
+        before step 6. Where step 6 raised `previous`, the restore point
+        is right, and no copy is left: that is the loop's end, in step 6.
+
+        VolSync removes the mover's Job when the sync ends, so
         `kub -n <namespace> logs job/volsync-dst-<claim>-restore` reads
         only a restore still running. Then
         `kub -n <namespace> delete replicationdestination <claim>-restore`.
-    6.  **Release**: the workload back to its count, and the source
-        resumed.
+    6.  **Release**: the workload back to its count with its source still
+        held, and the source resumed once the application has opened the
+        copy.
 
             kub -n <namespace> scale <kind>/<workload> --replicas=<count>
+            kub -n <namespace> rollout status <kind>/<workload> --timeout=10m
+            kub -n <namespace> logs <kind>/<workload> --all-containers
+
+        The workload is ready when `rollout status` exits 0. Its log is
+        read either way, and where a container restarted, the same
+        command with `--previous` reads the one that ended.
+
+        **The application judges the copy.** `Direct` can tear an
+        embedded database's copy, which restores faithfully and does not
+        open (cluster/storage.md §3.1). A workload whose log names a
+        store its engine refused is scaled to zero again, as in step 2,
+        and step 5 runs again with `previous` raised by one, until a copy
+        opens. The source stays held throughout, so no copy of a refused
+        store pushes a real one out. A refused copy beside one that opens
+        is the Evidence of cluster/storage.md §3.4, and the run's issue
+        records it. A workload that is not ready and whose log names no
+        refused store is another fault, §13.3's to find, and the source
+        stays held until it is ready.
+
+        A workload that comes up has proved that its engine opened its
+        store, and not that the whole store reads: SQLite opens a file
+        lazily and refuses a torn page only when it reads it. A refusal
+        that shows after the resume has the source held and the workload
+        stopped again, as steps 1 and 2 do, and goes back to step 5 at
+        the same restore point, with `previous` raised until step 5's log
+        names a copy older than the refused one.
+
+        **The loop ends without a copy that opens** when step 5 logs
+        `No eligible snapshots found` under a raised `previous`: the
+        application has refused every copy the repository holds from
+        before the loss. That run wrote nothing, so the claim holds the
+        oldest copy, with whatever the refused start wrote over it. The
+        destination is deleted, the workload stays at zero and the
+        source stays held, so every copy stays in the repository, and the
+        run's issue records it as a `blocker`. What is left to try is the
+        engine's own repair, on the newest copy, restored again with
+        `previous` at `0`, and a copy `forget` hid, which is not
+        established for a restic repository (the second clock, above).
+        Failing both, the application starts on an empty claim and its
+        data is lost, which is the operator's to rule.
+
+        **The resume** runs only once the workload is ready and its log
+        names no refused store:
+
             kub -n <namespace> patch replicationsource <claim> --type merge -p '{"spec":{"paused":false}}'
 
         A source resumed with a sync pending runs it at once: always at
@@ -2930,8 +2967,8 @@ replacement: §3.6, and §3.7 where no member is left.
         class's schedule. Done when the source's
         `.status.latestMoverStatus.logs`, from a run after the restore,
         holds `snapshot <id> saved`, so that its newest copy is one of
-        the restored data, and a manual run of the claim's spot-restore
-        (§12.1, step 9) ends in `passed`.
+        the restored data, its `processed` line reads the restored size,
+        and `BackupShrunk` is silent for the claim (§12.1).
     7.  **A database's data comes back beside it, by the drill's own
         recovery, and is copied in; the archive does not come back.**
         After §3.5, with every workload of the application but the
@@ -3010,7 +3047,7 @@ replacement: §3.6, and §3.7 where no member is left.
         provisioner's removal of each volume, VolSync's cache made again
         on the source's next run, and the targeted refresh dropping the
         claim alone, so that the chain makes it again and leaves its
-        workload at zero, which step 5's first read settles;
+        workload at zero, which step 4's first read settles;
     -   whether an apply of `apps` leaves the holds of step 1 in place,
         which step 1's reads settle;
     -   a copy brought back from the bucket's hidden versions, past the
@@ -3086,13 +3123,10 @@ repository declares of the table: `k8s-base` declares the etcd
 restore-verify beside the hourly snapshot it reads, both in
 `etcd-backup` (storage.md §5), and the database shape declares a CNPG
 restore beside every database it declares
-(`kluster.components.apps.database`, §9.1), and `claim` declares a
-VolSync spot-restore beside the restic source of every backed claim
-(`kluster.components.apps.storage`, §12.1). The orphan-volume audit has
+(`kluster.components.apps.database`, §9.1). The orphan-volume audit has
 no declaration of its own, nor has its recipe (storage.md §3.3);
-`k8s-base` declares what the
-restores stand on, the operators they drive, and the alerting every
-in-cluster row reports into. The credential expiry tripwires are placed
+`k8s-base` declares what the restores stand on, the operators they
+drive, and the alerting every in-cluster row reports into. The credential expiry tripwires are placed
 in the census like any scheduled job. The last column is the designed
 form, and where each scheduled job runs is the census below. A drill
 run by hand follows its procedure: the state-backend restore's is
@@ -3103,7 +3137,6 @@ state-backend.md §7.3.1, and the whole-cluster rebuild's is §3.5.
 | CNPG restore (immich pattern, ported from legacy) | Monthly | In-cluster CronJob, alert on failure |
 | State-backend rebuild — scratch micro from Butane → restore latest dump (drill key) → verify → destroy (state-backend.md §7.3) | Quarterly | Ops-repo workflow, alert on failure |
 | etcd snapshot restore-verify — newest B2 snapshot, decrypted with an identity of its own, restored into a scratch etcd, health + key sanity (§7.2) | Daily | In-cluster CronJob in `etcd-backup`, alert on failure |
-| VolSync spot-restore — each backed claim's newest copy restored by VolSync's own restic mover into its pod, with `--verify`, and each declared database judged by its engine, the copy before's databases beside it (the rules below) | Weekly, per claim | In-cluster CronJob per claim, declared by `claim`, alert on failure (§12.1) |
 | Metrics-history restore — both metrics stores restore themselves on the rebuilt cluster, and the history's earliest sample and rows match the baseline (§3.5, pass condition 5) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
 | Orphan-volume audit, target zero (storage.md §3.3) | Quarterly | In-cluster CronJob, alert only on findings |
 | Credential expiry tripwires (credentials.md §4; each trust anchor's watch, credentials.md §5.4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census), and read by the tripwire rule below; a `routine` alert when an expiry approaches, or when a renewal nobody makes has not happened |
@@ -3122,67 +3155,15 @@ addresses: a node's files until `physical`'s `up` has written its
 address, though its etcd is read by name as soon as the API server
 answers.
 
-**Rule: a checksum does not pass a claim that holds an embedded
-database.** The VolSync spot-restore of a claim whose application keeps
-an embedded database in it (storage.md §3.1 says which claims those are)
-passes only when that application starts on the restored copy, or when
-the engine's own check passes on it, such as SQLite's
-`PRAGMA integrity_check` returning `ok`. A checksum match proves only
-that the restore reproduced the copy, and a copy that `Direct` tore
-reproduces faithfully. A failure is answered by restoring the copy
-before it, which is what storage.md §5's RPO for such a claim assumes.
-Where the failed copy does not open while that one does, the failure
-is the evidence storage.md §3.4 names for adopting a snapshot-capable
-driver on that claim's node class.
-
-**Rule: the spot-restore restores through VolSync's own restic mover,
-and what judges holds no bucket credential.** Its restores run the
-image, the script, the action and the environment a
-`ReplicationDestination`'s mover runs, so a copy passes when the steps a
-recovery takes succeed on it, VolSync's selection of a snapshot
-included: an empty restore, which is what a recovery makes of a
-repository with no snapshot while reporting success, is no copy. The
-container that opens the databases is handed no Secret, so an image
-that judges never holds the key that could write a crafted snapshot a
-recovery would take as the newest. It runs in the claim's own
-namespace, reading the Secret the claim's restic source reads, so it
-adds no credential and seals no writer key anywhere a second time.
-
-**Rule: every spot-restore runs at home, on the worker's disk, whatever
-its claim's placement.** A run restores a whole copy, which can be as
-large as its claim's declared size, and a cloud node has no room for
-one. Its disk is the boot volume etcd writes to, where a write of that
-size either runs past the volume's throttle or, held to the `blockio`
-class's rate, past the run's hour, and adds to the containers the
-class's figures fit ([cluster/nodes.md](cluster/nodes.md) §1.2). Its
-memory is the allocatable a control plane leaves its pods
-([cluster/nodes.md](cluster/nodes.md) §1.1). So the drill is held at the
-home site by that fact, and each directory it restores into is an
-`emptyDir` on the worker's disk, bounded by the claim's declared size.
-The hold is the drill's alone: the drill reads the bucket and mounts no
-claim, so it says nothing about where the claim binds, and its
-application stays where the scheduler places it
-([declarative/workloads.md](declarative/workloads.md) §1). It runs at no
-held priority, since a held drill would preempt a serving pod for a
-weekly check.
-
-**Rule: each backed claim's spot-restore runs weekly, and judges two
-consecutive copies where the claim declares a database.** A run
-restores the newest copy whole, and the copy before's declared databases
-beside it, so each run answers whether a refused copy has a copy before
-that opens, which the rule above and storage.md §3.4 turn on, without
-reading a history of runs. The copies between two runs are not judged.
-A drill that runs before its class's backup has finished judges the
-copy of the day before instead of that day's, which the snapshot
-`restore-latest`'s log names shows; freshness is `BackupStale`'s, not
-the drill's.
-
-**Rule: the engine's own check is used wherever one exists, and "the
-application starts" only where none does.** SQLite opens lazily: an
-application can start on a torn file, while `PRAGMA integrity_check` reads
-every page and checks each index against its table. A declared database
-whose engine has no judge in the drill's image fails the run by name
-until one is built, rather than passing on the restore alone.
+**Rule: a backed claim's backup is judged by its freshness and its size,
+and nothing reads its copies on a clock.** Its freshness is
+`BackupStale`'s ([cluster/storage.md](cluster/storage.md) §5), and its
+size the backup-size family's (§12.1). Its restore is proven by the
+change that alters the restore's path, in that change's live proof, and
+by the whole-cluster rebuild drill once it carries data (§3.5). This
+narrows the principle above for the volumes alone: where an engine's own
+restore is drilled on a clock, the drill stands, as the table's rows for
+etcd, CNPG and the state backend do.
 
 **Destroy dates are not on that clock, and only one of them is a date.**
 A retired **kit** owes nothing forward: `credentials kit rotate` re-wraps
@@ -3218,19 +3199,17 @@ repository is the last resort, with the reason beside each job there.
 Of the drills above, the state-backend rebuild alone runs in the ops
 repository, because its OCI user administers the `drill` compartment.
 The CNPG restore recovers a throwaway cluster in its database's
-namespace and the VolSync spot-restore restores in its claim's
-namespace, both kube-native operations, the
-restore-verify starts a scratch etcd inside its own pod, and the
-orphan-volume audit compares each node's on-disk volume directories
-against the live volumes, which needs what only a node can read; all
-four are the cluster's. Each automated job in the cluster or the ops
-repository, and the gateway's daily check on the homelab host, is
-covered against stopping silently, because a job that silently stops
-running is indistinguishable from a failing one: an ops-repository
-workflow by its dead-man timer, an in-cluster CronJob by the
-scheduled-job rule family (the rule below) and, behind the family, the
-cluster's check-in, and the daily check by the homelab host's check-in
-(both in the alert contract). The family is
+namespace, a kube-native operation, the restore-verify starts a scratch
+etcd inside its own pod, and the orphan-volume audit compares each
+node's on-disk volume directories against the live volumes, which needs
+what only a node can read; each is the cluster's. Each automated job in
+the cluster or the ops repository, and the gateway's daily check on the
+homelab host, is covered against stopping silently, because a job that
+silently stops running is indistinguishable from a failing one: an
+ops-repository workflow by its dead-man timer, an in-cluster CronJob by
+the scheduled-job rule family (the rule below) and, behind the family,
+the cluster's check-in, and the daily check by the homelab host's
+check-in (both in the alert contract). The family is
 declared with the CronJob's facts: with the rest of the cluster's rules
 in `k8s-base` for the rows of `conventions.schedule`, and beside the
 CronJob by a component that declares both. A rule reads a CronJob only
@@ -3290,7 +3269,6 @@ reads it from outside.
 | The other credential expiry tripwires | Each placed by the same rule. In the cluster, the state backend's server certificate is checked by the CronJob above, the kubeconfig copies' client certificate by the rule above, and every certificate cert-manager issues by the cert-manager row above. The `ci` and `operator` client bundles report their expiry at their first `pulumi` command, and the `upkeep` bundle at the state table's upkeep's first run after it (state-backend.md §6); the destroy dates stay with the offline day | — | — |
 | etcd restore-verify, daily | The cluster: the CronJob `etcd-restore-verify` in `etcd-backup`, a free pod (storage.md §5) | The snapshots' read-only key, `reader-etcd`, which lists and downloads and writes nothing, and an age identity of its own, `etcd-drill`, both sealed | The family's rules (§7.2), then the cluster's check-in |
 | CNPG restore, monthly, one per database | The cluster: the CronJob `<database>-restore-drill`, which each database's component declares with the family's rules over it, in the database's namespace; it recovers a throwaway cluster from the database's archive, checks it and removes it (§9.1) | The namespace's writer key, which reads the archive it was written with, sealed; a role in the namespace that drives the throwaway cluster | The family's rules (§9.1), then the cluster's check-in |
-| VolSync spot-restore, weekly, one per backed claim | The cluster: the CronJob `<claim>-spot-restore`, which `claim` declares with the family's rules over it, in the claim's namespace, held at home (the rule above); it restores the claim's copies with VolSync's own mover and opens its databases (§12.1) | Each claim's repository Secret, which its restic source reads; the judge holds none | The family's rules (§12.1), then the cluster's check-in |
 | Orphan-volume audit | The cluster (the drills above) | None | The family's rules, then the cluster's check-in |
 | The state-backend appliance's dump, nightly (`state-dump.timer`) | The appliance itself: the job dumps the box's own database (state-backend.md §5) | The dump key, `writeFiles` alone, in the box's Ignition | The dump-age check above; the box's own failed-run notice reaches only a shell on it (state-backend.md §6) |
 | The state-backend appliance's OS updates, a weekly window (Zincati) | The appliance itself: they update the box's own OS (state-backend.md §1) | None beyond the box's own | None, deliberately (state-backend.md §6) |
@@ -3705,7 +3683,7 @@ own document, which
 | §10.3 here, an entry each | `PortalServerErrors`; `PortalSignInFailures`; `PortalSecondFactorFailed` |
 | §10.4 here, an entry each | `HathOffline`; `HathStartFailed`; `HathServerUnreachable`; `HathNoTraffic` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
-| §12.1 here, an entry each | `BackupShrunk`; `BackupSizeUnread`; `VolumeSpotRestoreStale`, `VolumeSpotRestoreFailed` |
+| §12.1 here, an entry each | `BackupShrunk`; `BackupSizeUnread` |
 | §13.1 here | `ContainerRestartLoop` |
 | §13.2 here | `ContainerOomKilled` |
 | §13.3 here | `WorkloadShort` |
@@ -3736,7 +3714,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
-| The volumes (a copy far smaller than the copies before it, or one whose size went unread; a spot-restore that failed, found a copy torn, or went stale) | §12 here |
+| The volumes (a copy far smaller than the copies before it, or one whose size went unread) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
@@ -5823,25 +5801,23 @@ start until this is answered.
 ## 12. The volumes' playbooks
 
 What to do when a backed claim's copies read far smaller than the copies
-before them, when their size goes unread, or when its spot-restore
-reports on itself. A backed claim is declared through `claim` on the
-application base under a retention class
+before them, or when their size goes unread. A backed claim is declared
+through `claim` on the application base under a retention class
 (`kluster.components.apps.storage`,
 [declarative/workloads.md](declarative/workloads.md) §3), in its
 application's namespace: the claim, its restic source, its repository
 at `volsync/<namespace>/<name>` in the backup bucket
-([cluster/storage.md](cluster/storage.md) §5), the repository's Secret
-`<name>`, and its drill, the CronJob `<name>-spot-restore` in the same
-namespace, which declares the claim's embedded databases. Its backup is
-watched by two families: its freshness, `BackupStale`
-([cluster/storage.md](cluster/storage.md) §5), and the size its source's
-mover read at each sync, which the backup-sizes reader in `monitoring`
-serves under the claim's namespace and repository, its base name
+([cluster/storage.md](cluster/storage.md) §5), and the repository's
+Secret `<name>`. Its backup is watched by two families: its freshness,
+`BackupStale` ([cluster/storage.md](cluster/storage.md) §5), and the
+size its source's mover read at each sync, which the backup-sizes reader
+in `monitoring` serves under the claim's namespace and repository, its
+base name
 (`kluster.components.monitoring.backup_sizes`). The commands below run
 from the root of the checkout, with `<namespace>` and `<name>` the
 claim's namespace and base name.
 
-### 12.1 A volume's copies, their size and their spot-restore
+### 12.1 A volume's copies, by their size
 
 **Trigger: `BackupShrunk`**, `routine`, one rule per retention class,
 one alert per claim, by its namespace and repository: a sync whose
@@ -5879,7 +5855,7 @@ every sync never fires: it has no non-empty size to fall from.
 namespace and repository: the claim's last sync succeeded, and its
 source's status holds neither line the reader reads, restic's
 `processed` line or the mover's empty-claim line. Read the status as
-`BackupShrunk`'s step 1 does. What has been behind it:
+`BackupShrunk`'s step 1 does. What leaves a status so:
 
 -   **A log VolSync could not read.** Where the mover's pod is gone, or
     its log does not read, VolSync records the sync as `Successful`
@@ -5888,7 +5864,11 @@ source's status holds neither line the reader reads, restic's
 -   **A log cut short.** The status keeps the tail of VolSync's filter of
     the log, the last `MOVER_LOG_MAX_BYTES` of it, 1024 by default, cut
     from the front, which a copy's kept lines do not fill. A status whose
-    log starts mid-line and holds no `processed` line is one cut there.
+    log starts mid-line and holds no `processed` line is one cut there,
+    and the claim's next copies are cut there too. Raise the bound in
+    the environment of the controller, which
+    `kluster.components.backup.volsync` installs from VolSync's chart;
+    the chart has no value for it.
 -   **A release that moved a line.** A release of VolSync that moved its
     filter, or of restic that moved its summary: repair the reader
     (`kluster.components.monitoring.backup_size_reader`), whose
@@ -5898,147 +5878,6 @@ source's status holds neither line the reader reads, restic's
     removal condition (`kluster.components.monitoring.backup_sizes`).
 
 Done when a sync's size is read and the alert resolves.
-
-**Trigger: `VolumeSpotRestoreStale` and `VolumeSpotRestoreFailed`**,
-the scheduled-job family's two alerts on the drill's CronJob, which the
-alert's `namespace` and `cronjob` labels name, both `routine`, which
-`claim` declares beside it from the drill's `ScheduledJob`,
-`kluster.components.apps.storage.spot_restore_job` (the rule in §4).
-`VolumeSpotRestoreFailed`: its last run, scheduled after its last
-success, has not succeeded within the hour a run is cut off at.
-`VolumeSpotRestoreStale`: it has not succeeded for one and a half
-weeks, or has never succeeded since it was created that long ago.
-
-A run is one pod on the worker, which reads the bucket and nothing of
-the claim itself, so what it proves does not rest on the claim's node:
-
--   the newest copy, restored whole with `--verify` by VolSync's own
-    restic mover, in the container `restore-latest`;
--   the copy before's declared databases, restored the same way in the
-    container `restore-before`, only where the claim declares a database;
--   the judgment, by the container `judge`, which holds no bucket
-    credential: it opens each declared database with its engine's check
-    and prints the run's outcome as its last line, exiting 0 only on
-    `passed`.
-
-Each directory a run restores into is on the worker's disk, bounded by
-the claim's declared size (§4's rule).
-
-**Gist**:
-
-1. **Which alert.** `VolumeSpotRestoreFailed` is a run that failed, and
-   the steps from step 2 on find why. `VolumeSpotRestoreStale` firing
-   without it is a job no run of which was scheduled after its last
-   success: `mise x -- kubectl -n <namespace> get cronjob <name>-spot-restore`
-   shows whether it is suspended, and its last schedule; a stack that
-   no longer declares the claim under a class no longer declares the
-   drill either. A run the controller could not start within the hour
-   after its time is skipped rather than run late, and leaves no Job.
-2. **Read the last run.**
-   `mise x -- kubectl -n <namespace> get jobs --sort-by=.metadata.creationTimestamp`
-   lists the runs from the oldest, and
-   `mise x -- kubectl -n <namespace> get pods -l job-name=<run>`
-   the state the run's pod was left in. A pod that ended in a restore
-   container is step 3. One that ended in the judge has its outcome in
-   the last line of
-   `mise x -- kubectl -n <namespace> logs job/<run> -c judge`, with a
-   `FAIL:` line above it for each finding, and steps 4 to 8 go by that
-   line. Each restore container's log,
-   `mise x -- kubectl -n <namespace> logs job/<run> -c restore-latest`
-   and `-c restore-before`, names the snapshot VolSync selected.
-   A Job that reports `DeadlineExceeded`
-   (`mise x -- kubectl -n <namespace> describe job <run>`) was cut off
-   at its hour mid-restore. The log of `restore-latest` shows how far it
-   got. A copy that takes longer than the hour to come across the
-   uplink is a deadline to raise (`_SPOT_RESTORE_DEADLINE` in
-   `kluster.components.apps.storage`), and no fault of the copy.
-3. **A restore container failed.** Its log is VolSync's and restic's.
-   Every copy of the claim shares what it finds, so it is a `blocker`.
-   -   `failure connecting to repository, incorrect password`: the
-       repository's password in state no longer opens the repository.
-       Its likeliest cause is a land retried after a revert whose
-       rollback did not hide the first land's repository, so the new
-       password met it.
-       `mise x uv -- uv run backup-bucket hide <namespace> --claim <name> --live`
-       hides it, and the source initializes the path on its next sync
-       ([cluster/storage.md](cluster/storage.md) §5).
-   -   The bucket refusing the request is the namespace's writer key,
-       sealed again as [cluster/storage.md](cluster/storage.md) §5's
-       `BackupStale` steps say.
-   -   A pack, a blob or an index that does not read is a damaged
-       repository: `restic check` with the same Secret, from a pod of
-       the mover's image, reads all of it.
-   -   A pod evicted for its directory:
-       `mise x -- kubectl -n <namespace> describe pod -l job-name=<run>`
-       reads `Evicted`, with `Usage of EmptyDir volume "<directory>"
-       exceeds the limit`, which no container's log shows. For
-       `"latest"` or `"before"`, the run restored a copy larger than its
-       claim's declared size, which `local-path` does not enforce
-       ([cluster/storage.md](cluster/storage.md) §3.1). The claim has
-       outgrown its declaration. A larger claim is a new one, which a
-       move makes. For `"cache"`, the repository's index and the trees
-       the run reads outgrew `_CACHE_SIZE_MIB` in
-       `kluster.components.apps.storage`, which is raised. Either way
-       the run judged nothing.
-4. **`failed: no copy`.** The newest copy restored nothing: VolSync
-   never backs up an empty claim, so the repository holds no snapshot.
-   Read the source's last sync,
-   `mise x -- kubectl -n <namespace> get replicationsource -o wide`;
-   a source that never synced is `BackupStale`'s case.
-5. **`failed: <path> missing`, or `failed: no judge for <engine> at
-   <path>`.** A declaration that no longer matches the application, or
-   an engine the judge image does not open yet. It is repaired in the
-   component's declaration of its databases, or by building that
-   engine's judge. **`failed: judge error at <path>`** is an error the
-   judge met opening the copy that is no refusal of it, which its
-   `FAIL:` line names with SQLite's own: the copy is not judged, and
-   nothing is read about it.
-6. **`torn: <path> refused in the newest copy; the copy before
-   opens`.** The live claim is untouched, and the next copy usually
-   opens. This is [cluster/storage.md](cluster/storage.md) §3.4's
-   Evidence for the claim's node class, and one such reading is enough
-   to start the driver's adoption there. A restore of the claim before a
-   newer copy opens takes the copy before, the snapshot `restore-before`'s
-   log names: the destination's `restoreAsOf` at that snapshot's time, or
-   `previous: <n>` with `n` counting the snapshots taken since it
-   (`restic snapshots` with the claim's Secret, from a pod of the mover's
-   image).
-7. **`torn: <path> refused in the newest copy, and there is no copy
-   before it`.** Until a copy opens, the database has no restore. A copy
-   taken with the workload stopped opens: scale the workload to zero
-   ahead of its class's backup, and scale it back up once the source's
-   `lastSyncTime` has moved past it.
-   **`torn: <path> refused in the copy before; the newest copy opens`**
-   leaves the claim's restore point where it was, on the newest copy. It
-   is [cluster/storage.md](cluster/storage.md) §3.4's Evidence all the
-   same, as step 6's reading is: a torn copy is `Direct` tearing,
-   whichever of the two the drill finds it in. A judge fault is told
-   from it by step 8's live check.
-8. **`torn twice: <path> refused in the newest copy and in the copy
-   before`.** Run the engine's check on the live database, from a pod
-   beside the claim in the judge's image: for SQLite, under the
-   application's own locking, while it runs; for `RocksDB` and `LevelDB`,
-   with the application stopped, since they lock their directory. Then:
-   -   **It passes**: `Direct` tears this claim's copies again and
-       again. That counts as [cluster/storage.md](cluster/storage.md)
-       §3.4's Evidence on the claim's node class, and opens the driver's
-       adoption there; until then the claim's restore point is the
-       newest copy a run passed, the one the CronJob's
-       `lastSuccessfulTime` judged, which a destination selects with
-       `previous: <n>`.
-   -   **It fails, and the application reports errors**: the live data
-       is damaged, and every copy carries the damage. This is a
-       `blocker` incident: restore the newest copy that opens.
-   -   **It fails, and the application is healthy**, the error naming a
-       format or a feature: the judge's engine is older than the
-       application's, which the `sqlite_version` line at the top of the
-       judge's log shows. Repair the judge image; this counts as no
-       Evidence.
-9. **Done when** a run's judge ends in `passed`, and both alerts resolve
-   at the next evaluation after the CronJob records a success. A manual
-   run,
-   `mise x -- kubectl -n <namespace> create job --from=cronjob/<name>-spot-restore <name>-spot-restore-manual-<stamp>`,
-   reads it without waiting for the next week.
 
 ## 13. The workloads' playbooks
 

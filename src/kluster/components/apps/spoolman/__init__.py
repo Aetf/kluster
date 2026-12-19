@@ -29,7 +29,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose
-from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
+from kluster.components.apps.storage import Claim, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
     ApplicationNamespace,
@@ -68,10 +68,6 @@ USER = 1000
 #: the directory the image's user would default to, so a copy of the legacy
 #: pod's lands where that pod kept it.
 DATA = '/home/app/.local/share/spoolman'
-
-#: The SQLite database, by its path in the claim: the file spoolman keeps in
-#: its data directory.
-_DATABASE_FILE = 'spoolman.db'
 
 #: The claim of the data, in GiB: the database runs to a few megabytes, and
 #: the backups beside it to several copies of it.
@@ -131,11 +127,10 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
     """spoolman's namespace, its claim, its Deployment and Service, and what its exposure derives.
 
     `exposure` is its row of the census; `image` is the pin it runs,
-    `writer_key` the namespace's sealed writer key as the program read it,
-    `spot_restore` the images its claim's weekly drill runs, and `fronts` what
-    the program read for `expose`. The providers arrive in `opts`: the
-    Kubernetes provider for the cluster's objects and the Cloudflare one for
-    its records.
+    `writer_key` the namespace's sealed writer key as the program read it, and
+    `fronts` what the program read for `expose`. The providers arrive in
+    `opts`: the Kubernetes provider for the cluster's objects and the
+    Cloudflare one for its records.
     """
 
     namespace: ApplicationNamespace
@@ -150,7 +145,6 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
         exposure: Exposure,
         image: ImagePin,
         writer_key: Ciphertext,
-        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -166,12 +160,7 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
             f'{name}-data',
             'data',
             _DATA_SIZE,
-            backed(
-                conventions.STANDARD,
-                writer_key,
-                databases=(Database(Engine.SQLITE, _DATABASE_FILE),),
-                images=spot_restore,
-            ),
+            backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints,

@@ -93,7 +93,6 @@ from kluster.components.apps.matrix import Matrix
 from kluster.components.apps.splitpro import SplitPro
 from kluster.components.apps.spoolman import Spoolman
 from kluster.components.apps.stdiscosrv import Announcers, Stdiscosrv
-from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.apps.syncthing import Syncthing, webdav
 from kluster.components.apps.syncthing.webdav import WebDav
 from kluster.components.cilium import internet_pool_members
@@ -161,8 +160,6 @@ async def main() -> None:
 
     # Each sealed value is read so that an absent one stops the run, naming it.
     sealed = config.get_object(conventions.sealed.CONFIG_KEY)
-    # The images every backed claim's weekly spot-restore runs.
-    spot_restore = SpotRestoreImages(mover=versions.image['volsync-mover'], judge=versions.image['volume-judge'])
 
     exposures = conventions.routes.EXPOSURES
     published_once(
@@ -204,7 +201,6 @@ async def main() -> None:
             config_secrets=sealed_ciphertext(authelia.CONFIG_SECRETS, sealed),
             storage_key=sealed_ciphertext(conventions.sealed.AUTHELIA_STORAGE_KEY, sealed),
             writer_key=_writer_key(authelia.NAMESPACE, sealed),
-            spot_restore=spot_restore,
             # The namespaces of the routes the program wires behind a gate.
             gated=(syncthing.NAME, webdav.NAME, spoolman.NAME),
             fronts=fronts,
@@ -229,7 +225,6 @@ async def main() -> None:
             auth=sealed_ciphertext(splitpro.AUTH, sealed),
             database_writer_key=_writer_key(splitpro.NAMESPACE, sealed, conventions.BackupFamily.BARMAN),
             receipts_writer_key=_writer_key(splitpro.NAMESPACE, sealed),
-            spot_restore=spot_restore,
             fronts=fronts,
             opts=opts,
         ),
@@ -241,7 +236,6 @@ async def main() -> None:
             image=versions.image['matrix'],
             oidc=sealed_ciphertext(matrix.OIDC, sealed),
             writer_key=_writer_key(matrix.NAMESPACE, sealed),
-            spot_restore=spot_restore,
             fronts=fronts,
             opts=opts,
         ),
@@ -253,7 +247,6 @@ async def main() -> None:
             image=versions.image['syncthing'],
             config_image=versions.image['syncthing-config'],
             writer_key=_writer_key(syncthing.NAME, sealed),
-            spot_restore=spot_restore,
             fronts=fronts,
             opts=opts,
         ),
@@ -262,7 +255,6 @@ async def main() -> None:
             exposure=exposures[WEBDAV],
             image=versions.image['webdav'],
             writer_key=_writer_key(webdav.NAME, sealed),
-            spot_restore=spot_restore,
             fronts=fronts,
             opts=opts,
         ),
@@ -300,7 +292,6 @@ async def main() -> None:
             exposure=exposures[GOLINKS],
             image=versions.image['golinks'],
             writer_key=_writer_key(golinks.NAME, sealed),
-            spot_restore=spot_restore,
             fronts=fronts,
             opts=opts,
         ),
@@ -310,7 +301,6 @@ async def main() -> None:
             image=versions.image['emailproxy'],
             config=sealed_ciphertext(emailproxy.PORTED, sealed),
             writer_key=_writer_key(emailproxy.NAMESPACE, sealed),
-            spot_restore=spot_restore,
             fronts=fronts,
             opts=opts,
         ),
@@ -319,7 +309,6 @@ async def main() -> None:
             exposure=exposures[SPOOLMAN],
             image=versions.image['spoolman'],
             writer_key=_writer_key(spoolman.NAME, sealed),
-            spot_restore=spot_restore,
             fronts=fronts,
             opts=opts,
         ),
