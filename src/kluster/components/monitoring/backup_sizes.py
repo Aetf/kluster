@@ -8,7 +8,7 @@ status field, so a reader turns the text its status does hold into series
 -   **Interface**: the series the rules would read if VolSync published a
     copy's size, `backup_size_reader.FILES`, `BYTES` and `UNREAD`, under
     `EXPORTS`. The rules read nothing else of the layer (`rules`).
--   **Boundary**: what removing the layer removes, every part of it:
+-   **Boundary**: what removing the layer removes:
     -   this module and `backup_size_reader`;
     -   the reader's image pin, `versions:image-backup-sizes`, the
         `backup_sizes_image` argument `Monitoring` takes, and the line of

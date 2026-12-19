@@ -157,10 +157,12 @@ root's DRAM-less 980 carries none of them:
     logical and physical sectors, and the guest asks for no less. The
     serial, `HOMELAB_POOL_DISK_SERIAL`, is what Talos finds the disk by
     (declarative/physical.md §2), and gives it
-    `/dev/disk/by-id/virtio-kluster-pool` in the guest. A chunk the
-    thin pool frees is discarded down to the file, where QEMU punches a
-    hole, ZFS frees its records, and the pool's `autotrim` returns them
-    to the PM983.
+    `/dev/disk/by-id/virtio-kluster-pool` in the guest. What a file
+    deleted inside a volume held is discarded down to the disk's file,
+    where QEMU punches a hole, ZFS frees its records, and the pool's
+    `autotrim` returns them to the PM983. A volume deleted whole is not
+    discarded: the thin pool has its space back and gives it out again,
+    and the disk's file stays at the size it had reached.
 -   **It shares the PM983 with the legacy cluster until Wave F**, and
     nothing on the host meters one against the other: ZFS issues the
     writes from its own threads, which no I/O weight reaches. The

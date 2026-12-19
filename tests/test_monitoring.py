@@ -106,6 +106,7 @@ from kluster.lib.monitoring.jobs import (
     LOG_AGENT_JOB,
     LOG_STORE_JOB,
     SERIES_BRIDGE,
+    TOPOLVM_NODE_JOB,
 )
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
 from kluster.lib.state_backend import settings as backend_settings
@@ -234,8 +235,11 @@ def _declared_rules(run: Run) -> list[dict[str, Any]]:
 
 
 def _declared_records(run: Run) -> dict[str, str]:
-    """Every recording rule the program declares: the series it writes, and its expression."""
-    return {rule['record']: rule['expr'] for rule in _declared(run) if 'record' in rule}
+    """Each series the declared recording rules write, and the expression it is written from."""
+    written = tuple(
+        rules.RecordingRule(record=rule['record'], expr=rule['expr']) for rule in _declared(run) if 'record' in rule
+    )
+    return rules.recorded([rules.RuleGroup('declared', written)])
 
 
 def _receiver(run: Run) -> dict[str, Any]:
@@ -1320,6 +1324,35 @@ def test_each_series_logs_dropped_reads_is_kept_by_its_jobs_scrape_and_nothing_e
             assert [series and series['job'] for series in written] == [job], (job, metric)
             if job == LOG_AGENT_JOB:
                 assert [series and series['node'] for series in written] == ['worker'], metric
+
+
+def test_each_series_the_pool_alerts_read_is_kept_by_the_drivers_scrape_under_its_node(applied: Run) -> None:
+    """The scrape of TopoLVM's node pods keeps what the alerts read of them, under the job they select and the pod's node.
+
+    `PoolFilling` would be silent for good over a series the scrape dropped,
+    while the targets answer. The driver's count of its requests carries no
+    node of its own, so the node is the target's.
+    """
+    (scrape,) = [
+        it
+        for it in applied.monitor.of_type(VM_POD_SCRAPE)
+        if it.inputs['spec'].get('namespaceSelector', {}).get('matchNames') == [conventions.TOPOLVM_NAMESPACE]
+    ]
+    (endpoint,) = scrape.inputs['spec']['podMetricsEndpoints']
+    # vmagent writes `up` for a target itself, past the endpoint's relabeling.
+    read = {
+        selector.metric
+        for rule in _declared_rules(applied)
+        for selector in selectors(rule['expr'])
+        if selector.jobs is not None and TOPOLVM_NODE_JOB in selector.jobs
+    } - {'up'}
+
+    assert read
+    for metric in read:
+        scraped = _pod_scraped(endpoint, 'any-name', 'worker', {'__name__': metric})
+        assert scraped is not None
+        assert scraped[1] is not None, f'{metric} is dropped'
+        assert (scraped[1]['job'], scraped[1]['node']) == (TOPOLVM_NODE_JOB, 'worker'), metric
 
 
 def test_the_rules_are_declared_behind_the_chart_that_defines_them(applied: Run) -> None:
