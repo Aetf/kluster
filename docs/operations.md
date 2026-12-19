@@ -179,8 +179,8 @@ preview with `denydefaultprovider not registered`.
 
 | Surface | PR opened by | Applied by | Policy |
 | --- | --- | --- | --- |
-| Talos version (machine-config pin + Image Factory schematic + `mise.toml`'s `talosctl`) | renovate (GitHub-releases datasource) | `physical` stack for the pin and the schematic; `talosctl upgrade` by hand, one node at a time in §2.1's order (declarative/physical.md §2) | Reviewed; one pull request moves `versions:talos` and the `talosctl` pin together, because `tests/test_talos_validate.py` holds the two equal; §2.1 runbook |
-| Kubernetes version (`versions:kubernetes`, the release every node's machine configuration names) | same PR family (Talos-coupled) | the deploy chain: `plan-physical` reads every component against the pin and routes a cluster behind it to `up-physical`'s reviewer, with the `kubernetes` issue; once approved, `up-physical` runs `talosctl upgrade-k8s --to <pin>` and then the apply of the `physical` stack, which writes no image (§2.9, declarative/physical.md §2) | Reviewed. A move within a minor rides the Talos pull request that moves the release's default; a move onto the next minor is a pull request of its own, once every node runs the Talos release that defaults to it (§2.1). `tests/test_kubernetes_pin.py` holds the pin to the release `talosctl images default` names for `kube-apiserver`, or to a release on the minor before it. Whichever pull request moves the pin moves with it, by hand, the digests of `kube-apiserver` and `kube-controller-manager` in `tests/control_plane.py`, to the ones the registry serves for the release, without which the suites that run them refuse the pin by name. Onto another minor, it also moves the `kubectl` pin in `mise.toml` with the `allowedVersions` bound on it in `renovate.json5`, because `tests/test_cluster_clients.py` holds that pin's minor equal to this one's, and it is finished by a run of `update_crds` on its branch, because `packages/crds` records the minor the CRD bundle was rendered for (framework/pulumi.md §4). The `etcd` entry of `CONTROL_PLANE_PINS`, in the same file, follows the Talos release instead: a Talos pull request whose release defaults to another `etcd` tag moves it, by hand, to the tag `talosctl images default` names and its digest, which `test_the_etcd_pin_is_the_image_the_pinned_talos_release_runs` holds red until then |
+| Talos version (machine-config pin + Image Factory schematic + `mise.toml`'s `talosctl`) | renovate (GitHub-releases datasource) | `physical` stack for the pin and the schematic; `talosctl upgrade` by hand, one node at a time in §2.1's order (declarative/physical.md §2) | Reviewed; one pull request moves `versions:talos` and the `talosctl` pin together, because `tests/test_talos_validate.py` holds the two equal; §2.1 runbook. A release that moves the nodes' kernel is followed, once a node runs it, by the reading declarative/physical.md §2 gives for the kubelet's throttle on a container's memory, which says whether that workaround goes; until it does, its `OOM_TRIGGER` is held against the first case of the new release's `DefaultOOMTriggerExpression` |
+| Kubernetes version (`versions:kubernetes`, the release every node's machine configuration names) | same PR family (Talos-coupled) | the deploy chain: `plan-physical` reads every component against the pin and routes a cluster behind it to `up-physical`'s reviewer, with the `kubernetes` issue; once approved, `up-physical` runs `talosctl upgrade-k8s --to <pin>` and then the apply of the `physical` stack, which writes no image (§2.9, declarative/physical.md §2) | Reviewed. A move within a minor rides the Talos pull request that moves the release's default; a move onto the next minor is a pull request of its own, once every node runs the Talos release that defaults to it (§2.1). `tests/test_kubernetes_pin.py` holds the pin to the release `talosctl images default` names for `kube-apiserver`, or to a release on the minor before it. Whichever pull request moves the pin moves with it, by hand, the digests of `kube-apiserver` and `kube-controller-manager` in `tests/control_plane.py`, to the ones the registry serves for the release, without which the suites that run them refuse the pin by name. Onto another minor, it also moves the `kubectl` pin in `mise.toml` with the `allowedVersions` bound on it in `renovate.json5`, because `tests/test_cluster_clients.py` holds that pin's minor equal to this one's, and it is finished by a run of `update_crds` on its branch, because `packages/crds` records the minor the CRD bundle was rendered for (framework/pulumi.md §4). Onto 1.37, it also drops the `MemoryQoS` gate from `memory_throttle_documents`, in `components.talos`, and keeps the factor beside it (declarative/physical.md §2, "The kubelet slows a container before its memory limit"). The `etcd` entry of `CONTROL_PLANE_PINS`, in the same file, follows the Talos release instead: a Talos pull request whose release defaults to another `etcd` tag moves it, by hand, to the tag `talosctl images default` names and its digest, which `test_the_etcd_pin_is_the_image_the_pinned_talos_release_runs` holds red until then |
 | Cilium chart | renovate — the custom manager for an OCI chart's `versions:chart-` pin in `Pulumi.yaml`, moving its version and digest together; alone in a `cilium` group, out of the `in-cluster` one, the way Talos travels alone | CI chain (merge = deploy) | Reviewed, **never automerged** — §2.2 runbook; ≥1.20.2 floor (ExternalAuth, which from that release fails closed on a backend it cannot use, [cilium/cilium#47929](https://github.com/cilium/cilium/pull/47929)), checked by `update_crds`, which the bump is finished by running on its branch: the chart's version is the ref Cilium's definitions are rendered from |
 | k8s-base charts (cert-manager, CNPG, VolSync, sealed-secrets, VictoriaMetrics, …) and the Gateway API definitions | renovate — custom managers on the `versions:chart-` pins (the Helm data source for an HTTP repository, the docker one for an OCI registry, which moves the digest with the version) and on the `versions:manifest-` pin (its release and sha256 together); one `in-cluster` group, Cilium excepted, with the cluster images the block pins | CI chain | Reviewed — chart bumps always produce a real diff; major behind dashboard approval. A bump of a chart or manifest pin `update_crds` reads is red until `update_crds` runs on its branch, because `packages/crds` records the pins it was generated from (framework/pulumi.md §4). `mise.toml`'s `kubeseal` moves in this group's pull request with the sealed-secrets chart: renovate's mise manager reads that pin too, and a rule takes it out of the `toolchain` group into this one, because a test holds it equal to the chart's `appVersion` (framework/pulumi.md §4). The tool's half waits out the release age, which the chart's does not, and is finished by `mise lock`, as a bump in the `toolchain` group is |
 | **Cluster images, infra and app alike** (CNPG operands, self-built, third-party app images) | renovate | CI chain (merge = deploy) | **Minor automerge** (patch stream folded into minor — the legacy `patch: enabled: false` precedent — except where a pin's release line moves by patches alone, as local-path-provisioner's does, each of its releases being a `v0.0.N` patch: a package rule in `renovate.json5` names each such dependency and re-enables its patches); **major behind dashboard approval + review**; CNPG operand major additionally gated on the self-built image line (workloads.md §4). The safety valve is the deploy-failure alert, not a per-bump eyeball — this deliberately reverses legacy's "applications get eyeballed" stance. A self-built image (ci.md §4) is published under a fingerprinted tag, `<TAG>-<12 hex digits>`, and a published tag never changes, so a consumer takes a new build by moving to its new tag; renovate offers that move only under a versioning that matches the fingerprint without capturing it, such as `regex:^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)-[0-9a-f]{12}$` for emailproxy. Two consumers pin these images today: kluster-code, by plain tag, and this repository's `Pulumi.yaml`, by fingerprinted tag and digest, under a versioning `renovate.json5` gives each image. Of what a self-built image is built from, the commit each of golinks and seedwatch is built from moves by hand, because neither upstream publishes releases; seedwatch's `python` base stays on the line its pinned lock carries wheels for, so another minor or major waits on dashboard approval, given with the `SEEDWATCH_COMMIT` bump whose lock carries that line; the `uv` its build stage installs that lock with arrives once a month, in the window of the digest refreshes, since uv releases about weekly and is no part of the image; a `pgvecto.rs` or `vchord` release (both in `vchord-cnpg.conf`) waits on dashboard approval, because each is an extension upgrade of immich's existing database; `oci-sdk`'s `oci` release arrives once a month, in the window of the digest refreshes, since the SDK releases about weekly; the `python` base of each image that runs this repository's Python, today `oci-sdk`, `github-sdk` and `postgres-client`, is held to its line by an `allowedVersions` bound in `renovate.json5`, because such an image carries the line `.python-version` names (ci.md §4), so a person moves the bases and the bound in the pull request that moves `.python-version`, which `tests/test_images.py` holds red until all of them have moved; `postgres-client`'s Postgres major moves by hand in the pull request that moves the state backend's, which the same test holds red until it has; `etcd-age`'s etcd follows the minor the cluster's etcd runs, so its minors and majors wait on dashboard approval, given with the Talos release that moves that minor, whose pull request says so, and its patches are not offered; `syncthing`'s release is read off upstream's releases, since its build fetches a release's signed source tarball, and the pull request that moves it names what else to re-read at the new release: the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request), upstream's build tags, upstream's runtime `Dockerfile`, which the image's runtime stage copies, and whether upstream's build now carries an allocator that returns memory, which retires the image; `topolvm`'s release is read off upstream's image, the image this one is built over, so it waits out no release age, as a base does; it moves in a pull request of its own, which builds an image and deploys nothing, and which names what else to re-read at the new release: the two patches its build applies, which fail the build where the release changed a line they read and apply at an offset where it only shifted them, and whether each still reaches every place that sets a volume root's mode or refuses a volume with a source for room, which a green build does not show; the version of the external provisioner the release pins, which the build holds and which decides what the code the second patch answers does, so a release that moves it fails the build until the provisioner at the new version is read again for whether that code is still a final answer, on which the provisioner keeps the claim's selected node, asks again, and drops a claim that was deleted, and whether it still drops the selected node on `ResourceExhausted` for a volume with a source, which the removal condition turns on; whether the release carries [`topolvm/topolvm#1074`](https://github.com/topolvm/topolvm/issues/1074) and answers a volume with a source refused for room with a code the provisioner retries in place and drops once its claim is deleted (`Unavailable` and `Aborted` are not), which together retire the image; whether the `lvmd` embedded in the driver's pod still starts on a node with no volume group (cluster/storage.md §3.4), without which a node that has no pool pages; and the Go line upstream builds it with (an `allowedVersions` bound in `renovate.json5` holds the image's `golang` base to it, and another line moves the base and the bound by hand in that pull request); the chart that image runs under, `versions:chart-topolvm`, travels with `versions:image-topolvm` in a `topolvm` group, and since renovate offers the chart before the image of its release is built, `tests/test_update_crds.py` holds the two to one release, so the group's pull request is red until both have moved; every other version and base digest arrives as an ordinary renovate pull request, the digest refreshes grouped once a month |
@@ -6447,12 +6447,10 @@ case:
     A log that ends in `restoring snapshot <id> of [<path>] at <time>` is a
     restore still at work, which is waited for. **A mover that reads
     `OOMKilled` beside one that runs or has completed is no case of its
-    own**: a restore can be killed at its memory limit for data not yet on
-    the disk, and the Job's next pod keeps what the first wrote and goes
-    on. Nothing is resized for it, though `ContainerOomKilled` (§13.2) may
-    name it;
-    [Aetf/kluster-ops#1316](https://github.com/Aetf/kluster-ops/issues/1316)
-    settles the limit.
+    own**: the Job's next pod keeps what the first wrote and goes on. The
+    kubelet slows a mover before its limit, to keep it from being killed
+    for data not yet on the disk; where one was killed all the same,
+    §13.2 reads why.
 5.  **The image is cut.** The destination names its image as soon as it has
     asked for it, so a restore whose image is refused reads there as one
     that worked. The claim's events end in `VolSyncPopulatorPVCCreated` and
@@ -6482,8 +6480,7 @@ case:
 Taken from the sources of VolSync, the driver and the scheduler, and met by
 no run:
 
--   the warning that the restore has not finished (step 1), and the text of
-    the scheduler's wait for the claim (step 2);
+-   the text of the scheduler's wait for the claim (step 2);
 -   a destination whose Secret is missing (reading 2), the two refusals for
     room (readings 3 and 6), and a bucket out of reach and the last mover's
     log in the destination's status (reading 4);
@@ -6968,18 +6965,38 @@ and none of its limits sits under its need
    last day, `container_memory_working_set_bytes` under the alert's
    `namespace`, `pod` and `container`, against the limit
    `mise x -- kubectl -n <namespace> get pod <pod> -o jsonpath='{.spec.containers[?(@.name=="<container>")].resources}'`
-   shows. Usage that climbs until the kill is a leak, or a load the
-   container was never sized for.
-2. **Usage that never nears the limit is the node out of memory**, its
-   kernel choosing the container to kill: the kernel log of the pod's
-   node, `mise x -- talosctl -n <node> dmesg`, says
-   `Memory cgroup out of memory` for a container past its limit and
-   `Out of memory` for a node with none left.
+   shows. A working set that climbs until the kill is a leak, or a load
+   the container was never sized for: step 3.
+2. **A working set that never nears the limit** is read in the kernel's
+   log of the pod's node, `mise x -- talosctl -n <node> dmesg`:
+   -   **`Out of memory`, without `Memory cgroup`**, is a node with none
+       left, its kernel choosing the container to kill.
+   -   **`Memory cgroup out of memory`, with `file_writeback` at most of
+       the limit and `anon` a small part of it** in the block above that
+       line, is a container that wrote a file faster than its disk took
+       it. It is not short of memory, and a larger limit only takes
+       longer to fill. The kubelet slows such a writer from a threshold
+       under its limit ([declarative/physical.md](declarative/physical.md)
+       §2), so work out the one it had from step 1's two figures:
+       request + 0.9 × (limit − request). One close to the limit is too
+       little room, and a request that equals the limit gives none: a
+       lower request mends either. Where the container runs, and its image
+       has `cat`,
+       `mise x -- kubectl -n <namespace> exec <pod> -c <container> -- cat /sys/fs/cgroup/memory.high`
+       checks it, in bytes, or `max` for none. What an application was
+       writing is lost unless it writes it again; a mover's Job runs
+       again on the same volume.
+   -   **`Memory cgroup out of memory`, with `anon` and `shmem` together
+       at most of the limit**, is a container that needs more, in a burst
+       the working set's samples missed: step 3. `shmem` is what it wrote
+       to a volume held in memory.
+
+   A container created before its node's kubelet had the setting ran with
+   no threshold, whatever its figures give. The one that replaces it after
+   the kill has one.
 3. **Resize it in the component that declares it**, from the evidence
    ([declarative/workloads.md](declarative/workloads.md) §1), and land
-   the new limit with a previewed apply of its stack. A restore's
-   mover, a pod `volsync-dst-<claim>-…`, that was killed and then tried
-   again is §12.2's, reading 4, and nothing is resized for it.
+   the new limit with a previewed apply of its stack.
 4. **Confirm**: the container runs past the peak that killed it, and
    the alert does not fire again.
 

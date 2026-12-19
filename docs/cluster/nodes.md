@@ -1044,7 +1044,14 @@ their own memory, what they run at once shaped. The working set
 or written, which the kernel reclaims ahead of anonymous memory, so it
 overstates what the container needs. A memory limit is the peak the
 container is allowed, which also bounds that cache, since the kernel
-reclaims it as a container nears its limit. The limits are not planned
+reclaims it as a container nears its limit, all but the pages on their
+way to the disk. For those it would kill a container that writes faster
+than its disk, so the kubelet slows each container from a threshold
+under its limit, its request and nine tenths of what lies between the
+two (declarative/physical.md §2). Where a container's own memory stays
+above its threshold, the kernel all but stops it for as long as it does,
+and does not kill it, so a limit is set with that memory's peak under
+the threshold. The limits are not planned
 against the rows above: a limit bounds a peak, the peaks do not fall
 together, and the home site's ceiling is rfc-008 §6.1's. A CPU request
 is the container's p99 five-minute rate over 24 hours, the highest of
@@ -1063,7 +1070,10 @@ into its memory limit where its working set peaked within 5 % of it or
 the container was killed for memory, and into its CPU limit where its
 five-minute rate peaked within 5 % of it or the kernel throttled 5 % or
 more of its CFS periods: such a peak shows where the limit was, not
-what the container needed (declarative/workloads.md §1). A figure no
+what the container needed (declarative/workloads.md §1). The kubelet's
+threshold can lie further under a memory limit than those 5 %, and a
+working set that peaked between the two was slowed on its way, so it is
+read against the threshold as well. A figure no
 reading covers, such as the CPU of
 a job whose run spans fewer than two of the 30-second scrapes, which a
 rate needs, or the memory of the stores' restore steps, is an estimate,

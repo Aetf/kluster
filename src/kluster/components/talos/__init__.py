@@ -327,6 +327,40 @@ def node_patch(site: conventions.Site) -> dict[str, Any]:
     }
 
 
+#: When Talos' own OOM handler kills a pod: the first of the two cases of its
+#: default (`DefaultOOMTriggerExpression`, `pkg/machinery/constants`, Talos
+#: v1.13.9), memory pressure in Talos' own groups. The case left out is the
+#: whole node's pressure, which a container waiting at its threshold raises.
+OOM_TRIGGER = """\
+multiply_qos_vectors(d_qos_memory_full_total, {System: 8.0, Podruntime: 4.0}) > 3000.0 &&
+multiply_qos_vectors(qos_memory_full_avg10, {System: 1.0, Podruntime: 1.0}) > 5.0 &&
+time_since_trigger > duration("5s")
+"""
+
+
+def memory_throttle_documents() -> list[dict[str, Any]]:
+    """The threshold under each container's memory limit, and Talos' OOM handler made to disregard it, on every machine.
+
+    At a container's memory limit the kernel does not wait for a page on its
+    way to the disk, so it kills a container that writes a file faster than
+    the disk takes it. The two kubelet keys have the kernel make the container
+    wait from a threshold under its limit instead (`memory.high`). That wait
+    counts as memory pressure of the whole node, on which Talos would kill
+    another pod, so the `OOMConfig` leaves that figure out (`OOM_TRIGGER`).
+
+    The documents are one workaround and go together, once a kernel no longer
+    kills such a writer. declarative/physical.md §2 ("The kubelet slows a
+    container before its memory limit") holds that reading, and everything
+    that goes with them. Kubernetes 1.37 has the gate on by itself and gives
+    the factor no default: the change that moves `versions:kubernetes` onto
+    it drops the gate and keeps the factor.
+    """
+    return [
+        {'machine': {'kubelet': {'extraConfig': {'featureGates': {'MemoryQoS': True}, 'memoryThrottlingFactor': 0.9}}}},
+        {'apiVersion': 'v1alpha1', 'kind': 'OOMConfig', 'triggerExpression': OOM_TRIGGER},
+    ]
+
+
 def installer_patch(installer: str) -> dict[str, Any]:
     """Name the node's own factory installer as the image it installs from.
 
@@ -787,6 +821,7 @@ def patches(
         installer_patch(installer),
         kubespan_document(),
         local_path_volume_document(),
+        *memory_throttle_documents(),
     ]
     if hostname is not None:
         documents.append(hostname_document(hostname))
