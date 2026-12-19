@@ -1390,7 +1390,7 @@ def _storage_key(n: int) -> str:
 def test_seal_hands_the_sealer_the_newest_generation_for_the_rows_secret_at_its_path(
     stacks: Stacks, sealer: sealing.Sealer, kubeseal: str, key_pair: KeyPair, apps: PathPulumi, vault: escrow.Vault
 ) -> None:
-    """The recovery after a rebuild: what lands is the newest escrowed key, bound to the Secret the server reads.
+    """What lands is the newest escrowed key, bound to the Secret the server reads.
 
     Two generations, so a seal of the first is caught: the second is the key
     the database is under. Opened as the controller opens the row's

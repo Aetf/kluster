@@ -353,8 +353,9 @@ owns sequencing, data movement, and teardown.
 
 These run once, from the gateway window to a verified, empty cluster.
 What of them a rebuild of the cluster runs again is
-[operations.md](../operations.md) §3.5, and the sittings that seal its
-values are [credentials.md](../credentials.md) §4.1, stages 11 and 12.
+[operations.md](../operations.md) §3.5, and the sittings that seal the
+platform's values are [credentials.md](../credentials.md) §4.1, stages
+11 and 12.
 
 1.  Manual preconditions: OCI tenancy on PAYG (home region choice is
     permanent), the homelab host-prep aconfmgr change-set (bridge,
@@ -420,19 +421,76 @@ values are [credentials.md](../credentials.md) §4.1, stages 11 and 12.
     12), after `physical` has applied `conventions.backup.BACKED_NAMESPACES`, which
     lists every namespace the waves back up, so every writer key
     exists:
-    -   **The legacy sealing key is carried by hand**, from the
+    -   **The legacy sealing keys are carried by hand**, from the
         legacy cluster's controller to the new one's, by a pipe between
-        the two clusters' API servers that writes it to no file, and the
-        controller is restarted to read it. The certificate the
-        controller serves is then confirmed to be the cluster's own,
-        since a restored key can become the one that seals. A controller
-        keeps every key it holds, so a carried key that went wrong is
-        deleted, the controller restarted, and the carry repeated, with
-        nothing already opened lost. A rebuild of
-        the cluster before the decommission takes the key with etcd, and
-        carries and confirms it again the same way (operations.md §3.5,
-        step 9). The key has no channel of its own: its last use is the
-        decommission's re-sealing, which deletes it (§4).
+        the two clusters' API servers that writes them to no file, and
+        the controller is restarted to read them.
+
+        **Rule: a legacy key is carried where its certificate starts
+        before generation 1 of `sealing/key` does, and no other is.** A
+        controller seals to, and serves, the certificate that starts
+        latest among its active keys, and the legacy controller draws a
+        key every 30 days, so its newest can start after the cluster's
+        own. Carried, that key would become the one the cluster serves.
+        The carry reads generation 1's start off the cluster and holds
+        each legacy key to it, so no date and no count is kept here:
+
+            kub() { mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" "$@"; }
+            legacy() { mise x -- kubectl --context <legacy> "$@"; }
+            label=sealedsecrets.bitnami.com/sealed-secrets-key
+            starts() { base64 -d | openssl x509 -noout -startdate -dateopt iso_8601 | sed -n 's/^notBefore=//p'; }
+            first=$(kub -n kube-system get secret sealing-key-generation-1 -o jsonpath='{.data.tls\.crt}' | starts); echo "generation 1 starts $first"
+            legacy -n kube-system get secret -l "$label=active" -o json \
+              | mise x -- jq -c '.items[] | {apiVersion: "v1", kind: "Secret", type, metadata: {name: .metadata.name, namespace: .metadata.namespace, labels: .metadata.labels}, data}' \
+              | while IFS= read -r key; do
+                    start=$(printf '%s' "$key" | mise x -- jq -r '.data["tls.crt"]' | starts)
+                    if [ -n "$start" ] && [[ "$start" < "$first" ]]; then printf '%s\n' "$key"; did=carried; else did=left; fi
+                    printf '%s %s %s\n' "$did" "$start" "$(printf '%s' "$key" | mise x -- jq -r .metadata.name)" >&2
+                done \
+              | kub apply --server-side -f -
+            if [ -n "$(kub -n kube-system get deploy sealed-secrets-controller --ignore-not-found -o name)" ]; then
+                kub -n kube-system rollout restart deploy/sealed-secrets-controller
+                kub -n kube-system rollout status deploy/sealed-secrets-controller --timeout=15m
+            fi
+
+        Each legacy key has its line, `carried` or `left`, with its
+        start and its name, and nothing else of it is printed. Where
+        generation 1 cannot be read, every key is left. Carrying a key
+        the cluster already holds changes nothing. A cluster whose
+        controller is not installed yet has none to restart: it reads
+        the keys as it starts.
+
+        **The certificate the controller serves is then confirmed to be
+        the committed one**, which every value `credentials` seals is
+        sealed to. The two fingerprints are one:
+
+            mise x -- kubeseal --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" --controller-namespace kube-system --controller-name sealed-secrets-controller --fetch-cert | openssl x509 -noout -fingerprint -sha256
+            openssl x509 -noout -fingerprint -sha256 -in src/kluster/conventions/sealing-certificate.pem
+
+        Where they differ, `credentials derived sealing-key restore`
+        ([credentials.md](../credentials.md) §4) retires whichever
+        carried key starts later than the newest generation, restarts
+        the controller and confirms the certificate itself, with nothing
+        already opened lost.
+
+        **A value sealed on the legacy cluster under a key that is left
+        is not ported as it stands.** Its ciphertext is made afresh to
+        the committed certificate, from the Secret the legacy controller
+        opened, by a pipe that writes the value to no file, and takes
+        the legacy one's place in the stack file
+        ([declarative/workloads.md](../declarative/workloads.md) §5):
+
+            legacy -n <namespace> get secret <name> -o json \
+              | mise x -- jq '{apiVersion, kind, type, metadata: (.metadata | {name, namespace}), data}' \
+              | mise x -- kubeseal --cert src/kluster/conventions/sealing-certificate.pem --scope namespace-wide \
+              | mise x -- jq .spec.encryptedData
+
+        A rebuild of the cluster before the decommission takes the
+        carried keys with etcd, and carries them again by the same
+        commands before its controller is installed
+        ([operations.md](../operations.md) §3.5, step 8). The legacy
+        keys have no channel of their own: their last use is the
+        decommission's re-sealing, which deletes them (§4).
     -   **The writer keys are sealed**, once the certificate is
         confirmed: `credentials` reads each namespace's key from
         `physical`'s state under that stack's passphrase and seals it

@@ -1550,8 +1550,8 @@ def build_parser() -> argparse.ArgumentParser:
             f'public half to `src/kluster/conventions/{derived.ETCD_DRILL_RECIPIENT_FILE.name}`, a file to commit '
             "with the stack file. The stack is opened under its passphrase's workstation slot, and nothing is "
             'read from the kit. '
-            'Re-running this is the rotation, and is the seal again after a rebuild of the cluster: the '
-            'private half cannot be read back, so each run draws a fresh identity over both halves.'
+            'Re-running this is the rotation: the private half cannot be read back, so each run draws a fresh '
+            'identity over both halves.'
         ),
     )
     _add_bundle_dir(etcd_drill_identity_generate)
@@ -1810,8 +1810,8 @@ def build_parser() -> argparse.ArgumentParser:
             description=(
                 f'Hold the {sealed_draw.sealed.stack} stack to exist, draw a fresh value, seal it with kubeseal, and '
                 f"write the ciphertext in the clear into the {sealed_draw.sealed.stack} stack's config, reading it back. "
-                'Then commit the config. Running it again is the rotation, and is the seal again after a rebuild of '
-                'the cluster: the value cannot be read back, so each run draws a fresh one.'
+                'Then commit the config. Running it again is the rotation: the value cannot be read back, so each '
+                'run draws a fresh one.'
             ),
         )
         _add_bundle_dir(drawing)
@@ -2123,8 +2123,9 @@ def build_parser() -> argparse.ArgumentParser:
                     "Open the newest generation of this row with the kit's recovery key, seal the key with "
                     'kubeseal for the Secret the Authelia server reads, bound to '
                     "its name and namespace, and write the ciphertext in the clear into the apps stack's config, "
-                    'reading it back. This is the step after a rebuild, and after a `generate` on an installation '
-                    'whose Authelia has no database yet. Refused, writing nothing, while nothing is escrowed. '
+                    'reading it back. This is the step after a `generate` on an installation whose Authelia has no '
+                    'database yet, and wherever that config holds no ciphertext of it that the cluster can open. '
+                    'Refused, writing nothing, while nothing is escrowed. '
                     'Every run writes fresh ciphertext. Then commit the config.'
                 ),
             )
@@ -2139,9 +2140,9 @@ def build_parser() -> argparse.ArgumentParser:
                     "Open the newest generation of this row with the kit's recovery key, seal the key with "
                     'kubeseal strict for the Secret it is read from in the '
                     "monitoring namespace, and write the ciphertext in the clear into the k8s-base stack's config, "
-                    'reading it back. This is the step after a rebuild of the cluster; a new key is sealed by '
-                    '`record`. Refused, writing nothing, while nothing is escrowed. Every run writes fresh '
-                    'ciphertext. Then commit the config.'
+                    'reading it back. This is the step wherever that config holds no ciphertext of it that the '
+                    'cluster can open; a new key is sealed by `record`. Refused, writing nothing, while nothing is '
+                    'escrowed. Every run writes fresh ciphertext. Then commit the config.'
                 ),
             )
             _add_bundle_dir(alerts_seal)

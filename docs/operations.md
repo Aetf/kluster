@@ -350,11 +350,10 @@ preview with `denydefaultprovider not registered`.
     after the old expiry, as a failed chain run. Replacing the cluster's
     PKI breaks both copies at once, which no expiry rule sees, so a PKI
     replacement runs the sync as a step of its own. The whole-cluster
-    rebuild (§3.5) keeps the PKI and issues the `Kubeconfig` again, so
-    it runs the sync at step 9, and the new copies ride in the pull
-    request that carries the sealing sitting's ciphertexts. In a
-    bring-up the first copy waits for the readings that need no network
-    plugin (physical/gateway-cutover.md §8.1) rather than following
+    rebuild (§3.5) keeps the PKI and the endpoint, so both copies open
+    the rebuilt cluster as they stand. In a bring-up the first copy
+    waits for the readings that need no network plugin
+    (physical/gateway-cutover.md §8.1) rather than following
     `physical`'s first `up`: the commit of both stack files is an `up`
     of `k8s-base` and `apps` (credentials.md §4.1, stage 10), and those
     readings run before Cilium exists.
@@ -1770,18 +1769,18 @@ replacement: §3.6, and §3.7 where no member is left.
     takes. Gist: the three instances are gone, by the loss or by a
     termination outside the program; a targeted refresh records that in `physical`'s
     state; one `physical up` creates the fleet, the worker and the day-1
-    chain again; then the states of `k8s-base` and `apps` are refreshed
-    and the deploy chain applies both stacks from empty. The steps below
-    are written for the deliberate run, which is the run the drill
-    takes. After an actual loss, step 3 has already happened, and the
-    drill's step 0 stops at its previews, which plan the lost instances
-    anew and cannot reach the cluster; a step named after it runs
-    only once step 0 has passed. The run after a loss waits on a mode of
-    its own
+    chain again; then the cluster is given its escrowed sealing key, the
+    states of `k8s-base` and `apps` are refreshed, and the deploy chain
+    applies both stacks from empty. The steps below are written for the
+    deliberate run, which is the run the drill takes. After an actual
+    loss, step 3 has already happened, and the drill's step 0 stops at
+    its previews, which plan the lost instances anew and cannot reach
+    the cluster; a step named after it runs only once step 0 has passed.
+    The run after a loss waits on a mode of its own
     ([Aetf/kluster-ops#903](https://github.com/Aetf/kluster-ops/issues/903)).
     After a loss, §3.7 comes first wherever a snapshot in the backup
-    bucket restores, since it keeps the objects and the sealing key this
-    procedure loses; this procedure is the recovery where none does.
+    bucket restores, since it keeps the objects this procedure loses;
+    this procedure is the recovery where none does.
 
     **What is kept.** The balancer with its listeners and backend sets;
     the network, from the VCN to the subnet; the dedicated VIP's
@@ -1817,46 +1816,58 @@ replacement: §3.6, and §3.7 where no member is left.
     the `Bootstrap` and the `Kubeconfig`, so that a fresh etcd is
     bootstrapped under the kept PKI. With etcd go every object of
     `k8s-base` and `apps`, the KubeSpan keys and node identities, which
-    no object outside the cluster names, and the sealing key, which the
-    new controller draws.
+    no object outside the cluster names, and the sealing keys in the
+    cluster, which step 8 writes again from the escrow.
 
-    **The rebuild takes the sealing sitting again**, at step 9: every
-    command credentials.md §4.1 stage 11 holds, and every one a value
-    declared since then adds. Every stack file holds a ciphertext for
-    every value its program reads, sealed to the key of the controller
-    the loss takes with it, so the rebuilt cluster declares each SealedSecret over ciphertext
-    the new controller cannot open, and whatever reads one waits for the
-    sitting. It runs `bgp seal` and never `bgp record`, which would draw
-    a new password and rewrite the gateway's BGP configuration; once
-    credentials.md §4.1 stage 12 has run, it seals every writer key with
-    the bare `credentials derived b2-writer seal`, the applications'
-    keys with the rest. It seals the etcd snapshots' read-only key,
-    `reader-etcd`, with `credentials derived b2-reader seal`, which no form of
-    `b2-writer seal` covers. Until that sitting, both metrics stores
-    wait in `Init` for the monitoring namespace's writer key. Once it has run, each of them
-    restores itself from the backup bucket before it starts
-    (storage.md §5), and the readings below hold the history to its
-    baseline.
+    **Nothing is sealed again.** Every ciphertext in the stack files that
+    `credentials` sealed is sealed to a generation of the escrowed
+    sealing key (credentials.md §2.2). Step 8 writes those generations
+    into the rebuilt cluster before the chain installs the controller,
+    and a controller reads its keys at its start, so the first one opens
+    every such value. Both metrics stores then restore themselves from
+    the backup bucket before they start (storage.md §5), under the
+    monitoring namespace's writer key, and the readings below hold the
+    history to its baseline. A ciphertext ported from the legacy cluster
+    opens under a legacy key, which step 8 carries again until the
+    decommission.
 
-    **Every backed claim and every database comes back empty**, and the
-    drill restores neither. After step 9, a claim is restored by §3.8,
-    and a database's data is recovered beside it and copied in (§3.8,
-    step 7), which gives the database back no archive.
-    Step 8's chain makes each claim and each database again, empty, and
-    the workloads start on them. Each claim's restic source and each
-    database's archive reach the backup buckets only through the
-    namespace's writer key, which step 9's sitting seals, so neither
-    copies anything until the chain that applies step 9's merge has
-    applied the key. **Every source is held, and every database's
-    `ScheduledBackup` suspended, between the end of step 8's chain and
-    that merge** (§3.8, step 1), and both are read back once the chain
-    that applies the merge has run. A source still running then copies
-    its emptied claim at once, on its first reconcile, and each such
-    copy counts toward its class's retention, the restore's deadline
-    (§3.8). Any time between the loss and that merge is a restore point
-    that selects the newest real copy, since no source holds a key
-    before it: for this run, step 3's termination, stamped in step 3's
-    transcript, `.claude/drill/step-3.log`, which the run's issue keeps.
+    **Every backed claim and every database starts from its own copy.**
+    Step 8's chain makes each of them again. A backed claim of `local`
+    restores itself from its repository as it is made
+    (cluster/storage.md §3.1), and a database whose declared origin is
+    its own archive recovers from it as its `Cluster` is made
+    (cluster/storage.md §5), up to the last segment that reached the
+    archive before the loss.
+
+    **No rebuild runs before every backed claim is of `local`.** One of
+    `local-path` comes back empty, and its source, whose writer key
+    opens from the controller's first start, would push the real copies
+    out of its repository with copies of the emptied claim (§3.8). So
+    step 0 reads the source of every backed claim, and one that still
+    copies `Direct`, as a claim of `local-path` does, stops the run
+    before anything is lost.
+
+    **How far each database's recovery came is read by hand, by §3.8's
+    `fork`**, since a recovery that stopped short reports itself nowhere
+    else. The drill names the databases and asks for the reading at step
+    9, once the chain has converged. It can be made from the moment a
+    database is healthy, and the earlier it is, the less is written
+    after it. Each reading is recorded on the run's issue. §3.8 alone
+    says what the reading means and what follows it.
+
+    What differs at a rebuild is that nothing waits for the reading. The
+    chain starts the application once its database answers, and the new
+    `ScheduledBackup` takes a base backup at once, so both can have
+    written before the reading is made.
+
+    **The chain is not held while step 9 watches it, and §3.8's hold of
+    the deploy chain starts after that.** The dispatched runs are what
+    makes the databases, so `deploy.yml` is enabled from step 8 on.
+    Where a reading calls for one of §3.8's repairs, the repair waits
+    for the run step 9 watches to end, since both write `apps`'s state,
+    and then holds the chain as §3.8 says. The hold is released, and
+    the run its release dispatches has converged, before the pass
+    readings, which hold `deploy.yml` to be enabled.
 
     **A1 capacity is the risk it takes.** It gives up, by construction,
     the hold of cluster/nodes.md §3.2, never needing more than one
@@ -1890,12 +1901,12 @@ replacement: §3.6, and §3.7 where no member is left.
     working copy is checked against the forge's `main`
     (framework/pulumi.md §3.3), because a run spans an hour and merges
     move `main` during it, and a working copy behind it is refused; the
-    termination of step 3 and the sitting of step 9 check it again as
-    they start, since a prompt or a wait stands between them and their
-    step's start. A step named after step 0 runs only once step 0 has
-    passed. Every command runs under CI's Helm environment, and every
-    `pulumi` run under its own stack's passphrase, `physical`'s for
-    `physical`. Steps 1 to 5 run in one sitting.
+    termination of step 3 checks it again as it starts, since a prompt
+    stands between it and its step's start. A step named after step 0
+    runs only once step 0 has passed. Every command runs under CI's Helm
+    environment, and every `pulumi` run under its own stack's
+    passphrase, `physical`'s for `physical`. Steps 1 to 5 run in one
+    sitting.
 
     **Its record is `.claude/drill/`** in that checkout: `run.json`,
     which holds each step's verdict and times, the baselines and what a
@@ -1906,9 +1917,12 @@ replacement: §3.6, and §3.7 where no member is left.
     summary the drill prints at the end and the transcripts are on the
     issue that records the run. Each act that is the operator's is a
     prompt: the capacity reading, the go, the termination, the peak
-    recorder, the carry of the legacy key and the pull request. A
-    `gateway-health` that cannot run from the workstation in the form of
-    physical/gateway.md §1.6 is asked for.
+    recorder, the kit's password for the sealing key, the carry of the
+    legacy keys, the word to dispatch a failed chain again, the reading
+    of each database's recovery, the homelab host's memory, and
+    `pulumi`'s own confirmations. A `gateway-health` that cannot run
+    from the workstation in the form of physical/gateway.md §1.6 is
+    asked for.
 
     **The scope** is every resource the run changes, and nothing else:
     the cloud nodes with what hangs off them, the attachment, the day-1
@@ -1940,7 +1954,6 @@ replacement: §3.6, and §3.7 where no member is left.
         `kluster.hosts` and `vip1.hosts`, each for A and AAAA;
     -   `ids`, the node volume's partition as Talos discovers it on
         `cp1` (physical/gateway-cutover.md §8.1);
-    -   `sealing`, the certificate the sealing controller serves;
     -   `metrics`, the history store read through the API server's
         service proxy: the rows it holds, the count its backup job
         compares, and the time of its earliest sample, of `node_load1`,
@@ -1996,11 +2009,22 @@ replacement: §3.6, and §3.7 where no member is left.
     `uuid` may read `null` on the boot that provisioned the volume
     (physical/gateway-cutover.md §8.1). `metrics` holds a count of rows
     and the time of its earliest sample. Each of the four outputs has a
-    value, and the certificate count is `1`. A baseline that is not
-    whole is taken again before the go, by the step run again, and the
-    go is refused until it is, because every later comparison against it
-    reads as a pass where the reading it is compared with failed the
-    same way.
+    value. A baseline that is not whole is taken again before the go, by
+    the step run again, and the go is refused until it is, because every
+    later comparison against it reads as a pass where the reading it is
+    compared with failed the same way.
+
+    **The sealing controller serves the committed certificate**, read
+    once the baselines are. Every value `credentials` seals is sealed to
+    that certificate, and step 8 gives the rebuilt cluster its key, so a
+    cluster that serves another one stops the step before anything is
+    lost. `credentials derived sealing-key restore` puts it right
+    (credentials.md §4), and the step goes on from the reading.
+
+    **Every backed claim is of `local`**, read off the sources that
+    carry the `kluster.ucw.phd/retention` label. A source that copies
+    `Direct` is a claim of `local-path`, and the step stops and names
+    it. A listing that holds no source at all is no reading.
 
     Disabling `deploy.yml` stops the chain and undoes no write already
     made, which makes it a freeze: a merge, a Renovate automerge among
@@ -2149,13 +2173,39 @@ replacement: §3.6, and §3.7 where no member is left.
     later reading of the old node to take. A read that failed counts
     nothing, and compares as a failure.
 
-    **Step 8: `k8s-base` and `apps` from empty, by a dispatched chain.**
-    `drill rebuild 8` refreshes the states of `k8s-base` and `apps`,
-    each refresh confirmed at `pulumi`'s prompt, then enables
+    **Step 8: the sealing keys, then `k8s-base` and `apps` from empty,
+    by a dispatched chain.** `drill rebuild 8` runs `credentials derived
+    sealing-key restore`, which asks for the kit's password, asks for
+    the carry of the legacy keys, refreshes the states of `k8s-base` and
+    `apps`, each refresh confirmed at `pulumi`'s prompt, then enables
     `deploy.yml` and dispatches it on `main`. It lists the dispatched
-    runs of `deploy.yml` before the dispatch, so that step 9 names the
-    run the dispatch created as the one listed after it and not before,
-    comparing no clock.
+    runs of `deploy.yml` before a dispatch, so that the run the dispatch
+    created is the one listed after it and not before, comparing no
+    clock.
+
+    The sealing key comes first because a controller reads its keys at
+    its start: one that starts beside the generations opens every value
+    `credentials` sealed, and one that starts without them draws a key
+    of its own, which opens none. A `restore` that fails dispatches
+    nothing. Run again over a controller that has started, it changes
+    nothing where the controller serves the committed certificate, and
+    otherwise writes what is missing, retires a key that starts later
+    than the newest generation, and restarts the controller
+    (credentials.md §4). So the step started over is right however far
+    the last one got.
+
+    **Until the legacy cluster's decommission, the carry of the legacy
+    sealing keys comes next**, beside `restore`, for the same reason:
+    the first controller then opens every ported ciphertext as well, and
+    no workload that reads one is waited for in vain. Each opens only
+    under a legacy key (the legacy sealing key's row in credentials.md
+    §3, and declarative/workloads.md §5), and the rebuild took the
+    carried copies with etcd. The carry is cluster/migration.md §1 item
+    5's, by hand, and the drill asks for it, or for word that the legacy
+    cluster is gone. Once it is given, the cluster holds an active
+    sealing key that is no generation of the escrowed one, and the drill
+    dispatches nothing where it holds none. The step started over asks
+    for the carry again, and one already made is answered as such.
 
     Each refresh runs under the committed kubeconfig copy, which
     authenticates, the PKI and the endpoint being kept, and drops every
@@ -2173,130 +2223,102 @@ replacement: §3.6, and §3.7 where no member is left.
     as they open it for the refreshes: step 5 issued the `Kubeconfig`
     again under the kept PKI and for the kept endpoint, and §2.5 names
     what ends a stale copy, its certificate's expiry and its authority's
-    distrust, neither of which a rebuild brings. So the sync of the new
-    copy is housekeeping, and it rides in step 9's pull request. The
-    chain runs: `plan-physical` finds no diff, and `up-k8s-base` and
-    `up-apps` are both stacks' first `up` on an empty cluster, over
-    ciphertexts the new controller cannot open, so whatever reads one
-    waits for step 9's sitting.
+    distrust, neither of which a rebuild under the kept roots brings. So
+    this step syncs no copy and needs no pull request. A rebuild that
+    replaces the roots (credentials.md §5.5) ends both copies, and there
+    the sync of §2.5 and its merge come before this step, whose
+    refreshes are the first to open the cluster with them. The chain
+    runs: `plan-physical` finds no diff, and `up-k8s-base` and `up-apps`
+    are both stacks' first `up` on an empty cluster.
 
-    **Step 9: the new controller answers, and one pull request seals.**
-    `drill rebuild 9` waits for the controller, read by three conditions
-    in order, each a condition and none a time: the dispatched run
-    exists, the one listed after step 8's dispatch and not before; the
-    controller's Deployment is created and then `Available`; and the
-    controller answers with exactly one certificate, not the baseline's.
+    **Step 9: the controller serves the escrowed key, and the chain
+    converges.** `drill rebuild 9` waits for the controller, holds the
+    certificate it serves to the committed one, watches the dispatched
+    chain to its end, and asks for the reading of each database's
+    recovery.
 
-    A dispatched run that is not listed yet is read again, by the step
-    run again, before the wait, which would otherwise wait on a chain
-    that is not running. The Deployment is the one `components/sealing`
-    installs under `conventions.SEALING_CONTROLLER` in
-    `conventions.SEALING_NAMESPACE`, where the certificate is fetched
-    from, and both waits are watches with a bound, an hour for the
-    creation and fifteen minutes for `Available`. A bound that elapses
-    is read on the dispatched run, which the drill names, for where the
-    chain stands. The certificate passes where the fetch returns exactly
-    one, and it is not the one the baseline holds. A fetch that fails
-    after `Available` is reported with its error, and the step runs
-    again; nothing retries it on a timer.
+    The wait is read by two conditions in order, each a condition and
+    neither a time: the dispatched run exists, the one listed after step
+    8's dispatch and not before; and the controller's Deployment is
+    created and then `Available`. The run is read off the forge's list,
+    for two minutes at most, before the controller is waited for, which
+    would otherwise wait on a chain that is not running. The Deployment
+    is the one `components/sealing` installs under
+    `conventions.SEALING_CONTROLLER` in `conventions.SEALING_NAMESPACE`,
+    where the certificate is fetched from, and both waits are watches
+    with a bound, an hour for the creation and fifteen minutes for
+    `Available`. A bound that elapses is read on the dispatched run,
+    which the drill names, for where the chain stands.
 
-    The sitting seals to the committed certificate and asks the cluster
-    for none (credentials.md §4), and the new controller does not hold
-    that certificate's key: it drew one of its own at its start, and
-    opens nothing the sitting seals. **So the escrowed key is restored by
-    hand, once**: `credentials derived sealing-key restore`, in a second
-    terminal, after the carry's confirmation below has passed, or the
-    word that the legacy cluster is gone is given, and before the
-    sitting's pull request merges. The drill neither runs it nor asks
-    for it. Any earlier, the controller would serve the escrowed key's
-    certificate, which is the baseline's, and the third condition and
-    the confirmation each stop the step on it. Any later, the chain
-    applies ciphertexts the controller cannot open, and step 9's gate
-    waits on what reads them. A step 9 that stops after the restore is
-    resumed with `drill rebuild` alone. Started over, by
-    `drill rebuild 9` or by a chain dispatched again with
-    `drill rebuild 8`, it stops at the third condition, and the rest of
-    the step is then read by hand.
+    **The confirmation is that the controller serves the committed
+    certificate.** It is read as soon as the controller is `Available`,
+    so a cluster that lacks the key is found ahead of the workloads that
+    wait on it. A fetch that fails is reported with its error, and the
+    step runs again; nothing retries it on a timer. Another certificate
+    stops the step, which names `credentials derived sealing-key
+    restore`: that command puts the cluster right whatever it lacks, and
+    `drill rebuild` then goes on from the reading it stopped at.
 
-    What the third condition refuses is the old controller's
-    certificate, which a misdirected kubeconfig would serve. Nothing but
-    the new controller answers on the rebuilt cluster, the old one
-    having gone with etcd. No command of the sitting needs anything the
-    chain applies after the controller, and a sitting during
-    `up-k8s-base` writes the workstation's stack files while the chain
-    reads `main`'s.
+    **The dispatched chain is read to its end.** It has converged where
+    `up-k8s-base` and `up-apps` each did, in one attempt. `up-apps`
+    waits for a workload for ten minutes and ends non-zero where the
+    restore of its claim takes longer, with nothing to undo
+    (cluster/storage.md §3.1). That end is the restore's, so the drill
+    answers it by itself: it waits until each claim that run waited for
+    is `Bound`, dispatches the chain again, and judges that run as it
+    judged the one before. Only the claims that run waited for are
+    waited for, since a claim whose workload it never came to has no pod
+    to be bound by: the apply makes a few resources at a time
+    (cluster/nodes.md §1.2) and starts none after a failure, which is
+    also why more than one further run can be needed.
 
-    **Until the legacy cluster's decommission, the carry of the legacy
-    sealing key comes next**, before anything is sealed.
-    Every ciphertext ported from the legacy cluster opens only under
-    that key (the legacy sealing key's row in credentials.md §3, and
-    declarative/workloads.md §5), and the rebuild took the carried copy
-    with etcd. The carry is cluster/migration.md §1 item 5's, by hand,
-    and the drill asks for it, or for word that the legacy cluster is gone.
-    So is its confirmation, that the certificate the controller serves
-    is the cluster's own. Here that is read once the restart's rollout
-    has finished, which the drill waits for, with a bound of fifteen
-    minutes: until then the pod that read no legacy key still serves
-    beside the new one, and `Available` holds throughout. The
-    certificate then served is the one the third condition read.
+    **The wait is an hour at most, and a restore that failed ends it.**
+    The drill reads the destination of each claim every two minutes, and
+    stops where its last mover failed, with the mover's log. A mover
+    that has not ended has no result, so one that still waits for room
+    on its node is no failure (§12.2). An hour that runs out says
+    nothing of the restore, which §12.2 reads as long or stuck, under
+    "A claim that restores itself": the step run again reads the same
+    run and waits again. After a failed mover, the step is run again
+    once the claim is `Bound`, since the destination reads `Failed`
+    until the next mover ends, and the step stops at that reading.
 
-    **A confirmation that fails stops the step before anything is
-    sealed**: the controller serves another certificate, so it would
-    seal under a key that is not the rebuilt cluster's own. A carried
-    key that went wrong is deleted, the controller restarted, and the
-    carry repeated, with nothing already opened lost
-    (cluster/migration.md §1 item 5), and the step runs again from the
-    carry.
+    **An `up-apps` that failed on anything else is not passed over.**
+    The drill reads what it failed on: each object `apps`'s state holds
+    as made and not come up, with the provider's reasons. Each must be a
+    workload the provider names an unbound claim for, and that claim one
+    that restores itself and whose `volume.kubernetes.io/selected-node`
+    names a node, since a claim whose pod is refused or not placed names
+    none and restores nothing. And they must be as many as the failed
+    resources the job's log counts, since an object the API refused
+    leaves nothing in the state.
 
-    Then, from a working copy at `main` (credentials.md §1 rule 6), the
-    sealing sitting the rebuild takes again (above): every command
-    that seals a row of `conventions.sealed.VALUES`, each once, in the
-    census's order, with the operator's terminal attached, so a command
-    that asks for a value, or for the kit's master password, asks there.
-    A command whose record takes a value piped in, as `dkim-exim record`
-    takes its PEM key from the legacy cluster, cannot take it from that
-    terminal: the drill prints the pipe the record gives and asks for a
-    file holding the value, which it names to the command, or for the
-    operator's word that the pipe ran in a terminal of their own and
-    exited 0. A row added to the census joins the next rebuild's sitting
-    by that addition alone. Then `credentials derived sync --only
-    kubeconfig` (§2.5); and one pull request committing what they wrote:
-    `Pulumi.k8s-base.yaml`, `Pulumi.apps.yaml`, and
-    `src/kluster/conventions/etcd-drill-recipient.txt`, which
-    `credentials derived etcd-drill-age-identity generate` writes beside
-    its ciphertext (credentials.md §4). It merges once its checks pass,
-    and its number is given to the drill. Its chain queues behind the
-    dispatched one in `deploy.yml`'s `deploy` concurrency group, which
-    never cancels a chain in progress, and applies the SealedSecrets.
-    Rule 6 orders a new value as declaration, ciphertext, reader. Here
-    every row is declared, and every reader is on `main` already, over
-    ciphertexts the new controller cannot open: the order of a re-seal,
-    which lets the ciphertexts and the copies land in the one pull
-    request.
+    **After any other failure, the drill says what it was and asks for
+    `again`**, as it does for a failed `up-k8s-base`. The word is given
+    once the cause is gone, and the drill then dispatches the chain and
+    judges that run. No key, carry or refresh comes before it: the
+    cluster holds the keys, and the states are what the last `up` left.
+    Where a fix merged, its own run of the chain may still be under way,
+    and the dispatched one queues behind it. Without the word the step
+    stops, and run again it asks again.
 
-    **Both chains are read to their end**: the dispatched run, and the
-    run that applied the merge, each watched until it ends. The run that
-    applied the merge is not always the merge's own. The `deploy`
-    concurrency group keeps one run pending behind the one in progress,
-    and a later push to `main`, a Renovate automerge among them,
-    replaces the pending one, which then ends cancelled. Every later
-    push run on `main` checks out a commit that holds the merge, so the
-    run read is the first push run from the merge's own on that did not
-    end cancelled.
+    **Each database's recovery is then read**, as above: the drill names
+    the databases and goes on once the operator has read `fork` for
+    each.
 
-    Once its merge has applied `k8s-base`, step 9's gate is read on the
-    rebuilt cluster: every node `Ready` and none reporting
-    `DiskPressure`, no `kube-proxy` DaemonSet, the sealing certificate
-    answering, and the homelab host's available memory read with the
+    Step 9's gate is then read on the rebuilt cluster: every node
+    `Ready` and none reporting `DiskPressure`, no `kube-proxy`
+    DaemonSet, and the homelab host's available memory read with the
     worker running, since the worker grows into its 32 GiB as the
-    scheduler places the platform's pods. Both stores leave `Init`, and `metrics`
-    reads the baseline's earliest sample and at least the baseline's
-    rows. Then the peak recorder is stopped with Ctrl-C, and the drill
-    imports what it recorded into the history store, which prints the
-    lines written for each control plane (§8.5). The import refuses
-    while vmagent still holds what it queued for the stores while they
-    waited in `Init`, and the step runs it again once that has drained.
-    Then the pass readings, which the drill takes after step 9.
+    scheduler places the platform's pods. Both stores leave `Init`, and
+    `metrics` reads the baseline's earliest sample and at least the
+    baseline's rows. Then the peak recorder is stopped with Ctrl-C, and
+    the drill imports what it recorded into the history store, which
+    prints the lines written for each control plane (§8.5). The import
+    refuses while vmagent still holds what it queued for the stores
+    while they waited in `Init`, and the step runs it again once that
+    has drained. Then the pass readings, which the drill takes after
+    step 9.
 
     **It passes when each of these holds:**
 
@@ -2305,17 +2327,16 @@ replacement: §3.6, and §3.7 where no member is left.
         step 6's readings hold.
     2.  Step 7's readings hold, its comparison of the volume's `ids`
         with the baseline passing.
-    3.  Step 9's gate holds on the rebuilt cluster; in each of
-        the two chains, the one step 8 dispatched and the one that
-        applied step 9's merge, `up-k8s-base` and `up-apps` converged in
-        one run each; and no node reports `DiskPressure` through any of
-        them.
+    3.  Step 9's gate holds on the rebuilt cluster, whose controller
+        serves the committed certificate; in the chain dispatched last,
+        `up-k8s-base` and `up-apps` converged in one run; and no node
+        reports `DiskPressure` through it.
     4.  **Nothing outside changed:**
         -   `gateway-health --state` is clean at step 0, after step 3
             and after step 9;
         -   `physical`'s refreshed preview is clean, the gateway, the
             overlay's members, routes, rules and DNS, and the backup
-            bucket included, and `outside` equals the baseline;
+            buckets included, and `outside` equals the baseline;
         -   `dns`'s refreshed preview plans no change, the four outputs
             equal their baseline, and `anchors` reads what its baseline
             holds;
@@ -2326,6 +2347,9 @@ replacement: §3.6, and §3.7 where no member is left.
         rows only over a read that succeeded, so a failed read gives no
         reading at all rather than a count of zero, at step 0 as here.
     6.  `deploy.yml` is enabled again, and `.claude/drill/` is deleted.
+    7.  How far the recovery came has been read for every database at
+        step 9, and the steps §3.8 gives after that reading are done, or
+        stand on the run's issue.
 
     The drill reads `DiskPressure` at step 9's gate and once more among
     the pass readings, and before it deletes its record it says what is
@@ -2349,22 +2373,19 @@ replacement: §3.6, and §3.7 where no member is left.
     run already replaced them; §3.2 covers a worker left half-built.
 
     From step 8 on, `deploy.yml` is enabled. A dispatched chain that
-    fails leaves what its jobs applied, which the stacks' states record,
-    and nothing sealed. It is fixed forward in a pull request, whose
-    merge runs the chain, or, where the cause lay outside the
-    repository, dispatched again by `drill rebuild 8`, so that step 9
-    names the new run alone. A chain that fails before `up-k8s-base` has
-    installed the controller leaves step 9's wait to run to its bound,
-    and the step runs again behind the next chain's run. A sitting that
-    stops partway has written the workstation's stack files and nothing
-    the cluster reads: the step resumes at the command it stopped at,
-    which runs again with those after it, each writing a fresh
-    ciphertext. The DNS-01 token's certificate is read, not minted
-    again: a token that does not work fails at the challenge, before
-    anything reaches the certificate authority, and cert-manager goes on
-    retrying by itself; `mise x -- kubectl describe challenge`, from the
-    root of the checkout, says why. Any other failure is fixed forward
-    in a pull request.
+    fails leaves what its jobs applied, which the stacks' states record.
+    It is fixed forward in a pull request, or the cause is outside the
+    repository, and step 9 dispatches the chain again on the word. A
+    chain that fails before `up-k8s-base` has installed the controller
+    leaves step 9's wait to run to its bound, and the step runs again
+    behind the next chain's run: the merge's own, or that of `drill
+    rebuild 8` where nothing is merged. The DNS-01 token's certificate
+    is read, not minted again: a token that does not work fails at the
+    challenge, before anything reaches the certificate authority, and
+    cert-manager goes on retrying by itself; `mise x -- kubectl describe
+    challenge`, from the root of the checkout, says why. Any other
+    failure is fixed forward in a pull request. A cluster that lost its
+    etcd again needs step 8 from its start.
 
     **Not established, and read by the first run that meets it:**
 
@@ -2957,11 +2978,10 @@ replacement: §3.6, and §3.7 where no member is left.
     **A claim of `local`, made again.** Nothing is held and nothing is
     stopped: no copy can be taken of a claim that is not bound, and the
     restore follows the workload's pod, so a workload at zero is not
-    restored. At §3.5, step 8's chain makes every claim. Each restore
-    fails and is tried again, and the chain's `up-apps` ends non-zero at
-    each workload that waits for one, until the chain that applies step
-    9's merge gives the movers a key; only the reading and the judgment
-    below are left.
+    restored. At §3.5, step 8's chain makes every claim, whose restore
+    reads the bucket under the namespace's writer key, open from the
+    controller's first start; only the reading and the judgment below
+    are left.
 
     -   **The making.** Deleting the claim deletes everything written to
         it since the copy it will start from, so it is run only on a
@@ -3553,19 +3573,10 @@ replacement: §3.6, and §3.7 where no member is left.
         Each `Direct` source's row reads `true`; `<none>` is one not held.
         The program does not declare the field.
 
-        At §3.5 the hold goes on between the end of step 8's chain and
-        the merge of step 9's pull request, while nothing can reach the
-        bucket, and the read is taken again once the chain that
-        applies that merge has run. After a node's loss it goes on
-        before step 3. The restore point of step 5 is any time after the
-        newest real copy and before the first copy of the emptied claim.
-        After a node's loss it is the source's `.status.lastSyncTime`,
-        read here, the end of its last run before the hold. At §3.5 it
-        is any time between the loss and the merge of step 9's pull
-        request, since no source holds a key before that merge: for the
-        deliberate run, step 3's termination, stamped in step 3's
-        transcript, `.claude/drill/step-3.log`, which the run's issue
-        keeps.
+        The hold goes on before step 3. The restore point of step 5 is
+        any time after the newest real copy and before the first copy of
+        the emptied claim: the source's `.status.lastSyncTime`, read
+        here, the end of its last run before the hold.
     2.  **The workload stops.** This names each pod that mounts the
         claim and its owner, and its last line counts them:
 
@@ -3582,8 +3593,7 @@ replacement: §3.6, and §3.7 where no member is left.
         orders the pods to stop, and a pod can still write its shutdown
         inside its grace period (cluster/storage.md §3.1). Nothing is
         restored while a pod mounts the claim.
-    3.  **The claim is made again**, after a node's loss alone: at §3.5
-        step 8's chain has made every claim anew.
+    3.  **The claim is made again.**
 
             U=($(mise x uv -- uv run ci-stack apps stack export | mise x -- jq -r --arg n <namespace> --arg c <claim> '.deployment.resources[] | select(.type == "kubernetes:core/v1:PersistentVolumeClaim" and .outputs.metadata.namespace == $n and .outputs.metadata.name == $c) | .urn'))
             printf '%s\n' "${U[@]}"
@@ -3611,13 +3621,12 @@ replacement: §3.6, and §3.7 where no member is left.
             kub -n <namespace> get pvc <claim> -o jsonpath='{.metadata.creationTimestamp}'
 
         The first read is step 2's, taken again after step 3's chain,
-        and the destination of step 5 is applied only once it ends in
-        `0 pods`. The second is later than the loss, which makes the
-        claim one made again: by step 8's chain at §3.5, by step 3 after
-        a node's loss. A claim made before the loss is a live claim,
-        whose data the restore would overwrite, and nothing is applied
-        to it. Claim names repeat across namespaces, so the namespace is
-        part of the reading.
+        and the destination of step 5 is applied only once it ends in `0
+        pods`. The second is later than the loss, which makes the claim
+        the one step 3 made. A claim made before the loss is a live
+        claim, whose data the restore would overwrite, and nothing is
+        applied to it. Claim names repeat across namespaces, so the
+        namespace is part of the reading.
     5.  **The restore**, into the claim made again, with no pod
         mounting it. `previous` is `0`, and step 6 raises it where the
         application does not open the copy:
@@ -3716,10 +3725,8 @@ replacement: §3.6, and §3.7 where no member is left.
 
             kub -n <namespace> patch replicationsource <claim> --type merge -p '{"spec":{"paused":false}}'
 
-        A source resumed with a sync pending runs it at once: always at
-        §3.5, where the source is new, and after a node's loss where its
-        schedule came due while it was held; otherwise it runs on its
-        class's schedule. Done when the source's
+        A source whose schedule came due while it was held runs at once,
+        and any other on its class's schedule. Done when the source's
         `.status.latestMoverStatus.logs`, from a run after the restore,
         holds `snapshot <id> saved`, so that its newest copy is one of
         the restored data, its `processed` line reads the restored size,
@@ -4564,12 +4571,12 @@ behind, and a rebuild would restore it only as far as its last success
    a longer period.
 4. **A pod that never started.** It waits on what it mounts or reads:
    the writer key's Secret, `writer-vm-monitoring`, which a SealedSecret
-   the controller cannot open never creates, and which the sealing
-   sitting of credentials.md §4.1 stage 11 seals again after a rebuild
-   (§3.5); the stores' keys, `vmsingle-auth-keys`,
-   which the program declares beside the stores; or the scripts'
-   `ConfigMap`, `metrics-backup-shell`. `mise x -- kubectl -n
-   monitoring describe pod` names which.
+   the controller cannot open never creates, which `credentials derived
+   sealing-key restore` answers where the cluster lacks the escrowed key
+   (credentials.md §4); the stores' keys, `vmsingle-auth-keys`, which
+   the program declares beside the stores; or the scripts' `ConfigMap`,
+   `metrics-backup-shell`. `mise x -- kubectl -n monitoring describe
+   pod` names which.
 5. **The store did not answer.** The snapshot is taken through the
    store's Service, by the run's `snapshot-create` container, and the
    history store's rows are read there first, by its `backup-check`, so
@@ -4700,9 +4707,8 @@ one-minute data for seven days.
    log ends in names which.
 4. **A pod that never started.** It waits on what it mounts: the key's
    Secret, `oci-metrics`, which a SealedSecret the controller cannot
-   open never creates, and which the sealing sitting of credentials.md
-   §4.1 stage 11 mints and seals again after a rebuild; or
-   the `ConfigMap`, `oci-metrics-pull`.
+   open never creates, as step 4 of §6.2 says; or the `ConfigMap`,
+   `oci-metrics-pull`.
    `mise x -- kubectl -n monitoring describe pod` names which.
 5. **OCI refused the key** (`NotAuthenticated`, a 401). The key the
    cluster holds is not one the reader's user carries: re-running
@@ -4929,15 +4935,15 @@ nothing from the ones that failed.
    the Secret `etcd-snapshot`, which Talos writes for the
    `ServiceAccount` of that name; or the writer key's Secret,
    `writer-etcd`, which a SealedSecret the controller cannot open never
-   creates, and which the sealing sitting of credentials.md §4.1 stage
-   11 seals, and seals again after a rebuild
-   (§3.5), with `credentials derived b2-writer seal --only writer-etcd`.
-   `mise x -- kubectl -n etcd-backup describe pod` names which. The
-   same sitting seals the snapshots' read-only key, `reader-etcd`, again
-   with `credentials derived b2-reader seal`; the snapshot does not read
-   that one, so it is never what holds the pod back. Talos writes the
-   Secret `etcd-snapshot` only for the role and the namespace the control
-   planes' machine configuration grants (`conventions.ETCD_SNAPSHOT_GRANT`,
+   creates: one a cluster without the escrowed key cannot open is
+   answered by `credentials derived sealing-key restore` (credentials.md
+   §4), and any other by a fresh seal, `credentials derived b2-writer
+   seal --only writer-etcd`. `mise x -- kubectl -n etcd-backup describe
+   pod` names which. The snapshots' read-only key, `reader-etcd`, is
+   never what holds the pod back, since the snapshot does not read it.
+   Talos writes the Secret `etcd-snapshot` only for the role and the
+   namespace the control planes' machine configuration grants
+   (`conventions.ETCD_SNAPSHOT_GRANT`,
    [declarative/physical.md](declarative/physical.md) §2), so a
    `ServiceAccount` that stands with no Secret beside it is outside the
    grant: a `physical` apply puts the grant back.
@@ -5060,12 +5066,13 @@ restore.
    `etcd-drill`, each of which a SealedSecret the controller cannot open
    never creates, or the scripts' `ConfigMap`,
    `etcd-restore-verify-shell`; or an image that does not pull.
-   `mise x -- kubectl -n etcd-backup describe pod` names which. The
-   sealing sitting of credentials.md §4.1 stage 11 seals
-   both, and seals them again after a rebuild (§3.5): the key with
-   `credentials derived b2-reader seal`, the identity with
-   `credentials derived etcd-drill-age-identity generate`, which draws a
-   new identity and writes its recipient, the two committed together.
+   `mise x -- kubectl -n etcd-backup describe pod` names which. Where
+   the cluster lacks the escrowed key, `credentials derived sealing-key
+   restore` opens both (credentials.md §4). A ciphertext that does not
+   open under that key is sealed again: the reader key with `credentials
+   derived b2-reader seal`, the identity with `credentials derived
+   etcd-drill-age-identity generate`, which draws a new identity and
+   writes its recipient, the two committed together.
 4. **A refused key.** `FAILED list` above an `rclone` line naming
    `InvalidAccessKeyId` or `SignatureDoesNotMatch` is B2 refusing the
    reader key: a key the cluster holds that differs from what `physical`

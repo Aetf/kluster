@@ -1191,11 +1191,11 @@ ROWS: dict[str, Row] = {
         # The escrow copy is the permanent store, as the other App keys' is,
         # and the deliveries are two, one per consumer. The issue receiver is
         # in the cluster, so the key is sealed for it: `record` seals the key
-        # it escrows in the same run, and `seal` seals the newest generation
-        # again after a rebuild; never `sync`, since a seal is a delivery, not
-        # a copy. The alert producer is a workflow of `kluster`, so the key is
-        # that repository's secret too, which `derived sync --only
-        # github-alerts-key` recovers from the escrow and pushes.
+        # it escrows in the same run, and `seal` seals the newest generation;
+        # never `sync`, since a seal is a delivery, not a copy. The alert
+        # producer is a workflow of `kluster`, so the key is that repository's
+        # secret too, which `derived sync --only github-alerts-key` recovers
+        # from the escrow and pushes.
         SealedSecret(conventions.sealed.GITHUB_ALERTS_KEY),
         Slot(repository=conventions.forge.DEPLOYMENT.full_name, name=ALERTS_APP_KEY),
     ),

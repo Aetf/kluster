@@ -34,10 +34,10 @@ from mock_monitor import declaring
 from physical_installation import install
 
 from kluster import conventions
-from kluster.conventions import schedule, sealed
+from kluster.conventions import schedule
 from kluster.lib import workstation
 from kluster.scripts import manual_run
-from kluster.scripts.credentials import devices, oci_recovery
+from kluster.scripts.credentials import oci_recovery, sealing
 from kluster.scripts.drill import capacity, chain, cli, readings, record, scope, steps, tools
 from kluster.scripts.drill.readings import NoReading
 from kluster.scripts.drill.record import Verdict
@@ -62,8 +62,7 @@ BASE = {
 #: What the stand-in prints under `--show-secrets` and nowhere else.
 SECRET = 'a-value-only-show-secrets-prints'
 
-OLD_CERTIFICATE = '-----BEGIN CERTIFICATE-----\nold\n-----END CERTIFICATE-----\n'
-NEW_CERTIFICATE = '-----BEGIN CERTIFICATE-----\nnew\n-----END CERTIFICATE-----\n'
+COMMITTED_CERTIFICATE = conventions.SEALING_CERTIFICATE.read_text()
 
 NODES = {'cp1': '10.20.0.11', 'cp2': '10.20.0.12', 'cp3': '10.20.0.13'}
 VOLUME = next(iter(conventions.NODE_VOLUMES))
@@ -231,6 +230,18 @@ def _discovered(uuid: str | None, partition_uuid: str | None, *, label: str = f'
     return '\n'.join(json.dumps({'node': '10.20.0.11', 'spec': each}, indent=2) for each in (other, spec))
 
 
+def _sources(copy_methods: dict[str, str]) -> str:
+    """The backed claims' sources, by `<namespace>/<name>`, as `kubectl get -o json` lists them."""
+    items = [
+        {
+            'metadata': dict(zip(('namespace', 'name'), key.split('/'), strict=True)),
+            'spec': {'restic': {'copyMethod': how}},
+        }
+        for key, how in copy_methods.items()
+    ]
+    return json.dumps({'items': items})
+
+
 def estate() -> Estate:
     """The estate as a rebuild meets it: every read answers whole, every write succeeds."""
     stand = Estate()
@@ -250,7 +261,7 @@ def estate() -> Estate:
     for (name, kind), printed in anchors.items():
         stand.answer('doggo', '--short', name, kind, reply=done(printed))
     stand.answer('talosctl', 'get', 'discoveredvolumes', reply=done(_discovered('fs-uuid', 'gpt-guid')))
-    stand.answer('kubeseal', reply=done(OLD_CERTIFICATE))
+    stand.answer('kubeseal', reply=done(COMMITTED_CERTIFICATE))
     stand.answer('kubectl', reply=done())
     stand.answer(
         'kubectl',
@@ -266,6 +277,7 @@ def estate() -> Estate:
         cluster.history(readings.EARLIEST_QUERY),
         reply=done('{"data":{"result":[{"value":[0,"1700000000"]}]}}'),
     )
+    stand.answer('kubectl', 'get', 'replicationsource', reply=done(_sources({'apps/one': 'Clone'})))
     stand.answer('kubectl', 'get', 'jobs', reply=stand.jobs.listed)
     stand.answer('kubectl', 'get', 'job', '-o', 'json', reply=stand.jobs.get)
     stand.answer('kubectl', 'get', 'job', steps.DRILL_BACKUP_JOB, '-o', 'jsonpath={.status.succeeded}', reply=done('1'))
@@ -310,6 +322,7 @@ class Drill:
 
     def configure(self, context: steps.Context) -> None:
         context.clock = lambda: NOW
+        context.pause = lambda _: None
         context.kubeconfig = self.checkout / 'home' / 'kubeconfig'
         context.talosconfig = self.checkout / 'home' / 'talosconfig'
 
@@ -361,7 +374,6 @@ def drill(tmp_path: Path) -> Drill:
 def _whole_baselines(drill: Drill) -> None:
     drill.kept(readings.PROTECTED, frozenset({PROTECTED_URN}))
     drill.kept(readings.OUTSIDE, 'digest')
-    drill.kept(readings.SEALING, OLD_CERTIFICATE)
     drill.kept(readings.METRICS, readings.Metrics(rows=120, earliest='1700000000'))
 
 
@@ -510,8 +522,6 @@ NOT_WHOLE: dict[str, tuple[tuple[str, ...], Reply]] = {
         ('pulumi', 'stack', 'output', 'node_private_ips', '--json'),
         done(json.dumps(dict.fromkeys(NODES, 'not an address'))),
     ),
-    'sealing: two certificates': (('kubeseal',), done(OLD_CERTIFICATE + NEW_CERTIFICATE)),
-    'sealing: a fetch that failed': (('kubeseal',), _no_answer),
     'metrics: a read that failed, so no rows': (('kubectl', 'get', '--raw', cluster.history('/metrics')), _no_answer),
     'metrics: no earliest sample': (
         ('kubectl', 'get', '--raw', cluster.history(readings.EARLIEST_QUERY)),
@@ -842,24 +852,34 @@ def test_a_control_plane_the_etcd_item_did_not_read_is_no_reading(drill: Drill, 
 
 
 # --------------------------------------------------------------------------
-# Steps 8 and 9: the dispatched chain, the controller, the sitting.
+# Steps 8 and 9: the sealing key, the dispatched chain, the controller.
 # --------------------------------------------------------------------------
 
 
-def _run_row(
-    run_id: int, *, head: str = 'h', conclusion: str = 'success', event: str = 'workflow_dispatch'
-) -> dict[str, Any]:
-    return {
-        'databaseId': run_id,
-        'url': f'https://forge.invalid/runs/{run_id}',
-        'headSha': head,
-        'status': 'completed',
-        'conclusion': conclusion,
-        'event': event,
+def _run_row(run_id: int) -> dict[str, Any]:
+    return {'databaseId': run_id, 'url': f'https://forge.invalid/runs/{run_id}'}
+
+
+#: What the carry's question holds, and no other.
+CARRY = 'carry its sealing keys'
+
+#: When every run's `up-apps` started, and a time before and one after it.
+EARLIER, STARTED, LATER = '2026-01-02T03:00:00Z', '2026-01-02T04:00:00Z', '2026-01-02T04:15:00.123456789Z'
+
+
+def _viewed(**conclusions: str) -> Completed:
+    """A run's view: the applying jobs `conclusions` name, with `_` for the hyphen, and success for the rest."""
+    ended = dict.fromkeys(chain.APPLYING_JOBS, 'success') | {
+        job.replace('_', '-'): conclusion for job, conclusion in conclusions.items()
     }
+    jobs = [{'name': job, 'conclusion': conclusion, 'startedAt': STARTED} for job, conclusion in ended.items()]
+    return done(json.dumps({'attempt': 1, 'conclusion': 'failure' if conclusions else 'success', 'jobs': jobs}))
 
 
-MERGE = 'merge-commit-sha'
+def _schedules(*keys: str) -> str:
+    return json.dumps(
+        {'items': [{'metadata': dict(zip(('namespace', 'name'), key.split('/'), strict=True))} for key in keys]}
+    )
 
 
 def _step_9_estate(drill: Drill) -> None:
@@ -871,40 +891,17 @@ def _step_9_estate(drill: Drill) -> None:
     stand.answer(
         'gh', 'run', 'list', '--event', 'workflow_dispatch', reply=done(json.dumps([_run_row(1), _run_row(2)]))
     )
-    stand.answer(
-        'gh', 'run', 'list', '--event', 'push', reply=done(json.dumps([_run_row(5, head=MERGE, event='push')]))
-    )
-    stand.answer(
-        'gh',
-        'run',
-        'view',
-        reply=done(
-            json.dumps(
-                {
-                    'attempt': 1,
-                    'conclusion': 'success',
-                    'jobs': [{'name': job, 'conclusion': 'success'} for job in chain.APPLYING_JOBS],
-                }
-            )
-        ),
-    )
-    stand.answer('gh', 'pr', 'view', reply=done(json.dumps({'state': 'MERGED', 'mergeCommit': {'oid': MERGE}})))
-    stand.answer('kubeseal', reply=done(NEW_CERTIFICATE))
+    stand.answer('gh', 'run', 'view', reply=_viewed())
+    stand.answer('kubectl', 'get', 'scheduledbackup', reply=done(_schedules('apps/db')))
     nodes = [
         {'metadata': {'name': name}, 'status': {'conditions': [{'type': 'Ready', 'status': 'True'}]}}
         for name in conventions.ALL_NODES
     ]
     stand.answer('kubectl', 'get', 'nodes', '-o', 'json', reply=done(json.dumps({'items': nodes})))
     stand.answer('kubectl', 'get', 'daemonset', 'kube-proxy', reply=done(exit=1, err='Error from server (NotFound)'))
-    key = drill.checkout / 'home' / 'piped.pem'
-    key.parent.mkdir(parents=True, exist_ok=True)
-    _ = key.write_text('a piped value\n')
-    piped = sum(len(steps.piped(command)) for command in steps.sitting())
     drill.person.answers.update(
         {
-            'piped in': [str(key)] * piped,
-            'carry the legacy': [steps.DECOMMISSIONED],
-            'type its number': ['42'],
+            '`fork`': [steps.READ],
             'available memory': ['9 GiB'],
             'peak recorder': [''],
         }
@@ -913,7 +910,7 @@ def _step_9_estate(drill: Drill) -> None:
 
 def test_a_dispatched_run_is_the_one_listed_after_the_dispatch_and_not_before() -> None:
     before = [1, 2]
-    after = [chain.Run(number, f'u{number}', 'h', 'queued', '', 'workflow_dispatch') for number in (1, 2, 7)]
+    after = [chain.Run(number, f'u{number}') for number in (1, 2, 7)]
 
     assert chain.created(before, after) == after[2]
     assert chain.created(before, after[:2]) is None
@@ -921,113 +918,286 @@ def test_a_dispatched_run_is_the_one_listed_after_the_dispatch_and_not_before() 
         _ = chain.created([1], after)
 
 
-APPLIED_CASES: dict[str, tuple[list[dict[str, Any]], int | None]] = {
-    "the merge's own run": ([_run_row(5, head=MERGE, event='push'), _run_row(6, event='push')], 5),
-    "the run that replaced the merge's pending one": (
-        [
-            _run_row(4, event='push'),
-            _run_row(5, head=MERGE, conclusion='cancelled', event='push'),
-            _run_row(6, head='renovate', event='push'),
-        ],
-        6,
+def test_no_chain_is_dispatched_over_a_cluster_that_was_not_given_the_sealing_key(drill: Drill) -> None:
+    drill.passed('0', '1', '2', '3', '4', '5', '6', '7')
+    drill.stand.answer(*steps.RESTORE, reply=done(exit=1))
+
+    assert drill.run() == cli.STOPPED
+
+    assert [call.argv for call in drill.stand.calls] == [steps.RESTORE]
+
+
+def _step_8_estate(drill: Drill, *, keys: Completed) -> None:
+    """Steps 0 to 7 passed, and the active sealing keys in the cluster listed as `keys`."""
+    drill.passed('0', '1', '2', '3', '4', '5', '6', '7')
+    drill.stand.answer('gh', 'run', 'list', reply=done(json.dumps([_run_row(1)])))
+    drill.stand.answer('kubectl', 'get', 'secrets', reply=keys)
+    drill.person.answers[CARRY] = [steps.CARRIED]
+
+
+OWN_KEYS = ''.join(f'secret/{sealing.key_secret_name(generation)}\n' for generation in (1, 2))
+
+
+def test_a_carry_that_left_a_legacy_key_goes_on_to_the_dispatch(drill: Drill) -> None:
+    _step_8_estate(drill, keys=done(f'{OWN_KEYS}secret/sealed-secrets-keyabcde\n'))
+
+    assert drill.run('8') == cli.DONE
+
+    assert drill.stand.ran('gh', 'workflow', 'run', chain.WORKFLOW)
+
+
+@pytest.mark.parametrize(
+    ('keys', 'verdict'),
+    [(done(OWN_KEYS), Verdict.FAIL), (done(exit=1, err='connection refused'), Verdict.NO_READING)],
+)
+def test_a_carry_that_left_no_legacy_key_dispatches_nothing(drill: Drill, keys: Completed, verdict: Verdict) -> None:
+    _step_8_estate(drill, keys=keys)
+
+    assert drill.run('8') == cli.STOPPED
+
+    assert drill.record().verdict('8') is verdict
+    assert drill.stand.ran('pulumi', 'refresh') == []
+    assert drill.stand.ran('gh', 'workflow') == []
+
+
+def _watched(drill: Drill) -> list[str]:
+    return [call.argv[3] for call in drill.stand.ran('gh', 'run', 'watch')]
+
+
+def test_a_whole_step_9_waits_for_the_dispatched_chain(drill: Drill) -> None:
+    _step_9_estate(drill)
+
+    assert drill.run('9') == cli.DONE
+
+    assert _watched(drill) == ['2']
+
+
+def test_the_dispatched_run_is_waited_for_until_the_forge_lists_it(drill: Drill) -> None:
+    _step_9_estate(drill)
+    listings = iter([[_run_row(1)], [_run_row(1)], [_run_row(1), _run_row(2)]])
+    drill.stand.answer('gh', 'run', 'list', reply=lambda _: done(json.dumps(next(listings))))
+
+    assert drill.run('9') == cli.DONE
+
+    assert _watched(drill) == ['2']
+
+
+@pytest.mark.parametrize(('step', 'next_question'), [('0', 'Type `go`'), (steps.STEP_9, '`fork`')])
+def test_a_controller_serving_another_certificate_than_the_committed_one_stops_the_step(
+    drill: Drill, step: str, next_question: str
+) -> None:
+    if step == steps.STEP_9:
+        _step_9_estate(drill)
+    drill.stand.answer('kubeseal', reply=done(sealing.draw_key()))
+
+    assert drill.run(step) == cli.STOPPED
+
+    assert not any(next_question in question for question in drill.person.asked)
+
+
+def test_a_backed_claim_of_local_path_stops_the_rebuild_before_the_go(drill: Drill) -> None:
+    drill.stand.answer(
+        'kubectl', 'get', 'replicationsource', reply=done(_sources({'apps/one': 'Clone', 'apps/two': 'Direct'}))
+    )
+
+    assert drill.run('0') == cli.STOPPED
+
+    assert drill.record().verdict('0') is Verdict.FAIL
+    assert any('apps/two' in line and 'apps/one' not in line for line in drill.said)
+    assert not any('Type `go`' in question for question in drill.person.asked)
+
+
+# --------------------------------------------------------------------------
+# A chain that ended while a claim still restored.
+# --------------------------------------------------------------------------
+
+
+def _failed_on(name: str, *reasons: str, modified: str = LATER) -> dict[str, Any]:
+    """An object of `apps`'s state that did not come up, as the provider records it."""
+    return {
+        'type': 'kubernetes:apps/v1:Deployment',
+        'id': f'apps/{name}',
+        'modified': modified,
+        'initErrors': [f"'{name}' timed out waiting to be Ready", *reasons],
+    }
+
+
+def _unbound(*claims: str) -> str:
+    return f'Failed to bind PersistentVolumeClaim(s): "{",".join(claims)}"'
+
+
+@dataclass
+class Chain:
+    """The forge's dispatched runs and `apps`'s state: each dispatch lists the next run, which ends as `ends` says."""
+
+    stand: Estate
+    #: How each dispatched run's `up-apps` ends, the first one's from step 8.
+    ends: list[str]
+    #: What `apps`'s state holds once a failed run has ended, and how many resources its log counts as failed.
+    resources: list[dict[str, Any]]
+    errored: int | None = 1
+    #: The node the scheduler chose for the pod of `one`, the claim that restores itself.
+    node: str | None = 'cp1'
+
+    def install(self) -> None:
+        self.stand.answer('gh', 'run', 'list', reply=lambda _: done(json.dumps(self._listed())))
+        self.stand.answer('gh', 'run', 'view', reply=self._view)
+        summary = '' if self.errored is None else f'up-apps Up 2026 <{{%fg 1%}}>{self.errored} errored<{{%reset%}}>\n'
+        self.stand.answer('gh', 'run', 'view', '--log-failed', reply=done(f'45 unchanged\n{summary}'))
+        self.stand.answer(
+            *('pulumi', 'stack', 'export', '--stack', steps.APPS),
+            reply=done(json.dumps({'deployment': {'resources': self.resources}})),
+        )
+        source = {'dataSourceRef': {'kind': 'ReplicationDestination', 'name': 'one'}}
+        chosen = {steps.SELECTED_NODE: self.node} if self.node is not None else {}
+        claims = [
+            {'metadata': {'namespace': 'apps', 'name': 'one', 'annotations': chosen}, 'spec': source},
+            {'metadata': {'namespace': 'apps', 'name': 'plain', 'annotations': chosen}, 'spec': {}},
+        ]
+        self.stand.answer('kubectl', 'get', 'persistentvolumeclaims', reply=done(json.dumps({'items': claims})))
+
+    def dispatched(self) -> int:
+        return len(self.stand.ran('gh', 'workflow', 'run', chain.WORKFLOW))
+
+    def _listed(self) -> list[dict[str, Any]]:
+        return [_run_row(run) for run in range(1, self.dispatched() + 3)]
+
+    def _view(self, argv: tuple[str, ...]) -> Completed:
+        return _viewed(up_apps=end) if (end := self.ends[int(argv[3]) - 2]) != 'success' else _viewed()
+
+
+def test_a_chain_that_outran_a_restore_is_dispatched_again_once_the_claim_is_bound(drill: Drill) -> None:
+    """The further run is judged as the first was, and asks for no key, carry or refresh."""
+    _step_9_estate(drill)
+    runs = Chain(drill.stand, ['failure', 'failure', 'success'], [_failed_on('web', _unbound('one'))])
+    runs.install()
+
+    assert drill.run('9') == cli.DONE
+
+    assert _watched(drill) == ['2', '3', '4']
+    words = [call.argv for call in drill.stand.calls]
+    bound = [index for index, argv in enumerate(words) if 'pvc/one' in argv and 'wait' in argv]
+    again = [index for index, argv in enumerate(words) if argv[:3] == ('gh', 'workflow', 'run')]
+    assert len(bound) == len(again) == 2
+    assert all(before < after for before, after in zip(bound, again, strict=True))
+    assert drill.stand.ran('credentials') == []
+    assert drill.stand.ran('pulumi', 'refresh') == []
+
+
+OTHER_CAUSES: dict[str, tuple[list[dict[str, Any]], int | None]] = {
+    'a workload whose claims were bound': ([_failed_on('web', 'Minimum number of live Pods was not attained')], 1),
+    'a claim that restores nothing': ([_failed_on('web', _unbound('plain'))], 1),
+    'a resource the API refused beside one that waited': ([_failed_on('web', _unbound('one'))], 2),
+    'a program that failed': ([], None),
+    'a refused resource, beside one an earlier run left waiting': (
+        [_failed_on('web', _unbound('one'), modified=EARLIER)],
+        1,
     ),
-    "no run of the merge's yet": ([_run_row(4, event='push')], None),
 }
 
 
-@pytest.mark.parametrize('case', list(APPLIED_CASES))
-def test_pass_condition_3_reads_the_run_that_applied_the_merge(case: str) -> None:
-    listed, applied = APPLIED_CASES[case]
-
-    found = chain.applied(MERGE, chain.runs(listed))
-
-    assert (found.id if found is not None else None) == applied
-
-
-def test_a_whole_step_9_seals_after_the_controller_answers_and_reads_both_chains(drill: Drill) -> None:
+@pytest.mark.parametrize('cause', list(OTHER_CAUSES))
+def test_a_chain_that_failed_on_anything_else_is_not_dispatched_again(drill: Drill, cause: str) -> None:
     _step_9_estate(drill)
-
-    assert drill.run('9') == cli.DONE
-
-    commands = [call.argv for call in drill.stand.calls]
-    first_seal = next(index for index, argv in enumerate(commands) if argv[:2] == ('credentials', 'derived'))
-    available = next(index for index, argv in enumerate(commands) if '--for=condition=Available' in argv)
-    assert available < first_seal
-    watched = [call.argv[3] for call in drill.stand.ran('gh', 'run', 'watch')]
-    assert watched == ['2', '5']
-
-
-def test_the_sitting_does_not_start_while_the_controller_is_not_available(drill: Drill) -> None:
-    _step_9_estate(drill)
-    drill.stand.answer('kubectl', 'wait', '--for=condition=Available', reply=done(exit=1, err='timed out'))
+    resources, errored = OTHER_CAUSES[cause]
+    runs = Chain(drill.stand, ['failure'], resources, errored=errored)
+    runs.install()
 
     assert drill.run('9') == cli.STOPPED
 
-    assert drill.stand.ran('credentials') == []
+    assert drill.record().verdict(steps.STEP_9) is Verdict.FAIL
+    assert runs.dispatched() == 0
 
 
-def test_the_sitting_does_not_start_while_the_certificate_is_the_baselines(drill: Drill) -> None:
+def test_a_claim_whose_pod_is_not_placed_is_not_waited_for(drill: Drill) -> None:
     _step_9_estate(drill)
-    drill.stand.answer('kubeseal', reply=done(OLD_CERTIFICATE))
+    runs = Chain(drill.stand, ['failure'], [_failed_on('web', _unbound('one'))], node=None)
+    runs.install()
 
     assert drill.run('9') == cli.STOPPED
 
-    assert drill.stand.ran('credentials') == []
+    assert drill.record().verdict(steps.STEP_9) is Verdict.FAIL
+    assert drill.stand.ran('kubectl', 'wait', 'pvc/one') == []
+    assert runs.dispatched() == 0
 
 
-def test_a_carry_that_changes_the_certificate_served_stops_the_step_before_anything_is_sealed(drill: Drill) -> None:
+@pytest.mark.parametrize(
+    ('mover', 'verdict'),
+    [({'result': 'Failed', 'logs': 'Fatal: no key found'}, Verdict.FAIL), (None, Verdict.NO_READING)],
+)
+def test_a_restore_that_does_not_end_stops_the_step(
+    drill: Drill, mover: dict[str, str] | None, verdict: Verdict
+) -> None:
+    """A failed mover ends the wait with its log; one that has not reported yet ends it at the bound."""
     _step_9_estate(drill)
-    served = iter([NEW_CERTIFICATE, OLD_CERTIFICATE.replace('old', 'legacy')])
-    drill.stand.answer('kubeseal', reply=lambda _: done(next(served)))
-    drill.person.answers['carry the legacy'] = [steps.CARRIED]
+    runs = Chain(drill.stand, ['failure'], [_failed_on('web', _unbound('one'))])
+    runs.install()
+    drill.stand.answer('kubectl', 'wait', 'pvc/one', reply=done(exit=1, err='error: timed out waiting for it'))
+    destination = {'status': {'latestMoverStatus': mover} if mover is not None else {}}
+    drill.stand.answer('kubectl', 'get', 'replicationdestination', 'one', reply=done(json.dumps(destination)))
 
     assert drill.run('9') == cli.STOPPED
 
-    assert drill.stand.ran('kubectl', 'rollout', 'status', f'deployment/{conventions.SEALING_CONTROLLER}')
-    assert drill.stand.ran('credentials') == []
-    assert any('migration.md §1 item 5' in line for line in drill.said)
+    assert drill.record().verdict(steps.STEP_9) is verdict
+    assert runs.dispatched() == 0
+    assert any('Fatal: no key found' in line for line in drill.said) == (mover is not None)
 
 
-def test_the_sitting_is_every_command_that_seals_a_census_row_each_once_in_census_order() -> None:
-    sitting = steps.sitting()
-    order = [value.sealed_by for value in sealed.VALUES.values()]
-
-    assert set(sitting) == set(order)
-    assert len(sitting) == len(set(sitting))
-    assert [order.index(command) for command in sitting] == sorted(order.index(command) for command in sitting)
-
-
-def test_a_census_row_added_joins_the_next_sitting(drill: Drill, monkeypatch: pytest.MonkeyPatch) -> None:
-    added = sealed.SealedValue(
-        name='a-new-row',
-        namespace='probe',
-        keys=('k',),
-        stack='apps',
-        sealed_by=sealed.SealingCommand('a-new-row', 'seal'),
-    )
-    monkeypatch.setattr(sealed, 'VALUES', {**sealed.VALUES, added.name: added})
+def test_a_chain_that_failed_on_anything_else_is_dispatched_again_on_the_word_alone(drill: Drill) -> None:
+    """The word may come after the step stopped, and no key, carry or refresh is asked for with it."""
     _step_9_estate(drill)
-
-    assert drill.run('9') == cli.DONE
-
-    sealed_with = [call.argv[2:] for call in drill.stand.ran('credentials', 'derived') if call.argv[2] != 'sync']
-    assert sealed_with[-1] == ('a-new-row', 'seal')
-    assert len(sealed_with) == len({value.sealed_by for value in sealed.VALUES.values()})
-    assert all(call.mode is Mode.ATTACHED for call in drill.stand.ran('credentials'))
-
-
-def test_a_sitting_that_stops_resumes_at_the_command_it_stopped_at(drill: Drill) -> None:
-    _step_9_estate(drill)
-    stopping = steps.sitting()[2]
-    drill.stand.answer('credentials', 'derived', stopping.row, stopping.verb, reply=done(exit=1))
+    runs = Chain(drill.stand, ['failure', 'success'], [], errored=None)
+    runs.install()
+    drill.person.answers[f'`{steps.AGAIN}`'] = ['', steps.AGAIN]
 
     assert drill.run('9') == cli.STOPPED
-    drill.stand.answer('credentials', 'derived', stopping.row, stopping.verb, reply=done())
-    drill.stand.calls.clear()
+    assert runs.dispatched() == 0
     _ = drill.run()
 
-    resumed = [call.argv[2:4] for call in drill.stand.ran('credentials', 'derived') if call.argv[2] != 'sync']
-    assert resumed[0] == (stopping.row, stopping.verb)
+    assert drill.record().verdict(steps.STEP_9) is Verdict.PASS
+    assert _watched(drill) == ['2', '2', '3']
+    assert drill.stand.ran('credentials', *steps.RESTORE[1:]) == []
+    assert not any(CARRY in question for question in drill.person.asked)
+    assert drill.stand.ran('pulumi', 'refresh') == []
+
+
+def test_a_chain_whose_platform_stack_failed_is_not_dispatched_again(drill: Drill) -> None:
+    _step_9_estate(drill)
+    runs = Chain(drill.stand, ['failure'], [_failed_on('web', _unbound('one'))])
+    runs.install()
+    drill.stand.answer('gh', 'run', 'view', '--json', reply=_viewed(up_k8s_base='failure', up_apps='skipped'))
+
+    assert drill.run('9') == cli.STOPPED
+
+    assert drill.record().verdict(steps.STEP_9) is Verdict.FAIL
+    assert runs.dispatched() == 0
+
+
+def test_a_step_stopped_after_the_second_dispatch_resumes_on_the_run_it_created(drill: Drill) -> None:
+    _step_9_estate(drill)
+    runs = Chain(drill.stand, ['failure', 'success'], [_failed_on('web', _unbound('one'))])
+    runs.install()
+    drill.stand.answer('gh', 'run', 'view', '3', reply=done(exit=1, err='HTTP 502'))
+
+    assert drill.run('9') == cli.STOPPED
+    drill.stand.answer('gh', 'run', 'view', '3', reply=_viewed())
+    assert drill.run() == cli.STOPPED  # at the pass readings, which nothing here sets up
+
+    assert drill.record().verdict(steps.STEP_9) is Verdict.PASS
+    assert _watched(drill) == ['2', '3', '3']
+    assert runs.dispatched() == 1
+
+
+def test_step_9_asks_for_the_reading_of_every_database(drill: Drill) -> None:
+    _step_9_estate(drill)
+    drill.stand.answer('kubectl', 'get', 'scheduledbackup', reply=done(_schedules('one/db', 'two/other')))
+    drill.person.answers['`fork`'] = ['']
+
+    assert drill.run('9') == cli.STOPPED
+
+    (question,) = [each for each in drill.person.asked if '`fork`' in each]
+    assert 'one/db' in question
+    assert 'two/other' in question
 
 
 # --------------------------------------------------------------------------
@@ -1101,98 +1271,20 @@ def test_the_scope_holds_every_target_and_leaves_out_what_the_rebuild_keeps(regi
     assert [urn for urn in kept if scope.SCOPE.search(urn)] == []
 
 
-def test_step_9_reads_the_run_that_replaced_the_merges_pending_one(drill: Drill) -> None:
-    _step_9_estate(drill)
-    pushed = [_run_row(5, head=MERGE, conclusion='cancelled', event='push'), _run_row(6, head='renovate', event='push')]
-    drill.stand.answer('gh', 'run', 'list', '--event', 'push', reply=done(json.dumps(pushed)))
-    drill.stand.answer(
-        'gh', 'run', 'view', '5', reply=done(json.dumps({'attempt': 1, 'conclusion': 'cancelled', 'jobs': []}))
-    )
-
-    assert drill.run('9') == cli.DONE
-
-    assert [call.argv[3] for call in drill.stand.ran('gh', 'run', 'watch')] == ['2', '6']
-    assert record.as_mapping(drill.record().fact('applied'))['id'] == 6
-
-
 def test_a_dispatch_starts_step_9_over(drill: Drill) -> None:
     drill.passed('0', '1', '2', '3', '4', '5', '6', '7', '9', parts={'9': ['dispatched']})
-    drill.record().keep_progress(steps.STEP_9, [str(steps.sitting()[0])])
-    drill.stand.answer('gh', 'run', 'list', '--event', 'workflow_dispatch', reply=done(json.dumps([_run_row(1)])))
+    drill.stand.answer('gh', 'run', 'list', reply=done(json.dumps([_run_row(1)])))
+    drill.person.answers[CARRY] = [steps.DECOMMISSIONED]
 
     assert drill.run('8') == cli.DONE
 
     assert drill.record().verdict(steps.STEP_9) is None
-    assert drill.record().progress(steps.STEP_9) == ()
+    assert drill.record().passed_parts(steps.STEP_9) == ()
 
 
 # --------------------------------------------------------------------------
-# The review round: piped commands, refusals that keep secrets, Jobs, the freeze.
+# Refusals that keep secrets, Jobs, the freeze.
 # --------------------------------------------------------------------------
-
-
-def _piped_by_devices() -> dict[str, list[devices.Field]]:
-    """Every `credentials derived <row> record` whose record, read off `devices` itself, takes a multiline field."""
-    # `credentials`' dispatcher takes `DEVICES` first, so it wins a shared name.
-    records: dict[str, devices.Device | devices.SealedRecord] = {**devices.SEALED_RECORDS, **devices.DEVICES}
-    return {
-        name: fields
-        for name, record_of in records.items()
-        if (fields := [each for each in record_of.fields if each.multiline])
-    }
-
-
-def test_each_command_of_the_sitting_whose_record_is_piped_is_given_a_source(drill: Drill) -> None:
-    piped = {
-        command: _piped_by_devices()[command.row]
-        for command in steps.sitting()
-        if command.verb == 'record' and command.row in _piped_by_devices()
-    }
-    assert piped, 'the sitting holds no piped command to hold the drill to'
-    _step_9_estate(drill)
-
-    assert drill.run('9') == cli.DONE
-
-    for command, fields in piped.items():
-        (ran,) = drill.stand.ran('credentials', 'derived', command.row, command.verb)
-        assert all(each.flag in ran.argv for each in fields), (str(command), ran.argv)
-
-
-def test_a_piped_command_run_in_the_operators_own_terminal_is_recorded_once_they_say_it_exited_0(drill: Drill) -> None:
-    piped = [command for command in steps.sitting() if steps.piped(command)]
-    _step_9_estate(drill)
-    drill.person.answers['piped in'] = [steps.EXITED_0] * len(piped)
-
-    assert drill.run('9') == cli.DONE
-
-    for command in piped:
-        assert drill.stand.ran('credentials', 'derived', command.row, command.verb) == []
-        assert str(command) in drill.record().progress(steps.STEP_9)
-
-
-def test_a_piped_command_given_no_file_stops_the_sitting_there(drill: Drill) -> None:
-    (first, *_) = [command for command in steps.sitting() if steps.piped(command)]
-    _step_9_estate(drill)
-    drill.person.answers['piped in'] = [str(drill.checkout / 'no-such-file')]
-
-    assert drill.run('9') == cli.STOPPED
-
-    assert drill.stand.ran('credentials', 'derived', first.row, first.verb) == []
-    assert str(first) not in drill.record().progress(steps.STEP_9)
-
-
-def test_the_sitting_is_refused_from_a_working_copy_that_left_main_during_the_wait(drill: Drill) -> None:
-    _step_9_estate(drill)
-    checks: list[Path] = []
-
-    def moved(checkout: Path) -> None:
-        checks.append(checkout)
-        if len(checks) > 1:
-            raise manual_run.CheckRefused("the forge's main moved")
-
-    assert drill.run('9', require_main=moved) == cli.STOPPED
-
-    assert drill.stand.ran('credentials') == []
 
 
 def test_a_failed_show_secrets_command_names_its_exit_alone(drill: Drill) -> None:
@@ -1286,7 +1378,7 @@ def test_a_node_reporting_disk_pressure_fails_the_gate(drill: Drill) -> None:
 
     assert drill.run('9') == cli.STOPPED
 
-    assert drill.record().passed_parts(steps.STEP_9)[-1] == 'chains'
+    assert drill.record().passed_parts(steps.STEP_9)[-1] == 'databases'
 
 
 # --------------------------------------------------------------------------
@@ -1328,40 +1420,6 @@ def test_a_stand_down_whose_patch_did_not_take_still_counts_the_schedules_suspen
     assert drill.run('0') == cli.STOPPED
 
     assert drill.record().fact(steps.SUSPENDED) is True
-
-
-def test_a_piped_field_that_is_not_secret_is_handed_the_files_contents(
-    drill: Drill, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A plain field's flag takes the value itself, so the drill reads the file rather than naming it."""
-    note = devices.Field('note', 'note', 'a note of several lines', secret=False, multiline=True)
-    value = sealed.SealedValue(
-        name='a-plain-row',
-        namespace='probe',
-        keys=('note',),
-        stack='apps',
-        sealed_by=sealed.SealingCommand('a-plain-row', 'record'),
-    )
-    plain = devices.SealedRecord(
-        member='a-plain-row',
-        register='a plain row',
-        title='a plain row',
-        console='the pipe',
-        fields=(note,),
-        sealed=value,
-    )
-    monkeypatch.setattr(devices, 'SEALED_RECORDS', {**devices.SEALED_RECORDS, plain.member: plain})
-    monkeypatch.setattr(sealed, 'VALUES', {**sealed.VALUES, value.name: value})
-    _step_9_estate(drill)
-    held = tmp_path / 'note.txt'
-    _ = held.write_text('line one\nline two\n')
-    # The row added last to the census is the sitting's last piped command.
-    drill.person.answers['piped in'][-1] = str(held)
-
-    assert drill.run('9') == cli.DONE
-
-    (ran,) = drill.stand.ran('credentials', 'derived', 'a-plain-row', 'record')
-    assert ran.argv[-2:] == (note.flag, 'line one\nline two')
 
 
 # --------------------------------------------------------------------------
