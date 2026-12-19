@@ -136,8 +136,12 @@ AUTHORIZATION_PORT = 8080
 #: proxy writes nothing of its image's, so any user that is not root serves.
 USER = 65532
 
-#: The claim of the cache, in GiB, the least a claim takes: the cache runs to
-#: kilobytes.
+#: The claim of the cache, in GiB, which its node's pool reserves whole: the
+#: least a claim takes. It holds one file, under 1 KiB: the account's access
+#: and refresh tokens, encrypted, the salt and iteration count they are
+#: encrypted under, when the access token expires and when the account was last
+#: active. The proxy rewrites the file whole, so it grows with the length of
+#: the tokens alone, and the rest is room to spare.
 _CACHE_SIZE = 1
 
 _TEMPLATE = 'templates/emailproxy.config.j2'
@@ -293,7 +297,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
             namespace=NAMESPACE,
             uid=USER,
             constraints=self.constraints,
-            storage_class=conventions.SC_LOCAL_PATH,
+            generation=1,
             opts=in_namespace,
         )
 
