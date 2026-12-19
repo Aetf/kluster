@@ -76,6 +76,16 @@ holds while the first is the later of the two within the window.
 `BackupSizeUnread` fires where a sync succeeded and the reader read no size
 off it. Both are `routine`, and their playbook is operations.md §12.1.
 
+**A claim that gets no volume, a claim of `local` that fills, and each node's
+thin pool are watched by the volume family** (`VOLUME_RULES`), all `routine`.
+`ClaimPending` is a claim still pending while a pod waits to mount it,
+`ClaimFilling` a claim of the class `local` past `CLAIM_FILLING_SHARE` of its
+filesystem, `PoolFilling` a node's pool whose data or metadata space is past
+a bound admission does not explain, and `PoolMissing` a node whose driver
+reports and serves no thin pool, or whose pool's figures stand still, which
+would keep `PoolFilling` silent. Their playbooks are operations.md §12.2 to
+§12.4.
+
 **Every CronJob a stack program declares is watched by the scheduled-job
 family**: its `ScheduledJob` gives a *stale* alert (`stale`) and a *failed*
 one (`failed`), together `scheduled_job_rules`, read off kube-state-metrics'
@@ -120,7 +130,8 @@ at all, and while it holds the per-job alerts hold back
 of it, which leaves a gap in every one of them, changes no alert's verdict:
 an alert that reads a series' value at a moment reads its last value across
 the gap (`jobs.bridged`), today `NodeNotReady`, `BackupStale`, the
-scheduled-job family and `CertificateRenewalOverdue`; an alert over a reading
+scheduled-job family, `CertificateRenewalOverdue`, `ClaimPending` and
+`ClaimFilling`; an alert over a reading
 reads what the reading does, over its window and, at the window's start,
 through the same bridge. What decides a series is kube-state-metrics' is the
 job it is read from, by its `job` or by the job's `exports`, and `inputs`
@@ -178,9 +189,11 @@ from kluster.lib.monitoring import readings
 from kluster.lib.monitoring.jobs import (
     ETCD_JOB,
     KUBE_STATE_METRICS_JOB,
+    KUBELET_JOB,
     LOG_AGENT_JOB,
     LOG_STORE_JOB,
     TARGET_DOWN_PENDING,
+    TOPOLVM_NODE_JOB,
     bridged,
 )
 from kluster.lib.monitoring.readings import Reading, Resource
@@ -203,8 +216,10 @@ __all__ = (
     'CERTIFICATE_RENEWAL_TIME',
     'CLAIM_BYTES',
     'CLAIM_FILES',
+    'CLAIM_FILLING_SHARE',
     'CLAIM_UNREAD',
     'CLASS_LABEL',
+    'DRIVER_REQUESTS',
     'HEARTBEAT',
     'HEARTBEAT_REPEAT',
     'HEARTBEAT_TIMER',
@@ -215,6 +230,10 @@ __all__ = (
     'KUBECONFIG_COPY',
     'LOGS_DROPPED',
     'PLAYBOOK_URL_ANNOTATION',
+    'POOL_DATA_PERCENT',
+    'POOL_METADATA_PERCENT',
+    'POOL_READ_WINDOW',
+    'POOL_SIZE',
     'READING_GROUPS',
     'RESTORED_AT',
     'SCRAPER_DOWN',
@@ -224,6 +243,7 @@ __all__ = (
     'SIZE_WINDOW',
     'SLO_ALERTS',
     'TIER_LABEL',
+    'VOLUME_RULES',
     'AlertRule',
     'RecordingRule',
     'RuleGroup',
@@ -1147,6 +1167,194 @@ LOGS_DROPPED = AlertRule(
 )
 
 
+# -- The volumes -------------------------------------------------------------------
+
+#: The labels that name a claim on kube-state-metrics' series and on the
+#: kubelet's alike, which a claim's alert keeps.
+_PVC = 'namespace, persistentvolumeclaim'
+
+#: A claim, by the labels its alerts keep.
+_PVC_SUBJECT = '{{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }}'
+
+#: The share of its filesystem past which a claim of `local` is filling.
+CLAIM_FILLING_SHARE = 0.85
+
+#: A node's thin pool as TopoLVM's driver on it serves it: its size, and how
+#: much of its data space and of its metadata space is in use, in percent
+#: (`internal/runners/metrics_exporter.go` at TopoLVM v0.42.1).
+POOL_SIZE = 'topolvm_thinpool_size_bytes'
+POOL_DATA_PERCENT = 'topolvm_thinpool_data_percent'
+POOL_METADATA_PERCENT = 'topolvm_thinpool_metadata_percent'
+
+#: The requests a node's driver made of the API server, by `method`, as its
+#: client library counts them, reads and writes alike.
+DRIVER_REQUESTS = 'rest_client_requests_total'
+
+#: The window a node's driver has to have read its pool in (`_POOL_READ`):
+#: three of its readings, which it takes every ten minutes.
+POOL_READ_WINDOW = dt.timedelta(minutes=30)
+
+
+def _of_driver(metric: str, *matchers: str) -> str:
+    """A series of TopoLVM's driver on each node."""
+    return f'{metric}{{{", ".join((f'{JOB_LABEL}="{TOPOLVM_NODE_JOB}"', *matchers))}}}'
+
+
+#: The nodes whose driver has read its pool within `POOL_READ_WINDOW`.
+#:
+#: **A workaround for a defect of TopoLVM**: at v0.42.1 one listing of the
+#: node's LVM that fails ends every later one until the driver's pod restarts
+#: (`Watch` in `internal/lvmd/vgservice.go`, whose error
+#: `internal/lvmd/embed.go` logs and drops), while the pod stays ready, its
+#: target stays up, and the pool's series keep their last values. No series
+#: says so. What does is that the driver patches its `Node` after each listing
+#: (`updateNode` in `internal/runners/metrics_exporter.go`), changed or not,
+#: so its count of `PATCH` requests rises while it lists and stands once it
+#: does not.
+#:
+#: **Its bound**: the driver also patches a `LogicalVolume` for each volume it
+#: makes or removes (`internal/controller/logicalvolume_controller.go`), and
+#: no label of the count tells the two apart. So after a listing that failed
+#: the alert fires the window and its hold, an hour, after the node's last
+#: volume work, and never on a node whose volumes are made or removed more
+#: often than that. A backup makes and removes a clone, so backups under an
+#: hour apart on one node take the alert away there, and leave `PoolFilling`
+#: blind with it.
+#:
+#: **It goes when** a TopoLVM release ends its process, or lists again, after a
+#: listing that failed. With it go:
+#:
+#: - in this module, `DRIVER_REQUESTS` and `POOL_READ_WINDOW`; in `PoolMissing`,
+#:   the join to this, the half of `state` on figures that stand still and the
+#:   half of the rule's comment on the window; and the same half of what the
+#:   module's docstring says of `PoolMissing`;
+#: - in `components.monitoring.TOPOLVM_NODE_ENDPOINT`, the count's name in the
+#:   expression the scrape keeps by, and the clause of its comment on it;
+#: - in operations.md §12.3, the half of the trigger of `PoolMissing` on figures
+#:   that stand still and what the case `built` of its step 2 says of a
+#:   reading that fails, and in §12 the driver under what no run has shown;
+#: - in `tests/test_alert_evaluation.py`, the node `standing` and the driver's
+#:   requests in the case of `PoolMissing`; and in `tests/test_monitoring.py`,
+#:   the sentence on the count in the docstring of the scrape's test.
+_POOL_READ = (
+    f'sum by (node) (increase({_of_driver(DRIVER_REQUESTS, 'method="PATCH"')}'
+    f'[{conventions.duration(POOL_READ_WINDOW)}])) > 0'
+)
+
+
+def _claims(metric: str, *matchers: str) -> str:
+    """One series per claim of a series of kube-state-metrics' `metric`, read across a gap in it (`bridged`)."""
+    selector = f'{metric}{{{", ".join((f'{JOB_LABEL}="{KUBE_STATE_METRICS_JOB}"', *matchers))}}}'
+    return f'max by ({_PVC}) ({bridged(selector)})'
+
+
+def _claim_pending() -> str:
+    """A claim pending while a pod that mounts it is pending too.
+
+    A claim of a class that binds at its first consumer is pending for as long
+    as no pod mounts it, which is no fault, so the claim is joined to the pods
+    that name it. The phases and the pods' claims are kube-state-metrics',
+    whose move to a new pod `max by` reads as one series of each.
+    """
+    ksm = f'{JOB_LABEL}="{KUBE_STATE_METRICS_JOB}"'
+    mounts = bridged(f'kube_pod_spec_volumes_persistentvolumeclaims_info{{{ksm}}}')
+    waiting = bridged(f'kube_pod_status_phase{{{ksm}, phase="Pending"}}')
+    return (
+        f'{_claims("kube_persistentvolumeclaim_status_phase", 'phase="Pending"')} == 1'
+        f' and on ({_PVC}) (max by ({_PVC}, pod) ({mounts})'
+        f' and on (namespace, pod) max by (namespace, pod) ({waiting}) == 1)'
+    )
+
+
+def _claim_filling() -> str:
+    """The share of its filesystem in use, for each claim of `local` past `CLAIM_FILLING_SHARE`.
+
+    The kubelet reads a volume's usage off the filesystem it is mounted from.
+    A `local-path` claim's is its node's disk, which every claim and image on
+    the node shares, so the figure says nothing of the claim, and the rule
+    reads `local` alone, whose every claim is a filesystem of its own size.
+    """
+    used, capacity = (
+        f'max by ({_PVC}) (kubelet_volume_stats_{figure}_bytes{{{JOB_LABEL}="{KUBELET_JOB}"}})'
+        for figure in ('used', 'capacity')
+    )
+    local = _claims('kube_persistentvolumeclaim_info', f'storageclass="{conventions.SC_LOCAL}"')
+    return f'{used} / {capacity} > {CLAIM_FILLING_SHARE} and on ({_PVC}) {local}'
+
+
+_POOL_PLAYBOOK = Playbook('docs/operations.md', '12.3')
+
+
+def _pool_filling(space: str, percent: str, bound: int) -> AlertRule:
+    """`PoolFilling` for one of a pool's two spaces, past `bound` percent of it."""
+    return AlertRule(
+        alert='PoolFilling',
+        expr=f'max by (node) ({_of_driver(percent)}) > {bound}',
+        tier=Tier.ROUTINE,
+        subject='the thin pool on {{ $labels.node }}',
+        state=f'its {space} space is filling',
+        reading=f'{{{{ $value | humanize }}}} % of its {space} space in use',
+        playbook=_POOL_PLAYBOOK,
+        pending=dt.timedelta(minutes=15),
+        labels={'space': space},
+    )
+
+
+#: The volume family's rules. A claim is counted in its pool at its declared
+#: size, so one that fills fails its own writes while its pool has room, and no
+#: alert over the pool says so.
+VOLUME_RULES: tuple[AlertRule, ...] = (
+    AlertRule(
+        alert='ClaimPending',
+        expr=_claim_pending(),
+        tier=Tier.ROUTINE,
+        subject=_PVC_SUBJECT,
+        state='still pending, with a pod waiting to mount it',
+        reading=None,
+        playbook=Playbook('docs/operations.md', '12.2'),
+        pending=dt.timedelta(minutes=30),
+    ),
+    AlertRule(
+        alert='ClaimFilling',
+        expr=_claim_filling(),
+        tier=Tier.ROUTINE,
+        subject=_PVC_SUBJECT,
+        state='its volume is filling',
+        reading='{{ $value | humanizePercentage }} of its size in use',
+        playbook=Playbook('docs/operations.md', '12.4'),
+        pending=dt.timedelta(minutes=15),
+    ),
+    # Admission counts every volume at its declared size and refuses one the
+    # pool has no room for, so a pool's data fills only as admitted claims are
+    # written: past nine tenths, the pool is planned too tight, or admission
+    # failed. Its metadata is sized at twice what the volumes admission lets in
+    # can map, so three quarters of it is past anything they explain, with the
+    # group's free extents still there to grow it into (cluster/storage.md
+    # §3.4).
+    _pool_filling('data', POOL_DATA_PERCENT, 90),
+    _pool_filling('metadata', POOL_METADATA_PERCENT, 75),
+    # A node whose driver answers, and which serves no thin pool or has not
+    # read its pool within the window (`_POOL_READ`). The hold is past the ten
+    # minutes the driver takes to see a pool built after it started. A driver
+    # that does not answer is `ScrapeTargetDown`'s. The driver goes on serving
+    # a pool it has read until its pod restarts, so a pool taken from under a
+    # running driver is reported at its next start.
+    AlertRule(
+        alert='PoolMissing',
+        expr=(
+            f'max by (node) ({_of_driver("up")}) == 1'
+            f' unless on (node) ({_of_driver(POOL_SIZE)} and on (node) ({_POOL_READ}))'
+        ),
+        tier=Tier.ROUTINE,
+        subject='{{ $labels.node }}',
+        state='serves no thin pool, or its figures stand still',
+        reading=None,
+        playbook=_POOL_PLAYBOOK,
+        pending=dt.timedelta(minutes=30),
+    ),
+)
+
+
 def rule_group_spec(group: RuleGroup) -> dict[str, object]:
     """One rule group as a `VMRule` spells it, every alert labeled with its tier and annotated with the rest."""
     return {'name': group.name, 'rules': [_rule_spec(rule) for rule in group.rules]}
@@ -1240,6 +1448,7 @@ ALERT_GROUPS: Sequence[RuleGroup] = (
     ),
     RuleGroup('backup-freshness', tuple(_freshness(retention) for retention in conventions.RETENTION_CLASSES)),
     RuleGroup(BACKUP_SIZE_GROUP, BACKUP_SIZE_RULES),
+    RuleGroup('volumes', VOLUME_RULES),
     RuleGroup('certificates', (CERTIFICATE_RENEWAL_OVERDUE,)),
     RuleGroup(
         'metrics-store',

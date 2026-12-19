@@ -484,10 +484,12 @@ classes its objects fall into (§1.2):
     in the cluster. vmalert reads every `VMRule` in the cluster, its
     `selectAllByDefault` declared by the component rather than left to
     the chart, since a component that declares a CronJob and its rules
-    together declares them in its own namespace. The component declares the scrape objects for
-    Cilium's metrics endpoints, which are instances of this chart's
-    definitions and so cannot be Cilium's. **An application's scrape is
-    the application's**: its component declares it through `scraped`
+    together declares them in its own namespace. The component declares the
+    scrape objects for etcd, for Cilium's metrics endpoints and for the
+    node pods of `TopoLVM`. They are instances of this chart's definitions,
+    so they are declared beside the chart rather than with what each one
+    reads. **An application's scrape is the application's**: its component
+    declares it through `scraped`
     ([workloads.md](workloads.md) §1), in its own namespace, with the
     alerts that read it. A scrape is declared with what reads it, alerts
     or the readings of `kluster.lib.monitoring.readings`: it keeps only
