@@ -30,9 +30,18 @@ PEER = '192.0.2.1/32'
 #: A node volume's name. Not a census row: what is held here is how any name
 #: renders, and which rows exist is `conventions`' to say.
 VOLUME = 'example-data'
-#: A node with a thin pool: the component's table, `talos.THIN_POOL_DISKS`,
-#: says which nodes have one and on what disk, and a node takes it by its name.
+#: A node whose thin pool fills a disk of its own: the component's table,
+#: `talos.THIN_POOLS`, says which nodes have one and where, and a node takes it
+#: by its name.
 THIN_POOL_NODE = conventions.HOMELAB_NODE
+#: Talos' own partitions on a system disk at the pinned release, v1.13.9: EFI
+#: (2,101 MiB), META (1 MiB) and STATE (100 MiB), in either boot layout
+#: (`PartitionSizes` in `pkg/machinery/imager/quirks/partitions.go` and
+#: `quirks.go`).
+TALOS_SYSTEM_PARTITIONS_MIB = 2202
+#: What Talos' own disk-size check allows for the partition table and the
+#: partitions' alignment (`AllNodesDiskSizes`, `pkg/cluster/check/nodes.go`).
+GPT_OVERHEAD_MIB = 10
 #: A node's own installer, as an artifact names it. Invented: what is held
 #: here is where any installer lands in the configuration.
 INSTALLER = 'factory.talos.dev/example-installer/0123abcd:v1.13.9'
@@ -826,22 +835,69 @@ def test_a_node_without_a_volume_mounts_no_node_volume_and_carries_no_label(shap
     assert conventions.NODE_VOLUME_LABEL not in merged('machine', **SHAPES[shape])['nodeLabels']
 
 
-def test_a_thin_pool_is_one_raw_partition_filling_the_disk_its_selector_finds() -> None:
+def gib(size: str) -> int:
+    """A Talos byte size written in whole GiB, as the component writes a stated one."""
+    found = re.fullmatch(r'(\d+)GiB', size)
+    assert found is not None, f'{size!r} is not written in whole GiB'
+    return int(found[1])
+
+
+def thin_pool_node(hostname: str) -> dict[str, Any]:
+    """How a node of `talos.THIN_POOLS` is rendered: under its name, in its role."""
+    return {'hostname': hostname, 'role': 'worker' if hostname == conventions.HOMELAB_NODE else 'controlplane'}
+
+
+def test_a_thin_pool_on_a_disk_of_its_own_fills_it_and_leaves_ephemeral_alone() -> None:
     (volume,) = of_kind('RawVolumeConfig', role='worker', hostname=THIN_POOL_NODE)
     # One name on every node with a thin pool: Talos labels the partition
     # `r-<name>`, which the thin pool's builder finds on whichever node it runs.
     assert volume['name'] == conventions.THIN_POOL_VOLUME
-    assert volume['provisioning']['diskSelector'] == {'match': talos.THIN_POOL_DISKS[THIN_POOL_NODE]}
+    assert volume['provisioning']['diskSelector'] == {'match': talos.THIN_POOLS[THIN_POOL_NODE].disk}
     # The whole disk, and the whole of it again after the disk grows.
     assert volume['provisioning']['maxSize'] == '100%'
     assert volume['provisioning']['grow'] is True
     # Raw: no filesystem and no encryption, since the volume group is built
     # on the partition itself.
     assert set(volume) == {'apiVersion', 'kind', 'name', 'provisioning'}
+    # The pool leaves the system disk to EPHEMERAL, which fills it.
+    assert not of_kind('VolumeConfig', role='worker', hostname=THIN_POOL_NODE)
 
 
-def test_a_node_with_a_thin_pool_loads_its_module_and_carries_the_thin_pool_label() -> None:
-    machine = merged('machine', role='worker', hostname=THIN_POOL_NODE)
+@pytest.mark.parametrize('node', conventions.CLOUD_NODES)
+def test_a_control_planes_thin_pool_is_a_fixed_partition_of_its_boot_volume_beside_a_capped_ephemeral(
+    node: str,
+) -> None:
+    (volume,) = of_kind('RawVolumeConfig', hostname=node)
+    assert volume['name'] == conventions.THIN_POOL_VOLUME
+    # The disk the node booted from, in Talos' own expression for it.
+    assert volume['provisioning']['diskSelector'] == {'match': 'system_disk'}
+    # One size, made whole or not at all: Talos makes a partition as large as
+    # the room it finds between its least and its most, so a least below the
+    # most could make a smaller pool.
+    assert volume['provisioning']['minSize'] == volume['provisioning']['maxSize']
+    assert gib(volume['provisioning']['maxSize']) == conventions.CONTROL_PLANE_THIN_POOL_GIB
+    assert not volume['provisioning'].get('grow', False)
+    assert set(volume) == {'apiVersion', 'kind', 'name', 'provisioning'}
+    # EPHEMERAL states its size beside it, and nothing else: it stays on the
+    # system disk it takes by default, and grows up to its cap.
+    (ephemeral,) = of_kind('VolumeConfig', hostname=node)
+    assert ephemeral['name'] == 'EPHEMERAL'
+    assert ephemeral['provisioning'] == {'maxSize': f'{conventions.CONTROL_PLANE_EPHEMERAL_GIB}GiB'}
+    assert set(ephemeral) == {'apiVersion', 'kind', 'name', 'provisioning'}
+
+
+def test_a_control_planes_ephemeral_and_thin_pool_fit_its_boot_volume_beside_talos_own_partitions() -> None:
+    # OCI's GB is 2**30 bytes: the 50 GB boot volume's EPHEMERAL reads
+    # 47.8 GiB once Talos' own partitions are taken from it.
+    room = conventions.NODE_BOOT_VOLUME_GB * 1024 - TALOS_SYSTEM_PARTITIONS_MIB - GPT_OVERHEAD_MIB
+    taken = (conventions.CONTROL_PLANE_EPHEMERAL_GIB + conventions.CONTROL_PLANE_THIN_POOL_GIB) * 1024
+    # Each volume finds its own size free beside the other's.
+    assert taken <= room
+
+
+@pytest.mark.parametrize('node', list(talos.THIN_POOLS))
+def test_a_node_with_a_thin_pool_loads_its_module_and_carries_the_thin_pool_label(node: str) -> None:
+    machine = merged('machine', **thin_pool_node(node))
     # Talos loads no device-mapper target on demand, and a thin pool cannot be
     # created without this one.
     assert {'name': 'dm_thin_pool'} in machine['kernel']['modules']
@@ -849,10 +905,11 @@ def test_a_node_with_a_thin_pool_loads_its_module_and_carries_the_thin_pool_labe
 
 
 @pytest.mark.parametrize(
-    'shape', [shape for shape, arguments in SHAPES.items() if arguments.get('hostname') not in talos.THIN_POOL_DISKS]
+    'shape', [shape for shape, arguments in SHAPES.items() if arguments.get('hostname') not in talos.THIN_POOLS]
 )
 def test_a_node_without_a_thin_pool_carries_nothing_of_one(shape: str) -> None:
     assert not of_kind('RawVolumeConfig', **SHAPES[shape])
+    assert not of_kind('VolumeConfig', **SHAPES[shape])
     machine = merged('machine', **SHAPES[shape])
     assert conventions.THIN_POOL_LABEL not in machine['nodeLabels']
     assert 'kernel' not in machine

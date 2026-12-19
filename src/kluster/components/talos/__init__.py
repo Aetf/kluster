@@ -577,8 +577,9 @@ THIN_POOL_MODULE = 'dm_thin_pool'
 def thin_pool_patch() -> dict[str, Any]:
     """What a node with a thin pool carries besides its raw volume: the thin pool's module, and `conventions.THIN_POOL_LABEL`.
 
-    The label is the statement that the node has a thin pool, which whatever
-    runs on every such node is placed by (cluster/storage.md §3.4).
+    The label states that the node's configuration declares the raw volume,
+    not that its partition is made (`conventions.THIN_POOL_LABEL`;
+    cluster/storage.md §3.4).
     """
     return {
         'machine': {
@@ -588,25 +589,73 @@ def thin_pool_patch() -> dict[str, Any]:
     }
 
 
-def thin_pool_volume_document(disk_selector: str) -> dict[str, Any]:
-    """The raw volume `conventions.THIN_POOL_VOLUME`: one partition filling the disk `disk_selector` matches, and no filesystem.
+#: The CEL disk selector that matches the disk Talos booted from, the one
+#: EPHEMERAL is made on unless a `VolumeConfig` selects another.
+SYSTEM_DISK_SELECTOR = 'system_disk'
 
-    Talos labels the partition `r-<name>`, finds the volume by that label at
-    every later boot, and grows it into a disk grown since. What is built on
-    it, the volume group and its thin pool, is the cluster's, not the node's
-    (cluster/storage.md §3.4).
+#: Talos' name for the volume on the system disk that holds the node's state:
+#: etcd, containerd's images, the kubelet's logs and the `local-path` volume.
+EPHEMERAL_VOLUME = 'EPHEMERAL'
+
+
+@dataclass(frozen=True)
+class ThinPoolVolume:
+    """Where a node's raw volume `conventions.THIN_POOL_VOLUME` is made, and how large.
+
+    `disk` is the CEL selector Talos finds the disk by the first time, before
+    the volume carries the partition label it is found by afterwards.
+    `size_gib` is the one size the partition is made at, which it never grows
+    past; `None` makes it fill the disk and grow into a disk grown since.
+    `ephemeral_gib` caps EPHEMERAL on the node (`ephemeral_volume_document`),
+    which a volume sharing the system disk with EPHEMERAL needs, so that the
+    two sizes fit the disk together; `None` leaves EPHEMERAL to fill its disk.
     """
+
+    disk: str
+    size_gib: int | None = None
+    ephemeral_gib: int | None = None
+
+
+def thin_pool_volume_document(pool: ThinPoolVolume) -> dict[str, Any]:
+    """The raw volume `conventions.THIN_POOL_VOLUME`: one partition on the disk `pool` selects, of its size, and no filesystem.
+
+    Talos labels the partition `r-<name>` and finds the volume by that label
+    at every later boot. One that fills its disk grows into a disk grown
+    since; one of a stated size is made at that size or not at all, since its
+    least and its most are the same. What is built on it, the volume group
+    and its thin pool, is the cluster's, not the node's (cluster/storage.md
+    §3.4).
+    """
+    # A raw volume must be bounded, by the whole disk or by its size.
+    bound: dict[str, Any]
+    if pool.size_gib is None:
+        # `grow` takes a resized disk at the node's next boot.
+        bound = {'maxSize': '100%', 'grow': True}
+    else:
+        # Talos makes a partition as large as the room it finds between its
+        # least and its most, so a least below the most could make a smaller
+        # pool.
+        bound = {'minSize': f'{pool.size_gib}GiB', 'maxSize': f'{pool.size_gib}GiB'}
     return {
         'apiVersion': 'v1alpha1',
         'kind': 'RawVolumeConfig',
         'name': conventions.THIN_POOL_VOLUME,
-        'provisioning': {
-            'diskSelector': {'match': disk_selector},
-            # A raw volume must be bounded; this bound is the whole disk, and
-            # `grow` takes a resized disk at the node's next boot.
-            'maxSize': '100%',
-            'grow': True,
-        },
+        'provisioning': {'diskSelector': {'match': pool.disk}, **bound},
+    }
+
+
+def ephemeral_volume_document(gib: int) -> dict[str, Any]:
+    """EPHEMERAL capped at `gib` GiB, on the system disk it takes by default.
+
+    Talos reads the cap only when it makes the partition, so a node whose
+    EPHEMERAL already fills its disk keeps it until EPHEMERAL is made again
+    (operations.md §3.1). The disk and everything else stay Talos' defaults.
+    """
+    return {
+        'apiVersion': 'v1alpha1',
+        'kind': 'VolumeConfig',
+        'name': EPHEMERAL_VOLUME,
+        'provisioning': {'maxSize': f'{gib}GiB'},
     }
 
 
@@ -647,16 +696,27 @@ STATIC_ADDRESSES: Mapping[str, StaticAddress] = {
     ),
 }
 
-#: Nodes with a thin pool, each with the CEL disk selector its raw volume
-#: finds the thin pool's disk by on first boot. The homelab worker's is a disk
-#: of its own, its pool disk, named by the serial its domain gives it rather
-#: than by excluding the others, so the selector holds whatever disks the
-#: domain gains (physical/homelab-host.md §1). A table keyed by hostname
-#: rather than an input, so that no caller can give a node a thin pool on a
-#: disk its machine was never given, and every rendering of the node carries
-#: it.
-THIN_POOL_DISKS: Mapping[str, str] = {
-    conventions.HOMELAB_NODE: f'disk.serial == "{conventions.HOMELAB_POOL_DISK_SERIAL}"',
+#: Every node's thin pool: the disk its raw volume is made on, and how much of
+#: it. The homelab worker's fills a disk of its own, its pool disk, named by
+#: the serial its domain gives it rather than by excluding the others, so the
+#: selector holds whatever disks the domain gains (physical/homelab-host.md
+#: §1). A control plane's is a partition of its boot volume beside EPHEMERAL,
+#: the volume its claims' writes already land on, each of a stated size
+#: (`conventions.CONTROL_PLANE_THIN_POOL_GIB`,
+#: `conventions.CONTROL_PLANE_EPHEMERAL_GIB`; cluster/storage.md §3.4).
+#: A table keyed by hostname rather than an input, so that no caller can give
+#: a node a thin pool on a disk its machine was never given, and every
+#: rendering of the node carries it.
+THIN_POOLS: Mapping[str, ThinPoolVolume] = {
+    conventions.HOMELAB_NODE: ThinPoolVolume(f'disk.serial == "{conventions.HOMELAB_POOL_DISK_SERIAL}"'),
+    **{
+        node: ThinPoolVolume(
+            SYSTEM_DISK_SELECTOR,
+            size_gib=conventions.CONTROL_PLANE_THIN_POOL_GIB,
+            ephemeral_gib=conventions.CONTROL_PLANE_EPHEMERAL_GIB,
+        )
+        for node in conventions.CLOUD_NODES
+    },
 }
 
 
@@ -717,8 +777,10 @@ def patches(
     if any. `bgp_peer` is a subnet, who may open a BGP session with the node.
     `static_address` is the node's own address where no platform assigns
     one; a node without it is configured by its lease. A node `hostname`
-    names in `THIN_POOL_DISKS` has a thin pool on the disk its selector finds
-    (`thin_pool_volume_document`); any other node carries nothing of one.
+    names in `THIN_POOLS` has a thin pool where its entry puts it
+    (`thin_pool_volume_document`), with EPHEMERAL capped where the entry
+    caps it (`ephemeral_volume_document`); any other node carries nothing of
+    one, and its EPHEMERAL fills its system disk.
     """
     documents: list[Mapping[str, Any]] = [
         node_patch(site),
@@ -740,10 +802,12 @@ def patches(
         documents += static_address_documents(static_address)
     if volume is not None:
         documents.append(node_volume_document(volume))
-    pool_disk = None if hostname is None else THIN_POOL_DISKS.get(hostname)
-    if pool_disk is not None:
+    pool = None if hostname is None else THIN_POOLS.get(hostname)
+    if pool is not None:
         documents.append(thin_pool_patch())
-        documents.append(thin_pool_volume_document(pool_disk))
+        documents.append(thin_pool_volume_document(pool))
+        if pool.ephemeral_gib is not None:
+            documents.append(ephemeral_volume_document(pool.ephemeral_gib))
     extra = [
         *(CONTROL_PLANE_OPENINGS if role == 'controlplane' else ()),
         *((Opening(BGP_PORT, 'tcp', (bgp_peer,)),) if bgp_peer is not None else ()),
@@ -785,8 +849,8 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         the provider was built from rather than anything this program pins.
 
     A node named in `STATIC_ADDRESSES` boots with its own address rather
-    than a lease, and one named in `THIN_POOL_DISKS` with a thin pool on the
-    disk it selects.
+    than a lease, and one named in `THIN_POOLS` with a thin pool where its
+    entry puts it.
     """
 
     def __init__(

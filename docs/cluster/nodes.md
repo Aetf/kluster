@@ -277,12 +277,23 @@ memory as working set in GiB, network on the pod's interface.
     is outside the boot volume's budget, and the 50 GiB warm copy takes
     over an hour at that rate.
 
-**What shares the boot volume**: one XFS filesystem, `sda4`, holds
-etcd's write-ahead log and database, containerd's content and
-snapshots, the kubelet's and Talos' logs, the claims of the pods the
+**What shares the boot volume**: two partitions the node writes, beside
+Talos' own. EPHEMERAL, one XFS filesystem, `sda4`, holds etcd's
+write-ahead log and database, containerd's content and snapshots, the
+kubelet's and Talos' logs, the `local-path` claims of the pods the
 scheduler places on the node, each written in `etcd-disk-writer`
 (`/var/mnt/storage`, rule 5), the log agent's position and buffer, written
-in it too (`/var/lib/vlagent-data`, rule 5), and VolSync's caches.
+in it too (`/var/lib/vlagent-data`, rule 5), and VolSync's caches. It
+is capped at 16 GiB, three times the 4.8 to 5.6 GiB it holds (the
+kubelet, 2026-12-13), and fills the volume until the node's sitting
+makes it again at that size (operations.md §3.1). Beside it, from that
+sitting on, the raw volume `local`, 30 GiB, is the partition the
+node's thin pool is built on (cluster/storage.md §3.4), on the same
+disk. Rule 5's class caps each whole disk, and a cap on a whole disk
+reaches a container's writes through a thin volume: at 20 write
+operations a second on both disks of a scratch Talos node, a container
+took 9 writes a second on a thin volume and 10 on `local-path`
+(Aetf/kluster-ops#1203, 2026-12-13).
 
 **The budget:**
 
