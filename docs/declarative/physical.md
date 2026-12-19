@@ -1098,7 +1098,8 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     disk needs: the system disk first, so it is `vda`; the seed second,
     which Talos finds by its label; and the pool disk third, which Talos
     finds by its serial. Attaching a disk replaces the domain, so a disk
-    added to the list is a drained window (cluster/storage.md §3.4). Its one interface is on
+    added to the list is a drained window (cluster/storage.md §3.4), run
+    as operations.md §3.2 gives it. Its one interface is on
     the second host bridge, with the declared MAC (homelab-host.md §2,
     which also gives when the provider sets it), so a running domain
     declared with another MAC keeps its own and shows a diff that never
@@ -1108,6 +1109,22 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     name is stated for the reason given under "Volume", and a
     domain's name is fixed when it is defined, so a replacement deletes
     the old domain's definition before it defines the new one.
+
+    **A replacement powers a running domain off.** To delete it, the
+    provider destroys the domain (`terraform-provider-libvirt` v0.8.1,
+    `libvirt/resource_libvirt_domain.go`), on which libvirt signals QEMU
+    and tells the guest nothing. Nothing at the pin declares a shutdown
+    ahead of it, and `running` only ever starts a domain. QEMU stops the
+    guest, completes and flushes what the guest had submitted to its
+    disks, and exits. So the guest loses only what it held in memory: the
+    pages of a mounted filesystem not yet written back, and a thin pool's
+    open transaction, which dm-thin commits at every flush and otherwise
+    every second.
+
+    So a replacement made on purpose is made on a worker held empty,
+    whose claims are unmounted (operations.md §3.2). A worker shut down
+    first would close its pool no further, since Talos deactivates no
+    volume group at shutdown.
 -   **Rebuilding the worker** is two commands, with `physical` the
     function of §6, which runs `pulumi` under `physical`'s own
     passphrase: `physical state unprotect '<disk URN>'`, then
@@ -1131,8 +1148,9 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     handed the inputs the disk was created with, and after a Talos bump
     those name an image the rebuild does not put back. A run that names
     the disk alone with the file missing deletes the seed and the domain
-    and keeps the disk, and a plain `up` creates
-    those two again on it. The pool disk is neither of them: the run
+    and keeps the disk, and an `up` with no `--replace` creates
+    those two again on it, once it is past the health gate, which its
+    preview fails while the worker is down (operations.md §3.2). The pool disk is neither of them: the run
     keeps it, and the new domain attaches it. The hook is recorded in state with the disk,
     so a delete that is no replacement meets it too: a plain `destroy`
     refuses the disk before deleting anything, since the engine runs no
