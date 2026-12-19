@@ -293,6 +293,7 @@ class EmailProxy(Component, pulumi_type='kluster:apps:EmailProxy'):
             namespace=NAMESPACE,
             uid=USER,
             constraints=self.constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
             opts=in_namespace,
         )
 

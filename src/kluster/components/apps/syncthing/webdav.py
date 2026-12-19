@@ -153,6 +153,7 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.stuff.constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
             opts=in_namespace,
         )
 

@@ -197,6 +197,7 @@ class Golinks(Component, pulumi_type='kluster:apps:Golinks'):
             namespace=NAME,
             uid=USER,
             constraints=self.constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
             opts=self.child_opts(depends_on=[self.namespace.namespace]),
         )
 
