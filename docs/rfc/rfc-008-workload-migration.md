@@ -509,6 +509,15 @@
     `Direct` copy of an embedded database can be one its engine refuses,
     and no claim of `local-path` can restore itself, since that class
     has no snapshots.
+*   **Updated:** 2026-12-19. In §4.3 a database is on a claim of `local`,
+    states the architecture its data directory is written on, and, from
+    its first completed base backup on, starts from its own archive
+    whenever its `Cluster` is made again, where the body had one on
+    `local-path` that recovered once, at its land; a migrated database
+    starts from the legacy store until its cut. §10.3's row of slice 41
+    has immich's origin become its own archive in place of the recovery
+    it deletes ([declarative/workloads.md](../declarative/workloads.md)
+    §4).
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -662,7 +671,7 @@ waiting; each wave then costs only the small live steps of §3.
 | The Gateways' apex listener arrives with the first application served at an apex (rfc-007 §5.2) | It arrives with the blog (§4.1) |
 | The worker grows as legacy releases memory, toward 20 GiB (migration.md §0 rule 4, nodes.md §4.2) | Grown to fit, in drained windows, with a reading before each (§6) |
 | A flip keeps the live service's feature parity unless its row records otherwise (sources-of-truth.md rule 4) | §4.7 lists every capability that goes, with its cost; §11.4 holds what the operator ruled |
-| CNPG on local-path with barman to the backup bucket, a restore drill inherited from the legacy discipline (workloads.md §4) | One instance per database, recovery from the legacy store, the drill ported (§4.3) |
+| CNPG on the node's own disk with barman to the backup bucket, a restore drill inherited from the legacy discipline (workloads.md §4) | One instance per database, recovery from the legacy store, the drill ported (§4.3) |
 
 --------------------------------------------------------------------------------
 
@@ -2009,7 +2018,8 @@ latency is NFS's until a measurement says otherwise
 
 ### 4.3 Databases
 
-A database is a CNPG `Cluster` on `local-path`, archiving through the
+A database is a CNPG `Cluster` on a claim of `local`, held to the
+architecture its data directory is written on, archiving through the
 barman plugin to the backup bucket at `conventions.barman_repo_path`,
 with its scheduled backup and retention taken from a retention class
 (workloads.md §3). Three decisions are taken here.
@@ -2033,12 +2043,15 @@ bucket per database, and the new cluster recovers from it through the
 barman plugin, with the legacy credential ported as a namespace-wide
 ciphertext (§4.6) — migration.md §3's "barman restore, not dump/restore
 reinvention", against the store the legacy cluster actually writes. The
-recovery runs once, at the land; the cluster then archives to the
+recovery runs at the land; the cluster then archives to the
 backup bucket under the new layout, with its own name as its server
-name, and a land retried after a revert archives to the same path once its
-rollback has hidden the first land's archive (§3.6). The legacy store is read by nothing after the cut.
-Whether the plugin recovers a backup that the legacy in-tree archiver
-wrote is a live reading (immich's, §5.6).
+name. From its cut on, once that archive holds a base backup, the
+database's origin is the archive itself: a `Cluster` made again recovers
+from it and goes on writing it. A land retried after a revert archives to
+the same path once its rollback has hidden the first land's archive
+(§3.6). The legacy store is read by nothing after the cut. Whether the
+plugin recovers a backup that the legacy in-tree archiver wrote is a live
+reading (immich's, §5.6).
 
 **The restore drill ports with the shape.** The legacy cluster's drill
 recovers a throwaway cluster from the latest backup, checks that it has
@@ -3914,7 +3927,7 @@ has ended, and slice 45 carries the rest.
 | 38c | B, at the soak's end | The portal's forward-auth layer deleted, once kluster-code's retirement change has dropped the legacy checks and their target | `src/kluster/components/apps/authelia/`, `tests/test_apps_authelia.py`; kluster-code |
 | 39 | C | The head: the library re-owned on the host; Home Assistant's configured addresses read; Wave B's legacy applications and the JuiceFS stack removed; the legacy GPU plugin onto the iGPU; kluster-code stops legacy immich, jellyfin, shoko, the legacy monitoring and the legacy mail relay; the host's unit for the `jellyfin-discovery` row pointed at the media VIP, with no `k3s` dependency, a task ceiling and a restart; then the window: growth and the A380's bind | `src/kluster/conventions/homelab.py`, `src/kluster/components/homelab/`, `tests/test_homelab.py`, `docs/physical/homelab-host.md`; aconfmgr; yadm; kluster-code |
 | 40 | C | **Land**: immich, jellyfin and shoko | as slice 28 |
-| 41 | C | **Cut**: `photos`, `tube`, their rewrite rules, and the `tube` vhost row; immich's recovery from the legacy store deleted, once its database has archived a base backup of its own | as slice 38, and `src/kluster/components/apps/immich/`, `tests/test_apps_immich.py` |
+| 41 | C | **Cut**: `photos`, `tube`, their rewrite rules, and the `tube` vhost row; immich's recovery from the legacy store deleted and its database's origin made its own archive, once that holds a completed base backup | as slice 38, and `src/kluster/components/apps/immich/`, `tests/test_apps_immich.py` |
 | 42 | D | The head: Home Assistant's configured addresses read; the host units stopped | aconfmgr; yadm |
 | 43 | D | **Land**: qbittorrent and seedwatch, and `qbittorrentOnWorker`, whose apply waits at `physical`'s gate | as slice 28, and `Pulumi.physical.yaml` |
 | 44 | D | **Cut**: `bt`, and the `bt` and `seedwatch` vhost rows, the last of `LEGACY_VHOSTS` | as slice 38 |

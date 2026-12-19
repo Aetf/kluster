@@ -24,10 +24,10 @@ service's cache claim keeps it there too, and is handed the GPU's hold, so
 that the destination of a move of the claim, which binds it in the service's
 stead, binds it on a node offering the GPU (cluster/storage.md §3.1). The
 component declares nothing else that holds it to a site
-(`kluster.lib.k8s.UNCONSTRAINED`), so the scheduler places the database, its
-Redis and the watchdog. The server's rollout is `Recreate`, since it
-migrates the database as it starts, which a predecessor still serving would
-run against (`_STOP_FIRST`). The service's and Redis's rollouts start the
+(`kluster.lib.k8s.UNCONSTRAINED`), so the scheduler places its Redis and the
+watchdog on any node, and the database on any of its architecture. The
+server's rollout is `Recreate`, since it migrates the database as it starts,
+which a predecessor still serving would run against (`_STOP_FIRST`). The service's and Redis's rollouts start the
 successor beside its predecessor, the Deployment's default: the GPU is shared
 among the containers that request it (`kluster.components.gpu.gpu_values`),
 so the service's successor starts while its predecessor still holds it.
@@ -44,15 +44,12 @@ so the service's successor starts while its predecessor still holds it.
 -   the database, archived by barman under `PRECIOUS`, which is the
     namespace's one backup family (`conventions.backup.BACKED_NAMESPACES`).
 
-**The database is the one an empty `initdb` and `APPLICATION_SQL` make.**
-On the operand, creating `vchord`, with pgvector's `vector` it depends on,
-and `earthdistance` takes a superuser. The server, which connects as the
-database's owner, creates `vchord` at its start and stops where it cannot,
-then creates `earthdistance` in its first migration. So the application's
-SQL, which the superuser runs, creates both with what they depend on; every
-other extension the server creates is one the owner may. The instance preloads
-VectorChord's library and pgvecto.rs's, as the legacy instance does. Its
-restore drill checks the assets' table and the two vector extensions immich
+**The database is recovered, so its extensions are in its data.** On the
+operand, creating `vchord`, with pgvector's `vector` it depends on, and
+`earthdistance` takes a superuser, and the server connects as the database's
+owner; every other extension it creates is one the owner may. The instance
+preloads VectorChord's library and pgvecto.rs's, as the legacy instance does.
+Its restore drill checks the assets' table and the two vector extensions immich
 searches with, `vchord` and `vector`. The server reaches the database at the
 `Cluster`'s read-write Service, as the owner whose credential the operator
 generates in `<cluster>-app`.
@@ -109,7 +106,7 @@ as the image's `redis`, by number.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 import pulumi
@@ -126,7 +123,7 @@ from kluster.components.apps import (
     expose,
     issuer_aliases,
 )
-from kluster.components.apps.database import Drill, Recovery, database
+from kluster.components.apps.database import Drill, LegacyStore, database
 from kluster.components.apps.immich import watchdog
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, NasClaim, claim, nas_claim, off
@@ -155,7 +152,6 @@ from kluster.lib.versions import ImagePin
 from putils import Component
 
 __all__ = (
-    'APPLICATION_SQL',
     'CACHE',
     'CLIENT_ID',
     'CONFIG',
@@ -279,7 +275,11 @@ _MAIL_FROM = f'"kluster immich" <kluster@{conventions.ZONE_PRIMARY}>'
 #: changed model beside the old one.
 _CACHE_GIB = 16
 
-#: The database's claim, in GiB: 1.5 GiB of data, with room for its WAL.
+#: The database's claim, in GiB. It holds 2 GiB: 1.5 GiB of data, and 512 MB of
+#: WAL, which the operator keeps (`wal_keep_size`) whatever the archive has
+#: taken. The room is 3 GiB: the data doubled, and 1 GiB of WAL between two
+#: checkpoints (`max_wal_size`). The data is read again on the legacy database
+#: ahead of the land, the last moment the claim can be declared smaller.
 _DATABASE_GIB = 5
 
 # What each container asks for and is held to: an estimate for the node it runs
@@ -353,13 +353,13 @@ _ML_RESOURCES = Resources(
     ),
 )
 
-#: The database's, which the instance its restore drill recovers takes too, on
-#: whichever node the scheduler places each. The legacy database ran two
+#: The database's, which the instance its restore drill recovers takes too,
+#: both on the worker by their architecture. The legacy database ran two
 #: instances, both on the VPS, and the basis is the busier one's, the larger in
 #: every reading: its mean working set is 309 MiB and the 99th percentile of
-#: its CPU rate 0.062 cores. Its CPU is the VPS's, a core neither the worker
-#: nor a control plane has (cluster/nodes.md §4.4), so the CPU figures stand
-#: for no class until each is read.
+#: its CPU rate 0.062 cores. Its CPU is the VPS's, a core the worker does not
+#: have (cluster/nodes.md §4.4), so the CPU figures do not stand for the worker
+#: until it is read there.
 #:
 #: The CPU limit is what the server's start asks for. There it rebuilds its two
 #: vector indexes at once, each on four threads, when the extension is upgraded
@@ -368,11 +368,8 @@ _ML_RESOURCES = Resources(
 #: and `reindexVectorsIfNeeded`, at the pinned v3.3.3), and its startup probe
 #: stops it after 300 seconds, so a rebuild that takes longer begins again at
 #: every restart. One core would make the eight threads take up to twice as long
-#: as two do, and no reading shows that they would end in time. Two cores are
-#: all a control plane has, so there the limit holds nothing back: what etcd and
-#: the API server keep is the control plane's reservation, by weight, whatever
-#: this limit is (cluster/nodes.md §1.1). On the worker it is an eighth of the
-#: cores, and stops queries that run on from taking more.
+#: as two do, and no reading shows that they would end in time. Two cores are an
+#: eighth of the worker's, and stop queries that run on from taking more.
 #:
 #: The memory limit is nearly twice the peak, read under the default settings
 #: this instance also runs, and stops backends whose memory grows without end.
@@ -455,16 +452,6 @@ _STOP_FIRST = k8s.apps.v1.DeploymentStrategyArgs(type='Recreate')
 #: The libraries the instance preloads: pgvecto.rs's and VectorChord's, as the
 #: legacy instance does.
 _PRELOAD = ('vectors', 'vchord.so')
-
-#: What a database initialized empty runs as the superuser in the
-#: application's database, before the server first starts on it: the
-#: extensions the server creates as the owner that the operand lets a
-#: superuser alone create, each with what it depends on. `vchord` brings
-#: pgvector's `vector`, and `earthdistance` brings `cube`.
-APPLICATION_SQL: Sequence[str] = (
-    'CREATE EXTENSION IF NOT EXISTS vchord CASCADE;',
-    'CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;',
-)
 
 #: What the restore drill checks on the recovered database: immich's assets,
 #: and the vector extensions it indexes and searches with.
@@ -756,24 +743,29 @@ def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) 
 
 # -- the recovery layer ----------------------------------------------------------
 #
-# The land recovers the database once from the legacy store, where the legacy
+# Until its cut the database starts from the legacy store, where the legacy
 # cluster archived under its `Cluster`'s name, with the legacy Secret's
-# service-account key ported as it is (rfc-008 §4.3). After the recovery the
-# database archives to the backup bucket, and nothing reads the legacy store.
+# service-account key ported as it is (rfc-008 §4.3). From its land on the
+# database archives to the backup bucket, and nothing reads the legacy store
+# again.
+#
+# The layer goes with Wave C's cut, slice 41 (rfc-008 §10.3), where the origin
+# `database` is handed becomes `OwnArchive()`. What lets that merge is a
+# completed base backup of the database's own, which
+# `kubectl -n immich get backups` lists: over an archive with none, a database
+# made again recovers nothing and never starts. The apply of that merge leaves
+# the running database as it is, and deletes the store `immich-db-recovery`
+# and its sealed key.
 #
 # The layer is everything in this module and in `tests/test_apps_immich.py`
 # that names the recovery. Today that is `RECOVERY` with its entry in
-# `__all__`, the import of `Recovery`, `_RECOVERY_KEY`, `_LEGACY_STORE`,
+# `__all__`, the import of `LegacyStore`, `_RECOVERY_KEY`, `_LEGACY_STORE`,
 # `_LEGACY_SERVER` and `_recovery` here, the module docstring's paragraph on
 # the land's recovery, and the `recovery` parameter of `Immich` with its
-# sentence in the class's docstring and the `recovery` it hands
-# `database`; and there the import of `RECOVERY`, `RECOVERY_CIPHERTEXT`, the
-# `recovery` its `arguments` hands and the cases under "the recovery layer".
-# Every other case reads the declared bootstrap whichever way it bootstraps,
-# so it holds once the layer is gone. The layer goes with Wave C's cut, slice
-# 41 (rfc-008 §10.3), once the database has archived a base backup of its
-# own. The `Cluster`'s `bootstrap` and `externalClusters` change with it,
-# which that slice's preview shows.
+# sentence in the class's docstring; and there the import of `RECOVERY`,
+# `RECOVERY_CIPHERTEXT`, the `recovery` its `arguments` hands and the cases
+# under "the recovery layer". Every other case reads the declared bootstrap
+# whichever way it bootstraps, so it holds once the layer is gone.
 
 #: The legacy Secret holding the service account's key that reads the legacy
 #: store, ported as it is.
@@ -789,9 +781,9 @@ _LEGACY_STORE = 'gs://immich-postgresql-backup'
 _LEGACY_SERVER = 'immich-db-b925d327'
 
 
-def _recovery(recovery: Ciphertext) -> Recovery:
-    """The legacy store the database recovers from once, read with the ported key."""
-    return Recovery(
+def _recovery(recovery: Ciphertext) -> LegacyStore:
+    """The legacy store the database starts from until its cut, read with the ported key."""
+    return LegacyStore(
         destination_path=_LEGACY_STORE,
         server_name=_LEGACY_SERVER,
         key=_RECOVERY_KEY,
@@ -900,14 +892,16 @@ class Immich(Component, pulumi_type='kluster:apps:Immich'):
             namespace=NAMESPACE,
             image=database_image,
             dbname=DBNAME,
+            origin=_recovery(recovery),
+            # Its archive's: the legacy VPS's, an amd64 machine
+            # (cluster/nodes.md §4.4).
+            architecture='amd64',
             resources=_DATABASE_RESOURCES,
             constraints=self.constraints,
             writer_key=writer_key,
             drill=_DRILL,
             drill_image=drill_image,
-            recovery=_recovery(recovery),
             shared_preload_libraries=_PRELOAD,
-            post_init_application_sql=APPLICATION_SQL,
             opts=behind,
         )
 

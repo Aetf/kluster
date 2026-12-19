@@ -25,7 +25,6 @@ import json
 import re
 import shlex
 import uuid
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -61,7 +60,7 @@ from pinned_image import (
 from kluster import conventions
 from kluster.components.apps import exim
 from kluster.components.apps import immich as immich_app
-from kluster.components.apps.immich import APPLICATION_SQL, CONFIG, Immich
+from kluster.components.apps.immich import CONFIG, Immich
 from kluster.components.apps.immich import watchdog as watchdog_layer
 from kluster.components.gpu import GPU_RESOURCE
 from kluster.components.monitoring.operator_objects import type_token
@@ -654,13 +653,23 @@ BOOT_EXTENSIONS = (
 )
 
 
-def boot_on_an_empty_database(monitor: Recorder, application_sql: Sequence[str]) -> str:
-    """A script that makes the declared database empty, runs `application_sql` as the superuser, then the server's statements as the owner.
+#: What the superuser runs in a database of immich's shape before the server
+#: first starts on it: the extensions the server creates as the owner that the
+#: operand lets a superuser alone create, each with what it depends on.
+#: `vchord` brings pgvector's `vector`, and `earthdistance` brings `cube`. The
+#: recovered database holds them in its data.
+APPLICATION_SQL = (
+    'CREATE EXTENSION IF NOT EXISTS vchord CASCADE;',
+    'CREATE EXTENSION IF NOT EXISTS earthdistance CASCADE;',
+)
+
+
+def boot_on_an_empty_database(monitor: Recorder) -> str:
+    """A script that makes the declared database empty, runs `APPLICATION_SQL` as the superuser, then the server's statements as the owner.
 
     The instance preloads the declared libraries, under CloudNativePG's
     client rules, and the owner connects over TCP with its password as the
-    server does. The script stops at the first statement that fails, whose
-    error `psql` prints with its SQLSTATE.
+    server does. The script stops at the first statement that fails.
     """
     (cluster,) = in_namespace(monitor, CLUSTER)
     owner, name = owner_and_database(monitor)
@@ -668,7 +677,7 @@ def boot_on_an_empty_database(monitor: Recorder, application_sql: Sequence[str])
     options = shlex.quote(
         f'-c shared_preload_libraries={preload} -c unix_socket_directories=/tmp -c listen_addresses=127.0.0.1'
     )
-    psql = 'psql -v ON_ERROR_STOP=1 -v VERBOSITY=verbose -q'
+    psql = 'psql -v ON_ERROR_STOP=1 -q'
     superuser = f'{psql} -h /tmp -U postgres'
     as_owner = f'PGPASSWORD={PASSWORD} {psql} -h 127.0.0.1 -U {owner} -d {name}'
     return '\n'.join([
@@ -679,20 +688,10 @@ def boot_on_an_empty_database(monitor: Recorder, application_sql: Sequence[str])
         f'pg_ctl -D /tmp/data -w -o {options} start >/dev/null',
         f'{superuser} -c {shlex.quote(f"CREATE ROLE {owner} LOGIN PASSWORD {PASSWORD!r}")}',
         f'{superuser} -c {shlex.quote(f"CREATE DATABASE {name} OWNER {owner}")}',
-        *(f'{superuser} -d {name} -c {shlex.quote(statement)}' for statement in application_sql),
+        *(f'{superuser} -d {name} -c {shlex.quote(statement)}' for statement in APPLICATION_SQL),
         *(f'{as_owner} -c {shlex.quote(statement)}' for statement in BOOT_EXTENSIONS),
         'echo booted',
     ])  # fmt: skip
-
-
-#: The SQLSTATE PostgreSQL refuses a statement with for want of a privilege,
-#: `insufficient_privilege` (its documentation, "PostgreSQL Error Codes").
-INSUFFICIENT_PRIVILEGE = '42501'
-
-
-def refused_extensions(output: str) -> list[str]:
-    """Each extension whose creation `psql` reports refused for want of a privilege, by its name in the error."""
-    return re.findall(rf'ERROR:\s+{INSUFFICIENT_PRIVILEGE}: [^\n]*extension "([^"]+)"', output)
 
 
 def run_on_the_operand(script: str) -> tuple[int, str]:
@@ -713,31 +712,10 @@ def run_on_the_operand(script: str) -> tuple[int, str]:
 
 @pytest.mark.timeout(OPERAND_CASE_TIMEOUT)
 def test_an_empty_database_with_the_application_sql_lets_the_server_create_its_extensions(declared: Recorder) -> None:
-    status, output = run_on_the_operand(boot_on_an_empty_database(declared, APPLICATION_SQL))
+    status, output = run_on_the_operand(boot_on_an_empty_database(declared))
 
     assert status == 0, output
     assert 'booted' in output.splitlines(), output
-
-
-@pytest.mark.timeout(OPERAND_CASE_TIMEOUT)
-def test_without_the_application_sql_the_server_cannot_create_vectorchord(declared: Recorder) -> None:
-    """The operand does not trust `vchord`'s dependency to the owner, so the server's first statement fails, and the server stops."""
-    status, output = run_on_the_operand(boot_on_an_empty_database(declared, ()))
-
-    assert status != 0
-    assert refused_extensions(output) == ['vector'], output
-    assert 'booted' not in output.splitlines()
-
-
-@pytest.mark.timeout(OPERAND_CASE_TIMEOUT)
-@pytest.mark.parametrize('left_out', range(len(APPLICATION_SQL)))
-def test_each_statement_of_the_application_sql_is_one_the_server_needs(declared: Recorder, left_out: int) -> None:
-    """Without any one of them, a statement the server runs as the owner is refused for want of a superuser."""
-    kept = [statement for index, statement in enumerate(APPLICATION_SQL) if index != left_out]
-    status, output = run_on_the_operand(boot_on_an_empty_database(declared, kept))
-
-    assert status != 0
-    assert refused_extensions(output), output
 
 
 # -- refusals ----------------------------------------------------------------------

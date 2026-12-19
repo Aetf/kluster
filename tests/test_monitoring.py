@@ -59,7 +59,7 @@ from node_selection import NODES, schedulable
 from renovate_text import effective, renovate_config
 
 from kluster import conventions
-from kluster.components.apps.database import Drill, database, drill_job
+from kluster.components.apps.database import Drill, Empty, database, drill_job
 from kluster.components.monitoring import (
     ISSUE_RECEIVER,
     RECEIVER,
@@ -3611,6 +3611,8 @@ class _WiredDatabase(Component, pulumi_type='kluster:test:WiredDatabase'):
             namespace=WIRED_NAMESPACE,
             image=image,
             dbname='app',
+            origin=Empty(),
+            architecture='amd64',
             resources=Resources(
                 Memory(request=256, limit=512), Cpu(request=100, limit=1000), Estimate("a test's figures")
             ),

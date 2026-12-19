@@ -1547,7 +1547,8 @@ class Constraints:
     requirement its component declares; where it runs within them is the
     scheduler's. Three kinds are written here: the home site (`at_home`,
     against `conventions.SITE_LABEL`); an architecture, where an image
-    lacks one (`on_architecture`); and a pod **kept** to one node by what it
+    lacks one or a database's data directory was written on the other
+    (`on_architecture`); and a pod **kept** to one node by what it
     mounts or requests (`kept`): a volume bound on a node, a device a node
     offers. The scheduler reads that from the pod itself, the
     volume's node affinity or the device request, so it renders no affinity,

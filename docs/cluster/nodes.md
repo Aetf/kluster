@@ -474,8 +474,9 @@ they stay as read, as a diagnostic's reading does.
     rests on a boot volume's speed: a breach of an objective whose cause
     the diagnostics trace to a boot volume, such as quorum lost to a
     stall or a deploy run failed on one; or a workload whose objective
-    rests on its disk, such as a database whose `local-path` claim binds
-    on a control plane, placed where a boot volume serves it.
+    rests on its disk, such as an application whose claim holds an
+    embedded database and binds on a control plane, placed where a boot
+    volume serves it.
 -   **A worker's pulls are not bounded**: its disk holds no etcd.
 
 **The `blockio` class** holds the writes of each container in it to the

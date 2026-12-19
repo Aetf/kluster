@@ -5445,11 +5445,11 @@ succeeded for one and a half of its periods, a period being the longest
 month, or has never succeeded since it was created that long ago. A run
 recovers a throwaway cluster, `<name>-drill`, from the newest base
 backup in the database's archive and the WAL after it, with the
-database's image, libraries and placement; checks that it has left
-recovery, that a table of the application's holds rows and that the
-application's extensions are there; and removes it, its claim with it,
-whatever happened, a TERM at the run's deadline included. The throwaway
-cluster archives nowhere, so a run
+database's image, libraries and placement, on a claim of `local` made for
+the run; checks that it has left recovery, that a table of the
+application's holds rows and that the application's extensions are there;
+and removes it, its claim with it, whatever happened, a TERM at the run's
+deadline included. The throwaway cluster archives nowhere, so a run
 never writes to the database's archive. What a run finds wrong is wrong
 for the archive a recovery would read, so the failed alert is the time
 from which the database's backups are not known to restore.
@@ -5519,9 +5519,12 @@ from which the database's backups are not known to restore.
        lists the database's; none completed means its archive holds no
        base backup, and the database's own `ScheduledBackup`,
        `<name>`, is what to read.
-   -   **A pod pending**: no node of the database's pool has room for a
-       second instance of the database's size, which the throwaway one
-       asks for; the drill waits for room it does not make.
+   -   **A pod pending**: no node of the database's architecture, which
+       the database and the throwaway instance are both held to, is there
+       with room for a second instance of the database's size: its
+       requests, and its claim in the node's thin pool. For an `amd64`
+       database that node is the worker. The drill waits for room it does
+       not make.
    -   **An instance that does not start**: the throwaway cluster runs
        the image and preloads the libraries the database's declaration
        names, so an instance that starts on the database and not here
@@ -5566,7 +5569,8 @@ from which the database's backups are not known to restore.
    remove one that is left with
    `mise x -- kubectl -n <namespace> delete cluster <name>-drill --cascade=foreground`,
    which removes its claim before it. Until it is gone it holds a
-   second copy of the database's requests on its pool.
+   second copy of the database's requests on its node and of its claim in
+   that node's pool.
 10. **Confirm**: a manual run,
    `mise x -- kubectl -n <namespace> create job --from=cronjob/<name>-restore-drill <name>-restore-drill-manual-<stamp>`,
    reads `Complete` and its log ends in the `passed:` line, and both

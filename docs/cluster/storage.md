@@ -60,9 +60,9 @@ resort, object storage used directly where an app supports it.
 
 | Class | Backing | Access | Use for | Not for |
 | --- | --- | --- | --- | --- |
-| `local`, the default | a thin volume of the claim's declared size in its node's thin pool, with a filesystem of its own (§3.4) | RWO, node-pinned; placed by capacity | a claim that names no class, `claim`'s own default and the caches VolSync makes; stateful apps under a retention class, whose claims restore themselves (§3.1); the class the claims under `local-path` cross to | anything that may need to change nodes |
+| `local`, the default | a thin volume of the claim's declared size in its node's thin pool, with a filesystem of its own (§3.4) | RWO, node-pinned; placed by capacity | a claim that names no class, `claim`'s own default and the caches VolSync makes; stateful apps under a retention class, whose claims restore themselves (§3.1); databases (CNPG), which recover from their own archive (§5); the class the claims under `local-path` cross to | anything that may need to change nodes |
 | `local-clone` | the same pools, bound at once rather than at the first mount | RWO, on its source's node | a volume made from another one: the clone a backup's mover reads (§3.1) | a claim with no source, which would bind before its pod has a node; a workload |
-| `local-path` | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | Databases (CNPG), the metrics and log stores, anything an app replicates itself | anything that may need to change nodes |
+| `local-path` | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | the metrics and log stores | anything that may need to change nodes |
 | `local-path` + VolSync | same local-path, plus a per-claim restic schedule to the backup bucket: `claim` under a retention class, its class named | RWO, node-pinned; **movable by copy** (§3.1) | a backed claim that has not crossed to `local` | a claim declared from now on |
 | ~~`longhorn`~~ (deferred, §3.2) | Longhorn v1 engine | RWO | — not in the initial build — | — |
 | NAS (`nas_claim`) | a static NFS PersistentVolume over a path of the host's one export, and its claim | RWX or read-only, the worker only | bulk media, large read-mostly sets | a pod that may not be held at home; databases |
@@ -125,9 +125,8 @@ a reboot and a `talosctl upgrade`, which keeps `/var`. It is lost on
 `talosctl reset`, whose default wipe takes the whole system disk; when
 the node is reinstalled, or replaced by a new cloud instance or a
 rebuilt worker VM; and with the system disk itself. Nothing on
-it outlives its node, which is why the class holds data an application
-replicates (CNPG), data VolSync backs up (§3.1), and data that can be
-derived again.
+it outlives its node, which is why the class holds data a backup copies
+to the bucket (§3.1, §5) and data that can be derived again.
 
 **New rule: a volume's root is closed when it is mounted and given to
 the mounting pod's group; the driver closes it, and the pod's `fsGroup`
@@ -195,7 +194,8 @@ form:
 1.  Re-derivable → a **claim with `off('<reason>')`, or an
     `emptyDir`** (the exemption declared explicitly).
 2.  Working state → **a claim of `local` under a retention class**,
-    backed up by VolSync (§3.1); databases → **CNPG** on local-path.
+    backed up by VolSync (§3.1); databases → **CNPG**, on `local` too,
+    archived by barman (§5).
 3.  Fixed assets (large, append-mostly) → **NAS** (POSIX/streaming,
     homelab) or **object storage direct** (S3-speaking or archival).
 4.  POSIX RWX over object capacity and NAS can't serve it → justify
@@ -689,6 +689,16 @@ Three related lessons, folded into policy:
     the apply of the revert then fails at the same resources.
     Once that apply has deleted the application's namespace, the
     rollback hides what the land wrote to the bucket (§5).
+    A database's `Cluster` is also deleted on the cluster, by hand,
+    where an apply that refreshes is to make it again from its own
+    archive, and no declaration changes: the refresh finds it gone and
+    drops it from state, protected or not, and the `up` creates it. An
+    apply that runs no refresh plans nothing for it.
+    The `Cluster` takes its claim with it, so it is deleted once the
+    application is at zero and the archive holds the last of its WAL:
+    after `select pg_switch_wal()`, `pg_stat_archiver` names the closed
+    segment as archived. Where that cannot be had, the volume is kept
+    (`Retain`) before the `Cluster` is deleted.
     (Where a real resource must outlive its Pulumi entry,
     `retainOnDelete` is the tool — used case-by-case, never as a
     default, because it manufactures exactly the unaccounted-resource
@@ -864,8 +874,10 @@ that copy is lost, so the crossing takes one first, with the workload
 stopped; its procedure is not written yet
 ([Aetf/kluster-ops#1203](https://github.com/Aetf/kluster-ops/issues/1203)).
 One under `off` crosses by §3.1's move.
-A database's instance and the metrics and log stores, which no `claim`
-makes, are on `local-path`. **Evidence** that a claim's crossing should
+The metrics and log stores, which no `claim` makes, are on `local-path`.
+A database's instance is of `local`, and one whose claim was made of
+`local-path` crosses when its `Cluster` is made again, from its own
+archive (§3.3, §5). **Evidence** that a claim's crossing should
 not wait is a restore whose newest copy holds an embedded database the
 engine refuses, while a copy before it opens. One such reading is
 enough, since it is the failure `Direct` allows, observed (operations.md
@@ -1107,12 +1119,44 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         Barman archives a new cluster only into a server's path that
         lists no archive, so a land retried after a revert archives there
         once its rollback has hidden the first land's archive (below).
+    -   **The standing form: a database starts from its own archive.**
+        From its first completed base backup on, a database declares
+        that archive as its origin (`OwnArchive`), and its `Cluster`,
+        whenever it is made again, recovers what its archive holds and
+        goes on archiving to the same path under the same server name.
+        Over an archive with no base backup the recovery fails: the
+        database never starts, and no empty one is served in its place.
+        The origin is read only as the `Cluster` is made, so a change of
+        it leaves a running database as it is.
+    -   **A recovery can stop short, and nothing reports it.** A WAL
+        file the store does not answer for ends the recovery as the
+        archive's end does, and the database then starts with less than
+        the archive holds, on a timeline every later recovery follows.
+        So before its application is let back, the fork is read, the
+        position in the last line of `pg_wal/<new timeline>.history`. It
+        is past the start of the last segment the archive lists on its
+        newest timeline before the new one: inside that segment, whose
+        last record can run on into the next; at its end, which is
+        written as the start of the next; or past that. The new timeline
+        is the successor of that one. A fork at the very start of the
+        last segment is a recovery that never had it: where the last is
+        `…3B`, a fork at `0/3B000000` is the end of `…3A`, and all of
+        `…3B` is missing.
+    -   **One database writes under a server name.** Barman's check is
+        skipped for `OwnArchive` alone, since the path then holds the
+        very history the database continues. That holds while one
+        database writes there. A return to a volume from before a
+        recovery is a second history, so its archive is hidden first
+        (`backup-bucket hide … --live`, below) and a base backup is taken
+        at once.
     -   **No standby**: a second instance would share the first's site,
         node and disk, so durability is the archive, and the drill is
         what proves it.
-    -   **A migrated database** recovers once, at its land, from the
-        legacy store it is handed, through the legacy credential ported
-        as it is, and archives to the bucket from then on.
+    -   **A migrated database** lands from the legacy store it is
+        handed (`LegacyStore`), through the legacy credential ported as
+        it is, and archives to the bucket from then on. The legacy store
+        is its origin until its cut, which waits for a base backup of its
+        own, and its own archive after it.
     -   **The drill**: a CronJob beside each database recovers a
         throwaway cluster from the newest base backup in the archive
         and the WAL after it, checks that it left recovery and holds
@@ -1170,7 +1214,8 @@ source that still runs is lost without a sign: its next sync initializes
 the path again and succeeds, and the history leaves the bucket with the
 lifecycle rule. A prefix that still lists a name after the hide is refused
 too. `--live` hides all the same, for a source that cannot open what the
-prefix holds and so writes nothing (step 1 of `BackupStale`, below).
+prefix holds and so writes nothing (step 1 of `BackupStale`, below), and
+for a database that returns to a volume from before a recovery (item 3).
 
 RPO: ≤1 h for etcd, ~0 for CNPG (WAL), ≤1 h for the metrics history,
 and for a volume the period of its retention class's schedule
