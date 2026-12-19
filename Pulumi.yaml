@@ -253,6 +253,10 @@ config:
   # database's namespace, on either architecture.
   versions:image-database-restore-drill: docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
 
+  # The Job that deletes the image a claim was restored from (cluster/storage.md
+  # §3.1), in the claim's namespace, on either architecture.
+  versions:image-claim-release: docker.io/alpine/k8s:1.37.0@sha256:b421c2e9419edb98db39b6ab641669f4db7bb2acf354f22450c6b7e7176d1ff4
+
   # VolSync's own restic mover at the chart's release, which `k8s-base` sets
   # as the image the chart runs every restic mover in, so the movers run an
   # image by digest, and the backup-sizes reader's tripwire runs the script the

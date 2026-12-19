@@ -46,10 +46,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import process_sessions
+import pulumi
 import pytest
 import pytest_asyncio
 from apps_jellyfin import DISCOVERY, IMAGE, ROUTE, writer_key
 from exposure_fronts import FRONTS
+from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import (
     COMMAND_TIMEOUT,
@@ -139,6 +141,7 @@ NETWORK_ELEMENTS = frozenset(
 async def declared() -> Recorder:
     """The server, as the `apps` program declares it."""
     monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Jellyfin(
             'jellyfin',

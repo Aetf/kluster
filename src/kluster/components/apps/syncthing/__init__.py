@@ -413,6 +413,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.sync.constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
             opts=in_namespace,
         )
         # The merge writes it into the server's configuration at the pod's start.
