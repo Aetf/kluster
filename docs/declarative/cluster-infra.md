@@ -67,8 +67,9 @@ that speaks the k8s API, consumed by `apps`.
     [threat-model.md](../threat-model.md) §4 on its second clause, since
     the operator from the same publisher already holds every Secret),
     local-path-provisioner's (its helper pods mount the path
-    they provision), and NFD's and the GPU plugin's (device and host
-    mounts). What installs into `kube-system` — Cilium and the sealing
+    they provision), `TopoLVM`'s (its pod on each node runs the node's
+    LVM and mounts the host's devices and the kubelet's directories),
+    and NFD's and the GPU plugin's (device and host mounts). What installs into `kube-system` — Cilium and the sealing
     controller — stays under Talos' exemption. A chart whose pods need
     no host and still miss `restricted` has its security-context values
     set to meet it where the chart exposes them (reloader's container
@@ -145,9 +146,8 @@ classes its objects fall into (§1.2):
     from. The volume group snapshot is off, by its feature gate,
     since the pin serves none of its kinds, and the account holds no
     permission on them. Its requests are an estimate beside the
-    declaration until a reading on the cluster replaces it. It takes
-    no snapshot until a driver with snapshots brings a
-    `VolumeSnapshotClass` (storage.md §3.4).
+    declaration until a reading on the cluster replaces it. The
+    snapshots it acts on are those of `TopoLVM`'s volumes (item 13).
 6.  **Monitoring**: VictoriaMetrics (vmsingle + vmagent + vmalert) +
     grafana, PromQL-compatible replacement for the legacy
     prometheus-operator stack at ~1/5 the RAM (nodes.md §4.4), from the
@@ -685,9 +685,10 @@ classes its objects fall into (§1.2):
 8.  **The small standing set the legacy cluster already proved**
     (nodes.md §4.4 counted them as "kept as-is" but this list never
     named them — explicit now so the closed list is honest):
-    **local-path-provisioner** (Talos ships no default StorageClass;
-    its backing directory is a Talos user volume on every node,
-    physical.md §2), declared as resources of this program after the
+    **local-path-provisioner** (the class the declared claims are on,
+    and not the default one, which is `TopoLVM`'s, item 13; its backing
+    directory is a Talos user volume on every node, physical.md §2),
+    declared as resources of this program after the
     release's own manifest rather than installed from a chart, since
     its upstream publishes no chart repository; its namespace is
     `privileged`, because the helper pods it starts mount the path they
@@ -746,13 +747,36 @@ classes its objects fall into (§1.2):
     the datapath setting they rely on in §2. They are behind Cilium,
     since the Deployment's patch waits for the rollout it starts, whose
     pods need the CNI.
+13. **`TopoLVM`** — the driver of the StorageClass `local`, the cluster's
+    default, and of `local-clone`, with the `VolumeSnapshotClass`
+    `local` (`components.topolvm`, cluster/storage.md §3.4). **What it
+    pays for its place with** is the two things no class beside it has:
+    a claim takes snapshots and clones, so a backup can copy an
+    embedded database from one instant, and a claim cannot outgrow its
+    declared size onto the disk its node's images and logs share. Its
+    standing rent is one controller and one pod on each node, about
+    0.3 GiB of requests over the four nodes, an estimate until the
+    cluster's reading replaces it. It is a second provisioner beside
+    local-path-provisioner, which the node volumes' classes are served
+    by.
+
+    It is behind Cilium and the volume snapshot definitions, whose kind
+    its snapshot class is, and not behind cert-manager, since its chart's
+    one webhook is not installed. Inside it, the classes are behind the
+    chart. The chart runs the image this repository builds over
+    upstream's, `versions:image-topolvm`, in every container
+    (`docker/topolvm.Containerfile`). Its pod on a node also builds the
+    thin pool there, and a node whose partition is missing or refused
+    leaves that pod ready and publishes no capacity, so it holds up no
+    `up`. The StorageClasses are resources of this program rather than
+    the chart's values, named from `conventions`.
 
 Every chart this list installs is pinned in `Pulumi.yaml`'s `versions:`
 block as `versions:chart-<name>`, the Gateway API definitions as
 `versions:manifest-gateway-api`, and the images a component runs beside
 a chart, local-path-provisioner's two among them, the provisioner's and
-its helper pod's, the etcd snapshot's and its restore-verify's, and the
-state table's upkeep's, as `versions:image-<name>`
+its helper pod's, `TopoLVM`'s, the etcd snapshot's and its
+restore-verify's, and the state table's upkeep's, as `versions:image-<name>`
 (framework/pulumi.md §3.2). One copy:
 the stack program installs from those pins, and `update_crds` reads the
 same file through the same parser to render the CRD bundle

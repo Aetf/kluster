@@ -2,7 +2,7 @@
 
 Gateway API CRDs, Cilium, sealed-secrets, cert-manager, CNPG and VolSync with
 the volume snapshot definitions it watches and the snapshot controller,
-VictoriaMetrics, NFD and the GPU plugin, the small standing set the legacy
+TopoLVM with the StorageClasses it serves, VictoriaMetrics, NFD and the GPU plugin, the small standing set the legacy
 cluster proved, the hourly etcd snapshot with its daily restore-verify, the
 state table's daily upkeep, the `PriorityClass` a held pod runs at and the
 patches that put a replica of the cluster's DNS on each site — in the
@@ -74,7 +74,7 @@ pin in `Pulumi.yaml`'s `config:` block, which renovate moves
 (framework/pulumi.md §3.2), as the Gateway API definitions are a
 `versions:manifest-<name>` pin, the volume snapshot definitions a
 `versions:source-<name>` pin and the images a component runs beside a chart,
-local-path-provisioner's two, the snapshot controller's, the monitoring stack's history store, log store,
+local-path-provisioner's two, the snapshot controller's, TopoLVM's, the monitoring stack's history store, log store,
 log agents, backups, restores, OCI pull, issue receiver and its commenter, the etcd snapshot, its restore-verify, the state
 table's upkeep and the node check's responder, `versions:image-<name>` pins; a component installs what the program reads
 through `kluster.lib.versions` and hands it. The custom resources are written
@@ -108,6 +108,7 @@ from kluster.components.reloader import Reloader
 from kluster.components.scheduling import HeldPriority
 from kluster.components.sealing import SealedSecretsController
 from kluster.components.state_upkeep import StateUpkeep
+from kluster.components.topolvm import TopoLvm
 from kluster.lib import etcd_backup, stack_addresses, stack_vnics, stack_volumes, stacks
 from kluster.lib.k8s import KUBECONFIG_KEY, client_certificate_expiry, kubeconfig_from, sealed_ciphertext
 from kluster.lib.release_assets import fetch_manifest
@@ -237,6 +238,15 @@ async def main() -> None:
     # The controller exits at its start when the kinds are not served.
     _ = SnapshotController(
         'snapshot-controller', image=versions.image['snapshot-controller'], after=[cilium, snapshots], opts=opts
+    )
+    # The driver's controller watches the snapshot kinds, and its snapshot
+    # class is one of them.
+    _ = TopoLvm(
+        'topolvm',
+        chart=versions.chart['topolvm'],
+        image=versions.image['topolvm'],
+        after=[cilium, snapshots],
+        opts=opts,
     )
     _ = VolSync(
         'volsync',

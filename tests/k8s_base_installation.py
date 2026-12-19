@@ -179,6 +179,13 @@ VERSIONS_CONFIG = {
             'definitions': False,
         }
     ),
+    'versions:chart-topolvm': json.dumps(
+        {
+            'repository': 'https://charts.example.invalid/',
+            'version': '9.39.0',
+            'definitions': True,
+        }
+    ),
     'versions:image-local-path-provisioner': f'registry.example.invalid/local-path-provisioner:v9.4.0@sha256:{"3" * 64}',
     'versions:image-local-path-helper': f'registry.example.invalid/busybox:9.5.0@sha256:{"4" * 64}',
     'versions:image-metrics-history': f'registry.example.invalid/victoria-metrics:v9.15.0@sha256:{"0" * 64}',
@@ -197,6 +204,7 @@ VERSIONS_CONFIG = {
     'versions:image-state-backend-dumps': f'registry.example.invalid/rclone:9.27.0@sha256:{"9" * 32}{"0" * 32}',
     'versions:image-volsync-mover': f'registry.example.invalid/volsync:9.20.0@sha256:{"8" * 64}',
     'versions:image-snapshot-controller': f'registry.example.invalid/snapshot-controller:v9.14.0@sha256:{"f" * 32}{"6" * 32}',
+    'versions:image-topolvm': f'registry.example.invalid/topolvm:9.40.0-{"a" * 12}@sha256:{"b" * 32}{"7" * 32}',
     'versions:image-postgres-client': f'registry.example.invalid/postgres-client:99-{"b" * 12}@sha256:{"6" * 64}',
     'versions:image-node-check': f'registry.example.invalid/nginx-unprivileged:9.37.0@sha256:{"c" * 32}{"3" * 32}',
     'versions:image-issue-receiver': f'registry.example.invalid/alertmanager-to-github:v9.38.0@sha256:{"e" * 32}{"4" * 32}',

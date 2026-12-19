@@ -400,6 +400,36 @@ account itself, which no endpoint lists.
 record), declarative/dns.md §3 (the writer), credentials.md §3 (the
 register row).
 
+### M7 — `TopoLVM`'s privileged pod on every node with a thin pool
+
+**Attack.** `TopoLVM`'s pod on each such node is privileged, shares the
+host's PID namespace and mounts the host's `/dev`: it runs the node's
+own LVM in the node's namespaces and mounts volumes for the kubelet. So
+code that runs in it is root on that node, which on a control plane is
+etcd, and no pod-level control binds it, the metadata deny of H1 among
+them, since it can enter the node's own network. Its image is one this
+repository builds, so a bad build would reach every node through one
+merge. And its account may update any `Node` object, where the driver
+publishes a node's capacity: from one node it could cordon or relabel
+the others. The driver's controller is not privileged, and its account
+may delete any claim.
+
+**Fix.** None at the pod: making and mounting logical volumes is the
+node's own work, and the accounts' grants are upstream's chart's, which
+narrows neither, to the pod's own node or to the driver's own claims.
+What keeps an actor out of it is around it. It takes no input from the
+network but the health probes and its metrics port, and it reads no
+Secret. Its namespace holds nothing else. Its image is upstream's of one
+release by digest with one binary rebuilt from that release's source,
+and the cluster runs it by digest, so a build reaches a node only
+through a merged pull request that moves the pin. Whoever can merge that already holds the cluster
+([threat-model.md](../threat-model.md) §3), so the finding is accepted:
+it fails the second clause of the test in
+[threat-model.md](../threat-model.md) §4.
+
+**Lives in.** `components.topolvm` (the namespace's level, with its
+reason), storage.md §3.4.
+
 ---
 
 ## Low severity / best practice

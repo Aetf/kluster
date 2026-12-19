@@ -12,17 +12,17 @@ resort, object storage used directly where an app supports it.
 > volume on its pinned cloud node (nodes.md
 > §2.1). 2026-08-22: JuiceFS root causes documented (§1), VPS
 > syncthing/dav disposition decided (§6), and — economy pass —
-> **Longhorn deferred out of the initial build** in favor of local-path +
-> VolSync (§3), with adoption criteria on file. 2026-11-17:
-> snapshot-capable local volumes deferred as well, with adoption
-> criteria and the shape adoption takes (§3.4). Companion to
+> **Longhorn deferred out of the initial build** in favor of
+> local-path + VolSync (§3), with adoption criteria on file.
+> Snapshot-capable local volumes are the cluster's default class,
+> `local`, served by `TopoLVM` (§3.4). Companion to
 > [nodes.md](nodes.md); topology and pools per
 > [architecture.md](architecture.md). Declared in code: the backup
 > bucket and its keys (`BackupBucket`, §4) and the cloud block volumes
 > (`conventions.NODE_VOLUMES`, §6), both by the `physical` stack. The
-> storage classes — `local-path` and one class per node volume —
-> VolSync and CNPG are the `k8s-base` stack's, and the claims, their
-> backups and their moves are the `apps` stack's
+> storage classes — `local`, `local-clone`, `local-path` and one class
+> per node volume — VolSync and CNPG are the `k8s-base` stack's, and the
+> claims, their backups and their moves are the `apps` stack's
 > (`kluster.components.apps.storage`), as are the databases, their
 > archives and their drills (`kluster.components.apps.database`).
 > Whether each backup and drill runs is read as operations.md §4 says.
@@ -60,7 +60,9 @@ resort, object storage used directly where an app supports it.
 
 | Class | Backing | Access | Use for | Not for |
 | --- | --- | --- | --- | --- |
-| `local-path` (default) | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | Databases (CNPG), caches, anything an app replicates itself | anything that may need to change nodes |
+| `local`, the default | a thin volume of the claim's declared size in its node's thin pool, with a filesystem of its own (§3.4) | RWO, node-pinned; placed by capacity | a claim that names no class, such as the cache VolSync makes for a source; the class the claims under `local-path` move to, each by §3.1's move | anything that may need to change nodes |
+| `local-clone` | the same pools, bound at once rather than at the first mount | RWO, on its source's node | a volume made from another one, which a backup's mover reads | a claim with no source, which would bind before its pod has a node; a workload |
+| `local-path` | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | Databases (CNPG), caches, anything an app replicates itself | anything that may need to change nodes |
 | `local-path` + VolSync | same local-path, plus a per-claim restic schedule to the backup bucket: `claim` under a retention class | RWO, node-pinned; **movable by copy** (§3.1) | stateful apps without built-in replication; any volume that plausibly moves | bulk media (NAS's job) |
 | ~~`longhorn`~~ (deferred, §3.2) | Longhorn v1 engine | RWO | — not in the initial build — | — |
 | NAS (`nas_claim`) | a static NFS PersistentVolume over a path of the host's one export, and its claim | RWX or read-only, the worker only | bulk media, large read-mostly sets | a pod that may not be held at home; databases |
@@ -82,6 +84,34 @@ NAS, with no retention to set, since the source's own regime is its
 safety net.
 declarative/workloads.md §2 says how each is chosen.
 
+A snapshot of a volume of `local` is asked for through the
+`VolumeSnapshotClass` `local`, the default one.
+
+**New rule: a claim's declared size on `local` is its reservation in its
+node's pool: what it holds, and the room its application is stated to
+grow into within the claim's generation, both written beside the
+number.** The pool counts every volume at its declared size however
+little is written to it, and refuses one that does not fit (§3.4), so a
+claim declared large for safety takes the room from the claims beside
+it. Its filesystem is that size, and a claim that fills it fails its own
+writes and no other claim's. The class lets a claim grow in place,
+admitted by the same count; a claim gets smaller only where it is made
+again. A `local-path` claim's size is a request nothing enforces: it
+shares EPHEMERAL with the node's images and logs.
+
+**What a volume of `local` outlives** is its pool's disk and its `Node`
+object, on each kind of node:
+
+-   **On the worker** the pool is on a disk of its own, which a rebuild
+    of the worker keeps, with its `Node` (operations.md §3.2). The
+    claims outlive the system disk, and are lost with the pool disk.
+-   **On a control plane** the pool is a partition of the boot volume
+    beside EPHEMERAL. It is kept when EPHEMERAL is made again in place,
+    and lost when the node is replaced, which makes a new boot volume
+    (operations.md §3.1).
+-   **On either**, deleting the `Node` object deletes the node's claims
+    of `local` (§3.4).
+
 **What local-path data outlives.** `/var/mnt/storage` is a Talos
 user volume of the `directory` type (physical.md §2), which has no
 disk of its own: it lives on the system disk's EPHEMERAL partition,
@@ -97,21 +127,32 @@ it outlives its node, which is why the class holds data an application
 replicates (CNPG), data VolSync backs up (§3.1), and data that can be
 derived again.
 
-**A volume's root is root's, closed when it is made, and given to the
-group of the pod that mounts it.** The provisioner's helper makes each
-root `0700`, owned by root, and every class it serves hands out `local`
-volumes (the annotation `defaultVolumeType`). The kubelet gives a `local`
-volume to the `fsGroup` of the pod that mounts it, at a read-write
-mount while no other pod has the volume mounted: the root's group
-becomes that group, and its mode gains the group's read, write and
-search bits and the set-group-ID bit, so the root reads `0:<group>
-2770`. It changes no owner and adds no other bit, so the root is open
-to that group and to no other user, and a workload that does not run as
-root cannot open it further. The kubelet does nothing with a pod's
-`fsGroup` on a `hostPath` volume, and a volume keeps its type for its
-life. A `local` volume's directory has to exist at every mount, so a
-claim whose directory was lost with its node, by any of the losses
-above, keeps its pod pending until the claim is made again.
+**New rule: a volume's root is closed when it is mounted and given to
+the mounting pod's group; the driver closes it, and the pod's `fsGroup`
+opens it to the group.** Under `local` the driver sets the root to
+`2770`, owned by root and root's group, each time it mounts the volume
+for a pod, and the kubelet then gives it to the pod's group, so it reads
+`0:<group> 2770`. Upstream's driver leaves it open to every user, and
+the image the cluster runs closes it (`docker/topolvm.Containerfile`).
+`local-path` mounts nothing, so there the root is closed once, when it is
+made, as the next paragraph says.
+
+**Under `local-path`, a volume's root is root's, closed when it is made,
+and given to the group of the pod that mounts it.** The provisioner's
+helper makes each root `0700`, owned by root, and every class it serves
+hands out volumes of the type `local` (the annotation
+`defaultVolumeType`). The kubelet gives such a volume to the `fsGroup`
+of the pod that mounts it, at a read-write mount while no other pod has
+the volume mounted: the root's group becomes that group, and its mode
+gains the group's read, write and search bits and the set-group-ID bit,
+so the root reads `0:<group> 2770`. It changes no owner and adds no
+other bit, so the root is open to that group and to no other user, and a
+workload that does not run as root cannot open it further. The kubelet
+does nothing with a pod's `fsGroup` on a `hostPath` volume, and a volume
+keeps its type for its life. Such a volume's directory has to exist at
+every mount, so a claim whose directory was lost with its node, by any
+of the losses above, keeps its pod pending until the claim is made
+again.
 
 **Every pod that mounts a claim states its `fsGroup`**, the one
 statement that gives a root to its workload, whoever made the claim.
@@ -208,9 +249,9 @@ history is two JSON-lines files the application appends to itself
 What answers the case is a procedure, not a driver. A torn copy is
 found at the restore, when the application does not open it, and the
 copy before it is restored instead (operations.md §3.8), which is the
-RPO §5 states for such a claim. A snapshot-capable driver, which would
-copy from the state a power cut leaves and which every engine above is
-built to recover from, is deferred with adoption criteria (§3.4). The
+RPO §5 states for such a claim. A claim of `local`
+can be copied from the state a power cut leaves, which every engine
+above is built to recover from (§3.4); a `local-path` claim cannot. The
 metrics stores are not this case: `vmbackup` copies them from a snapshot
 of their own, and VolSync does not copy them at all (§5).
 
@@ -555,64 +596,99 @@ Three related lessons, folded into policy:
     one-time census during migration — each mapped to an app or
     deleted (migration.md).
 
-### 3.4 Snapshot-capable local volumes: deferred (2026-11-17), with adoption criteria
+### 3.4 `local`: thin volumes with snapshots
 
-A local driver with CSI snapshots buys two things. A claim under it is
-copied `copyMethod: Snapshot`: VolSync takes a `VolumeSnapshot` of the
-claim and gives the mover a volume made from it, so the copy is the
-state a power cut would leave, which an embedded database is built to
-recover from, rather than the torn copy `Direct` can make (§3.1). And
-a claim gets a size it cannot exceed, where a `local-path` claim shares
-EPHEMERAL with the node's images and logs and can grow until the
-kubelet evicts every pod on the node.
+A claim of `local` is a thin LVM volume in the thin pool of the node its
+pod is placed on, served by `TopoLVM` (`components.topolvm`). It buys two
+things a directory under `local-path` does not have. A volume takes
+snapshots and clones, so a copy can be read from the state a power cut
+would leave, which an embedded database is built to recover from, rather
+than file by file while the application writes (§3.1). And a claim has a
+size it cannot exceed, where a `local-path` claim shares EPHEMERAL with
+the node's images and logs and can grow until the kubelet evicts every
+pod on the node.
 
-**Why not now, on either node class.** The census that would use it is
-about a dozen working-state claims holding a few GiB, and the price on
-the cluster's Talos release is standing:
+**New rule: a node's thin pool is built by the driver's pod on that node
+whenever its partition is blank, adopted where it carries this
+repository's volume group, and refused where it carries anything else; a
+node without its pool keeps its driver ready and offers no capacity.**
+The partition is the raw volume `local` of the node's machine
+configuration (declarative/physical.md §2, "Document kinds"). The
+builder is a sidecar of the driver's pod
+(`components/topolvm/shell/thin-pool.sh`), which passes once before the
+driver starts and, until the pool is built, again every 30 seconds. Each
+pass ends in one line of its log, written when it changes:
 
--   a second provisioner, because `local-path` stays for the node
-    volumes, for the claims a chart makes and for `off` claims;
--   a cluster-wide snapshot controller, which `k8s-base` runs beside
-    the definitions (§3.1), its rent paid ahead of any driver;
--   under a ZFS or an LVM driver, a storage pool that no
-    machine-configuration document declares, so a privileged Job builds
-    it;
--   under a ZFS driver a guest ARC on a host whose RAM already binds, and
-    under an LVM one a pool that fails every volume on it at once when
-    it fills.
+| What the pass finds | What it writes | The line |
+| --- | --- | --- |
+| The volume group `local` with its thin pool | Nothing | `built` |
+| The volume group without its pool, which a pass cut short leaves | The pool | `built` |
+| A blank partition | The volume group, then the pool | `built` |
+| Anything else: a physical volume of another group or of none, or a partition that is not blank | Nothing | `refused:`, and the group, or the end that is not zeros |
+| No partition yet | Nothing | `waiting:` |
+| A read, or a command, that failed | Nothing more | `failed:`, and which |
 
-What it changes is narrow. Barman and `vmbackup` stay whichever driver
-is chosen, and a lost node is restored the same way, from the restic
-repository into a claim on the rebuilt node, since a snapshot lives on
-its volume's disk and dies with it. So what the rent would insure is a
-rare event, a torn latest copy meeting a restore, and the canon buys a
-rare event as a procedure, by the rule of nodes.md §4.4: the copy
-before it restores instead, at the RPO §5 states (operations.md §3.8).
+**A partition is blank where its first and its last `1 MiB` read, and hold
+nothing but zeros.** Such a partition is taken as given up, whatever lies
+between, since two zeroed ends are what Talos' making of it and a person's
+wipe both leave. Talos zeros them when it makes a partition, unless the
+disk takes a secure discard, which it tries first and which need not leave
+zeros. On such a disk, or under a release that stopped zeroing them, a new
+partition is refused, with no data at risk.
 
-**Adoption criteria.** The driver enters on a node class when any one
-of these holds there:
+Anything else at either end is refused, even where no tool knows what it
+is: a filesystem, a partition table, or a pool whose LVM label is damaged,
+since LVM's metadata follows the label. A read that fails is no zeros
+either, and the pass leaves the partition as it is. A refused partition is
+a person's to read and, if it is to be given up, to wipe at both ends.
 
--   **Evidence**: a restore of a working-state claim yields an embedded
-    database that its engine refuses while a copy before it opens. One
-    such reading is enough, since it is the failure `Direct` allows,
-    observed.
--   **A ruling**: the operator rules that a claim's RPO must hold at
-    its class's period, ≤24 h for a daily class, through a torn copy.
+The command that makes the volume group takes a second look of its own. It
+refuses a partition in use, and asks before it writes over a signature it
+finds, which the builder neither answers nor gives it a terminal to ask
+on. It is no guard for what lies between two zeroed ends, where it finds
+few signatures.
 
-Two changes in cost reopen the decision without deciding it:
+**Two passes are kept apart on a node** by a lock on the node itself, for
+as long as the shell of the one that holds it lives, which covers a pod
+and its successor. An LVM command that outlives its shell, killed and not
+yet let go by the kernel, does not hold it. LVM's own locks keep that one
+apart: the next pass's listing waits for it, and LVM refuses a second
+group or pool of the name.
 
--   the cluster's Talos release declares the pool in machine
-    configuration, which removes the Job;
--   OpenEBS marks `rawfile-localpv` stable, which removes the disk, the
-    pool and the Job on both node classes.
+**A pool cannot be filled by what it admits.** The driver provisions no
+more than the pool holds (`overprovision-ratio` 1.0). Every volume counts
+at its declared size, snapshots and clones included, though they share
+their source's blocks, so the blocks in use never pass the pool's. What
+does not fit is refused when it is asked for, and the pool's own failure,
+every volume's writes failing at once, is out of reach of any admitted
+volume.
 
-**The shape adoption takes**, so that adopting is a set of slices
-rather than a new design.
+**Its metadata is sized for the same bound**: 128 bytes for each 64 KiB
+chunk, twice LVM's own estimate, with a spare of the same size for a
+repair and as much again left free in the group, for the metadata to grow
+into without stopping the volumes. Everything else in the group is the
+pool's data. The geometry is stated in the builder and so does not rest
+on the defaults of the node's LVM.
 
--   **Where.** Every node, so that `local` is one class a pod can carry
-    to any node: its claim states its retention alone, and the scheduler
-    places the pod where a pool has room. The worker's pool holds nearly
-    all the census.
+**A pool's size covers what a backup and a restore hold beside the
+claims**: every claim on the node at its declared size, VolSync's caches
+among them; each backed claim's size once more, for its nightly window's
+clone or its restore's volumes; and 1 GiB for each backed claim, its
+restore's cache. Each step of a window or a restore then finds its room
+or waits for one that frees without waiting on it.
+
+**The scheduler places a claim by capacity.** The driver publishes each
+node's free room for the class, and a pod whose claim is not yet bound is
+placed only on a node whose room covers it. A node whose pool is not
+built publishes none. A volume made from a snapshot or from another
+volume is made on its source's node, whichever node was asked for, so a
+pod that mounts it follows it there.
+
+**Where the pools are.** Every node has one, so that `local` is one class
+a pod can carry to any node: its claim states its retention alone, and
+the scheduler places the pod where a pool has room. The worker's pool has
+the most room.
+
 -   **The worker's pool** is the worker's third virtual disk, after
     the system disk and the seed, declared by `physical`: a sparse raw
     file in the ZFS dataset `fast/kluster` on the host's PM983, which
@@ -640,58 +716,62 @@ rather than a new design.
     place, one node at a time, keeping the instance, its addresses and
     its place in the AD (operations.md §3.1). Its claims' writes land
     on the volume that holds etcd, inside nodes.md §1.2's rule 2, where
-    every cloud claim's writes already land. A block volume of its own buys isolation that the
-    cloud's claims do not need, and a second data disk on the node that
-    carries `hath-cache` would break the node-volume selector, which
-    matches one disk only.
--   **The driver is `TopoLVM` on a thin pool.** LVM holds no cache and
-    needs no change to the node image, on a homelab host where RAM
-    binds (nodes.md §4.1); `overprovision-ratio` keeps provisioning
-    within the pool; and it is tested on the cluster's Kubernetes
-    release. The OpenEBS ZFS driver is the alternative for the day RAM
-    stops binding, and it is out on the cloud nodes, whose ARC would
-    come out of their memory floor.
-    `rawfile-localpv` becomes the first choice once OpenEBS marks it
-    stable, since it needs no disk, no pool and no extension on either
-    node class.
+    every cloud claim's writes already land. A block volume of its own
+    buys isolation that the cloud's claims do not need, and a second
+    data disk on the node that carries `hath-cache` would break the
+    node-volume selector, which matches one disk only.
 
-The slices, each a pull request of its own, in this order:
+**Why `TopoLVM` on a thin pool.** LVM holds no cache and needs no change
+to the node image, on a homelab host where RAM binds (nodes.md §4.1), and
+the driver is tested on the cluster's Kubernetes release. The OpenEBS ZFS
+driver is the alternative for the day RAM stops binding, and it is out on
+the cloud nodes, whose ARC would come out of their memory floor.
+`rawfile-localpv` becomes the first choice once OpenEBS marks it stable,
+since it needs no disk, no pool and no extension on either node class.
+Two choices shape how it is installed:
 
-1.  The snapshot controller in `k8s-base`, from the pin that already
-    serves the definitions; a driver's chart that bundles a controller
-    has it turned off.
-2.  The worker's pool disk in `physical`, applied in a drained window.
-3.  `TopoLVM` in `k8s-base`: the chart, the Job that builds the thin pool
-    and, stricter than Talos is with a node volume (§6), refuses a disk
-    carrying any signature it did not write, the `StorageClass` and the
-    `VolumeSnapshotClass`.
-4.  `claim` takes its copy method from its class, and a worker
-    application's claim defaults to the worker's snapshot class, so no
-    application chooses a copy method.
-5.  The rent line in nodes.md §4.4, from a scratch install's readings,
-    and the pool disk's place in the rebuild runbooks (operations.md
-    §3.2, §3.5).
+-   **Its LVM daemon, `lvmd`, runs inside the driver's pod**, rather than
+    as a pod of its own. A separate one exits where its volume group is
+    absent, so a node without its pool would hold a DaemonSet short of
+    its replicas, fail the next `up` and page. Upstream calls the
+    embedded form an early one, so a bump of the release reads again
+    that it still starts with no volume group (operations.md §1). The
+    embedded one reads the node's room again after each volume it makes
+    or removes and every ten minutes. One such reading that fails ends
+    them, and the capacity the node publishes stays as it last was until
+    its pod restarts.
+-   **No webhook is installed**, and so no certificate. The chart's one
+    webhook serves a scheduler extender, whose place the published
+    capacity takes, and installed it would refuse new pods in almost
+    every namespace while the driver's controller is down.
 
-A node class adopted before its first backed claim lands has nothing to
-carry over. On one adopted after, each backed claim crosses by §3.1's
-move, or by a restore from its repository into a claim of the new class.
+**What the driver does with a node that is deleted**: it deletes the
+claims of `local` that were on it, and `apps` makes them again empty on
+its next `up`. So a restore runs ahead of that `up`, and a rebuild that
+keeps a pool keeps its `Node` (operations.md §3.2).
 
-**Adoption-day facts**, as of 2026-11:
+**Every claim this repository declares on a node's system disk is on
+`local-path`**, and its copies are `Direct`, until it is made again on
+`local` by §3.1's move, or by a restore from its repository into a claim
+of the new class.
+**Evidence** that a claim's move should not wait is a restore whose newest
+copy holds an embedded database the engine refuses, while a copy before
+it opens. One such reading is enough, since it is the failure `Direct`
+allows, observed (operations.md §3.8).
 
--   `TopoLVM` v0.42.1 supports Kubernetes 1.34–1.36, restores a snapshot
-    only into a thin volume on the source's node, needs the thin pool to
-    exist beforehand, and takes its webhooks' certificates from
-    cert-manager.
--   `TopoLVM` deletes the claims of a node that is deleted, and `apps`
-    would recreate them empty on its next `up`, so adoption puts the
-    restore ahead of that `up` in the rebuild runbooks.
--   `dm_thin_pool` does not load on demand on Talos, so a node with a
-    thin pool names it in `machine.kernel.modules`
-    (declarative/physical.md §2). What each driver's pods request is
-    read on the scratch install; no chart states requests.
--   Not Longhorn by another door: no replica, no live detach and no RWX,
-    so §3.2's criteria are untouched. Longhorn, adopted by them, brings
-    its own snapshots, which close this item.
+What the driver does not change: Barman and `vmbackup` stay, and a lost
+node is restored from the bucket, since a snapshot is in its volume's
+pool and goes with it. It is not Longhorn by another door either: no
+replica, no live detach and no RWX, so §3.2's criteria are untouched, and
+Longhorn, adopted by them, brings snapshots of its own, which would
+retire this driver.
+
+**Facts of the pinned release**, as of 2026-12: `TopoLVM` v0.42.1
+supports Kubernetes 1.34–1.36. Talos does not load `dm_thin_pool` on
+demand, so a node with a thin pool names it in `machine.kernel.modules`
+(declarative/physical.md §2). What each container of the driver requests
+is an estimate from a scratch node, stated beside the declaration, until
+the cluster's reading replaces it.
 
 ## 4. Object storage provider
 

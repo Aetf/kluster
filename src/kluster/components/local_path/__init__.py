@@ -1,8 +1,8 @@
-"""local-path-provisioner: the cluster's default StorageClass, a directory on the node a pod is scheduled to, and a class per node volume.
+"""local-path-provisioner: a StorageClass that is a directory on the node a pod is scheduled to, and a class per node volume.
 
-Talos ships no StorageClass, and the one every node can serve is a directory
-of its own disk: `conventions.LOCAL_PATH_ROOT`, a Talos user volume on every
-node (physical.md §2, storage.md §2). The class binds when a pod is scheduled,
+The class `local-path` hands out directories of the node's own disk, under
+`conventions.LOCAL_PATH_ROOT`, a Talos user volume on every node (physical.md
+§2, storage.md §2). The class binds when a pod is scheduled,
 so the volume lands on that pod's node, and it reclaims `Delete`, with a
 volume's backup, where it has one, as the undo (storage.md §3.3).
 
@@ -64,7 +64,6 @@ from kluster.lib.versions import ImagePin
 from putils import Component
 
 __all__ = (
-    'DEFAULT_CLASS_ANNOTATION',
     'NODE_VOLUME_PATH_PATTERN',
     'PROVISIONER',
     'PROVISIONER_NAME',
@@ -79,9 +78,6 @@ PROVISIONER_NAME = 'local-path-provisioner'
 #: The provisioner's name, which a StorageClass names to be served by it: the
 #: release's default, since nothing sets another.
 PROVISIONER = 'rancher.io/local-path'
-
-#: The annotation that makes a StorageClass the one a claim naming none gets.
-DEFAULT_CLASS_ANNOTATION = 'storageclass.kubernetes.io/is-default-class'
 
 #: The annotation a class names the type of volume it hands out by, `local` or
 #: `hostPath`; an annotation and not a parameter at the pinned v0.0.37
@@ -233,7 +229,7 @@ class LocalPathProvisioner(Component, pulumi_type='kluster:local_path:LocalPathP
             name,
             metadata=k8s.meta.v1.ObjectMetaArgs(
                 name=conventions.SC_LOCAL_PATH,
-                annotations={DEFAULT_CLASS_ANNOTATION: 'true', VOLUME_TYPE_ANNOTATION: 'local'},
+                annotations={VOLUME_TYPE_ANNOTATION: 'local'},
             ),
             provisioner=PROVISIONER,
             reclaim_policy='Delete',

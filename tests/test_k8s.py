@@ -75,6 +75,7 @@ from kluster.lib.k8s import (
     on_architecture,
     sealed_ciphertext,
     sealed_value,
+    writer_annotations,
 )
 from kluster.lib.versions import ChartPin, ManifestPin, versions
 
@@ -1889,6 +1890,19 @@ def test_a_start_that_names_no_node_class_is_refused() -> None:
     """A start's time is the work of the cores it ran on, so it holds on the classes it names alone (cluster/nodes.md §4.4)."""
     with pytest.raises(ValueError):
         _ = replace(START, nodes=())
+
+
+def test_a_pod_on_a_nodes_thin_pool_writes_in_the_class_one_on_its_ephemeral_partition_does() -> None:
+    """On a control plane both are the disk etcd is on (cluster/nodes.md §1.2); a node volume is a disk of its own.
+
+    Nor does a claim made for a backup's mover carry it, since no workload mounts one.
+    """
+    (row, *_) = conventions.NODE_VOLUMES
+
+    assert writer_annotations(conventions.SC_LOCAL)
+    assert writer_annotations(conventions.SC_LOCAL) == writer_annotations(conventions.SC_LOCAL_PATH)
+    for uncapped in (conventions.SC_LOCAL_CLONE, conventions.node_volume_class(row), conventions.SC_NAS):
+        assert writer_annotations(uncapped) == {}
 
 
 def test_a_cpu_request_above_its_limit_is_refused() -> None:

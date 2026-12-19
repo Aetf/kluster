@@ -60,9 +60,6 @@ KUBESEAL_CONTROLLER = ('sealed-secrets-controller', 'kube-system')
 #: from.
 ENFORCE = 'pod-security.kubernetes.io/enforce'
 
-#: The annotation that makes a StorageClass the cluster's default.
-DEFAULT_CLASS = 'storageclass.kubernetes.io/is-default-class'
-
 #: The provisioner's configuration key for "every node not listed by name".
 EVERY_NODE = 'DEFAULT_PATH_FOR_NON_LISTED_NODES'
 
@@ -238,7 +235,7 @@ def test_a_node_volumes_class_admits_the_node_carrying_it_and_no_other(applied: 
     assert not _admits(topologies, {})
 
 
-def test_local_path_is_the_default_class_hands_out_local_volumes_reclaims_delete_and_binds_on_scheduling(
+def test_local_path_hands_out_local_volumes_reclaims_delete_and_binds_on_scheduling(
     applied: Run,
 ) -> None:
     """The class the configuration names, served by the provisioner the Deployment runs.
@@ -249,7 +246,7 @@ def test_local_path_is_the_default_class_hands_out_local_volumes_reclaims_delete
     """
     storage_class = applied.inputs(STORAGE_CLASS, LOCAL_PATH)
 
-    assert storage_class['metadata']['annotations'] == {DEFAULT_CLASS: 'true', 'defaultVolumeType': 'local'}
+    assert storage_class['metadata']['annotations'] == {'defaultVolumeType': 'local'}
     assert storage_class['reclaimPolicy'] == 'Delete'
     assert storage_class['volumeBindingMode'] == 'WaitForFirstConsumer'
     # The release's default provisioner name, which the Deployment sets no other.

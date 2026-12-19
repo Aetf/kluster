@@ -188,10 +188,11 @@ node volume
     `cloud.NODE_VOLUME_LABEL`, `cluster.node_volume_class`).
 
 thin pool
-    The LVM thin pool that claims of the class `local` are provisioned from,
-    one on each node that has one, built on the node's Talos raw volume
-    `local` and announced by the node's label (`cluster.THIN_POOL_VOLUME`,
-    `cluster.THIN_POOL_LABEL`; cluster/storage.md §3.4). Not the load balancer's address pools (`cluster.POOL_INTERNET`,
+    The LVM thin pool that claims of the classes `local` and `local-clone`
+    are provisioned from, one on each node that has one, built on the node's
+    Talos raw volume `local` and announced by the node's label
+    (`cluster.THIN_POOL_VOLUME`, `cluster.THIN_POOL_LABEL`;
+    cluster/storage.md §3.4). Not the load balancer's address pools (`cluster.POOL_INTERNET`,
     `cluster.POOL_WORKER`, `cluster.LB_POOL_LABEL`), the overlay's assignment
     pools, or a libvirt storage pool on the homelab host.
 
@@ -339,6 +340,8 @@ from kluster.conventions.cluster import (
     POOL_WORKER,
     RELOADER_NAMESPACE,
     RETENTION_LABEL,
+    SC_LOCAL,
+    SC_LOCAL_CLONE,
     SC_LOCAL_PATH,
     SC_NAS,
     SCRAPER,
@@ -352,6 +355,7 @@ from kluster.conventions.cluster import (
     STATE_UPKEEP_NAMESPACE,
     THIN_POOL_LABEL,
     THIN_POOL_VOLUME,
+    TOPOLVM_NAMESPACE,
     UDM_ASN,
     VOLSYNC_NAMESPACE,
     WRITER_KEY_FIELDS,
@@ -563,6 +567,8 @@ __all__ = (
     'RETENTION_CLASSES',
     'RETENTION_LABEL',
     'SCRAPER',
+    'SC_LOCAL',
+    'SC_LOCAL_CLONE',
     'SC_LOCAL_PATH',
     'SC_NAS',
     'SEALING_CERTIFICATE',
@@ -582,6 +588,7 @@ __all__ = (
     'STATE_UPKEEP_NAMESPACE',
     'THIN_POOL_LABEL',
     'THIN_POOL_VOLUME',
+    'TOPOLVM_NAMESPACE',
     'UDM_ASN',
     'UPS_CARD',
     'USER_VOLUME_ROOT',
