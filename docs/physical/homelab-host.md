@@ -9,8 +9,9 @@ itself must provide. Sizing and the host inventory live in
 
 > **Status**: designed 2026-08-23 (as declarative/physical.md §3),
 > extracted to this topic 2026-08-24. The declaration side is written:
-> `src/kluster/components/homelab/` declares the storage pool and the
-> worker's volume, seed and domain, and nothing else on this host — the
+> `src/kluster/components/homelab/` declares the storage pools and
+> the worker's volume, pool disk, seed and domain, and nothing else on
+> this host — the
 > HAOS domain beside it belongs to the host's own configuration
 > management (declarative/physical.md §3). The host side is in place too:
 > §4's change-set is applied, so the cluster VLAN and its bridge, the
@@ -21,15 +22,17 @@ itself must provide. Sizing and the host inventory live in
 > passthrough is the one item still ahead by design — it is a Wave C
 > step.
 
-## 1. VM disk: raw sparse file on the root btrfs, nodatacow, virtio-blk
+## 1. VM disks: raw sparse files, virtio-blk; the system disk on the root btrfs, the pool disk on `fast`
 
-The worker's disk lives on the host's root filesystem: a btrfs on the
+The worker has two disks of its own, beside the read-only seed. Its
+**system disk** lives on the host's root filesystem: a btrfs on the
 main partition of the Samsung 980, beside the EFI partition and swap,
-with no LVM and no spare partition. Neither of the host's ZFS pools
-holds a node's disk. `fast`, a ZFS pool on the PM983, serves the legacy
-cluster, and `nas`, the HDDs in the JBOD, is the bulk tier the worker
-reaches over NFS (§5). nodes.md §4.1 is the inventory, with what each
-is for. On the root btrfs a file it is — the shape makes that
+with no LVM and no spare partition. Its **pool disk**, which holds every
+claim of `local` on the worker, lives on `fast`, the ZFS pool on the
+PM983, beside the legacy cluster's datasets until Wave F (below).
+`nas`, the HDDs in the JBOD, is the bulk tier the worker reaches over
+NFS (§5). nodes.md §4.1 is the inventory, with what each is for. On
+the root btrfs the system disk is a file — the shape makes that
 rational:
 
 -   **Dedicated subvolume with `chattr +C`** (nodatacow, set on the
@@ -97,6 +100,72 @@ rational:
     (Talos upgrades are already A/B; this is belt-and-suspenders).
     Offline only — reflinking a running nodatacow image yields an
     inconsistent copy.
+
+The pool disk is a file too, on `fast`, where the PM983's DRAM and
+power-loss protection carry the claims' synchronous writes and the
+root's DRAM-less 980 carries none of them:
+
+-   **A sparse raw file in a dataset of its own**, `fast/kluster`,
+    mounted at `/var/lib/libvirt/kluster-fast`, with the libvirt pool
+    over `volumes/` inside it (`HOMELAB_POOL_DISK_DIR` in
+    `kluster.conventions.homelab`). Not a ZFS volume: the program's libvirt
+    provider declares a pool of type `dir` or `logical` alone, so a file
+    keeps the disk's creation, protection and replacement in `physical`
+    (declarative/physical.md §3, "Pool disk"), and the host sees one
+    file rather than a block device whose partitions, the guest's
+    physical volume among them, the host's LVM could scan. The pool's
+    directory is one inside the dataset rather than its mount point, so
+    it exists only while `fast` is mounted. Once the pool is defined, an
+    unmounted `fast` leaves it inactive: the pool does not start, nor
+    does the worker, and a `physical up` fails at the pool rather than
+    writing a new disk onto the root filesystem. The run that defines
+    the pool is the exception: the provider builds a `dir` pool it
+    defines, and the build makes the directory wherever it is, so that
+    run is made with `fast/kluster` mounted and `volumes/` in place
+    (§4), which `zfs get mounted fast/kluster` and the directory show.
+-   **The dataset inherits the pool's properties**: 16 KiB records,
+    which divide the thin pool's 64 KiB chunk, `lz4`, under which a
+    record of zeros is stored as a hole, so the zeroing of each new
+    chunk takes no space, and `sync=standard`. It takes no snapshot:
+    nothing on the host snapshots `fast`, and a snapshot would pin every
+    block the guest frees.
+-   **The dataset reserves the disk's whole length and 1 %, at every
+    length** (`refreservation`; 213 GiB for 210 GiB). ZFS allocates a
+    file's blocks only as they are written, and QEMU pauses the guest
+    when the host refuses a write for space, so without the reservation
+    the legacy cluster's unbounded `fast/storage` could stop the whole
+    worker. The 1 % covers the block pointers of every record the guest
+    can address. The dataset takes no quota: the disk's length already
+    bounds what it references. The legacy etcd keeps its own
+    `reservation=8G` against every other dataset, this one included.
+-   **The disk's capacity is `HOMELAB_POOL_DISK_GIB`**, every claim the
+    worker holds through the migration at its declared size, each
+    backed claim's size once more and its destination's cache, and the
+    thin pool's metadata, so that the disk is at its end-state size
+    before the waves (migration.md §0 rule 4). It is created at
+    that length with an allocation of zero, empty. **A growth raises the
+    reservation first, then the file, then `HOMELAB_POOL_DISK_GIB`**, in
+    one sitting, with the reboot the system disk's growth ends in: Talos
+    grows the raw volume into a grown disk at boot. Where the constant
+    and the file disagree, the `physical` run warns, naming both. The
+    disk does not shrink.
+-   **virtio-blk with `cache=none` and `discard=unmap`, 4 KiB sectors
+    and a serial.** `cache=none` opens the file direct, which keeps the
+    guest's reads out of the host's ARC, and passes the guest's flush to
+    the host as an `fdatasync` of the file. ZFS refuses a direct request
+    that is not a whole number of pages, so the disk presents 4096-byte
+    logical and physical sectors, and the guest asks for no less. The
+    serial, `HOMELAB_POOL_DISK_SERIAL`, is what Talos finds the disk by
+    (declarative/physical.md §2), and gives it
+    `/dev/disk/by-id/virtio-kluster-pool` in the guest. A chunk the
+    thin pool frees is discarded down to the file, where QEMU punches a
+    hole, ZFS frees its records, and the pool's `autotrim` returns them
+    to the PM983.
+-   **It shares the PM983 with the legacy cluster until Wave F**, and
+    nothing on the host meters one against the other: ZFS issues the
+    writes from its own threads, which no I/O weight reaches. The
+    legacy etcd's WAL fsync latency is the reading that shows the
+    sharing.
 
 ## 2. VM network: a dedicated cluster VLAN on a second host bridge
 
@@ -279,6 +348,24 @@ contents, so nothing is discovered mid-bootstrap:
     its volume files, `0600` by declaration, owned by root and handed to
     QEMU's account when libvirt starts the domain (declarative/physical.md
     §3);
+-   the pool disk's dataset `fast/kluster` and its `volumes/`
+    directory (§1), and nothing beyond the directory, for the reason
+    the subvolume above stops there. ZFS datasets are made by hand and
+    recorded in the change-set as `# MANUAL:` lines, which
+    `zfs-mount-generator` then mounts from the pool's list cache, and
+    this one is a line the operator runs once, before the `physical up`
+    that defines the pool (§1):
+
+    ```
+    zfs create -o mountpoint=/var/lib/libvirt/kluster-fast -o refreservation=213G fast/kluster && install -d -m 0755 /var/lib/libvirt/kluster-fast/volumes
+    ```
+
+    Every other property is the pool's. The `refreservation` follows
+    the disk's length (§1), and a growth raises it on the host before
+    anything else. The directory's mode is the subvolume's, for QEMU's
+    search bit. The comment on the `fast` pool in the host's own file,
+    which says what writes to that disk, names the worker's pool disk
+    beside the legacy cluster's state;
 -   the **HAOS domain's own definition** — its full XML, the file a
     host-side `virsh define` restores the machine from. This program
     declares nothing about that domain (declarative/physical.md §3), so

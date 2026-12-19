@@ -147,6 +147,20 @@ NODE_AGENT_PRIORITY_CLASS = 'system-node-critical'
 #: `serviceSelector` matches on it.
 LB_POOL_LABEL = f'{LABEL_DOMAIN}/lb-pool'
 
+#: The name of a node's thin pool, the same on every node that has one: the
+#: Talos raw volume the thin pool is built on, whose partition Talos labels
+#: `r-<name>`, and the value `THIN_POOL_LABEL` carries. One name for every
+#: node, so a claim's class reaches whichever node's thin pool the scheduler
+#: picks without naming a disk (cluster/storage.md §3.4).
+THIN_POOL_VOLUME = 'local'
+
+#: A node carries this label, with `THIN_POOL_VOLUME` as its value, exactly
+#: when its machine configuration declares the raw volume `THIN_POOL_VOLUME`
+#: and loads the kernel module a thin pool needs. It is the one statement that
+#: a node has a thin pool: whatever runs on every such node is placed by it,
+#: and a node without it is never offered a thin pool's work.
+THIN_POOL_LABEL = f'{LABEL_DOMAIN}/thin-pool'
+
 #: The label a pod carries to call the kube-apiserver from an application's
 #: namespace, as the one-entry mapping a pod's template carries. The
 #: application base denies the API's port on a node to every pod there that

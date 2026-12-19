@@ -338,7 +338,10 @@ machine_secrets
     attaches to (§1), the **node volume** and a **node label** naming
     it (`conventions.NODE_VOLUME_LABEL`), which the volume's class
     matches as its allowed topology, in the configuration the node
-    boots with.
+    boots with; and on a node with a thin pool, the **raw volume**
+    `local` on the thin pool's disk, the thin pool's kernel module and
+    the **thin pool label** (`conventions.THIN_POOL_LABEL`), under
+    "Document kinds" below.
 -   **Each node is named what the declaration names it.** The node's
     name in the rolls (`conventions.CLOUD_NODES`,
     `conventions.HOMELAB_NODE`) is its hostname, stated in a
@@ -728,6 +731,22 @@ machine_secrets
         that already runs the document. `TalosCluster` refuses a volume
         on a node outside the cluster and two volumes on one node, since
         the selector cannot tell two data disks apart.
+    -   `RawVolumeConfig` named `local` (`conventions.THIN_POOL_VOLUME`), on
+        each node with a thin pool, today the homelab worker: one partition
+        filling the disk its selector finds, `maxSize: 100%` with `grow`
+        on, and no filesystem, since the cluster builds the volume group
+        and its thin pool on the partition itself (cluster/storage.md
+        §3.4). `THIN_POOL_DISKS` in `components/talos` holds each such node's
+        selector, keyed by its hostname, so every rendering of the node
+        carries it; the worker's is `disk.serial == "kluster-pool"`, the
+        serial the domain's stylesheet gives its pool disk (§3, "Pool
+        disk"). A positive selector names the disk rather than excluding
+        the others, so it holds whatever disks the domain gains. Talos labels the
+        partition `r-local` and finds the volume by that label at every
+        later boot. Beside it, in `v1alpha1`, the node loads
+        `dm_thin_pool` (`machine.kernel.modules`), which Talos does not
+        load on demand and a thin pool cannot be made without, and carries
+        `conventions.THIN_POOL_LABEL`, whose value is the volume's name.
     -   `UserVolumeConfig` named `storage` (`conventions.LOCAL_PATH_VOLUME`),
         on every node: the directory `local-path` hands out. A
         `directory` volume, which has no disk: Talos creates
@@ -754,7 +773,8 @@ machine_secrets
     `tests/test_talos_config.py` holds the rule for every node shape.
 
     Everything else stays in `v1alpha1`, because v1.13 has no document
-    for it: the node labels as `machine.nodeLabels`, the kubelet's
+    for it: the node labels as `machine.nodeLabels`, a pool's kernel
+    module as `machine.kernel.modules`, the kubelet's
     `systemReserved`, eviction threshold and pull bound as
     `machine.kubelet.extraConfig`, and the API server's requests as
     `cluster.apiServer.resources` among it, and the `blockio` class's
@@ -932,9 +952,11 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
 -   **Worker VM**: 16 vCPU and 32 GiB, its end state, which no wave of
     the migration changes (nodes.md §4.2, migration.md §0 rule 4),
     bridged onto the cluster VLAN (id 7, `192.168.70.0/24`) at the
-    static `192.168.70.10`, disk on NVMe; the disk's size and its
-    growth are physical/homelab-host.md §1. The VM's **system design** — disk shape (raw sparse on a
-    nodatacow subvolume, virtio-blk), the second host bridge over the
+    static `192.168.70.10`, its system disk on the root's NVMe and its
+    pool disk on `fast`; each disk's size and its growth are
+    physical/homelab-host.md §1. The VM's **system design** — disk shape (raw sparse files, the
+    system disk on a nodatacow subvolume and the pool disk in a ZFS
+    dataset, virtio-blk), the second host bridge over the
     tagged VLAN interface with the host's own leg beside it, the
     two-phase GPU passthrough, and the host-prep aconfmgr change-set
     the program assumes — is
@@ -1016,6 +1038,24 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     (`replace_with`), so a new disk boots the rendering current at the
     run that created it, and it is deleted before it is replaced for
     the disk's reason.
+-   **Pool disk**: the worker's claims, a volume of its own,
+    `kluster-worker-pool.raw`, in a second `dir` pool, `kluster-fast`,
+    over the directory `conventions.HOMELAB_POOL_DISK_DIR` names in the
+    ZFS dataset `fast/kluster`; the dataset and the directory are host
+    preparation (homelab-host.md §4), and the pool is protected for the
+    first pool's reason. The disk is created empty, raw, at the capacity
+    `conventions.HOMELAB_POOL_DISK_GIB` declares, which `HomelabHost`
+    takes as `pool_disk_gib`. It states no `size`: the capacity is
+    stated in the disk's stylesheet, as the system disk's is, with an
+    allocation of zero and the mode `0600`. It ignores `size` and `xml`
+    for the system disk's reasons, and is deleted before it is replaced
+    for the same one. It is protected, and no other resource's
+    replacement replaces it: neither the system disk nor the seed names
+    it, so a rebuild of the worker attaches the pool disk it had to the
+    new domain (operations.md §3.2), and only a deliberate replacement
+    of the disk itself replaces it, which a rebuild of the whole cluster
+    needs (cluster/storage.md §3.4). Talos finds it by the serial the
+    domain's stylesheet gives it (§2, "Document kinds").
 -   **Domain**: the machine type is q35. It is fixed when the domain is
     defined, and the GPU the Wave C cutover adds is a PCIe hostdev
     (homelab-host.md §3), which the provider's default i440fx has no
@@ -1027,10 +1067,12 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     declared running, so an apply that finds the domain stopped starts
     it again, which the day-1 chain needs because it waits on the node
     answering. Running is the provider's default; the argument is stated
-    so that the declaration shows it. Its two disks are virtio-blk, the
-    provider's default bus, with no `virtio-scsi` controller, which
-    neither disk needs: the data disk first, so it is `vda`, and the
-    seed second, which Talos finds by its label. Its one interface is on
+    so that the declaration shows it. Its three disks are virtio-blk, the
+    provider's default bus, with no `virtio-scsi` controller, which no
+    disk needs: the system disk first, so it is `vda`; the seed second,
+    which Talos finds by its label; and the pool disk third, which Talos
+    finds by its serial. Attaching a disk replaces the domain, so a disk
+    added to the list is a drained window (cluster/storage.md §3.4). Its one interface is on
     the second host bridge, with the declared MAC (homelab-host.md §2,
     which also gives when the provider sets it), so a running domain
     declared with another MAC keeps its own and shows a diff that never
@@ -1064,7 +1106,8 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     those name an image the rebuild does not put back. A run that names
     the disk alone with the file missing deletes the seed and the domain
     and keeps the disk, and a plain `up` creates
-    those two again on it. The hook is recorded in state with the disk,
+    those two again on it. The pool disk is neither of them: the run
+    keeps it, and the new domain attaches it. The hook is recorded in state with the disk,
     so a delete that is no replacement meets it too: a plain `destroy`
     refuses the disk before deleting anything, since the engine runs no
     delete hook without the program, and a `destroy --run-program`, or
@@ -1077,16 +1120,17 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     that wipes STATE on the kept disk is no way to a fresh worker: the
     node then boots the seed as it stood at the last rebuild.
 -   **What the provider cannot declare is one stylesheet layer**,
-    applied when the domain and the volumes are created: the data
-    disk's `cache=none` and `discard=unmap` (homelab-host.md §1), the
+    applied when the domain and the volumes are created: each disk's
+    `cache=none` and `discard=unmap` (homelab-host.md §1), the pool
+    disk's serial and its 4096-byte logical and physical sectors, the
     seed's read-only flag, a domain with no display — the provider adds
     a SPICE display, and the host's QEMU has none — a volume's mode,
-    `0600` where the provider writes `0644`, and the disk's capacity
-    beside its source, with an allocation of zero, since libvirt
+    `0600` where the provider writes `0644`, and each disk's capacity,
+    beside its source or with none, with an allocation of zero, since libvirt
     allocates a volume that states no allocation in full on the host
     (libvirt v11.8.0, `src/conf/storage_conf.c`, and `createRawFile` in
     `src/storage/storage_util.c`).
-    The disk has a stylesheet of its own for the last: the seed's is
+    The two disks share a stylesheet of their own for the last: the seed's is
     unchanged by it, and a seed whose stylesheet moved would be
     replaced, and the domain with it. The directory above the
     volumes keeps the host's mode, with the search bit for others that

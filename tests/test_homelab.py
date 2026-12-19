@@ -5,9 +5,10 @@ under it is not. What keeps the program from resizing or rewriting that disk
 out from under a running node is resource options, and each carries its reason
 at its declaration (`components/homelab`) rather than a case here restating it.
 The cases hold what the declarations produce: the disk and the seed the
-worker boots, the session the provider dials, what the stylesheets make of
-the definitions the provider generates, and the warning a disk that reads back
-another capacity than the declared one raises.
+worker boots, the pool disk it keeps its claims on, the session the provider
+dials, what the stylesheets make of the definitions the provider generates,
+and the warning a disk that reads back another capacity than the declared one
+raises.
 
 The home-automation domain on the same host is declared nowhere, so nothing
 here asserts about it (rfc-002 §13).
@@ -46,6 +47,7 @@ WORKER = 'worker'
 DOMAIN = f'{CLUSTER}-{WORKER}'
 MACHINE_CONFIG = 'machine: {}\n'
 STORAGE_DIR = '/var/lib/libvirt/kluster'
+POOL_DISK_DIR = '/var/lib/libvirt/kluster-fast/volumes'
 BRIDGE = 'kvmbr1'
 #: A MAC in QEMU's locally administered range, and not the convention's: what
 #: is asserted is that the interface carries the one it is handed.
@@ -55,6 +57,9 @@ MEMORY_GIB = 10
 #: Not the convention's: what is asserted is that the disk is created at the
 #: capacity the component is handed.
 DISK_GIB = 7
+#: Not the convention's either, and not the system disk's: each disk is
+#: created at the capacity handed to it.
+POOL_DISK_GIB = 11
 
 #: Where the Talos `nocloud` image has been decompressed for the provider to
 #: upload. What matters below is that the volume is created *from* it.
@@ -95,6 +100,8 @@ class Providers(Recorder):
     def __init__(self, machine_config: str = MACHINE_CONFIG) -> None:
         super().__init__()
         self.machine_config = machine_config
+        #: The patches each machine type's configuration was asked for with.
+        self.patches: dict[str, list[str]] = {}
 
     def computed(self, args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
         if args.typ != 'talos:machine/secrets:Secrets':
@@ -103,6 +110,8 @@ class Providers(Recorder):
 
     def answer(self, args: pulumi.runtime.MockCallArgs) -> dict[str, Any]:
         if args.token == 'talos:machine/getConfiguration:getConfiguration':
+            arguments = cast('dict[str, Any]', args.args)
+            self.patches[str(arguments['machineType'])] = list(arguments.get('configPatches') or [])
             return {'machineConfiguration': self.machine_config}
         return {}
 
@@ -154,11 +163,13 @@ def build(**kwargs: Any) -> Any:
         kwargs['cluster'] = build_cluster()
     kwargs.setdefault('host', str(conventions.overlay.member(conventions.overlay.MEMBER_HOMELAB).address))
     kwargs.setdefault('storage_dir', STORAGE_DIR)
+    kwargs.setdefault('pool_disk_dir', POOL_DISK_DIR)
     kwargs.setdefault('bridge', BRIDGE)
     kwargs.setdefault('mac', MAC)
     kwargs.setdefault('vcpus', VCPUS)
     kwargs.setdefault('memory_gib', MEMORY_GIB)
     kwargs.setdefault('disk_gib', DISK_GIB)
+    kwargs.setdefault('pool_disk_gib', POOL_DISK_GIB)
     kwargs.setdefault('image_path', IMAGE_PATH)
     return HomelabHost(CLUSTER, **kwargs)
 
@@ -201,14 +212,40 @@ async def test_the_disks_capacity_is_stated_in_its_stylesheet_and_not_beside_its
 
 
 @pytest.mark.asyncio
+async def test_the_pool_disk_is_an_empty_raw_file_in_a_pool_of_its_own(monitor: Providers) -> None:
+    """The worker's claims are on `fast`, apart from the system disk, on a disk nothing is uploaded into."""
+    host = build()
+
+    assert await host.pool_disk.format.future() == homelab.DISK_FORMAT
+    assert await host.pool_disk.pool.future() == await host.fast_pool.name.future()
+    assert await host.fast_pool.name.future() != await host.pool.name.future()
+    target = await host.fast_pool.target.future()
+    assert target is not None
+    assert target.path == POOL_DISK_DIR
+    # Empty: the thin pool is built on it in the cluster. The capacity is the
+    # stylesheet's to state, as the system disk's is.
+    request = dict((await registration(monitor, host.pool_disk)).object)
+    assert 'source' not in request
+    assert 'size' not in request
+
+
+@pytest.mark.asyncio
 async def test_the_domain_boots_the_seed_as_its_second_disk_and_carries_no_cloud_init_cd() -> None:
-    """The q35 machine has no IDE bus, and the provider's `cloudinit` attaches the seed on one."""
+    """The q35 machine has no IDE bus, and the provider's `cloudinit` attaches the seed on one.
+
+    The pool disk comes third, so the system disk and the seed keep the places
+    they boot from.
+    """
     host = build()
 
     assert await host.domain.cloudinit.future() is None
     disks = await host.domain.disks.future()
     assert disks is not None
-    assert [disk.volume_id for disk in disks] == [await host.volume.id.future(), await host.seed.id.future()]
+    assert [disk.volume_id for disk in disks] == [
+        await host.volume.id.future(),
+        await host.seed.id.future(),
+        await host.pool_disk.id.future(),
+    ]
 
 
 @pytest.mark.asyncio
@@ -576,39 +613,46 @@ def test_the_transcript_is_the_installed_providers() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_domain_stylesheet_makes_exactly_its_three_changes(tmp_path: Path) -> None:
-    """The data disk gets its driver, the seed goes read-only, the display goes, and nothing else moves.
+async def test_the_domain_stylesheet_makes_exactly_its_four_changes(tmp_path: Path) -> None:
+    """The two disks get their drivers, the pool disk its serial and sectors, the seed goes read-only, the display goes.
 
-    The data disk is driven in the format its volume is created in, with
-    `cache=none` and `discard=unmap` (homelab-host.md §1). The seed is
+    Both disks are driven in the format their volumes are created in, with
+    `cache=none` and `discard=unmap` (homelab-host.md §1). The pool disk
+    carries the serial Talos finds it by, and presents 4096-byte sectors,
+    since ZFS refuses a direct request smaller than a page. The seed is
     read-only, so Talos leaves it out of provisioning. The provider's SPICE
-    display is one the host's QEMU cannot offer.
+    display is one the host's QEMU cannot offer. Nothing else moves.
     """
     host = build()
     xml = await host.domain.xml.future()
     assert xml is not None and xml.xslt is not None
     etree = _etree()
     provided = etree.XML(_without_comments(TRANSCRIPT.read_text()).encode())
-    # A third disk, as the data disk under another name and in another
+    # A fourth disk, as the system disk under another name and in another
     # format: each template matches its own volume and nothing wider, so this
     # one comes through as the provider wrote it.
     other = copy.deepcopy(provided.find('devices/disk'))
     other.find('driver').set('type', 'qcow2')
     other.find('source').set('volume', 'another.qcow2')
-    other.find('target').set('dev', 'vdc')
-    provided.find('devices').insert(2, other)
+    other.find('target').set('dev', 'vdd')
+    provided.find('devices').insert(3, other)
 
     transformed = etree.XML(_xsltproc(tmp_path, xml.xslt, etree.tostring(provided)))
 
     expected = copy.deepcopy(provided)
-    data_disk, seed_disk, _ = expected.findall('devices/disk')
-    assert data_disk.find('source').get('volume') == await host.volume.name.future()
+    system_disk, seed_disk, pool_disk, _ = expected.findall('devices/disk')
+    assert system_disk.find('source').get('volume') == await host.volume.name.future()
     assert seed_disk.find('source').get('volume') == await host.seed.name.future()
-    driver = data_disk.find('driver')
-    driver.attrib.clear()
-    driver.attrib.update(
-        {'name': 'qemu', 'type': str(await host.volume.format.future()), 'cache': 'none', 'discard': 'unmap'}
-    )
+    assert pool_disk.find('source').get('volume') == await host.pool_disk.name.future()
+    for disk, volume in ((system_disk, host.volume), (pool_disk, host.pool_disk)):
+        driver = disk.find('driver')
+        driver.attrib.clear()
+        driver.attrib.update(
+            {'name': 'qemu', 'type': str(await volume.format.future()), 'cache': 'none', 'discard': 'unmap'}
+        )
+    serial = etree.SubElement(pool_disk, 'serial')
+    serial.text = conventions.HOMELAB_POOL_DISK_SERIAL
+    _ = etree.SubElement(pool_disk, 'blockio', logical_block_size='4096', physical_block_size='4096')
     seed_disk.append(etree.Element('readonly'))
     devices = expected.find('devices')
     devices.remove(devices.find('graphics'))
@@ -616,27 +660,58 @@ async def test_the_domain_stylesheet_makes_exactly_its_three_changes(tmp_path: P
 
 
 @pytest.mark.asyncio
-async def test_the_disk_stylesheet_states_the_capacity_and_the_mode_and_nothing_else(tmp_path: Path) -> None:
-    """The disk is created at the component's capacity, unallocated, and readable by its owner alone.
+async def test_the_worker_finds_its_pool_on_the_disk_the_domain_names_for_it(
+    monitor: Providers, tmp_path: Path
+) -> None:
+    """The serial the domain gives the pool disk is the one the worker's raw volume selects.
 
-    The capacity is `disk_gib` in bytes, where the provider writes the
-    source's length. The allocation is zero, since libvirt preallocates a
-    volume that states none in full. The mode is `0600`, since the disk
-    carries the machine secrets and the provider creates every volume `0644`;
-    the directory above the files is the host's, and QEMU needs its search
-    bit.
+    The worker's configuration is the one the seed carries, rendered by the
+    cluster the host is handed; without its raw volume the pool disk would be
+    attached and never used.
+    """
+    host = build()
+    xml = await host.domain.xml.future()
+    assert xml is not None and xml.xslt is not None
+    etree = _etree()
+    provided = _without_comments(TRANSCRIPT.read_text()).encode()
+    transformed = etree.XML(_xsltproc(tmp_path, xml.xslt, provided))
+    pool_disk_volume = await host.pool_disk.name.future()
+    (pool_disk,) = [
+        disk for disk in transformed.findall('devices/disk') if disk.find('source').get('volume') == pool_disk_volume
+    ]
+    serial = pool_disk.find('serial').text
+
+    _ = await host.seed.source.future()
+    documents = [json.loads(patch) for patch in monitor.patches['worker']]
+    (raw,) = [document for document in documents if document.get('kind') == 'RawVolumeConfig']
+    assert raw['provisioning']['diskSelector']['match'] == f'disk.serial == "{serial}"'
+
+
+@pytest.mark.parametrize(('disk', 'gib'), [('volume', DISK_GIB), ('pool_disk', POOL_DISK_GIB)])
+@pytest.mark.asyncio
+async def test_the_disk_stylesheet_states_the_capacity_and_the_mode_and_nothing_else(
+    tmp_path: Path, disk: str, gib: int
+) -> None:
+    """Each disk is created at the capacity the component is handed for it, unallocated, and readable by its owner alone.
+
+    The capacity is `disk_gib` or `pool_disk_gib` in bytes, where the provider
+    writes the source's length or a default. The allocation is zero, since
+    libvirt preallocates a volume that states none in full. The mode is
+    `0600`, since the system disk carries the machine secrets, the pool disk
+    the claims, and the provider creates every volume `0644`; the directory
+    above the files is the host's, and QEMU needs its search bit.
     """
     host = build()
     etree = _etree()
     expected = etree.XML(PROVIDER_VOLUME_XML.encode())
     expected.find('target/permissions/mode').text = '0600'
     capacity = expected.find('capacity')
-    capacity.text = str(DISK_GIB * (1 << 30))
+    capacity.text = str(gib * (1 << 30))
     allocation = etree.Element('allocation', unit='B')
     allocation.text = '0'
     capacity.addnext(allocation)
 
-    xml = await host.volume.xml.future()
+    xml = await getattr(host, disk).xml.future()
     assert xml is not None and xml.xslt is not None
     transformed = etree.XML(_xsltproc(tmp_path, xml.xslt, PROVIDER_VOLUME_XML.encode()))
 
@@ -675,14 +750,15 @@ def test_the_disk_the_convention_declares_clears_the_health_gates_floor() -> Non
 
 
 class ReadBack(Providers):
-    """The libvirt half reading the disk's capacity back as `size`, as a refresh records it."""
+    """The libvirt half reading one disk's capacity back as `size`, as a refresh records it."""
 
-    def __init__(self, size: int | None) -> None:
+    def __init__(self, size: int | None, disk: str = f'{DOMAIN}-disk') -> None:
         super().__init__()
         self.size = size
+        self.disk = disk
 
     def computed(self, args: pulumi.runtime.MockResourceArgs) -> dict[str, Any]:
-        if args.typ == 'libvirt:index/volume:Volume' and args.name == f'{DOMAIN}-disk' and self.size is not None:
+        if args.typ == 'libvirt:index/volume:Volume' and args.name == self.disk and self.size is not None:
             return {'size': self.size}
         return super().computed(args)
 
@@ -707,8 +783,20 @@ async def test_a_disk_that_reads_back_another_capacity_warns_naming_both(monkeyp
     warned = await warnings_of(ReadBack(size=(DISK_GIB + 3) * (1 << 30)), monkeypatch)
 
     (warning,) = warned
+    assert 'system disk' in warning
     assert f'{DISK_GIB + 3} GiB' in warning
     assert f'a replacement creates it at {DISK_GIB} GiB' in warning
+
+
+@pytest.mark.asyncio
+async def test_a_pool_disk_that_reads_back_another_capacity_warns_naming_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pool disk grows the way the system disk does, host first, and its constant can lag the same way."""
+    warned = await warnings_of(ReadBack(size=(POOL_DISK_GIB + 5) * (1 << 30), disk=f'{DOMAIN}-pool-disk'), monkeypatch)
+
+    (warning,) = warned
+    assert 'pool disk' in warning
+    assert f'{POOL_DISK_GIB + 5} GiB' in warning
+    assert f'a replacement creates it at {POOL_DISK_GIB} GiB' in warning
 
 
 @pytest.mark.parametrize('size', [DISK_GIB * (1 << 30), None], ids=['equal', 'absent'])

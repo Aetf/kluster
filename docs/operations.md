@@ -1171,7 +1171,8 @@ replacement: §3.6, and §3.7 where no member is left.
     last, leaves the file and warns that it is not the file it
     recorded. The run then
     replaces the disk, the domain and the seed, the seed from the
-    current machine config (declarative/physical.md §3) — the way to a
+    current machine config, and keeps the pool disk, which the new
+    domain attaches (declarative/physical.md §3) — the way to a
     fresh worker, where a STATE wipe on the kept disk boots the seed as
     it stood at the last rebuild; a backed claim on the worker comes
     back by §3.8's hand restore, a database whose instance claim was
@@ -1180,6 +1181,18 @@ replacement: §3.6, and §3.7 where no member is left.
     its volume's directory gone with the disk, until the claim is made
     again, empty, and derived again; NAS claims re-point untouched; BGP
     session re-establishes from the static IP in the config.
+
+    **A rebuild of the worker keeps its pool disk and its `Node`.** The
+    pool disk is protected, and neither the disk's replacement nor the
+    seed's replaces it. Talos finds the raw volume `local` on it by the
+    partition label it wrote, and the node joins as `worker`, onto the
+    `Node` it had, so every claim of `local` on the worker mounts where
+    it was. Nothing here deletes that `Node`: the driver of `local`
+    deletes the claims of a deleted node (cluster/storage.md §3.4). A
+    deliberate rebuild drains the worker and shuts it down before the
+    `up`, so the pool is closed when the domain goes. The worker's claims
+    of `local` are lost only with the pool disk, and a rebuild of the
+    system disk alone loses none of them.
 
     **What the worker held comes back by hand, §3.8.** §3.1's reading 3,
     with `<node>` the worker, `worker`, lists its `local-path` volumes,

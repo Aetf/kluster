@@ -844,12 +844,12 @@ cluster:
 -   **The root btrfs**, on the main partition of a Samsung 980
     (500 GB, DRAM-less), beside the EFI partition and swap; 216 GiB
     free. It holds the host's own system, Home Assistant's disk image,
-    and the **worker's disk**: a sparse raw file in the `nodatacow`
-    subvolume `/var/lib/libvirt/kluster` (physical/homelab-host.md §1).
-    For the new cluster it is the worker's whole local disk: every
-    partition Talos makes is in that file, EPHEMERAL carrying the
-    worker's `local-path` claims and container images, and the file
-    grows into this filesystem's free space (§4.2). Every other
+    and the **worker's system disk**: a sparse raw file in the
+    `nodatacow` subvolume `/var/lib/libvirt/kluster`
+    (physical/homelab-host.md §1). Every system partition Talos makes is
+    in that file, EPHEMERAL carrying the worker's container images, its
+    logs and its `local-path` claims, and the file grows into this
+    filesystem's free space (§4.2). Every other
     writer on the host shares the disk (builds, image pulls, block-group
     relocation), and a DRAM-less drive's write latency climbs under that
     load, so the legacy cluster's latency-sensitive state sits on
@@ -859,10 +859,17 @@ cluster:
     rest of that disk is a cache device (L2ARC) for `nas`. The pool's
     datasets `fast/etcd`, the legacy server's embedded etcd, and
     `fast/storage`, the legacy cluster's `local-path` volumes, serve the
-    legacy cluster. **The new cluster has nothing on it.** A legacy
-    claim bound for the worker is copied from it onto `nas` at its move
-    (migration.md §3), and what the pool is for once Wave F has removed
-    those two is not decided (Aetf/kluster-ops#803).
+    legacy cluster until Wave F. **The new cluster has the worker's pool
+    disk on it**: a sparse raw file in the dataset `fast/kluster`, which
+    reserves the file's whole length (physical/homelab-host.md §1), and
+    holds every claim of `local` on the worker (storage.md §3.4). Until
+    Wave F it shares the disk with the legacy etcd and the legacy
+    claims, and nothing on the host meters one against the other: ZFS
+    issues the writes from its own threads, so no I/O weight reaches
+    them. A legacy claim bound for the worker is copied from it onto
+    `nas` at its move (migration.md §3). Whether the worker's system
+    disk joins the pool disk on `fast` once Wave F has removed the
+    legacy's two datasets is not decided (Aetf/kluster-ops#803).
 -   **`nas`**, a ZFS pool of eight HDDs in the JBOD, in two raidz2
     groups of four disks, one of 16 TB disks and one of 14 TB. For the
     new cluster it is the bulk tier: media, photo originals and the

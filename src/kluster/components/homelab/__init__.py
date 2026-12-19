@@ -1,4 +1,4 @@
-"""The Talos worker VM under libvirt, and the storage pool, disk and seed it boots from (declarative/physical.md §3).
+"""The Talos worker VM under libvirt, the storage pools, the disks and the seed it boots from (declarative/physical.md §3).
 
 Nothing else on the host is declared here. The home-automation domain beside
 the worker belongs to the host's own configuration management
@@ -13,6 +13,11 @@ replaced only by the deliberate rebuild of declarative/physical.md §3,
 (physical/homelab-host.md §1). The seed carries the machine configuration a
 new disk first boots with, and is replaced with the disk
 (declarative/physical.md §3, "Seed").
+
+**The pool disk is the worker's claims**, a disk of its own in a pool of its
+own on `fast`. It is created empty, ignores every later change as the system
+disk does, and is protected; nothing else replaces it, so a rebuild of the
+worker attaches the disk it had (declarative/physical.md §3, "Pool disk").
 
 **The libvirt session's URI is derived on every run**, and the files it names
 are written into the checkout before the provider dials (`connection_uri`;
@@ -58,8 +63,14 @@ _TEMPLATE_PACKAGE = 'kluster.components.homelab'
 MIB_PER_GIB = 1024
 BYTES_PER_GIB = 1 << 30
 
-#: The disk's format: raw, not qcow2 (physical/homelab-host.md §1).
+#: The disks' format: raw, not qcow2 (physical/homelab-host.md §1).
 DISK_FORMAT = 'raw'
+
+#: The sector size the pool disk presents, logical and physical: ZFS refuses
+#: a direct request that is not a whole number of pages, and `cache=none`
+#: opens the file direct, so the guest is never offered a smaller unit
+#: (physical/homelab-host.md §1).
+SECTOR_BYTES = 4096
 
 #: The seed's format as libvirt reads an uploaded ISO image back: declared
 #: otherwise, the seed would differ from its own read on every refresh, and
@@ -161,17 +172,19 @@ def connection_uri(*, host: str, private_key: str, root: Path | None = None) -> 
     return f'{LIBVIRT_ENDPOINT}://{LIBVIRT_USER}@{host}{LIBVIRT_OBJECT}?{query}'
 
 
-def domain_xslt(*, disk_volume: str, seed_volume: str) -> str:
+def domain_xslt(*, disk_volume: str, seed_volume: str, pool_disk_volume: str, pool_serial: str) -> str:
     """The stylesheet that turns the provider's domain into the one the worker runs.
 
-    It makes three changes, each matched by what it changes and nothing wider.
-    The data disk, matched by its volume's name, gets a driver element written
-    whole rather than patched, so the result does not depend on the attributes
-    the provider emits: `cache=none`, `discard=unmap`, and the format the
-    volume is created in. The seed, matched by its volume's name, is read-only.
-    The display is removed. The reasons are declarative/physical.md §3, "What
-    the provider cannot declare is one stylesheet layer" and "Seed", and
-    physical/homelab-host.md §1.
+    It makes four changes, each matched by what it changes and nothing wider.
+    The system disk, matched by its volume's name, gets a driver element
+    written whole rather than patched, so the result does not depend on the
+    attributes the provider emits: `cache=none`, `discard=unmap`, and the
+    format the volume is created in. The pool disk, matched by its volume's
+    name, gets the same driver, the serial `pool_serial`, and 4096-byte
+    logical and physical sectors. The seed, matched by its volume's name, is
+    read-only. The display is removed. The reasons are declarative/physical.md
+    §3, "What the provider cannot declare is one stylesheet layer", "Seed"
+    and "Pool disk", and physical/homelab-host.md §1.
 
     The template carries none of them, because its rendering is the domain's
     `xml.xslt` input: an edit to it, a comment included, is a change to the
@@ -183,11 +196,14 @@ def domain_xslt(*, disk_volume: str, seed_volume: str) -> str:
         disk_volume=disk_volume,
         disk_format=DISK_FORMAT,
         seed_volume=seed_volume,
+        pool_disk_volume=pool_disk_volume,
+        pool_serial=pool_serial,
+        sector_bytes=SECTOR_BYTES,
     )
 
 
 def disk_xslt(*, capacity: int) -> str:
-    """The stylesheet that turns the provider's volume into the worker's disk.
+    """The stylesheet that turns the provider's volume into one of the worker's disks, the system disk or the pool disk.
 
     It makes `volume_xslt`'s change, the mode `0600`, and states the capacity:
     `<capacity>` becomes `capacity` bytes, and an allocation of zero is added,
@@ -197,7 +213,7 @@ def disk_xslt(*, capacity: int) -> str:
 
     It is a stylesheet of its own so that the seed's does not move: the seed's
     `xml` is not ignored, so a seed whose stylesheet moved would be replaced,
-    and the domain with it. The disk ignores its `xml`, so an edit of this
+    and the domain with it. Each disk ignores its `xml`, so an edit of this
     stylesheet or of `capacity` plans nothing on a running disk.
     """
     return templates.render(_TEMPLATE_PACKAGE, 'templates/disk.xslt.j2', capacity=capacity)
@@ -246,7 +262,7 @@ def seed_source(*, user_data: pulumi.Input[str], meta_data: str, root: Path | No
 
 
 class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
-    """The worker VM on the homelab host, and the storage pool, disk and seed it boots from.
+    """The worker VM on the homelab host, the storage pools, its system disk and pool disk, and the seed it boots from.
 
     The component builds its own libvirt provider and reads that provider's
     credential, `libvirtPrivateKey`, at the line that builds it and nowhere
@@ -260,6 +276,10 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
     :param storage_dir: the nodatacow subvolume holding the disk and the seed.
         The pool that points at it is declared here; the subvolume is host
         preparation (physical/homelab-host.md §4).
+    :param pool_disk_dir: the directory in the dataset on `fast` holding the
+        pool disk alone. The pool that points at it is declared here; the
+        dataset and the directory are host preparation
+        (physical/homelab-host.md §4).
     :param image_path: the decompressed Talos `nocloud` image on the machine
         running the program, which the provider uploads into the pool.
     :param mac: the MAC of the worker's one interface, stated because the
@@ -267,6 +287,8 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
     :param disk_gib: the capacity the disk is created at, in GiB. The running
         disk keeps the capacity it has, and the next replacement creates it at
         this one (physical/homelab-host.md §1).
+    :param pool_disk_gib: the capacity the pool disk is created at, in GiB, on
+        the same terms as `disk_gib`.
     """
 
     def __init__(
@@ -276,11 +298,13 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
         cluster: TalosCluster,
         host: str,
         storage_dir: pulumi.Input[str],
+        pool_disk_dir: pulumi.Input[str],
         bridge: pulumi.Input[str],
         mac: pulumi.Input[str],
         vcpus: int,
         memory_gib: int,
         disk_gib: int,
+        pool_disk_gib: int,
         image_path: pulumi.Input[str],
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -376,6 +400,43 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
             ),
         )
 
+        # The pool disk's own pool, over the directory in the dataset on
+        # `fast`, protected for the reason the first is.
+        self.fast_pool = libvirt.Pool(
+            f'{name}-fast-pool',
+            name=f'{name}-fast',
+            type='dir',
+            target=libvirt.PoolTargetArgs(path=pool_disk_dir),
+            opts=self.child_opts(protect=True),
+        )
+
+        # The worker's claims: created empty, a sparse file of its capacity
+        # (declarative/physical.md §3, "Pool disk").
+        pool_disk_volume = f'{domain_name}-pool.{DISK_FORMAT}'
+        pool_capacity = pool_disk_gib * BYTES_PER_GIB
+        self.pool_disk = libvirt.Volume(
+            f'{domain_name}-pool-disk',
+            name=pool_disk_volume,
+            pool=self.fast_pool.name,
+            format=DISK_FORMAT,
+            # No `source` and no `size`: the stylesheet states the capacity,
+            # as it does the system disk's.
+            xml=libvirt.VolumeXmlArgs(xslt=disk_xslt(capacity=pool_capacity)),
+            opts=self.child_opts(
+                # Every claim of `local` on the worker is on it: it is
+                # deleted or replaced only on purpose, which a rebuild of
+                # the whole cluster needs and a rebuild of the worker does
+                # not (cluster/storage.md §3.4).
+                protect=True,
+                # Facts of its creation, for the reasons the system disk's
+                # are: `size` is the host's once the disk grows, and `xml`
+                # holds the capacity and the mode it was created with.
+                ignore_changes=['size', 'xml'],
+                # Its name is stated, for the reason the system disk's is.
+                delete_before_replace=True,
+            ),
+        )
+
         # The reason for each argument but `xml` is declarative/physical.md §3,
         # "Domain"; `xml`'s is `domain_xslt`'s.
         self.domain = libvirt.Domain(
@@ -387,28 +448,38 @@ class HomelabHost(Component, pulumi_type='kluster:homelab:HomelabHost'):
             cpu=libvirt.DomainCpuArgs(mode=CPU_MODE),
             autostart=True,
             running=True,
-            # The data disk first, so it is `vda`.
+            # The system disk first, so it is `vda`, and the seed `vdb`; the
+            # pool disk third, found by its serial rather than its place.
             disks=[
                 libvirt.DomainDiskArgs(volume_id=self.volume.id),
                 libvirt.DomainDiskArgs(volume_id=self.seed.id),
+                libvirt.DomainDiskArgs(volume_id=self.pool_disk.id),
             ],
             network_interfaces=[libvirt.DomainNetworkInterfaceArgs(bridge=bridge, mac=mac)],
             consoles=[libvirt.DomainConsoleArgs(type='pty', target_type='serial', target_port='0')],
-            xml=libvirt.DomainXmlArgs(xslt=domain_xslt(disk_volume=disk_volume, seed_volume=seed_volume)),
+            xml=libvirt.DomainXmlArgs(
+                xslt=domain_xslt(
+                    disk_volume=disk_volume,
+                    seed_volume=seed_volume,
+                    pool_disk_volume=pool_disk_volume,
+                    pool_serial=conventions.HOMELAB_POOL_DISK_SERIAL,
+                )
+            ),
             # Its name is stated, and fixed when the domain is defined.
             opts=self.child_opts(delete_before_replace=True),
         )
 
-        # A warning rather than an error: the disk is grown on the host before
-        # the constant is raised (physical/homelab-host.md §1), and an error
+        # A warning rather than an error: a disk is grown on the host before
+        # its constant is raised (physical/homelab-host.md §1), and an error
         # would stop every run in between.
-        _ = async_output(_warn_when_the_disk_differs(self.volume, capacity=capacity))
+        _ = async_output(_warn_when_the_disk_differs('system disk', self.volume, capacity=capacity))
+        _ = async_output(_warn_when_the_disk_differs('pool disk', self.pool_disk, capacity=pool_capacity))
 
         self.register_outputs({})
 
 
-async def _warn_when_the_disk_differs(volume: libvirt.Volume, *, capacity: int) -> None:
-    """Warn when the capacity the disk reads back is not the one declared, naming both.
+async def _warn_when_the_disk_differs(disk: str, volume: libvirt.Volume, *, capacity: int) -> None:
+    """Warn when the capacity `volume` reads back is not the one declared, naming the disk and both sizes.
 
     Silent while the size is unknown, which is a disk not yet created, and
     while it is absent.
@@ -422,7 +493,7 @@ async def _warn_when_the_disk_differs(volume: libvirt.Volume, *, capacity: int) 
     if size == capacity:
         return
     pulumi.log.warn(
-        f'the worker disk reads back {_gib(size)} and is declared at {_gib(capacity)}: a replacement creates it '
+        f'the {disk} reads back {_gib(size)} and is declared at {_gib(capacity)}: a replacement creates it '
         f'at {_gib(capacity)}, and the running disk keeps {_gib(size)} (physical/homelab-host.md §1)'
     )
 

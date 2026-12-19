@@ -17,5 +17,14 @@
       <readonly/>
     </xsl:copy>
   </xsl:template>
+  <xsl:template match="/domain/devices/disk[source/@volume='{{ pool_disk_volume }}']">
+    <xsl:copy>
+      <xsl:apply-templates select="@*"/>
+      <driver name="qemu" type="{{ disk_format }}" cache="none" discard="unmap"/>
+      <xsl:apply-templates select="node()[not(self::driver)]"/>
+      <serial>{{ pool_serial }}</serial>
+      <blockio logical_block_size="{{ sector_bytes }}" physical_block_size="{{ sector_bytes }}"/>
+    </xsl:copy>
+  </xsl:template>
   <xsl:template match="/domain/devices/graphics"/>
 </xsl:stylesheet>
