@@ -152,8 +152,7 @@ def container_of(monitor: Recorder, name: str = 'authelia') -> dict[str, Any]:
 
 
 def canary(monitor: Recorder) -> dict[str, Any]:
-    """The canary's CronJob, beside the spot-restore its storage claim's `claim` declares."""
-    (cronjob,) = [it.inputs for it in monitor.of_type(CRONJOB) if it.inputs['metadata']['name'] == AUTH_CANARY.cronjob]
+    (cronjob,) = [it.inputs for it in monitor.of_type(CRONJOB)]
     return cronjob
 
 
@@ -162,11 +161,8 @@ def canary_pod(monitor: Recorder) -> dict[str, Any]:
 
 
 def every_pod(monitor: Recorder) -> list[dict[str, Any]]:
-    """Every pod template the component declares: the server's, Redis's, the target's, the canary's and the claim's spot-restore's."""
-    return [
-        *(it.inputs['spec']['template'] for it in monitor.of_type(DEPLOYMENT)),
-        *(it.inputs['spec']['jobTemplate']['spec']['template'] for it in monitor.of_type(CRONJOB)),
-    ]
+    """Every pod template the component declares: the server's, Redis's, the target's and the canary's."""
+    return [*(it.inputs['spec']['template'] for it in monitor.of_type(DEPLOYMENT)), canary_pod(monitor)]
 
 
 def volume_at(pod: Mapping[str, Any], container: Mapping[str, Any], path: str) -> dict[str, Any]:

@@ -9,7 +9,6 @@ from exposure_fronts import FRONTS
 
 from kluster import conventions
 from kluster.components.apps.matrix import NAMESPACE, OIDC, Matrix
-from kluster.components.apps.storage import SpotRestoreImages
 from kluster.conventions.routes import PROXIED, Exposure, Held, Route
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
@@ -33,13 +32,6 @@ WRITER_KEY_DATA = {'AWS_ACCESS_KEY_ID': 'sealed-key-id', 'AWS_SECRET_ACCESS_KEY'
 WRITER_KEY = Ciphertext(conventions.sealed.writer_key(NAMESPACE, conventions.BackupFamily.VOLSYNC), WRITER_KEY_DATA)
 
 
-#: The images the spot-restore of each backed claim runs, of the test's own.
-SPOT_RESTORE = SpotRestoreImages(
-    mover=ImagePin('registry.example.invalid/volsync', 'v9.9.9', f'sha256:{"7" * 64}'),
-    judge=ImagePin('registry.example.invalid/volume-judge', 'v9.9.9', f'sha256:{"8" * 64}'),
-)
-
-
 def declared() -> Sequence[Component]:
     """The homeserver, for the run that declares every application component (`test_apps_placement.py`).
 
@@ -54,7 +46,6 @@ def declared() -> Sequence[Component]:
             image=IMAGE,
             oidc=CIPHERTEXT,
             writer_key=WRITER_KEY,
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         ),
     )

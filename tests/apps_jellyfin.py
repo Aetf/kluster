@@ -11,7 +11,6 @@ from exposure_fronts import FRONTS
 from kluster import conventions
 from kluster.components.apps import jellyfin as jellyfin_app
 from kluster.components.apps.jellyfin import Jellyfin
-from kluster.components.apps.storage import SpotRestoreImages
 from kluster.conventions.routes import (
     PROXIED,
     REWRITE,
@@ -29,13 +28,6 @@ ROUTE = Route('jf-tube', internet=PROXIED, media=REWRITE)
 DISCOVERY = Port('jf-find', 7359, conventions.Transports.UDP, media=Heard())
 
 IMAGE = ImagePin('registry.example.invalid/jellyfin', 'v9.9.9', f'sha256:{"1" * 64}')
-
-
-#: The images the spot-restore of each backed claim runs, of the test's own.
-SPOT_RESTORE = SpotRestoreImages(
-    mover=ImagePin('registry.example.invalid/volsync', 'v9.9.9', f'sha256:{"7" * 64}'),
-    judge=ImagePin('registry.example.invalid/volume-judge', 'v9.9.9', f'sha256:{"8" * 64}'),
-)
 
 
 def writer_key(namespace: str) -> Ciphertext:
@@ -61,7 +53,6 @@ def declared() -> Sequence[Component]:
             issuer=sso_portal.ISSUER,
             image=IMAGE,
             writer_key=writer_key(jellyfin_app.NAME),
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         ),
     )

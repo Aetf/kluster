@@ -7,7 +7,7 @@ one whose log holds neither line, a move's source, which carries no retention
 label and no restic repository, and one that lacks each of the two alone. A
 successful sync's log is VolSync's filter of a mover's log as the status holds
 it (`internal/controller/mover/restic/logfilter.go`, VolSync 0.16.0), and a
-failed one's is the log whole.
+failed one's is the log unfiltered, cut to the same tail.
 
 **The tripwire** runs the pinned mover image's own script,
 `/mover-restic/entry.sh backup`, as a restic source's mover runs it, into a
@@ -15,7 +15,8 @@ local repository, over an empty directory and over a directory of known
 files, and holds the reader's reading of its output to the directory. It runs
 as `pinned_image` has a case run an image: skipped where podman is not on
 `PATH`, failed on CI's runner, every container carrying `--rm`, a `--timeout`
-and the module's label (framework/testing.md §1).
+and the module's label (framework/testing.md §1). The pin it runs is held
+to the release of the chart that runs the movers.
 
 Literals written here are the upstream projects' contracts: the API's fields
 of a `ReplicationSource`, the environment a restic source's mover is given
@@ -42,6 +43,9 @@ from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinne
 from kluster import conventions
 from kluster.components.monitoring import backup_size_reader
 from kluster.components.monitoring.backup_size_reader import Cluster, Size
+from kluster.lib.versions import Versions, read_project
+
+ROOT = Path(__file__).resolve().parents[1]
 
 #: The label every container a case starts carries, which the census of what a
 #: run left reads: `podman ps --all --filter label=kluster-test=test_backup_sizes`.
@@ -123,7 +127,7 @@ EMPTIED = _source(
 )
 #: A source whose last sync failed after restic's summary: the copy could not
 #: read some of the claim, and restic exits 3. VolSync keeps a failed run's
-#: log whole (`mover.go`, VolSync 0.16.0).
+#: log unfiltered, cut to the same tail (`mover.go`, VolSync 0.16.0).
 FAILED = _source(
     'webdav',
     'files-g0',
@@ -310,6 +314,12 @@ def test_a_scrape_whose_listing_fails_is_answered_with_an_error() -> None:
 
 
 # -- The tripwire ----------------------------------------------------------------------
+
+
+def test_the_mover_pin_is_the_release_of_the_volsync_chart_pin() -> None:
+    """The controller expects its own release's mover, and renovate moves the image and the chart in separate managers."""
+    versions = Versions(read_project(ROOT / 'Pulumi.yaml'))
+    assert pinned(MOVER).tag == versions.chart['volsync'].version
 
 
 def _copied(data: Path, root: Path) -> str:

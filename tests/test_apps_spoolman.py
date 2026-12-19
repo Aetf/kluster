@@ -22,7 +22,7 @@ from typing import Any
 import image_busybox
 import pytest
 import pytest_asyncio
-from apps_spoolman import IMAGE, SPOOLS, SPOT_RESTORE, WRITER_KEY
+from apps_spoolman import IMAGE, SPOOLS, WRITER_KEY
 from exposure_fronts import FRONTS
 from mock_monitor import Recorder, declaring, run_with
 
@@ -51,7 +51,6 @@ async def declared() -> Recorder:
             exposure=SPOOLS,
             image=IMAGE,
             writer_key=WRITER_KEY,
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         )
     return monitor

@@ -148,7 +148,7 @@ from kluster.components.apps.exim import HOST as SMTP_HOST
 from kluster.components.apps.exim import PORT as SMTP_PORT
 from kluster.components.apps.exposure import PORTAL, Portal, check_allow, gate_filter
 from kluster.components.apps.metrics import Metrics, scraped
-from kluster.components.apps.storage import Claim, Database, Engine, SpotRestoreImages, backed, claim
+from kluster.components.apps.storage import Claim, backed, claim
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.rules import AlertRule, RuleGroup, rule_group_spec, scheduled_job_rules
 from kluster.conventions.alert import Playbook, Tier
@@ -272,10 +272,7 @@ _CONFIG_FILE = 'configuration.yml'
 #: Where the claim is mounted: the users file and the database.
 DATA = '/storage'
 _USERS = f'{DATA}/users.yaml'
-#: The SQLite database, by its path in the claim, which the spot-restore opens
-#: (`kluster.components.apps.storage.Database`).
-_DATABASE_FILE = 'db.sqlite3'
-_DATABASE = f'{DATA}/{_DATABASE_FILE}'
+_DATABASE = f'{DATA}/db.sqlite3'
 
 #: The claim's base name, and its size in GiB: the users file and the database
 #: it holds come to about a megabyte.
@@ -990,11 +987,11 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
     reads for the ported `SECRETS` and `CONFIG_SECRETS`, `storage_key` the one
     it reads for `conventions.sealed.AUTHELIA_STORAGE_KEY`, and `writer_key` the
     ciphertext of the namespace's sealed writer key, which the claim's backups
-    carry, and `spot_restore` the images their weekly drill runs. `gated` is each namespace whose routes the gate guards, which the
-    grant names beside the canary's. `fronts` is what the
-    program read for `expose`; the canary dials the balancer's IPv4 among the
-    fronts. The providers arrive in `opts`: the Kubernetes provider for the
-    cluster's objects and the Cloudflare one for its record.
+    carry. `gated` is each namespace whose routes the gate guards, which the
+    grant names beside the canary's. `fronts` is what the program read for
+    `expose`; the canary dials the balancer's IPv4 among the fronts. The
+    providers arrive in `opts`: the Kubernetes provider for the cluster's
+    objects and the Cloudflare one for its record.
     """
 
     namespace: ApplicationNamespace
@@ -1030,7 +1027,6 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
         config_secrets: Ciphertext,
         storage_key: Ciphertext,
         writer_key: Ciphertext,
-        spot_restore: SpotRestoreImages,
         gated: Sequence[str],
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
@@ -1066,12 +1062,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             f'{name}-storage',
             _CLAIM,
             _CLAIM_GIB,
-            backed(
-                conventions.PRECIOUS,
-                writer_key,
-                databases=(Database(Engine.SQLITE, _DATABASE_FILE),),
-                images=spot_restore,
-            ),
+            backed(conventions.PRECIOUS, writer_key),
             namespace=NAMESPACE,
             uid=AUTHELIA_USER,
             constraints=self.constraints,

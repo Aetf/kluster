@@ -27,22 +27,6 @@ records. The password is protected, since restic opens a repository
 under no other password; a land retried after a revert, whose password is a
 new one, initializes the path its rollback hid (storage.md §3.3, §5).
 
-**A backed claim declares its embedded databases, and is drilled weekly.**
-`backed` takes the databases the claim holds (`Database`, an `Engine` and a
-path under the claim's root, cluster/storage.md §3.1) and the drill's two
-images (`SpotRestoreImages`), and `claim` emits the spot-restore beside the
-restic source: a CronJob, `<name>-spot-restore`, on the class's weekly line
-(`RetentionClass.spot_restore`), its ConfigMap holding the judge
-(`spot_restore`), and the scheduled-job family's rules over it
-(`spot_restore_job`, operations.md §12.1). Its pod restores as a
-`ReplicationDestination`'s restic mover does, with VolSync's image, script,
-action and environment, into directories of its own rather than a claim: the
-newest copy whole with `--verify`, and the copy before's declared databases.
-The judge, handed no Secret, opens each declared database. The pod carries
-`MOVER_LABEL`, so the claim's allow is all it reaches, and is held at home,
-where it restores onto the worker's disk, whatever the claim's placement
-(operations.md §4).
-
 **A restic mover runs where the workload may.** A `local-path` claim binds
 on the node its first consumer is scheduled to, and VolSync places a `Direct`
 mover beside the claim's running consumer and anywhere at all while it has
@@ -83,8 +67,7 @@ the node it can run nowhere else than. The annotation is its
 `conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
 shares where its node is a control plane (cluster/nodes.md §1.2), and a node
 volume is a disk of its own and takes no class. A mover carries no class:
-VolSync gives it labels alone. Nor does a spot-restore, which writes to no
-claim.
+VolSync gives it labels alone.
 
 **A move is asked for, and it backs nothing up.** A claim's name and its restic
 source's carry a generation, the move generation, while its repository, its
@@ -141,13 +124,10 @@ host before the application that writes it lands (rfc-008 §4.2).
 
 from __future__ import annotations
 
-import datetime as dt
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from enum import StrEnum
-from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -157,12 +137,7 @@ import pulumi_kubernetes as k8s
 import pulumi_random as random
 
 from kluster import conventions
-from kluster.components.monitoring.operator_objects import operator_object
-from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, scheduled_job_rules
-from kluster.conventions.alert import Playbook
-from kluster.conventions.schedule import ScheduledJob
 from kluster.conventions.sealed import SealingScope
-from kluster.lib import templates
 from kluster.lib.k8s import (
     HOME_NODE_SELECTOR,
     HOME_NODE_SELECTOR_JSON,
@@ -184,26 +159,19 @@ from kluster.lib.k8s import (
     sealed_secret,
     writer_annotations,
 )
-from kluster.lib.versions import ImagePin
 
 __all__ = (
     'COPY_SECONDS_PER_GIB',
     'MOVER_LABEL',
     'MOVER_RESOURCES',
     'RSYNC_TLS_PORT',
-    'SPOT_RESTORE_PLAYBOOK',
-    'SPOT_RESTORE_SUFFIX',
     'Backed',
     'Claim',
-    'Database',
-    'Engine',
     'Move',
     'NasClaim',
     'Off',
     'Seed',
     'Seeding',
-    'SpotRestore',
-    'SpotRestoreImages',
     'backed',
     'claim',
     'claim_hold',
@@ -211,7 +179,6 @@ __all__ = (
     'copy_timeout',
     'nas_claim',
     'off',
-    'spot_restore_job',
 )
 
 #: The label every mover of a claim carries, with the claim's base name as its
@@ -219,11 +186,10 @@ __all__ = (
 MOVER_LABEL = f'{conventions.LABEL_DOMAIN}/volsync-mover'
 
 
-#: The window the readings the bases below quote were taken over.
+#: The window the readings the basis below quotes were taken over.
 _READ_OVER = '2026-12-06 08:17Z to 2026-12-09 08:17Z'
 
-#: What every mover asks for and is held to, restic's and rsync-tls's alike,
-#: and a spot-restore's restores.
+#: What every mover asks for and is held to, restic's and rsync-tls's alike.
 MOVER_RESOURCES = Resources(
     Memory(request=256, limit=1024),
     Cpu(request=100, limit=500),
@@ -234,11 +200,10 @@ MOVER_RESOURCES = Resources(
         'That stretches a backup that its retention class runs daily or weekly (`conventions.backup`), and on a '
         "control plane the limit leaves the rest of that node's two cores to etcd, so the throttling is no reason "
         'for a higher limit. All ran on the worker, their working set peaked at 277.8 MiB, and none was killed for '
-        'memory. No rsync-tls move has run on this cluster and no spot-restore ran in the window, so no reading '
-        "covers a move, whose workload is down for the copy, or a restore: the first move's throttled share "
-        "decides whether the limit stands for it. restic's memory grows with the repository's index and the "
-        "claim's files, and the claims still to land are larger than the ones backed today, so their first "
-        'backups and moves are the reading'
+        'memory. No rsync-tls move has run on this cluster, so no reading covers a move, whose workload is down for '
+        "the copy: the first move's throttled share decides whether the limit stands for it. restic's memory grows "
+        "with the repository's index and the claim's files, and the claims still to land are larger than the ones "
+        'backed today, so their first backups and moves are the reading'
     ),
 )
 
@@ -265,60 +230,6 @@ _CLUSTER_DNS = {'io.kubernetes.pod.namespace': 'kube-system', 'k8s-app': 'kube-d
 #: The port the `rsync-tls` destination's Service listens on, VolSync's default.
 RSYNC_TLS_PORT = 8000
 
-#: What a backed claim's base name takes to name its spot-restore's CronJob,
-#: its ConfigMap and its rules.
-SPOT_RESTORE_SUFFIX = '-spot-restore'
-#: Where the response to a spot-restore's alerts is written.
-SPOT_RESTORE_PLAYBOOK = Playbook('docs/operations.md', '12.1')
-#: A spot-restore restores one copy whole and one copy's databases, from a
-#: bucket across the uplink, so it is cut off at an hour; a run the controller
-#: could not start within the hour is left to the next week's.
-_SPOT_RESTORE_DEADLINE = dt.timedelta(hours=1)
-_SPOT_RESTORE_STARTING_DEADLINE = dt.timedelta(hours=1)
-#: Where every spot-restore runs, whatever its claim's placement: at home, on
-#: the worker's disk. The drill mounts no claim, so the hold says nothing
-#: about where the claim binds.
-_SPOT_RESTORE_HOLD = at_home(
-    "restores a whole copy, as large as its claim's declared size, which a cloud node has no room for: its disk "
-    "is the boot volume etcd writes to, and its memory a control plane's allocatable (operations.md §4)"
-)
-#: The bound on a spot-restore's restic cache, in MiB: the repository's index
-#: and the trees of the snapshots it reads, never the data.
-_CACHE_SIZE_MIB = 256
-#: The bound on the `/tmp` each container of a spot-restore has, in memory, as
-#: VolSync gives its movers one, in MiB.
-_TMP_SIZE_MIB = 64
-#: What the judge asks for and is held to: SQLite's check runs in its page
-#: cache.
-_JUDGE_RESOURCES = Resources(
-    Memory(request=64, limit=256),
-    Cpu(request=50, limit=500),
-    Estimate(
-        f'no spot-restore ran over {_READ_OVER}: the weekly run before it ran at 2026-12-06 05:00Z, so no reading '
-        "covers the judge, and a later run's is the reading"
-    ),
-)
-#: Where VolSync's restic mover reads and writes the claim, its cache and its
-#: temporary files (`mountPath`, `resticCacheMountPath` and the `tempdir`
-#: volume in `internal/controller/mover/restic/mover.go`, VolSync 0.16.0).
-_MOVER_DATA = '/data'
-_MOVER_CACHE = '/cache'
-_TMP = '/tmp'
-#: VolSync's restic mover's script and the action a destination runs.
-_MOVER_SCRIPT = '/mover-restic/entry.sh'
-#: Where the judge reads the newest copy, the copy before and its own script.
-_JUDGE_LATEST = '/latest'
-_JUDGE_BEFORE = '/before'
-_JUDGE_DIR = '/judge'
-_JUDGE_SCRIPT = 'spot_restore.py'
-#: The interpreter the judge runs under, the judge image's own on its `PATH`.
-_JUDGE_PYTHON = 'python3'
-#: The judge, run by the judge image's `python3` (`spot_restore`).
-_JUDGE_PY = templates.load('kluster.components.apps', _JUDGE_SCRIPT)
-#: What SQLite writes beside a database it holds open, which a copy restores
-#: with it: the write-ahead log, which it replays, and the rollback journal.
-_SQLITE_SIBLINGS = ('-wal', '-journal')
-
 
 @dataclass(frozen=True)
 class Off:
@@ -334,88 +245,18 @@ def off(reason: str) -> Off:
     return Off(reason)
 
 
-class Engine(StrEnum):
-    """The engine of an embedded database a backed claim holds, which its spot-restore judges it with."""
-
-    SQLITE = 'sqlite'
-    ROCKSDB = 'rocksdb'
-    LEVELDB = 'leveldb'
-
-
-@dataclass(frozen=True)
-class Database:
-    """An embedded database a backed claim holds (cluster/storage.md §3.1): its engine and where it is.
-
-    `path` is relative to the claim's root, the same path the component
-    configures its application with, and `.` for the root itself. A SQLite
-    `path` may be a directory, which stands for every file under it that
-    carries SQLite's header; a RocksDB or LevelDB `path` is the database's
-    directory. `excluding` names what lies under `path` and is no part of the
-    database, relative to `path`: the media store continuwuity keeps under
-    its database's directory, say. The drill restores the copy before without
-    it.
-    """
-
-    engine: Engine
-    path: str
-    excluding: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class SpotRestoreImages:
-    """The two images a backed claim's spot-restore runs, as `database` takes its drill's."""
-
-    mover: ImagePin
-    """VolSync's own restic mover, the image the chart runs every restic mover in (`versions:image-volsync-mover`)."""
-    judge: ImagePin
-    """The judge's interpreter, which holds no bucket credential (`versions:image-volume-judge`)."""
-
-
 @dataclass(frozen=True)
 class Backed:
-    """A claim backed up under a retention class: the writer key its repository Secret carries, its databases and its drill's images."""
+    """A claim backed up under a retention class, with the writer key its repository Secret carries."""
 
     retention: conventions.RetentionClass
     writer_key: Ciphertext
     """The ciphertext of the namespace's sealed writer key of the VolSync family, as the program read it."""
-    databases: tuple[Database, ...]
-    """The embedded databases the claim holds, which its spot-restore opens; none for a claim that holds none."""
-    images: SpotRestoreImages
 
 
-#: What a database's path may not carry: VolSync's script hands the drill's
-#: restore options to restic split on whitespace and unquoted, so a blank
-#: splits a path and a glob character is expanded by the shell.
-_UNCARRIED = frozenset(' \t\n*?[]\\')
-
-
-def backed(
-    retention: conventions.RetentionClass,
-    writer_key: Ciphertext,
-    *,
-    databases: Sequence[Database],
-    images: SpotRestoreImages,
-) -> Backed:
-    """A backup under `retention`, written with `writer_key`, holding `databases`, drilled in `images`.
-
-    Refused unless every database's path, and every path it excludes, is one
-    under the claim's root that the drill can name: not absolute, not
-    climbing out with `..`, and carrying no blank and no glob character.
-    `databases` is required, and empty for a claim that holds none, so that
-    each backed claim states what its drill opens.
-    """
-    declared: list[Database] = []
-    for database in databases:
-        path = PurePosixPath(database.path)
-        excluded = tuple(path / it for it in database.excluding)
-        for named, given in ((path, database.path), *zip(excluded, database.excluding, strict=True)):
-            if named.is_absolute() or '..' in named.parts or not given or _UNCARRIED & set(given):
-                raise ValueError(
-                    f'a {database.engine} database under {retention.name!r} names {given!r}, and a database '
-                    "is at a path under its claim's root, with no blank and no glob character"
-                )
-        declared.append(Database(database.engine, str(path), tuple(str(it) for it in excluded)))
-    return Backed(retention, writer_key, tuple(declared), images)
+def backed(retention: conventions.RetentionClass, writer_key: Ciphertext) -> Backed:
+    """A backup under `retention`, written with `writer_key`."""
+    return Backed(retention, writer_key)
 
 
 def claim_name(name: str, generation: int) -> str:
@@ -460,29 +301,6 @@ class Seed:
 
 
 @dataclass(frozen=True)
-class SpotRestore:
-    """What a backed claim's spot-restore adds: the ConfigMap holding the judge, the CronJob, and its rules."""
-
-    judge: k8s.core.v1.ConfigMap
-    cronjob: k8s.batch.v1.CronJob
-    rules: k8s.apiextensions.CustomResource
-    """The scheduled-job family's two rules over the CronJob."""
-
-
-def spot_restore_job(namespace: str, name: str) -> ScheduledJob:
-    """A backed claim's spot-restore as the scheduled-job family reads it: its CronJob, its cadence, its deadlines and its playbook."""
-    return ScheduledJob(
-        alert='VolumeSpotRestore',
-        namespace=namespace,
-        cronjob=f'{name}{SPOT_RESTORE_SUFFIX}',
-        period=conventions.SPOT_RESTORE_PERIOD,
-        deadline=_SPOT_RESTORE_DEADLINE,
-        starting_deadline=_SPOT_RESTORE_STARTING_DEADLINE,
-        playbook=SPOT_RESTORE_PLAYBOOK,
-    )
-
-
-@dataclass(frozen=True)
 class Claim:
     """What `claim` emitted.
 
@@ -500,8 +318,6 @@ class Claim:
     seed: Seed | None
     movers: crds.cilium.v2.CiliumNetworkPolicy | None
     """The allow for the movers' traffic, emitted wherever a mover is: a restic source, a move's pair or a seed's."""
-    spot_restore: SpotRestore | None
-    """The weekly drill of the claim's repository, emitted for every claim under a class."""
     uid: int
     """The user the workload runs as, and the group its pod gives the claim's root to, which its movers share."""
     constraints: Constraints
@@ -592,8 +408,7 @@ def claim(
     """A claim on a node, backed up by its retention class or `off`, and moved or seeded when it is asked to.
 
     Under a class it emits, beside the claim, the restic source, the password
-    generated in state, the repository Secret and the claim's weekly
-    spot-restore; under `off`, the claim alone.
+    generated in state and the repository Secret; under `off`, the claim alone.
     With `moving_to` it is the copy of a move instead: the claim of the
     generation before, the claim of this one, and the `rsync-tls` pair from the
     one to the other. With `seeded_from` it adds the `rsync-tls` pair from a
@@ -605,8 +420,7 @@ def claim(
     :param name: The base name, which the claim's of each generation, the
         repository's path and its Secret are derived from.
     :param size: The claim's size, in GiB.
-    :param retention: `backed(<class>, <key>, databases=…, images=…)` or
-        `off('<reason>')`. Under
+    :param retention: `backed(<class>, <key>)` or `off('<reason>')`. Under
         `backed`, the key is the ciphertext of the namespace's sealed writer
         key, as the program read it, sealed namespace-wide so that it opens
         under the repository Secret's name
@@ -810,20 +624,6 @@ def claim(
         if sources or move is not None or seed is not None
         else None
     )
-    drill = (
-        _spot_restore(
-            resource_name,
-            name,
-            size,
-            backing,
-            namespace=namespace,
-            uid=uid,
-            repository=repository,
-            opts=opts,
-        )
-        if backing is not None and repository is not None
-        else None
-    )
     return Claim(
         name=claim_name(name, generation),
         claim=target,
@@ -833,7 +633,6 @@ def claim(
         move=move,
         seed=seed,
         movers=movers,
-        spot_restore=drill,
         uid=uid,
         constraints=held,
         pod_annotations=writer_annotations(storage_class),
@@ -1147,188 +946,6 @@ def _mover_affinity(
             )
         )
     )
-
-
-def _spot_restore(
-    resource_name: str,
-    name: str,
-    size: int,
-    backing: Backed,
-    *,
-    namespace: str,
-    uid: int,
-    repository: crds.bitnami.v1alpha1.SealedSecret,
-    opts: pulumi.ResourceOptions | None,
-) -> SpotRestore:
-    """A backed claim's weekly drill: its repository's newest copy restored and its databases judged, in its namespace.
-
-    The pod restores as a `ReplicationDestination`'s restic mover does, with
-    VolSync's image, script, action and environment, into a directory of its
-    own rather than into a claim: the newest copy whole with `--verify`, and,
-    where the claim declares a database, the declared databases of the copy
-    before. Then the judge, which is handed no Secret, opens each declared
-    database (`spot_restore`). The pod is the claim's mover by its label, so
-    the claim's allow is its egress, and it is held at home, where it
-    restores onto the worker's disk, whatever the claim's placement
-    (`_SPOT_RESTORE_HOLD`, operations.md §4): each directory it restores
-    into is an `emptyDir` on that disk, bounded by the claim's declared
-    size, and the cache by its own bound. The hold's toleration keeps a run
-    on the worker through an uplink that drops; its priority is not taken,
-    since a held drill would preempt a serving pod for a weekly check.
-    """
-    job = spot_restore_job(namespace, name)
-    resource = f'{resource_name}-spot-restore'
-    metadata = k8s.meta.v1.ObjectMetaArgs(name=job.cronjob, namespace=namespace)
-    judge = k8s.core.v1.ConfigMap(resource, metadata=metadata, data={_JUDGE_SCRIPT: _JUDGE_PY}, opts=opts)
-
-    databases = backing.databases
-
-    # Each directory the restores fill, on the node's disk, and its bound.
-    bounds = {
-        'latest': f'{size}Gi',
-        'cache': f'{_CACHE_SIZE_MIB}Mi',
-        **({'before': f'{size}Gi'} if databases else {}),
-    }
-    volumes = [
-        *(
-            k8s.core.v1.VolumeArgs(name=volume, empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit=bound))
-            for volume, bound in bounds.items()
-        ),
-        k8s.core.v1.VolumeArgs(
-            name='tmp', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(medium='Memory', size_limit=f'{_TMP_SIZE_MIB}Mi')
-        ),
-        k8s.core.v1.VolumeArgs(
-            name='judge', config_map=k8s.core.v1.ConfigMapVolumeSourceArgs(name=job.cronjob, default_mode=0o444)
-        ),
-    ]
-    # The container context VolSync gives its restic mover, `privileged=False`
-    # included, which `restricted_container` does not set: the restores run as
-    # that mover does, and the judge, in the same pod, as the restores do.
-    hardened = k8s.core.v1.SecurityContextArgs(
-        allow_privilege_escalation=False,
-        privileged=False,
-        read_only_root_filesystem=True,
-        capabilities=k8s.core.v1.CapabilitiesArgs(drop=['ALL']),
-    )
-    secret = [
-        k8s.core.v1.EnvVarArgs(
-            name=key,
-            value_from=k8s.core.v1.EnvVarSourceArgs(
-                secret_key_ref=k8s.core.v1.SecretKeySelectorArgs(name=name, key=key)
-            ),
-        )
-        for key in ('RESTIC_REPOSITORY', 'RESTIC_PASSWORD', *sorted(conventions.WRITER_KEY_FIELDS))
-    ]
-
-    def restore(container: str, volume: str, previous: int, options: str) -> k8s.core.v1.ContainerArgs:
-        environment = {
-            'DATA_DIR': _MOVER_DATA,
-            'RESTIC_CACHE_DIR': _MOVER_CACHE,
-            'RESTORE_AS_OF': '',
-            'SELECT_PREVIOUS': str(previous),
-            'RESTORE_OPTIONS': options,
-            'PRIVILEGED_MOVER': '0',
-        }
-        return k8s.core.v1.ContainerArgs(
-            name=container,
-            image=str(backing.images.mover),
-            command=[_MOVER_SCRIPT],
-            args=['restore'],
-            env=[*(k8s.core.v1.EnvVarArgs(name=key, value=value) for key, value in environment.items()), *secret],
-            resources=MOVER_RESOURCES.requirements(),
-            security_context=hardened,
-            volume_mounts=[
-                k8s.core.v1.VolumeMountArgs(name=volume, mount_path=_MOVER_DATA),
-                k8s.core.v1.VolumeMountArgs(name='cache', mount_path=_MOVER_CACHE),
-                k8s.core.v1.VolumeMountArgs(name='tmp', mount_path=_TMP),
-            ],
-        )
-
-    restores = [restore('restore-latest', 'latest', 0, '--verify')]
-    if databases:
-        restores.append(restore('restore-before', 'before', 1, _includes(databases)))
-    judged = k8s.core.v1.ContainerArgs(
-        name='judge',
-        image=str(backing.images.judge),
-        command=[_JUDGE_PYTHON, f'{_JUDGE_DIR}/{_JUDGE_SCRIPT}'],
-        env=[
-            k8s.core.v1.EnvVarArgs(name='LATEST', value=_JUDGE_LATEST),
-            k8s.core.v1.EnvVarArgs(name='BEFORE', value=_JUDGE_BEFORE if databases else ''),
-            k8s.core.v1.EnvVarArgs(name='DATABASES', value='\n'.join(f'{it.engine} {it.path}' for it in databases)),
-        ],
-        resources=_JUDGE_RESOURCES.requirements(),
-        security_context=hardened,
-        volume_mounts=[
-            k8s.core.v1.VolumeMountArgs(name='latest', mount_path=_JUDGE_LATEST),
-            *((k8s.core.v1.VolumeMountArgs(name='before', mount_path=_JUDGE_BEFORE),) if databases else ()),
-            k8s.core.v1.VolumeMountArgs(name='judge', mount_path=_JUDGE_DIR, read_only=True),
-            k8s.core.v1.VolumeMountArgs(name='tmp', mount_path=_TMP),
-        ],
-    )
-    pod = k8s.core.v1.PodSpecArgs(
-        restart_policy='Never',
-        # It reads the bucket and its own directories, and never Kubernetes.
-        automount_service_account_token=False,
-        affinity=_SPOT_RESTORE_HOLD.affinity,
-        tolerations=_SPOT_RESTORE_HOLD.tolerations,
-        security_context=restricted_pod(uid, fs_group=uid),
-        init_containers=restores,
-        containers=[judged],
-        volumes=volumes,
-    )
-    starting = job.starting_deadline
-    cronjob = k8s.batch.v1.CronJob(
-        resource,
-        metadata=metadata,
-        spec=k8s.batch.v1.CronJobSpecArgs(
-            schedule=backing.retention.spot_restore,
-            concurrency_policy='Forbid',
-            starting_deadline_seconds=int(starting.total_seconds()) if starting is not None else None,
-            successful_jobs_history_limit=1,
-            failed_jobs_history_limit=1,
-            job_template=k8s.batch.v1.JobTemplateSpecArgs(
-                spec=k8s.batch.v1.JobSpecArgs(
-                    # A failed drill is reported, not retried behind the alert.
-                    backoff_limit=0,
-                    active_deadline_seconds=int(job.deadline.total_seconds()),
-                    template=k8s.core.v1.PodTemplateSpecArgs(
-                        metadata=k8s.meta.v1.ObjectMetaArgs(labels={MOVER_LABEL: name}),
-                        spec=pod,
-                    ),
-                )
-            ),
-        ),
-        opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(depends_on=[judge, repository])),
-    )
-    rules = operator_object(
-        resource,
-        kind='VMRule',
-        metadata=metadata,
-        spec={'groups': [rule_group_spec(RuleGroup(job.cronjob, scheduled_job_rules(job)))]},
-        opts=opts,
-    )
-    return SpotRestore(judge=judge, cronjob=cronjob, rules=rules)
-
-
-def _includes(databases: tuple[Database, ...]) -> str:
-    """The restore options that restore `databases` alone from a copy, with SQLite's files beside each and without what each excludes.
-
-    VolSync's script restores a snapshot it took of `.` in the claim, whose
-    paths start at its root, so each pattern is anchored there. A database
-    at the root includes everything, so no include is named where one is,
-    and its exclusions alone narrow the restore.
-    """
-    included = (
-        []
-        if any(it.path == '.' for it in databases)
-        else [
-            f'--include /{it.path}{sibling}'
-            for it in databases
-            for sibling in ('', *(_SQLITE_SIBLINGS if it.engine is Engine.SQLITE else ()))
-        ]
-    )
-    excluded = [f'--exclude /{path}' for it in databases for path in it.excluding]
-    return ' '.join((*included, *excluded))
 
 
 def copy_timeout(size: int) -> int:

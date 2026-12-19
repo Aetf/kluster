@@ -49,7 +49,7 @@ from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
 from kluster.components.apps.database import API_CLIENTS, Drill, database
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
-from kluster.components.apps.storage import Claim, SpotRestoreImages, backed, claim
+from kluster.components.apps.storage import Claim, backed, claim
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
     ApplicationNamespace,
@@ -394,10 +394,9 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
     `database_writer_key` and `receipts_writer_key` are
     the ciphertexts of the namespace's sealed writer keys of the barman family,
     which the database's archive is written with, and of the VolSync family,
-    which the receipts' backups are; `spot_restore` is the images those
-    backups' weekly drill runs. `fronts` is what the program read for `expose`.
-    The providers arrive in `opts`: the Kubernetes provider for the cluster's
-    objects and the Cloudflare one for its record.
+    which the receipts' backups are. `fronts` is what the program read for
+    `expose`. The providers arrive in `opts`: the Kubernetes provider for the
+    cluster's objects and the Cloudflare one for its record.
     """
 
     namespace: ApplicationNamespace
@@ -419,7 +418,6 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
         auth: Ciphertext,
         database_writer_key: Ciphertext,
         receipts_writer_key: Ciphertext,
-        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -462,7 +460,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             f'{name}-receipts',
             _RECEIPTS,
             _RECEIPTS_GIB,
-            backed(conventions.PRECIOUS, receipts_writer_key, databases=(), images=spot_restore),
+            backed(conventions.PRECIOUS, receipts_writer_key),
             namespace=NAMESPACE,
             uid=SPLITPRO_USER,
             constraints=self.constraints,

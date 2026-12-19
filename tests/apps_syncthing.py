@@ -9,7 +9,6 @@ from exposure_fronts import FRONTS
 
 from kluster import conventions
 from kluster.components.apps import syncthing as syncthing_app
-from kluster.components.apps.storage import SpotRestoreImages
 from kluster.components.apps.syncthing import Syncthing
 from kluster.components.apps.syncthing import webdav as webdav_app
 from kluster.components.apps.syncthing.webdav import WebDav
@@ -41,13 +40,6 @@ WEBDAV_IMAGE = ImagePin('registry.example.invalid/dufs', 'v9.9.9', f'sha256:{"2"
 MERGE_IMAGE = image_busybox.pinned('syncthing-config')
 
 
-#: The images the spot-restore of each backed claim runs, of the test's own.
-SPOT_RESTORE = SpotRestoreImages(
-    mover=ImagePin('registry.example.invalid/volsync', 'v9.9.9', f'sha256:{"7" * 64}'),
-    judge=ImagePin('registry.example.invalid/volume-judge', 'v9.9.9', f'sha256:{"8" * 64}'),
-)
-
-
 def writer_key(namespace: str) -> Ciphertext:
     """A namespace's sealed writer key of the VolSync family, its ciphertext naming the namespace."""
     return Ciphertext(
@@ -67,7 +59,6 @@ def declared() -> Sequence[Component]:
             image=SYNCTHING_IMAGE,
             config_image=MERGE_IMAGE,
             writer_key=writer_key(syncthing_app.NAME),
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         ),
         WebDav(
@@ -75,7 +66,6 @@ def declared() -> Sequence[Component]:
             exposure=DAV,
             image=WEBDAV_IMAGE,
             writer_key=writer_key(webdav_app.NAME),
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         ),
     )

@@ -10,7 +10,6 @@ from kluster import conventions
 from kluster.components.apps import qbittorrent as qbittorrent_app
 from kluster.components.apps.qbittorrent import Qbittorrent
 from kluster.components.apps.qbittorrent.seedwatch import Policy, Tracker
-from kluster.components.apps.storage import SpotRestoreImages
 from kluster.conventions.routes import REWRITE, Exposure, Gate, Port, Proxied, Route, SiteForward
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
@@ -30,13 +29,6 @@ WATCH_IMAGE = ImagePin('registry.example.invalid/seedwatch', 'v9.9.9', f'sha256:
 API_KEY_CIPHERTEXT = Ciphertext(
     conventions.sealed.QBITTORRENT_API_KEY,
     {key: f'sealed-{key}' for key in conventions.sealed.QBITTORRENT_API_KEY.keys},
-)
-
-
-#: The images the spot-restore of each backed claim runs, of the test's own.
-SPOT_RESTORE = SpotRestoreImages(
-    mover=ImagePin('registry.example.invalid/volsync', 'v9.9.9', f'sha256:{"7" * 64}'),
-    judge=ImagePin('registry.example.invalid/volume-judge', 'v9.9.9', f'sha256:{"8" * 64}'),
 )
 
 
@@ -71,7 +63,6 @@ def declared() -> Sequence[Component]:
         seedwatch_image=WATCH_IMAGE,
         api_key=API_KEY_CIPHERTEXT,
         writer_key=writer_key(qbittorrent_app.NAME),
-        spot_restore=SPOT_RESTORE,
         fronts=FRONTS,
     )
     return (server, server.seedwatch)

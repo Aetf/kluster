@@ -205,24 +205,14 @@ its SQLite resume store is a setting it is not given. seedwatch's
 history is two JSON-lines files the application appends to itself
 (`docker/seedwatch.Containerfile`), which the definition above leaves out.
 
-**New rule:** a backed claim declares the embedded databases it holds,
-each by its engine and its path under the claim's root
-(`kluster.components.apps.storage.Database`), and a claim that holds
-none declares none. The list above is what a reviewer holds each
-backed claim's declaration to, and the definition decides a claim the
-list does not name yet.
-
-What answers the case is a procedure, not a driver. Each backed claim's
-weekly spot-restore restores its newest copy and opens every declared
-database with the engine's own check rather than comparing checksums,
-with the copy before's databases restored and opened beside it
-(operations.md §4), and a copy that does not open is restored from the
-copy before it, which is the RPO §5 states for such a claim. A
-snapshot-capable driver, which would copy from the state a power cut
-leaves and which every engine above is built to recover from, is
-deferred with adoption criteria (§3.4). The metrics stores are not this
-case: `vmbackup` copies them from a snapshot of their own, and VolSync
-does not copy them at all (§5).
+What answers the case is a procedure, not a driver. A torn copy is
+found at the restore, when the application does not open it, and the
+copy before it is restored instead (operations.md §3.8), which is the
+RPO §5 states for such a claim. A snapshot-capable driver, which would
+copy from the state a power cut leaves and which every engine above is
+built to recover from, is deferred with adoption criteria (§3.4). The
+metrics stores are not this case: `vmbackup` copies them from a snapshot
+of their own, and VolSync does not copy them at all (§5).
 
 **The snapshot definitions are served all the same.** VolSync's
 controller watches `VolumeSnapshot` objects whatever a source's
@@ -597,23 +587,15 @@ repository into a claim on the rebuilt node, since a snapshot lives on
 its volume's disk and dies with it. So what the rent would insure is a
 rare event, a torn latest copy meeting a restore, and the canon buys a
 rare event as a procedure, by the rule of nodes.md §4.4: the copy
-before it restores instead, at the RPO §5 states, and the drill that
-opens the database finds the torn one (operations.md §4).
+before it restores instead, at the RPO §5 states (operations.md §3.8).
 
 **Adoption criteria.** The driver enters on a node class when any one
 of these holds there:
 
--   **Evidence**: a restore, drill or real, of a working-state claim
-    yields an embedded database that its engine refuses while the copy
-    before it opens, or while the copy after it opens. One such reading
-    is enough, since it is the failure `Direct` allows, observed, in
-    whichever of the two copies the drill finds it. So is a drill that finds the database
-    refused in two consecutive copies, the newest and the one before it,
-    while the engine's same check passes on the live database: the live
-    check tells a copy `Direct` tore from a database that is damaged,
-    which the copy before opening otherwise tells, and a claim that
-    `Direct` tears on every copy never produces a copy before that opens
-    (operations.md §12.1).
+-   **Evidence**: a restore of a working-state claim yields an embedded
+    database that its engine refuses while a copy before it opens. One
+    such reading is enough, since it is the failure `Direct` allows,
+    observed.
 -   **A ruling**: the operator rules that a claim's RPO must hold at
     its class's period, ≤24 h for a daily class, through a torn copy.
 
@@ -959,9 +941,12 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     cluster scope, but media moving onto NAS PVs must not silently drop
     out of that regime. (hath's cache is deliberately outside *every*
     backup regime — §3.3.)
-6.  **Drills are part of the design**: a restore that hasn't run this
-    quarter is assumed broken. Each drill's schedule, and how to read
-    whether it runs, is operations.md §4.
+6.  **A volume's copies are read on no clock.** A backed claim's backup
+    is judged by its freshness and its size (item 2), and its restore is
+    proven by the change that alters the restore's path, and by the
+    whole-cluster rebuild drill once it carries data. The rule, and the
+    restores that are drilled on a clock, etcd's, the databases' and the
+    state backend's, are operations.md §4.
 
 **A land's rollback hides what the land wrote to the bucket.** A land
 reverted before its cut (rfc-008 §3.6) leaves its backed claims'
@@ -992,7 +977,7 @@ source that still runs is lost without a sign: its next sync initializes
 the path again and succeeds, and the history leaves the bucket with the
 lifecycle rule. A prefix that still lists a name after the hide is refused
 too. `--live` hides all the same, for a source that cannot open what the
-prefix holds and so writes nothing (operations.md §12.1).
+prefix holds and so writes nothing (step 1 of `BackupStale`, below).
 
 RPO: ≤1 h for etcd, ~0 for CNPG (WAL), ≤1 h for the metrics history,
 and for a volume the period of its retention class's schedule
@@ -1000,11 +985,10 @@ and for a volume the period of its retention class's schedule
 `STANDARD` and `PRECIOUS`, ≤7 days under the weekly `BULKY`. A volume
 whose application keeps an embedded database (§3.1) holds that period
 while its latest copy opens, and up to twice it when it does not, since
-its restore then takes the copy before it (operations.md §4): ≤24 h and
-up to 48 h under a daily class. When neither opens, the claim's restore
-point is the newest copy a spot-restore passed, the one its CronJob's
-last success judged, until a newer copy opens (operations.md §12.1). RTO: rebuild either site from Pulumi +
-backups in ~1–2 h hands-on.
+its restore then takes the copy before it: ≤24 h and up to 48 h under a
+daily class. When neither opens, the restore goes back a copy at a time
+until one does (operations.md §3.8). RTO: rebuild either site from
+Pulumi + backups in ~1–2 h hands-on.
 
 **`BackupStale`**, `routine`: a backup whose last success is older
 than its retention class allows (`conventions.backup.RETENTION_CLASSES`,
@@ -1031,7 +1015,14 @@ stores are not under it: the scheduled-job family watches them
         namespace's writer key, in the Secret the source's
         `.spec.restic.repository` names, which a SealedSecret the
         controller cannot open never creates; `credentials derived
-        b2-writer seal` seals it again (credentials.md §4). A mover pod
+        b2-writer seal` seals it again (credentials.md §4).
+        `failure connecting to repository, incorrect password` is a
+        repository that the password in state does not open, whose
+        likeliest cause is a land retried after a revert whose rollback
+        did not hide the first land's repository. `mise x uv -- uv run
+        backup-bucket hide <namespace> --claim <repository> --live`,
+        with the repository the source names, hides it, and the source's
+        next sync initializes the path. A mover pod
         that stays `Pending`, `mise x -- kubectl -n <namespace> describe
         pod -l job-name=volsync-src-<name>`, waits on its claim's node.
     -   **No run since the last success**: a next sync in the past, or

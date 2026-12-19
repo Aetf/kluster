@@ -9,7 +9,6 @@ from exposure_fronts import FRONTS
 from kluster import conventions
 from kluster.components.apps import emailproxy as emailproxy_app
 from kluster.components.apps.emailproxy import EmailProxy
-from kluster.components.apps.storage import SpotRestoreImages
 from kluster.conventions.routes import Exposure, Port, Vip
 from kluster.lib.k8s import Ciphertext
 from kluster.lib.versions import ImagePin
@@ -29,13 +28,6 @@ CIPHERTEXT_DATA = {key: f'sealed-{key}' for key in emailproxy_app.PORTED.keys}
 CIPHERTEXT = Ciphertext(emailproxy_app.PORTED, CIPHERTEXT_DATA)
 
 
-#: The images the spot-restore of each backed claim runs, of the test's own.
-SPOT_RESTORE = SpotRestoreImages(
-    mover=ImagePin('registry.example.invalid/volsync', 'v9.9.9', f'sha256:{"7" * 64}'),
-    judge=ImagePin('registry.example.invalid/volume-judge', 'v9.9.9', f'sha256:{"8" * 64}'),
-)
-
-
 def declared() -> Sequence[Component]:
     """The proxy, for the run that declares every application component (`test_apps_placement.py`)."""
     return (
@@ -45,7 +37,6 @@ def declared() -> Sequence[Component]:
             image=IMAGE,
             config=CIPHERTEXT,
             writer_key=WRITER_KEY,
-            spot_restore=SPOT_RESTORE,
             fronts=FRONTS,
         ),
     )

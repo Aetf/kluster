@@ -31,7 +31,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose
-from kluster.components.apps.storage import Claim, NasClaim, SpotRestoreImages, backed, claim, nas_claim
+from kluster.components.apps.storage import Claim, NasClaim, backed, claim, nas_claim
 from kluster.components.apps.syncthing import SYNC
 from kluster.conventions.routes import Exposure
 from kluster.lib.k8s import (
@@ -111,10 +111,10 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
     """The WebDAV server's namespace, its claims, its Deployment and Service, and what its exposure derives.
 
     `exposure` is its row of the census, `image` the pin it runs, `writer_key`
-    the namespace's sealed writer key as the program read it, `spot_restore`
-    the images its claim's weekly drill runs, and `fronts` what the program
-    read for `expose`. The providers arrive in `opts`: the Kubernetes provider
-    for the cluster's objects and the Cloudflare one for its records.
+    the namespace's sealed writer key as the program read it, and `fronts` what
+    the program read for `expose`. The providers arrive in `opts`: the
+    Kubernetes provider for the cluster's objects and the Cloudflare one for
+    its records.
     """
 
     namespace: ApplicationNamespace
@@ -130,7 +130,6 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
         exposure: Exposure,
         image: ImagePin,
         writer_key: Ciphertext,
-        spot_restore: SpotRestoreImages,
         fronts: Fronts,
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
@@ -150,7 +149,7 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
             f'{name}-files',
             'files',
             _FILES_SIZE,
-            backed(conventions.STANDARD, writer_key, databases=(), images=spot_restore),
+            backed(conventions.STANDARD, writer_key),
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.stuff.constraints,

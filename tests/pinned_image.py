@@ -146,7 +146,6 @@ DEPLOYED = (
     'static-site-git-sync',
     'syncthing-config',
     'volsync-mover',
-    'volume-judge',
 )
 
 #: The option `pytest` takes to pull the census and exit (`pull_images`).
