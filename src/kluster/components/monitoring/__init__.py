@@ -205,10 +205,13 @@ each job by the `job` label `scrape_jobs` gives it. Beside them, in a rule
 object of its own, is `rules.kubeconfig_copy`, built from the expiry the stack
 hands in: the one rule whose expression is not a constant.
 
-**Scrape objects for Cilium** are declared here rather than in Cilium's
-component: they are instances of definitions this chart installs, and Cilium
-is installed long before it. The chart declares its own for the kubelet, the
-API server and the cluster DNS the same way.
+**Scrape objects for Cilium and TopoLVM** are declared here rather than in
+their components: they are instances of definitions this chart installs, and
+Cilium is installed long before it. The chart declares its own for the
+kubelet, the API server and the cluster DNS the same way. The scrape of
+TopoLVM's node pods keeps each node's thin pool and volume group, and the
+count the pool's reading is held to (`TOPOLVM_NODE_ENDPOINT`), which the
+volumes' alerts read (`rules`).
 
 The operator's objects -- the receivers and routes, the rules, the scrape
 objects, the history store, the log store and its agents -- are declared through
@@ -281,6 +284,7 @@ from kluster.lib.monitoring.jobs import (
     KUBE_STATE_METRICS_JOB,
     KUBELET_JOB,
     SCRAPE_INTERVAL,
+    TOPOLVM_NODE_JOB,
 )
 from kluster.lib.versions import ChartPin, ImagePin
 from putils import Component
@@ -306,6 +310,8 @@ __all__ = (
     'RECEIVER',
     'RECENT_DATASOURCE',
     'SNAPSHOTS_MAX_AGE',
+    'TOPOLVM_NODE_ENDPOINT',
+    'TOPOLVM_NODE_LABELS',
     'WEBHOOK_URL_KEY',
     'CiliumScrape',
     'Monitoring',
@@ -803,12 +809,45 @@ CILIUM_SCRAPES: tuple[CiliumScrape, ...] = (
     CiliumScrape('cilium-operator', {'io.cilium/app': 'operator'}, ({'port': 'prometheus'},)),
 )
 
+#: The pods of TopoLVM's node DaemonSet, by the labels its chart gives them
+#: (`topolvm.selectorLabels` and the component label of
+#: `templates/node/daemonset.yaml` at TopoLVM v0.42.1).
+TOPOLVM_NODE_LABELS: Mapping[str, str] = {
+    'app.kubernetes.io/name': 'topolvm',
+    'app.kubernetes.io/component': 'node',
+}
+
+#: The node pods' metrics endpoint, under a stated `job` (`TOPOLVM_NODE_JOB`)
+#: and with the pod's node on every series. The driver names its node on the
+#: thin pool's and the volume group's own series, as the same label, so the
+#: endpoint keeps a series' label over the target's rather than rename one to
+#: `exported_node`. Of everything the driver serves, its runtime's and its
+#: client's series among it, the scrape keeps the thin pool's, the volume
+#: group's, and the count of the driver's writes to the API server, which says
+#: whether the first two still move (`rules.DRIVER_WRITES`).
+TOPOLVM_NODE_ENDPOINT: Mapping[str, Any] = {
+    'port': 'metrics',
+    'honorLabels': True,
+    'relabelConfigs': [
+        {'sourceLabels': ['__meta_kubernetes_pod_node_name'], 'targetLabel': 'node'},
+        {'targetLabel': 'job', 'replacement': TOPOLVM_NODE_JOB},
+    ],
+    'metricRelabelConfigs': [
+        {
+            'action': 'keep',
+            'sourceLabels': ['__name__'],
+            'regex': f'topolvm_(thinpool|volumegroup)_.+|{rules.DRIVER_WRITES}',
+        }
+    ],
+}
+
 
 class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
     """The VictoriaMetrics stack and metrics-server, the history and log stores, the log agents, the rules, the receiver and the scrape objects.
 
-    The scrape objects are Cilium's and etcd's. The stores' keys are a Secret
-    beside the stack, declared ahead of it, since each vmsingle mounts it.
+    The scrape objects are Cilium's, etcd's and TopoLVM's, and those of the
+    component's own programs. The stores' keys are a Secret beside the stack,
+    declared ahead of it, since each vmsingle mounts it.
 
     `writer_key` is the ciphertext the stack's configuration holds for the
     namespace's writer key on the backup bucket. `history_image`,
@@ -1128,6 +1167,17 @@ class Monitoring(Component, pulumi_type='kluster:monitoring:Monitoring'):
             )
             for scrape in CILIUM_SCRAPES
         ]
+        self.topolvm_scrape = operator_object(
+            f'{name}-{TOPOLVM_NODE_JOB}-scrape',
+            kind='VMPodScrape',
+            metadata=k8s.meta.v1.ObjectMetaArgs(namespace=self.namespace.metadata.name),
+            spec={
+                'selector': {'matchLabels': dict(TOPOLVM_NODE_LABELS)},
+                'namespaceSelector': {'matchNames': [conventions.TOPOLVM_NAMESPACE]},
+                'podMetricsEndpoints': [dict(TOPOLVM_NODE_ENDPOINT)],
+            },
+            opts=after_the_chart,
+        )
         self.backup_sizes_scrape = operator_object(
             f'{name}-{backup_sizes.NAME}-scrape',
             kind='VMPodScrape',

@@ -38,6 +38,7 @@ __all__ = (
     'SCRAPE_INTERVAL',
     'SERIES_BRIDGE',
     'TARGET_DOWN_PENDING',
+    'TOPOLVM_NODE_JOB',
     'bridged',
 )
 
@@ -110,6 +111,12 @@ LOG_STORE_JOB = 'log-store'
 #: (`podscrape.go` L150-153 of
 #: `internal/controller/operator/factory/vmscrapes/` at operator v0.74.0).
 LOG_AGENT_JOB = 'log-agent'
+
+#: The `job` the series of TopoLVM's node pods carry, each node's thin pool
+#: among them, which their scrape writes along with each series' node
+#: (`components.monitoring.TOPOLVM_NODE_ENDPOINT`). Stated for the reason the
+#: Cilium agent's is.
+TOPOLVM_NODE_JOB = 'topolvm-node'
 
 #: How long a job reports nothing before the scrape-target family's alert for
 #: it fires (`components.monitoring.rules.target_down`): past a single failed
