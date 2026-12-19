@@ -25,15 +25,16 @@ whichever component it is:
     down admits no cloud node, and a declaring client of the portal requires
     the portal to declare too (cluster/architecture.md §1.1);
 -   a pod that mounts a NAS claim admits exactly the nodes its volume does;
--   a restic mover admits exactly the nodes its workload does, the GPU its
-    workload requests included, and the mover of a workload that requests
-    the GPU admits only nodes that offer it;
--   a pod held to the binder requirements of what a `local-path` claim
-    records admits only nodes the claim's pod can run on, the GPU it
+-   a restic mover that mounts its claim admits exactly the nodes its
+    workload does, the GPU its workload requests included;
+-   the mover of a restore runs on the node of a pod the run declares that
+    mounts the claim being restored;
+-   a pod held to the binder requirements of what a claim on a node's shared
+    disk records admits only nodes the claim's pod can run on, the GPU it
     requests included, so whatever binds the claim in the pod's stead, a
     restic mover or a move's destination, binds it where the pod runs;
--   a pod that mounts a `local-path` claim writes in the blockio class
-    `conventions.ETCD_DISK_WRITER`, and a mover in none;
+-   a pod that mounts a claim on a node's shared disk writes in the blockio
+    class `conventions.ETCD_DISK_WRITER`, and a mover in none;
 -   a pod a volume or a device keeps to one node runs at the held priority;
 -   a workload's pod that mounts a backed claim mounts it through
     `Claim.pod`, which the run marks each template it returns with: a component that writes a
@@ -61,10 +62,11 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast, get_args
 
 import component_census
+import pulumi
 import pulumi_kubernetes as k8s
 import pytest
 import pytest_asyncio
-from k8s_base_installation import Run, applied
+from k8s_base_installation import VERSIONS_CONFIG, Run, applied
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable, schedulable_among, selected
 from sso_portal import ISSUER
@@ -90,6 +92,7 @@ CLUSTER = 'crds:postgresql.cnpg.io/v1:Cluster'
 SERVICE = 'kubernetes:core/v1:Service'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
+DESTINATION = 'crds:volsync.backube/v1alpha1:ReplicationDestination'
 VM_SINGLE = type_token('VMSingle')
 VL_SINGLE = type_token('VLSingle')
 
@@ -104,6 +107,9 @@ MONITORING_CHART = 'monitoring'
 
 #: The key of the restore drill's ConfigMap that holds its recovered cluster.
 DRILL_MANIFEST = 'cluster.json'
+
+#: The classes of a claim on the disk its node's other writers share.
+SHARED_DISK = (conventions.SC_LOCAL, conventions.SC_LOCAL_PATH)
 
 #: Each of the cluster's nodes twice, by its name and whether it offers the
 #: GPU: without the label the GPU plugin serves its nodes by
@@ -295,6 +301,7 @@ def _marked(call: Callable[..., k8s.core.v1.PodTemplateSpecArgs]) -> Callable[..
 async def program() -> Program:
     """Every application component, each declared by its application's helper module, in one run, `Claim.pod` marking what it writes."""
     monitor = await run_with(Autonaming(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     declared: dict[Application, Sequence[Component]] = {}
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(storage.Claim, 'pod', _marked(storage.Claim.pod))
@@ -448,12 +455,12 @@ def pods(monitor: Recorder) -> Iterator[Pod]:
             )
 
 
-def local_path_claims(monitor: Recorder) -> set[tuple[str, str]]:
-    """Every claim on `local-path` the run declares, by its namespace and name."""
+def shared_disk_claims(monitor: Recorder) -> set[tuple[str, str]]:
+    """Every claim on a node's shared disk the run declares, by its namespace and name."""
     return {
         (it.inputs['metadata']['namespace'], it.inputs['metadata']['name'])
         for it in monitor.of_type('kubernetes:core/v1:PersistentVolumeClaim')
-        if it.inputs['spec'].get('storageClassName') == conventions.SC_LOCAL_PATH
+        if it.inputs['spec'].get('storageClassName') in SHARED_DISK
     }
 
 
@@ -470,12 +477,12 @@ def node_volume_claims(monitor: Recorder) -> set[tuple[str, str]]:
     return {
         (it.inputs['metadata']['namespace'], it.inputs['metadata']['name'])
         for it in monitor.of_type('kubernetes:core/v1:PersistentVolumeClaim')
-        if it.inputs['spec'].get('storageClassName') not in (conventions.SC_LOCAL_PATH, conventions.SC_NAS)
+        if it.inputs['spec'].get('storageClassName') not in (*SHARED_DISK, conventions.SC_NAS)
     }
 
 
 def backed_claims(monitor: Recorder) -> set[tuple[str, str]]:
-    """Every claim a restic source backs, by its namespace and name: a claim its mover may bind first."""
+    """Every claim a restic source backs, by its namespace and name."""
     return {
         (it.inputs['metadata']['namespace'], it.inputs['spec']['sourcePVC'])
         for it in monitor.of_type(SOURCE)
@@ -483,9 +490,14 @@ def backed_claims(monitor: Recorder) -> set[tuple[str, str]]:
     }
 
 
+def mounted_by_a_mover(source: Mapping[str, Any]) -> bool:
+    """Whether a source's restic mover mounts the claim itself, so that it may bind it ahead of the claim's pod."""
+    return source['spec'].get('restic', {}).get('copyMethod') == 'Direct'
+
+
 def kept_by_a_volume_or_a_device(pod: Pod, monitor: Recorder) -> bool:
     """Whether a claim bound on a node keeps the pod there, or a device a node offers; a drill's fresh claim keeps nothing."""
-    on_a_node = local_path_claims(monitor) | node_volume_claims(monitor)
+    on_a_node = shared_disk_claims(monitor) | node_volume_claims(monitor)
     if pod.kind == 'recovered':
         return False
     return (
@@ -512,17 +524,17 @@ def admitting(spec: Mapping[str, Any], *, gpu: bool) -> set[tuple[str, bool]]:
 
 
 def restic_sources(monitor: Recorder) -> Iterator[tuple[Mapping[str, Any], Pod]]:
-    """Every restic source the run declares, beside the workload's pod that mounts its claim."""
+    """Every restic source whose mover mounts its claim, beside the workload's pod that mounts it."""
     by_claim = {(pod.namespace, it): pod for pod in pods(monitor) for it in pod.claims}
     for it in monitor.of_type(SOURCE):
-        if 'restic' in it.inputs['spec']:
+        if mounted_by_a_mover(it.inputs):
             yield it.inputs, by_claim[it.inputs['metadata']['namespace'], it.inputs['spec']['sourcePVC']]
 
 
 def test_the_run_declares_every_kind_of_pod_these_relations_read(program: Program) -> None:
     """The relations below are vacuous over a kind of pod the run does not reach: each kind is here at least once."""
     every = list(pods(program.monitor))
-    claims = local_path_claims(program.monitor)
+    claims = shared_disk_claims(program.monitor)
     volumes = nas_volumes(program.monitor)
 
     assert any(pod.kind == 'instance' for pod in every)
@@ -616,25 +628,29 @@ def test_a_restic_mover_admits_exactly_the_nodes_its_workload_does(program: Prog
         ]
 
 
-def test_the_mover_of_a_claim_whose_workload_requests_the_gpu_admits_only_nodes_that_offer_it(
-    program: Program,
-) -> None:
-    """A mover placed first binds the claim where it lands, and the workload, which needs the claim and the GPU, runs only where both are.
+def test_each_restores_mover_runs_on_the_node_of_a_pod_that_mounts_the_claim_it_restores(program: Program) -> None:
+    """The claim is bound where its pod is placed, and the restore's image is made where its mover is.
 
-    Read on every node twice, with the GPU and without it: the mover admits
-    some node, and each node it admits carries the label of a node that
-    offers the GPU.
+    The mover finds the pod by the label `Claim.pod` gives the template. A
+    destination whose affinity selects no pod that mounts its claim never
+    runs its mover, and the claim waits for good.
     """
-    beside_the_gpu = [
-        (source, workload) for source, workload in restic_sources(program.monitor) if requests_a_device(workload)
-    ]
+    destinations = [it.inputs for it in program.monitor.of_type(DESTINATION) if 'restic' in it.inputs['spec']]
 
-    assert beside_the_gpu
-    for source, _ in beside_the_gpu:
-        mover = {'affinity': source['spec']['restic'].get('moverAffinity')}
-        admitted = admitting(mover, gpu=False)
-        assert admitted, source['metadata']
-        assert all(gpu for _, gpu in admitted), (source['metadata'], sorted(admitted))
+    assert destinations
+    for destination in destinations:
+        namespace, claim = destination['metadata']['namespace'], destination['metadata']['name']
+        affinity = destination['spec']['restic']['moverAffinity']['podAffinity']
+        (term,) = affinity['requiredDuringSchedulingIgnoredDuringExecution']
+        beside = [
+            pod
+            for pod in pods(program.monitor)
+            if pod.namespace == namespace and term['labelSelector']['matchLabels'].items() <= pod.labels.items()
+        ]
+        assert term['topologyKey'] == 'kubernetes.io/hostname'
+        assert beside, (namespace, claim)
+        for pod in beside:
+            assert claim in pod.claims, (namespace, claim, pod.name)
 
 
 def binder_spec(constraints: Constraints) -> dict[str, Any]:
@@ -648,7 +664,7 @@ def binder_spec(constraints: Constraints) -> dict[str, Any]:
     }
 
 
-def test_a_binder_held_to_what_a_local_path_claim_was_handed_binds_it_only_where_its_pod_can_run(
+def test_a_binder_held_to_what_a_claim_on_a_shared_disk_was_handed_binds_it_only_where_its_pod_can_run(
     program: Program,
 ) -> None:
     """A restic mover, or a move's destination, binds the claim in its pod's stead, held to the constraints the claim records.
@@ -657,22 +673,22 @@ def test_a_binder_held_to_what_a_local_path_claim_was_handed_binds_it_only_where
     after `claim`, a device's hold most of all, never reaches it. Read on
     every node with the GPU and without it: a pod held to the claim's binder
     requirements admits some node, and only nodes the pod that mounts the
-    claim, with the GPU it requests, can run on. Every `local-path` claim
-    the run declares is read, whether or not anything binds it today, since
-    any of them may be moved, and so each is one a component keeps as an
-    attribute, which is where the claim's constraints are read from.
+    claim, with the GPU it requests, can run on. Every claim on a node's
+    shared disk the run declares is read, whether or not anything binds it in
+    its pod's stead, and so each is one a component keeps as an attribute,
+    which is where the claim's constraints are read from.
     """
-    on_local_path = local_path_claims(program.monitor)
+    shared = shared_disk_claims(program.monitor)
     mounted = {(pod.namespace, it): pod for pod in pods(program.monitor) for it in pod.claims}
     read = [
         (component.name, namespace, claim, mounted[namespace, claim.name])
         for component in program.components
         for claim in component.claims
         for namespace in component.namespaces
-        if (namespace, claim.name) in on_local_path
+        if (namespace, claim.name) in shared
     ]
 
-    assert {(namespace, claim.name) for _, namespace, claim, _ in read} == on_local_path
+    assert {(namespace, claim.name) for _, namespace, claim, _ in read} == shared
     assert any(requests_a_device(pod) for _, _, _, pod in read)
     for name, _, claim, pod in read:
         binder = admitting(binder_spec(claim.constraints), gpu=False)
@@ -680,9 +696,9 @@ def test_a_binder_held_to_what_a_local_path_claim_was_handed_binds_it_only_where
         assert binder <= admitting(pod.spec, gpu=requests_a_device(pod)), (name, claim.name, sorted(binder))
 
 
-def test_a_pod_that_mounts_a_local_path_claim_writes_in_the_class_and_its_mover_in_none(program: Program) -> None:
+def test_a_pod_that_mounts_a_claim_on_a_shared_disk_writes_in_the_class_and_its_mover_in_none(program: Program) -> None:
     """Wherever the scheduler places it, the class caps what it writes to the disk etcd shares on a control plane."""
-    claims = local_path_claims(program.monitor)
+    claims = shared_disk_claims(program.monitor)
     writing = [
         pod
         for pod in pods(program.monitor)
@@ -695,8 +711,8 @@ def test_a_pod_that_mounts_a_local_path_claim_writes_in_the_class_and_its_mover_
             pod.namespace,
             pod.name,
         )
-    for source in program.monitor.of_type(SOURCE):
-        assert conventions.ETCD_DISK_WRITER.name not in json.dumps(source.inputs['spec']), source.name
+    for mover in (*program.monitor.of_type(SOURCE), *program.monitor.of_type(DESTINATION)):
+        assert conventions.ETCD_DISK_WRITER.name not in json.dumps(mover.inputs['spec']), mover.name
 
 
 def test_a_pod_kept_to_one_node_by_a_volume_or_a_device_runs_at_the_held_priority(program: Program) -> None:
@@ -716,13 +732,19 @@ def test_a_restore_drills_recovered_instance_is_kept_nowhere(program: Program) -
                 assert pod.spec == component.constraints.pod_fields_json(), (component.name, pod.name)
 
 
-def test_no_pod_mounts_a_backed_claim_beside_a_claim_another_pod_could_bind_it_away_from(program: Program) -> None:
-    """A restic mover binds its claim apart from the pod's other claims, so the pod could find them on two nodes.
+def test_no_pod_mounts_a_claim_its_mover_mounts_beside_a_claim_the_mover_could_bind_it_away_from(
+    program: Program,
+) -> None:
+    """A restic mover that mounts its claim binds it apart from the pod's other claims, so the pod could find them on two nodes.
 
     Read from the render, however a component composed its constraints: no
-    pod mounts two backed claims, or a backed claim beside a node volume's.
+    pod mounts two claims such movers mount, or one beside a node volume's.
     """
-    backed = backed_claims(program.monitor)
+    backed = {
+        (it.inputs['metadata']['namespace'], it.inputs['spec']['sourcePVC'])
+        for it in program.monitor.of_type(SOURCE)
+        if mounted_by_a_mover(it.inputs)
+    }
     on_a_node = node_volume_claims(program.monitor)
 
     assert backed

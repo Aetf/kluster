@@ -26,10 +26,12 @@ from pathlib import Path
 from typing import Any
 
 import process_sessions
+import pulumi
 import pytest
 import pytest_asyncio
 from apps_shoko import IMAGE, LIBRARY, WRITER_KEY
 from exposure_fronts import FRONTS
+from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
@@ -81,6 +83,7 @@ SERVER_CASE_TIMEOUT = PULL_TIMEOUT + 2 * COMMAND_TIMEOUT + 60
 
 async def _declared(exposure: Exposure) -> Recorder:
     monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Shoko(
             'shoko',
