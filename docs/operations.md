@@ -5989,6 +5989,28 @@ every sync never fires: it has no non-empty size to fall from.
         retention, an upgrade that rewrote its store in another form,
         or its user. Confirm it with the application, then silence the
         alert until the copies from before the fall leave the window.
+    -   **A restart made the store smaller and lost nothing.** The fall is
+        at the first sync after the application restarted. In the alert's
+        reading the files stayed and the bytes fell. An embedded `RocksDB`
+        can do this, as matrix's does: opening it replays its write-ahead
+        log into tables and drops the log. That the log is what went is
+        inferred, not seen, since matrix's image has no shell to list the
+        files with. What shows the data is there is the store's own
+        sequence, the number it counts its writes by. matrix writes it to
+        its log at every open and close:
+
+            mise x -- kubectl get --raw "/api/v1/namespaces/monitoring/services/vlsingle-logs:9428/proxy/select/logsql/query?query=$(mise x -- jq -rn --arg q '_time:31d kubernetes.pod_namespace:="<namespace>" _msg:~"(Opened|Closing) database" | sort by (_time) | fields _time, _msg' '$q | @uri')"
+
+        The sequence has gone on without a break where each `Opened
+        database` reads the number of the `Closing database` before it, or,
+        after a stop that logged no close, no less than the last number
+        printed. An open at a lower number is a store started afresh, the
+        first case. Where the log does not reach back past the fall, it
+        shows nothing either way, and the source is held as in the first case
+        until the application has confirmed its data. Where the sequence goes
+        on, leave the alert to resolve by itself, or silence it as a deletion
+        that was meant. A silence also hides a real fall of the claim while
+        it lasts.
     -   **The application writes somewhere other than its claim**,
         because its configuration moved its data path. Repair its
         component.
