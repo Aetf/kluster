@@ -64,6 +64,14 @@ config:
   # either architecture, so the digest is the image index's.
   versions:image-snapshot-controller: registry.k8s.io/sig-storage/snapshot-controller:v8.7.1@sha256:d3c3893704c86f0fe428a6429c705b7103a653bea151db0fc5ab0fdb25bb2290
 
+  # TopoLVM, every container of its driver, and the one that builds each
+  # node's thin pool (`components/topolvm`), built by this repository
+  # (`docker/topolvm.conf`). It is the release the chart below starts, its
+  # `appVersion`, which a test holds, and the two move in one pull request.
+  # Every node with a thin pool runs it, on either architecture, so the digest
+  # is the image index's.
+  versions:image-topolvm: ghcr.io/aetf/topolvm:0.42.1-1e8e862b5c23@sha256:9e44e6cf0166a237b329cfedbbf505e6b2c55f35615e14d1b51f4d1093709fb4
+
   # The hourly etcd snapshot, Sidero's `talos-backup`: it takes the snapshot
   # through the Talos API, encrypts it to the escrowed backup generations and
   # the restore-verify's recipient, and uploads it to the backup bucket
@@ -368,14 +376,14 @@ config:
       # chart above; this one is a plain workload.
       definitions: false
 
-  # The two charts below come from HTTP chart repositories, and carry no
-  # digest because there is none to check: Helm downloads an archive from such
-  # a repository and checks nothing about it but an optional provenance
+  # The charts below come from HTTP chart repositories, and carry no digest
+  # because there is none to check: Helm downloads an archive from such a
+  # repository and checks nothing about it but an optional provenance
   # signature against its publisher's key, so the version is all a pin can
   # hold. A chart carries a digest wherever its publisher's registry has the
-  # pinned version, and neither of these is published to one: volsync's
-  # release workflows push no chart, and metrics-server's chart workflow runs
-  # chart-releaser alone, which publishes to the HTTP repository.
+  # pinned version, and none of these is published to one: volsync's release
+  # workflows push no chart, and the chart workflows of metrics-server and
+  # TopoLVM run chart-releaser alone, which publishes to the HTTP repository.
   versions:chart-volsync:
     value:
       repository: https://backube.github.io/helm-charts/
@@ -387,6 +395,11 @@ config:
       version: 3.14.0
       # `metrics.k8s.io` is an aggregated APIService, not a definition.
       definitions: false
+  versions:chart-topolvm:
+    value:
+      repository: https://topolvm.github.io/topolvm
+      version: 17.3.1
+      definitions: true
 
   # The Gateway API definitions, which are no chart (cluster-infra.md §1
   # item 1): a release asset, applied by the program and rendered by
@@ -408,7 +421,8 @@ config:
   # publishes only in its source tree: fetched at `commit` by the program,
   # through `kluster.lib.source_files.fetch_source_files`, which refuses a file whose
   # sha256 is not the one written beside its path. `update_crds` reads
-  # nothing here, since no program declares a snapshot object. Renovate moves
+  # nothing here: the one snapshot object a program declares, TopoLVM's
+  # class, is written without a generated type. Renovate moves
   # `tag` and `commit` together; the digests are a person's to record, and the
   # fetch refuses the bump until they are.
   versions:source-external-snapshotter:

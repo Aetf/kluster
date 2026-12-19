@@ -28,6 +28,8 @@ if typing.TYPE_CHECKING:
     operator = __operator
     import pulumi_crds.postgresql as __postgresql
     postgresql = __postgresql
+    import pulumi_crds.topolvm as __topolvm
+    topolvm = __topolvm
     import pulumi_crds.volsync as __volsync
     volsync = __volsync
 else:
@@ -41,5 +43,6 @@ else:
     nfd = _utilities.lazy_import('pulumi_crds.nfd')
     operator = _utilities.lazy_import('pulumi_crds.operator')
     postgresql = _utilities.lazy_import('pulumi_crds.postgresql')
+    topolvm = _utilities.lazy_import('pulumi_crds.topolvm')
     volsync = _utilities.lazy_import('pulumi_crds.volsync')
 

@@ -52,6 +52,11 @@
     "repository": "oci://registry-1.docker.io/bitnamicharts",
     "version": "2.19.3"
   },
+  "versions:chart-topolvm": {
+    "definitions": true,
+    "repository": "https://topolvm.github.io/topolvm",
+    "version": "17.3.1"
+  },
   "versions:chart-victoria-metrics-k8s-stack": {
     "definitions": true,
     "digest": "sha256:9783c9b651fdece12a03ba4c62b84689b6df6c6e7c92d4f4949b3bc4114020a5",
