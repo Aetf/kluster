@@ -20,8 +20,8 @@ slot would be exactly the parked secret the register rules out.
 first**: the environment finds a passphrase only when a stack asks for it,
 and a mint that went first would leave its credential live at the provider
 when the passphrase is then refused, or when the fill finds no backend to
-write to (`_stack_in_reach`; a seal's declaring stack, and `physical` for the
-certificate, are held to the same before they are read).
+write to (`_stack_in_reach`; a seal's declaring stack is held to the same
+before it is read).
 
 Which slot a row is pushed into follows from what consumes it. A stack's
 credential goes into that stack's committed configuration, where the program
@@ -61,9 +61,8 @@ consumer is in the cluster, so its private half is sealed into `k8s-base`
 rather than pushed to a forge, and its public half goes to a committed file
 for the etcd snapshots to be encrypted to, by a read of that file which
 lands after it (`etcd_drill_age_identity`; credentials.md §1 rule 6). One run
-writes both, and reaches `physical` for the cluster's certificate and
-`k8s-base` for the write, each under its passphrase's workstation slot, and
-nothing in the kit.
+writes both, and reaches `k8s-base` for the write, under its passphrase's
+workstation slot, and nothing in the kit.
 
 The drill's other row is one command over two mints: the OCI key that
 administers the drill compartment and the B2 key that reads the dump prefix
@@ -480,17 +479,15 @@ def cloudflare_dns01(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: str 
     permissions of the gateway's own (`cloudflare.DNS01`) on those zones.
 
     The delivery is a seal (`sealing.py`): the token is sealed strict to the
-    cluster's certificate under the name and namespace its row in
+    committed certificate under the name and namespace its row in
     `conventions.sealed` gives it, and the ciphertext written in the clear at
     the path the row derives, in the stack the row names. A third token from
     the same seed, apart from the gateway's on purpose: two issuers that have
     to survive each other's outage do not share a credential.
 
     **Every refusal the run can know before minting fires before anything is
-    minted**: a scope with no zone in it, a declaring stack that does not
-    exist or that this machine has no backend to reach, and -- by the time
-    this is called -- a cluster whose certificate could not be fetched, which
-    is what building `sealer` does. The account
+    minted**: a scope with no zone in it, and a declaring stack that does not
+    exist or that this machine has no backend to reach. The account
     is held to `conventions.CLOUDFLARE_ACCOUNT` before the token is created,
     as for every Cloudflare row.
     """
@@ -609,9 +606,7 @@ def b2_writer_seal(*, sealer: sealing.Sealer, only: str | None = None) -> list[s
     under its own name.
 
     `physical` is opened through `sealer`, by its name, so it is read under
-    its own passphrase. Its state exists by the time this runs: building
-    `sealer` read the cluster's kubeconfig out of it, and refuses a stack
-    with none (`sealing.cluster_kubeconfig`).
+    its own passphrase.
 
     The etcd snapshots' writer key is the exception to both: one Secret reads it,
     so it is sealed **strict** to that Secret's name, and its consumer is the
@@ -620,11 +615,10 @@ def b2_writer_seal(*, sealer: sealing.Sealer, only: str | None = None) -> list[s
     sitting that seals the cluster's own values (credentials.md §4.1); a run
     without it seals it again with the rest, which changes nothing it reads.
 
-    Every refusal comes before anything is written: a cluster whose
-    certificate could not be fetched, which building `sealer` does; a
-    declaring stack that does not exist; and a scope whose key `physical` does not
-    export yet, which a census row added since `physical`'s last apply is,
-    or exports with a half missing or empty.
+    Every refusal comes before anything is written: a declaring stack that
+    does not exist; and a scope whose key `physical` does not export yet,
+    which a census row added since `physical`'s last apply is, or exports
+    with a half missing or empty.
     Every run seals afresh, so it rewrites every value whatever the file
     held (`sealing.py`).
     """
@@ -647,11 +641,10 @@ def b2_reader_seal(*, sealer: sealing.Sealer, only: str | None = None) -> list[s
     a row map named for writers would say otherwise. Each is sealed strict,
     since one Secret reads it under one name, into the stack its row names.
 
-    Every refusal comes before anything is written: a cluster whose
-    certificate could not be fetched, which building `sealer` does; a
-    declaring stack that does not exist; and a scope whose key `physical`
-    does not export yet, which a reader declared since `physical`'s last
-    apply is. Every run seals afresh.
+    Every refusal comes before anything is written: a declaring stack that
+    does not exist; and a scope whose key `physical` does not export yet,
+    which a reader declared since `physical`'s last apply is. Every run
+    seals afresh.
     """
     return _seal_bucket_keys(conventions.sealed.READER_KEYS_BY_SCOPE, row=B2_READER_ROW, sealer=sealer, only=only)
 
@@ -691,11 +684,10 @@ def github_alerts_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer, recor
     after a rebuild of the cluster; refused by name, with nothing written,
     while the escrow holds none.
 
-    Every refusal comes before anything is written: a cluster whose
-    certificate could not be fetched, which building `sealer` does; a
-    `k8s-base` stack that does not exist; and a value that is not a PEM
-    private key, or a registry the kit in hand does not open, which
-    `escrow.record` refuses before it files anything.
+    Every refusal comes before anything is written: a `k8s-base` stack that
+    does not exist; and a value that is not a PEM private key, or a registry
+    the kit in hand does not open, which `escrow.record` refuses before it
+    files anything.
     """
     label = escrow.ALERTS_KEY
     value = conventions.sealed.GITHUB_ALERTS_KEY
@@ -813,19 +805,6 @@ def sealing_key_generate(vault: escrow.Vault, *, certificate_file: Path) -> int:
     return generation
 
 
-def _committed_certificate(path: Path) -> str:
-    """The committed certificate, refused by name where the checkout holds none."""
-    try:
-        certificate = path.read_text()
-    except FileNotFoundError:
-        raise escrow.EscrowError(
-            f'no {path}: `credentials derived {SEALING_KEY_ROW} import` or `generate` writes it beside the '
-            'generation it certifies, and it is committed with it'
-        ) from None
-    _ = sealing.not_before(certificate)
-    return certificate
-
-
 def sealing_key_restore(
     open_vault: Callable[[], escrow.Vault],
     *,
@@ -854,7 +833,7 @@ def sealing_key_restore(
     serve.
     """
     held = _nothing_escrowed(registry)
-    committed = _committed_certificate(certificate_file)
+    committed = sealing.committed_certificate(certificate_file)
     kubeconfig = sealing.cluster_kubeconfig(physical)
     keys = _sealing_keys(open_vault(), held)
     newest = held[-1]
@@ -1136,12 +1115,10 @@ def _sealed_reader(
 
     **Every refusal the run can know before minting fires before anything is
     minted**: a declaring stack that does not exist or that this machine has
-    no backend to reach, and -- by the time this is called -- a cluster whose
-    certificate could not be fetched, which is what building `sealer` does;
-    then, inside `mint`, a compartment `conventions` records no OCID for, and
-    a seed in an account other than the one it records. A live key on the
-    reader's user is retired only once the ciphertext is written, so a run
-    that fails leaves the working key alone.
+    no backend to reach; then, inside `mint`, a compartment `conventions`
+    records no OCID for, and a seed in an account other than the one it
+    records. A live key on the reader's user is retired only once the
+    ciphertext is written, so a run that fails leaves the working key alone.
     """
     _ = sealer.stack(value)
     delivered, _ = mint().deliver(lambda key: sealer.deliver(value, _reader_data(key)))
@@ -1295,8 +1272,7 @@ def state_backend_upkeep(open_vault: Callable[[], escrow.Vault], *, sealer: seal
     retired: the box authenticates the CA rather than a leaf, so the leaf
     sealed before stays valid until it expires. The escrow is opened by
     `open_vault`, which reads the kit, only once the declaring stack is held
-    to exist; the cluster's certificate was fetched in building `sealer`.
-    So a refusal of either costs no kit prompt.
+    to exist, so that refusal costs no kit prompt.
     """
     value = conventions.sealed.STATE_UPKEEP_BUNDLE
     _ = sealer.stack(value)
@@ -1632,9 +1608,8 @@ def etcd_drill_age_identity(*, sealer: sealing.Sealer, recipient_file: Path) -> 
     other.
 
     **The stack first, then the seal, then the file.** The declaring stack is
-    held to exist before anything is drawn, so a refusal costs nothing; the
-    cluster's certificate was fetched in building `sealer`. The file is
-    written only once the ciphertext is written and read back, since a
+    held to exist before anything is drawn, so a refusal costs nothing. The
+    file is written only once the ciphertext is written and read back, since a
     recipient on file whose private half was never sealed is, once
     `k8s-base` reads the file, a snapshot encrypted to a key nothing holds --
     harmless to the data, and the next daily restore-verify fails at its
@@ -1802,14 +1777,12 @@ def b2_freshness_dumps(kit: KdbxStore, *, sealer: sealing.Sealer, seed_entry: st
 
     **Every refusal the run can know before minting fires before anything is
     minted**: a declaring stack that does not exist or that this machine has
-    no backend to reach, and -- by the time this is called -- a cluster whose
-    certificate could not be fetched, which is what building `sealer` does;
-    then a seed in an account other than the one `conventions` records, and
-    a dump bucket the account does not hold. The bucket is looked up rather
-    than converged, for the reason the drill's mint looks it up: a check over
-    a bucket that does not exist has nothing to measure, and creating one
-    here would mint a key over an empty prefix the check then reports as
-    never dumped into.
+    no backend to reach; then a seed in an account other than the one
+    `conventions` records, and a dump bucket the account does not hold. The
+    bucket is looked up rather than converged, for the reason the drill's mint
+    looks it up: a check over a bucket that does not exist has nothing to
+    measure, and creating one here would mint a key over an empty prefix the
+    check then reports as never dumped into.
     """
     value = conventions.sealed.B2_FRESHNESS_DUMPS
     _ = sealer.stack(value)

@@ -67,10 +67,6 @@ class _Vault:
         return 'a-secret'
 
 
-def _no_stack(name: str) -> cli.pulumi_config.Stack:
-    raise AssertionError(f'a dispatch test opened the {name} stack through a stubbed sealer')
-
-
 class Dispatch:
     """Every function a command can reach, replaced by a recorder.
 
@@ -177,9 +173,6 @@ class Dispatch:
             (cli.devices, 'seal', None),
             (cli.devices, 'record_sealed', None),
             (cli.devices, 'generate_sealed', None),
-            # The cluster a seal is made to: its certificate is fetched with the
-            # kubeconfig in `physical`'s state, which a dispatch test has none of.
-            (cli.sealing, 'cluster_sealer', cli.sealing.Sealer(certificate='', open_stack=_no_stack)),
             # Slots are files in the checkout this test is running from, so
             # the writer is stubbed: a dispatch test must not leave a
             # placeholder passphrase where mise would then read it.
@@ -270,8 +263,8 @@ def test_a_mint_into_a_compartment_conventions_records_no_ocid_for_is_one_line(
         dataclasses.replace(tenancy, compartments={**tenancy.compartments, conventions.PHYSICAL: physical}),
     )
     monkeypatch.setattr(cli.derived, 'oci_metrics', OCI_METRICS)
-    sealer = cli.sealing.Sealer(certificate='', open_stack=lambda _: cast('cli.pulumi_config.Stack', _Declared()))
-    monkeypatch.setattr(cli.sealing, 'cluster_sealer', dispatch.stub('sealing.cluster_sealer', sealer))
+    sealer = cli.sealing.Sealer(open_stack=lambda _: cast('cli.pulumi_config.Stack', _Declared()))
+    monkeypatch.setattr(cli.sealing, 'Sealer', dispatch.stub('sealing.Sealer', sealer))
     caplog.set_level(logging.ERROR)
 
     assert cli.main(['derived', cli.derived.OCI_METRICS_ROW, 'mint']) == 1
@@ -303,42 +296,6 @@ def test_a_seed_row_with_no_module_refuses_its_rotation_by_name(
 
     assert member in caplog.text
     assert not [name for name in dispatch.reached if name.endswith('.rotate_seed')]
-
-
-def _refusing(refusal: Exception) -> Callable[..., Any]:
-    def refuse(*_args: Any, **_kwargs: Any) -> Any:
-        raise refusal
-
-    return refuse
-
-
-def test_a_bgp_record_before_there_is_a_cluster_writes_the_gateways_end_alone(
-    dispatch: Dispatch, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Stage 8 records the password before `physical` has brought a cluster up:
-    # the gateway's end is delivered, and the sealed copy is left to `seal`.
-    monkeypatch.setattr(cli.sealing, 'cluster_sealer', _refusing(cli.sealing.NoCluster('no cluster to seal to yet')))
-
-    assert cli.main(['derived', devices.BGP, 'record']) == 0
-
-    (kwargs,) = [kwargs for name, _, kwargs in dispatch.calls if name == 'devices.deliver']
-    assert kwargs['sealer'] is None
-
-
-def test_a_bgp_record_whose_cluster_refuses_the_seal_writes_neither_end(
-    dispatch: Dispatch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    # A cluster that exists and cannot be sealed to is not the stage-8 case:
-    # writing the gateway's end alone would leave the worker on the old
-    # password with nothing saying so.
-    monkeypatch.setattr(
-        cli.sealing, 'cluster_sealer', _refusing(cli.pulumi_config.SlotRefused('kubeseal refused: no controller'))
-    )
-
-    assert cli.main(['derived', devices.BGP, 'record']) != 0
-
-    assert 'devices.deliver' not in dispatch.reached
-    assert 'kubeseal refused' in caplog.text
 
 
 def test_bootstrap_carries_its_only_through(dispatch: Dispatch) -> None:
@@ -657,7 +614,7 @@ def test_the_alerts_key_is_recorded_from_its_file_and_sealed_in_the_same_run(
     dispatch: Dispatch, tmp_path: Path
 ) -> None:
     # The App's page downloads the key as a file: its contents, not its path,
-    # are what the seal escrows, and the sealer is the cluster's own.
+    # are what the seal escrows.
     downloaded = tmp_path / 'kluster-alerts.private-key.pem'
     _ = downloaded.write_text('-----BEGIN RSA PRIVATE KEY-----\nkey\n-----END RSA PRIVATE KEY-----\n')
 
@@ -666,22 +623,6 @@ def test_the_alerts_key_is_recorded_from_its_file_and_sealed_in_the_same_run(
 
     (kwargs,) = [kwargs for name, _, kwargs in dispatch.calls if name == 'derived.github_alerts_key_seal']
     assert kwargs['recorded'] == downloaded.read_text().strip()
-    assert 'sealing.cluster_sealer' in dispatch.reached
-
-
-def test_an_alerts_key_record_with_no_cluster_is_refused_before_the_key_is_read(
-    dispatch: Dispatch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    # The certificate is fetched first, so a cluster that cannot be sealed to
-    # is the refusal, and the file -- absent here -- is never opened.
-    monkeypatch.setattr(cli.sealing, 'cluster_sealer', _refusing(cli.sealing.NoCluster('no cluster to seal to yet')))
-    caplog.set_level(logging.ERROR)
-
-    argv = ['derived', cli.derived.GITHUB_ALERTS_KEY_ROW, 'record', '--from-file', str(tmp_path / 'absent.pem')]
-    assert cli.main(argv) == 1
-
-    assert 'no cluster to seal to yet' in caplog.text
-    assert 'derived.github_alerts_key_seal' not in dispatch.reached
 
 
 @pytest.mark.parametrize('verb', ['recover', 'generate'])

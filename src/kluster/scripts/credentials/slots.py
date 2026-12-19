@@ -257,9 +257,9 @@ class SealedSecret:
     follows, so the command that seals it and the program that reads it name
     one place. Written by the command that obtains the value, in the same
     run, or by the row's `seal` from where the value is already held: the
-    configuration a value recorded before there was a cluster sits in, or the
-    escrow (`sealing.py`). Never by `sync`: a seal is fresh ciphertext every
-    time, so it is a delivery and not a copy.
+    configuration it was recorded into, or the escrow (`sealing.py`). Never by
+    `sync`: a seal is fresh ciphertext every time, so it is a delivery and not
+    a copy.
     """
 
     #: The sealed value, by its row of the census; named as every other

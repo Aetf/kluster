@@ -102,9 +102,11 @@ classes its objects fall into (§1.2):
     the CNI and every later component's credentials can be SealedSecrets
     (§1.1). Installed as
     `sealed-secrets-controller` in `kube-system`, the name and namespace
-    `kubeseal` looks for unless told otherwise, so `kubeseal` run by hand
-    finds it with no flag; the sealing command names both all the same,
-    from `conventions` (rfc-007 §6.1). Its key renewal is off
+    `kubeseal` looks for unless told otherwise (rfc-007 §6.1). Nothing is
+    sealed through it: a value is sealed to the committed certificate,
+    and `kubeseal` run by hand takes it as
+    `--cert src/kluster/conventions/sealing-certificate.pem`
+    (credentials.md §4). Its key renewal is off
     (`keyrenewperiod: '0'`): the sealing key changes only when the
     installation changes it, never on the controller's schedule.
     Migration note: the legacy sealing key is restored

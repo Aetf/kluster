@@ -1554,26 +1554,10 @@ def _stacks_on(
 
 
 @needs_age
-def test_the_dns01_rows_sealer_on_a_machine_with_no_bundle_is_never_built(kit: KdbxStore, tmp_path: Path) -> None:
-    """The certificate is fetched with the kubeconfig in `physical`'s state, which is read before the row mints."""
-    runner = RecordedPulumi(stacks=[derived.PHYSICAL_STACK])
-    environment = _with_no_bundle(kit, tmp_path)
-    physical = pulumi_config.Stack(
-        name=derived.PHYSICAL_STACK, directory=pulumi_config.project_dir(), environment=environment, run=runner
-    )
-
-    with pytest.raises(pulumi_config.SlotRefused) as refused:
-        _ = sealing.cluster_sealer(physical, open_stack=lambda _name: physical, run=_never_sealed)
-
-    assert runner.invocations == []
-    _refused_for_its_backend(refused.value, physical, tmp_path)
-
-
-@needs_age
 def test_the_dns01_row_on_a_machine_with_no_bundle_mints_nothing(api: FakeApi, kit: KdbxStore, tmp_path: Path) -> None:
-    """A sealer that holds a certificate already, so the declaring stack is the first thing the row asks for."""
+    """The declaring stack is the first thing a sealed row asks for, ahead of the seed."""
     open_stack, runners = _stacks_on(_with_no_bundle(kit, tmp_path))
-    sealer = sealing.Sealer(certificate='', open_stack=open_stack, run=_never_sealed)
+    sealer = sealing.Sealer(open_stack=open_stack, run=_never_sealed)
 
     with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = derived.cloudflare_dns01(kit, sealer=sealer)
@@ -1590,7 +1574,7 @@ def test_the_oci_metrics_row_on_a_machine_with_no_bundle_mints_nothing(
 ) -> None:
     """The dns01 row's case for the OCI row that seals: the declaring stack is asked for before the seed is read."""
     open_stack, runners = _stacks_on(_with_no_bundle(oci_kit, tmp_path))
-    sealer = sealing.Sealer(certificate='', open_stack=open_stack, run=_never_sealed)
+    sealer = sealing.Sealer(open_stack=open_stack, run=_never_sealed)
     users = dict(tenancy.identity.users)
     keys = {user: list(held) for user, held in tenancy.identity.keys.items()}
 
@@ -1610,7 +1594,7 @@ def test_the_freshness_row_on_a_machine_with_no_bundle_mints_nothing(
 ) -> None:
     """The dns01 row's case for the B2 row that seals: the declaring stack is asked for before the seed is read."""
     open_stack, runners = _stacks_on(_with_no_bundle(b2_kit, tmp_path))
-    sealer = sealing.Sealer(certificate='', open_stack=open_stack, run=_never_sealed)
+    sealer = sealing.Sealer(open_stack=open_stack, run=_never_sealed)
 
     with pytest.raises(pulumi_config.SlotRefused) as refused:
         _ = derived.b2_freshness_dumps(b2_kit, sealer=sealer)
@@ -1933,7 +1917,7 @@ class SealerWritingNothing(sealing.Sealer):
 def _sealer_writing_nothing() -> SealerWritingNothing:
     """Such a sealer over stacks that all exist, as they do by the time anything is sealed."""
     open_stack, _ = _stacks_on(pulumi_config.BackendEnvironment(passphrase=lambda: 'the-stack-passphrase'))
-    return SealerWritingNothing(certificate='', open_stack=open_stack, run=sealed_as_marked)
+    return SealerWritingNothing(open_stack=open_stack, run=sealed_as_marked)
 
 
 # Each mint below takes the fake of its own platform from the row's own

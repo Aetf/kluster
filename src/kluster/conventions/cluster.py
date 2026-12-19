@@ -246,14 +246,14 @@ GATEWAY_UPSTREAM_IDLE_TIMEOUT = dt.timedelta(seconds=60)
 #:
 #: The sealed-secrets controller's name and namespace are the two `kubeseal`
 #: looks for unless told otherwise, so the chart is installed under them
-#: (rfc-007 §6.1) and the certificate a value is sealed to is fetched from
-#: them.
+#: (rfc-007 §6.1), and a restore of the sealing key reads there the
+#: certificate the controller serves.
 SEALING_CONTROLLER = 'sealed-secrets-controller'
 SEALING_NAMESPACE = 'kube-system'
-#: The sealing key's certificate: the public half of the escrow's newest
-#: generation of `sealing/key` (credentials.md §3), committed beside the
-#: generation it certifies, and the certificate a restore of the key holds the
-#: controller to serving. A file of this package, beside the controller's name
+#: The certificate every value `credentials` seals is sealed to: the public
+#: half of the escrow's newest generation of `sealing/key` (credentials.md §3),
+#: committed beside the generation it certifies. A restore of the key holds the
+#: controller to serving it. A file of this package, beside the controller's name
 #: and namespace, so it is found with no checkout around it.
 SEALING_CERTIFICATE = Path(__file__).with_name('sealing-certificate.pem')
 #: cert-manager's own: a cluster issuer's credentials are read from the

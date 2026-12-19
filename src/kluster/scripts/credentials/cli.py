@@ -252,8 +252,8 @@ class _Context:
 
     @functools.cached_property
     def sealer(self) -> sealing.Sealer:
-        """A sealer for the cluster `physical` brought up, its certificate fetched now (`sealing.cluster_sealer`)."""
-        return sealing.cluster_sealer(self.stack(derived.PHYSICAL_STACK), open_stack=self.stack)
+        """A sealer over the stacks this run opens, refused without a current certificate (`sealing.Sealer`)."""
+        return sealing.Sealer(open_stack=self.stack)
 
     @functools.cached_property
     def forge(self) -> github_secrets.Forge:
@@ -763,10 +763,11 @@ def build_parser() -> argparse.ArgumentParser:
             'platform makes one, drawn by hand, where no console does, or carried from the legacy cluster: '
             'it prints the steps and takes what they produce, into the stack that authenticates with the '
             'value, into the escrow where a row whose consumer is not built yet rests, or sealed to the '
-            'cluster. A value the cluster consumes is sealed to the '
-            "cluster's certificate with kubeseal and written, as ciphertext anyone may read, into the "
-            'configuration of the stack that declares it; `seal` writes that copy for a row recorded before '
-            'the cluster existed, and for an escrowed row the cluster consumes, from the escrow. `ls`, '
+            'cluster. A value the cluster consumes is sealed with kubeseal to the committed certificate of the '
+            "sealing key, which the sealing-key row's `generate` or `import` writes, so sealing reaches no "
+            'cluster; it is written, as ciphertext anyone may read, into the configuration of the stack that '
+            'declares it. `seal` writes that copy afresh from what already holds the value: the stack it was '
+            'recorded into, or the escrow. `ls`, '
             "`check` and `sync` act on the map rather than on one row. The physical stack's OCI row also has "
             'the verbs that spend its credential: the OCI calls a recovery procedure makes outside the program.'
         ),
@@ -986,9 +987,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     dns01_verbs = dns01.add_subparsers(dest='action', required=True, metavar='<verb>')
 
-    # Sealed rather than pushed: the certificate is fetched before the seed is
-    # opened, so a cluster that cannot be reached refuses the run with no
-    # token minted.
     def mint_dns01(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.cloudflare_dns01(context.kit, sealer=context.sealer, seed_entry=args.entry)
 
@@ -998,12 +996,11 @@ def build_parser() -> argparse.ArgumentParser:
         mint_dns01,
         help="mint it from the seed and seal it into the k8s-base stack's config",
         description=(
-            "Fetch the sealing certificate from the cluster's sealed-secrets controller, with the kubeconfig "
-            "in the physical stack's state; open the Cloudflare seed in the kit; mint a token scoped to the "
+            'Open the Cloudflare seed in the kit; mint a token scoped to the '
             'zones the cluster serves; seal it with kubeseal for the Secret the issuer reads, bound to that '
             "Secret's name and namespace; and write the ciphertext in the clear into the config of the stack "
-            'that declares the issuer, reading it back. Everything that can refuse -- the cluster, the stack, '
-            'the account -- refuses before the token exists. A live token of the same name is retired only once '
+            'that declares the issuer, reading it back. A stack that does not exist and a seed in another '
+            'account each refuse before the token exists. A live token of the same name is retired only once '
             'the ciphertext is written, so a run that fails leaves the working token alone. The stack file is '
             'then committed, and the next apply hands the issuer the new token. Re-running this is the rotation.'
         ),
@@ -1039,15 +1036,14 @@ def build_parser() -> argparse.ArgumentParser:
         mint_metrics,
         help="mint the user, group, policy and key from the seed and seal them into the k8s-base stack's config",
         description=(
-            "Fetch the sealing certificate from the cluster's sealed-secrets controller, with the kubeconfig in "
-            "the physical stack's state; sign as the OCI seed to create the user, its group and the policy that "
+            'Sign as the OCI seed to create the user, its group and the policy that '
             "lets that group read the volume and VNIC metrics of the physical stack's compartment, and a key, which "
             'is used before anything else happens to it; seal the user, the fingerprint and the key with kubeseal '
             "for the Secret the pull reads, bound to that Secret's name and namespace; and write the ciphertext in "
             'the clear into the config of the stack that declares the pull, reading it back. The tenancy, the '
             'region and the compartment do not travel with the credential: each is a constant `conventions` '
-            'names. Everything that can refuse -- the cluster, the stack, a compartment not recorded yet, the '
-            'account -- refuses before the key exists, and a live key of the same name is retired only once the '
+            'names. Everything that can refuse -- the stack, a compartment not recorded yet, the account -- '
+            'refuses before the key exists, and a live key of the same name is retired only once the '
             'ciphertext is written. The stack file is then committed. Re-running this is the rotation.'
         ),
     )
@@ -1083,15 +1079,14 @@ def build_parser() -> argparse.ArgumentParser:
         mint_address,
         help="mint the user, group, policy and key from the seed and seal them into the k8s-base stack's config",
         description=(
-            "Fetch the sealing certificate from the cluster's sealed-secrets controller, with the kubeconfig in "
-            "the physical stack's state; sign as the OCI seed to create the user, its group and the policy that "
+            'Sign as the OCI seed to create the user, its group and the policy that '
             'lets that group read the public IPs, and inspect the private IPs, the VNIC attachments and the '
             "instances, of the state backend's compartment, and a key, which is used before anything else "
             'happens to it; seal the user, the fingerprint and the key with kubeseal for the Secret the reading '
             "takes it from, bound to that Secret's name and namespace; and write the ciphertext in the clear into the "
             'config of the stack that declares the reading, reading it back. The tenancy, the region and the '
             'compartment do not travel with the credential: each is a constant `conventions` names. Everything '
-            'that can refuse -- the cluster, the stack, a compartment not recorded, the account -- refuses '
+            'that can refuse -- the stack, a compartment not recorded, the account -- refuses '
             'before the key exists, and a live key of the same name is retired only once the ciphertext is '
             'written. The stack file is then committed. Re-running this is the rotation.'
         ),
@@ -1117,9 +1112,7 @@ def build_parser() -> argparse.ArgumentParser:
     writer_verbs = writer.add_subparsers(dest='action', required=True, metavar='<verb>')
 
     # Out of `physical`'s state rather than minted here, for the writer and
-    # the reader keys alike: the stack's apply mints the keys, and the
-    # certificate is fetched first, so a cluster that cannot be reached
-    # refuses the run before the state is read.
+    # the reader keys alike: the stack's apply mints the keys.
     def seal_writers(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.b2_writer_seal(sealer=context.sealer, only=args.only)
 
@@ -1129,9 +1122,8 @@ def build_parser() -> argparse.ArgumentParser:
         seal_writers,
         help='seal every writer key physical holds into the config of the stack that reads it',
         description=(
-            "Fetch the sealing certificate from the cluster's sealed-secrets controller, with the kubeconfig in "
-            "the physical stack's state; read each writer key out of that state, under the physical stack's own "
-            "passphrase: the etcd snapshots' key, and each backed namespace's keys; seal each with kubeseal, a "
+            "Read each writer key out of the physical stack's state, under that stack's own passphrase: "
+            "the etcd snapshots' key, and each backed namespace's keys; seal each with kubeseal, a "
             "backed namespace's namespace-wide, so that every Secret of its namespace that carries it opens it "
             "under its own name, and the etcd snapshots' strict; and write the ciphertext in the clear into the "
             'config of the stack that declares what reads it, apps or k8s-base, reading it back. A key physical '
@@ -1173,8 +1165,7 @@ def build_parser() -> argparse.ArgumentParser:
         seal_readers,
         help='seal every read-only key physical holds into the config of the stack that reads it',
         description=(
-            "Fetch the sealing certificate from the cluster's sealed-secrets controller, with the kubeconfig in "
-            "the physical stack's state; read each read-only key out of that state, under the physical stack's "
+            "Read each read-only key out of the physical stack's state, under that stack's "
             'own passphrase, with no kit; seal each with kubeseal, strict, for the one Secret that reads it; and '
             'write the ciphertext in the clear into the config of the stack that declares that Secret, k8s-base, '
             'reading it back. A key physical does not hold yet refuses the run before anything is written. Then '
@@ -1444,10 +1435,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     appliance_upkeep_verbs = appliance_upkeep.add_subparsers(dest='action', required=True, metavar='<verb>')
 
-    # Sealed rather than filled: the certificate is fetched first, and the
-    # escrow is opened -- the kit's prompt -- only once the seal has found
-    # `k8s-base`, so a cluster that cannot be reached or a stack that is not
-    # there refuses the run before the kit is read.
+    # Sealed rather than filled: the escrow is opened -- the kit's prompt --
+    # only once the seal has found `k8s-base`, so a stack that is not there
+    # refuses the run before the kit is read.
     def seal_upkeep(_args: argparse.Namespace, context: _Context) -> None:
         _ = derived.state_backend_upkeep(lambda: context.vault, sealer=context.sealer)
 
@@ -1457,12 +1447,11 @@ def build_parser() -> argparse.ArgumentParser:
         seal_upkeep,
         help="issue a fresh bundle from the escrowed CA and seal it into the k8s-base stack's config",
         description=(
-            "Fetch the sealing certificate from the cluster's sealed-secrets controller, with the kubeconfig in "
-            "the physical stack's state; recover the CA with the kit and issue a fresh upkeep certificate and "
+            'Recover the CA with the kit and issue a fresh upkeep certificate and '
             "key for the appliance's address; seal each part of the bundle with kubeseal for the Secret the "
             "upkeep mounts, bound to that Secret's name and namespace, under the name the part has in a bundle "
             'directory; and write the ciphertext in the clear into the config of the stack that declares the '
-            'upkeep, reading it back. The cluster and the stack refuse before the kit is opened. The stack file '
+            'upkeep, reading it back. A stack that does not exist refuses before the kit is opened. The stack file '
             'is then committed. Re-running this is the rotation; the leaf sealed before stays valid until it '
             'expires.'
         ),
@@ -1541,7 +1530,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # Drawn here, sealed to the cluster and escrowed nowhere; the public half
     # is written into `conventions` for the operator to commit with the stack
-    # file. Neither stack's passphrase is recovered with the kit while its
+    # file. The stack's passphrase is not recovered with the kit while its
     # workstation slot holds it, so the run asks for none. The target first:
     # a file no commit picks up must stop the run before anything is drawn or
     # sealed.
@@ -1555,12 +1544,11 @@ def build_parser() -> argparse.ArgumentParser:
         generate_etcd_drill_identity,
         help="draw it: the private half sealed into the k8s-base stack's config, the public half into a file",
         description=(
-            "Fetch the sealing certificate from the cluster's sealed-secrets controller, with the kubeconfig in "
-            "the physical stack's state, and hold the k8s-base stack to exist; then draw a fresh age identity, "
+            'Hold the k8s-base stack to exist; then draw a fresh age identity, '
             'seal it with kubeseal for the Secret the verify reads, bound to that name and namespace, write the '
             "ciphertext in the clear into the k8s-base stack's config and read it back, and only then write the "
             f'public half to `src/kluster/conventions/{derived.ETCD_DRILL_RECIPIENT_FILE.name}`, a file to commit '
-            "with the stack file. Both stacks are opened under their passphrases' workstation slots, and nothing is "
+            "with the stack file. The stack is opened under its passphrase's workstation slot, and nothing is "
             'read from the kit. '
             'Re-running this is the rotation, and is the seal again after a rebuild of the cluster: the '
             'private half cannot be read back, so each run draws a fresh identity over both halves.'
@@ -1645,9 +1633,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     freshness_verbs = freshness_key.add_subparsers(dest='action', required=True, metavar='<verb>')
 
-    # One seed out of the kit, and the seal. The certificate is fetched before
-    # the seed is opened, so a cluster that cannot be reached refuses the run
-    # with no key minted.
     def mint_freshness(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.b2_freshness_dumps(context.kit, sealer=context.sealer, seed_entry=args.entry)
 
@@ -1657,14 +1642,13 @@ def build_parser() -> argparse.ArgumentParser:
         mint_freshness,
         help="mint it from the seed and seal it into the k8s-base stack's config",
         description=(
-            "Fetch the sealing certificate from the cluster's sealed-secrets controller, with the kubeconfig in "
-            "the physical stack's state, and hold the k8s-base stack to exist; then sign as the B2 seed to mint "
-            'a key that lists the dump prefix of the bucket the appliance dumps into and can do nothing else, and '
+            'Hold the k8s-base stack to exist; then sign as the B2 seed to mint a key that lists the dump prefix '
+            'of the bucket the appliance dumps into and can do nothing else, and '
             "prove it by listing that prefix as itself. Seal it with kubeseal for the Secret the cluster's "
             "dump-age check reads, bound to that Secret's name and namespace, and write the ciphertext in the "
             "clear into the k8s-base stack's config, reading it back. The key of that name that was live before "
             'is retired only once the ciphertext is written, so a run that fails leaves the working key alone. '
-            'The cluster and the stack refuse before the seed is opened. Commit the stack file; re-running this '
+            'A stack that does not exist refuses before the seed is opened. Commit the stack file; re-running this '
             'is the rotation.'
         ),
     )
@@ -1684,21 +1668,13 @@ def build_parser() -> argparse.ArgumentParser:
     #
     # Which stack takes it comes from the row rather than from an argument:
     # the credential authenticates against one device, and one stack talks to
-    # that device. A row the cluster needs too is sealed in the same run once
-    # there is a cluster to seal to; before `physical` has brought one up
-    # there is none, and the delivery goes ahead without the copy.
+    # that device. A row the cluster needs too is sealed in the same run.
     def record_device(device: devices.Device, args: argparse.Namespace, context: _Context) -> None:
-        sealer: sealing.Sealer | None = None
-        if device.sealed is not None:
-            try:
-                sealer = context.sealer
-            except sealing.NoCluster as exc:
-                log.info('%s', exc)
         _ = devices.deliver(
             device,
             stack=context.stack(device.stack),
             given={field.name: getattr(args, field.dest) for field in device.fields},
-            sealer=sealer,
+            sealer=None if device.sealed is None else context.sealer,
         )
 
     def seal_device(device: devices.Device, _args: argparse.Namespace, context: _Context) -> None:
@@ -1718,9 +1694,8 @@ def build_parser() -> argparse.ArgumentParser:
             ''
             if device.sealed is None
             else (
-                f' The cluster needs it too, so once the cluster exists the same run seals it with kubeseal '
-                f"and writes the ciphertext into the {device.sealed.stack} stack's config; before that, it "
-                'says so, and `seal` writes that copy later.'
+                ' The cluster needs it too, so the same run seals it with kubeseal '
+                f"and writes the ciphertext into the {device.sealed.stack} stack's config."
             )
         )
         record = _leaf(
@@ -1756,11 +1731,10 @@ def build_parser() -> argparse.ArgumentParser:
                 help=f"seal what the {device.stack} stack holds into the {device.sealed.stack} stack's config",
                 description=(
                     f"Read the value back out of the {device.stack} stack's config, seal it with kubeseal to "
-                    "the cluster's certificate -- fetched from the sealed-secrets controller with the kubeconfig "
-                    f"in the physical stack's state -- and write the ciphertext in the clear into the "
-                    f"{device.sealed.stack} stack's config, reading it back. The step for a value recorded "
-                    'before the cluster existed; a `record` once it exists seals in the same run. Every run '
-                    'writes fresh ciphertext. Then commit the config.'
+                    "the sealing key's committed certificate, and write the ciphertext in the clear into the "
+                    f"{device.sealed.stack} stack's config, reading it back. It seals the value already "
+                    'in force again, as to a sealing key drawn since; `record` takes a fresh value and seals it in '
+                    'the same run. Every run writes fresh ciphertext. Then commit the config.'
                 ),
             )
             _add_bundle_dir(sealing_verb)
@@ -1792,8 +1766,7 @@ def build_parser() -> argparse.ArgumentParser:
             functools.partial(record_and_seal, sealed_record),
             help=f"seal what is {sealed_record.taken} into the {sealed_record.sealed.stack} stack's config",
             description=(
-                "Print the steps that produce it, take its value without echoing it, fetch the cluster's "
-                "sealing certificate with the kubeconfig in the physical stack's state, seal the value with "
+                'Print the steps that produce it, take its value without echoing it, seal the value with '
                 f"kubeseal, and write the ciphertext in the clear into the {sealed_record.sealed.stack} stack's "
                 f'config, reading it back. Then commit the config. {sealed_record.rotation}'
             ),
@@ -1835,9 +1808,8 @@ def build_parser() -> argparse.ArgumentParser:
             functools.partial(draw_and_seal, sealed_draw),
             help=f"draw it and seal it into the {sealed_draw.sealed.stack} stack's config",
             description=(
-                f"Hold the {sealed_draw.sealed.stack} stack to exist, fetch the cluster's sealing certificate with "
-                "the kubeconfig in the physical stack's state, draw a fresh value, seal it with kubeseal, and write "
-                f"the ciphertext in the clear into the {sealed_draw.sealed.stack} stack's config, reading it back. "
+                f'Hold the {sealed_draw.sealed.stack} stack to exist, draw a fresh value, seal it with kubeseal, and '
+                f"write the ciphertext in the clear into the {sealed_draw.sealed.stack} stack's config, reading it back. "
                 'Then commit the config. Running it again is the rotation, and is the seal again after a rebuild of '
                 'the cluster: the value cannot be read back, so each run draws a fresh one.'
             ),
@@ -1877,17 +1849,20 @@ def build_parser() -> argparse.ArgumentParser:
         value = _imported(args)
         _ = escrow.adopt(context.vault, args.label, value)
 
-    # The escrowed rows the cluster consumes, sealed from the escrow.
+    # The escrowed rows the cluster consumes, sealed from the escrow. The
+    # sealer comes before the vault, so a checkout with no certificate to seal
+    # to is refused before the kit's password is asked for.
     def seal_storage_key(_args: argparse.Namespace, context: _Context) -> None:
-        _ = derived.authelia_storage_key_seal(context.vault, sealer=context.sealer)
+        sealer = context.sealer
+        _ = derived.authelia_storage_key_seal(context.vault, sealer=sealer)
 
     def seal_alerts_key(_args: argparse.Namespace, context: _Context) -> None:
-        _ = derived.github_alerts_key_seal(context.vault, sealer=context.sealer)
+        sealer = context.sealer
+        _ = derived.github_alerts_key_seal(context.vault, sealer=sealer)
 
     # The console-made row the cluster consumes: its `record` is also its seal,
-    # so the key a console visit makes reaches the cluster in the run that
-    # escrows it. The cluster's certificate is fetched before the value is
-    # asked for, so a cluster that cannot be sealed to costs no key.
+    # so the key a console visit makes is sealed for the cluster in the run
+    # that escrows it.
     def record_alerts_key(args: argparse.Namespace, context: _Context) -> None:
         sealer = context.sealer
         _ = derived.github_alerts_key_seal(context.vault, sealer=sealer, recorded=_recorded(args, context))
@@ -2062,8 +2037,7 @@ def build_parser() -> argparse.ArgumentParser:
                     + (
                         ' Then seal the generation that holds it with kubeseal, strict, for the Secret it is read '
                         "from in the cluster, and write the ciphertext in the clear into the k8s-base stack's "
-                        "config, reading it back; the cluster's sealing certificate is fetched before the value "
-                        'is asked for, and a k8s-base stack that does not exist is refused before anything is '
+                        'config, reading it back; a k8s-base stack that does not exist is refused before anything is '
                         'written. Commit the config with the ciphertext.'
                         if sealed_too
                         else ''
@@ -2146,9 +2120,8 @@ def build_parser() -> argparse.ArgumentParser:
                 seal_storage_key,
                 help="seal the newest escrowed generation into the apps stack's config",
                 description=(
-                    "Open the newest generation of this row with the kit's recovery key, fetch the sealing "
-                    "certificate from the cluster's sealed-secrets controller with the kubeconfig in the physical "
-                    "stack's state, seal the key with kubeseal for the Secret the Authelia server reads, bound to "
+                    "Open the newest generation of this row with the kit's recovery key, seal the key with "
+                    'kubeseal for the Secret the Authelia server reads, bound to '
                     "its name and namespace, and write the ciphertext in the clear into the apps stack's config, "
                     'reading it back. This is the step after a rebuild, and after a `generate` on an installation '
                     'whose Authelia has no database yet. Refused, writing nothing, while nothing is escrowed. '
@@ -2163,9 +2136,8 @@ def build_parser() -> argparse.ArgumentParser:
                 seal_alerts_key,
                 help="seal the newest escrowed generation into the k8s-base stack's config",
                 description=(
-                    "Open the newest generation of this row with the kit's recovery key, fetch the sealing "
-                    "certificate from the cluster's sealed-secrets controller with the kubeconfig in the physical "
-                    "stack's state, seal the key with kubeseal strict for the Secret it is read from in the "
+                    "Open the newest generation of this row with the kit's recovery key, seal the key with "
+                    'kubeseal strict for the Secret it is read from in the '
                     "monitoring namespace, and write the ciphertext in the clear into the k8s-base stack's config, "
                     'reading it back. This is the step after a rebuild of the cluster; a new key is sealed by '
                     '`record`. Refused, writing nothing, while nothing is escrowed. Every run writes fresh '

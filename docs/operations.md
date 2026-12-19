@@ -2149,18 +2149,31 @@ replacement: §3.6, and §3.7 where no member is left.
     after `Available` is reported with its error, and the step runs
     again; nothing retries it on a timer.
 
-    Sealing too early costs nothing but the run again. Every command of
-    the sitting fetches the certificate before it writes, and refuses
-    without one (credentials.md §4). What would cost something is a
-    certificate that is not the rebuilt cluster's own: every ciphertext
-    sealed to it would be unreadable, and the merge would apply them.
-    Nothing but the new controller answers on the rebuilt cluster, the
-    old one having gone with etcd, and the comparison with the baseline
-    refuses the one such certificate this run has read, the old
-    controller's, which a misdirected kubeconfig would serve. No command
-    of the sitting needs anything the chain applies after the
-    controller, and a sitting during `up-k8s-base` writes the
-    workstation's stack files while the chain reads `main`'s.
+    The sitting seals to the committed certificate and asks the cluster
+    for none (credentials.md §4), and the new controller does not hold
+    that certificate's key: it drew one of its own at its start, and
+    opens nothing the sitting seals. **So the escrowed key is restored by
+    hand, once**: `credentials derived sealing-key restore`, in a second
+    terminal, after the carry's confirmation below has passed, or the
+    word that the legacy cluster is gone is given, and before the
+    sitting's pull request merges. The drill neither runs it nor asks
+    for it. Any earlier, the controller would serve the escrowed key's
+    certificate, which is the baseline's, and the third condition and
+    the confirmation each stop the step on it. Any later, the chain
+    applies ciphertexts the controller cannot open, and step 9's gate
+    waits on what reads them. A step 9 that stops after the restore is
+    resumed with `drill rebuild` alone. Started over, by
+    `drill rebuild 9` or by a chain dispatched again with
+    `drill rebuild 8`, it stops at the third condition, and the rest of
+    the step is then read by hand.
+
+    What the third condition refuses is the old controller's
+    certificate, which a misdirected kubeconfig would serve. Nothing but
+    the new controller answers on the rebuilt cluster, the old one
+    having gone with etcd. No command of the sitting needs anything the
+    chain applies after the controller, and a sitting during
+    `up-k8s-base` writes the workstation's stack files while the chain
+    reads `main`'s.
 
     **Until the legacy cluster's decommission, the carry of the legacy
     sealing key comes next**, before anything is sealed.
