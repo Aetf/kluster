@@ -1245,11 +1245,13 @@ replacement: §3.6, and §3.7 where no member is left.
 
     Each sitting is recorded on its issue as a run, with the readings
     before and after.
--   **§3.2 Homelab worker VM.** Trigger: VM/disk loss or rebuild.
-    Gist: from the root of the checkout that holds `.credentials/`,
-    with `physical` the function of declarative/physical.md §6, which
-    runs `pulumi` under `physical`'s own passphrase (credentials.md
-    §4.4): `physical state unprotect '<disk URN>'`, then `physical up
+-   **§3.2 Homelab worker VM.** Trigger: VM/disk loss or rebuild, or
+    any other change that replaces the domain, such as a resize, which
+    is made in the window below.
+    Gist, for a loss or a rebuild: from the root of the checkout that
+    holds `.credentials/`, with `physical` the function of
+    declarative/physical.md §6, which runs `pulumi` under `physical`'s
+    own passphrase (credentials.md §4.4): `physical state unprotect '<disk URN>'`, then `physical up
     --replace '<image URN>' --replace '<disk URN>'`, the image being
     the worker's `FactoryImage`. `physical stack --show-urns` lists
     the disk as `…:Volume::kluster-worker-disk` and the image as
@@ -1268,11 +1270,13 @@ replacement: §3.6, and §3.7 where no member is left.
     the run declares, and the run fails with `before hook
     "kluster-worker-disk-source" failed: no file is at <path>, …`,
     naming the two-flag command. The seed and the domain go ahead of
-    the disk, so the worker is down by then and the disk is kept. A
-    plain `physical up` creates the two again on the kept disk and
-    protects it again. The two-flag command rebuilds it: straight after
-    the refusal the disk is still unprotected, and after a plain `up`
-    the unprotect comes first again. The hook guards a disk once an
+    the disk, so the worker is down by then and the disk is kept. An `up`
+    from there is a lost worker's, below, whose preview stops at the
+    health gate. Past it, an `up` with no `--replace` creates the two
+    again on the kept disk and protects it again. The two-flag command
+    rebuilds it: straight after the refusal the disk is still
+    unprotected, and after an `up` with no `--replace` the unprotect
+    comes first again. The hook guards a disk once an
     `up` has run with it, since a delete runs the hooks state
     recorded, and it covers a missing file only: a create that fails
     for another reason fails after the delete, the disk pending
@@ -1302,10 +1306,143 @@ replacement: §3.6, and §3.7 where no member is left.
     `Node` it had, so every claim of `local` on the worker mounts where
     it was. Nothing here deletes that `Node`: the driver of `local`
     deletes the claims of a deleted node (cluster/storage.md §3.4). A
-    deliberate rebuild drains the worker and shuts it down before the
-    `up`, so the pool is closed when the domain goes. The worker's claims
-    of `local` are lost only with the pool disk, and a rebuild of the
-    system disk alone loses none of them.
+    deliberate rebuild runs in the window below, so every claim of
+    `local` on the worker is unmounted when the domain goes. The worker's
+    claims of `local` are lost only with the pool disk, and a rebuild of
+    the system disk alone loses none of them.
+
+    **A lost worker takes no window**, having nothing to hold, and its
+    rebuild is the two commands above. **As they stand they stop at
+    `physical`'s health gate.** Every run of the program reads it and
+    fails while the worker is down (§3.1), the deploy chain's runs and
+    the preview that opens a `physical up` alike, after the gate's ten
+    minutes and with nothing written.
+
+    **Not established, and read by the first run that meets it:**
+
+    -   the way past that preview, which is `--skip-preview`, on the
+        rebuild's `up` and on one with no `--replace` alike:
+
+            physical up --skip-preview --replace '<image URN>' --replace '<disk URN>'
+
+        On a scratch stack whose gate fails, the pinned engine run this
+        way makes every step and reads the gate beside them; it has not
+        been run on this cluster. It prints no plan and asks nothing
+        before it writes. What is read in the plan's place is
+        `physical stack --show-urns`, for the two URNs the flags name;
+        it does not show what else the run would change. After the run,
+        whatever its exit, the closing readings below say whether the
+        worker is back;
+    -   whether that run gets past a domain the host no longer defines.
+        To delete it, the provider first looks the domain up, and errors
+        where there is none (`terraform-provider-libvirt` v0.8.1,
+        `libvirt/resource_libvirt_domain.go`), and the run deletes the
+        domain ahead of the disk.
+
+    **The window that replaces the worker's domain.** **Rule: a run that
+    replaces the domain on purpose is made with the worker held empty by
+    a taint, running and not cordoned.** Today that is a deliberate
+    rebuild, a resize (cluster/nodes.md §4.2), and a disk or a host
+    device added to the domain or taken from it (declarative/physical.md
+    §3). The window is the same whether the deploy chain makes the run or
+    the checkout does: each run of the program reads `physical`'s health
+    gate, the chain's preview and its refresh ahead of the `up` among
+    them, and the gate fails while any node is cordoned or down (§3.1).
+
+    **The rebuild of the whole cluster takes no window** (§3.5): it
+    destroys the etcd that would carry the taint, and has to replace the
+    pool disk as well (cluster/storage.md §3.4).
+
+    The window starts with `deploy.yml` idle, read by §3.1's `gh run
+    list`, and no other change merges until it closes. The gate passes on
+    a worker held this way, so a chain that another merge started would
+    run, and its `up-apps` would wait on pods the taint keeps pending.
+    Where the chain makes the window's own run, its `up-apps` meets the
+    same pods, so the closing readings are taken as soon as `up-physical`
+    ends.
+
+    **The setup**, from the root of the checkout that holds
+    `.credentials/`, is `kub` §3.1's, `tal` and `WORKER` of
+    physical/gateway-cutover.md §8.1, and one function more, which lists
+    each pod that is not ready, finished ones aside, after its owner:
+
+        unready() { pods=$(kub get pods -A -o json) && mise x -- jq -r '[.items[] | select(.status.phase != "Succeeded" and .status.phase != "Failed") | select(any(.status.conditions[]?; .type == "Ready" and .status == "True") | not)] | (.[] | "\(.metadata.namespace) \(.metadata.ownerReferences[0].kind)/\(.metadata.ownerReferences[0].name) \(.metadata.name)"), "\(length) pods not ready"' <<<"$pods"; }
+
+    `unready` is taken first and kept, as the baseline the window closes
+    against. It passes as a reading only where its last line is the count.
+
+    **The worker is emptied**:
+
+        kub taint node worker kluster.ucw.phd/window:NoSchedule
+        kub drain worker --ignore-daemonsets --delete-emptydir-data
+        kub uncordon worker
+
+    The taint goes on first, so lifting the cordon lets no claim's pod
+    back: every toleration the program writes names a
+    `node.kubernetes.io/` taint. The cordon is lifted for the gate, which
+    reads a node's cordon and never its taints. The drain returns once
+    every evicted pod is gone, and the kubelet deletes a pod only after
+    its volumes are unmounted, so by then the claims of `local` those
+    pods mounted have clean logs, and the thin pool's metadata is
+    committed.
+
+    A DaemonSet's pod, or a chart's that tolerates every taint, can still
+    be on the worker, so what it holds is read. This lists each pod on it
+    that mounts a claim:
+
+        pods=$(kub get pods -A --field-selector spec.nodeName=worker -o json) && mise x -- jq -r '[.items[] | select(any(.spec.volumes[]?; .persistentVolumeClaim or .ephemeral))] | (.[] | "\(.metadata.namespace)/\(.metadata.name)"), "\(length) pods mount a claim"' <<<"$pods"
+
+    It passes on `0 pods mount a claim` with nothing above it, and a read
+    that ends on no count is no reading. A pod it lists is a DaemonSet's,
+    which the drain leaves, or one that tolerates the taint, and waiting
+    removes neither. The run does not start: the way back is taken, and
+    the window is made again once that pod's workload is stopped for it.
+
+    **Before the run, the way back** is the taint's removal, and `kub
+    uncordon worker` where the drain stopped half-way. A drain that goes
+    on printing `Cannot evict pod as it would violate the pod's
+    disruption budget` is held by that budget. It is interrupted, and the
+    way back undoes the taint and the cordon it leaves.
+
+    **The run replaces the domain under the running worker**, which the
+    provider powers off, and a drained pool loses nothing to that
+    (declarative/physical.md §3). The taint is on the `Node`, which the
+    run keeps, so the new domain's worker joins held.
+
+    **Closing readings**, which the taint's removal waits for, taken in
+    this order once the run has ended:
+
+    1.  `tal -n "$WORKER" get volumestatus r-local` reads `ready`: the
+        new machine answers, and has found its pool.
+    2.  §3.1's closing reading 3, with `<node>` `worker`, passes. It
+        comes second because the `Node` can still read `Ready` from the
+        old domain for a short while after the delete.
+
+    A worker that does not answer is read by §3's steps 2 to 5, and an
+    `r-local` that is not `ready` with `-o yaml`, recorded on the issue
+    before anything else. The taint stays on meanwhile.
+
+    The run's exit is not one of them. The window's preview passes the
+    gate on the held worker, and the gate's read inside the `up` after it
+    can pass on the old domain, before the delete. Where that read
+    outlasts its ten minutes waiting for the new domain, the `up` fails
+    with every step made. Once the worker is back, a plain `physical up`,
+    or the chain dispatched again (§3.1), reads the gate again, and after
+    a rebuild drops the replaced image. A rebuild's two-flag command is
+    not run again for it: the new disk is protected already, and nothing
+    is left to rebuild.
+
+    **The taint comes off**, and the pods that waited on it return, each
+    claim of `local` mounted where it was:
+
+        kub taint node worker kluster.ucw.phd/window:NoSchedule-
+        unready
+
+    The window closes when `unready`, taken again until it does, names no
+    owner the baseline did not. The comparison is by owner, since a pod
+    the drain evicted comes back under another name. After a rebuild it
+    closes with the pods of the claims §3.1's reading 3 names for the
+    worker still listed too: those wait on §3.8 and not on the taint.
 
     **What the worker held comes back by hand, §3.8.** §3.1's reading 3,
     with `<node>` the worker, `worker`, lists its `local-path` volumes,
