@@ -41,10 +41,11 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Cpu,
-    Legacy,
-    LegacyNode,
+    Measured,
     Memory,
+    NodeClass,
     Resources,
+    Start,
     application_namespace,
     restricted_container,
 )
@@ -82,36 +83,51 @@ _ROUTES = 'routes.db'
 #: kilobytes.
 _DATA_SIZE = 1
 
-#: The service's resources: an estimate until its wave's soak reads it here
-#: (cluster/migration.md §0 rule 7), which cites the legacy service for the
-#: shape of its need. That service ran with no limit, on the homelab node
-#: throughout, where `kube_pod_info` places it across the window, so its
-#: readings are its own: a working set of 20.7 MiB on average and 37 MiB at
-#: its peak, and CPU that idles at a fraction of a millicore and rises on rare
-#: occasions to 0.027 cores at its highest five-minute rate, in cores of the
-#: homelab's i9 (cluster/nodes.md §4.4). With no limit of its own, what killed
-#: it for memory was the node's OOM killer, so the kill shows the host's
-#: pressure, not the service's need. The memory request is what it runs at,
-#: its mean working set rounded up, and the memory limit an estimate above the
-#: peak (cluster/nodes.md §4.4); the CPU request is that section's floor of
-#: 10m, above its 99th percentile of 0.2m. The CPU limit stands well above the
-#: peak, since with no limit no throttled share shows a burst that a
-#: five-minute rate averages away.
+#: The service's resources, on Wave B's soak on this cluster: a day on the
+#: worker alone under the 128Mi and 200m limits, with no kill and no restart,
+#: and a start on a worker freshly booted, whose page cache held none of its
+#: binary. Neither ran into a limit, so both limits stand where they were
+#: read. The memory request is its anonymous memory, the mean of
+#: `container_memory_rss` over the same day in this cluster's metrics store,
+#: 4.29 MiB, to the MiB above; the CPU request is the 10m floor of
+#: cluster/nodes.md §4.4, above its 99th percentile of 0.3m. Its start peaks at
+#: 30.96 MiB, the whole binary charged to it, a quarter of its memory limit,
+#: and its liveness probe, every 60 seconds with three failures and no initial
+#: delay, allows a start 120 seconds.
 _RESOURCES = Resources(
-    Memory(request=24, limit=128),
+    Memory(request=5, limit=128),
     Cpu(request=10, limit=200),
-    Legacy(
-        declared='`golinks/golinks`: requests cpu 5m, memory 32Mi; no limits',
-        working_set=37.0,
-        cpu=0.0269,
-        throttled=None,
-        # At least one, on or before 2026-11-12: kube-state-metrics reads
-        # `OOMKilled` as the container's last terminated reason, a gauge that
-        # counts no kills, and it was already set where the 30 days open.
-        kills=1,
-        node=LegacyNode.HOMELAB,
-        window='the 56 days to 2026-12-12 05:45Z for the working set, the last 30 of them for CPU; the kill is no later than the day those 30 open',
-        source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
+    Measured(
+        working_set=5.74,
+        memory_limit=128,
+        cpu=0.0004,
+        cpu_limit=200,
+        throttled=0.0035,
+        kills=0,
+        nodes=(NodeClass.WORKER,),
+        window='2026-12-13 03:23Z to 2026-12-14 03:23Z',
+        source="this cluster's history store, `vmsingle-history`, which the recent store matches",
+        start=Start(
+            memory=30.96,
+            cpu_limit=200,
+            seconds=10,
+            nodes=(NodeClass.WORKER,),
+            window=120,
+            source=(
+                'the start on the worker at 2026-12-19 03:36Z, three minutes after the worker booted, so the page '
+                'cache held none of its binary; its memory is the highest sample of `container_memory_max_usage_bytes` '
+                "over its first ten minutes in this cluster's metrics store, "
+                '`vmsingle-monitoring-victoria-metrics-k8s-stack`'
+            ),
+            note=(
+                "its pod's `Ready` condition came 10 seconds after its start, which its readiness probe, every 10 "
+                'seconds, bounds; the kernel throttled 1 of its 185 periods over those ten minutes'
+            ),
+        ),
+        note=(
+            'over the 126 hours to 2026-12-18 08:00Z, which hold two of its pods, its working set peaked at 6.21 MiB '
+            'and 0.0011 % of its periods were throttled'
+        ),
     ),
 )
 

@@ -74,11 +74,12 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Cpu,
-    Legacy,
-    LegacyNode,
+    Measured,
     Memory,
+    NodeClass,
     PortedSecret,
     Resources,
+    Unprobed,
     application_namespace,
     restricted_container,
     sealed_value,
@@ -141,35 +142,55 @@ _CACHE_SIZE = 1
 
 _TEMPLATE = 'templates/emailproxy.config.j2'
 
-#: The proxy's resources: an estimate until its wave's soak reads it here
-#: (cluster/migration.md §0 rule 7), which cites the legacy proxy for the shape
-#: of its need. That proxy ran with no limit, on the homelab node throughout,
-#: where `kube_pod_info` places it across the window, so its readings are its
-#: own: a working set of 32.1 MiB on average and 58 MiB at its peak, and CPU
-#: that stays near a millicore, 0.0031 cores at its highest five-minute rate,
-#: in cores of the homelab's i9 (cluster/nodes.md §4.4). With no limit of its
-#: own, what killed it for memory was the node's OOM killer, so the kill shows
-#: the host's pressure, not the proxy's need. The memory request is what it
-#: runs at, its mean working set rounded up, and the memory limit an estimate
-#: above the peak (cluster/nodes.md §4.4); the CPU request is that section's
-#: floor of 10m, above its 99th percentile of 1.2m. The CPU limit stands well
-#: above the peak, since with no limit no throttled share shows a burst that a
-#: five-minute rate averages away, such as the TLS handshakes of a client's
-#: connection and of the proxy's own to Gmail.
+#: The proxy's resources, on Wave B's soak on this cluster: a day on the
+#: worker alone under the 128Mi and 200m limits, with no kill and no restart.
+#: Its memory stands where it was read, its working set peaking at a fifth of
+#: the limit. The memory request is its anonymous memory, the mean of
+#: `container_memory_rss` over the same day in this cluster's metrics store,
+#: 22.27 MiB, to the MiB above; the CPU request is the 10m floor of
+#: cluster/nodes.md §4.4, above its 99th percentile of 1.8m. Its CPU ran into
+#: the 200m limit, and the CPU limit's reason says why it stands where it
+#: does. No probe watches its start, so its limits answer to its running
+#: reading alone; its start's peak, which the reading's note gives, is half
+#: its memory limit.
 _RESOURCES = Resources(
-    Memory(request=40, limit=128),
-    Cpu(request=10, limit=200),
-    Legacy(
-        declared='`emailproxy/emailproxy`: requests cpu 5m, memory 48Mi; no limits',
-        working_set=58.0,
-        cpu=0.0031,
-        throttled=None,
-        # At least one: kube-state-metrics reads `OOMKilled` as the
-        # container's last terminated reason, a gauge that counts no kills.
-        kills=1,
-        node=LegacyNode.HOMELAB,
-        window='the 56 days to 2026-12-12 05:45Z for the working set, the last 30 of them for CPU and kills',
-        source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
+    Memory(request=23, limit=128),
+    Cpu(
+        request=10,
+        limit=500,
+        reason=(
+            'its reading was taken under a 200m limit, which throttled 36.08 % of its periods. Over the 126 hours to '
+            '2026-12-18 08:00Z it ran in 16,482 periods and was throttled in 6,010 of them, and it spent 280.35 '
+            'CPU-seconds in them, 17.0 ms a period on average against the 20 ms that limit allows; its five-minute '
+            'rate, which peaked at 0.0032 cores, shows how seldom it runs, not how hard. Its CPU comes in bursts of '
+            "work of a given size, the TLS of a client's connection and of its own to Gmail and the login each "
+            'carries, so a higher limit shortens a burst rather than adding to it. No reading says which limit '
+            'leaves fewer than 5 % of its periods throttled. 500m allows 50 ms a period of a core of the worker, '
+            'nearly three times what a period averaged under that limit: an estimate until a reading under it '
+            'throttles fewer than 5 % of its periods'
+        ),
+    ),
+    Measured(
+        working_set=24.25,
+        memory_limit=128,
+        cpu=0.0028,
+        cpu_limit=200,
+        throttled=36.08,
+        kills=0,
+        nodes=(NodeClass.WORKER,),
+        window='2026-12-13 03:23Z to 2026-12-14 03:23Z',
+        source="this cluster's history store, `vmsingle-history`, which the recent store matches",
+        start=Unprobed(
+            "the proxy opens a connection to Gmail for every connection it accepts, a probe's included, and exits "
+            'when it cannot serve its configuration'
+        ),
+        note=(
+            'over the 126 hours to 2026-12-18 08:00Z, which hold two of its pods, its working set peaked at 26.08 MiB '
+            'and 36.46 % of its periods were throttled. Its start on the worker at 2026-12-19 03:36Z, three minutes '
+            'after the worker booted, so the page cache held none of its binary, peaked at 63.23 MiB of '
+            '`container_memory_max_usage_bytes` over its first ten minutes, and the kernel throttled 10 of its 30 '
+            'periods'
+        ),
     ),
 )
 

@@ -35,10 +35,11 @@ from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
     Cpu,
-    Legacy,
-    LegacyNode,
+    Measured,
     Memory,
+    NodeClass,
     Resources,
+    Start,
     application_namespace,
     restricted_container,
 )
@@ -76,31 +77,52 @@ _DATABASE_FILE = 'spoolman.db'
 #: the backups beside it to several copies of it.
 _DATA_SIZE = 1
 
-#: The server's resources: an estimate until its wave's soak reads it here
-#: (cluster/migration.md §0 rule 7), which cites the legacy server for the
-#: shape of its need. That server ran with no limit, on the VPS throughout,
-#: where `kube_pod_info` places it across the window, so its readings are its
-#: own: a working set of 115.5 MiB on average and 145 MiB at its peak, both
-#: above the legacy request of 80Mi, which the memory request does not rest
-#: on; and CPU that holds steady near its 99th percentile of 5.5m, 0.0063 cores
-#: at its highest five-minute rate, in cores of the VPS (cluster/nodes.md
-#: §4.4). The memory request is what it runs at, its mean working set rounded
-#: up, and the memory limit an estimate above the peak (cluster/nodes.md
-#: §4.4); the CPU request is that percentile rounded up to that section's
-#: floor of 10m. The CPU limit stands well above the peak, since with no limit
-#: no throttled share shows a burst that a five-minute rate averages away.
+#: The server's resources, on Wave B's soak on this cluster: a day on the
+#: worker alone under the 256Mi and 500m limits, with no kill and no restart,
+#: and a start on a worker freshly booted, whose page cache held none of its
+#: binary. Neither ran into a limit, so both limits stand where they were
+#: read. The memory request is its anonymous memory, the mean of
+#: `container_memory_rss` over the same day in this cluster's metrics store,
+#: 118.50 MiB, to the MiB above; the CPU request is the 10m floor of
+#: cluster/nodes.md §4.4, above its 99th percentile of 3.0m. Its start peaks
+#: at 206.40 MiB, the whole binary charged to it, 80.6 % of its memory limit
+#: and so under the 95 % a start may reach, and its liveness probe, every 60
+#: seconds with three failures and no initial delay, allows a start 120
+#: seconds.
 _RESOURCES = Resources(
-    Memory(request=120, limit=256),
+    Memory(request=119, limit=256),
     Cpu(request=10, limit=500),
-    Legacy(
-        declared='`spool/spoolman`: requests cpu 10m, memory 80Mi; no limits',
-        working_set=145.0,
-        cpu=0.0063,
-        throttled=None,
+    Measured(
+        working_set=125.62,
+        memory_limit=256,
+        cpu=0.0033,
+        cpu_limit=500,
+        throttled=0.0066,
         kills=0,
-        node=LegacyNode.VPS,
-        window='the 56 days to 2026-12-12 05:45Z for the working set, the last 30 of them for CPU and kills',
-        source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
+        nodes=(NodeClass.WORKER,),
+        window='2026-12-13 03:23Z to 2026-12-14 03:23Z',
+        source="this cluster's history store, `vmsingle-history`, which the recent store matches",
+        start=Start(
+            memory=206.4,
+            cpu_limit=500,
+            seconds=10,
+            nodes=(NodeClass.WORKER,),
+            window=120,
+            source=(
+                'the start on the worker at 2026-12-19 03:36Z, three minutes after the worker booted, so the page '
+                'cache held none of its binary; its memory is the highest sample of `container_memory_max_usage_bytes` '
+                "over its first ten minutes in this cluster's metrics store, "
+                '`vmsingle-monitoring-victoria-metrics-k8s-stack`'
+            ),
+            note=(
+                "its pod's `Ready` condition came 10 seconds after its start, which its readiness probe, every 10 "
+                'seconds, bounds; the kernel throttled 30 of its 2,112 periods over those ten minutes'
+            ),
+        ),
+        note=(
+            'over the 126 hours to 2026-12-18 08:00Z, which hold two of its pods, its working set peaked at 128.77 '
+            'MiB and 0.0059 % of its periods were throttled'
+        ),
     ),
 )
 
