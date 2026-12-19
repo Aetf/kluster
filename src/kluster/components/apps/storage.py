@@ -265,11 +265,15 @@ MOVER_RESOURCES = Resources(
         '30 seconds between them, 0.238 cores, and was throttled in 118 of its 301 CFS periods at the 500m limit. '
         'That stretches a backup that its retention class runs daily or weekly (`conventions.backup`), and on a '
         "control plane the limit leaves the rest of that node's two cores to etcd, so the throttling is no reason "
-        'for a higher limit. All ran on the worker, their working set peaked at 277.8 MiB, and none was killed for '
-        'memory. No rsync-tls move has run on this cluster, so no reading covers a move, whose workload is down for '
-        "the copy: the first move's throttled share decides whether the limit stands for it. restic's memory grows "
-        "with the repository's index and the claim's files, and the claims still to land are larger than the ones "
-        'backed today, so their first backups and moves are the reading'
+        'for a higher limit. All were backups and ran on the worker, their working set peaked at 277.8 MiB, and none '
+        'was killed for memory. A restore can run into the memory limit and still finish: one of 16 GiB on the worker, '
+        'from a repository served in the cluster (2026-12-19), took 136 seconds in two pods. The first was killed with '
+        'a working set that had peaked at 207 MiB, the rest of the limit being page cache on its way to the disk, and '
+        'the second kept what the first had written and completed. Such a kill costs a retry, and no data while the '
+        "mover's Job has retries left. No rsync-tls move has run on this cluster, so no reading covers a move, whose "
+        "workload is down for the copy: the first move's throttled share decides whether the limit stands for it. "
+        "restic's memory grows with the repository's index and the claim's files, and the claims still to land are "
+        'larger than the ones backed today, so their first backups and moves are the reading'
     ),
 )
 
@@ -1273,8 +1277,9 @@ _RELEASE_RESOURCES = Resources(
     Memory(request=64, limit=256),
     Cpu(request=10, limit=100),
     Estimate(
-        'no release has run on this cluster. The figures bound one `kubectl`, which spends most of its life waiting '
-        "on a watch, and the first release's run is their reading"
+        'only its memory has been read on this cluster: over eight releases (2026-12-19) it peaked at 14 MB, well '
+        'under the limit. No reading covers its CPU, and the figures bound one `kubectl`, which spends most of its '
+        'life waiting on a watch'
     ),
 )
 
