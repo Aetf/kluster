@@ -1066,6 +1066,7 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             namespace=NAMESPACE,
             uid=AUTHELIA_USER,
             constraints=self.constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
             protect=True,
             opts=behind,
         )

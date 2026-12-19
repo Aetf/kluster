@@ -464,6 +464,7 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             namespace=NAMESPACE,
             uid=SPLITPRO_USER,
             constraints=self.constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
             protect=True,
             opts=behind,
         )
