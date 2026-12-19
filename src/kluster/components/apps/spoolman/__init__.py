@@ -69,8 +69,10 @@ USER = 1000
 #: pod's lands where that pod kept it.
 DATA = '/home/app/.local/share/spoolman'
 
-#: The claim of the data, in GiB: the database runs to a few megabytes, and
-#: the backups beside it to several copies of it.
+#: The claim of the data, in GiB, which its node's pool reserves whole: the
+#: least a claim takes. It holds about 9 MiB: the database, the backups and
+#: the logs spoolman keeps beside it, and its copy of the public filament
+#: catalog. The rest is the room they grow into.
 _DATA_SIZE = 1
 
 #: The server's resources, on Wave B's soak on this cluster: a day on the
@@ -164,7 +166,7 @@ class Spoolman(Component, pulumi_type='kluster:apps:Spoolman'):
             namespace=NAME,
             uid=USER,
             constraints=self.constraints,
-            storage_class=conventions.SC_LOCAL_PATH,
+            generation=1,
             opts=self.child_opts(depends_on=[self.namespace.namespace]),
         )
 
