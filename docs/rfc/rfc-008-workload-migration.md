@@ -498,6 +498,17 @@
     `main` ahead of 37a, which handed the component the row and the
     client, and the provider and the reference to `dns` came at 38a,
     the first apply in which `mon` publishes its name.
+*   **Updated:** 2026-12-19. §4.2's `claim` is of the class `local`
+    unless its call names another, where the body defaults
+    `storage_class` to `local-path`, and the body's "a VolSync
+    `ReplicationSource` with the restic mover and `copyMethod: Direct`"
+    holds for a backed claim of `local-path` alone. One of `local` copies
+    from a clone and restores itself from its repository each time it is
+    made, so it takes no `moving_to`, and its source's mover binds
+    nothing ([cluster/storage.md](../cluster/storage.md) §3.1). A
+    `Direct` copy of an embedded database can be one its engine refuses,
+    and no claim of `local-path` can restore itself, since that class
+    has no snapshots.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

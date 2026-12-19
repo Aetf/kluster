@@ -43,6 +43,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import process_sessions
+import pulumi
 import pytest
 import pytest_asyncio
 from apps_qbittorrent import (
@@ -56,6 +57,7 @@ from apps_qbittorrent import (
     writer_key,
 )
 from exposure_fronts import FRONTS
+from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
@@ -168,6 +170,7 @@ WATCH_CASE_TIMEOUT = 3 * PULL_TIMEOUT + 8 * COMMAND_TIMEOUT + 60
 
 async def _declared(exposure: Exposure = SERVER, watch: Exposure = WATCH) -> tuple[Recorder, Qbittorrent]:
     monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         component = Qbittorrent(
             'qbittorrent',

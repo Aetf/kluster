@@ -216,6 +216,7 @@ VERSIONS_CONFIG = {
     'versions:image-splitpro': f'registry.example.invalid/splitpro:v9.29.0@sha256:{"a" * 32}{"1" * 32}',
     'versions:image-splitpro-database': f'registry.example.invalid/pgcron-cnpg:99.1-{"e" * 12}@sha256:{"b" * 32}{"1" * 32}',
     'versions:image-database-restore-drill': f'registry.example.invalid/k8s:9.30.0@sha256:{"c" * 32}{"1" * 32}',
+    'versions:image-claim-release': f'registry.example.invalid/k8s:9.50.0@sha256:{"c" * 32}{"9" * 32}',
     'versions:image-matrix': f'registry.example.invalid/continuwuity:v9.31.0@sha256:{"d" * 32}{"1" * 32}',
     'versions:image-static-site': f'registry.example.invalid/nginx-unprivileged:9.32.0@sha256:{"e" * 32}{"1" * 32}',
     'versions:image-static-site-git-sync': f'registry.example.invalid/git-sync:v9.37.0@sha256:{"d" * 32}{"2" * 32}',
