@@ -501,9 +501,10 @@ asking `pulumi config`, which answers only for a selected stack — that
 means reaching the state backend and holding the stack passphrase, and
 a pin needs neither. **A pin a script reads is never overridden in a
 stack's own file**, which the script does not read; a test holds that no
-stack file carries one. `update_crds` is the case today: it reads the
-chart and manifest pins the `k8s-base` program installs from, and the
-Kubernetes release the `physical` program hands every node (§4). The
+stack file carries one. Today `update_crds` reads the chart and manifest
+pins the `k8s-base` program installs from and the Kubernetes release the
+`physical` program hands every node (§4), `kubernetes-upgrade` that
+release and the Talos release, and `drill` the Talos release. The
 state-backend appliance's pins are read the other way, from
 `kluster.lib.state_backend.settings`, the module the appliance's render
 shares with the `state-backend` script

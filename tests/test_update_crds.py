@@ -51,7 +51,7 @@ from renovate_text import (
 from tqdm import tqdm
 
 from kluster.lib import Refused, source_files
-from kluster.lib.versions import CHART, KUBERNETES, MANIFEST, SOURCE, ChartPin, Floor, ProjectFile, Versions
+from kluster.lib.versions import CHART, KUBERNETES, MANIFEST, SOURCE, TALOS, ChartPin, Floor, ProjectFile, Versions
 from kluster.scripts.update_crds import cli, pins, record, sources, values
 from kluster.scripts.update_crds.values import (
     CustomResourceSpec,
@@ -306,12 +306,11 @@ def test_version_tuple(version: str, expected: tuple[int, ...]) -> None:
 # -- the pins the script reads ------------------------------------------------
 
 
-def test_no_stack_file_overrides_a_pin_the_script_reads(committed_stack_files: StackFiles) -> None:
-    """A stack's own file can override a project value, and the script reads only `Pulumi.yaml`.
+def test_no_stack_file_overrides_a_pin_a_script_reads(committed_stack_files: StackFiles) -> None:
+    """A stack's own file can override a project value, and a script reads only `Pulumi.yaml`.
 
-    A pin the script reads overridden in `Pulumi.<stack>.yaml` would install
-    one release, or run the cluster on one, while the bundle describes another,
-    with every check green.
+    A pin a script reads, overridden in `Pulumi.<stack>.yaml`, would be one
+    release to the stack and another to the script, with every check green.
     """
     stack_files = [committed_stack_files.path(stack) for stack in committed_stack_files.stacks()]
     # Not vacuous: the stacks have files of their own.
@@ -320,7 +319,8 @@ def test_no_stack_file_overrides_a_pin_the_script_reads(committed_stack_files: S
         f'{path.name}: {key}'
         for path in stack_files
         for key in sources.read_config(path, required=False)
-        if key == f'versions:{KUBERNETES}' or key.startswith(tuple(f'versions:{kind}-' for kind in record.READ_KINDS))
+        if key in {f'versions:{TALOS}', f'versions:{KUBERNETES}'}
+        or key.startswith(tuple(f'versions:{kind}-' for kind in record.READ_KINDS))
     ]
     assert overriding == []
 
