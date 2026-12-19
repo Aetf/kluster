@@ -85,12 +85,17 @@ from kluster.components.monitoring.rules import (
     CLAIM_FILES,
     CLAIM_UNREAD,
     CLASS_LABEL,
+    DRIVER_REQUESTS,
     HEARTBEAT,
     HEARTBEAT_REPEAT,
     ISSUE_LEG_CHECK_IN,
     ISSUE_LEG_WINDOW,
     KIND_LABEL,
     KUBECONFIG_COPY,
+    POOL_DATA_PERCENT,
+    POOL_METADATA_PERCENT,
+    POOL_READ_WINDOW,
+    POOL_SIZE,
     RESTORED_AT,
     SCRAPER_DOWN,
     SERVER_LABEL,
@@ -118,6 +123,7 @@ from kluster.lib.monitoring.jobs import (
     NODE_EXPORTER_JOB,
     SCRAPE_INTERVAL,
     TARGET_DOWN_PENDING,
+    TOPOLVM_NODE_JOB,
 )
 from kluster.lib.monitoring.selectors import JOB_LABEL
 from kluster.lib.versions import CHART
@@ -1774,6 +1780,171 @@ def _certificate(
         for _, points in published:
             points[stops] = STALE
     return [series(metric, labels, points, until) for metric, points in published]
+
+
+def _across_a_move(metric: str, labels: Labels, value: float, moves: dt.timedelta, until: dt.timedelta) -> list[Series]:
+    """One series of kube-state-metrics at `value` throughout, as it reads when kube-state-metrics moves to a new pod.
+
+    The old pod's series ends at `moves` with a stale marker, and the new
+    pod's starts a `RESTART` later.
+    """
+    return [
+        series(metric, {**KSM, **labels}, {dt.timedelta(0): value, moves: STALE}, until),
+        series(metric, {**MOVED, **labels}, {moves + RESTART: value}, until),
+    ]
+
+
+def volumes(group: Group) -> Iterator[Case]:
+    """Claims that wait and claims that fill, beside ones that do so without fault, and each node's thin pool."""
+    yield _claims_pending(group.rule('ClaimPending'))
+    yield _claims_filling(group.rule('ClaimFilling'))
+    yield _pools_filling(group.rule('PoolFilling', space='data'), group.rule('PoolFilling', space='metadata'))
+    yield _pools_missing(group.rule('PoolMissing'))
+
+
+def _claims_pending(pending: Rule) -> Case:
+    """A claim a pending pod mounts, one no pod mounts, one only a finished pod mounts, and a bound one whose pod waits.
+
+    The finished pod is a Job's, whose claim was made again under the name the
+    pod still holds, so nothing waits on the claim. kube-state-metrics moves to
+    a new pod while the alert is held, and again while it fires, and neither
+    moves it.
+    """
+    hold = _pending(pending)
+    start, moves, until = dt.timedelta(0), hold / 2, hold + _minutes(30)
+    claims = {'waited-for': 1, 'unclaimed': 1, 'outlived': 1, 'bound': 0}
+    read: list[Series] = []
+    for claim, is_pending in claims.items():
+        named = {'namespace': 'blog', 'persistentvolumeclaim': claim}
+        read += _across_a_move(
+            'kube_persistentvolumeclaim_status_phase', {**named, 'phase': 'Pending'}, is_pending, moves, until
+        )
+        if claim != 'unclaimed':
+            pod = {'namespace': 'blog', 'pod': f'{claim}-0'}
+            mounted = {**pod, 'persistentvolumeclaim': claim, 'volume': 'data'}
+            read += _across_a_move('kube_pod_spec_volumes_persistentvolumeclaims_info', mounted, 1, moves, until)
+            waits = 0 if claim == 'outlived' else 1
+            read += _across_a_move('kube_pod_status_phase', {**pod, 'phase': 'Pending'}, waits, moves, until)
+    waiting = Alert(pending, {'namespace': 'blog', 'persistentvolumeclaim': 'waited-for'}, subject='blog/waited-for')
+    return Case(
+        'ClaimPending: a claim a pending pod mounts, beside one no pod mounts and one a finished pod mounts',
+        read,
+        [
+            Check(start + hold - MARGIN, pending['alert']),
+            Check(start + hold + MARGIN, pending['alert'], [waiting]),
+            Check(until, pending['alert'], [waiting]),
+        ],
+    )
+
+
+def _claims_filling(filling: Rule) -> Case:
+    """A full claim of `local`, a half-full one, and a claim of `local-path`, whose figures are its node's disk's."""
+    hold = _pending(filling)
+    start, until = dt.timedelta(0), hold + _minutes(10)
+    read: list[Series] = []
+    for claim, storage_class, used in (
+        ('full', conventions.SC_LOCAL, 90),
+        ('half-full', conventions.SC_LOCAL, 50),
+        ('a-directory', conventions.SC_LOCAL_PATH, 90),
+    ):
+        named = {'namespace': 'blog', 'persistentvolumeclaim': claim}
+        kubelet = {JOB_LABEL: KUBELET_JOB, 'node': CONTROL, **named}
+        read += [
+            series('kubelet_volume_stats_used_bytes', kubelet, {start: used}, until),
+            series('kubelet_volume_stats_capacity_bytes', kubelet, {start: 100}, until),
+            *_across_a_move(
+                'kube_persistentvolumeclaim_info', {**named, 'storageclass': storage_class}, 1, hold / 3, until
+            ),
+        ]
+    full = Alert(
+        filling,
+        {'namespace': 'blog', 'persistentvolumeclaim': 'full'},
+        subject='blog/full',
+        reading='90% of its size in use',
+    )
+    return Case(
+        'ClaimFilling: a claim of `local`, beside a `local-path` one on a full disk',
+        read,
+        [Check(hold - MARGIN, filling['alert']), Check(hold + MARGIN, filling['alert'], [full])],
+    )
+
+
+def _pools_filling(data: Rule, metadata: Rule) -> Case:
+    """One node's pool filling in its data, another's in its metadata, and neither in the space the other fills."""
+    hold = _pending(data)
+    start, until = dt.timedelta(0), hold + _minutes(10)
+    first, second = conventions.CLOUD_NODES[:2]
+    read = [
+        series(metric, {JOB_LABEL: TOPOLVM_NODE_JOB, 'node': node}, {start: percent}, until)
+        for node, metric, percent in (
+            (first, POOL_DATA_PERCENT, 95.5),
+            (first, POOL_METADATA_PERCENT, 40),
+            (second, POOL_DATA_PERCENT, 60),
+            (second, POOL_METADATA_PERCENT, 80),
+        )
+    ]
+    return Case(
+        'PoolFilling: each of the two spaces on a node of its own',
+        read,
+        [
+            Check(hold - MARGIN, data['alert']),
+            Check(
+                hold + MARGIN,
+                data['alert'],
+                [
+                    Alert(
+                        data,
+                        {'node': first},
+                        subject=f'the thin pool on {first}',
+                        reading='95.5 % of its data space in use',
+                    ),
+                    Alert(
+                        metadata,
+                        {'node': second},
+                        subject=f'the thin pool on {second}',
+                        reading='80 % of its metadata space in use',
+                    ),
+                ],
+            ),
+        ],
+    )
+
+
+def _pools_missing(missing: Rule) -> Case:
+    """A node with no pool, one whose pool's figures stand still, one read as it should be, and one whose driver is down.
+
+    The driver patches its `Node` at each reading of the pool, every ten
+    minutes, and the node `standing` takes no reading after its first while
+    its driver goes on with its other requests.
+    """
+    hold, reading = _pending(missing), _minutes(10)
+    start, stops = dt.timedelta(0), reading
+    until = stops + POOL_READ_WINDOW + hold + _minutes(10)
+    every = {reading * n: 1.0 + n for n in range(until // reading + 1)}
+
+    def driver(metric: str, node: str, points: Mapping[dt.timedelta, float], **labels: str) -> Series:
+        return series(metric, {JOB_LABEL: TOPOLVM_NODE_JOB, 'node': node, **labels}, points, until)
+
+    read = [
+        *(driver('up', node, {start: 1}) for node in ('poolless', 'standing', 'read')),
+        driver('up', 'down', {start: 0}),
+        *(driver(POOL_SIZE, node, {start: 2**30}) for node in ('standing', 'read')),
+        *(driver(DRIVER_REQUESTS, node, every, method='PATCH') for node in ('poolless', 'read')),
+        driver(DRIVER_REQUESTS, 'standing', {at: n for at, n in every.items() if at <= stops}, method='PATCH'),
+        driver(DRIVER_REQUESTS, 'standing', every, method='GET'),
+    ]
+    poolless, standing = (Alert(missing, {'node': node}, subject=node) for node in ('poolless', 'standing'))
+    stood = stops + POOL_READ_WINDOW + hold
+    return Case(
+        'PoolMissing: a node with no thin pool, and one whose driver reads its pool no more',
+        read,
+        [
+            Check(hold - MARGIN, missing['alert']),
+            Check(hold + MARGIN, missing['alert'], [poolless]),
+            Check(stood - 2 * MARGIN, missing['alert'], [poolless]),
+            Check(stood + 2 * MARGIN, missing['alert'], [poolless, standing]),
+        ],
+    )
 
 
 def certificates(group: Group) -> Iterator[Case]:
@@ -3710,6 +3881,7 @@ FAMILIES: Mapping[str, Family] = {
     'portal': Family(portal),
     'backup-freshness': Family(backup_freshness, parts=('', BACKUPS_RESTARTED)),
     BACKUP_SIZE_GROUP: Family(backup_sizes_family, parts=('', SIZES_WEEKLY, SIZES_EMPTIED, SIZES_UNREAD_GAP)),
+    'volumes': Family(volumes),
     'certificates': Family(certificates),
     'metrics-store': Family(metrics_store),
     'log-store': Family(log_store),

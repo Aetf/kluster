@@ -3789,6 +3789,9 @@ own document, which
 | §10.4 here, an entry each | `HathOffline`; `HathStartFailed`; `HathServerUnreachable`; `HathNoTraffic` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
 | §12.1 here, an entry each | `BackupShrunk`; `BackupSizeUnread` |
+| §12.2 here | `ClaimPending` |
+| §12.3 here, an entry each | `PoolMissing`; `PoolFilling` |
+| §12.4 here | `ClaimFilling` |
 | §13.1 here | `ContainerRestartLoop` |
 | §13.2 here | `ContainerOomKilled` |
 | §13.3 here | `WorkloadShort` |
@@ -3819,7 +3822,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
-| The volumes (a copy far smaller than the copies before it, or one whose size went unread) | §12 here |
+| The volumes (a copy far smaller than the copies before it, or one whose size went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
@@ -4197,9 +4200,16 @@ after it. vmagent writes no marker when it stops, which is why
    read `up{job="<job>"}` against the recent store, in Grafana's
    Explore: a target at 0 is listed and failing, step 2; no series at
    all is no target listed, step 3.
-2. **A target listed and failing.** Its pod runs, or ran, and its
-   metrics endpoint does not answer vmagent. The pod is in the job's
-   namespace: `monitoring` for the platform's jobs, and the
+2. **A target listed and failing.** The targets of `kubelet` and of `etcd`
+   are no pods but the service of that name on each node that runs it,
+   which the target's `node` label names. A node that is down is §3's
+   `NodeNotReady`. On one that is not,
+   `mise x -- talosctl --talosconfig ~/.talos/kluster -n <node address> service <job>`
+   gives the service's state and its last events, and `logs <job>` in place
+   of `service <job>` its log. Every other target is a pod, which runs, or
+   ran, and whose metrics endpoint does not answer vmagent. The pod is in the job's
+   namespace: `monitoring` for the platform's jobs, but `kube-system`
+   for Cilium's and `topolvm-system` for `topolvm-node`, and the
    application's own for a job an application declares.
    `mise x -- kubectl -n <namespace> get pods` shows a pod restarting or
    killed for memory, and `mise x -- kubectl -n <namespace> describe pod
@@ -4212,10 +4222,11 @@ after it. vmagent writes no marker when it stops, which is why
    svc/vmagent-monitoring-victoria-metrics-k8s-stack 8429`, then
    `http://localhost:8429/targets`, which names the error each target's
    last scrape met.
-3. **No target listed.** Service discovery finds nothing for the job:
-   its workload is gone or scaled to nothing, its pod has no address
-   (`Pending`, waiting for a node, §3), or its Service or its scrape
-   object is gone. `mise x -- kubectl -n <namespace> get pods,svc` in the
+3. **No target listed.** Service discovery finds nothing for the job. For
+   `kubelet` and `etcd`, whose targets are nodes, its `vmnodescrape` is
+   gone. For any other, its workload is gone or scaled to nothing, its pod
+   has no address (`Pending`, waiting for a node, §3), or its Service or its
+   scrape object is gone. `mise x -- kubectl -n <namespace> get pods,svc` in the
    job's namespace, and the scrape objects in every namespace,
    `mise x -- kubectl get vmservicescrape,vmpodscrape,vmnodescrape -A`,
    name which: an application's scrape is a `vmpodscrape` named after its
@@ -4234,8 +4245,8 @@ after it. vmagent writes no marker when it stops, which is why
    store accepts what it writes. What it scraped and could not write is
    buffered on its disk and sent once the store accepts it again.
 5. **Repair** in the component that declares the scrape or the
-   workload: the chart's scrapes, etcd's and Cilium's in
-   `components.monitoring`, which a previewed apply of `k8s-base` lands;
+   workload: the chart's scrapes, etcd's, Cilium's and `topolvm-node`,
+   in `components.monitoring`, which a previewed apply of `k8s-base` lands;
    an application's in its own component, which declares its scrape
    through `scraped`, and which a previewed apply of `apps` lands.
 6. **Confirm**: `up{job="<job>"}` reads 1 for every target, and the
@@ -5906,8 +5917,13 @@ start until this is answered.
 ## 12. The volumes' playbooks
 
 What to do when a backed claim's copies read far smaller than the copies
-before them, or when their size goes unread. A backed claim is declared
-through `claim` on the application base under a retention class
+before them, or when their size goes unread (§12.1); when a claim gets no
+volume (§12.2); when a node's thin pool is missing or fills (§12.3); and
+when a claim of `local` fills (§12.4). The commands below run from the root
+of the checkout, with `<namespace>` the claim's namespace.
+
+A backed claim is declared through `claim` on the application base under a
+retention class
 (`kluster.components.apps.storage`,
 [declarative/workloads.md](declarative/workloads.md) §3), in its
 application's namespace: the claim, its restic source, its repository
@@ -5918,9 +5934,40 @@ Secret `<name>`. Its backup is watched by two families: its freshness,
 size its source's mover read at each sync, which the backup-sizes reader
 in `monitoring` serves under the claim's namespace and repository, its
 base name
-(`kluster.components.monitoring.backup_sizes`). The commands below run
-from the root of the checkout, with `<namespace>` and `<name>` the
-claim's namespace and base name.
+(`kluster.components.monitoring.backup_sizes`). In §12.1, `<name>` is the
+claim's base name.
+
+The entries from §12.2 on share one setup. `NODE` is a node's name
+(`cp2`, `worker`), the one the alert names or the one a step reads. The
+lines are entered again, all of them, whenever the node or the driver's pod
+on it is another, since a `NODE` entered alone leaves `ADDR` and `POD` those
+of the node before:
+
+```sh
+NODE=<node>
+kub() { mise x -- kubectl --kubeconfig "${XDG_CONFIG_HOME:-$HOME/.config}/kube/kluster" "$@"; }
+tal() { mise x -- talosctl --talosconfig ~/.talos/kluster "$@"; }
+ADDR=$(kub get node "$NODE" -o json | mise x -- jq -r 'first(.status.addresses[] | select(.type == "InternalIP" and (.address | contains(":") | not)) | .address)')
+POD=$(kub -n topolvm-system get pods -l app.kubernetes.io/component=node --field-selector spec.nodeName="$NODE" -o jsonpath='{.items[0].metadata.name}')
+on_node() { kub -n topolvm-system exec "$POD" -c thin-pool -- "$@"; }
+node_lvm() { on_node nsenter -m -u -i -n -p -t 1 /sbin/lvm "$@"; }
+volumes() { objects=$(kub get logicalvolumes.topolvm.io,persistentvolumes -o json) && mise x -- jq -r --arg n "$NODE" '([.items[] | select(.kind == "PersistentVolume" and .spec.claimRef) | {key: .metadata.name, value: "\(.spec.claimRef.namespace)/\(.spec.claimRef.name)"}] | from_entries) as $claims | [.items[] | select(.kind == "LogicalVolume" and .spec.nodeName == $n)] | (.[] | "\(.metadata.uid) \(.spec.size) \($claims[.spec.name] // .spec.name)"), "\(length) volumes on \($n)"' <<<"$objects"; }
+echo "$NODE $ADDR $POD"
+```
+
+The last line prints three words, or the setup has failed. `on_node` runs a
+command beside the storage driver on the node, and `node_lvm` the node's own
+LVM. `volumes` prints every volume of `local` the cluster has on the node:
+its identifier, its declared size, and its claim, or its own name where it
+is a snapshot. It ends with their count and the node's name, and a list that
+does not end so is no reading.
+
+**What no run has shown**, so that a step that does otherwise is written on
+the alert's issue rather than repeated: a partition `r-local` dropped alone
+and made again, and the physical volume of no group a cut-off making should
+leave; a driver whose readings stopped, and its return with its pod; a
+volume no object names read, and removed; a pool's metadata grown; and a
+claim of `local` grown.
 
 ### 12.1 A volume's copies, by their size
 
@@ -5983,6 +6030,388 @@ source's status holds neither line the reader reads, restic's
     removal condition (`kluster.components.monitoring.backup_sizes`).
 
 Done when a sync's size is read and the alert resolves.
+
+### 12.2 A claim that gets no volume
+
+**Trigger: `ClaimPending`**, `routine`, one alert per claim, by its
+namespace and name: for 30 minutes the claim has been `Pending` while a
+pod that mounts it has been `Pending` too. A claim no pod mounts raises
+nothing, since `local` and `local-path` make a volume only once a pod
+needs it. The claim may be of any class, and it may be one a backup makes
+for itself.
+
+1.  **Read the claim and its pod.**
+
+        kub -n <namespace> describe pvc <claim>
+        kub -n <namespace> get pods --field-selector status.phase=Pending
+        kub -n <namespace> describe pod <pod>
+
+    The first ends in the claim's events, the last in the pod's. The
+    events say which case this is.
+2.  **Which case:**
+    -   **The pod's `FailedScheduling` says `node(s) did not have enough
+        free storage`**: no pool on a node the pod may run on has room for
+        the claim at its declared size, and no node has been chosen. Make
+        room, step 3.
+    -   **The pod's `FailedScheduling` gives other reasons alone**, such
+        as a taint, an affinity or the memory no node has left. The claim
+        waits on the pod, and the pod is what to repair: §13.3, step 2.
+    -   **The claim's `ProvisioningFailed` says `code =
+        FailedPrecondition desc = no enough space left on VG: free=<bytes>,
+        desiredSize=<bytes>`**: the claim is a copy of another volume,
+        such as the clone a backup reads in `local-clone`, and a copy is
+        made on its source's node alone. That node's pool has `free` left
+        and the copy asks for `desiredSize`. It is asked for again at most
+        every 5 minutes, and binds by itself once there is room: step 3,
+        on the node that `volume.kubernetes.io/selected-node` names in the
+        claim's annotations, or, where it names none, on the node of the
+        claim the copy's `dataSource` names.
+    -   **The claim's `ProvisioningFailed` says `code =
+        ResourceExhausted desc = no enough space left on VG`**: the node
+        was chosen by a figure up to a minute out of date, and another claim
+        took the room. The scheduler chooses again by itself, so this one is
+        read again after a minute: it binds, or it becomes the first case.
+    -   **The claim says it is waiting for a volume to be created by
+        `topolvm.io`, and no failure follows.** The driver's controller is
+        not answering. `kub -n topolvm-system get pods` shows whether it
+        runs, and
+        `kub -n topolvm-system logs deploy/topolvm-controller -c csi-provisioner --tail=50`
+        what it last did. A controller that does not run is a workload's
+        case, §13.3.
+    -   **The claim names another class.** A class that does not exist is
+        named in the claim's event, and the component that declares the
+        claim is repaired. For `local-path`, the provisioner's log says
+        what it met: `kub -n local-path-storage get pods`, then
+        `kub -n local-path-storage logs <pod> --tail=50`.
+3.  **Make room on a node.** Read what each pool offers, and then what
+    holds the room on the node the pod is to run on, with the setup entered
+    for that node:
+
+        capacities=$(kub get csistoragecapacities -A -o json) && mise x -- jq -r '[.items[] | select(.storageClassName == "local")] | (.[] | "\(.nodeTopology.matchLabels["topology.topolvm.io/node"]) \(.capacity)"), "\(length) pools"' <<<"$capacities"
+        volumes
+
+    A node that should have a pool and has no line in the first is
+    §12.3's. `volumes` prints each volume of the node with its declared
+    size and its claim. Then, whichever is true:
+
+    -   A volume in the list is not wanted any more, such as a claim left
+        over from a test, or a snapshot (`snapshot-…`) whose backup run has
+        long ended. Its owner deletes the claim or the `VolumeSnapshot`,
+        and the room is offered again within a minute or so. Deleting a
+        claim deletes its data, so what it holds is read first, in a pod
+        that mounts it.
+    -   The claim asks for more than it needs. Its size is lowered in the
+        component that declares it. A pending claim's size cannot be changed
+        where it stands, so the claim is also made again, by §3.8's step 3.
+        `kub -n <namespace> get pvc <claim>`, read just ahead of its delete,
+        shows the claim `Pending` with no `VOLUME`: then it holds no data and
+        nothing is lost.
+    -   The pool holds volumes the cluster has no record of, as it may
+        after a restore of etcd or a rebuild of the cluster: §12.3,
+        "Volumes no object names".
+    -   None of these: the node's pool is planned too small for what is
+        declared on it. Write the two readings on the alert's issue. The
+        claim waits, and its pod waits with it.
+4.  **Done when** `kub -n <namespace> get pvc <claim>` reads `Bound` and
+    the alert resolves.
+
+### 12.3 A node's thin pool
+
+Every node keeps the volumes of `local` in one thin pool, on the partition
+`r-local` of its disk. A container named `thin-pool`, beside the storage
+driver in the driver's pod, builds the pool, and the driver reports it
+([cluster/storage.md](cluster/storage.md) §3.4). A node without its pool
+runs everything else: it takes no new claim of `local`, and a claim already
+on it does not mount.
+
+**Trigger: `PoolMissing`**, `routine`, one alert per node: for 30 minutes
+the node's driver has answered and has reported no thin pool, or the
+figures it reports have stood still, which would keep `PoolFilling` silent
+too.
+
+1.  **Read the verdict of the container that builds the pool**, and what
+    the node still offers:
+
+        log=$(kub -n topolvm-system logs "$POD" -c thin-pool) && { grep -E '^(built|waiting|refused|failed): ' <<<"$log" | tail -n 1; echo ----; tail -n 20 <<<"$log"; }
+        kub get node "$NODE" -o jsonpath='{.metadata.annotations.capacity\.topolvm\.io/local}{"\n"}'
+
+    The line ahead of `----` is the verdict. The container logs one only when
+    it changes, and looks again every 30 seconds until the pool is built, so
+    the lines after `----` are what its last passes printed, and may hold no
+    verdict. Where no line stands ahead of `----`, the verdict has left the
+    log: delete the pod as the case `built` below does, take the setup again,
+    and read the new one.
+
+    The second command prints the room the scheduler believes the node has. A node
+    that had a pool keeps its last figure after the pool is gone. Where the
+    verdict is not `built` and a figure is printed, take it away, so that
+    no new claim is sent there; the driver writes it again once it reads a
+    pool:
+
+        kub annotate node "$NODE" capacity.topolvm.io/local-
+2.  **Which case**, by how the verdict begins:
+    -   **`waiting: … is not made`**: Talos has not made the partition.
+        `tal -n "$ADDR" get volumestatus r-local -o yaml` gives its phase
+        and its error. On a control plane it is §3.1's, "EPHEMERAL made
+        again in place": the partition needs room on the boot volume. On
+        the worker it is the pool's own disk, §3.2. Once the partition is
+        there, the pool is built within 30 seconds.
+    -   **`waiting: another pass on this node holds …`**: the container of
+        an earlier pod is still at work on the node.
+        `kub -n topolvm-system get pods -o wide` shows that pod, and the
+        verdict changes once it is gone.
+    -   **`refused: …`**: the partition holds something that is not this
+        cluster's pool. Nothing has been written to it. Go to "A partition
+        that was refused", below.
+    -   **`failed: …`**: a command failed, and the verdict names it. What
+        it printed is after `----`, once for each pass. A failure to read or
+        to list points at the disk: `tal -n "$ADDR" dmesg | tail -n 50` says
+        whether the kernel reports errors on it.
+    -   **`built: …`**: the pool is there, and the driver does not report
+        it as it now is. After one reading of the pool that fails, the
+        driver takes no other until its pod restarts, and its log then
+        holds the line this looks for:
+
+            log=$(kub -n topolvm-system logs "$POD" -c topolvm-node) && { grep 'embedded channel watch error' <<<"$log" || echo 'no such line'; }
+
+        Whether or not it is there, the remedy is the same, and no volume
+        is lost or unmounted by it. Delete the pod, and its DaemonSet makes
+        another, which reads the pool as it starts:
+
+            kub -n topolvm-system delete pod "$POD"
+
+        Take the setup again, since the pod has a new name. If the alert
+        comes back, the readings themselves go on failing: `node_lvm lvs -a`
+        prints the error they meet. Write it on the alert's issue.
+3.  **Done when** the verdict is `built`, step 3 of §12.2 lists
+    the node's pool, and the alert resolves.
+
+**A partition that was refused.** The container builds a pool only on a
+partition whose first and last `1 MiB` are zeros, and adopts only a pool of
+its own. **A refused partition holds something until a person has read
+that it does not.** No harm is done by leaving it: the node goes on without
+a pool, and the alert is silenced while the question is open.
+
+1.  **Read what it is.** None of these writes to the partition:
+
+        tal -n "$ADDR" get volumestatus r-local
+        volumes
+        found=$(node_lvm pvs -o pv_name,pv_fmt,vg_name,pv_mda_count,pv_size,pv_used) && printf '%s\nread\n' "$found"
+        found=$(node_lvm lvs -a -o vg_name,lv_name,lv_size,data_percent,lv_time) && printf '%s\nread\n' "$found"
+        on_node sh -c 'P=/dev/disk/by-partlabel/r-local; H=/tmp/head; dd if=$P of=$H bs=1M count=1 status=none && [ "$(wc -c <$H)" = 1048576 ] && { tr -c "[:print:]" "\n" <$H | grep -c "logical_volumes {"; echo read; }; rm -f $H'
+        on_node sh -c 'dd if=/dev/disk/by-partlabel/r-local bs=1M count=1 status=none | od -A d -t x1z | head -n 60'
+        on_node sh -c 'P=/dev/disk/by-partlabel/r-local; dd if=$P bs=1M iflag=skip_bytes skip=$(($(blockdev --getsize64 $P) - 1048576)) status=none | od -A d -t x1z | head -n 60'
+
+    The first gives the partition's device, the name `pvs` lists it by. The
+    lists of `pvs` and `lvs` close with `read`.
+
+    The fifth is **the count of descriptions**: how many copies of a volume
+    group's description on the partition list a volume, and then `read`. LVM
+    keeps the descriptions in the partition's first `1 MiB`, one copy for
+    each change, and writes over the oldest once that is full. So the whole
+    `1 MiB` is counted, and a group's name that does not show at the
+    beginning proves nothing. `0` is a partition whose group, if it has one,
+    never held a volume. Any other number is a group that has held one, the
+    pool itself among them.
+
+    The last two print the beginning and the end of the partition. An end
+    of zeros prints three lines: one of zeros, `*`, and `1048576`. Anything
+    else printed is what that end holds, with its text at the right of each
+    line.
+
+    **A reading that prints an error, or lacks its last line, is no
+    reading**, whatever else it prints, and nothing is judged on it: that
+    line is the count of `volumes`, `read` for the three that close with it,
+    and `1048576` for an end of zeros.
+2.  **Judge it.** The partition is empty only where the count of
+    descriptions prints `0` and then `read`, `volumes` ends in
+    `0 volumes on <node>`, and one of these two holds whole:
+    -   The verdict is `refused: a physical volume of no volume group`,
+        `pvs` gives the partition `1` under `#PMda`, the beginning shows
+        `LABELONE` and `LVM2`, and the end is zeros. This is what is left
+        when the making of the volume group is cut off, by a power cut for
+        one: the label, and at most one copy of the group's description,
+        which names the group `local` and no volume. It never held one. A
+        `0` under `#PMda` is a physical volume whose group is described on
+        another disk, and it holds something.
+    -   The verdict is `refused: not 1 MiB of zeros where …`, `pvs` closes
+        with `read` and does not list the partition, and somebody knows what
+        the bytes are and that they are given up: the remains of a disk's
+        earlier use, or a new partition on a disk that does not hand back
+        zeros.
+
+    Everything else holds something, and nothing is dropped:
+    -   `volumes` lists volumes on the node. They are claims of this
+        cluster, and the partition is where they are.
+    -   The count of descriptions is above `0`. A group that held volumes was
+        made here, by this cluster or another, and they may be there even
+        where its label is damaged, and where `volumes` lists none, as after
+        a restore of etcd.
+    -   The verdict names another group. `lvs` lists its volumes by that
+        name, and they are somebody's.
+    -   Nobody knows what the bytes are.
+
+    Write the readings on the alert's issue and stop there. A claim whose
+    pool does not come back is restored from its copies by §3.8, and the
+    partition is kept until that is done.
+3.  **Drop a partition judged empty**, and Talos makes it again, with both
+    its ends zeroed, at the next boot. The node restarts, so this is a
+    sitting: no merge lands and no `physical` run is made until it is over,
+    and on a control plane §3.1's reading 1 passes first, quorum whole, since
+    etcd runs on two members meanwhile. On the worker, everything it runs
+    stops for the length of the restart.
+
+    Read once more what is about to be dropped, and where:
+
+        echo "$NODE $ADDR"
+        kub -n topolvm-system get pod "$POD" -o json | mise x -- jq -r '"\(.spec.nodeName) \(first(.status.hostIPs[].ip | select(contains(":") | not)))"'
+        tal -n "$ADDR" get volumestatus r-local
+        found=$(node_lvm pvs -o pv_name,pv_fmt,vg_name,pv_mda_count,pv_size,pv_used) && printf '%s\nread\n' "$found"
+        on_node sh -c 'P=/dev/disk/by-partlabel/r-local; H=/tmp/head; dd if=$P of=$H bs=1M count=1 status=none && [ "$(wc -c <$H)" = 1048576 ] && { tr -c "[:print:]" "\n" <$H | grep -c "logical_volumes {"; echo read; }; rm -f $H'
+        volumes
+
+    The first two print the same line: the node the setup was entered for,
+    its address, and the node the readings below are taken on. Where they
+    differ, the setup is entered again. The third gives the partition's
+    device. `pvs` closes with `read` and gives that device no volume group,
+    or does not list it. The count of descriptions prints `0` and then
+    `read`. `volumes` ends in `0 volumes on <node>`, with the same node.
+    Anything else stops the sitting here.
+
+    Then empty the node and drop the partition. On a control plane,
+    `tal -n "$ADDR" etcd forfeit-leadership` goes between the two lines.
+
+        kub drain "$NODE" --ignore-daemonsets --delete-emptydir-data
+        timeout 1800 mise x -- talosctl --talosconfig ~/.talos/kluster -n "$ADDR" reset --graceful=false --reboot --system-labels-to-wipe r-local
+
+    The last two options are checked before the line is entered.
+    `--system-labels-to-wipe r-local` is what holds the reset to this one
+    partition: without it the reset wipes the node's whole system disk.
+    `--graceful=false` keeps a control plane a member of etcd, whose data
+    the reset leaves where it is.
+4.  **Let the node back.** Once `kub get node "$NODE"` reads `Ready`:
+
+        kub uncordon "$NODE"
+
+    Take the setup again. The verdict in step 1 of `PoolMissing` is `built`
+    once the partition is made and the pool on it.
+
+**Trigger: `PoolFilling`**, `routine`, one alert per node and space,
+which its `space` label names: for 15 minutes more than 90 % of the pool's
+data space, or more than 75 % of its metadata space, has been in use. A
+pool whose data space is full fails the writes of every volume on the node
+at once.
+
+1.  **Read the pool and what is in it**:
+
+        node_lvm lvs -o lv_name,lv_size,data_percent,metadata_percent,origin,lv_time local
+        node_lvm vgs --units m -o vg_name,vg_size,vg_free local
+        volumes
+
+    The row `pool` is the pool itself, with both shares in use. Each other
+    row is a volume, with its declared size and how much of that is
+    written.
+2.  **The data space.** The pool admits volumes up to its size, each
+    counted at its declared size, so it fills only where what is declared
+    is written:
+    -   The rows of `lvs` hold volumes `volumes` does not list: the next
+        entry, "Volumes no object names".
+    -   Every row is in `volumes`: the node's claims are planned too tight.
+        Room is made by step 3 of §12.2, starting with the volumes that have
+        the most written.
+    -   The declared sizes add up to more than the pool's. The driver let in
+        more than it should have. Write the reading on the alert's issue,
+        and make room all the same.
+3.  **The metadata space.** It was made twice as large as the volumes the
+    pool admits can use, so something is wrong that its size does not
+    explain, and the readings go on the alert's issue. It is grown into the
+    room the group keeps free for it, `VFree` in the reading of `vgs`, with
+    the volumes in use:
+
+        node_lvm lvextend --poolmetadatasize +<VFree>m local/pool
+4.  **Done when** the share in use is back under the bound and the alert
+    resolves.
+
+**Volumes no object names.** Each volume in a pool belongs to a
+`LogicalVolume` object, which goes by the same identifier. A volume whose
+object is gone keeps its room in the pool for good, and nothing deletes it.
+Two things leave one behind: etcd restored to a time before the volume was
+made (§3.6, §3.7), and a cluster built again beside a pool's disk that was
+kept (§3.5). No alert names one. It is looked for after either, or when a
+pool has less room than its claims explain.
+
+1.  **List them**, on the node `$NODE`:
+
+        held=$(node_lvm lvs --noheadings -o lv_name --select segtype=thin local) &&
+        objects=$(kub get logicalvolumes.topolvm.io -o json) &&
+        named=$(mise x -- jq -r '.items[].metadata.uid, "read"' <<<"$objects") &&
+        grep -qx read <<<"$named" &&
+        { for v in $(tr -d ' ' <<<"$held"); do grep -qx -- "$v" <<<"$named" || echo "$v"; done; echo end; }
+
+    Each line ahead of `end` is a volume no object names. A list that does
+    not close with `end` is no reading: something on the way failed, and
+    nothing is removed on it.
+2.  **Read what each one holds**, `<volume>` being a line of the list. A
+    volume made after the restored copy of etcd was taken may hold the only
+    copy of what was written since:
+
+        node_lvm lvs -o lv_name,lv_size,data_percent,lv_time,lv_device_open local/<volume>
+        on_node sh -c 'mkdir -p /tmp/look && mount -t xfs -o ro,norecovery,nouuid /dev/local/<volume> /tmp/look && { ls -la /tmp/look; du -sh /tmp/look; umount /tmp/look; }'
+
+    The first gives its size, how much is written, when it was made, and
+    `open` for a volume something still uses, which is left alone. The
+    second lists its files without writing to it. What is to be kept is
+    copied out before the next step, with the volume mounted as above.
+3.  **Remove it.** This deletes its data for good. The first line shows the
+    volume that the second deletes, and the two name the same one:
+
+        node_lvm lvs -o lv_name,lv_size,data_percent,lv_time --select segtype=thin local/<volume>
+        node_lvm lvremove --yes --select segtype=thin local/<volume>
+
+    The selection holds the second to a volume. The pool is no such one, so
+    `pool` entered for `<volume>` shows nothing and removes nothing; without
+    the selection it would remove the pool with every volume in it.
+
+    The driver offers the room within ten minutes.
+
+### 12.4 A claim that is filling up
+
+**Trigger: `ClaimFilling`**, `routine`, one alert per claim, by its
+namespace and name: for 15 minutes more than 85 % of the claim's size has
+been in use, and its reading is the share. The claim is of the class
+`local`, whose volume is exactly as large as the claim declares: at 100 %
+the application's writes fail, and those of no other claim. A `local-path`
+claim never raises it, since its figures are its node's disk's.
+
+1.  **Read what fills it.** `<pod>` is a pod that mounts the claim, which
+    the first line lists as `Used By`:
+
+        kub -n <namespace> describe pvc <claim>
+        kub -n <namespace> exec <pod> -- df -h
+        kub -n <namespace> exec <pod> -- du -xh -d 2 <mount path>
+
+    An image without `df` or `du` leaves the alert's own reading, which is
+    enough for step 2.
+2.  **Which case:**
+    -   **Something that should not be there**, such as logs nobody rotates
+        or the remains of an upgrade. It is removed by the application's own
+        means, and what makes it is repaired in the application's
+        component. Nothing is deleted from the volume by hand.
+    -   **The application's data has grown.** Raise the claim's declared
+        size, step 3.
+3.  **Raise the size** in the component that declares the claim, with the
+    reason beside the number ([cluster/storage.md](cluster/storage.md) §2).
+    The size is room the node's pool must have: the claim grows by the
+    difference, and §12.2's step 3 reads what the pool offers. The preview
+    of the stack has to show the claim *updated*. **A preview that would
+    replace the claim is not applied**, since a claim made again is empty.
+    The volume and its filesystem grow with the application running.
+4.  **Where the pool has no room**, the claim's events repeat a
+    `VolumeResizeFailed` that says `not enough space`, and the claim keeps
+    its old size and its data. Make room by step 3 of §12.2; the driver
+    asks again by itself.
+5.  **Done when** `kub -n <namespace> get pvc <claim>` shows the new size
+    under `CAPACITY` and the alert resolves.
 
 ## 13. The workloads' playbooks
 
