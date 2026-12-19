@@ -555,6 +555,18 @@ def database(
             # eviction, so a drain of the node hangs, and it protects
             # nothing the archive does not.
             enable_pdb=False,
+            # The fast shutdown at once. Ahead of it the operator spends this
+            # long, 180 seconds where it is unset, on the smart one, which
+            # refuses every new connection and waits for the sessions to end
+            # by themselves, so that the work under way finishes. An
+            # application's pool keeps its connections open between
+            # requests, so that wait runs out, and what needs a new
+            # connection fails for all of it. The fast shutdown ends each
+            # session and rolls its open transaction back: a request under
+            # way fails at once, and the pool connects again when the
+            # instance is back. The checkpoint and the archiving of the last
+            # segment follow the sessions' end in both.
+            smart_shutdown_timeout=0,
             image_name=instance.image,
             storage=crds.postgresql.v1.ClusterSpecStorageArgs(storage_class=conventions.SC_LOCAL, size=f'{size}Gi'),
             resources=crds.postgresql.v1.ClusterSpecResourcesArgs(
