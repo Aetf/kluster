@@ -63,6 +63,7 @@ __all__ = (
     'POD_SECURITY_ENFORCE_LABEL',
     'PRIVATE_SPACE',
     'REMOTE_NODE_ENTITY',
+    'SHARED_DISK_CLASSES',
     'UNCONSTRAINED',
     'ApiClients',
     'ApplicationNamespace',
@@ -740,7 +741,8 @@ class ApiClients:
     `kubernetes.default` arrives. In a namespace that declares this, a pod
     carrying `conventions.API_CLIENT_LABEL` is let through to that port on
     a node and to no other port there; every other pod in the namespace is
-    denied it still. Without this declaration the label opens nothing.
+    denied it still. A namespace that nothing declares this for opens nothing
+    to the label.
 
     The deny holds the API's path inside the cluster, not the API: the
     balancer publishes the same port at its public IPv4, which is neither
@@ -753,6 +755,12 @@ class ApiClients:
 
     #: Which of the namespace's pods call the API, and for what.
     reason: str
+
+
+#: The clients of the API every namespace of the VolSync family has: the
+#: release Jobs of `kluster.components.apps.storage`, whose layer this is part
+#: of.
+_CLAIM_RELEASES = ApiClients(reason="a restored claim's release Job deletes the image the claim was filled from")
 
 
 @dataclass(frozen=True)
@@ -813,6 +821,12 @@ def application_namespace(
         reason. The balancer's public address stands outside it, the API's
         port there included (`ApiClients`).
 
+    **A namespace `conventions.BACKED_NAMESPACES` gives the VolSync family
+    admits API clients for its claims' release Jobs, beside whatever its
+    component declares** (`_CLAIM_RELEASES`, declarative/workloads.md §1): a
+    Job that could not reach the API would release nothing and say nothing,
+    so the admission follows from the census rather than from each component.
+
     Default-deny on ingress is stated rather than left to follow from the
     ingress rules being there, because imposing it is what that policy is
     for: the cluster-wide baseline leaves it off (rfc-007 §4.5), and a policy
@@ -841,6 +855,10 @@ def application_namespace(
         kube-apiserver, and why; those pods carry
         `conventions.API_CLIENT_LABEL`.
     """
+    clients = () if api_clients is None else (api_clients,)
+    # The statement that admits the release Jobs, and goes with their layer.
+    if conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES.get(name, ()):
+        clients = (*clients, _CLAIM_RELEASES)
     ns = namespace(resource_name, name=name, looser=looser, labels=conventions.routes.ROUTE_LABEL, opts=opts)
     default_deny = crds.cilium.v2.CiliumNetworkPolicy(
         f'{resource_name}-default-deny',
@@ -862,7 +880,7 @@ def application_namespace(
         opts=opts,
     )
     egress_block = _egress_block(
-        f'{resource_name}-egress-block', namespace=ns.metadata.name, reaches=reaches, api_clients=api_clients, opts=opts
+        f'{resource_name}-egress-block', namespace=ns.metadata.name, reaches=reaches, api_clients=clients, opts=opts
     )
     return ApplicationNamespace(
         namespace=ns, default_deny=default_deny, egress_block=egress_block, reaches=tuple(reaches)
@@ -874,7 +892,7 @@ def _egress_block(
     *,
     namespace: pulumi.Input[str],
     reaches: Sequence[Reach],
-    api_clients: ApiClients | None,
+    api_clients: Sequence[ApiClients],
     opts: pulumi.ResourceOptions | None,
 ) -> crds.cilium.v2.CiliumNetworkPolicy:
     """The policy denying an application's pods private space outside the cluster and a node's listeners, the API's too.
@@ -951,7 +969,7 @@ def _egress_block(
     (client_key,) = conventions.API_CLIENT_LABEL
     api_denied = (
         crds.cilium.v2.CiliumNetworkPolicySpecsEndpointSelectorArgs()
-        if api_clients is None
+        if not api_clients
         else crds.cilium.v2.CiliumNetworkPolicySpecsEndpointSelectorArgs(
             match_expressions=[
                 crds.cilium.v2.CiliumNetworkPolicySpecsEndpointSelectorMatchExpressionsArgs(
@@ -964,6 +982,7 @@ def _egress_block(
     reasons = ''.join(
         f' Reached: {reach.address} on {reach.port}/{reach.transports.value}, {reach.reason}.' for reach in reaches
     )
+    called = '; '.join(it.reason for it in api_clients)
     return crds.cilium.v2.CiliumNetworkPolicy(
         resource_name,
         metadata=k8s.meta.v1.ObjectMetaArgs(name='egress-block', namespace=namespace),
@@ -980,7 +999,7 @@ def _egress_block(
             crds.cilium.v2.CiliumNetworkPolicySpecsArgs(
                 description=(
                     "Deny the API's port on a node to every pod in the namespace"
-                    + ('.' if api_clients is None else f' but the ones labelled as its clients: {api_clients.reason}.')
+                    + (f' but the ones labelled as its clients: {called}.' if called else '.')
                 ),
                 endpoint_selector=api_denied,
                 egress_deny=[
@@ -1428,12 +1447,13 @@ class Keeper(StrEnum):
     VOLUME = 'volume'
     """A volume that binds on the node the pod is first placed on, and keeps it there."""
     BACKED_VOLUME = 'backed volume'
-    """A volume that binds on the node the pod, or another pod that mounts it, is first placed on.
+    """A volume its own backup's mover mounts, which binds on the node the pod, or the mover, is first placed on.
 
-    Which of the two is placed first decides the node, so a pod that
-    mounts two such volumes could find them bound on two nodes. The other
-    pod, the volume's binder, is held to the nodes its hold names
-    (`Kept.binder_held_to`).
+    Which of the two is placed first decides the node, so a pod that mounts
+    two such volumes could find them bound on two nodes. The mover, the
+    volume's binder, is held to the nodes its hold names
+    (`Kept.binder_held_to`). A backed volume whose mover mounts a copy of it
+    has no binder but the pod, and is a `VOLUME`.
     """
     MOVING_VOLUME = 'moving volume'
     """A volume being copied to the nodes a move names, which binds on the node the copy's destination is placed on.
@@ -1756,17 +1776,24 @@ def kept(
     return Constraints(kept=(Kept(keeper, declaration, offered_on=offered_on, binder_held_to=binder_held_to),))
 
 
+#: The classes of a workload's claim on a node's shared disk: the claim binds
+#: on the node its first consumer is placed on, and its volume is on the disk
+#: the node's other writers use. A `local-clone` claim is on that disk too and
+#: is none of these: a backup's mover mounts it, no workload does, and it
+#: binds before any consumer (cluster/storage.md §3.4).
+SHARED_DISK_CLASSES = (conventions.SC_LOCAL, conventions.SC_LOCAL_PATH)
+
+
 def writer_annotations(storage_class: str) -> Mapping[str, str]:
     """What a pod that writes to a claim of `storage_class` carries in its metadata: its blockio class, or nothing.
 
-    A `local` or a `local-path` claim is on the disk the node's other writers
+    A claim of `SHARED_DISK_CLASSES` is on the disk the node's other writers
     share, etcd's among them on a control plane, so its pod writes in
-    `conventions.ETCD_DISK_WRITER` (cluster/nodes.md §1.2). A `local-clone`
-    claim takes none: a backup's mover mounts it and no workload does
-    (cluster/storage.md §3.4). Nor does any other class, a disk of its own: a
-    node volume or the NAS.
+    `conventions.ETCD_DISK_WRITER` (cluster/nodes.md §1.2). A pod that mounts
+    a claim of any other class takes none: a node volume and the NAS are
+    disks of their own.
     """
-    if storage_class in (conventions.SC_LOCAL, conventions.SC_LOCAL_PATH):
+    if storage_class in SHARED_DISK_CLASSES:
         return conventions.ETCD_DISK_WRITER.pod_annotation
     return {}
 
