@@ -15,6 +15,10 @@ nodes as they are labelled (`node_selection`). Its labels are its selector's,
 which a copy is handed as the workload it stops, and one more, as a pod a
 template made carries.
 
+The backed claims of `declared` are of `local-path`, whose movers mount them.
+A backed claim of `local`, which restores itself, is declared by `restoring`, in
+a run whose monitor answers the claim's uid as the API server would.
+
 Literals written here are the upstream projects' contracts: VolSync's fields
 and the key its manual trigger is reported under, restic's environment, the
 Pulumi Kubernetes provider's await annotations, and Cilium's policy fields.
@@ -29,9 +33,11 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+import pulumi
 import pulumi_kubernetes as k8s
 import pytest
 import pytest_asyncio
+from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, matches, schedulable, schedulable_among, selected
 from pulumi import runtime
@@ -39,6 +45,7 @@ from pulumi import runtime
 from kluster import conventions
 from kluster.components.apps import storage
 from kluster.components.apps.storage import (
+    AsOf,
     Backed,
     NasClaim,
     Off,
@@ -69,6 +76,7 @@ DESTINATION = 'crds:volsync.backube/v1alpha1:ReplicationDestination'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 POLICY = 'crds:cilium.io/v2:CiliumNetworkPolicy'
 PASSWORD = 'random:index/randomPassword:RandomPassword'
+JOB = 'kubernetes:batch/v1:Job'
 
 #: What the random provider generates for every password, as it would into state.
 GENERATED = 'generated-in-state'
@@ -155,6 +163,7 @@ async def declared() -> Recorder:
             namespace='notes',
             uid=UID,
             constraints=CONSTRAINTS['notes'],
+            storage_class=conventions.SC_LOCAL_PATH,
         )
         _ = claim(
             'notes-index',
@@ -164,6 +173,7 @@ async def declared() -> Recorder:
             namespace='notes',
             uid=UID,
             constraints=CONSTRAINTS['notes'],
+            storage_class=conventions.SC_LOCAL_PATH,
         )
         models = claim(
             'models',
@@ -184,6 +194,7 @@ async def declared() -> Recorder:
             namespace='copying',
             uid=UID,
             constraints=CONSTRAINTS['copying'],
+            storage_class=conventions.SC_LOCAL_PATH,
             generation=1,
             moving_to=TARGET,
             stopped=SELECTOR,
@@ -197,6 +208,7 @@ async def declared() -> Recorder:
             namespace='moved',
             uid=UID,
             constraints=CONSTRAINTS['moved'],
+            storage_class=conventions.SC_LOCAL_PATH,
             generation=1,
         )
         # The copy of a claim that nothing backs up.
@@ -235,6 +247,7 @@ async def declared() -> Recorder:
             namespace='anywhere',
             uid=UID,
             constraints=CONSTRAINTS['anywhere'],
+            storage_class=conventions.SC_LOCAL_PATH,
         )
         # Each workload states what its claims record.
         mounted = {
@@ -505,7 +518,7 @@ def test_a_claims_pod_is_held_where_its_claim_keeps_it_with_no_affinity_of_its_o
 
 
 @pytest.mark.parametrize('namespace', ['notes', 'copying', 'moved', 'cache', 'transcode', 'anywhere'])
-def test_a_local_path_claims_pod_writes_in_the_class_that_caps_the_disk_etcd_shares_and_its_movers_in_none(
+def test_the_pod_of_a_claim_on_a_shared_disk_writes_in_the_class_that_caps_it_and_its_movers_in_none(
     declared: Recorder, namespace: str
 ) -> None:
     """The class caps what the pod writes where its node is a control plane; VolSync gives a mover labels alone."""
@@ -555,6 +568,7 @@ async def test_a_backed_claim_beside_a_claim_its_mover_could_bind_it_away_from_i
                 namespace='pair',
                 uid=UID,
                 constraints=first.constraints,
+                storage_class=conventions.SC_LOCAL_PATH,
             )
 
 
@@ -573,6 +587,7 @@ async def _backed(constraints: Constraints, retention: Backed | Off = BACKED_DEV
             namespace='device',
             uid=UID,
             constraints=constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
         )
     return made, monitor
 
@@ -612,6 +627,185 @@ async def test_a_claim_nothing_backs_up_takes_a_device_after_it_was_made() -> No
     made, _ = await _backed(HOME, off('a cache, fetched again'))
 
     assert DEVICE.kept[0] in (made.constraints & DEVICE).kept
+
+
+# -- a claim that restores itself ---------------------------------------------
+
+
+class Making(Generating):
+    """A monitor that answers each claim's uid as the API server would for one making of it."""
+
+    def __init__(self, uid: str) -> None:
+        super().__init__()
+        self.uid = uid
+
+    def computed(self, args: runtime.MockResourceArgs) -> dict[str, Any]:
+        outputs = super().computed(args)
+        if args.typ == CLAIM:
+            outputs['metadata'] = cast('dict[str, Any]', args.inputs)['metadata'] | {'uid': self.uid}
+        return outputs
+
+
+#: A copy named by a time in another zone than UTC, and one copy before it.
+NAMED_COPY = AsOf(dt.datetime(2026, 12, 1, 8, 30, tzinfo=dt.timezone(dt.timedelta(hours=8))), previous=1)
+
+
+async def restoring(uid: str = 'a-uid', restore_as_of: AsOf | None = None) -> Recorder:
+    """One making of a backed claim of `local`, the claim's uid in it, restored from the newest copy or a named one."""
+    monitor = await run_with(Making(uid), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    async with declaring():
+        _ = claim(
+            'restored',
+            'data',
+            7,
+            backed(WEEKDAY, writer_key('restored'), restore_as_of),
+            namespace='restored',
+            uid=UID,
+            constraints=HOME,
+            generation=2,
+        )
+    return monitor
+
+
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def restored() -> Recorder:
+    """One making of a backed claim of `local`."""
+    return await restoring()
+
+
+def test_a_claims_data_source_is_a_restore_of_its_own_repository_into_a_volume_like_it(restored: Recorder) -> None:
+    """VolSync fills a claim from the image of the destination its data source names, so a destination that differs in any of this never fills it."""
+    (declared_claim,) = in_namespace(restored, CLAIM, 'restored')
+    (destination,) = in_namespace(restored, DESTINATION, 'restored')
+    (source,) = in_namespace(restored, SOURCE, 'restored')
+    spec, restic = declared_claim['spec'], destination['spec']['restic']
+
+    assert spec['dataSourceRef'] == {
+        'apiGroup': 'volsync.backube',
+        'kind': 'ReplicationDestination',
+        'name': destination['metadata']['name'],
+    }
+    assert restic['copyMethod'] == 'Snapshot'
+    assert (restic['capacity'], restic['accessModes'], restic['storageClassName']) == (
+        spec['resources']['requests']['storage'],
+        spec['accessModes'],
+        spec['storageClassName'],
+    )
+    assert (
+        restic['repository'] == source['spec']['restic']['repository'] == names(restored, SEALED_SECRET, 'restored')[0]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_claim_made_again_is_restored_and_its_image_released_again() -> None:
+    """VolSync restores once for each manual tag, and a Job runs once for each template: both differ between two makings of one claim."""
+    tags: list[str] = []
+    templates: list[dict[str, Any]] = []
+    for uid in ('first', 'second'):
+        monitor = await restoring(uid)
+        (destination,) = in_namespace(monitor, DESTINATION, 'restored')
+        (release,) = in_namespace(monitor, JOB, 'restored')
+        tags.append(destination['spec']['trigger']['manual'])
+        templates.append(release['spec']['template'])
+
+    assert tags[0] != tags[1]
+    assert templates[0] != templates[1]
+
+
+@pytest.mark.asyncio
+async def test_a_named_copy_is_warned_of_at_every_run_and_the_newest_is_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A copy left named is restored at every later making, so no run passes over it in silence: the warning names the claim and the copy.
+
+    The copy reaches the destination as the instant it names, whatever zone
+    it was written in.
+    """
+    warned: list[str] = []
+
+    def warn(message: str, *_: object, **__: object) -> None:
+        warned.append(message)
+
+    monkeypatch.setattr(pulumi.log, 'warn', warn)
+
+    _ = await restoring()
+    assert warned == []
+
+    (destination,) = in_namespace(await restoring(restore_as_of=NAMED_COPY), DESTINATION, 'restored')
+    restic = destination['spec']['restic']
+    (warning,) = warned
+    assert 'restored/data-g2' in warning
+    assert restic['restoreAsOf'] in warning
+    assert dt.datetime.fromisoformat(restic['restoreAsOf']) == NAMED_COPY.time
+    assert restic['previous'] == NAMED_COPY.previous
+
+
+@pytest.mark.parametrize(
+    ('time', 'previous'),
+    [(dt.datetime(2026, 12, 1, 8, 30), 0), (NAMED_COPY.time, -1)],
+    ids=['a time with no zone', 'a count that goes back'],
+)
+def test_a_copy_that_names_no_one_copy_is_refused(time: dt.datetime, previous: int) -> None:
+    with pytest.raises(ValueError):
+        _ = AsOf(time, previous)
+
+
+@pytest.mark.parametrize(
+    ('given', 'refusal'),
+    [
+        pytest.param({'storage_class': NODE_VOLUME_CLASS}, 'has no snapshots', id='a class without snapshots'),
+        pytest.param({'generation': 1, 'moving_to': TARGET, 'stopped': SELECTOR}, 'made again', id='moved on local'),
+        pytest.param(
+            {
+                'storage_class': conventions.SC_LOCAL_PATH,
+                'retention': backed(WEEKDAY, writer_key('refused'), NAMED_COPY),
+            },
+            'restore_as_of',
+            id='a named copy on local-path',
+        ),
+        pytest.param({'name': 'x' * 50}, '63', id="a name past what a Job's pods may carry"),
+    ],
+)
+def test_a_backed_claim_its_class_could_not_restore_as_declared_is_refused(
+    given: Mapping[str, Any], refusal: str
+) -> None:
+    """Each would leave a claim with nothing to restore it, filled twice, restored from another copy than it names, or waiting for good."""
+    arguments: dict[str, Any] = {
+        'name': 'data',
+        'size': 1,
+        'retention': backed(WEEKDAY, writer_key('refused')),
+        'namespace': 'refused',
+        'uid': UID,
+        'constraints': HOME,
+        **given,
+    }
+    with pytest.raises(ValueError, match=refusal):
+        _ = claim('refused', **arguments)
+
+
+@pytest.mark.asyncio
+async def test_a_claim_that_restores_itself_is_admitted_beside_an_unbacked_one_and_beside_a_node_volumes() -> None:
+    """No mover is its first consumer, so it binds where its pod is placed, as any claim of the pod's does."""
+    _ = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
+    constraints = UNCONSTRAINED
+    async with declaring():
+        for name, retention, storage_class in (
+            ('one', backed(WEEKDAY, writer_key('several')), conventions.SC_LOCAL),
+            ('cache', off('a cache'), conventions.SC_LOCAL),
+            ('disk', off('a cache'), NODE_VOLUME_CLASS),
+        ):
+            constraints = claim(
+                name,
+                name,
+                1,
+                retention,
+                namespace='several',
+                uid=UID,
+                constraints=constraints,
+                storage_class=storage_class,
+            ).constraints
+
+    assert [it.keeper for it in constraints.kept] == [Keeper.VOLUME, Keeper.VOLUME, Keeper.NODE_VOLUME]
 
 
 # -- the pod ------------------------------------------------------------------
@@ -772,6 +966,7 @@ async def _moved(constraints: Constraints, retention: Backed | Off) -> storage.C
             namespace='moving',
             uid=UID,
             constraints=constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
             generation=1,
             moving_to=TARGET,
             stopped=SELECTOR,
@@ -904,6 +1099,7 @@ async def test_a_claim_moved_as_the_one_claim_on_a_node_of_its_pod_is_admitted_a
             namespace='beside',
             uid=UID,
             constraints=library.constraints,
+            storage_class=conventions.SC_LOCAL_PATH,
             generation=1,
         )
         second = claim(
@@ -932,6 +1128,7 @@ def test_a_copy_is_refused_without_the_labels_of_the_workloads_pods(stopped: Map
             namespace='early',
             uid=UID,
             constraints=HOME,
+            storage_class=conventions.SC_LOCAL_PATH,
             generation=1,
             moving_to=TARGET,
             stopped=stopped,
@@ -948,6 +1145,7 @@ def test_a_copy_names_where_it_moves_to() -> None:
             namespace='nowhere',
             uid=UID,
             constraints=HOME,
+            storage_class=conventions.SC_LOCAL_PATH,
             generation=1,
             moving_to={},
             stopped=SELECTOR,
@@ -965,6 +1163,7 @@ def test_a_copy_of_a_name_too_long_for_the_destinations_service_is_refused() -> 
             namespace='long',
             uid=UID,
             constraints=HOME,
+            storage_class=conventions.SC_LOCAL_PATH,
             generation=1,
             moving_to=TARGET,
             stopped=SELECTOR,
@@ -981,6 +1180,7 @@ def test_a_copy_raises_the_generation() -> None:
             namespace='flat',
             uid=UID,
             constraints=HOME,
+            storage_class=conventions.SC_LOCAL_PATH,
             moving_to=TARGET,
         )
 
@@ -1056,7 +1256,11 @@ def test_after_the_finish_the_claim_and_its_source_are_the_new_generations_and_t
 
 
 def test_every_mover_states_its_security_context_and_resources_and_copies_directly(declared: Recorder) -> None:
-    """`restricted` refuses a mover without its context, and the context is the workload's user."""
+    """`restricted` refuses a mover without its context, and the context is the workload's user.
+
+    Every mover here mounts the claim it reads or writes: the backed claims
+    are of `local-path`.
+    """
     found = list(movers(declared))
     # The backed claims' sources, every copy's pair, and the source the copy
     # of a backed claim keeps.
@@ -1085,9 +1289,9 @@ def test_every_mover_states_its_security_context_and_resources_and_copies_direct
         assert spec['copyMethod'] == 'Direct', name
 
 
-@pytest.mark.parametrize('run', ['declared', 'seeded'])
+@pytest.mark.parametrize('run', ['declared', 'restored', 'seeded'])
 def test_every_mover_is_selected_by_a_movers_allow_in_its_namespace(run: str, request: pytest.FixtureRequest) -> None:
-    """Whatever renders a mover, a restic source, a move's pair or a seed's, the allow for its traffic selects it.
+    """Whatever renders a mover, a restic source, a restore, a move's pair or a seed's, the allow for its traffic selects it.
 
     The allow's first egress rule is what denies a mover the rest, so a mover
     it does not select reaches whatever the namespace's own policy leaves it.
@@ -1302,6 +1506,7 @@ UNREACHED = cast('NasClaim', object())
     ('changed', 'refusal'),
     [
         pytest.param({'storage_class': conventions.SC_LOCAL_PATH}, "a node volume's claim", id='local-path'),
+        pytest.param({'storage_class': conventions.SC_LOCAL}, "a node volume's claim", id='local'),
         pytest.param(
             {'retention': backed(WEEKDAY, writer_key('refused'))},
             'nothing backs up',
@@ -1319,7 +1524,7 @@ UNREACHED = cast('NasClaim', object())
 def test_a_seed_is_refused_anywhere_but_a_node_volumes_claim_under_off_that_is_not_moving(
     changed: dict[str, Any], refusal: str
 ) -> None:
-    """On `local-path` its destination would bind the claim in the workload's stead; a restic source would back the half-filled claim up; a move is a second copy into the claim.
+    """On a node's shared disk its destination would bind the claim in the workload's stead; a restic source would back the half-filled claim up; a move is a second copy into the claim.
 
     An empty tag is VolSync's trigger-less sync, which runs again as soon as
     it ends, and a Service past 63 characters is named by a hash the source

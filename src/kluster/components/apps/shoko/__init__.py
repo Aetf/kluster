@@ -10,8 +10,8 @@ refused: from outside, only a signed-in user reaches it.
 **The library is read-only.** `Media` is mounted through `nas_claim`, read-only,
 at the path the legacy pod mounted it at, `/media`, because the import folders
 in the server's database name their files by that path. The pod runs at the
-home site, which alone reaches the export (`NasClaim.constraints`), and the
-configuration's claim is handed the same, so its mover binds it there.
+home site, which alone reaches the export (`NasClaim.constraints`). The
+configuration's claim is handed the same, and binds where the pod is placed.
 
 **The configuration is a claim, backed up under `STANDARD`**: the server's
 settings, its SQLite database and its logs, which the land copies from the

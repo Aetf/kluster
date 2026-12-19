@@ -3,7 +3,8 @@
 Two calls make a claim, and a node volume takes a class rather than a call
 (declarative/workloads.md §2, rfc-008 §4.2):
 
--   **`claim`** is the one claim on a node. Its `retention` is required:
+-   **`claim`** is the one claim on a node, of `local` unless it names
+    another class. Its `retention` is required:
     `backed(<class>, <key>)`, a retention class (`conventions.backup`) with
     the namespace's writer key, which backs the claim up to the bucket on the
     class's schedule, or `off('<reason>')`, which emits the claim alone and
@@ -17,63 +18,94 @@ Two calls make a claim, and a node volume takes a class rather than a call
     change to any of it is a new volume and claim.
 
 **A backed claim** carries a VolSync `ReplicationSource` with the restic mover,
-`copyMethod: Direct` since `local-path` has no snapshots, to the repository at
-`conventions.volsync_repo_path` of its namespace and its base name. The
-repository's password is generated into state, and its Secret is a
-SealedSecret under the base name that carries the namespace's sealed writer
-key, with the password and the repository in its template: in state, and in
-clear in the SealedSecret object, which is the residual the security audit
-records. The password is protected, since restic opens a repository
+to the repository at `conventions.volsync_repo_path` of its namespace and its
+base name. The repository's password is generated into state, and its Secret
+is a SealedSecret under the base name that carries the namespace's sealed
+writer key, with the password and the repository in its template: in state,
+and in clear in the SealedSecret object, which is the residual the security
+audit records. The password is protected, since restic opens a repository
 under no other password; a land retried after a revert, whose password is a
 new one, initializes the path its rollback hid (storage.md §3.3, §5).
 
-**A restic mover runs where the workload may.** A `local-path` claim binds
-on the node its first consumer is scheduled to, and VolSync places a `Direct`
-mover beside the claim's running consumer and anywhere at all while it has
-none. So a source that reaches the claim before the workload's pod would bind
-it wherever its mover landed, which may be a node the workload can never run
-on. `claim` takes the workload's `constraints`
-(`kluster.lib.k8s.Constraints`), and the restic mover carries their node
-affinity as a pod that binds the claim in the workload's stead
+**A backed claim's form follows its class** (cluster/storage.md §3.1): a
+backed claim of `local` restores itself each time it is made, and a backed
+claim of `local-path` is restored by hand (operations.md §3.8) until it is
+made again on `local`.
+
+**A backed claim of `local` starts from a copy of itself.** Its data source is
+a `ReplicationDestination` of its own name (`_restore`), which restores the
+repository's newest copy, or the one `backed`'s `restore_as_of` names, into a
+volume of its own and takes a snapshot of it; VolSync's volume populator fills
+the claim from that image, and the claim is `Pending` until it has. **There is
+one restore and one release for each making of a claim**, keyed by its uid:
+the destination's manual tag carries it, so VolSync restores once, and so does
+the Job that deletes the image (`_release`), whose template cannot change.
+Both are owned by the claim and go ahead of it where it is deleted in the
+foreground (`_owned_by`), so a claim made again is restored again, and from no
+image of the making before. The claim binds empty where the repository holds no copy, which is a
+first land, and where it holds none that `restore_as_of` names.
+
+The restore's mover runs beside the workload's pod: it requires the node of a
+pod that carries the claim's label (`Claim.pod_labels`), so the workload's
+placement decides where the claim is bound, and no mover is its first
+consumer. The source copies a clone, and none can be made of a claim that is
+not bound, so no copy is taken of a claim that is still being restored. The
+claim keeps its pod as any volume does (`kluster.lib.k8s.Keeper.VOLUME`), so a
+pod may mount it beside a node volume's claim or one under `off`. It mounts no
+second claim that restores itself: `Claim.pod` writes one claim's label.
+
+**A restic mover of a `local-path` claim runs where the workload may.** Its
+source copies `Direct`, since `local-path` has no snapshots: the mover mounts
+the claim itself. The claim binds on the node its first consumer is scheduled
+to, and VolSync places a `Direct` mover beside the claim's running consumer
+and anywhere at all while it has none. So a source that reaches the claim
+before the workload's pod would bind it wherever its mover landed, which may
+be a node the workload can never run on. `claim` takes the workload's
+`constraints` (`kluster.lib.k8s.Constraints`), and this mover carries their
+node affinity as a pod that binds the claim in the workload's stead
 (`Constraints.binder_requirements`): the workload's own requirements, and
 the label of the nodes that offer each device the workload requests, which
 the mover does not request. So whichever of the mover and the pod is
 scheduled first, the claim binds on a node the workload's constraints and
-its devices admit. A workload mounts at most one backed claim, and none
-beside a node volume's claim: a mover, placed apart from the pod's other
-claim, could bind its claim on another node than that claim's, and the pod,
-which needs both, would run on neither. `claim_hold` records which kind of
-claim keeps the pod, and for a backed claim the requirements its mover was
-given, so the composition is refused (`kluster.lib.k8s.TwoBackedVolumes`,
-`BackedVolumeBesideNodeVolume`), and so is a constraint composed onto a
-backed claim's constraints that its mover was not given: a site, an
-architecture or a device the claim was not handed
+its devices admit. A workload mounts at most one backed claim of
+`local-path`, and none beside a node volume's claim: a mover, placed apart
+from the pod's other claim, could bind its claim on another node than that
+claim's, and the pod, which needs both, would run on neither. `claim_hold`
+records which kind of claim keeps the pod, and for a claim with such a mover
+the requirements it was given, so the composition is refused
+(`kluster.lib.k8s.TwoBackedVolumes`, `BackedVolumeBesideNodeVolume`), and so
+is a constraint composed onto the claim's constraints that its mover was not
+given: a site, an architecture or a device the claim was not handed
 (`kluster.lib.k8s.Constraints`; cluster/storage.md §3.1).
 
 **`Claim.pod` writes the workload's pod that mounts a claim.** It takes what the
 workload writes of its own pod, its containers, its other volumes and its
-labels, and returns the template with the four things the claim makes the
-pod carry: the claim's volume, its placement, its blockio annotation and the
-`fsGroup` its root opens to. A backed claim's volume reaches a pod through
-that call alone (declarative/workloads.md §2). A workload's pod that mounts
-a claim under `off` carries the same four things, through the call or
+labels, and returns the template with the five things the claim makes the
+pod carry: the claim's volume, its placement, its blockio annotation, the
+`fsGroup` its root opens to, and the label its restore finds the pod's node
+by. A backed claim's volume reaches a pod through that call alone
+(declarative/workloads.md §2). A workload's pod that mounts a claim under
+`off`, which nothing restores, carries the first four, through the call or
 written by hand. The placement is the
 `Claim`'s `constraints`, the workload's with the claim's own hold composed
 in (`kluster.lib.k8s.kept`): a bound claim keeps its pod to its node, which
 the scheduler reads from the volume, so the pod states no affinity for it
 and runs at the held priority, ahead of free pods that could otherwise fill
 the node it can run nowhere else than. The annotation is its
-`pod_annotations`: a `local-path` claim's pod writes in the blockio class
+`pod_annotations`: the pod of a claim on a node's shared disk
+(`kluster.lib.k8s.SHARED_DISK_CLASSES`) writes in the blockio class
 `conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
 shares where its node is a control plane (cluster/nodes.md §1.2), and a node
 volume is a disk of its own and takes no class. A mover carries no class:
 VolSync gives it labels alone.
 
-**A move is asked for, and it backs nothing up.** A claim's name and its restic
-source's carry a generation, the move generation, while its repository, its
-password and its Secret are keyed by the base name, and survive every move.
-Raising the generation with
-`moving_to` set is the copy: the claim of the generation before stays where it
+**A move is asked for, and it backs nothing up.** It is what carries a claim
+whose data nothing else holds to another node: a claim under `off`, or a
+backed one of `local-path`. A backed claim of `local` is not moved: made again
+where its pod is placed, it restores itself there. A claim's name and its
+restic source's carry a generation, the move generation, while its
+repository, its password and its Secret are keyed by the base name, and
+survive every move. Raising the generation with `moving_to` set is the copy: the claim of the generation before stays where it
 is, the claim of the new one is added, and an `rsync-tls` source and
 destination copy the one into the other over a Service in the namespace,
 started by hand and waited for by the apply. The copy reads the claim once
@@ -128,6 +160,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -141,6 +174,8 @@ from kluster.conventions.sealed import SealingScope
 from kluster.lib.k8s import (
     HOME_NODE_SELECTOR,
     HOME_NODE_SELECTOR_JSON,
+    SHARED_DISK_CLASSES,
+    UNCONSTRAINED,
     BackedVolumeBesideNodeVolume,
     Ciphertext,
     Constraints,
@@ -155,16 +190,21 @@ from kluster.lib.k8s import (
     TwoBackedVolumes,
     at_home,
     kept,
+    restricted_container,
     restricted_pod,
     sealed_secret,
     writer_annotations,
 )
+from kluster.lib.versions import versions
 
 __all__ = (
+    'CLAIM_LABEL',
     'COPY_SECONDS_PER_GIB',
     'MOVER_LABEL',
     'MOVER_RESOURCES',
     'RSYNC_TLS_PORT',
+    'VOLSYNC_READ',
+    'AsOf',
     'Backed',
     'Claim',
     'Move',
@@ -184,6 +224,32 @@ __all__ = (
 #: The label every mover of a claim carries, with the claim's base name as its
 #: value: what the allow for its traffic selects.
 MOVER_LABEL = f'{conventions.LABEL_DOMAIN}/volsync-mover'
+
+#: The label of a pod that mounts a claim which restores itself, with the
+#: claim's name as its value: what the restore's mover finds its node by.
+CLAIM_LABEL = f'{conventions.LABEL_DOMAIN}/claim'
+
+#: The VolSync releases whose source the two layers below were read at, which
+#: `tests/test_volsync_layers.py` holds the chart's pin to. Each layer answers
+#: something VolSync lacks, and is whole in its one place here:
+#:
+#: -   **The clone's class** (`_restic`): the two storage classes a source
+#:     names. VolSync places the mover of a clone nowhere in particular
+#:     (backube/volsync#1019), and a clone of `local` is made on the node its
+#:     mover is placed on, which may be one without the claim. So the clone is
+#:     of `conventions.SC_LOCAL_CLONE`, which binds at once on the claim's
+#:     node. Removed once VolSync places the mover of a clone beside the claim
+#:     it copies: the two fields go, and the class with them.
+#: -   **The release Job** (`_release`): the Job with its account, role and
+#:     binding, its image's pin `versions:image-claim-release`, and what
+#:     admits it to the API in `kluster.lib.k8s`: the reason
+#:     `_CLAIM_RELEASES`, the statement of `application_namespace` that adds
+#:     it, and the sequence `_egress_block` takes its `api_clients` as, which
+#:     one declaration then stands for. VolSync's populator keeps the image
+#:     it filled a claim from, which holds the claim's size in the node's
+#:     pool. Removed once VolSync deletes a consumed image, or a
+#:     destination can be told not to keep one.
+VOLSYNC_READ = ('0.16.0', '0.17.0')
 
 
 #: The window the readings the basis below quotes were taken over.
@@ -246,17 +312,51 @@ def off(reason: str) -> Off:
 
 
 @dataclass(frozen=True)
+class AsOf:
+    """One copy in a repository: the newest taken at or before `time`, or the `previous`-th before that one.
+
+    A count takes its time with it, because a count from the newest copy
+    names another copy once the claim is backed up again. Where the
+    repository holds no such copy, a claim restored from it binds empty.
+    """
+
+    time: datetime
+    previous: int = 0
+
+    def __post_init__(self) -> None:
+        if self.time.utcoffset() is None:
+            raise ValueError(f'a copy is named by a time with its zone, and {self.time.isoformat()} has none')
+        if self.previous < 0:
+            raise ValueError(f'a copy is named by how many copies before it are passed over, not by {self.previous}')
+
+    @property
+    def moment(self) -> str:
+        """`time` as the destination takes it: in UTC, to the second restic lists a copy's time to."""
+        return self.time.astimezone(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+@dataclass(frozen=True)
 class Backed:
     """A claim backed up under a retention class, with the writer key its repository Secret carries."""
 
     retention: conventions.RetentionClass
     writer_key: Ciphertext
     """The ciphertext of the namespace's sealed writer key of the VolSync family, as the program read it."""
+    restore_as_of: AsOf | None = None
+    """The copy the claim starts from when it is next made, or `None` for the newest."""
 
 
-def backed(retention: conventions.RetentionClass, writer_key: Ciphertext) -> Backed:
-    """A backup under `retention`, written with `writer_key`."""
-    return Backed(retention, writer_key)
+def backed(retention: conventions.RetentionClass, writer_key: Ciphertext, restore_as_of: AsOf | None = None) -> Backed:
+    """A backup under `retention`, written with `writer_key`, and the copy the claim starts from when it is made.
+
+    `restore_as_of` is read at a claim's making and at no other time, so it
+    does nothing to a claim that is bound. It is set for one making and
+    dropped by the merge after it, since a value left set restores that old
+    copy at every later making, a lost node's included: while a claim carries
+    one, every run of the program warns, naming the claim and the copy
+    (declarative/workloads.md §2).
+    """
+    return Backed(retention, writer_key, restore_as_of)
 
 
 def claim_name(name: str, generation: int) -> str:
@@ -323,7 +423,9 @@ class Claim:
     constraints: Constraints
     """What the workload's pod states: the constraints `claim` was handed, with the claim's hold composed in."""
     pod_annotations: Mapping[str, str]
-    """What the workload's pod carries in its metadata for the claim: a `local-path` claim's blockio class, or nothing."""
+    """The annotations the workload's pod carries for the claim: the blockio class of a claim on a node's shared disk, or nothing."""
+    pod_labels: Mapping[str, str]
+    """The labels the workload's pod carries for the claim: the one its restore's mover finds its node by, or nothing."""
 
     def pod(
         self,
@@ -341,12 +443,13 @@ class Claim:
     ) -> k8s.core.v1.PodTemplateSpecArgs:
         """The template of the workload's pod that mounts the claim: what the workload writes of its own, and what the claim makes it carry.
 
-        The claim makes the pod carry four things. Its volume is named
+        The claim makes the pod carry five things. Its volume is named
         `volume` and stands in `volumes`, the pod's volumes in their order,
         where the `Claim` itself does. Its placement is `constraints`, the
         hold that keeps the pod to the claim's node composed in. Its
-        metadata carries `pod_annotations` beside `labels`. Its security
-        context is `restricted_pod`'s, running as `uid`, in `group` where
+        metadata carries `pod_annotations`, and `pod_labels` beside `labels`,
+        on the template alone: a workload's selector cannot change, so it
+        never names them. Its security context is `restricted_pod`'s, running as `uid`, in `group` where
         one is named, and with `uid` as the `fsGroup` the claim's root
         opens to, which the claim's movers state too (cluster/storage.md
         §2). The rest of the pod is passed on as it is given: `containers`
@@ -373,7 +476,9 @@ class Claim:
             ),
         )
         return k8s.core.v1.PodTemplateSpecArgs(
-            metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(labels), annotations=dict(self.pod_annotations)),
+            metadata=k8s.meta.v1.ObjectMetaArgs(
+                labels={**labels, **self.pod_labels}, annotations=dict(self.pod_annotations)
+            ),
             spec=k8s.core.v1.PodSpecArgs(
                 automount_service_account_token=automount_service_account_token,
                 enable_service_links=enable_service_links,
@@ -401,15 +506,17 @@ def claim(
     moving_to: Mapping[str, str] | None = None,
     stopped: Mapping[str, str] | None = None,
     seeded_from: Seeding | None = None,
-    storage_class: str = conventions.SC_LOCAL_PATH,
+    storage_class: str = conventions.SC_LOCAL,
     protect: bool = False,
     opts: pulumi.ResourceOptions | None = None,
 ) -> Claim:
     """A claim on a node, backed up by its retention class or `off`, and moved or seeded when it is asked to.
 
     Under a class it emits, beside the claim, the restic source, the password
-    generated in state and the repository Secret; under `off`, the claim alone.
-    With `moving_to` it is the copy of a move instead: the claim of the
+    generated in state and the repository Secret, and on `local` what restores
+    the claim: the destination its data source names, and the Job that
+    deletes the restore's image once the claim is filled. Under `off` it emits
+    the claim alone. With `moving_to` it is the copy of a move instead: the claim of the
     generation before, the claim of this one, and the `rsync-tls` pair from the
     one to the other. With `seeded_from` it adds the `rsync-tls` pair from a
     NAS claim into this one. Every claim with a mover emits the allow for the
@@ -420,8 +527,11 @@ def claim(
     :param name: The base name, which the claim's of each generation, the
         repository's path and its Secret are derived from.
     :param size: The claim's size, in GiB.
-    :param retention: `backed(<class>, <key>)` or `off('<reason>')`. Under
-        `backed`, the key is the ciphertext of the namespace's sealed writer
+    :param retention: `backed(<class>, <key>)` or `off('<reason>')`. A class
+        is refused where the claim's own class has no snapshots to restore or
+        copy it through, a node volume's, and with `moving_to` on `local`.
+        The copy a claim of `local` starts from is the newest, or `backed`'s
+        `restore_as_of`, which is refused on `local-path`. Under `backed`, the key is the ciphertext of the namespace's sealed writer
         key, as the program read it, sealed namespace-wide so that it opens
         under the repository Secret's name
         (`kluster.lib.k8s.sealed_ciphertext`). The class and the key are one
@@ -450,14 +560,14 @@ def claim(
         (`NasClaim.constraints`), a pod that mounts a second claim hands
         it the first's (`<first>.constraints`), and a pod that requests a
         device hands it the device's hold (`kluster.components.apps.GPU_HOLD`).
-        Every restic mover of the claim carries their node affinity with the
-        label of the nodes that offer each device
+        The restic mover of a claim of `local-path` carries their node
+        affinity with the label of the nodes that offer each device
         (`Constraints.binder_requirements`), so that it binds the claim only on
         a node they admit. The `Claim` records them with its own hold
         composed in, and the workload's pod states them from there, so the
-        two are one value. A backed claim handed the constraints of another
-        backed claim, or of a node volume's claim, is refused: its mover
-        could bind it on another node than the other claim's. During a copy
+        two are one value. A backed claim of `local-path` handed the
+        constraints of another, or of a node volume's claim, is refused: its
+        mover could bind it on another node than the other claim's. During a copy
         they are the workload's on the claim being copied: the workload moves
         to the target in the finish. The copy's destination, under any
         retention, binds the new claim, and carries the same requirements
@@ -489,7 +599,8 @@ def claim(
         its source none either, since the NAS volume's node affinity places
         it. The claim, its hold and the `Claim`'s constraints are what the same
         call renders without it.
-    :param storage_class: `local-path`, or a node volume's class.
+    :param storage_class: `local`, the default; `local-path`, for a claim that
+        has not crossed to `local`; or a node volume's class.
     :param protect: Whether a claim is protected: a precious claim, and a node
         volume's, whose class retains its data (storage.md §3.3). A protected
         claim of the generation before is unprotected by a merge of its own
@@ -500,14 +611,19 @@ def claim(
     _seed(resource_name, name, generation, storage_class, retention, moving_to, seeded_from)
     copy = _copy(resource_name, name, generation, moving_to, stopped, constraints.binder_requirements)
     backing = retention if isinstance(retention, Backed) else None
+    if backing is not None:
+        _refuse_backing(resource_name, name, generation, storage_class, backing, moving=copy is not None)
 
-    backed = backing is not None
-    mover = constraints.binder_requirements if backed else ()
+    # The two forms of a backed claim: one that restores itself, and one
+    # whose source's mover mounts the claim.
+    restored = backing is not None and storage_class == conventions.SC_LOCAL
+    mounted_by_its_mover = backing is not None and not restored
+    mover = constraints.binder_requirements if mounted_by_its_mover else ()
     try:
         held = constraints & claim_hold(
             f'its claim {claim_name(name, generation)!r}',
             storage_class,
-            backed=backed,
+            backed=backing is not None,
             # The claim the pod mounts during a copy is the new one, which the
             # destination binds, held to what `_copy` gave it.
             binder_held_to=mover if copy is None else copy[0],
@@ -515,10 +631,12 @@ def claim(
         )
     except (TwoBackedVolumes, BackedVolumeBesideNodeVolume, MovingVolumeBesideVolume) as refused:
         raise type(refused)(f'{resource_name}: {refused}') from None
-    affinity = _mover_affinity(mover) if backed else None
+    affinity = _mover_affinity(mover)
 
     child = pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(protect=protect))
-    target = _claim(resource_name, name, generation, size, storage_class, namespace=namespace, opts=child)
+    target = _claim(
+        resource_name, name, generation, size, storage_class, restored=restored, namespace=namespace, opts=child
+    )
 
     sources: list[crds.volsync.v1alpha1.ReplicationSource] = []
     password: random.RandomPassword | None = None
@@ -551,8 +669,10 @@ def claim(
         # class are the new claim's, and a class changed here would otherwise
         # replace this one, which empties it.
         as_made = pulumi.ResourceOptions.merge(child, pulumi.ResourceOptions(ignore_changes=['spec']))
-        copied = _claim(resource_name, name, generation - 1, size, storage_class, namespace=namespace, opts=as_made)
-        source, destination = _pair(
+        copied = _claim(
+            resource_name, name, generation - 1, size, storage_class, restored=False, namespace=namespace, opts=as_made
+        )
+        source, receiver = _pair(
             f'{resource_name}-move-g{generation}',
             _move_name(name, generation),
             name,
@@ -567,7 +687,7 @@ def claim(
             claims=(copied, target),
             opts=opts,
         )
-        move = Move(copied=copied, source=source, destination=destination)
+        move = Move(copied=copied, source=source, destination=receiver)
         # The copied claim keeps its own source until the finish removes both:
         # a source on the new claim would back up a claim the copy has not
         # filled, on its first reconcile.
@@ -580,6 +700,7 @@ def claim(
                     backing.retention,
                     namespace=namespace,
                     uid=uid,
+                    cloned=restored,
                     affinity=affinity,
                     opts=opts,
                 )
@@ -593,14 +714,29 @@ def claim(
                 backing.retention,
                 namespace=namespace,
                 uid=uid,
+                cloned=restored,
                 affinity=affinity,
                 opts=opts,
             )
         )
 
+    if backing is not None and restored:
+        _restore(
+            resource_name,
+            name,
+            generation,
+            size,
+            target,
+            backing.restore_as_of,
+            namespace=namespace,
+            uid=uid,
+            opts=opts,
+        )
+        _release(resource_name, name, generation, target, namespace=namespace, opts=opts)
+
     seed: Seed | None = None
     if seeded_from is not None:
-        source, destination = _pair(
+        source, receiver = _pair(
             f'{resource_name}-seed-g{generation}',
             _seed_name(name, generation),
             name,
@@ -615,7 +751,7 @@ def claim(
             claims=(target, seeded_from.source.claim),
             opts=opts,
         )
-        seed = Seed(source=source, destination=destination)
+        seed = Seed(source=source, destination=receiver)
 
     # By definition rather than by list: wherever a mover is rendered, and to
     # the bucket where a restic one is.
@@ -636,6 +772,7 @@ def claim(
         uid=uid,
         constraints=held,
         pod_annotations=writer_annotations(storage_class),
+        pod_labels={CLAIM_LABEL: claim_name(name, generation)} if restored else {},
     )
 
 
@@ -652,10 +789,12 @@ def claim_hold(
     The new claim of a move's copy, `moving`, is bound by the copy's
     destination (`Keeper.MOVING_VOLUME`), whatever its class and retention.
     Otherwise, a node volume's claim is on its node before any pod is placed
-    (`Keeper.NODE_VOLUME`), and a `local-path` claim binds on the node its
-    first consumer is placed on: the pod's, or, for a backed claim, a restic
-    mover's (`Keeper.BACKED_VOLUME`), since VolSync places a mover of a
-    claim no running pod uses wherever its own affinity admits. The hold of
+    (`Keeper.NODE_VOLUME`), and a claim on a node's shared disk binds on the
+    node its first consumer is placed on. That is the pod's
+    (`Keeper.VOLUME`), whether the claim is backed or not, except for a
+    backed claim of `local-path`, whose restic mover mounts the claim itself
+    (`Keeper.BACKED_VOLUME`): VolSync places a mover of a claim no running
+    pod uses wherever its own affinity admits. The hold of
     a claim with a binder records `binder_held_to`, the requirements the
     binder carries, so a constraint whose requirement they leave out is
     refused beside it (`kluster.lib.k8s.Constraints`).
@@ -666,15 +805,52 @@ def claim_hold(
             f"{what} is bound on the node its copy's destination is placed on",
             binder_held_to=binder_held_to,
         )
-    if storage_class != conventions.SC_LOCAL_PATH:
+    if storage_class not in SHARED_DISK_CLASSES:
         return kept(Keeper.NODE_VOLUME, f'{what} is on the node its node volume is attached to')
-    if backed:
+    if backed and storage_class == conventions.SC_LOCAL_PATH:
         return kept(
             Keeper.BACKED_VOLUME,
             f'{what} is bound on the node it or its mover is first placed on',
             binder_held_to=binder_held_to,
         )
     return kept(Keeper.VOLUME, f'{what} is bound on the node it is first placed on')
+
+
+def _refuse_backing(
+    resource_name: str, name: str, generation: int, storage_class: str, backing: Backed, *, moving: bool
+) -> None:
+    """Refuse a retention class where the claim's class cannot take it, and what a claim of that class cannot be asked.
+
+    A backed claim of `local` is moved by being made again where its pod is
+    placed, so a copy of it beside a restore would fill one claim twice. A
+    claim of `local-path` has no destination, so a copy it names would be
+    read by nothing. VolSync names the restore's Job after the claim, and
+    past what a label holds the API refuses every pod of it, so the claim
+    would wait for good.
+    """
+    if storage_class not in SHARED_DISK_CLASSES:
+        raise ValueError(
+            f'{resource_name}: {name!r} is under {backing.retention.name!r} on {storage_class!r}, which has no '
+            'snapshots to back a claim up or restore it through'
+        )
+    if storage_class == conventions.SC_LOCAL_PATH:
+        if backing.restore_as_of is not None:
+            raise ValueError(
+                f'{resource_name}: {name!r} is on {storage_class!r}, which nothing restores when it is made, so no '
+                'making reads its `restore_as_of`; it is restored by hand (operations.md §3.8)'
+            )
+        return
+    if moving:
+        raise ValueError(
+            f'{resource_name}: {name!r} restores itself when it is made, so it is moved by being made again where '
+            'its pod is placed, not by `moving_to`'
+        )
+    job = f'volsync-dst-{claim_name(name, generation)}'
+    if len(job) > _NAME_LIMIT:
+        raise ValueError(
+            f'{resource_name}: {name!r} would be restored by the Job {job!r}, past the {_NAME_LIMIT} characters a '
+            'label of its pods may have, so the API would admit none of them'
+        )
 
 
 def _copy(
@@ -734,8 +910,8 @@ def _seed(
 ) -> None:
     """Refuse a seed where it cannot be made: anywhere but a node volume's claim, under `off`, that is not moving.
 
-    On `local-path` the destination, the claim's first consumer, would bind
-    the claim wherever it landed, in the workload's stead; a node volume's
+    On a node's shared disk the destination, the claim's first consumer, would
+    bind the claim wherever it landed, in the workload's stead; a node volume's
     class places the claim through its allowed topology, so being first
     decides nothing there. A restic source syncs on its first reconcile, so
     it would keep a snapshot of the half-filled claim for its class's whole
@@ -745,7 +921,7 @@ def _seed(
     """
     if seeding is None:
         return
-    if storage_class == conventions.SC_LOCAL_PATH:
+    if storage_class in SHARED_DISK_CLASSES:
         raise ValueError(
             f"{resource_name}: a seed fills a node volume's claim, and {name!r} is on {storage_class!r}, where the "
             "seed's destination would bind it wherever it landed"
@@ -775,8 +951,9 @@ def _refuse_long_service(resource_name: str, what: str, pair: str) -> None:
         )
 
 
-#: The longest name an object VolSync names after its owner may have before
-#: VolSync replaces it with a hash: a Service's, a DNS label.
+#: The longest name an object VolSync names after its owner may have: a
+#: Service's, a DNS label, which VolSync replaces with a hash past it, and a
+#: Job's, which the Job's pods carry as a label's value.
 _NAME_LIMIT = 63
 
 
@@ -802,19 +979,42 @@ def _claim(
     size: int,
     storage_class: str,
     *,
+    restored: bool,
     namespace: str,
     opts: pulumi.ResourceOptions | None,
 ) -> k8s.core.v1.PersistentVolumeClaim:
+    """The claim of one generation, whose data source, where it is `restored`, is the destination of its own name (`_restore`)."""
+    if storage_class == conventions.SC_LOCAL:
+        # A bound claim's data source cannot change, so a claim of `local`
+        # takes the one its retention gives it, or none, at a making alone.
+        # The API server writes `dataSource` beside `dataSourceRef`.
+        opts = pulumi.ResourceOptions.merge(
+            opts, pulumi.ResourceOptions(ignore_changes=['spec.dataSourceRef', 'spec.dataSource'])
+        )
     return k8s.core.v1.PersistentVolumeClaim(
         f'{resource_name}-g{generation}',
         metadata=k8s.meta.v1.ObjectMetaArgs(name=claim_name(name, generation), namespace=namespace),
         spec=k8s.core.v1.PersistentVolumeClaimSpecArgs(
-            access_modes=['ReadWriteOnce'],
+            access_modes=list(_ACCESS_MODES),
             storage_class_name=storage_class,
-            resources=k8s.core.v1.VolumeResourceRequirementsArgs(requests={'storage': f'{size}Gi'}),
+            resources=k8s.core.v1.VolumeResourceRequirementsArgs(requests={'storage': _quantity(size)}),
+            data_source_ref=k8s.core.v1.TypedObjectReferenceArgs(
+                api_group='volsync.backube', kind='ReplicationDestination', name=claim_name(name, generation)
+            )
+            if restored
+            else None,
         ),
         opts=opts,
     )
+
+
+#: How a claim on a node is mounted, which its restore's volume takes too.
+_ACCESS_MODES = ('ReadWriteOnce',)
+
+
+def _quantity(size: int) -> str:
+    """`size` GiB as Kubernetes writes it."""
+    return f'{size}Gi'
 
 
 def _repository_url(namespace: str, name: str) -> str:
@@ -887,10 +1087,16 @@ def _restic(
     *,
     namespace: str,
     uid: int,
+    cloned: bool,
     affinity: crds.volsync.v1alpha1.ReplicationSourceSpecResticMoverAffinityArgs | None,
     opts: pulumi.ResourceOptions | None,
 ) -> crds.volsync.v1alpha1.ReplicationSource:
-    """A claim's restic source, scheduled by its class, to the repository of its base name, its mover held by `affinity`."""
+    """A claim's restic source, scheduled by its class, to the repository of its base name.
+
+    `cloned`, its mover mounts a clone of the claim, made for the sync and
+    removed after it; otherwise it mounts the claim itself, held by
+    `affinity`.
+    """
     v = crds.volsync.v1alpha1
     return v.ReplicationSource(
         f'{resource_name}-restic-g{generation}',
@@ -902,7 +1108,14 @@ def _restic(
             trigger=v.ReplicationSourceSpecTriggerArgs(schedule=retention.schedule),
             restic=v.ReplicationSourceSpecResticArgs(
                 repository=name,
-                copy_method='Direct',
+                copy_method='Clone' if cloned else 'Direct',
+                # The clone class's layer (`VOLSYNC_READ`): the clone is of a
+                # class that binds it on the claim's node before its mover is
+                # placed. The cache names `local`, which binds it beside the
+                # clone, because VolSync gives a cache that names no class the
+                # clone's, which would bind it on a node of its own.
+                storage_class_name=conventions.SC_LOCAL_CLONE if cloned else None,
+                cache_storage_class_name=conventions.SC_LOCAL if cloned else None,
                 retain=v.ReplicationSourceSpecResticRetainArgs(
                     hourly=retention.hourly,
                     daily=retention.daily,
@@ -945,6 +1158,233 @@ def _mover_affinity(
                 ]
             )
         )
+    )
+
+
+def _restore(
+    resource_name: str,
+    name: str,
+    generation: int,
+    size: int,
+    target: k8s.core.v1.PersistentVolumeClaim,
+    copy: AsOf | None,
+    *,
+    namespace: str,
+    uid: int,
+    opts: pulumi.ResourceOptions | None,
+) -> None:
+    """The destination `target`'s data source names: one restore of `copy`, or of the newest one, for each making of the claim.
+
+    It restores into a volume and a cache of its own, both removed after the
+    sync, and keeps a snapshot of the volume, which the claim is filled from.
+    `trigger.manual` is the claim's uid, so a claim made again is restored
+    again even where the destination outlived the one before it; with no
+    trigger VolSync would restore in a loop. The claim owns it.
+
+    The mover requires the node of a pod that mounts the claim
+    (`CLAIM_LABEL`), so the image is made where the claim will be bound, and
+    nothing is restored for a workload that has no pod.
+    """
+    v = crds.volsync.v1alpha1
+    own_name = claim_name(name, generation)
+    if copy is not None:
+        named = f'the newest copy at or before {copy.moment}'
+        if copy.previous:
+            named = f'the copy {copy.previous} before {named}'
+        pulumi.log.warn(
+            f'{resource_name}: the claim {namespace}/{own_name} is restored from {named} whenever it is made. '
+            '`restore_as_of` is set for one making: drop it once that making is judged.'
+        )
+    _ = v.ReplicationDestination(
+        f'{resource_name}-restore-g{generation}',
+        metadata=k8s.meta.v1.ObjectMetaArgs(
+            name=own_name, namespace=namespace, owner_references=[_owned_by(target, own_name)]
+        ),
+        spec=v.ReplicationDestinationSpecArgs(
+            trigger=v.ReplicationDestinationSpecTriggerArgs(manual=target.metadata.uid),
+            restic=v.ReplicationDestinationSpecResticArgs(
+                repository=name,
+                copy_method='Snapshot',
+                capacity=_quantity(size),
+                access_modes=list(_ACCESS_MODES),
+                storage_class_name=conventions.SC_LOCAL,
+                volume_snapshot_class_name=conventions.SC_LOCAL,
+                cleanup_temp_pvc=True,
+                cleanup_cache_pvc=True,
+                restore_as_of=copy.moment if copy is not None else None,
+                previous=copy.previous if copy is not None else None,
+                mover_security_context=_security_context(
+                    v.ReplicationDestinationSpecResticMoverSecurityContextArgs,
+                    v.ReplicationDestinationSpecResticMoverSecurityContextSeccompProfileArgs,
+                    uid,
+                ),
+                mover_resources=_resources(v.ReplicationDestinationSpecResticMoverResourcesArgs),
+                mover_pod_labels={MOVER_LABEL: name},
+                mover_affinity=v.ReplicationDestinationSpecResticMoverAffinityArgs(
+                    pod_affinity=v.ReplicationDestinationSpecResticMoverAffinityPodAffinityArgs(
+                        required_during_scheduling_ignored_during_execution=[
+                            v.ReplicationDestinationSpecResticMoverAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionArgs(
+                                label_selector=v.ReplicationDestinationSpecResticMoverAffinityPodAffinityRequiredDuringSchedulingIgnoredDuringExecutionLabelSelectorArgs(
+                                    match_labels={CLAIM_LABEL: own_name}
+                                ),
+                                topology_key=_HOSTNAME_LABEL,
+                            )
+                        ]
+                    )
+                ),
+            ),
+        ),
+        opts=opts,
+    )
+
+
+def _owned_by(target: k8s.core.v1.PersistentVolumeClaim, name: str) -> k8s.meta.v1.OwnerReferenceArgs:
+    """The reference that has an object deleted with `target`, the claim named `name`, and ahead of it.
+
+    `block_owner_deletion` has a delete of the claim in the foreground keep
+    the claim until the object is gone. So a claim's name is free only once
+    nothing of its last making is left, the image its destination names
+    above all, which VolSync would fill a claim made again from
+    (cluster/storage.md §3.1).
+    """
+    return k8s.meta.v1.OwnerReferenceArgs(
+        api_version='v1',
+        kind='PersistentVolumeClaim',
+        name=name,
+        uid=target.metadata.uid,
+        block_owner_deletion=True,
+    )
+
+
+#: The release Job's whole work. It succeeds only once the destination has
+#: named an image: a claim that was bound under `off` is bound before its
+#: destination has restored anything, and the Job then fails and is run
+#: again. `kubectl` takes a negative timeout as a week, after which the Job
+#: is run again too.
+_RELEASE = """\
+kubectl wait "pvc/$CLAIM" --for=jsonpath='{.status.phase}'=Bound --timeout=-1s
+image=$(kubectl get "replicationdestination.volsync.backube/$CLAIM" -o jsonpath='{.status.latestImage.name}')
+test -n "$image"
+kubectl delete volumesnapshot.snapshot.storage.k8s.io "$image" --ignore-not-found --wait=false
+"""
+
+#: What the release Job asks for and is held to: one `kubectl` at a time.
+_RELEASE_RESOURCES = Resources(
+    Memory(request=64, limit=256),
+    Cpu(request=10, limit=100),
+    Estimate(
+        'no release has run on this cluster. The figures bound one `kubectl`, which spends most of its life waiting '
+        "on a watch, and the first release's run is their reading"
+    ),
+)
+
+#: The user the release Job runs as, `nobody`: it owns no file it reads.
+_RELEASE_USER = 65534
+
+#: Where the release Job's `HOME` is, for the cache `kubectl` keeps there.
+_RELEASE_HOME = '/scratch'
+
+
+def _release(
+    resource_name: str,
+    name: str,
+    generation: int,
+    target: k8s.core.v1.PersistentVolumeClaim,
+    *,
+    namespace: str,
+    opts: pulumi.ResourceOptions | None,
+) -> None:
+    """The Job that deletes the image `target` was filled from, once the claim is bound (`VOLSYNC_READ`).
+
+    One run for each making of the claim: the claim's uid is in the pod's
+    environment, and a Job's template cannot change, so a claim made again
+    has its Job replaced. The claim owns the Job.
+
+    It never gives up, since an image left behind holds the claim's size in
+    the node's pool with nothing to say so: it has no deadline, and its
+    failures are retried past any number it reaches. Nothing waits on it, and
+    it waits as long as the claim is not bound. Its pod calls the API, which
+    the namespace admits from `conventions.API_CLIENT_LABEL`
+    (`kluster.lib.k8s.application_namespace`). What it may delete is every
+    snapshot of the namespace, since the image has no name before the
+    restore; a namespace holds no other, a source copying a clone.
+    """
+    resource = f'{resource_name}-release-g{generation}'
+    own_name = claim_name(name, generation)
+    job_name = f'{own_name}-release'
+    metadata = k8s.meta.v1.ObjectMetaArgs(name=job_name, namespace=namespace)
+    account = k8s.core.v1.ServiceAccount(resource, metadata=metadata, opts=opts)
+    role = k8s.rbac.v1.Role(
+        resource,
+        metadata=metadata,
+        rules=[
+            k8s.rbac.v1.PolicyRuleArgs(
+                api_groups=[''],
+                resources=['persistentvolumeclaims'],
+                resource_names=[own_name],
+                verbs=['get', 'list', 'watch'],
+            ),
+            k8s.rbac.v1.PolicyRuleArgs(
+                api_groups=['volsync.backube'],
+                resources=['replicationdestinations'],
+                resource_names=[own_name],
+                verbs=['get'],
+            ),
+            k8s.rbac.v1.PolicyRuleArgs(
+                api_groups=['snapshot.storage.k8s.io'], resources=['volumesnapshots'], verbs=['delete']
+            ),
+        ],
+        opts=opts,
+    )
+    binding = k8s.rbac.v1.RoleBinding(
+        resource,
+        metadata=metadata,
+        role_ref=k8s.rbac.v1.RoleRefArgs(api_group='rbac.authorization.k8s.io', kind='Role', name=job_name),
+        subjects=[k8s.rbac.v1.SubjectArgs(kind='ServiceAccount', name=job_name, namespace=namespace)],
+        opts=opts,
+    )
+    _ = k8s.batch.v1.Job(
+        resource,
+        metadata=k8s.meta.v1.ObjectMetaArgs(
+            name=job_name,
+            namespace=namespace,
+            owner_references=[_owned_by(target, own_name)],
+            annotations={'pulumi.com/skipAwait': 'true'},
+        ),
+        spec=k8s.batch.v1.JobSpecArgs(
+            # The field's largest value, which a run never reaches.
+            backoff_limit=2**31 - 1,
+            template=k8s.core.v1.PodTemplateSpecArgs(
+                metadata=k8s.meta.v1.ObjectMetaArgs(labels=dict(conventions.API_CLIENT_LABEL)),
+                spec=k8s.core.v1.PodSpecArgs(
+                    service_account_name=job_name,
+                    restart_policy='OnFailure',
+                    **UNCONSTRAINED.pod_fields(),
+                    security_context=restricted_pod(_RELEASE_USER),
+                    containers=[
+                        k8s.core.v1.ContainerArgs(
+                            name='release',
+                            image=str(versions.image['claim-release']),
+                            command=['/bin/sh', '-ec', _RELEASE],
+                            env=[
+                                k8s.core.v1.EnvVarArgs(name='CLAIM', value=own_name),
+                                k8s.core.v1.EnvVarArgs(name='CLAIM_UID', value=target.metadata.uid),
+                                k8s.core.v1.EnvVarArgs(name='HOME', value=_RELEASE_HOME),
+                            ],
+                            resources=_RELEASE_RESOURCES.requirements(),
+                            security_context=restricted_container(),
+                            volume_mounts=[k8s.core.v1.VolumeMountArgs(name='scratch', mount_path=_RELEASE_HOME)],
+                        )
+                    ],
+                    volumes=[
+                        k8s.core.v1.VolumeArgs(
+                            name='scratch', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit='64Mi')
+                        )
+                    ],
+                ),
+            ),
+        ),
+        opts=pulumi.ResourceOptions.merge(opts, pulumi.ResourceOptions(depends_on=[account, role, binding])),
     )
 
 
