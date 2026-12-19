@@ -74,8 +74,11 @@ USER = 65532
 #: Where the claim is mounted, which the service keeps its store in.
 DATA = '/data'
 
-#: The claim of the store, in GiB, the least a claim takes: the links run to
-#: kilobytes.
+#: The claim of the store, in GiB, which its node's pool reserves whole: the
+#: least a claim takes. It holds 15 KiB: the links in their LevelDB directory,
+#: the messages LevelDB writes to `LOG` there, which it starts afresh past
+#: 1 MiB, keeping one old copy, and the counter that names a link saved
+#: without a name. The rest is the room the links grow into.
 _DATA_SIZE = 1
 
 #: The service's resources, on Wave B's soak on this cluster: a day on the
@@ -197,7 +200,7 @@ class Golinks(Component, pulumi_type='kluster:apps:Golinks'):
             namespace=NAME,
             uid=USER,
             constraints=self.constraints,
-            storage_class=conventions.SC_LOCAL_PATH,
+            generation=1,
             opts=self.child_opts(depends_on=[self.namespace.namespace]),
         )
 

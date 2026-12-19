@@ -13,10 +13,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import pulumi
 import pytest
 import pytest_asyncio
 from apps_golinks import IMAGE, LINKS, WRITER_KEY
 from exposure_fronts import FRONTS
+from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 
 from kluster import conventions
@@ -56,6 +58,7 @@ GATED = Exposure(routes=(Route('gl-links', internet=Proxied(Gate.SESSION), lan=B
 
 async def _declared(exposure: Exposure) -> Recorder:
     monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Golinks(
             'golinks',
