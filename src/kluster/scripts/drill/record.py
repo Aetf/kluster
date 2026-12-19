@@ -6,10 +6,10 @@ pass readings delete once the run closes.
 
 -   **`run.json`** holds each step's verdict with its start and end, the parts
     of a step that passed, the baselines step 0 took, and the facts a later
-    step reads back: the capacity reading, the runs the dispatch created,
-    which commands of the sitting ran. It is rewritten whole after every
-    change, through a file beside it renamed over it, so a run stopped at any
-    point leaves the last change or the one before, never half of one.
+    step reads back: the capacity reading, the run the dispatch created. It
+    is rewritten whole after every change, through a file beside it renamed
+    over it, so a run stopped at any point leaves the last change or the one
+    before, never half of one.
 -   **`step-<key>.log`** is the transcript of one step: each line stamped in
     UTC, each command with its exit and what it printed. A step run again
     appends to its transcript.
@@ -103,14 +103,6 @@ class Record:
         parts = cast('list[str]', self._step(key).setdefault('parts', []))
         if part not in parts:
             parts.append(part)
-        self.save()
-
-    def progress(self, key: str) -> tuple[str, ...]:
-        """What a part of step `key` that runs several commands finished, which the step's record holds."""
-        return tuple(cast('list[str]', self._step(key).get('progress', [])))
-
-    def keep_progress(self, key: str, done: Sequence[str]) -> None:
-        self._step(key)['progress'] = list(done)
         self.save()
 
     def forget(self, key: str) -> None:

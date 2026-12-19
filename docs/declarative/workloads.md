@@ -780,6 +780,6 @@ and sealed strict from the escrow as the Secret `authelia-storage-key`
 `authelia` ciphertext carries the rest of that Secret's data and not
 this key, and the server reads the key from the row's Secret.
 `credentials derived authelia-storage-key seal` seals the newest
-escrowed generation, and seals it again after a rebuild;
-`credentials derived authelia-storage-key generate` draws a generation
-only for an Authelia with no database yet (credentials.md §4).
+escrowed generation; `credentials derived authelia-storage-key generate`
+draws a generation only for an Authelia with no database yet
+(credentials.md §4).

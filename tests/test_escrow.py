@@ -568,8 +568,7 @@ def test_recording_the_alerts_key_seals_the_generation_that_holds_it(vault: escr
 
 
 def test_sealing_the_alerts_key_seals_the_newest_generation(vault: escrow.Vault) -> None:
-    # The recovery after a rebuild of the cluster: no key is given, and the
-    # newest is the one the App's page still holds.
+    # No key is given, and the newest is the one the App's page still holds.
     newest = pki.generate_ca_key()
     for key in (console_key(), newest):
         _ = escrow.record(vault, escrow.ALERTS_KEY, key)

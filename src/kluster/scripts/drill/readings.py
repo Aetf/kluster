@@ -225,21 +225,8 @@ def ids_pass(baseline: Reading[Ids], rebuilt: Reading[Ids]) -> bool:
 
 
 # --------------------------------------------------------------------------
-# The sealing certificate, and the metrics history.
+# The metrics history.
 # --------------------------------------------------------------------------
-
-CERTIFICATE_HEAD = '-----BEGIN CERTIFICATE-----'
-
-
-def certificates(pem: str) -> int:
-    return pem.count(CERTIFICATE_HEAD)
-
-
-def sealing(done: Completed) -> Reading[str]:
-    """`kubeseal --fetch-cert`'s certificate, kept as it printed it."""
-    if not done.ok:
-        return failed(done, 'the fetch of the sealing certificate')
-    return done.out if certificates(done.out) else NoReading('the fetch printed no certificate')
 
 
 @dataclass(frozen=True)
@@ -405,13 +392,6 @@ ANCHOR_READINGS = Kind[tuple[Anchor, ...]](
         for each in anchors
     ),
     unwhole=_anchors_unwhole,
-)
-SEALING = Kind[str](
-    'sealing',
-    dump=str,
-    load=str,
-    show=lambda pem: f'{certificates(pem)} certificate(s)',
-    unwhole=lambda pem: None if certificates(pem) == 1 else f'{certificates(pem)} certificates, not one',
 )
 METRICS = Kind[Metrics](
     'metrics',

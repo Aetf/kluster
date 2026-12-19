@@ -652,13 +652,13 @@ def b2_reader_seal(*, sealer: sealing.Sealer, only: str | None = None) -> list[s
 def authelia_storage_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer) -> int:
     """Seal the newest escrowed generation of Authelia's storage key into `apps`; returns that generation.
 
-    The whole of the recovery after a rebuild: the escrow holds the key, and
-    the new cluster's controller seals it afresh. It is also the adoption of a
-    generation `generate` drew, on an installation whose Authelia has no
-    database yet; a generation drawn over a database already encrypted is one
-    Authelia opens only after the database is re-keyed to it, which nothing
-    here does. Refused by name, with nothing written, while the escrow holds
-    no generation.
+    The whole of the recovery where `apps`'s config holds no ciphertext of it
+    that the cluster can open, since the escrow holds the key. It is also the
+    adoption of a generation `generate` drew, on an installation whose Authelia
+    has no database yet; a generation drawn over a database already encrypted
+    is one Authelia opens only after the database is re-keyed to it, which
+    nothing here does. Refused by name, with nothing written, while the escrow
+    holds no generation.
     """
     label = escrow.AUTHELIA_STORAGE_KEY
     if not vault.registry.generations(label):
@@ -681,8 +681,8 @@ def github_alerts_key_seal(vault: escrow.Vault, *, sealer: sealing.Sealer, recor
     to the row's repository secret, `credentials derived sync --only
     github-alerts-key`, before the superseded key is deleted. Without
     it, the newest generation is sealed, which is the whole of the recovery
-    after a rebuild of the cluster; refused by name, with nothing written,
-    while the escrow holds none.
+    where `k8s-base`'s config holds no ciphertext of it that the cluster can
+    open; refused by name, with nothing written, while the escrow holds none.
 
     Every refusal comes before anything is written: a `k8s-base` stack that
     does not exist; and a value that is not a PEM private key, or a registry

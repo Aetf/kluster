@@ -8,15 +8,13 @@ are one list, held so by `tests/test_drill.py`.
 **A step is parts run in order** (`Part`), and the first that does not pass
 ends it, its verdict the step's. `run.json` records each part that passed, so
 `drill rebuild` resumes a step at its first part that did not, while
-`drill rebuild <step>` runs the step from its first part again. A part that
-runs a command more than once -- the sitting -- records each command it
-finished, and resumes at the first it did not.
+`drill rebuild <step>` runs the step from its first part again.
 
 **Every step first checks that the working copy holds the forge's `main`**
 (`manual_run.require_main`), since a rebuild spans an hour and merges move
 `main` during it; a working copy that does not is refused before any command
-of the step runs. The termination and the sitting check it again as they
-start, since a prompt or a wait stands between them and their step's start.
+of the step runs. The termination checks it again as it starts, since a
+prompt stands between it and its step's start.
 A step named after step 0 runs only once step 0 has passed.
 """
 
@@ -27,17 +25,18 @@ import datetime as dt
 import json
 import shlex
 import shutil
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 from kluster import conventions
-from kluster.conventions import schedule, sealed
+from kluster.conventions import schedule
 from kluster.lib import stack_addresses, versions, workstation
 from kluster.lib.monitoring.vmsingle import vmsingle_workload
 from kluster.scripts import manual_run
-from kluster.scripts.credentials import devices
+from kluster.scripts.credentials import pulumi_config, sealing
 from kluster.scripts.drill import capacity, chain, readings, record, scope
 from kluster.scripts.drill.readings import NoReading, Reading
 from kluster.scripts.drill.record import Record, Verdict, now
@@ -98,6 +97,8 @@ class Context:
     ask: Ask
     say: Callable[[str], None]
     clock: Callable[[], dt.datetime] = now
+    #: The pause between two reads of something no command waits for.
+    pause: Callable[[float], None] = time.sleep
     #: The check that the working copy holds the forge's `main`, which a
     #: step makes before its first command and again before an act that
     #: writes from the working copy.
@@ -134,14 +135,14 @@ class Context:
         self.say(f'running: {" ".join(argv)}')
         return self.session.run(argv, stack=stack, mode=mode, secret=secret, quiet=quiet)
 
-    def kubectl(self, *args: str, mode: Mode = Mode.CAPTURED) -> Completed:
-        return self.run(['kubectl', '--kubeconfig', str(self.kubeconfig), *args], mode=mode)
+    def kubectl(self, *args: str, mode: Mode = Mode.CAPTURED, quiet: bool = False) -> Completed:
+        return self.run(['kubectl', '--kubeconfig', str(self.kubeconfig), *args], mode=mode, quiet=quiet)
 
     def talosctl(self, *args: str) -> Completed:
         return self.run(['talosctl', '--talosconfig', str(self.talosconfig), *args])
 
-    def gh(self, *args: str, mode: Mode = Mode.CAPTURED) -> Completed:
-        return self.run(['gh', *args], mode=mode)
+    def gh(self, *args: str, mode: Mode = Mode.CAPTURED, quiet: bool = False) -> Completed:
+        return self.run(['gh', *args], mode=mode, quiet=quiet)
 
     # -- reads every step shares -----------------------------------------------
 
@@ -177,7 +178,7 @@ class Context:
         except stack_addresses.UnusableAddressOutput as exc:
             return NoReading(str(exc))
 
-    def sealing(self) -> Completed:
+    def served_certificate(self) -> Completed:
         return self.run(
             [
                 'kubeseal',
@@ -291,10 +292,6 @@ def _metrics(ctx: Context) -> Reading[readings.Metrics]:
     )
 
 
-def _sealing(ctx: Context) -> Reading[str]:
-    return readings.sealing(ctx.sealing())
-
-
 def _outputs(ctx: Context) -> Reading[dict[str, str]]:
     return readings.outputs({name: ctx.output(name) for name in readings.OUTPUTS})
 
@@ -305,7 +302,6 @@ def _baselines(ctx: Context) -> list[tuple[readings.Kind[Any], Callable[[Context
         (readings.OUTSIDE, _outside),
         (readings.ANCHOR_READINGS, _anchors),
         *((readings.ids_kind(volume), lambda c, v=volume: _ids(c, v)) for volume in readings.volumes()),
-        (readings.SEALING, _sealing),
         (readings.METRICS, _metrics),
         (readings.OUTPUT_READINGS, _outputs),
     ]
@@ -351,6 +347,55 @@ def gateway_health(ctx: Context) -> Verdict:
         '`clean` if it printed nothing and exited 0:'
     )
     return _verdict(got is not None and got.strip() == 'clean')
+
+
+def _serves_committed(ctx: Context) -> Verdict:
+    """Whether the sealing controller serves the committed certificate, the one every value `credentials` seals is sealed to.
+
+    A controller that does not would leave those values closed, and what puts
+    it right is the same wherever this is read, so the note names it.
+    """
+    done = ctx.served_certificate()
+    if not done.ok:
+        ctx.note(readings.failed(done, 'the fetch of the sealing certificate').why)
+        return NO_READING
+    try:
+        committed = sealing.committed_certificate(conventions.SEALING_CERTIFICATE)
+        serves = sealing.same_certificate(done.out, committed)
+    except pulumi_config.SlotRefused as exc:
+        ctx.note(f'the certificates are not compared: {exc}')
+        return NO_READING
+    if serves:
+        ctx.note('the sealing controller serves the committed certificate')
+        return PASS
+    ctx.note(
+        'the sealing controller serves another certificate than the committed one: it lacks the escrowed key, or '
+        f'holds one that starts later. `{" ".join(RESTORE)}` writes the first, retires the second and restarts the '
+        'controller; `drill rebuild` then goes on from here'
+    )
+    return FAIL
+
+
+def _restores_itself(ctx: Context) -> Verdict:
+    """Whether every backed claim is of `local`, read off its source: a claim of `local-path` comes back empty."""
+    listed = ctx.kubectl('get', 'replicationsource', '-A', '-l', conventions.RETENTION_LABEL, '-o', 'json')
+    sources = _items(ctx, listed, "the backed claims' sources")
+    if not sources:
+        ctx.note('the listing holds no source of a backed claim')
+        return NO_READING
+    direct = [
+        f'{source["metadata"]["namespace"]}/{_name(source)}'
+        for source in sources
+        if source['spec']['restic']['copyMethod'] == 'Direct'
+    ]
+    if direct:
+        ctx.note(
+            'a rebuild runs once every backed claim is of `local`, which restores itself as it is made. Still of '
+            f'`local-path`: {", ".join(direct)}'
+        )
+        return FAIL
+    ctx.note(f'every backed claim is of `local`: {len(sources)} source(s) read')
+    return PASS
 
 
 def _preview(ctx: Context, stack: str) -> bool:
@@ -405,6 +450,9 @@ def _stand_down(ctx: Context) -> bool:
     ctx.note('deploy.yml is enabled again, and both backup schedules resumed')
     return True
 
+
+#: The command that gives a cluster the escrowed sealing key (credentials.md §4).
+RESTORE = ('credentials', 'derived', 'sealing-key', 'restore')
 
 #: The fact that step 0 has suspended the backup schedules.
 SUSPENDED = 'schedules suspended'
@@ -990,8 +1038,40 @@ def _node_label(ctx: Context) -> Verdict:
 
 
 # --------------------------------------------------------------------------
-# Step 8: `k8s-base` and `apps` from empty, by a dispatched chain.
+# Step 8: the sealing keys, then `k8s-base` and `apps` from empty, by a dispatched chain.
 # --------------------------------------------------------------------------
+
+
+def _restore_key(ctx: Context) -> Verdict:
+    return _verdict(ctx.run(RESTORE, mode=Mode.ATTACHED).ok)
+
+
+#: The operator's answers to the carry's question.
+CARRIED, DECOMMISSIONED = 'carried', 'decommissioned'
+
+
+def _carry(ctx: Context) -> Verdict:
+    """The legacy sealing keys carried into the cluster, or the word that the cluster they come from is gone."""
+    got = ctx.answer(
+        "Until the legacy cluster's decommission, carry its sealing keys now with the commands of "
+        f'cluster/migration.md §1 item 5, then type `{CARRIED}`. Once the legacy cluster is gone, type '
+        f'`{DECOMMISSIONED}`:'
+    )
+    if got == DECOMMISSIONED:
+        return PASS
+    if got != CARRIED:
+        return FAIL
+    # Names alone: the Secrets hold the private keys.
+    active = ctx.kubectl(
+        *('-n', conventions.SEALING_NAMESPACE, 'get', 'secrets', '-l', f'{sealing.KEY_LABEL}={sealing.ACTIVE}'),
+        *('-o', 'name'),
+    )
+    if not active.ok:
+        ctx.note(readings.failed(active, 'the list of the active sealing keys').why)
+        return NO_READING
+    carried = [name for name in active.out.split() if sealing.generation_of(name.removeprefix('secret/')) is None]
+    ctx.note(f'active sealing keys that are no generation of the escrowed one: {", ".join(carried) or "none"}')
+    return _verdict(bool(carried))
 
 
 def _refresh_cluster_stacks(ctx: Context) -> Verdict:
@@ -999,50 +1079,73 @@ def _refresh_cluster_stacks(ctx: Context) -> Verdict:
     return _verdict(all(refreshed))
 
 
-def _listed(ctx: Context, event: str) -> list[chain.Run] | None:
-    done = ctx.run(chain.listing(event))
-    if not isinstance(parsed := _json(ctx, done, f"deploy.yml's {event} runs"), list):
+def _listed(ctx: Context) -> list[chain.Run] | None:
+    done = ctx.run(chain.LISTING)
+    if not isinstance(parsed := _json(ctx, done, "deploy.yml's dispatched runs"), list):
         return None
     try:
         return chain.runs(cast('list[object]', parsed))
     except (KeyError, TypeError, ValueError):
-        ctx.note(f"what the list of deploy.yml's {event} runs printed is not a list of runs")
+        ctx.note("what the list of deploy.yml's dispatched runs printed is not a list of runs")
         return None
 
 
-def _dispatch(ctx: Context) -> Verdict:
-    before = _listed(ctx, 'workflow_dispatch')
+def _run_workflow(ctx: Context) -> Verdict:
+    """Dispatch `deploy.yml`, and keep the runs listed before it, which is what tells the new one."""
+    before = _listed(ctx)
     if before is None:
         return NO_READING
+    if not ctx.gh('workflow', 'run', chain.WORKFLOW, '--repo', chain.REPOSITORY, '--ref', 'main').ok:
+        return FAIL
     ctx.record.keep_fact('dispatched before', [run.id for run in before])
-    # A new dispatch starts step 9's wait over, on the run it creates.
+    return PASS
+
+
+def _dispatch(ctx: Context) -> Verdict:
+    # A dispatch starts step 9 over, on the run it creates.
     ctx.record.forget(STEP_9)
     if not ctx.gh('workflow', 'enable', chain.WORKFLOW, '--repo', chain.REPOSITORY).ok:
         return FAIL
-    return _verdict(ctx.gh('workflow', 'run', chain.WORKFLOW, '--repo', chain.REPOSITORY, '--ref', 'main').ok)
+    return _run_workflow(ctx)
 
 
 # --------------------------------------------------------------------------
-# Step 9: the new controller answers, and one pull request seals.
+# Step 9: the controller serves the escrowed key, and the chain converges.
 # --------------------------------------------------------------------------
+
+
+#: How often the forge's list is read for a run just dispatched, and how far apart in seconds.
+LIST_READS, LIST_PAUSE = 12, 10.0
+
+
+def _named(ctx: Context) -> chain.Run | Verdict:
+    """The run the last dispatch created, kept as `dispatched` once listed; the verdict where the list never held it."""
+    before = cast('list[int]', ctx.record.fact('dispatched before') or [])
+    kept = record.as_mapping(ctx.record.fact('dispatched'))
+    if kept and kept['id'] not in before:
+        return chain.Run(id=cast('int', kept['id']), url=str(kept['url']))
+    ctx.note(f'waiting for the dispatched run to be listed, {LIST_READS * LIST_PAUSE:g} seconds at most')
+    for read in range(LIST_READS):
+        if read:
+            ctx.pause(LIST_PAUSE)
+        if (after := _listed(ctx)) is None:
+            return NO_READING
+        try:
+            run = chain.created(before, after)
+        except chain.Ambiguous as exc:
+            ctx.note(str(exc))
+            return FAIL
+        if run is not None:
+            ctx.record.keep_fact('dispatched', {'id': run.id, 'url': run.url})
+            ctx.note(f'the dispatched run: {run.url}')
+            return run
+    ctx.note('the dispatch has created no run yet; `drill rebuild` reads it again')
+    return NO_READING
 
 
 def _dispatched(ctx: Context) -> Verdict:
-    after = _listed(ctx, 'workflow_dispatch')
-    if after is None:
-        return NO_READING
-    before = cast('list[int]', ctx.record.fact('dispatched before') or [])
-    try:
-        run = chain.created(before, after)
-    except chain.Ambiguous as exc:
-        ctx.note(str(exc))
-        return FAIL
-    if run is None:
-        ctx.note('the dispatch has created no run yet; `drill rebuild` reads it again')
-        return NO_READING
-    ctx.record.keep_fact('dispatched', {'id': run.id, 'url': run.url})
-    ctx.note(f'the dispatched run: {run.url}')
-    return PASS
+    named = _named(ctx)
+    return PASS if isinstance(named, chain.Run) else named
 
 
 def _controller(ctx: Context) -> Verdict:
@@ -1068,214 +1171,146 @@ def _controller(ctx: Context) -> Verdict:
     return _verdict(waited)
 
 
-def _certificate(ctx: Context) -> Verdict:
-    served = _sealing(ctx)
-    kept = baseline(ctx, readings.SEALING)
-    if isinstance(served, NoReading):
-        ctx.note(f'{served.why}; the part runs again')
+#: The annotation the scheduler writes on an unbound claim, naming the node it chose for the claim's pod.
+SELECTED_NODE = 'volume.kubernetes.io/selected-node'
+
+
+def _held_claims(ctx: Context, run: chain.Run, view: dict[str, Any]) -> list[chain.Claim] | Verdict:
+    """The claims `run`'s failed `up-apps` waited for, each one restoring itself; FAIL, said, for any other cause."""
+    log = ctx.gh('run', 'view', str(run.id), '--repo', chain.REPOSITORY, '--log-failed', quiet=True)
+    state = ctx.pulumi(APPS, 'stack', 'export', quiet=True)
+    listing = ctx.kubectl('get', 'persistentvolumeclaims', '-A', '-o', 'json', quiet=True)
+    resources = scope.resources(state.out)
+    claims = _items(ctx, listing, 'the claims')
+    if not (log.ok and state.ok) or resources is None or claims is None:
+        ctx.note(f'what {chain.APPS_JOB} failed on is not read; `drill rebuild` reads it again')
+        return NO_READING
+    restoring = {
+        chain.Claim(str(claim['metadata']['namespace']), _name(claim))
+        for claim in claims
+        if cast('dict[str, Any]', claim['spec'].get('dataSourceRef') or {}).get('kind') == 'ReplicationDestination'
+        # The restore runs on the node the scheduler chose for the pod: a claim
+        # that names none waits for a pod that is refused or not placed.
+        and cast('dict[str, Any]', claim['metadata'].get('annotations') or {}).get(SELECTED_NODE)
+    }
+    try:
+        held = chain.held(log.out, resources, since=chain.started(view, chain.APPS_JOB))
+    except chain.AnotherCause as exc:
+        ctx.note(f'{chain.APPS_JOB}: {exc}')
         return FAIL
-    count = readings.certificates(served)
-    differs = not isinstance(kept, NoReading) and served != kept
-    ctx.note(f"{count} certificate(s); the baseline's: {'no' if differs else 'yes'}")
-    if count != 1 or not differs:
-        ctx.note('sealing fail')
-        return FAIL
-    ctx.record.keep_fact('sealing rebuilt', served)
-    ctx.note('sealing pass')
-    return PASS
-
-
-#: The operator's answers to the carry's question.
-CARRIED, DECOMMISSIONED = 'carried', 'decommissioned'
-
-
-def _carry(ctx: Context) -> Verdict:
-    got = ctx.answer(
-        "Until the legacy cluster's decommission, carry the legacy sealing key now by cluster/migration.md §1 item "
-        f"5's pipe, restarting the controller, then type `{CARRIED}`. Once the legacy cluster is gone, type "
-        f'`{DECOMMISSIONED}`:'
-    )
-    if got == DECOMMISSIONED:
-        return PASS
-    if got != CARRIED:
-        return FAIL
-    deployment = f'deployment/{conventions.SEALING_CONTROLLER}'
-    if not ctx.kubectl(
-        '-n', conventions.SEALING_NAMESPACE, 'rollout', 'status', deployment, '--timeout=15m', mode=Mode.SHOWN
-    ).ok:
-        return FAIL
-    served = _sealing(ctx)
-    if not isinstance(served, NoReading) and served == ctx.record.fact('sealing rebuilt'):
-        ctx.note("the controller serves the certificate condition 3 read: the cluster's own")
-        return PASS
-    ctx.note(
-        'the controller does not serve the certificate condition 3 read, so it would seal under another key: '
-        'nothing is sealed. Delete the carried key, restart the controller and carry it again '
-        '(cluster/migration.md §1 item 5), then run `drill rebuild`.'
-    )
-    return FAIL
-
-
-def sitting() -> list[sealed.SealingCommand]:
-    """Every command that seals a census row, each once, in the census's order."""
-    return list(dict.fromkeys(value.sealed_by for value in sealed.VALUES.values()))
-
-
-#: The verb of a row whose value a person supplies, by a field of its record.
-RECORD = 'record'
-
-#: The operator's answer that a piped command ran in their own terminal and exited 0.
-EXITED_0 = 'exited 0'
-
-#: What a piped command's source is: the operator's word that it ran, or the
-#: flags that name a file for each piped field.
-type Source = Literal['ran'] | tuple[str, ...]
-
-
-def piped(command: sealed.SealingCommand) -> tuple[devices.Field, ...]:
-    """The fields of `command`'s record that are piped in: several lines each, which a terminal cannot give.
-
-    Read off `credentials`' own records, so a row whose record gains such a
-    field is given a source by that alone.
-    """
-    found = _record_of(command)
-    return tuple(each for each in found.fields if each.multiline) if found is not None else ()
-
-
-def _record_of(command: sealed.SealingCommand) -> devices.Device | devices.SealedRecord | None:
-    """The record a `record` command reads its fields by, looked up in the order `credentials`' dispatcher takes."""
-    if command.verb != RECORD:
-        return None
-    if command.row in devices.DEVICES:
-        return devices.DEVICES[command.row]
-    return devices.SEALED_RECORDS.get(command.row)
-
-
-def _source(ctx: Context, command: sealed.SealingCommand, fields: Sequence[devices.Field]) -> Source | None:
-    """Where a piped command takes its fields from: a file for each, or a run in the operator's own terminal.
-
-    A secret field's flag names a file, which the command reads; a plain
-    field's takes the value itself, so the drill reads the file for it.
-    """
-    if (found := _record_of(command)) is not None:
-        ctx.note(f'  {found.console}')
-    flags: list[str] = []
-    for index, each in enumerate(fields):
-        question = (
-            f'`{command}` takes {each.describes} piped in, which this terminal cannot give. '
-            'Type the path of a file holding it'
+    if strangers := [str(claim) for claim in held if claim not in restoring]:
+        ctx.note(
+            f'{chain.APPS_JOB} waited for a claim that is not restoring: {", ".join(strangers)}. It has no restore to '
+            'wait for, or no pod of it is placed (operations.md §12.2)'
         )
-        if index == 0:
-            question += f', or run the pipe above in a terminal of your own and type `{EXITED_0}` once it has'
-        got = ctx.answer(f'{question}:')
-        given = got.strip() if got is not None else ''
-        if index == 0 and given == EXITED_0:
-            return 'ran'
-        path = Path(given).expanduser()
-        if not given or not path.is_file():
-            ctx.note(f'no file at {given!r}: `{command}` is not run')
-            return None
-        flags += [each.flag, str(path) if each.secret else path.read_text().strip()]
-    return tuple(flags)
-
-
-def _sit(ctx: Context) -> Verdict:
-    # From a working copy at the forge's main (credentials.md §1 rule 6): the
-    # waits before the sitting leave time for a merge to move it.
-    if not _at_main(ctx):
         return FAIL
-    done = list(ctx.record.progress(STEP_9))
-    for command in sitting():
-        if str(command) in done:
+    return held
+
+
+#: The wait for the claims a run failed on, in turns, each `kubectl`'s own `--timeout`: an hour in all.
+BOUND_TURNS, BOUND_TURN = 30, '2m'
+
+
+def _bound(ctx: Context, claims: Sequence[chain.Claim]) -> Verdict:
+    """Wait for each of `claims` to be bound, the end of its restore; FAIL where one's last mover failed.
+
+    After each turn that ends with a claim unbound, the destination of every
+    one still waited for is read. A mover that has not been scheduled yet is
+    no failure (operations.md §12.2).
+    """
+    waiting = list(claims)
+    ctx.note(
+        f'waiting an hour at most for {", ".join(map(str, waiting))} to be Bound: a restore takes as long as its copy '
+        'is large, and operations.md §12.2, "A claim that restores itself", reads where each stands'
+    )
+    for _ in range(BOUND_TURNS):
+        claim = waiting[0]
+        waited = ctx.kubectl(
+            *('-n', claim.namespace, 'wait', f'pvc/{claim.name}', '--for=jsonpath={.status.phase}=Bound'),
+            f'--timeout={BOUND_TURN}',
+        )
+        if waited.ok:
+            ctx.note(f'{claim} is bound')
+            _ = waiting.pop(0)
+            if not waiting:
+                return PASS
             continue
-        argv = ['credentials', 'derived', command.row, command.verb]
-        if fields := piped(command):
-            source = _source(ctx, command, fields)
-            if source is None:
+        if 'timed out' not in waited.err:
+            ctx.note(readings.failed(waited, f'the wait for {claim}').why)
+            return NO_READING
+        for each in waiting:
+            read = ctx.kubectl('-n', each.namespace, 'get', 'replicationdestination', each.name, '-o', 'json')
+            if not isinstance(parsed := _json(ctx, read, f'the destination of {each}'), dict):
+                return NO_READING
+            status = cast('dict[str, Any]', cast('dict[str, Any]', parsed).get('status') or {})
+            mover = cast('dict[str, Any]', status.get('latestMoverStatus') or {})
+            if mover.get('result') == 'Failed':
+                ctx.note(
+                    f'the last mover of {each} failed, and operations.md §12.2 says what its log means. Run '
+                    f'`drill rebuild` again once the claim is Bound. Its log:\n{mover.get("logs")}'
+                )
                 return FAIL
-            if source == 'ran':
-                ctx.note(f"`{command}` ran in the operator's own terminal and exited 0")
-                done.append(str(command))
-                ctx.record.keep_progress(STEP_9, done)
-                continue
-            argv += source
-        if not ctx.run(argv, mode=Mode.ATTACHED).ok:
-            ctx.note(f'`{command}` stopped the sitting; `drill rebuild` runs it, and those after it, again')
-            return FAIL
-        done.append(str(command))
-        ctx.record.keep_progress(STEP_9, done)
-    return PASS
+    ctx.note(
+        f'{", ".join(map(str, waiting))} did not bind in the hour: operations.md §12.2 reads whether the restore is '
+        'long or stuck, and `drill rebuild` waits again'
+    )
+    return NO_READING
 
 
-def _copies(ctx: Context) -> Verdict:
-    return _verdict(ctx.run(['credentials', 'derived', 'sync', '--only', 'kubeconfig'], mode=Mode.ATTACHED).ok)
+#: The operator's answer once the cause of a failed chain is gone.
+AGAIN = 'again'
 
 
-def sealed_files(checkout: Path) -> list[str]:
-    """What the sitting and the sync write, relative to `checkout`: every stack file a census row names, and the recipient."""
-    stacks = dict.fromkeys(value.stack for value in sealed.VALUES.values())
-    recipient = conventions.ETCD_DRILL_RECIPIENT.resolve()
-    named = recipient.relative_to(checkout.resolve()) if recipient.is_relative_to(checkout.resolve()) else recipient
-    return [*(f'Pulumi.{stack}.yaml' for stack in stacks), str(named)]
+def _chain(ctx: Context) -> Verdict:
+    """The dispatched chain to its end, dispatched again after a run that did not converge.
 
-
-def _merge(ctx: Context) -> Verdict:
-    ctx.note(f'Commit, in one pull request: {", ".join(sealed_files(ctx.checkout))}')
-    got = ctx.answer('Once it has merged, type its number:')
-    if got is None or not got.strip().isdigit():
-        return NO_READING
-    viewed = ctx.gh('pr', 'view', got.strip(), '--repo', chain.REPOSITORY, '--json', 'state,mergeCommit')
-    if not isinstance(parsed := _json(ctx, viewed, f'#{got.strip()}'), dict):
-        return NO_READING
-    view = cast('dict[str, Any]', parsed)
-    merged = view.get('mergeCommit')
-    if view.get('state') != 'MERGED' or not isinstance(merged, dict) or not cast('dict[str, Any]', merged).get('oid'):
-        ctx.note(f'#{got.strip()} is {view.get("state")}, not merged')
-        return NO_READING
-    ctx.record.keep_fact('merge', str(cast('dict[str, Any]', merged)['oid']))
-    return PASS
-
-
-def _watched(ctx: Context, run_id: int, url: str) -> dict[str, Any] | None:
-    """Watch the run until it ends, then read its attempt, conclusion and jobs; None where the read failed."""
-    ctx.note(f'watching {url}')
-    _ = ctx.gh('run', 'watch', str(run_id), '--repo', chain.REPOSITORY, '--exit-status', mode=Mode.ATTACHED)
-    viewed = ctx.gh('run', 'view', str(run_id), '--repo', chain.REPOSITORY, '--json', 'attempt,conclusion,jobs')
-    parsed = _json(ctx, viewed, url)
-    return cast('dict[str, Any]', parsed) if isinstance(parsed, dict) else None
-
-
-def _chain_converged(ctx: Context, url: str, view: dict[str, Any]) -> Verdict:
-    if (why := chain.unconverged(json.dumps(view))) is not None:
-        ctx.note(f'{url}: {why}')
-        return FAIL
-    ctx.note(f'{url}: {" and ".join(chain.APPLYING_JOBS)} converged in one run')
-    return PASS
-
-
-def _chains(ctx: Context) -> Verdict:
-    dispatched = record.as_mapping(ctx.record.fact('dispatched'))
-    url = str(dispatched['url'])
-    if (view := _watched(ctx, int(str(dispatched['id'])), url)) is None:
-        return NO_READING
-    if (verdict := _chain_converged(ctx, url, view)) is not PASS:
-        return verdict
-    merge = str(ctx.record.fact('merge'))
-    read: set[int] = set()
+    Where all that failed is a claim still restoring, the further run comes by
+    itself once every such claim is bound, so those runs end with the claims.
+    After any other failure it comes on the operator's word. Each turn starts
+    by naming the run the last dispatch created, so a step resumed here goes on
+    with that one.
+    """
     while True:
-        pushed = _listed(ctx, 'push')
-        applying = chain.applied(merge, pushed) if pushed is not None else None
-        if applying is None or applying.id in read:
-            ctx.note(f'no run that applies {merge[:12]} is listed yet; `drill rebuild` reads it again')
+        run = _named(ctx)
+        if not isinstance(run, chain.Run):
+            return run
+        _ = ctx.gh('run', 'watch', str(run.id), '--repo', chain.REPOSITORY, '--exit-status', mode=Mode.ATTACHED)
+        viewed = ctx.gh('run', 'view', str(run.id), '--repo', chain.REPOSITORY, '--json', 'attempt,conclusion,jobs')
+        if not isinstance(parsed := _json(ctx, viewed, run.url), dict):
             return NO_READING
-        read.add(applying.id)
-        ctx.record.keep_fact('applied', {'id': applying.id, 'url': applying.url})
-        if (view := _watched(ctx, applying.id, applying.url)) is None:
-            return NO_READING
-        if view.get('conclusion') == chain.CANCELLED:
-            ctx.note(f'{applying.url} was replaced by a later push; reading the run that replaced it')
-            continue
-        return _chain_converged(ctx, applying.url, view)
+        view = cast('dict[str, Any]', parsed)
+        failing = chain.unconverged(view)
+        if not failing:
+            ctx.note(f'{run.url}: {" and ".join(chain.APPLYING_JOBS)} converged in one run')
+            return PASS
+        ctx.note(f'{run.url}: {"; ".join(f"{job} {ended}" for job, ended in failing.items())}')
+        held = _held_claims(ctx, run, view) if failing == {chain.APPS_JOB: 'failure'} else FAIL
+        if held is FAIL:
+            if ctx.answer(f'Once the cause is gone, type `{AGAIN}` to dispatch the chain again:') != AGAIN:
+                return FAIL
+        elif isinstance(held, Verdict):
+            return held
+        elif (bound := _bound(ctx, held)) is not PASS:
+            return bound
+        if (again := _run_workflow(ctx)) is not PASS:
+            return again
+
+
+#: The operator's answer once each database's `fork` is read.
+READ = 'read'
+
+
+def _databases(ctx: Context) -> Verdict:
+    """The operator's reading of how far each database's recovery came."""
+    listed = ctx.kubectl('get', 'scheduledbackup', '-A', '-l', conventions.RETENTION_LABEL, '-o', 'json')
+    if (schedules := _items(ctx, listed, "the databases' backup schedules")) is None:
+        return NO_READING
+    databases = ', '.join(f'{schedule["metadata"]["namespace"]}/{_name(schedule)}' for schedule in schedules)
+    got = ctx.answer(
+        f'For each database ({databases}), read `fork`, as operations.md §3.8 gives it with what the reading means and '
+        f"what follows it. Record each on the run's issue, then type `{READ}`:"
+    )
+    return _verdict(got == READ)
 
 
 def _true(node: dict[str, Any], kind: str) -> bool:
@@ -1300,13 +1335,9 @@ def _gate(ctx: Context) -> Verdict:
     pressure = _no_disk_pressure(ctx, nodes)
     proxy = ctx.kubectl('-n', 'kube-system', 'get', 'daemonset', 'kube-proxy')
     no_proxy = not proxy.ok and 'NotFound' in proxy.err
-    served = _sealing(ctx)
-    answers = not isinstance(served, NoReading) and readings.certificates(served) == 1
-    ctx.note(
-        f'every node Ready: {every}; no kube-proxy DaemonSet: {no_proxy}; the sealing certificate answering: {answers}'
-    )
+    ctx.note(f'every node Ready: {every}; no kube-proxy DaemonSet: {no_proxy}')
     memory = ctx.answer("The homelab host's available memory, read on the host with the worker running:")
-    return _verdict(every and pressure and no_proxy and answers and bool(memory and memory.strip()))
+    return _verdict(every and pressure and no_proxy and bool(memory and memory.strip()))
 
 
 def _stores(ctx: Context) -> Verdict:
@@ -1392,9 +1423,8 @@ def summary(ctx: Context) -> str:
         rows.append(
             f'| {step.key}: {step.title} | {ctx.record.verdict(step.key) or "-"} | {started or "-"} | {ended or "-"} |'
         )
-    for name in ('dispatched', 'applied'):
-        if (url := record.as_mapping(ctx.record.fact(name)).get('url')) is not None:
-            rows.append(f'\nThe {name} run: {url}')
+    if (url := record.as_mapping(ctx.record.fact('dispatched')).get('url')) is not None:
+        rows.append(f'\nThe dispatched run: {url}')
     return '\n'.join(rows)
 
 
@@ -1419,8 +1449,7 @@ def _close(ctx: Context) -> Verdict:
 #: Where the run after an actual loss is designed, which step 0 cannot take.
 LOSS_MODE = 'Aetf/kluster-ops#903'
 
-#: The step whose sitting records each command it finished, and which a
-#: dispatch starts over.
+#: The step a dispatch starts over.
 STEP_9 = '9'
 
 #: The key the pass readings are recorded under, after the steps.
@@ -1434,6 +1463,8 @@ STEPS: tuple[Step, ...] = (
             Part('freeze', _freeze),
             Part('converged', _converged),
             Part('baselines', _take_baselines),
+            Part('sealing', _serves_committed),
+            Part('claims', _restores_itself),
             Part('backup', _backup),
             Part('gateway-health', gateway_health),
             Part('capacity', _capacity),
@@ -1480,21 +1511,23 @@ STEPS: tuple[Step, ...] = (
     ),
     Step(
         '8',
-        '`k8s-base` and `apps` from empty, by a dispatched chain',
-        (Part('refresh', _refresh_cluster_stacks), Part('dispatch', _dispatch)),
+        'the sealing keys, then `k8s-base` and `apps` from empty, by a dispatched chain',
+        (
+            Part('sealing', _restore_key),
+            Part('carry', _carry),
+            Part('refresh', _refresh_cluster_stacks),
+            Part('dispatch', _dispatch),
+        ),
     ),
     Step(
         '9',
-        'the new controller answers, and one pull request seals',
+        'the controller serves the escrowed key, and the chain converges',
         (
             Part('dispatched', _dispatched),
             Part('controller', _controller),
-            Part('certificate', _certificate),
-            Part('carry', _carry),
-            Part('sitting', _sit),
-            Part('copies', _copies),
-            Part('merge', _merge),
-            Part('chains', _chains),
+            Part('sealing', _serves_committed),
+            Part('chain', _chain),
+            Part('databases', _databases),
             Part('gate', _gate),
             Part('stores', _stores),
             Part('history', _history),
