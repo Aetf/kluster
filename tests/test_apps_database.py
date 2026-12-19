@@ -897,16 +897,15 @@ OPERATOR = f'system:serviceaccount:{conventions.CNPG_NAMESPACE}:cloudnative-pg'
 BARE = 'bare'
 
 
-def test_the_control_plane_pins_are_the_images_the_pinned_talos_release_runs() -> None:
-    """Every policy a suite has the API server judge is judged by the one the cluster runs, which the fleet's Talos defaults to."""
-    release = default_images()
+def test_the_etcd_pin_is_the_image_the_pinned_talos_release_runs() -> None:
+    """The server a policy is judged by keeps its state in the `etcd` the cluster runs, whose release is Talos' to choose."""
+    pin = CONTROL_PLANE_PINS['etcd']
+    release = default_images()['etcd']
 
-    for name, pin in CONTROL_PLANE_PINS.items():
-        assert (pin.repository, pin.tag) == (release[name].repository, release[name].tag), (
-            f'{name}: move the pin in CONTROL_PLANE_PINS, in tests/control_plane.py, to '
-            f'{release[name].repository}:{release[name].tag} '
-            'and the digest the registry serves for it'
-        )
+    assert (pin.repository, pin.tag) == (release.repository, release.tag), (
+        f'move the `etcd` entry of CONTROL_PLANE_PINS, in tests/control_plane.py, to '
+        f'{release.repository}:{release.tag} and the digest the registry serves for it'
+    )
 
 
 def definition(name: str) -> dict[str, Any]:

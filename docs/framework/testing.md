@@ -83,14 +83,14 @@ workstation, a case pulls an image that is not local itself, under
 `tests/test_operator_updates.py` holds the tripwire of the layer in
 `components.monitoring.operator_updates`. It runs the VictoriaMetrics
 operator image the cluster runs against the control plane's API server in
-containers (`tests/control_plane.py`), with the Talos release's
-`kube-controller-manager` running the workload controllers beside it, and
-skips and fails as the cases above do. It pulls the server's images, the
-controller manager's and the operator's, each by its digest (§7, item 4),
-the operator's pinned in `tests/pinned_image.py` beside the census. A case
-judges by no elapsed time: it waits until the operator reports the
-resource's generation reconciled, `status.observedGeneration` at the
-generation with `status.updateStatus` at `operational`, which the operator
+containers (`tests/control_plane.py`), with the `kube-controller-manager`
+of the same Kubernetes release running the workload controllers beside
+it, and skips and fails as the cases above do. It pulls the server's
+images, the controller manager's and the operator's, each by its digest
+(§7, item 4), the operator's pinned in `tests/pinned_image.py` beside
+the census. A case judges by no elapsed time: it waits until the
+operator reports the resource's generation reconciled,
+`status.observedGeneration` at the generation with `status.updateStatus` at `operational`, which the operator
 writes once the workload is ready, and the harness's `READY_TIMEOUT` is a
 stop-loss on that wait. Its case of the defect is a workaround's tripwire in
 the sense of §8, "What one release does and the next stops doing is not
@@ -1519,8 +1519,8 @@ that the case removes when it finishes, and reads the release of the
 SDK out of the plugin's Go build information. The release is a fact of
 that one binary, and no file of this repository's carries a copy of it.
 A run with no `pulumi` on `PATH` skips the case, saying so. The module's
-cases that run the pinned Helm and `talosctl` fetch nothing: their chart
-is the case's own, served from `127.0.0.1`.
+cases that run the pinned Helm fetch nothing: their chart is the case's
+own, served from `127.0.0.1`.
 
 `tests/test_targeted_import_engine.py` holds every targeted `up` of the
 bring-up as its runbook writes it, wherever that is

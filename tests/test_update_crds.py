@@ -7,10 +7,10 @@ floor is refused, that the operator version each chart declares is recorded
 and `kubeseal` is the sealed-secrets one, that renovate's managers read the
 block, that the Helm the script renders with is the one `mise.toml` pins and
 that pin the Helm SDK the kubernetes provider embeds, that a chart renders for
-the Kubernetes release the pinned Talos defaults to, and what the script
+the Kubernetes release it is given, the block's pin, and what the script
 leaves behind when it regenerates the SDK. Nothing here reaches the network
 but the provider plugin that one case reads the embedded release out of
-(framework/testing.md §8): the pinned Helm and `talosctl` run against a chart
+(framework/testing.md §8): the pinned Helm runs against a chart
 the case serves from `127.0.0.1`, and a case that would fetch anything else is
 handed a stand-in. That the SDK was generated from the
 bundle is `test_conventions`', beside the other generated SDKs.
@@ -51,7 +51,7 @@ from renovate_text import (
 from tqdm import tqdm
 
 from kluster.lib import Refused, source_files
-from kluster.lib.versions import CHART, MANIFEST, SOURCE, ChartPin, Floor, ProjectFile, Versions, read_project
+from kluster.lib.versions import CHART, MANIFEST, SOURCE, ChartPin, Floor, ProjectFile, Versions
 from kluster.scripts.update_crds import cli, pins, record, sources, values
 from kluster.scripts.update_crds.values import (
     CustomResourceSpec,
@@ -771,12 +771,8 @@ def test_a_source_pin_is_read_by_the_programs_alone(tmp_path: Path, monkeypatch:
     def find_helm() -> Path:
         return tmp_path / 'helm'
 
-    def kube_version(*, talos: str) -> str:
-        return 'v1.99.0'
-
     monkeypatch.setattr(source_files.requests, 'get', get)
     monkeypatch.setattr(sources, 'find_helm', find_helm)
-    monkeypatch.setattr(sources, 'kube_version', kube_version)
     monkeypatch.setattr(sources, 'chart_value_paths', value_paths)
     monkeypatch.setattr(sources, 'chart_app_version', app_version)
     monkeypatch.setattr(sources, 'fetch_source_tree', nothing)
@@ -882,11 +878,11 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
     floors checked against it, before anything is rendered, and is handed back
     by chart; the source tree is fetched at the ref its chart's pin names, the
     manifest through the digest-checked fetch, exactly the charts that render
-    definitions are rendered, each from its pin, and the value paths of every
-    chart pin are read, each from its pin, and handed back by chart.
+    definitions are rendered, each from its pin and for the Kubernetes release
+    the block pins, and the value paths of every chart pin are read, each from its pin, and handed back by chart.
     """
     config = with_version(project_config(), 'versions:chart-cilium', '9.9.9')
-    project = ProjectFile(config)
+    project = ProjectFile(config | {'versions:kubernetes': 'v1.35.9'})
     versions = Versions(project)
     calls: list[str] = []
     helm = tmp_path / 'helm'
@@ -914,14 +910,7 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
     def find_helm() -> Path:
         return helm
 
-    asked_for: list[str] = []
-
-    def kube_version(*, talos: str) -> str:
-        asked_for.append(talos)
-        return 'v1.99.0'
-
     monkeypatch.setattr(sources, 'find_helm', find_helm)
-    monkeypatch.setattr(sources, 'kube_version', kube_version)
     monkeypatch.setattr(sources, 'chart_value_paths', value_paths)
     monkeypatch.setattr(sources, 'chart_app_version', app_version)
     monkeypatch.setattr(sources, 'fetch_source_tree', tree)
@@ -932,7 +921,6 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
 
     charts = [versions.chart[name] for name in project.names(CHART)]
     read = record.read_charts(project)
-    assert asked_for == [versions.talos]
     assert calls[: len(read)] == [f'app-version {name}' for name in read]
     assert declared == {name: f'99.0.{position}' for position, name in enumerate(read, start=1)}
     assert 'tree cilium/cilium@v9.9.9' in calls
@@ -940,7 +928,7 @@ def test_a_run_reads_every_source_from_the_pins(tmp_path: Path, monkeypatch: pyt
         f'manifest {versions.manifest[name]}' for name in project.names(MANIFEST)
     ]
     assert [call for call in calls if call.startswith('render')] == [
-        f'render {chart.name} {chart.version} for v1.99.0' for chart in charts if chart.definitions
+        f'render {chart.name} {chart.version} for v1.35.9' for chart in charts if chart.definitions
     ]
     assert [call for call in calls if call.startswith('values')] == [
         f'values {chart.name} {chart.version}' for chart in charts
@@ -1497,22 +1485,6 @@ def probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[ChartPin
         yield ChartPin(name='probe', repository=repository, version='0.1.0', digest=None, definitions=True)
 
 
-def talosctl_naming(directory: Path, monkeypatch: pytest.MonkeyPatch, *, release: str, images: str) -> None:
-    """A `talosctl` in `directory`, ahead of the rest of `PATH`, of the Talos `release`, that lists `images` by default."""
-    directory.mkdir()
-    talosctl = directory / sources.TALOSCTL
-    _ = talosctl.write_text(
-        f'#!/bin/sh\nif [ "$1" = version ]; then printf \'Client:\\nTalos %s\\n\' {release}; exit 0; fi\n'
-        f"cat <<'EOF'\n{images}EOF\n"
-    )
-    talosctl.chmod(0o755)
-    monkeypatch.setenv('PATH', f'{directory}{os.pathsep}{os.environ["PATH"]}')
-
-
-#: The Talos release the stand-in cases name as the fleet's.
-FLEET = 'v1.13.9'
-
-
 def rendered_for(helm: Path, pin: ChartPin, workdir: Path, kube_version: str) -> str:
     """The release `PROBE_CHART`'s one definition says it was rendered for."""
     (crd,) = sources.select_crds([sources.render_chart(helm, pin, workdir=workdir, kube_version=kube_version)])
@@ -1528,64 +1500,11 @@ def test_the_pinned_helm_pulls_a_chart_and_reads_it(probe: ChartPin, tmp_path: P
     assert sources.chart_value_paths(helm, probe, workdir=tmp_path / 'values').accepts(('widgets', 'enabled'))
 
 
-def test_a_chart_renders_for_the_release_talosctl_names(
-    probe: ChartPin, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The release is `talosctl`'s and nobody else's: a stand-in naming another is the one the chart sees.
-
-    Rendered with no release named, the chart sees the one the Helm binary was
-    built with, which is no cluster's.
-    """
+def test_a_chart_renders_for_the_release_it_is_given(probe: ChartPin, tmp_path: Path) -> None:
+    """With no release named, a chart sees the one the Helm binary was built with, which is no cluster's."""
     _ = pinned_tools.located(sources.HELM)
-    helm = sources.find_helm()
-    talosctl_naming(
-        tmp_path / 'bin',
-        monkeypatch,
-        release=FLEET,
-        images='registry.k8s.io/etcd:v3.6.0\nregistry.k8s.io/kube-apiserver:v1.31.7\n',
-    )
 
-    kube_version = sources.kube_version(talos=FLEET)
-
-    assert kube_version == 'v1.31.7'
-    assert rendered_for(helm, probe, tmp_path / 'render', kube_version) == 'rendered for v1.31.7'
-
-
-def test_a_chart_renders_for_the_release_the_pinned_talos_defaults_to(probe: ChartPin, tmp_path: Path) -> None:
-    """The pinned `talosctl`'s listing names a release, and the pinned Helm renders a floored chart for it."""
-    _ = pinned_tools.located(sources.HELM)
-    _ = pinned_tools.located(sources.TALOSCTL)
-
-    kube_version = sources.kube_version(talos=Versions(read_project(ROOT / 'Pulumi.yaml')).talos)
-
-    assert rendered_for(sources.find_helm(), probe, tmp_path / 'render', kube_version) == f'rendered for {kube_version}'
-
-
-def test_a_listing_without_the_api_server_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    talosctl_naming(tmp_path / 'bin', monkeypatch, release=FLEET, images='registry.k8s.io/etcd:v3.6.0\n')
-
-    with pytest.raises(Refused):
-        _ = sources.kube_version(talos=FLEET)
-
-
-def test_kube_version_refuses_another_talos_release(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A host's own `talosctl`, found on `PATH` by a run outside `mise x`, names its own release's Kubernetes."""
-    talosctl_naming(
-        tmp_path / 'bin',
-        monkeypatch,
-        release='v1.12.0',
-        images='registry.k8s.io/kube-apiserver:v1.35.0\n',
-    )
-
-    with pytest.raises(Refused):
-        _ = sources.kube_version(talos=FLEET)
-
-
-def test_a_path_without_talosctl_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('PATH', str(tmp_path))
-
-    with pytest.raises(Refused):
-        _ = sources.kube_version(talos=FLEET)
+    assert rendered_for(sources.find_helm(), probe, tmp_path / 'render', 'v1.31.7') == 'rendered for v1.31.7'
 
 
 def test_the_cilium_chart_travels_alone() -> None:

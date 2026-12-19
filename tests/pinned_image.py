@@ -4,7 +4,8 @@ A pin is the one `Pulumi.yaml` holds (`pinned`) where the deployment pulls
 the image, so a move of the pin moves what the suite runs with it. An image
 nothing deploys is pinned in the helper module the suites that run it share,
 beside what keeps the pin on the fleet's: today the control plane's, in
-`tests/control_plane.py`, held to the Talos release's listing. An image the
+`tests/control_plane.py`, the Kubernetes components' at the release
+`versions:kubernetes` pins and `etcd`'s held to the Talos release's listing. An image the
 deployment pulls through a chart's default, with no pin of its own in
 `Pulumi.yaml`, is pinned here, beside the census: today the VictoriaMetrics
 operator's (`VICTORIA_METRICS_OPERATOR`), which

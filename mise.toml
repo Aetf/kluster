@@ -146,9 +146,9 @@ jj = "0.47.1"
 # the document, with its warnings made errors. A node applying the document
 # also checks it against its own running state, which no document alone can
 # answer and this does not reach. The suite also reads, from `images default`,
-# the Kubernetes release the pinned Talos defaults to, whose minor the kubectl
-# pin below is held to. It is also the client the runbooks read and steer the
-# nodes with, through `mise x`. This version is the fleet's release,
+# the `etcd` the pinned Talos runs, and the Kubernetes release it defaults to,
+# which bounds `versions:kubernetes` in Pulumi.yaml. It is also the client the
+# runbooks read and steer the nodes with, through `mise x`. This version is the fleet's release,
 # `versions:talos` in Pulumi.yaml, so the verdict is the pinned release's own,
 # and a runbook's client speaks the nodes' release -- a test holds the two
 # equal, and one renovate rule moves both.
@@ -195,12 +195,12 @@ doggo = "1.4.2"
 gh = "2.104.0"
 # kubectl is the client a runbook reads and steers the cluster with, under the
 # kubeconfig `physical`'s outputs carry. kubectl is supported within one
-# minor of the API server, so its minor is the one of the Kubernetes the
-# pinned Talos release defaults to, which the cluster runs (operations.md §1,
-# the Kubernetes version row): v1.36 under Talos v1.13. A test holds the two
-# minors equal, and an `allowedVersions` bound in `renovate.json5` keeps
-# renovate on that line, so a Talos release that defaults to another minor
-# moves this pin and the bound in its own pull request. The runbooks' reads of
+# minor of the API server, so its minor is the one of the Kubernetes release
+# the cluster runs, `versions:kubernetes` in Pulumi.yaml (operations.md §1,
+# the Kubernetes version row). A test holds the two minors equal, and an
+# `allowedVersions` bound in `renovate.json5` keeps renovate on that line, so
+# the pull request that moves the Kubernetes pin onto another minor moves
+# this pin and the bound. The runbooks' reads of
 # the legacy cluster run this client too, outside that window by the
 # operator's ruling, until the legacy cluster retires (kluster-ops#79). Its
 # releases are static binaries, from the Kubernetes project's own download
@@ -225,7 +225,7 @@ cmctl = "2.6.2"
 # Kubernetes release a chart renders for is the other half of what it sees,
 # and no Helm release carries that one: `update_crds` hands `helm template`
 # the release the cluster runs, with `--kube-version`
-# (`update_crds.sources.kube_version`). A test reads the `dep` line out of the
+# (`versions:kubernetes`). A test reads the `dep` line out of the
 # plugin and holds this pin equal to it. Renovate leaves the pin alone (its rule
 # in `renovate.json5`): it moves by hand, with `mise lock helm`, in the pull
 # request that bumps `pulumi-kubernetes` to a release embedding another Helm,

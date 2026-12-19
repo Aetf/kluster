@@ -1,10 +1,9 @@
 """The clients a hand reading of the cluster runs stay on the cluster's lines.
 
 `kubectl` is supported within one minor of the API server it talks to, and
-the cluster runs the Kubernetes the pinned Talos release defaults to, which
-`talosctl images default` reads off the release itself, with no network. So
-the `kubectl` pin's minor is that one: a Talos bump onto a release that
-defaults to another minor is red here until its pull request moves the pin.
+the cluster runs the Kubernetes release `versions:kubernetes` pins. So the
+`kubectl` pin's minor is that one: a move of the Kubernetes pin onto another
+minor is red here until its pull request moves the `kubectl` pin.
 
 Renovate offers each such client only releases on its pin's line: a rule in
 `renovate.json5` names the client and carries an `allowedVersions` that
@@ -26,7 +25,8 @@ from typing import Any
 
 import pytest
 from renovate_text import allowed_versions, next_line, renovate_config
-from talos_images import default_images
+
+from kluster.lib.versions import Versions, read_project
 
 ROOT = Path(__file__).parent.parent
 
@@ -59,9 +59,9 @@ def bound(key: str) -> re.Pattern[str]:
     return named[0]
 
 
-def test_kubectl_is_on_the_minor_the_pinned_talos_release_defaults_to() -> None:
-    release = default_images()['kube-apiserver'].tag
-    assert minor(str(pins()[KUBECTL])) == minor(release), f'the pinned Talos release defaults to Kubernetes {release}'
+def test_kubectl_is_on_the_minor_of_the_pinned_kubernetes_release() -> None:
+    release = Versions(read_project(ROOT / 'Pulumi.yaml')).kubernetes
+    assert minor(str(pins()[KUBECTL])) == minor(release), f'versions:kubernetes is {release}'
 
 
 @pytest.mark.parametrize('key', CLIENTS)
