@@ -16,8 +16,11 @@ provider mints — the Pulumi stack passphrase, `physical`'s own
 passphrase, which only that stack's CI Environments hold, the operator
 passphrase that encrypts the stacks no CI job runs, the state-backend CA key, the
 identities the state-backend's database dumps are encrypted to, the
-private key of each single-purpose GitHub App, and Authelia's storage encryption key, `authelia/storage-key`,
-without which no backup of Authelia's database opens. A database opens
+private key of each single-purpose GitHub App, the model gates' Claude
+Console API key, the sealed-secrets controller's sealing key,
+`sealing/key`, which opens every Secret `credentials` seals, and
+Authelia's storage encryption key, `authelia/storage-key`, without which
+no backup of Authelia's database opens. A database opens
 only with the generation it was encrypted under, so a new generation,
 drawn by `credentials derived authelia-storage-key generate`, serves
 only an Authelia with no database yet.
@@ -32,10 +35,13 @@ would store a secret whose loss costs nothing.
 
 Most credentials here are **random at creation**, and the file below one
 is written in the same act that mints it — so no command can hand out a
-generated secret the escrow does not carry. The rest are created in a
-provider console that publishes no API for creating one, and are filed
-exactly as they arrive; the command that files one first compares against
-what is already here, so recording a key twice adds no generation.
+generated secret the escrow does not carry. The rest existed before they
+were filed, and are filed exactly as they stand: a key created in a
+provider console that publishes no API for creating one, or a value in
+use before the escrow held it, as generation 1 of `sealing/key` is, which
+the cluster's controller drew. A console key and a sealing key are first
+compared against what is already here, so filing one twice adds no
+generation.
 
 **Nothing is written here that the offline key in hand cannot open.**
 Every command that files a generation derives that key's recipient and
