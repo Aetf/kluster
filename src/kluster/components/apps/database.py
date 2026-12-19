@@ -5,11 +5,14 @@ One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
 -   **The `Cluster`**, `instances: 1` and no standby: a second instance would
     cost the database's whole memory request again and add a writer to the
     boot volume's cap wherever it lands, and the restore drill covers the loss
-    of the node (rfc-008 §4.3). Its data is a claim the operator makes under
-    `local-path`, and its instance states the constraints it is handed, which
-    is how a database follows its application's
-    (`kluster.lib.k8s.Constraints`), with its claim's hold composed in: the
-    claim keeps the instance to its node, so it runs at the held priority. The
+    of the node (rfc-008 §4.3). Its data is a claim the operator makes of
+    `local`, which holds its WAL too, and its instance states the constraints
+    it is handed, which is how a database follows its application's
+    (`kluster.lib.k8s.Constraints`), with two composed in: **the
+    architecture its data directory is written on** (`architecture`), since
+    PostgreSQL reads a data directory or an archive on no other
+    (declarative/workloads.md §4) and a claim of `local` binds on any node;
+    and its claim's hold, which keeps the instance to its node once bound. The
     instance writes in the blockio class `conventions.ETCD_DISK_WRITER`,
     through the `Cluster`'s `inheritedMetadata`, which caps what it writes to
     the disk etcd shares where its node is a control plane (cluster/nodes.md
@@ -28,14 +31,19 @@ One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
     class (`components.monitoring.custom_resources`), so a base backup older
     than the class allows raises `BackupStale`. The plugin's
     sidecar in each instance and each recovery is held to
-    `SIDECAR_RESOURCES`. **The server name is the database's name**: barman
-    archives a new cluster only into a server's path that lists no archive,
-    so a land retried after a revert archives there once its rollback has
-    hidden the first land's (rfc-008 §3.6, cluster/storage.md §5).
--   **Its bootstrap**: an empty database, or **a recovery, once, from a named
-    object store** (`Recovery`), the legacy store with its ported credential,
-    after which it archives to the bucket like any other. The legacy store is
-    read by nothing after that.
+    `SIDECAR_RESOURCES`. **The server name is the database's name**, at every
+    origin.
+-   **Its bootstrap, by its origin** (`Origin`): what the database starts
+    from each time its `Cluster` is made. `Empty` is a land from nothing;
+    `LegacyStore` a migrated database's land, a recovery from the legacy
+    store with its ported credential; `OwnArchive` a recovery from the
+    archive above, the form a database stands in from its first completed
+    base backup on. CloudNativePG reads the bootstrap only as it makes the
+    database, so a changed origin leaves a running one as it is. barman
+    archives a new cluster only into a server's path that lists no archive:
+    both origins of a land keep that check, so a land retried after a revert
+    archives there once its rollback has hidden the first land's (rfc-008
+    §3.6, cluster/storage.md §5), and `OwnArchive` alone skips it.
 -   **Its restore drill**: a CronJob that recovers a throwaway cluster from
     the newest backup in the bucket, checks that it has left recovery and
     that its rows and extensions are there, and deletes it, monthly
@@ -98,6 +106,7 @@ from kluster.conventions.sealed import SealingScope
 from kluster.lib import templates
 from kluster.lib.k8s import (
     ApiClients,
+    Architecture,
     Ciphertext,
     Constraints,
     Cpu,
@@ -108,6 +117,7 @@ from kluster.lib.k8s import (
     Resources,
     SecretTemplate,
     Start,
+    on_architecture,
     restricted_container,
     restricted_pod,
     sealed_secret,
@@ -127,7 +137,10 @@ __all__ = (
     'STATUS_PORT',
     'DatabaseRefused',
     'Drill',
-    'Recovery',
+    'Empty',
+    'LegacyStore',
+    'Origin',
+    'OwnArchive',
     'Refusal',
     'barman_schedule',
     'database',
@@ -247,10 +260,10 @@ _LAST_APPLIED = 'kubectl.kubernetes.io/last-applied-configuration'
 #: v1.30.0).
 _TOLERATED: Mapping[str, tuple[str, ...]] = {'annotations': (_LAST_APPLIED,)}
 
-#: The name the drill's recovered cluster gives the store it recovers from.
-_DRILL_SOURCE = 'backup'
+#: The name a cluster that recovers from the database's own archive gives it.
+_ARCHIVE_SOURCE = 'backup'
 #: The name a migrated database gives the store it recovers from.
-_RECOVERY_SOURCE = 'legacy'
+_LEGACY_SOURCE = 'legacy'
 
 #: The key the bucket's Secret carries beside the writer key's halves: the
 #: account's region, which the archiver signs its requests for.
@@ -302,11 +315,10 @@ SIDECAR_RESOURCES = Resources(
             ),
         ),
         note=(
-            'the reading is the sidecar of the instance in the `splitpro` namespace, whose claim keeps it to the '
-            "worker. A claim made afresh binds where an instance is next placed, as the drill's recovered "
-            "instance's does on each run, which may be a control plane, where no reading covers its CPU and its "
-            "250m limit is an eighth of the two cores. No reading covers a recovery's, which fetches the WAL it "
-            'replays through the sidecar'
+            'the reading is the sidecar of the instance in the `splitpro` namespace, whose architecture keeps it to '
+            "the worker. No reading covers a control plane, where an `arm64` database's instance would run, and "
+            'where the 250m limit is an eighth of the two cores; nor a recovery, which fetches the WAL it replays '
+            'through the sidecar'
         ),
     ),
 )
@@ -376,12 +388,23 @@ def recovery_window(retention: conventions.RetentionClass) -> str:
 
 
 @dataclass(frozen=True, kw_only=True)
-class Recovery:
-    """The object store a migrated database recovers from once, at its land, and the credential that reads it.
+class Empty:
+    """A database that starts from nothing: `initdb`, with the application's database and its owner."""
+
+    application_sql: Sequence[str] = ()
+    """What `initdb` runs in the application's database, as the superuser."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class LegacyStore:
+    """A migrated database's land: it recovers from the store its legacy cluster archives to, until its cut.
 
     The legacy databases archive to Google Cloud Storage, one bucket each, so
     the store is a `gs://` path and its credential a Google service account's
-    key, the legacy Secret's ciphertext ported as it is.
+    key, the legacy Secret's ciphertext ported as it is. Made again once it
+    has an archive of its own, the database refuses to start rather than go
+    back to the legacy store's last day: the recovery runs barman's check for
+    an empty archive first.
     """
 
     destination_path: str
@@ -392,6 +415,30 @@ class Recovery:
     """The data key the legacy Secret holds the service account's key under."""
     ciphertext: pulumi.Input[str]
     """The ported ciphertext of that key."""
+
+    def __post_init__(self) -> None:
+        if not self.destination_path.startswith('gs://'):
+            raise DatabaseRefused(
+                Refusal.STORE,
+                f'the legacy store of {self.server_name!r} is read with a Google credential, which reads a `gs://` store, '
+                f'not {self.destination_path!r}',
+            )
+
+
+@dataclass(frozen=True, kw_only=True)
+class OwnArchive:
+    """A database that recovers from the archive it writes: the standing form, from its first completed base backup on.
+
+    Over an archive that holds no base backup the recovery fails and the
+    database never starts, so nothing empty is served in its place. A
+    recovery the store fails partway starts with less than the archive
+    holds and reports nothing, so how far it came is read
+    (cluster/storage.md §5).
+    """
+
+
+#: What a database starts from each time its `Cluster` is made.
+type Origin = Empty | LegacyStore | OwnArchive
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -413,24 +460,25 @@ def database(
     namespace: str,
     image: ImagePin,
     dbname: str,
+    origin: Origin,
+    architecture: Architecture,
     resources: Resources,
     constraints: Constraints,
     writer_key: Ciphertext,
     drill: Drill,
     drill_image: ImagePin,
-    recovery: Recovery | None = None,
     shared_preload_libraries: Sequence[str] = (),
     parameters: Mapping[str, str] | None = None,
-    post_init_application_sql: Sequence[str] = (),
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
-    """One database instance, archived to the backup bucket by its class, recovered once where it migrates, and drilled.
+    """One database instance, started from its origin, archived to the backup bucket by its class, and drilled.
 
     :param resource_name: The logical name, which carries the declaring
         component's name.
     :param name: The `Cluster`'s name, which its Services, its archive's
         server name and every object beside it are derived from.
-    :param size: The instance's claim, in GiB.
+    :param size: The instance's claim, in GiB, which holds its data and its
+        WAL.
     :param retention: The retention class its base backups are scheduled
         and kept by (`barman_schedule`, `recovery_window`).
     :param namespace: The application's namespace, which the archive's path
@@ -440,11 +488,16 @@ def database(
     :param image: The operand, the image every instance runs, the drill's
         recovered one included.
     :param dbname: The application's database, and its owner.
+    :param origin: What the database starts from when its `Cluster` is made.
+    :param architecture: The architecture its data directory is written on,
+        for the database's life: the nodes the instance and the drill's
+        recovered instance are held to.
     :param resources: The instance's requests and limits, which the drill's
         recovered instance takes too.
     :param constraints: The application's constraints on the nodes the
         instance, the drill's recovered instance and the drill's pod run on;
-        the instances compose their claim's hold into them.
+        both instances compose the architecture into them, and the
+        database's its claim's hold.
     :param writer_key: The ciphertext of the namespace's sealed writer key of
         the barman family, as the program read it
         (`kluster.lib.k8s.sealed_ciphertext` over
@@ -453,20 +506,14 @@ def database(
     :param drill: What the restore drill checks once the database recovered.
     :param drill_image: The image the drill runs in, whose `python3` runs its
         script and whose `kubectl` it calls.
-    :param recovery: The store a migrated database recovers from at its land;
-        `None` initializes an empty database.
     :param shared_preload_libraries: The libraries every instance preloads,
         which its extensions need.
     :param parameters: PostgreSQL's settings beside the operator's own.
-    :param post_init_application_sql: What `initdb` runs in the application's
-        database as the superuser, on an empty database alone.
     """
     if size < 1:
         raise DatabaseRefused(
             Refusal.SIZE, f'{resource_name}: a database is at least 1 GiB, and {name!r} asks for {size}'
         )
-    if recovery is not None:
-        _check_recovery(resource_name, name, recovery)
     for identifier in (drill.table, *drill.extensions):
         if not _IDENTIFIER.fullmatch(identifier):
             raise DatabaseRefused(
@@ -478,27 +525,30 @@ def database(
         image=str(image),
         size=size,
         resources=resources,
-        constraints=constraints,
+        constraints=constraints
+        & on_architecture(
+            architecture, f'the data directory of {name!r} is written on {architecture}, which reads it alone'
+        ),
         labels=labels,
         shared_preload_libraries=tuple(shared_preload_libraries),
         parameters=dict(parameters or {}),
     )
     job = drill_job(namespace, name)
-    manifest = _drill_manifest(name, instance, dbname=dbname, namespace=namespace)
+    manifest = _drill_manifest(
+        name, instance, dbname=dbname, namespace=namespace, priority_class_name=constraints.priority_class_name
+    )
     admitted = _drill_parameters(resource_name, manifest, account=f'{_SERVICE_ACCOUNT_USER}{namespace}:{job.cronjob}')
 
     credential = _credential(resource_name, name, namespace=namespace, writer_key=writer_key, opts=opts)
     store = _store(resource_name, name, retention, namespace=namespace, opts=opts)
-    recovered = (
-        _recovery_store(resource_name, name, recovery, namespace=namespace, opts=opts) if recovery is not None else None
-    )
+    start = _start(resource_name, name, origin, dbname=dbname, namespace=namespace, opts=opts)
     # The instance's claim keeps it to the node it is bound on; the drill's
     # recovered instance has a fresh claim each run, which keeps it nowhere.
-    held = constraints & claim_hold(f"the instance's claim of {name!r}", conventions.SC_LOCAL_PATH, backed=False)
+    held = instance.constraints & claim_hold(f"the instance's claim of {name!r}", conventions.SC_LOCAL, backed=False)
     rendered = resources.rendered()
     cluster = crds.postgresql.v1.Cluster(
         resource_name,
-        metadata=k8s.meta.v1.ObjectMetaArgs(name=name, namespace=namespace),
+        metadata=k8s.meta.v1.ObjectMetaArgs(name=name, namespace=namespace, annotations=start.annotations),
         spec=crds.postgresql.v1.ClusterSpecArgs(
             instances=1,
             # No disruption budget: over one instance it refuses every
@@ -506,28 +556,18 @@ def database(
             # nothing the archive does not.
             enable_pdb=False,
             image_name=instance.image,
-            storage=crds.postgresql.v1.ClusterSpecStorageArgs(
-                storage_class=conventions.SC_LOCAL_PATH, size=f'{size}Gi'
-            ),
+            storage=crds.postgresql.v1.ClusterSpecStorageArgs(storage_class=conventions.SC_LOCAL, size=f'{size}Gi'),
             resources=crds.postgresql.v1.ClusterSpecResourcesArgs(
                 requests=rendered['requests'], limits=rendered['limits']
             ),
             affinity=_as_given(_affinity(held)),
             priority_class_name=held.priority_class_name,
             inherited_metadata=crds.postgresql.v1.ClusterSpecInheritedMetadataArgs(
-                labels=labels, annotations=dict(writer_annotations(conventions.SC_LOCAL_PATH))
+                labels=labels, annotations=dict(writer_annotations(conventions.SC_LOCAL))
             ),
             postgresql=_postgresql(instance),
-            bootstrap=_bootstrap(
-                dbname,
-                recovery=recovery,
-                post_init_application_sql=post_init_application_sql,
-            ),
-            external_clusters=(
-                [_external(_RECOVERY_SOURCE, f'{name}-recovery', recovery.server_name)]
-                if recovery is not None
-                else None
-            ),
+            bootstrap=start.bootstrap,
+            external_clusters=None if start.source is None else [_as_given(start.source)],
             plugins=[
                 crds.postgresql.v1.ClusterSpecPluginsArgs(
                     name=PLUGIN,
@@ -540,7 +580,7 @@ def database(
             opts,
             # Protected, as every data-bearing resource is (storage.md §3.3):
             # its claim goes with it, under a class that reclaims `Delete`.
-            pulumi.ResourceOptions(protect=True, depends_on=[credential, store, *(recovered or ())]),
+            pulumi.ResourceOptions(protect=True, depends_on=[credential, store, *start.behind]),
         ),
     )
     _ = crds.postgresql.v1.ScheduledBackup(
@@ -590,7 +630,7 @@ class _Instance:
     size: int
     resources: Resources
     constraints: Constraints
-    """The application's constraints, which both instances state; the database's composes its claim's hold in."""
+    """The application's constraints and the database's architecture, which both instances state; the database's composes its claim's hold in."""
     labels: Mapping[str, str]
     shared_preload_libraries: tuple[str, ...]
     parameters: Mapping[str, str]
@@ -620,36 +660,75 @@ def _postgresql(instance: _Instance) -> crds.postgresql.v1.ClusterSpecPostgresql
     )
 
 
-def _bootstrap(
-    dbname: str,
+@dataclass(frozen=True, kw_only=True)
+class _Start:
+    """What a database's origin gives its `Cluster`."""
+
+    bootstrap: crds.postgresql.v1.ClusterSpecBootstrapArgs
+    source: Mapping[str, Any] | None = None
+    """The external cluster the bootstrap recovers from (`_external`)."""
+    annotations: Mapping[str, str] | None = None
+    behind: Sequence[pulumi.Resource] = ()
+    """What the origin declares beside the `Cluster`, which waits for it."""
+
+
+def _start(
+    resource_name: str,
+    name: str,
+    origin: Origin,
     *,
-    recovery: Recovery | None,
-    post_init_application_sql: Sequence[str],
-) -> crds.postgresql.v1.ClusterSpecBootstrapArgs:
-    """An empty database, or a recovery from the store a migrated one is handed."""
-    if recovery is not None:
-        return crds.postgresql.v1.ClusterSpecBootstrapArgs(
-            recovery=crds.postgresql.v1.ClusterSpecBootstrapRecoveryArgs(
-                source=_RECOVERY_SOURCE, database=dbname, owner=dbname
+    dbname: str,
+    namespace: str,
+    opts: pulumi.ResourceOptions | None,
+) -> _Start:
+    b = crds.postgresql.v1
+
+    def recovery(source: str) -> crds.postgresql.v1.ClusterSpecBootstrapArgs:
+        return b.ClusterSpecBootstrapArgs(
+            recovery=b.ClusterSpecBootstrapRecoveryArgs(source=source, database=dbname, owner=dbname)
+        )
+
+    match origin:
+        case Empty():
+            return _Start(
+                bootstrap=b.ClusterSpecBootstrapArgs(
+                    initdb=b.ClusterSpecBootstrapInitdbArgs(
+                        database=dbname,
+                        owner=dbname,
+                        post_init_application_sql=list(origin.application_sql) or None,
+                    )
+                )
             )
-        )
-    return crds.postgresql.v1.ClusterSpecBootstrapArgs(
-        initdb=crds.postgresql.v1.ClusterSpecBootstrapInitdbArgs(
-            database=dbname,
-            owner=dbname,
-            post_init_application_sql=list(post_init_application_sql) or None,
-        )
-    )
+        case LegacyStore():
+            store = f'{name}-recovery'
+            return _Start(
+                bootstrap=recovery(_LEGACY_SOURCE),
+                source=_external(_LEGACY_SOURCE, store, origin.server_name),
+                behind=_legacy_store(resource_name, store, origin, namespace=namespace, opts=opts),
+            )
+        case OwnArchive():
+            return _Start(
+                bootstrap=recovery(_ARCHIVE_SOURCE),
+                source=_own_archive(name),
+                # "the operator disables the check that ensures that the WAL
+                # archive is empty before writing data" (CloudNativePG's
+                # `docs/src/labels_annotations.md`, at v1.30.0). The archive
+                # it recovers from is the one it goes on writing, which is
+                # never empty, so the check would refuse every recovery. A
+                # land keeps it: an archive already at its path is another
+                # database's history, which its own would mix with.
+                annotations={'cnpg.io/skipEmptyWalArchiveCheck': 'enabled'},
+            )
 
 
-def _external(source: str, store: str, server: str) -> crds.postgresql.v1.ClusterSpecExternalClustersArgs:
-    """A store a cluster recovers from, through the plugin, by its `ObjectStore` and the server name in it."""
-    return crds.postgresql.v1.ClusterSpecExternalClustersArgs(
-        name=source,
-        plugin=crds.postgresql.v1.ClusterSpecExternalClustersPluginArgs(
-            name=PLUGIN, parameters={'barmanObjectName': store, 'serverName': server}
-        ),
-    )
+def _external(source: str, store: str, server: str) -> dict[str, Any]:
+    """A store a cluster recovers from, through the plugin, by its `ObjectStore` and the server name in it, as JSON."""
+    return {'name': source, 'plugin': {'name': PLUGIN, 'parameters': {'barmanObjectName': store, 'serverName': server}}}
+
+
+def _own_archive(name: str) -> dict[str, Any]:
+    """The database's own archive, as a cluster recovers from it: the database made again, and its drill's."""
+    return _external(_ARCHIVE_SOURCE, _store_name(name), name)
 
 
 def _store_name(name: str) -> str:
@@ -747,32 +826,21 @@ def _store(
     )
 
 
-def _check_recovery(resource_name: str, name: str, recovery: Recovery) -> None:
-    """Refuse a store the credential cannot read."""
-    if not recovery.destination_path.startswith('gs://'):
-        raise DatabaseRefused(
-            Refusal.STORE,
-            f'{resource_name}: {name!r} recovers with a Google credential, which reads a `gs://` store, '
-            f'not {recovery.destination_path!r}',
-        )
-
-
-def _recovery_store(
+def _legacy_store(
     resource_name: str,
-    name: str,
-    recovery: Recovery,
+    store: str,
+    legacy: LegacyStore,
     *,
     namespace: str,
     opts: pulumi.ResourceOptions | None,
 ) -> tuple[crds.bitnami.v1alpha1.SealedSecret, crds.barmancloud.v1.ObjectStore]:
-    """The legacy store, read once at the land, and its ported credential, which opens under any name in the namespace."""
+    """The legacy store, under the name `store`, and its ported credential, which opens under any name in the namespace."""
     b = crds.barmancloud.v1
-    store = f'{name}-recovery'
     credential = sealed_secret(
         f'{resource_name}-recovery',
         name=store,
         namespace=namespace,
-        encrypted_data={recovery.key: recovery.ciphertext},
+        encrypted_data={legacy.key: legacy.ciphertext},
         opts=opts,
     )
     source = b.ObjectStore(
@@ -780,10 +848,10 @@ def _recovery_store(
         metadata=k8s.meta.v1.ObjectMetaArgs(name=store, namespace=namespace),
         spec=b.ObjectStoreSpecArgs(
             configuration=b.ObjectStoreSpecConfigurationArgs(
-                destination_path=recovery.destination_path,
+                destination_path=legacy.destination_path,
                 google_credentials=b.ObjectStoreSpecConfigurationGoogleCredentialsArgs(
                     application_credentials=_secret_ref(
-                        b.ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsArgs, store, recovery.key
+                        b.ObjectStoreSpecConfigurationGoogleCredentialsApplicationCredentialsArgs, store, legacy.key
                     )
                 ),
             ),
@@ -836,19 +904,22 @@ def _drill_name(name: str) -> str:
     return f'{name}-drill'
 
 
-def _drill_manifest(name: str, instance: _Instance, *, dbname: str, namespace: str) -> dict[str, Any]:
+def _drill_manifest(
+    name: str, instance: _Instance, *, dbname: str, namespace: str, priority_class_name: str | None
+) -> dict[str, Any]:
     """The drill's recovered cluster: the database's instance, recovering from its archive, archiving nowhere.
 
     It recovers from the store the database archives to, under the
     database's server name, and has no WAL archiver: one would archive into
     an archive of its own, and a recovered cluster archiving under the
-    database's server name would write over the database's. Its claim is
-    under `local-path`, as the database's is: a class that reclaims `Delete`,
-    which a drill's claim needs, since it is removed with the recovered
-    cluster each run. On `local-path` it writes in
-    `conventions.ETCD_DISK_WRITER`. It states the application's constraints
-    and no hold: its claim is made fresh for each run, so nothing keeps it to
-    a node, and at the held priority a drill would preempt a serving pod.
+    database's server name would write over the database's. So it skips no
+    check for an empty archive either. Its claim is of `local`, as the
+    database's is: a class that reclaims `Delete`, which a drill's claim
+    needs, since it is removed with the recovered cluster each run. It is held
+    to the nodes the database's instance is, the architecture's included, and
+    its priority is the application's constraints' alone
+    (`priority_class_name`): at the held priority for its architecture, a
+    drill would preempt a serving pod.
     """
     postgresql = {
         **(
@@ -868,29 +939,17 @@ def _drill_manifest(name: str, instance: _Instance, *, dbname: str, namespace: s
             # instance it would hang a drain of the node for the whole run.
             'enablePDB': False,
             'imageName': instance.image,
-            'storage': {'storageClass': conventions.SC_LOCAL_PATH, 'size': f'{instance.size}Gi'},
+            'storage': {'storageClass': conventions.SC_LOCAL, 'size': f'{instance.size}Gi'},
             'resources': instance.resources.rendered(),
             **({'affinity': affinity} if (affinity := _affinity(instance.constraints)) is not None else {}),
-            **(
-                {'priorityClassName': instance.constraints.priority_class_name}
-                if instance.constraints.priority_class_name is not None
-                else {}
-            ),
+            **({'priorityClassName': priority_class_name} if priority_class_name is not None else {}),
             'inheritedMetadata': {
                 'labels': dict(instance.labels),
-                'annotations': dict(writer_annotations(conventions.SC_LOCAL_PATH)),
+                'annotations': dict(writer_annotations(conventions.SC_LOCAL)),
             },
             **({'postgresql': postgresql} if postgresql else {}),
-            'bootstrap': {'recovery': {'source': _DRILL_SOURCE, 'database': dbname, 'owner': dbname}},
-            'externalClusters': [
-                {
-                    'name': _DRILL_SOURCE,
-                    'plugin': {
-                        'name': PLUGIN,
-                        'parameters': {'barmanObjectName': _store_name(name), 'serverName': name},
-                    },
-                }
-            ],
+            'bootstrap': {'recovery': {'source': _ARCHIVE_SOURCE, 'database': dbname, 'owner': dbname}},
+            'externalClusters': [_own_archive(name)],
         },
     }
 

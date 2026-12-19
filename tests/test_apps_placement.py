@@ -396,7 +396,7 @@ class Pod:
     spec: Mapping[str, Any]
     annotations: Mapping[str, str]
     claims: tuple[str, ...]
-    """The names of the claims it mounts; an instance's own, on `local-path`, as `<name>-instance`."""
+    """The names of the claims it mounts; an instance's own, on a node's shared disk, as `<name>-instance`."""
     kind: Literal['pod', 'instance', 'recovered'] = 'pod'
     """A workload's or a CronJob's pod, a database's instance, or a restore drill's recovered instance."""
     labels: Mapping[str, str] = field(default_factory=dict[str, str])
@@ -429,7 +429,7 @@ def _instance_pod(name: str, namespace: str, spec: Mapping[str, Any], kind: Lite
             **({'priorityClassName': spec['priorityClassName']} if 'priorityClassName' in spec else {}),
         },
         cast('Mapping[str, str]', spec['inheritedMetadata'].get('annotations') or {}),
-        (f'{name}-instance',) if spec['storage']['storageClass'] == conventions.SC_LOCAL_PATH else (),
+        (f'{name}-instance',) if spec['storage']['storageClass'] in SHARED_DISK else (),
         kind,
     )
 
@@ -724,12 +724,13 @@ def test_a_pod_kept_to_one_node_by_a_volume_or_a_device_runs_at_the_held_priorit
         assert pod.spec.get('priorityClassName') == conventions.HELD_PRIORITY_CLASS, (pod.namespace, pod.name)
 
 
-def test_a_restore_drills_recovered_instance_is_kept_nowhere(program: Program) -> None:
-    """Its claim is made fresh each run, so it binds wherever the instance lands; held, a drill would preempt a serving pod."""
+def test_a_restore_drills_recovered_instance_runs_at_its_components_priority(program: Program) -> None:
+    """Its claim is made fresh each run and keeps it nowhere; held, a drill would preempt a serving pod."""
     for component in program.components:
         for pod in pods(program.monitor):
             if pod.kind == 'recovered' and pod.namespace in component.namespaces:
-                assert pod.spec == component.constraints.pod_fields_json(), (component.name, pod.name)
+                priority = component.constraints.priority_class_name
+                assert pod.spec.get('priorityClassName') == priority, (component.name, pod.name)
 
 
 def test_no_pod_mounts_a_claim_its_mover_mounts_beside_a_claim_the_mover_could_bind_it_away_from(

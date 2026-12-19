@@ -4,9 +4,10 @@ One server, and beside it its database, one CNPG instance
 (`kluster.components.apps.database`), which archives to the backup bucket.
 Receipts are kept on a claim of their own, backed up as `PRECIOUS`
 (Aetf/kluster-ops#883). It declares nothing that holds it to a site, so the
-scheduler places the server and the instance (`kluster.lib.k8s.UNCONSTRAINED`);
-each is kept to its claim's node once bound, and writes in the claim's blockio
-class.
+scheduler places the server on any node (`kluster.lib.k8s.UNCONSTRAINED`) and
+the instance on any of its architecture; each is kept to its claim's node once
+bound, and writes in the claim's blockio class. **The database starts from its
+own archive** (`OwnArchive`) whenever its `Cluster` is made.
 
 **The portal is the only way in.** The server signs in through the client the
 program hands it, its row of `conventions.sso.CLIENTS`, and registers no other
@@ -47,7 +48,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.components.apps import Backend, Fronts, declared_constraints, expose, issuer_aliases
-from kluster.components.apps.database import API_CLIENTS, Drill, database
+from kluster.components.apps.database import API_CLIENTS, Drill, OwnArchive, database
 from kluster.components.apps.sign_in import SignIn, refuse_sign_in
 from kluster.components.apps.storage import Claim, backed, claim
 from kluster.conventions.routes import Exposure
@@ -69,7 +70,6 @@ from kluster.lib.versions import ImagePin
 from putils import Component
 
 __all__ = (
-    'APPLICATION_SQL',
     'AUTH',
     'DATABASE',
     'DBNAME',
@@ -140,8 +140,13 @@ DATABASE = 'splitpro-db'
 #: cluster's carry.
 DBNAME = 'app'
 
-#: The claim's size in GiB. The database is 16 MB; the claim holds its WAL
-#: beside it, which the archive drains.
+#: The claim's size in GiB. It holds 0.6 GiB, read on 2026-12-19: 31 MB of
+#: databases, 9 MB of them the application's, and 560 MB of WAL, of which the
+#: operator keeps 512 MB (`wal_keep_size`) whatever the archive has taken. The
+#: room is 1.4 GiB: the WAL between two checkpoints may reach 1 GiB
+#: (`max_wal_size`), and with the archive out of reach the room takes two
+#: weeks of unarchived WAL at that day's 96 MB a day. The application's own
+#: growth is tens of megabytes.
 _DATABASE_GIB = 2
 
 #: The table the restore drill counts, which SplitPro's first migration
@@ -158,18 +163,6 @@ _PG_CRON = 'pg_cron'
 #: owner, which CloudNativePG's `pg_hba` admits only with a password the job
 #: does not have, so every run would fail as `connection failed`.
 _PARAMETERS: Mapping[str, str] = {'cron.database_name': DBNAME, 'cron.use_background_workers': 'on'}
-
-#: What a database initialized empty runs as the superuser in the
-#: application's database, before the server first migrates it: `pg_cron`
-#: created, which SplitPro's migration otherwise creates as the owner, and
-#: `pg_cron` refuses to anyone else; and the owner allowed the foreign key its
-#: schema puts on the jobs, and to read and clear their runs.
-APPLICATION_SQL: Sequence[str] = (
-    f'CREATE EXTENSION IF NOT EXISTS {_PG_CRON};',
-    f'GRANT USAGE ON SCHEMA cron TO {DBNAME};',
-    f'GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES ON cron.job TO {DBNAME};',
-    f'GRANT SELECT, DELETE ON cron.job_run_details TO {DBNAME};',
-)
 
 #: Where the image's working directory is, which the server resolves its
 #: receipts and Next.js its cache under, and where Node.js stages uploads.
@@ -216,10 +209,8 @@ _DATABASE_RESOURCES = Resources(
             ),
         ),
         note=(
-            'its claim keeps the instance to the worker, where it was read. A claim made afresh binds where the '
-            "instance is next placed, as the drill's recovered instance's does on each run, which may be a control "
-            'plane, where no reading covers its CPU and its 500m limit is a quarter of the two cores. No reading '
-            'covers a recovery, whose replay of WAL the CPU limit is for'
+            "its architecture keeps the instance, and the drill's recovered one, to the worker, where it was read. "
+            'No reading covers a recovery, whose replay of WAL the CPU limit is for'
         ),
     ),
 )
@@ -443,6 +434,9 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             namespace=NAMESPACE,
             image=database_image,
             dbname=DBNAME,
+            origin=OwnArchive(),
+            # The worker's, where the data directory was first written.
+            architecture='amd64',
             resources=_DATABASE_RESOURCES,
             constraints=self.constraints,
             writer_key=database_writer_key,
@@ -450,7 +444,6 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             drill_image=drill_image,
             shared_preload_libraries=(_PG_CRON,),
             parameters=_PARAMETERS,
-            post_init_application_sql=APPLICATION_SQL,
             opts=behind,
         )
         # What a receipt annotates is an expense, which the database keeps as

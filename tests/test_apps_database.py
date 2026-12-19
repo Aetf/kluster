@@ -36,7 +36,7 @@ import pytest_asyncio
 import yaml
 from control_plane import ADMIN, CASE_TIMEOUT, CONTROL_PLANE_PINS, ApiServer, BesideServer, typed, until
 from mock_monitor import Recorder, declaring, run_with
-from node_selection import matches, schedulable
+from node_selection import ARCHITECTURE_LABEL, NODES, matches, schedulable
 from talos_images import default_images
 
 from kluster import conventions
@@ -47,7 +47,9 @@ from kluster.components.apps.database import (
     DRILL_POLICY,
     DatabaseRefused,
     Drill,
-    Recovery,
+    Empty,
+    LegacyStore,
+    OwnArchive,
     Refusal,
     database,
     drill_admission,
@@ -87,7 +89,7 @@ RESOURCES = Resources(Memory(request=256, limit=512), Cpu(request=100, limit=100
 CONSTRAINTS = at_home('mounts something only the home site reaches')
 
 #: The legacy store a migrated database recovers from, as the land hands it.
-LEGACY = Recovery(
+LEGACY = LegacyStore(
     destination_path='gs://legacy-photos-backup',
     server_name='photos-db-1a2b3c',
     key='gcs_credentials',
@@ -114,6 +116,8 @@ def declare(name: str, namespace: str, cluster: str | None = None, **overrides: 
         'namespace': namespace,
         'image': OPERAND,
         'dbname': 'app',
+        'origin': Empty(),
+        'architecture': 'amd64',
         'resources': RESOURCES,
         'constraints': CONSTRAINTS,
         'writer_key': writer_key(namespace),
@@ -126,7 +130,7 @@ def declare(name: str, namespace: str, cluster: str | None = None, **overrides: 
 
 @pytest_asyncio.fixture(scope='module', loop_scope='module')
 async def declared() -> Recorder:
-    """An empty database, a migrated one, a free one, two in one namespace, and the drills' policy."""
+    """An empty database, a migrated one, one of its own archive, a free one, two in one namespace, and the drills' policy."""
     monitor = await run_with(Recorder(), stack='apps')
     async with declaring():
         declare(
@@ -134,10 +138,11 @@ async def declared() -> Recorder:
             'ledger',
             shared_preload_libraries=('pg_cron',),
             parameters={'cron.database_name': 'app'},
-            post_init_application_sql=('CREATE EXTENSION pg_cron;',),
+            origin=Empty(application_sql=('CREATE EXTENSION pg_cron;',)),
         )
-        declare('photos', 'photos', recovery=LEGACY)
-        declare('free', 'free', constraints=UNCONSTRAINED)
+        declare('photos', 'photos', origin=LEGACY)
+        declare('standing', 'standing', origin=OwnArchive())
+        declare('free', 'free', constraints=UNCONSTRAINED, architecture='arm64')
         declare('pair-a', 'pair', 'alpha')
         declare('pair-b', 'pair', 'beta')
         _ = drill_admission('drill-admission')
@@ -305,6 +310,37 @@ def test_a_database_that_migrates_nothing_is_initialized_with_its_sql(declared: 
     assert of(declared, OBJECT_STORE, 'ledger') == [one(declared, OBJECT_STORE, 'ledger')]
 
 
+#: The annotation under which barman archives into a path that lists an
+#: archive, and the value that sets it (CloudNativePG's
+#: `docs/src/labels_annotations.md`, at v1.30.0).
+SKIP_EMPTY_ARCHIVE_CHECK = ('cnpg.io/skipEmptyWalArchiveCheck', 'enabled')
+
+
+def skips_the_check(cluster: dict[str, Any]) -> bool:
+    return SKIP_EMPTY_ARCHIVE_CHECK in cluster['metadata'].get('annotations', {}).items()
+
+
+def test_a_database_of_its_own_archive_recovers_from_where_it_archives_and_skips_the_check(declared: Recorder) -> None:
+    """Another store or server name is another history, and with the check the database recovers none: its archive is not empty."""
+    cluster = one(declared, CLUSTER, 'standing')
+    recovery = cluster['spec']['bootstrap']['recovery']
+    (source,) = (it for it in cluster['spec']['externalClusters'] if it['name'] == recovery['source'])
+
+    assert 'initdb' not in cluster['spec']['bootstrap']
+    assert source['plugin'] == {
+        'name': archiver_plugin(cluster['spec'])['name'],
+        'parameters': archiver(cluster),
+    }
+    assert recovery['database'] == recovery['owner'] == 'app'
+    assert skips_the_check(cluster)
+
+
+@pytest.mark.parametrize('namespace', ['ledger', 'photos'])
+def test_a_database_that_lands_keeps_the_check_for_an_empty_archive(declared: Recorder, namespace: str) -> None:
+    """An archive already at its path is another database's, which a land would write its own history into."""
+    assert not skips_the_check(one(declared, CLUSTER, namespace))
+
+
 def instance_pod(spec: Mapping[str, Any]) -> dict[str, Any]:
     """What the operator puts on an instance's pod from a `Cluster`'s spec: its node affinity, tolerations and priority."""
     affinity = spec.get('affinity', {})
@@ -323,7 +359,7 @@ def test_a_database_runs_one_instance_where_its_application_may_with_its_resourc
     assert schedulable(instance_pod(spec)) == schedulable(CONSTRAINTS.pod_fields_json())
     assert spec['resources'] == RESOURCES.rendered()
     assert spec['imageName'] == str(OPERAND)
-    assert spec['storage'] == {'storageClass': conventions.SC_LOCAL_PATH, 'size': '3Gi'}
+    assert spec['storage']['size'] == '3Gi'
     assert spec['postgresql'] == {'shared_preload_libraries': ['pg_cron'], 'parameters': {'cron.database_name': 'app'}}
 
 
@@ -341,17 +377,22 @@ def test_an_instance_held_at_home_stays_through_an_outage_of_the_uplink(declared
     assert pod['tolerations'] == CONSTRAINTS.pod_fields_json()['tolerations']
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'free'])
-def test_the_drills_recovered_instance_states_its_applications_constraints_and_no_hold(
-    declared: Recorder, namespace: str
+@pytest.mark.parametrize(('namespace', 'architecture'), [('ledger', 'amd64'), ('free', 'arm64')])
+def test_the_instance_and_the_drills_recovered_one_run_on_the_databases_architecture_alone(
+    declared: Recorder, namespace: str, architecture: str
 ) -> None:
-    """Its claim is made fresh each run, so nothing keeps it to a node: at the held priority a drill would preempt a serving pod."""
+    """PostgreSQL reads a data directory or an archive on the architecture it was written on alone, and a claim of `local` binds on any node."""
     application = CONSTRAINTS if namespace == 'ledger' else UNCONSTRAINED
+    admitted = {
+        node for node in schedulable(application.pod_fields_json()) if NODES[node][ARCHITECTURE_LABEL] == architecture
+    }
 
-    assert instance_pod(drill_manifest(declared, namespace)['spec']) == application.pod_fields_json()
+    assert admitted
+    for spec in (one(declared, CLUSTER, namespace)['spec'], drill_manifest(declared, namespace)['spec']):
+        assert schedulable(instance_pod(spec)) == admitted
 
 
-def test_an_instance_on_local_path_writes_in_the_class_that_caps_the_disk_etcd_shares(declared: Recorder) -> None:
+def test_an_instance_writes_in_the_class_that_caps_the_disk_etcd_shares(declared: Recorder) -> None:
     """The operator copies `inheritedMetadata` onto the instance's pod, and onto the drill's recovered instance's."""
 
     def annotations(spec: Mapping[str, Any]) -> dict[str, str]:
@@ -448,7 +489,7 @@ def test_the_operator_reaches_every_instance_on_the_status_port_alone(declared: 
 # -- The drill ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize('namespace', ['ledger', 'photos'])
+@pytest.mark.parametrize('namespace', ['ledger', 'photos', 'standing'])
 def test_the_drill_recovers_the_databases_instance_from_its_archive_and_archives_nowhere(
     declared: Recorder, namespace: str
 ) -> None:
@@ -468,9 +509,8 @@ def test_the_drill_recovers_the_databases_instance_from_its_archive_and_archives
         'name': archiver_plugin(cluster)['name'],
         'parameters': archiver(one(declared, CLUSTER, namespace)),
     }
-    for field in ('imageName', 'affinity', 'resources', 'postgresql'):
+    for field in ('imageName', 'affinity', 'resources', 'postgresql', 'storage'):
         assert recovered.get(field) == cluster.get(field), field
-    assert recovered['storage'] == {'storageClass': conventions.SC_LOCAL_PATH, 'size': cluster['storage']['size']}
 
 
 def archiver_plugin(spec: dict[str, Any]) -> dict[str, Any]:
@@ -592,6 +632,8 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
         'namespace': 'refused',
         'image': OPERAND,
         'dbname': 'app',
+        'origin': Empty(),
+        'architecture': 'amd64',
         'resources': RESOURCES,
         'constraints': CONSTRAINTS,
         'writer_key': writer_key('refused'),
@@ -608,10 +650,6 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
         ({'size': 0}, Refusal.SIZE),
         ({'drill': Drill(table='asset; drop table asset')}, Refusal.IDENTIFIER),
         ({'drill': Drill(table='asset', extensions=("vector'",))}, Refusal.IDENTIFIER),
-        (
-            {'recovery': Recovery(destination_path='s3://elsewhere', server_name='a', key='k', ciphertext='v')},
-            Refusal.STORE,
-        ),
         # The database label carries the database's name onto every pod, the
         # drill's included.
         ({'name': 'two\nlines'}, Refusal.HELD_VALUE),
@@ -620,7 +658,6 @@ def _refused(size: int = 1, name: str = 'refused', **overrides: Any) -> None:
         'no size',
         'a table that is no name',
         'an extension that is no name',
-        'an s3 store',
         'a held label value with a newline',
     ],
 )
@@ -631,6 +668,13 @@ def test_what_a_database_cannot_be_is_refused_before_anything_is_declared(
         _refused(**overrides)
 
     assert refused.value.refusal is refusal
+
+
+def test_a_legacy_store_its_google_credential_cannot_read_is_refused() -> None:
+    with pytest.raises(DatabaseRefused) as refused:
+        _ = LegacyStore(destination_path='s3://elsewhere', server_name='a', key='k', ciphertext='v')
+
+    assert refused.value.refusal is Refusal.STORE
 
 
 def test_a_database_handed_another_row_than_its_namespaces_barman_writer_key_is_refused() -> None:

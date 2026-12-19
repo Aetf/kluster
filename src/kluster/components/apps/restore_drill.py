@@ -19,7 +19,7 @@ process that is PID 1 gets only from a handler it installs. The removal is a
 foreground cascade, so the cluster's claims go before it does, removed by the
 garbage collector as the operator's dependents; a removal that fails fails
 the run too, since what it leaves holds a second copy of the database's
-requests on its pool.
+requests on its node, and of its claim there.
 """
 
 from __future__ import annotations

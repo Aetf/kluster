@@ -266,9 +266,9 @@ def database(monitor: Recorder) -> dict[str, Any]:
 
 
 def owner_and_database(monitor: Recorder) -> tuple[str, str]:
-    """The owner and the database the declared cluster's `initdb` names."""
-    initdb = database(monitor)['spec']['bootstrap']['initdb']
-    return initdb['owner'], initdb['database']
+    """The owner and the database the declared cluster's bootstrap names, whichever way it bootstraps."""
+    (bootstrap,) = database(monitor)['spec']['bootstrap'].values()
+    return bootstrap['owner'], bootstrap['database']
 
 
 def test_the_server_connects_with_the_secret_the_operator_generates_for_the_databases_owner(
@@ -468,19 +468,35 @@ def podman(*argv: str, timeout: float = COMMAND_TIMEOUT) -> str:
     return done.stdout.decode()
 
 
-def stand_in_database(monitor: Recorder) -> str:
-    """The database the server is pointed at: the declared cluster's settings and `initdb`, from an empty data directory.
+def application_sql(owner: str) -> list[str]:
+    """What the superuser ran in the application's database when it was first made, which its archive holds since.
 
-    The stand-in runs the SQL the declared cluster's `initdb` runs after it
-    creates the database, and without it the server's migration cannot
-    create `pg_cron` and the server never answers. `pg_cron`'s preload and
-    its settings are the declared cluster's, under CloudNativePG's client
-    rules, so a setting that puts the extension's jobs in another database
-    stops `CREATE EXTENSION` here, and one that leaves a job to connect fails
-    the job. It listens on the loopback only once it is made.
+    `pg_cron` created, which SplitPro's migration otherwise creates as the
+    owner, and `pg_cron` refuses to anyone but a superuser; and the owner
+    allowed the foreign key its schema puts on the jobs, and to read and
+    clear their runs.
+    """
+    return [
+        'CREATE EXTENSION IF NOT EXISTS pg_cron;',
+        f'GRANT USAGE ON SCHEMA cron TO {owner};',
+        f'GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES ON cron.job TO {owner};',
+        f'GRANT SELECT, DELETE ON cron.job_run_details TO {owner};',
+    ]
+
+
+def stand_in_database(monitor: Recorder) -> str:
+    """The database the server is pointed at: one of the declared database's shape, from an empty data directory.
+
+    It has the owner, the database and the settings the declared cluster
+    names, and what the superuser ran there (`application_sql`), without
+    which the server's migration cannot create `pg_cron` and the server
+    never answers. `pg_cron`'s preload and its settings are the declared
+    cluster's, under CloudNativePG's client rules, so a setting that puts the
+    extension's jobs in another database stops `CREATE EXTENSION` here, and
+    one that leaves a job to connect fails the job. It listens on the
+    loopback only once it is made.
     """
     owner, name = owner_and_database(monitor)
-    post_init = database(monitor)['spec']['bootstrap']['initdb']['postInitApplicationSQL']
     postgresql = database(monitor)['spec']['postgresql']
     settings = [
         f'shared_preload_libraries={",".join(postgresql["shared_preload_libraries"])}',
@@ -497,7 +513,7 @@ def stand_in_database(monitor: Recorder) -> str:
         f'pg_ctl -D /tmp/data -w -o {shlex.quote(f"{options} -c listen_addresses=")} start >/dev/null',
         f'{psql} -c {shlex.quote(f"CREATE ROLE {owner} LOGIN PASSWORD {PASSWORD!r}")}',
         f'{psql} -c {shlex.quote(f"CREATE DATABASE {name} OWNER {owner}")}',
-        *(f'{psql} -d {name} -c {shlex.quote(statement)}' for statement in post_init),
+        *(f'{psql} -d {name} -c {shlex.quote(statement)}' for statement in application_sql(owner)),
         'pg_ctl -D /tmp/data -w stop >/dev/null',
         f'exec postgres -D /tmp/data {options} -c listen_addresses=127.0.0.1',
     ])  # fmt: skip

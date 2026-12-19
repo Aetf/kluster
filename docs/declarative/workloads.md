@@ -25,7 +25,7 @@ Every app is a `Component` subclass (putils, RFC-001) that owns:
 | Exposure | the component receives its application's `Exposure`, its row of `conventions.routes.EXPOSURES`, and makes one call, `expose(exposure)` (`kluster.components.apps.exposure`, which the application base re-exports), with the Service its routes forward to, the pods its raw ports select and the fronts the `apps` program read (dns.md §5). Per `Route`, one `HTTPRoute` for each Gateway its fields set (`route`, in the same module); the gate is a field of its `internet` side and puts the ExternalAuth filter → Authelia on that route alone, so the home side is ungated (cluster-infra.md §2, which holds the gate's Cilium floor); every route that forwards a request without a gate removes the portal's identity headers from it; `media` on the row is the explicit "IoT may reach this" decision, recorded on the row rather than at a call site (jellyfin; physical/gateway.md §4.2). A `Passthrough` row is refused by name: Cilium drops a passthrough listener together with the zone's wildcard listener on the same port (cluster-infra.md §2). Per `PortRedirect`, one `HTTPRoute` for each Gateway it sets, whose one rule is a `308` to the same name at a raw port of the exposure, with no backend and no gate: how a client that names a pod's own TLS with no port reaches its raw port (the discovery server, [Aetf/kluster-ops#723](https://github.com/Aetf/kluster-ops/issues/723)). Per `Port`, one shape whatever its fronts: a LoadBalancer Service for each Gateway it sets, at that front's addresses, under the `Cluster` traffic policy every Service on a shared address takes (architecture.md §3.1) and with `allocateLoadBalancerNodePorts: false`, a home side at its Gateway's VIP under that Gateway's sharing key; the row's NLB listener, the site's forward and its pinhole are `physical`'s (physical.md §1); and one allow admitting the world on the port and its transports alone. A component merges unwired, and is wired into the `apps` program by its application's land (sources-of-truth.md §3), with the fronts and the `dns` stack's zone identifiers the program read | architecture.md §3.6, dns.md §5 |
 | DNS | `expose` declares, for each name the exposure publishes, one CNAME to the cluster anchor, proxied exactly where its row is, in the zone whose identifier the `dns` stack exports (dns.md §5); the split-horizon rewrite a row implies is applied by the `dns` stack from the same declaration, not by this one (dns.md §3) | dns.md |
 | Secrets | SealedSecret first choice, `template.data` pattern | cluster-infra.md §1.1 |
-| Placement | the constraints a node fact forces or the component declares, through `Constraints` (`kluster.lib.k8s`), each built from the declaration that implies it: the home site, for a component that declares it keeps working while the uplink is down, and for a pod that mounts the NAS, reaches a home address, answers on the worker's own address or leaves by bulk egress, which the application base derives from what the component declares: the requirement, the device its exposure relays to, the reaches its namespace declares, a raw port the site forwards to the worker (`SiteForward`) and bulk egress through `declared_constraints` (`kluster.components.apps`), which takes the exposure and the namespace themselves, and the NAS through the claim (`NasClaim.constraints`); an architecture, where an image lacks one; and a pod kept to one node by the device it requests, or by the volume it mounts once bound, stated with no affinity, since the scheduler reads the request and the volume from the pod itself (`kept`). An audience on `lan` holds nothing. A pod its `Constraints` hold or keep runs at the held priority, and one they hold at home stays on its node while the control plane cannot reach the node. Where a pod runs is the scheduler's, and an assumed placement lives in a plan alone (nodes.md §1.1) | architecture.md §1.1, §3.6 |
+| Placement | the constraints a node fact forces or the component declares, through `Constraints` (`kluster.lib.k8s`), each built from the declaration that implies it: the home site, for a component that declares it keeps working while the uplink is down, and for a pod that mounts the NAS, reaches a home address, answers on the worker's own address or leaves by bulk egress, which the application base derives from what the component declares: the requirement, the device its exposure relays to, the reaches its namespace declares, a raw port the site forwards to the worker (`SiteForward`) and bulk egress through `declared_constraints` (`kluster.components.apps`), which takes the exposure and the namespace themselves, and the NAS through the claim (`NasClaim.constraints`); an architecture, where an image lacks one or a database's data directory was written on the other (§4); and a pod kept to one node by the device it requests, or by the volume it mounts once bound, stated with no affinity, since the scheduler reads the request and the volume from the pod itself (`kept`). An audience on `lan` holds nothing. A pod its `Constraints` hold or keep runs at the held priority, and one they hold at home stays on its node while the control plane cannot reach the node. Where a pod runs is the scheduler's, and an assumed placement lives in a plan alone (nodes.md §1.1) | architecture.md §1.1, §3.6 |
 | GPU | a pod that uses the GPU states it through `components.gpu`'s request alone, `gpu_request`, one per namespace: the pod spec takes its `pod_fields`, the claims the pod names, and each container that uses the GPU takes its `resources`, which carry the claim that container consumes. Under the device plugin the request declares nothing, the pod names no claim, and each such container requests one `gpu.intel.com/i915`, as its request and as its limit. No component names the resource or the GPU's node, so what the GPU is requested as changes in `components.gpu` alone; what keeps the pod on the GPU's node is its hold (`GPU_HOLD`, under Placement). The plugin hands one GPU to several containers at once, up to its share cap, so a second pod that uses it starts beside the first rather than waiting for it | cluster-infra.md §1 item 7 |
 | Network policy | per-namespace default-deny + explicit allows, part of the component. `application_namespace` declares two policies. The default-deny: every pod in the namespace admits the namespace's own pods and the `ingress` entity, the identity of what a Gateway's Envoy forwards, and no other peer but the pod's own node, which Cilium admits whatever the policies say; another peer is admitted by a policy the component declares beside it, as `expose` does for a raw port's clients, and as the portal does for the gate's checks (`check_allow`): a Gateway's Envoy asks an external-auth server as its node, not as `ingress`, so from every node but the server's own the check arrives as `remote-node`, which the policy admits to the server's port alone. A raw port's allow admits the world, and a pod of the cluster is not the world: a pod that dials a raw port at an address one of its Services holds is answered on its own node and arrives as itself, and is admitted by an allow the serving component declares for that pod, as the discovery server's does for the syncthing instance that announces to it (`kluster.components.apps.stdiscosrv`). The scraper (`conventions.SCRAPER`) is admitted by the policy `scraped` declares beside the scrape, to the metrics port alone. That port is a listener apart from the application's own wherever the application offers one; where it offers none, admitting the scraper to the application's port is a reason on record in the component. The default-deny is on ingress alone. The egress block: deny rules alone, with default-deny off, which deny every pod private space outside the pod, Service and `lan` pool ranges and a node's listeners, the API's port among them, and leave the rest of its egress open, the balancer's public 6443 included; a reach (`Reach`) and the namespace's API clients (`ApiClients`) are its exceptions, declared on the namespace as below. Restricting egress to an allow-list is the component's: its first egress rule switches its pods to default-deny on egress, so that policy carries the allow to the cluster's DNS too wherever its pods resolve a name, and the block still applies beneath it, since a deny outranks every allow | architecture.md §4.1, cluster-infra.md §2 |
 | Monitoring | an application's own metrics are scraped through one call, `scraped` (`kluster.components.apps.metrics`), which takes a `Metrics`: the job its series carry, the pods that serve them, the metrics port, and the alerts that read them. A scrape is declared with what reads it, alerts or readings (`kluster.lib.monitoring.readings`), and keeps only the metrics they read; a scrape read by no alert and no reading is refused, and so is an alert that reads another job. The call declares the scrape, the policy admitting the scraper (Network policy, above) and a `VMRule` holding the alerts and the scrape-target alert of their job, so the job they read is watched beside them, all in the application's namespace. An application whose readings are in its log rather than served by it is read by an exporter of its own that counts the log's lines, and **a series taken from a log matches a line from its first character through text the application itself wrote, and takes a label's value from that text or from a literal alone, from a log where no text a requester chose can open a line**: a line can carry text a requester chose, which a pattern matching anywhere in it would count as the application's own word, and a label taken from it would mint series without bound. The anchor holds only by that clause: an application that writes a requester's line break as it came lets the requester open a line of the requester's own, which an anchored pattern reads as the application's. The component says what makes the clause true of its application (hath's, `kluster.components.apps.hath`). A scrape target is a VictoriaMetrics scrape object, which vmagent reads wherever it is declared, with no label to select it by; a dashboard is a `ConfigMap` under the `grafana_dashboard` label (`kluster.components.monitoring.dashboard.SIDECAR_LABEL`), which the monitoring stack's dashboard sidecar hands to Grafana | cluster-infra.md §1 |
@@ -148,7 +148,7 @@ be preserved (see the worked example).
 
 | Profile | Backing | Why |
 | --- | --- | --- |
-| Latency/fsync-sensitive: databases, app state stores, sync indexes | the node's own disk (`local`; databases on `local-path`) | NAS adds network RTT + ZFS-over-JBOD latency to every fsync; DBs on NFS is a known failure mode |
+| Latency/fsync-sensitive: databases, app state stores, sync indexes | the node's own disk (`local`) | NAS adds network RTT + ZFS-over-JBOD latency to every fsync; DBs on NFS is a known failure mode |
 | Sequential/streaming, read-mostly | NAS is fine | throughput is what ZFS+NFS is good at; latency hidden by streaming |
 | Cold, rarely read | object storage | highest latency, cheapest, durable |
 
@@ -435,21 +435,24 @@ per-app number:
     same claim, placed on the volume's node by the volume.
 -   **CNPG-backed app (immich, splitpro, …)**: one call on the
     application base, **`database(resource_name, name, size, retention,
-    *, namespace, image, dbname, resources, constraints, writer_key,
-    drill, drill_image, generation=0, recovery=None, …)`**
+    *, namespace, image, dbname, origin, architecture, resources,
+    constraints, writer_key, drill, drill_image, …)`**
     (`kluster.components.apps.database`), which emits the rest
     (storage.md §5):
     -   **One instance, and the call takes no count**: a CNPG `Cluster`
         with `instances: 1` and no standby, on a claim of `size` GiB the
-        operator makes under `local-path`, under its application's
-        `constraints` with its claim's hold composed in, in the claim's
+        operator makes of `local`, which holds its WAL too, under its
+        application's `constraints` with its architecture and its claim's
+        hold composed in, in the claim's
         `blockio` class (through `inheritedMetadata`), and protected. The
         drill's recovered instance states the application's
-        `constraints` and no hold, since its claim is made fresh each
-        run. A second instance would cost the database's whole memory
-        request again and add a writer to the boot volume's cap wherever
-        it lands, so the archive is the durability and the drill its
-        proof. It has no disruption budget, which over one instance would
+        `constraints` and the architecture, at the priority the
+        application's own constraints give: its claim is made fresh each
+        run and holds it nowhere, and for its architecture alone it
+        preempts no serving pod. A second instance would cost the
+        database's whole memory request again and add a writer to the
+        boot volume's cap wherever it lands, so the archive is the
+        durability and the drill its proof. It has no disruption budget, which over one instance would
         refuse every eviction and hang each drain of its node.
     -   **The archive**: the Barman Cloud plugin as its WAL archiver,
         to `conventions.barman_repo_path` of the namespace and the
@@ -462,12 +465,33 @@ per-app number:
         thins nothing inside its window. A land retried after a revert
         archives to the same path once its rollback has hidden the first
         land's archive (cluster/storage.md §5).
-    -   **A migrated database recovers once** from the store `recovery`
-        names, `Recovery`: the legacy `gs://` store, the legacy server
-        name, and the legacy credential's data key and ciphertext,
-        ported as it is.
-        Without it the database is initialized empty, with the
-        application's SQL.
+    -   **Its origin, which every call states**, is what the database
+        starts from whenever its `Cluster` is made. `OwnArchive` is the
+        standing form, from the database's first completed base backup
+        on: a recovery of what the archive it writes holds, which
+        alone skips barman's check that the path is empty. What is read
+        after such a recovery, before the application is let back, is in
+        cluster/storage.md §5. A land takes
+        one of the other two and keeps the check: `Empty`, with the
+        application's SQL, for a database that starts from nothing; and
+        `LegacyStore` for a migrated one until its cut, which names the
+        legacy `gs://` store, the legacy server name, and the legacy
+        credential's data key and ciphertext, ported as it is. The operator
+        reads it only as it makes the database, so a change of it leaves a
+        running one as it is (cluster/storage.md §5).
+    -   **A database names the architecture its data directory is
+        written on, for its life. It moves to another only by a logical
+        copy into a database landed there.** PostgreSQL restores
+        a base backup and its WAL on the same architecture alone: "In any
+        case the hardware architecture must be the same"
+        ([PostgreSQL 17, "Planning"](https://www.postgresql.org/docs/17/warm-standby.html#STANDBY-PLANNING)).
+        On another, a recovery can start and answer, and an index whose
+        order follows the processor's misses rows with no error. The
+        worker is `amd64` and the control planes are `arm64`, and a claim
+        of `local` binds on any of them, so `architecture` holds the
+        instance, and every recovery of it, to the nodes that can read
+        the data. A database of `amd64` therefore waits for the worker
+        while it is away.
     -   **The restore drill**: a CronJob, `<name>-restore-drill`, which
         recovers a throwaway cluster from the newest backup monthly and
         checks that it left recovery and that `drill`, its table's rows
@@ -515,7 +539,15 @@ per-app number:
     are **never automerged**: they arrive as ordinary human-reviewed
     deploy PRs, preceded by a verified-fresh barman backup — the
     barman restore is the rollback, and until the database's monthly
-    drill has run it is an undrilled one.
+    drill has run it is an undrilled one. **A pull request that moves
+    a database to a new PostgreSQL major moves its archive to a new
+    server name with it, and an on-demand base backup is taken before
+    anything else is done to the database.** `pg_upgrade` gives the data
+    directory a new system identifier and resets its timeline to 1, so
+    under the old name the upgraded database would write names the
+    archive already holds, and a recovery from that archive would follow
+    the old histories. That pull request adds the server name to what
+    `database` takes.
 -   **Static-site template (one component, two content sources)**: a
     single `StaticSite` component (`kluster.components.apps.static_site`)
     — stock static server (`nginx-unprivileged`), multi-vhost (one
