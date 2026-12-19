@@ -1541,6 +1541,48 @@ def test_the_cilium_chart_travels_alone() -> None:
         assert not reaches(later, presents), f'a later rule regroups the Cilium chart:\n{later}'
 
 
+def test_the_topolvm_chart_travels_with_the_image_it_runs() -> None:
+    """The chart's templates start the components the image carries, so the two move in one pull request of their own.
+
+    The rule sits after the in-cluster rule, which matches both pins by file
+    and data source, and no later rule that sets a group reaches either. The
+    release the image is built from is not in the group: its pull request
+    builds the image the group then moves to.
+    """
+    rules = renovate_config()['packageRules']
+    versions = Versions(ProjectFile(project_config()))
+    image = versions.image['topolvm'].repository
+    (group,) = [index for index, rule in enumerate(rules) if rule.get('groupSlug') == 'topolvm']
+    rule = rules[group]
+
+    assert not versions.chart['topolvm'].oci
+    assert set(rule['matchDepNames']) == {'topolvm', image}
+    assert rule['matchFileNames'] == ['Pulumi.yaml']
+    assert in_cluster_rule(rules) < group
+    for name, datasource in (('topolvm', 'helm'), (image, 'docker')):
+        presents = {
+            'matchDepNames': (name,),
+            'matchPackageNames': (name,),
+            'matchFileNames': ('Pulumi.yaml',),
+            'matchDatasources': (datasource,),
+            'matchManagers': ('custom.regex', 'regex'),
+        }
+        for later in rules[group + 1 :]:
+            if 'groupName' not in later and 'groupSlug' not in later:
+                continue
+            assert not reaches(later, presents), f'a later rule regroups {name}:\n{later}'
+
+
+def test_the_topolvm_chart_is_of_the_release_the_image_is_built_from() -> None:
+    """Red on a pull request that moves one of the two before the other."""
+    started = app_versions_written()[f'versions:{CHART}-topolvm']['appVersion']
+    tag = Versions(ProjectFile(project_config())).image['topolvm'].tag
+
+    release, _, fingerprint = tag.rpartition('-')
+    assert fingerprint
+    assert release == started
+
+
 def test_the_mise_action_rule_outranks_the_github_actions_group() -> None:
     """Order is what puts `jdx/mise-action` in its own group, so order is held here.
 
