@@ -47,10 +47,11 @@ the tripwire alone runs beside the server. Today that is:
     sentence of `stack_values`' docstring that names this step;
 -   `tests/test_operator_updates.py`, which holds the layer's own cases, the
     tripwire, and the operator image the tripwire runs;
--   in `tests/control_plane.py`, the `kube-controller-manager` entry of
-    `CONTROL_PLANE_PINS`, `running`'s `controllers`, `ApiServer.alongside`,
-    and the docstring paragraph that names them, all of which no other suite
-    uses (a suite that comes to use them keeps them, and the pin with them);
+-   in `tests/control_plane.py`, `kube-controller-manager` in
+    `_KUBERNETES_IMAGES` and its digests in `_KUBERNETES_DIGESTS`,
+    `running`'s `controllers`, `ApiServer.alongside`, and the docstring
+    paragraph that names them, all of which no other suite uses (a suite
+    that comes to use them keeps them, and the pin with them);
 -   the sentence of `tests/pinned_image.py`'s docstring that names the
     operator's pin;
 -   the controller manager in the Kubernetes-version row of
