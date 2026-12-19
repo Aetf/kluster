@@ -56,7 +56,7 @@ sets it on that DaemonSet as the operator writes it (`plugin_priority`).
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TypedDict
 
@@ -64,7 +64,7 @@ import pulumi
 import pulumi_kubernetes as k8s
 
 from kluster import conventions
-from kluster.lib.k8s import LooserLevel, NodeRequirement, PodSecurity, helm_chart, namespace
+from kluster.lib.k8s import LooserLevel, NodeRequirement, PodSecurity, Resources, helm_chart, namespace
 from kluster.lib.versions import ChartPin
 from putils import Component
 
@@ -119,23 +119,22 @@ class GpuRequest:
     """The GPU as the pods of one namespace request it: what such a pod carries, and what each of its containers that uses the GPU does.
 
     The pod takes `pod_fields`, the claims it names, and each container that
-    uses the GPU takes `resources`, which carry the claim it consumes. Under
-    the device plugin there is no claim: the pod carries nothing for the GPU,
-    and the container requests one `GPU_RESOURCE`, as its request and as its
-    limit, which Kubernetes holds equal for a resource a device plugin
-    offers.
+    uses the GPU takes `resources`, its own `Resources` with the claim it
+    consumes added. Under the device plugin there is no claim: the pod carries
+    nothing for the GPU, and the container requests one `GPU_RESOURCE`, as its
+    request and as its limit, which Kubernetes holds equal for a resource a
+    device plugin offers.
     """
 
     def pod_fields(self) -> GpuPodFields:
         """What the pod carries for the GPU: no claim, under the device plugin."""
         return GpuPodFields(resource_claims=None)
 
-    def resources(
-        self, *, requests: Mapping[str, str], limits: Mapping[str, str]
-    ) -> k8s.core.v1.ResourceRequirementsArgs:
-        """A container's resources, `requests` and `limits`, with the GPU in both."""
+    def resources(self, container: Resources) -> k8s.core.v1.ResourceRequirementsArgs:
+        """The `resources` of a container that uses the GPU: its memory and CPU, as `container` states them, and the GPU."""
+        rendered = container.rendered()
         return k8s.core.v1.ResourceRequirementsArgs(
-            requests={**requests, GPU_RESOURCE: '1'}, limits={**limits, GPU_RESOURCE: '1'}
+            requests={**rendered['requests'], GPU_RESOURCE: '1'}, limits={**rendered['limits'], GPU_RESOURCE: '1'}
         )
 
 
