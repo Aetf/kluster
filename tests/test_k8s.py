@@ -801,12 +801,21 @@ def read_rule(rule: dict[str, Any]) -> DenyRule:
 
 
 def selects(selector: dict[str, Any], labels: Mapping[str, str]) -> bool:
+    """Whether a policy's selector selects a pod with `labels`.
+
+    Cilium gives a pod's labels the source `k8s`, so a key names one of them
+    under that source, under `any`, or under none.
+    """
+
+    def named(key: str) -> str:
+        return key.removeprefix('k8s:').removeprefix('any:')
+
     unread = set(selector) - {'matchLabels', 'matchExpressions'}
     assert not unread, f'the evaluator reads no {sorted(unread)}'
-    if any(labels.get(key) != value for key, value in selector.get('matchLabels', {}).items()):
+    if any(labels.get(named(key)) != value for key, value in selector.get('matchLabels', {}).items()):
         return False
     for expression in selector.get('matchExpressions', []):
-        key, values = expression['key'], expression.get('values', [])
+        key, values = named(expression['key']), expression.get('values', [])
         match expression['operator']:
             case 'In':
                 held = labels.get(key) in values
