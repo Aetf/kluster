@@ -108,11 +108,14 @@ _GRAFANA_START = (
 
 #: Grafana itself, its Go runtime collecting at `GRAFANA_GOGC`. The chart sets
 #: its `GOMEMLIMIT` to the container's limit (grafana chart 12.7.3,
-#: `templates/_pod.tpl` L1482-1488), so under a query that needs more the
-#: runtime collects harder before the kernel stops it. Its CPU comes in bursts
-#: of queries while a dashboard is open; between them it idles. A start maps
-#: its 487.6 MiB binary and runs the bundled plugins' own processes, whose
-#: pages the kernel charges to it beside its heap.
+#: `templates/_pod.tpl` L1482-1488), which is above the 588 MiB from which the
+#: kernel all but stops it (declarative/physical.md §2). So a query that needs
+#: more meets that threshold first, and the runtime, which collects harder only
+#: as it nears the limit, does not help before it. The readings stay under the
+#: threshold. Its CPU comes in bursts of queries while a dashboard is open;
+#: between them it idles. A start maps its 487.6 MiB binary and runs the
+#: bundled plugins' own processes, whose pages the kernel charges to it beside
+#: its heap.
 GRAFANA = Container(
     'grafana',
     STACK_CHART,
@@ -388,12 +391,16 @@ _RECENT_STORE = Container(
     Resources(
         Memory(
             256,
-            768,
+            1024,
             reason=(
-                'its working set ran into the 512Mi limit its reading was taken under. Its caches are sized from '
-                'the limit, so its working set follows the limit up, and what it needs is the room beside them '
-                'that a merge or a long query takes. 768Mi is half as much again as that one, and so is that room, '
-                'an estimate until it is read again'
+                'its working set ran into the 512Mi limit its reading was taken under, and under a 768Mi limit its '
+                'resident memory peaked at 678 MiB over the 7 days to 2026-12-19 18:00Z. That is 39 MiB short of the '
+                '717 MiB from which the kubelet slows it at that limit (declarative/physical.md §2). Memory of its '
+                'own cannot be reclaimed, so past that threshold the kernel would all but stop the store for as '
+                'long as it held it, and every alert is evaluated from this store. At 1024Mi the threshold is '
+                '947 MiB. Its caches, which are sized from the limit and follow it up, may take 60 % of the limit, '
+                'which leaves about 330 MiB under the threshold beside them for a merge or a long query, an '
+                'estimate until it is read again'
             ),
         ),
         _STORE_CPU,
