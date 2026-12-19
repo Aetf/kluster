@@ -571,9 +571,15 @@ REACHED = (
 )
 
 
+#: A namespace the census gives the VolSync family, whose claims are backed up.
+BACKED = next(
+    name for name, families in conventions.BACKED_NAMESPACES.items() if conventions.BackupFamily.VOLSYNC in families
+)
+
+
 @pytest_asyncio.fixture(loop_scope='module')
 async def application_namespaces() -> Recorder:
-    """An application's namespace at the default level, one at a looser level, one with reaches, one with API clients."""
+    """An application's namespace at the default level, one at a looser level, one with reaches, one with API clients, and one whose claims are backed up."""
     from kluster.lib.k8s import ApiClients, LooserLevel, PodSecurity, Reach, application_namespace
 
     monitor = await run_with(Recorder(), stack='apps')
@@ -595,6 +601,7 @@ async def application_namespaces() -> Recorder:
         _ = application_namespace(
             'database', name='database', api_clients=ApiClients(reason='a stand-in for the instance manager')
         )
+        _ = application_namespace(BACKED, name=BACKED)
     return monitor
 
 
@@ -880,7 +887,7 @@ def egress_of(monitor: Recorder, namespace: str, labels: Mapping[str, str]) -> E
 
 #: The namespaces of `application_namespaces`, and the two pods each may
 #: hold: one carrying nothing, and one carrying the API client's label.
-EVERY_NAMESPACE = ('echo', 'loose', 'relay', 'database')
+EVERY_NAMESPACE = ('echo', 'loose', 'relay', 'database', BACKED)
 UNLABELLED: Mapping[str, str] = MappingProxyType({})
 CLIENT: Mapping[str, str] = conventions.API_CLIENT_LABEL
 EVERY_POD = pytest.mark.parametrize('labels', [UNLABELLED, CLIENT], ids=['unlabelled', 'client'])
@@ -1054,14 +1061,19 @@ def test_a_reach_on_a_port_no_socket_listens_on_is_refused(port: int) -> None:
 
 
 @pytest.mark.parametrize('node', [Peer.OWN_NODE, Peer.OTHER_NODE])
-def test_a_node_answers_the_api_alone_and_only_to_a_declared_client(
+def test_a_node_answers_the_api_alone_and_only_to_a_labelled_pod_of_a_namespace_with_clients(
     application_namespaces: Recorder, node: Peer
 ) -> None:
-    """The API's port opens to a labelled pod of a namespace that declares its clients, and to no other pod anywhere."""
+    """The API's port opens to a labelled pod of a namespace that declares its clients or whose claims are backed up, and to no other pod anywhere.
+
+    A backed claim's release Job calls the API, and one that could not would
+    leave its image behind in silence, so no component has to declare it.
+    """
     api = {('TCP', conventions.MANAGEMENT_PORTS.kubernetes, conventions.MANAGEMENT_PORTS.kubernetes)}
 
-    assert egress_of(application_namespaces, 'database', CLIENT).open_ports(node) == api
-    assert egress_of(application_namespaces, 'database', UNLABELLED).open_ports(node) == set()
+    for namespace in ('database', BACKED):
+        assert egress_of(application_namespaces, namespace, CLIENT).open_ports(node) == api, namespace
+        assert egress_of(application_namespaces, namespace, UNLABELLED).open_ports(node) == set(), namespace
     for namespace in ('echo', 'loose', 'relay'):
         for labels in (UNLABELLED, CLIENT):
             assert egress_of(application_namespaces, namespace, labels).open_ports(node) == set(), (namespace, labels)
