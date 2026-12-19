@@ -1346,13 +1346,14 @@ replacement: §3.6, and §3.7 where no member is left.
     current machine config, and keeps the pool disk, which the new
     domain attaches (declarative/physical.md §3) — the way to a
     fresh worker, where a STATE wipe on the kept disk boots the seed as
-    it stood at the last rebuild; a backed claim on the worker comes
-    back by §3.8's hand restore, a database whose instance claim was
-    there is held by it and recovered no further than a cluster beside
-    it (§3.8, step 7), and a claim under `off` keeps its pod pending,
-    its volume's directory gone with the disk, until the claim is made
-    again, empty, and derived again; NAS claims re-point untouched; BGP
-    session re-establishes from the static IP in the config.
+    it stood at the last rebuild; a backed claim of `local-path` on the
+    worker comes back by §3.8's hand restore, a database whose instance
+    claim was there is held by it and recovered no further than a
+    cluster beside it (§3.8, step 7), and a claim of `local-path` under
+    `off` keeps its pod pending, its volume's directory gone with the
+    disk, until the claim is made again, empty, and derived again; NAS
+    claims re-point untouched; BGP session re-establishes from the
+    static IP in the config.
 
     **A rebuild of the worker keeps its pool disk and its `Node`.** The
     pool disk is protected, and neither the disk's replacement nor the
@@ -2887,7 +2888,8 @@ replacement: §3.6, and §3.7 where no member is left.
             kub -n <namespace> get volumesnapshot
 
         A `wait` that runs out is taken again, since a restore takes as
-        long as its copy is large, and the log is read once the claim is
+        long as its copy is large, and §12.2 reads where a claim that
+        stays `Pending` stands. The log is read once the claim is
         bound. It holds restic's line
         `restoring snapshot <id> of [<path>] at <time> by <user>@<host> to .`,
         which names the copy the claim started from, for as long as the
@@ -3247,10 +3249,9 @@ replacement: §3.6, and §3.7 where no member is left.
 
     **Not established, and read by the first run that meets it:**
 
-    -   a claim of `local` made again, whole: the restore placed by its
-        pod and the claim bound from its image, the release, a copy named
-        by `restore_as_of`, the refresh that drops the three objects, and
-        the apply that makes them and waits at the workload;
+    -   a claim of `local` made again by the program: the targeted refresh
+        that drops the three objects, and the apply that makes them again
+        and waits at the workload;
     -   step 5's destination whole: the restic mover's restore into a
         claim with `enableFileDeletion` and `previous`, placed by the
         affinity it copies, the cache claim VolSync makes for it, and its
@@ -6098,11 +6099,30 @@ every sync never fires: it has no non-empty size to fall from.
     prints its `processed` line, or the empty-claim line,
     `Directory is empty skipping backup`.
 2.  **Which case:**
-    -   **The claim was emptied or started afresh**: a rebuild, a
-        node's loss, a claim made again. Hold the source now, as §3.8
-        step 1 does, so no further copy pushes a real one out. Then
-        restore by §3.8. The deadline is §3.8's, counted from the
-        first shrunk sync, which the alert's start is.
+    -   **The claim was emptied or started afresh.** A rebuild, a node's
+        loss or the claim made again leaves a claim of `local-path` empty.
+        One of `local` restores itself then, and is empty only where its
+        making read `No eligible snapshots found` (§3.8) or its
+        application emptied it. Hold the source now with the `patch` of
+        §3.8's step 1, which pauses a `Clone` source as it does a `Direct`
+        one, so no further copy pushes a real one out. Then restore by
+        §3.8. The deadline is §3.8's, counted from the first shrunk sync,
+        which the alert's start is.
+
+        The newest copy of a claim of `local` is by now one of the emptied
+        claim, so it is made again under a `restore_as_of`
+        ([declarative/workloads.md](declarative/workloads.md) §2) at any
+        time after the newest real copy and before the first copy of the
+        emptied claim. The alert's start is no such time, nor is a moment
+        ahead of it: a copy carries the time its sync began, and the alert
+        starts once that sync has ended. The making's log line,
+        `restoring snapshot <id> … at <time>`, says which copy it took.
+
+        The source is resumed, with the `patch` of §3.8's step 6, only
+        once that line names a copy from before the first shrunk sync
+        began and the application has passed §3.8's judgment. A claim that
+        is bound may have started from a copy of the emptied one, or from
+        none, and its source, resumed, would copy that.
     -   **A deletion that was meant**: the application's own
         retention, an upgrade that rewrote its store in another form,
         or its user. Confirm it with the application, then silence the
@@ -6179,8 +6199,25 @@ for itself.
         kub -n <namespace> describe pod <pod>
 
     The first ends in the claim's events, the last in the pod's. The
-    events say which case this is.
+    events say which case this is. Two warnings on a claim with a data
+    source say nothing is wrong. `ClaimMisbound`, `Two claims are bound to
+    the same volume`, is left by each making of the claim, as its filled
+    volume is handed to it.
+    `VolSyncPopulatorReplicationDestinationNoLatestImage`, `Unable to
+    populate volume, waiting for replicationdestination to have
+    latestImage`, says only that the restore has not finished.
 2.  **Which case:**
+    -   **The claim's `DataSource` is a `ReplicationDestination`, and
+        `volume.kubernetes.io/selected-node` in its annotations names a
+        node**: the claim is restoring itself, and its pod waits for it.
+        Go to "A claim that restores itself", below. The scheduler waits
+        for such a claim ten minutes at a time, so its pod's
+        `FailedScheduling` may say `binding volumes: context deadline
+        exceeded`, which is that wait. Where the annotation names no node,
+        the pod has not been placed, and the next two cases are the
+        claim's too. A claim named `volsync-<claim>-dest` or
+        `volsync-dst-<claim>-cache` belongs to the restore of `<claim>`, and
+        is read there as well, with `<claim>` as the claim.
     -   **The pod's `FailedScheduling` says `node(s) did not have enough
         free storage`**: no pool on a node the pod may run on has room for
         the claim at its declared size, and no node has been chosen. Make
@@ -6227,14 +6264,18 @@ for itself.
     size and its claim. Then, whichever is true:
 
     -   A volume in the list is not wanted any more, such as a claim left
-        over from a test, or a snapshot (`snapshot-…`) whose backup run has
-        long ended. Its owner deletes the claim or the `VolumeSnapshot`,
-        and the room is offered again within a minute or so. Deleting a
-        claim deletes its data, so what it holds is read first, in a pod
-        that mounts it.
+        over from a test. Its owner deletes it, and the room is offered
+        again within a minute or so. Deleting a claim deletes its data, so
+        what it holds is read first, in a pod that mounts it.
+    -   A snapshot (`snapshot-…`) is in the list. It is the image of a
+        restore, which takes a claim's size until the claim is bound. One
+        that stands after that is "A bound claim whose image still
+        stands", below.
     -   The claim asks for more than it needs. Its size is lowered in the
         component that declares it. A pending claim's size cannot be changed
-        where it stands, so the claim is also made again, by §3.8's step 3.
+        where it stands, so the claim is also made again: by the making of
+        §3.8 where it is a backed claim of `local`, and by §3.8's step 3
+        where it is another.
         `kub -n <namespace> get pvc <claim>`, read just ahead of its delete,
         shows the claim `Pending` with no `VOLUME`: then it holds no data and
         nothing is lost.
@@ -6246,6 +6287,141 @@ for itself.
         claim waits, and its pod waits with it.
 4.  **Done when** `kub -n <namespace> get pvc <claim>` reads `Bound` and
     the alert resolves.
+
+**A claim that restores itself** is `Pending`, and its pod with it, until
+its copy is restored ([cluster/storage.md](cluster/storage.md) §3.1). So a
+restore that takes long raises this alert as one that is stuck does. The
+claim itself never says why: no event on it names the repository, and a
+refusal for room is on another claim or on the image. These readings follow
+the order the restore runs in, and the first that has not been passed is the
+case:
+
+    pods=$(kub -n <namespace> get pods -l kluster.ucw.phd/claim=<claim> -o name) && { printf '%s\n' "$pods"; echo "$(grep -c . <<<"$pods") pods of the workload"; }
+    kub -n <namespace> get replicationdestination <claim> -o jsonpath='{range .status.conditions[*]}{.type} {.reason}: {.message}{"\n"}{end}image: {.status.latestImage.name}{"\n"}'
+    kub -n <namespace> get pods -l job-name=volsync-dst-<claim> -o wide
+    kub -n <namespace> logs <mover pod>
+    kub -n <namespace> get volumesnapshot <image> -o jsonpath='ready: {.status.readyToUse}{"\n"}{.status.error.message}{"\n"}'
+    kub -n <namespace> describe pvc <claim>
+    uid=$(kub -n <namespace> get pvc <claim> -o jsonpath='{.metadata.uid}') && kub -n <namespace> describe pvc "vs-prime-$uid"
+
+1.  **The workload has a pod.** Where the first read ends in `0 pods of the
+    workload`, nothing is restored, by design: the restore runs beside the
+    workload's pod. The workload gets its replicas back, and the restore
+    follows. Such a claim raises no alert. A read that ends in no count is
+    no reading.
+2.  **The restore has a mover**, the pod of the Job `volsync-dst-<claim>`,
+    which the third read lists. Where the second read ends in the name of
+    an image, the mover has done its work and is gone: go on to reading 5.
+    Where it names none and no mover is listed, it says what VolSync met. A
+    reason of `Error` whose message says a Secret is not found is the
+    repository's Secret, the claim's base name, which the sealing controller
+    makes from the namespace's writer key:
+    `kub -n <namespace> describe sealedsecret <name>` says why it did not.
+    Once the Secret is there VolSync goes on by itself, within 17 minutes,
+    since it asks again at growing intervals.
+3.  **The mover is placed.** It is `Pending` until the workload's pod is
+    placed, since it requires that pod's node. Where it was there first,
+    as it is for a workload that had no pod, the scheduler tries it again
+    only after up to five minutes, and nothing is to be done. Where the
+    pod is made again beside the claim, the mover follows within seconds.
+    A mover whose `FailedScheduling` says `node(s) did not have enough free
+    storage` waits for room on the node the claim's annotation names: the
+    copy is first restored into a volume beside the claim's,
+    `volsync-<claim>-dest`, of the same size, with a cache of 1 GiB,
+    `volsync-dst-<claim>-cache`. Make room there by step 3, for twice the
+    claim's size, since the image of reading 5 takes as much again.
+4.  **The mover restores.** Its log is the one place that names a
+    repository that does not open: `Fatal: wrong password or no key found`
+    is a password that is not the repository's, and a bucket out of reach
+    is named there too. Such a mover fails and is tried again in another
+    pod. Each failed one stays listed as `Error`, and any of them has the
+    log. Once the retries are spent, after some 20 minutes, VolSync deletes
+    the Job with its pods and makes it again, and from then on the
+    destination's status holds the log of the last one:
+    `kub -n <namespace> get replicationdestination <claim> -o jsonpath='{.status.latestMoverStatus.logs}'`.
+    Repair what the log names, and the next mover restores with no other
+    act.
+
+    A log that ends in `restoring snapshot <id> of [<path>] at <time>` is a
+    restore still at work, which is waited for. **A mover that reads
+    `OOMKilled` beside one that runs or has completed is no case of its
+    own**: a restore can be killed at its memory limit for data not yet on
+    the disk, and the Job's next pod keeps what the first wrote and goes
+    on. Nothing is resized for it, though `ContainerOomKilled` (§13.2) may
+    name it;
+    [Aetf/kluster-ops#1316](https://github.com/Aetf/kluster-ops/issues/1316)
+    settles the limit.
+5.  **The image is cut.** The destination names its image as soon as it has
+    asked for it, so a restore whose image is refused reads there as one
+    that worked. The claim's events end in `VolSyncPopulatorPVCCreated` and
+    name no refusal either. The fifth read, with the image the second read
+    named, is the one that says it: `ready: false`, and a message that ends
+    `code = ResourceExhausted desc = no enough space left on VG:
+    free=<bytes>, desiredSize=<bytes>`. The image takes the claim's size
+    beside `volsync-<claim>-dest`, which holds as much and goes once the
+    image is cut, so the pool needs twice the claim's size in all. Make room
+    on the node by step 3. The restore then goes on by itself. Nothing is
+    deleted or made again by hand, `volsync-<claim>-dest` included, which
+    reads `Terminating` until the image is cut. `ready: true` is passed. A
+    refusal can also be over in seconds, as the mover's cache gives its room
+    back, so one is acted on only where a second read still shows it.
+6.  **The volume has room.** The claim is filled through a claim of its own,
+    `vs-prime-<the claim's uid>`, which the last read shows. While the image
+    is not ready its `ProvisioningFailed` says so, which is reading 5's. Once
+    it is, a `ProvisioningFailed` with `code = FailedPrecondition desc = no
+    enough space left on VG: free=<bytes>, desiredSize=<bytes>` is a refusal
+    for room, the same that step 2 reads on a copy: the volume is made on the
+    image's node alone, the one the claim's annotation names, whose pool has
+    `free` left. Make room there by step 3. The volume is then made within
+    5 minutes.
+7.  **The claim is filled.** Its events show `VolSyncPopulatorFinished`, and
+    it reads `Bound`.
+
+Taken from the sources of VolSync, the driver and the scheduler, and met by
+no run:
+
+-   the warning that the restore has not finished (step 1), and the text of
+    the scheduler's wait for the claim (step 2);
+-   a destination whose Secret is missing (reading 2), the two refusals for
+    room (readings 3 and 6), and a bucket out of reach and the last mover's
+    log in the destination's status (reading 4);
+-   below, every case of a release Job that leaves its image standing.
+
+**A bound claim whose image still stands.** The Job `<claim>-release` waits
+for the claim to bind and deletes the image the claim was filled from
+([cluster/storage.md](cluster/storage.md) §3.1). Until it has, the image
+takes the claim's size from the node's pool. No alert reads the image, and
+the Job never gives up. List every image of the cluster:
+
+    images=$(kub get volumesnapshot -A --no-headers -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,UID:.metadata.uid) && { printf '%s\n' "$images"; echo "$(grep -c . <<<"$images") images"; }
+
+A `snapshot-<uid>` in the list of `volumes` is the image with that `UID`.
+An image is named `volsync-<claim>-dest-<time>`, which with its namespace
+gives what the next reads ask for:
+
+    kub -n <namespace> get pvc <claim>
+    kub -n <namespace> describe pod -l job-name=<claim>-release
+    kub -n <namespace> logs job/<claim>-release
+
+**The image of a claim that is still `Pending` is never deleted by hand**:
+the claim is filled from it, and the restore does not run again to make
+another. It is left to the readings above. For a claim that is `Bound`:
+
+-   **The Job's pod waits for its image**, with `ErrImagePull` or
+    `ImagePullBackOff`: its pin, `versions:image-claim-release`, names an
+    image the registry does not serve or refused. Repair the pin.
+-   **The pod restarts**, which `ContainerRestartLoop` reads (§13.1): its
+    log names the call that failed, on the claim, the destination or the
+    image. `--previous` reads the log of the run before where the pod has
+    already started again.
+-   **The pod has completed**, or there is none: nothing else will ask for
+    the image's deletion. `kub -n <namespace> describe volumesnapshot <image>`
+    shows a `Deletion Timestamp` where it has been asked for, and its events
+    say what it waits for. Where it shows none, delete the image, as the Job
+    would have: `kub -n <namespace> delete volumesnapshot <image>`.
+
+Done when the list, taken again, holds only images of claims that are still
+`Pending`. A list that ends in no count is no reading.
 
 ### 12.3 A node's thin pool
 
@@ -6536,8 +6712,11 @@ claim never raises it, since its figures are its node's disk's.
     The size is room the node's pool must have: the claim grows by the
     difference, and §12.2's step 3 reads what the pool offers. The preview
     of the stack has to show the claim *updated*. **A preview that would
-    replace the claim is not applied**, since a claim made again is empty.
-    The volume and its filesystem grow with the application running.
+    replace the claim is not applied**, since it deletes what the claim
+    holds: a backed claim of `local` is made again from its newest copy,
+    without what was written since, and any other claim is made again empty
+    ([cluster/storage.md](cluster/storage.md) §3.1). The volume and its
+    filesystem grow with the application running.
 4.  **Where the pool has no room**, the claim's events repeat a
     `VolumeResizeFailed` that says `not enough space`, and the claim keeps
     its old size and its data. Make room by step 3 of §12.2; the driver
@@ -6676,7 +6855,9 @@ and none of its limits sits under its need
    `Out of memory` for a node with none left.
 3. **Resize it in the component that declares it**, from the evidence
    ([declarative/workloads.md](declarative/workloads.md) §1), and land
-   the new limit with a previewed apply of its stack.
+   the new limit with a previewed apply of its stack. A restore's
+   mover, a pod `volsync-dst-<claim>-…`, that was killed and then tried
+   again is §12.2's, reading 4, and nothing is resized for it.
 4. **Confirm**: the container runs past the peak that killed it, and
    the alert does not fire again.
 
