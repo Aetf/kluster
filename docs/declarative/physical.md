@@ -901,6 +901,24 @@ machine_secrets
     call depends on the forward it is dialed through, the listener and
     the backends, because the address exists before they do, and no
     input carries that order.
+-   **The health gate is ordered behind every machine it reads.** The
+    check is an invoke, and it is made only once every input of it is
+    known and every resource it depends on exists. A cloud node's
+    address is its instance's output, which carries that order. The
+    worker's address is a convention, which carries none. So day 1 takes
+    each node's machine beside its address (`TalosDay1`'s `machines`),
+    the worker's being its domain, and the check depends on every one. A
+    preview that creates or replaces a resource the check depends on,
+    such as the worker's domain, does not make it, so that run passes
+    its preview with any node down. Its update makes the check once the
+    resource exists, and waits the provider's ten minutes from there. A
+    refresh or a destroy passes the same way where such a resource is
+    out of the state, or is read as gone. Every other run of the program
+    makes the check: a preview, a refresh and a destroy that run the
+    program, and an update, each failing after those ten minutes while
+    any node is cordoned or down, a preview having written nothing. A
+    check that fails in an update ends the program there: the steps made
+    are written, and no stack output is.
 -   **What fails closed**: a change of the NLB's address leaves every
     certificate naming the old one, and every call fails verification.
     The same change breaks the cluster endpoint in every machine
@@ -1148,9 +1166,9 @@ them for day-2 once v0.12 is stable *and* has reached the Pulumi bridge.
     handed the inputs the disk was created with, and after a Talos bump
     those name an image the rebuild does not put back. A run that names
     the disk alone with the file missing deletes the seed and the domain
-    and keeps the disk, and an `up` with no `--replace` creates
-    those two again on it, once it is past the health gate, which its
-    preview fails while the worker is down (operations.md §3.2). The pool disk is neither of them: the run
+    and keeps the disk, and an `up` with no `--replace` creates those
+    two again on it; its preview passes the health gate, the domain
+    being still to be created (§2). The pool disk is neither of them: the run
     keeps it, and the new domain attaches it. The hook is recorded in state with the disk,
     so a delete that is no replacement meets it too: a plain `destroy`
     refuses the disk before deleting anything, since the engine runs no
