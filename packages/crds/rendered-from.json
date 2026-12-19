@@ -1,4 +1,5 @@
 {
+  "kubernetes-minor": "v1.36",
   "versions:chart-cert-manager": {
     "definitions": true,
     "digest": "sha256:15c0b46d9006ce8eb9ff14d1bf54d1bbfcc587bb9e24cd9fe186fb8fec56af1f",

@@ -464,12 +464,14 @@ sha256 is the pin's: a manifest through `lib/release_assets.py`, a
 source pin's files from `raw.githubusercontent.com` at the commit
 rather than the tag, since a tag can be moved and a commit cannot, each
 file against the sha256 the pin writes beside its path. Renovate tracks
-every kind but the Kubernetes release, which moves by hand in the Talos
-pull request it belongs to (operations.md §1): a source pin through the `github-tags` data source, which
-resolves a tag to the commit it names and moves the two together. It
-cannot recompute the files' sha256s, so a bump arrives with the old
-ones and every run of the program refuses it, naming the file and both
-digests, until a person records the new ones on the branch.
+every kind but the Kubernetes release, which moves by hand: within a
+minor in the Talos pull request it belongs to, and onto another minor in
+a pull request of its own (operations.md §1). A source pin it tracks
+through the `github-tags` data source, which resolves a tag to the
+commit it names, and it moves the two together. It cannot recompute the
+files' sha256s, so a bump arrives with the old ones and every run of the
+program refuses it, naming the file and both digests, until a person
+records the new ones on the branch.
 
 A pin no stack program reads lives with the tool that reads it: Python
 dependencies in `pyproject.toml` and `uv.lock`, the command-line tools
@@ -500,7 +502,8 @@ means reaching the state backend and holding the stack passphrase, and
 a pin needs neither. **A pin a script reads is never overridden in a
 stack's own file**, which the script does not read; a test holds that no
 stack file carries one. `update_crds` is the case today: it reads the
-chart and manifest pins the `k8s-base` program installs from (§4). The
+chart and manifest pins the `k8s-base` program installs from, and the
+Kubernetes release the `physical` program hands every node (§4). The
 state-backend appliance's pins are read the other way, from
 `kluster.lib.state_backend.settings`, the module the appliance's render
 shares with the `state-backend` script
@@ -1181,22 +1184,30 @@ on the workstation.
 **The bundle records the pins it was rendered from.** The script
 reads the pins of the kinds the bundle is rendered from or checked
 against out of the `versions:` block (§3.2) — the chart and manifest
-pins, `update_crds/record.py`'s `READ_KINDS` — and no other kind: a
-source pin installs files as its upstream wrote them, which no program
-declares an object of through the SDK, so nothing is generated from one
-and a bump of one leaves the record it writes as it is. It reads the
+pins, `update_crds/record.py`'s `READ_KINDS` — and, of the other kinds,
+the Kubernetes release alone, which every render is for: a source pin
+installs files as its upstream wrote them, which no program declares an
+object of through the SDK, so nothing is generated from one and a bump
+of one leaves the record it writes as it is. It reads the
 `appVersion` each chart it reads declares and checks the chart's floor
 against it, so no operator version is kept by hand beside a pin, and
 renders the definitions. Beside the bundle it writes
-`packages/crds/rendered-from.json`: every pin it read, as the file holds
-it — a chart that renders definitions, the chart whose version is the
-ref of the Cilium source tree the script reads Cilium's definitions
-from, a chart carrying a floor, and every manifest. A test holds that
-record to the block. Renovate moves those pins and cannot run the
-script, so a bump of one is red in `checks` until someone runs
+`packages/crds/rendered-from.json`: every chart and manifest pin it read,
+as the file holds it — a chart that renders definitions, the chart whose
+version is the ref of the Cilium source tree the script reads Cilium's
+definitions from, a chart carrying a floor, and every manifest. A test
+holds that record to the block. Renovate moves those pins and cannot run
+the script, so a bump of one is red in `checks` until someone runs
 `update_crds` on the branch; a bump of a chart the script reads nothing
 else from leaves this record as it is, and only the value record below
-goes stale. A run with
+goes stale.
+
+The same file holds the minor of the Kubernetes release the script
+rendered for, as `kubernetes-minor`. What a chart gates a definition on
+is the minor, where Kubernetes adds and removes what a definition can
+use. So the same test is red when
+`versions:kubernetes` moves onto another minor, until `update_crds` has
+run on the branch, and a patch within the minor owes no run. A run with
 `--from-bundle` writes no record, since the bundle it selects from was
 not rendered from the pins.
 
