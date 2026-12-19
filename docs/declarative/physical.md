@@ -38,7 +38,7 @@ the *how* for the `physical` stack of [README.md](README.md) §1.
 Owns: OCI (network, nodes, NLB, IPs, volumes, guardrails),
 libvirt on the homelab host (the worker VM and its storage), Talos
 day-1 (secrets → configs → apply → bootstrap), the device files and
-unifi resources on the UDM, and the B2 backup bucket. DNS lives in
+unifi resources on the UDM, and the B2 backup buckets. DNS lives in
 the `dns` stack (declarative/dns.md), which consumes this stack's IP
 outputs.
 
@@ -74,8 +74,8 @@ node; a reader takes it through `kluster.lib.stack_vnics`), both
 of the NLB's public addresses (IPv4 and IPv6 — the cluster anchor in
 `dns` carries an A and an AAAA), the
 dedicated VIP's reserved public address (`vip1`), the
-backup bucket's name and S3 endpoint, the backup keys (one application
-key per scope, `backup_keys`), and each CI overlay member's join
+shared backup bucket's name and S3 endpoint, the backup keys (one application
+key per scope, `backup_keys`, §5), and each CI overlay member's join
 credential (`ci_zerotier_identity_physical`,
 `ci_zerotier_identity_dns`).
 
@@ -244,9 +244,9 @@ credential (`ci_zerotier_identity_physical`,
     `up` typed by hand follows [pulumi.md](../framework/pulumi.md)
     §3.4's rule for it.
 -   **Buckets**: none on this provider. The installation's
-    cluster-data bucket is the backup bucket, which lives on B2
-    precisely because it must not share a provider with what it
-    insures; the state backend's buckets are the `state-backend`
+    cluster-data buckets are the backup buckets, which live on B2
+    precisely because they must not share a provider with what they
+    insure; the state backend's buckets are the `state-backend`
     stack's, not this stack's (storage.md §4).
 -   **Protection**: data- and identity-bearing resources here — block
     volumes and their attachments, the reserved public IP,
@@ -1490,9 +1490,18 @@ them is a fault to report.
 
 ## 5. B2 (bridged provider)
 
-The backup bucket, keys, and lifecycle rules (storage.md §4-5). (DNS —
-zones, base records, anchors — moved to the `dns` stack,
-declarative/dns.md.)
+The two backup buckets, their keys, and their lifecycle rules
+(storage.md §4-5): the shared bucket, and the databases' own. Each is one
+`BackupBucket`, and the stack program builds the account's provider, which
+both declare through. (DNS — zones, base records, anchors — moved to the
+`dns` stack, declarative/dns.md.)
+
+`backup_keys` is one map over both buckets, by scope. A database
+namespace's scope, `cnpg-<namespace>`, names its key on the databases'
+bucket, and `retiring-cnpg-<namespace>` its key on the shared bucket, which
+the databases archive with. The retiring keys are removed once no
+database writes to the shared bucket and the archives left there are
+hidden, with those keys.
 
 ## 6. Bootstrap order & verification checklist
 
@@ -1947,7 +1956,7 @@ address gets no answer from outside the VCN; and no `NodePort` is allocated — 
 
 **The prefix-isolation item** reads what B2 does with a key's prefix
 and capabilities. What the program declares for each key, a prefix,
-this bucket alone and no `deleteFiles`, is held by the suite
+one bucket alone and no `deleteFiles`, is held by the suite
 (`tests/test_backup_bucket.py`). Whether B2 then refuses the key
 beyond that is read here. The item reads the monitoring namespace's
 key, `vm-monitoring`. Every key is minted by the one construction in

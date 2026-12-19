@@ -1,9 +1,9 @@
-"""The backup bucket, and the keys that may fill it but not empty it.
+"""A backup bucket, and the keys that may fill it but not empty it.
 
-The bucket lives on Backblaze B2 rather than beside the cluster, and that is
-the whole point: a backup kept at the provider whose loss it insures is not a
-backup, and tenancy termination is an enumerated risk (storage.md §4,
-nodes.md §3.1). Everything the cluster's durability rests on lands here —
+Every backup bucket lives on Backblaze B2 rather than beside the cluster, and
+that is the whole point: a backup kept at the provider whose loss it insures
+is not a backup, and tenancy termination is an enumerated risk (storage.md §4,
+nodes.md §3.1). Everything the cluster's durability rests on lands in one —
 etcd snapshots, VolSync's restic repositories, CNPG's barman archives, and
 the `vmbackup` copies of the monitoring stack's VictoriaMetrics stores
 (storage.md §5).
@@ -48,16 +48,15 @@ consumers: each is a store a newer backup builds on, so an old file in it can
 be part of the newest backup, its prefix carries no hiding rule, and its prune
 stays its own (storage.md §4).
 
-**Each key reaches one prefix.** An app's restic key sees
+**Each key reaches one prefix of one bucket.** An app's restic key sees
 `volsync/<its-namespace>/` and nothing else; barman's `cnpg/<namespace>/`,
-`vmbackup`'s `vm/<namespace>/` and the etcd snapshots likewise. The prefixes are not restated here — they come from the one bucket
-layout in `conventions`, so the inventory of what is backed up stays derivable
-from the program rather than from a key list.
+`vmbackup`'s `vm/<namespace>/` and the etcd snapshots likewise. The prefixes
+are not restated here — they come from the one bucket layout in `conventions`,
+so the inventory of what is backed up stays derivable from the program rather
+than from a key list.
 
-The **management key** this component authenticates as is minted by the
-`credentials` family from the B2 seed (docs/credentials.md §3) and read here,
-at the line that builds the provider — this component is the account's only
-consumer, so the connection is its own (rfc-002 §8.1). Not here at all: the
+The provider arrives on the component's options, since more than one bucket is
+declared against the account (rfc-002 §8.1). Not here at all: the
 state-backend appliance's write-only dump key, which belongs to a different
 bucket entirely (`kluster-state-backend`) because the dumps must have
 somewhere to land before Pulumi exists.
@@ -74,7 +73,7 @@ import pulumi_kubernetes as k8s
 
 from kluster import conventions
 from kluster.lib import bucket
-from putils import Component, own_provider_opts, with_provider
+from putils import Component
 
 #: The base set of a writer key whose consumer keeps a store in the bucket.
 #: `readFiles` and `listFiles` are not generosity: restic and barman read their
@@ -115,18 +114,6 @@ READER_CAPABILITIES: tuple[str, ...] = ('listFiles', 'readFiles')
 #: multipart upload killed mid-flight bills for its parts forever and appears
 #: in no listing. A day is far longer than any mover's retry window.
 UNFINISHED_UPLOAD_DAYS = 1
-
-#: Where the backup account's key pair is read — here, at the line that builds
-#: the provider, and nowhere else (rfc-002 §8.1). Both halves are secrets: the
-#: id is not the key, but it names the one key of that name the account holds,
-#: and the pair is one credential.
-#:
-#: The provider is built inside this component because this component is its
-#: only consumer. If a second one ever declares against the account — a second
-#: bucket, a restore drill with a credential of its own — it moves up to the
-#: stack program, by the same test that puts the cloud provider there.
-APPLICATION_KEY_ID = 'b2ApplicationKeyId'
-APPLICATION_KEY = 'b2ApplicationKey'
 
 
 class UnseparatedPrefix(ValueError):
@@ -279,7 +266,7 @@ def metrics_scope(namespace: str) -> Scope:
 
 
 class BackupBucket(Component, pulumi_type='kluster:backup:BackupBucket'):
-    """The backup bucket, its lifecycle rules, and one key per consumer.
+    """One backup bucket, its lifecycle rules, and one key per consumer.
 
     `scopes` is the roll of consumers, and it arrives from the caller: which
     namespaces exist is not this module's to know, and the consumers that exist
@@ -297,15 +284,7 @@ class BackupBucket(Component, pulumi_type='kluster:backup:BackupBucket'):
         opts: pulumi.ResourceOptions | None = None,
     ) -> None:
         _check(scopes)
-        config = pulumi.Config()
-        provider = b2.Provider(
-            f'{name}-b2',
-            application_key_id=config.require_secret(APPLICATION_KEY_ID),
-            application_key=config.require_secret(APPLICATION_KEY),
-            opts=own_provider_opts(opts),
-        )
-        super().__init__(name, opts=with_provider(opts, provider))
-        self.provider = provider
+        super().__init__(name, opts=opts)
         self.bucket_name = bucket_name
         self.scopes = tuple(scopes)
 

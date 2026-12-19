@@ -145,10 +145,16 @@ ETCD_DRILL_RECIPIENT = Path(__file__).with_name('etcd-drill-recipient.txt')
 #: The backup bucket, and it is not on the provider whose loss it insures
 #: (storage.md §4): a backup kept at that provider is not a backup. The name is
 #: explicit because a B2 bucket name is global and the bucket is addressed from
-#: outside this program.
+#: outside this program. A prefix added here lengthens the listings of the
+#: prefixes that sort before it: storage.md §4 says which bucket it belongs in.
 BUCKET_BACKUP = 'aetf-kluster-backup'
 
-#: How long the backup bucket keeps a prior version before its lifecycle rule
+#: The databases' own backup bucket, on the same account, and apart from
+#: `BUCKET_BACKUP` by storage.md §4's rule on listings. Its name is explicit
+#: for the reason `BUCKET_BACKUP`'s is.
+BUCKET_DATABASES = 'aetf-kluster-backup-databases'
+
+#: How long a backup bucket keeps a prior version before its lifecycle rule
 #: removes it. Nothing in automation holds a delete capability, so a restic or
 #: barman deletion degrades to a hide — and this is how long that hide has to
 #: be recoverable before it ages out (storage.md §4).
@@ -167,6 +173,7 @@ class BackupFamily(StrEnum):
 
     A family's value is the word its prefix of the bucket and its key's scope
     begin with, so one namespace's keys never share a prefix (storage.md §4).
+    Which bucket a family belongs in is storage.md §4's rule on listings.
     """
 
     VOLSYNC = 'volsync'
@@ -178,9 +185,18 @@ class BackupFamily(StrEnum):
     """The `vmbackup` copies of the namespace's VictoriaMetrics stores, one
     per store, at `metrics_repo_path`."""
 
+    @property
+    def bucket(self) -> str:
+        """The bucket the family's writer keys (`writer_scope`) reach."""
+        match self:
+            case BackupFamily.BARMAN:
+                return BUCKET_DATABASES
+            case BackupFamily.VOLSYNC | BackupFamily.VM:
+                return BUCKET_BACKUP
+
 
 def writer_scope(namespace: str, family: BackupFamily) -> str:
-    """The name of one namespace's writer key of one family on the bucket.
+    """The name of one namespace's writer key of one family, on the family's bucket (`BackupFamily.bucket`).
 
     The scope name `physical` mints the key under and exports it by, which is
     how `credentials` finds the key it seals for the namespace.

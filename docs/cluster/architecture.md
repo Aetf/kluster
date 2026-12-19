@@ -1234,7 +1234,7 @@ The entire stack is deployed via Pulumi using multiple providers:
     DNSControl repo ([Aetf/dns](https://github.com/Aetf/dns)) is
     absorbed and retired — one declarative world, previewable diffs.
     (in-cluster external-dns rejected, §6.4.)
-5.  **Backblaze B2 (bridged provider)**: the backup bucket + keys +
+5.  **Backblaze B2 (bridged provider)**: the backup buckets + keys +
     lifecycle rules (see [storage.md](storage.md) §4).
 
 ### 5.2 UDM Configuration: a device-files dynamic provider
