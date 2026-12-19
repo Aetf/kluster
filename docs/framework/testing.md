@@ -90,8 +90,9 @@ images, the controller manager's and the operator's, each by its digest
 (§7, item 4), the operator's pinned in `tests/pinned_image.py` beside
 the census. A case judges by no elapsed time: it waits until the
 operator reports the resource's generation reconciled,
-`status.observedGeneration` at the generation with `status.updateStatus` at `operational`, which the operator
-writes once the workload is ready, and the harness's `READY_TIMEOUT` is a
+`status.observedGeneration` at the generation with
+`status.updateStatus` at `operational`, which the operator writes once
+the workload is ready, and the harness's `READY_TIMEOUT` is a
 stop-loss on that wait. Its case of the defect is a workaround's tripwire in
 the sense of §8, "What one release does and the next stops doing is not
 held": it holds the operator leaving a removed field on the workload, and it
