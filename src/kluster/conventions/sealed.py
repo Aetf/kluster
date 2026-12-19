@@ -151,7 +151,7 @@ class SealingCommand:
     """The register row, which is the `credentials derived` subcommand."""
     verb: str
     """The row's verb that seals the value: not one verb for every row, since
-    a value recorded or escrowed before the cluster existed is sealed by a
+    a value a stack or the escrow already holds is sealed from there by a
     verb of its own."""
 
     def __str__(self) -> str:

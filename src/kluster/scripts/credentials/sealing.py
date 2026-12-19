@@ -12,12 +12,11 @@ the sealed-secrets controller's own, so it goes through the pinned `kubeseal`
 (mise.toml), which is the tool built for it; doing it here would be
 hand-rolled cryptography that could disagree with the controller.
 
-**The certificate comes from the cluster**, fetched by `kubeseal` itself over
-the API server's service proxy from the controller `conventions` names, with
-the kubeconfig in `physical`'s state, which is where the cluster's credential
-is generated and what the copies in other stacks follow. It is fetched once
-per run, before anything is minted, so a cluster that cannot
-be reached refuses the run while the refusal costs nothing.
+**A value is sealed to the committed certificate**
+(`conventions.SEALING_CERTIFICATE`), the escrowed sealing key's newest
+generation's, so a seal asks nothing of a cluster and runs as well before
+there is one. That the controller opens what is sealed to it is `restore`'s
+to hold, below.
 
 **A seal is fresh every time.** `kubeseal` draws a session key per value, so
 sealing the same plaintext twice gives two ciphertexts, and the write after a
@@ -84,9 +83,9 @@ log = logging.getLogger(__name__)
 KUBESEAL = 'kubeseal'
 KUBECTL = 'kubectl'
 
-#: Long enough for a fetch across the internet to the cluster's endpoint, short
+#: Long enough for a call across the internet to the cluster's endpoint, short
 #: enough that a cluster that does not answer fails the run rather than
-#: holding it. Sealing itself is local and takes nothing like this.
+#: holding it. Sealing is local and takes nothing like this.
 TIMEOUT = 60
 
 #: How long a restart of the controller may take to roll out: a new pod pulled,
@@ -164,19 +163,15 @@ def run_kubectl(args: Sequence[str], *, stdin: str | None, timeout: float = TIME
     return _run(KUBECTL, args, stdin=stdin, timeout=timeout)
 
 
-class NoCluster(SlotRefused):
-    """`physical` has published no kubeconfig, so there is no cluster to seal to yet."""
-
-
 def cluster_kubeconfig(physical: pulumi_config.Stack) -> str:
-    """The kubeconfig `physical`'s state exports; `NoCluster` where it exports none.
+    """The kubeconfig `physical`'s state exports, refused where it exports none.
 
     Read out of state rather than out of a copy in another stack's
     configuration, because state is where the cluster's credential is
     generated and the copies follow it (credentials.md §3, the kubeconfig
     row). An export that is not a string, or is Pulumi's unknown sentinel --
     what an apply restricted by `--target` leaves for an export it skipped --
-    is refused by name rather than handed to `kubeseal` as a file. A machine
+    is refused by name rather than handed to a tool as a file. A machine
     with no backend to reach `physical` in is refused before the stack is
     asked anything, as every `pulumi` run is (`pulumi_config.Stack.require_backend`),
     rather than told there is no cluster by whatever backend its environment
@@ -184,12 +179,11 @@ def cluster_kubeconfig(physical: pulumi_config.Stack) -> str:
     """
     output = conventions.PHYSICAL_OUTPUTS.kubeconfig
     if not physical.exists():
-        raise NoCluster(f'the `{physical.name}` stack has no state, so there is no cluster to seal to yet')
+        raise SlotRefused(f'the `{physical.name}` stack has no state, so there is no cluster yet')
     value = physical.outputs().get(output)
     if value is None:
-        raise NoCluster(
-            f'the `{physical.name}` stack exports no `{output}`, so there is no cluster to seal to yet; '
-            f'its first `up` publishes one'
+        raise SlotRefused(
+            f'the `{physical.name}` stack exports no `{output}`, so there is no cluster yet; its first `up` publishes one'
         )
     if not isinstance(value, str) or not value.strip():
         raise SlotRefused(f'the `{physical.name}` stack output `{output}` is not a kubeconfig')
@@ -239,26 +233,44 @@ def served_certificate(kubeconfig: Path, *, run: Kubeseal = run_kubeseal) -> str
     return certificate
 
 
-def fetch_certificate(kubeconfig: str, *, run: Kubeseal = run_kubeseal) -> str:
-    """The certificate the cluster's controller seals to, fetched by `kubeseal` itself.
-
-    The kubeconfig is a credential, so it is written to a file of its own
-    (`private_file`) for the length of the one call. The certificate is public.
-    """
-    with private_file('kubeconfig', kubeconfig) as path:
-        return served_certificate(path, run=run)
+def committed_certificate(path: Path) -> str:
+    """The sealing key's certificate at `path`, PEM, refused by name where the checkout holds none."""
+    try:
+        certificate = path.read_text()
+    except FileNotFoundError:
+        raise SlotRefused(
+            f'no {path}, the certificate a value is sealed to: `credentials derived sealing-key generate` draws a '
+            'sealing key and writes it, and `credentials derived sealing-key import` writes it for a key that '
+            'exists; it is committed beside the generation it certifies'
+        ) from None
+    _ = _certificate(certificate, what=str(path))
+    return certificate
 
 
 @dataclass(frozen=True)
 class Sealer:
-    """Seals values to one cluster's certificate and writes them where their stack reads them."""
+    """Seals values to the committed certificate and writes them where their stack reads them.
 
-    #: The controller's certificate, PEM. Public.
-    certificate: str
+    There is none without a certificate to seal to: a checkout that holds
+    none (`committed_certificate`), and one that has expired, which
+    `kubeseal` seals nothing to, are refused before anything is minted or
+    asked for.
+    """
+
     #: Opens a stack by name, as the run already opens every other one: the
     #: stack picks its own passphrase out of the run's environment.
     open_stack: Callable[[str], pulumi_config.Stack]
+    certificate: Path = conventions.SEALING_CERTIFICATE
     run: Kubeseal = run_kubeseal
+
+    def __post_init__(self) -> None:
+        certificate = _certificate(committed_certificate(self.certificate), what=str(self.certificate))
+        if (end := certificate.not_valid_after_utc) <= dt.datetime.now(dt.UTC):
+            raise SlotRefused(
+                f'{self.certificate}, the certificate a value is sealed to, expired at {end.isoformat()}: '
+                '`credentials derived sealing-key generate` draws the next sealing key and writes its certificate '
+                'there, and `credentials derived sealing-key restore` then gives a running cluster the key'
+            )
 
     def stack(self, value: conventions.sealed.SealedValue) -> pulumi_config.Stack:
         """The stack that declares `value`, refused unless the state backend holds it.
@@ -290,29 +302,26 @@ class Sealer:
         if set(data) != set(value.keys):
             raise SlotRefused(f'{value.name} carries {", ".join(value.keys)}; this seal was given {", ".join(data)}')
         sealed: dict[str, str] = {}
-        with tempfile.TemporaryDirectory(prefix='kluster-seal-') as directory:
-            cert = Path(directory) / 'cert.pem'
-            _ = cert.write_text(self.certificate)
-            for key in value.keys:
-                log.info('sealing %s/%s %s, %s', value.namespace, value.name, key, value.scope.value)
-                ciphertext = self.run(
-                    [
-                        '--raw',
-                        '--scope',
-                        value.scope.value,
-                        '--name',
-                        value.name,
-                        '--namespace',
-                        value.namespace,
-                        '--cert',
-                        str(cert),
-                        '--from-file=/dev/stdin',
-                    ],
-                    stdin=data[key],
-                ).strip()
-                if not ciphertext:
-                    raise SlotRefused(f'{KUBESEAL} printed nothing for {value.name} {key}')
-                sealed[key] = ciphertext
+        for key in value.keys:
+            log.info('sealing %s/%s %s, %s', value.namespace, value.name, key, value.scope.value)
+            ciphertext = self.run(
+                [
+                    '--raw',
+                    '--scope',
+                    value.scope.value,
+                    '--name',
+                    value.name,
+                    '--namespace',
+                    value.namespace,
+                    '--cert',
+                    str(self.certificate),
+                    '--from-file=/dev/stdin',
+                ],
+                stdin=data[key],
+            ).strip()
+            if not ciphertext:
+                raise SlotRefused(f'{KUBESEAL} printed nothing for {value.name} {key}')
+            sealed[key] = ciphertext
         return sealed
 
     def write(self, value: conventions.sealed.SealedValue, sealed: Mapping[str, str]) -> None:
@@ -333,13 +342,6 @@ class Sealer:
     def deliver(self, value: conventions.sealed.SealedValue, data: Mapping[str, str]) -> None:
         """Seal `data` for `value` and write it into its stack."""
         self.write(value, self.seal(value, data))
-
-
-def cluster_sealer(
-    physical: pulumi_config.Stack, *, open_stack: Callable[[str], pulumi_config.Stack], run: Kubeseal = run_kubeseal
-) -> Sealer:
-    """A `Sealer` for the cluster `physical` brought up; `NoCluster` where it has brought none up yet."""
-    return Sealer(certificate=fetch_certificate(cluster_kubeconfig(physical), run=run), open_stack=open_stack, run=run)
 
 
 # -- the sealing key ------------------------------------------------------------------
@@ -712,16 +714,14 @@ __all__ = (
     'ClusterKey',
     'Kubectl',
     'Kubeseal',
-    'NoCluster',
     'Restore',
     'Sealer',
     'SealingKey',
     'ToolRefused',
     'cluster_kubeconfig',
-    'cluster_sealer',
+    'committed_certificate',
     'committed_ciphertexts',
     'draw_key',
-    'fetch_certificate',
     'key_secret_name',
     'not_before',
     'private_file',

@@ -1179,7 +1179,7 @@ def _file_every_passphrase(kit: KdbxStore, registry: escrow.Registry, label: str
 def test_physical_is_read_under_its_workstation_slot_and_the_kit_is_never_unlocked(
     kit: KdbxStore, registry: escrow.Registry, tmp_path: Path, slots: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A step that reaches `physical` alone -- reading the cluster's kubeconfig out of its state, as every seal does first.
+    """A step that reaches `physical` alone: reading the cluster's kubeconfig out of its state.
 
     The kit is handed in locked and every prompt fails the case, so a run that
     opened the escrow would stop at the master password. The escrow holds a
@@ -1614,7 +1614,7 @@ def test_sealing_a_recorded_row_on_a_machine_with_no_bundle_starts_no_pulumi(no_
     def unreached(args: Sequence[str], *, stdin: str | None) -> str:
         raise AssertionError(f'kubeseal was started ({args}) for a value nothing read')
 
-    sealer = sealing.Sealer(certificate='', open_stack=no_bundle.stack, run=unreached)
+    sealer = sealing.Sealer(open_stack=no_bundle.stack, run=unreached)
 
     with pytest.raises(pulumi_config.MachineRefused) as refused:
         devices.seal(device, stack=no_bundle.stack(device.stack), sealer=sealer)
@@ -1761,8 +1761,8 @@ def _kubeseal_unstarted(args: Sequence[str], *, stdin: str | None) -> str:
 
 
 def _record_sealed_row(member: str, *, open_stack: Callable[[str], pulumi_config.Stack]) -> None:
-    """`derived <member> record`, or `generate` for a drawn row, as the command runs it once the sealer is built from `physical`."""
-    sealer = sealing.Sealer(certificate='', open_stack=open_stack, run=_kubeseal_unstarted)
+    """`derived <member> record`, or `generate` for a drawn row, as the command runs it."""
+    sealer = sealing.Sealer(open_stack=open_stack, run=_kubeseal_unstarted)
     if member in devices.DEVICES:
         device = devices.DEVICES[member]
         _ = devices.deliver(device, stack=open_stack(device.stack), prompt=_refuse, sealer=sealer)
@@ -1792,7 +1792,7 @@ def test_recording_a_sealed_row_whose_declaring_stack_has_no_passphrase_is_refus
 ) -> None:
     """A kit holding `physical`'s passphrase and nothing under the stack passphrase's label, with a bundle in place.
 
-    So `physical` opens -- the sealer is built from it -- and the stack the
+    So `physical`, the session password's own stack, opens, and the stack the
     sealed copy is written into does not: refused before the operator is sent
     to make the value or pipe it in, and before any `pulumi` starts.
     """

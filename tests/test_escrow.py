@@ -542,7 +542,7 @@ class SealerHoldingWrites(sealing.Sealer):
 def _alerts_sealer(*, declared: bool = True) -> SealerHoldingWrites:
     """A sealer to a cluster whose `k8s-base` stack exists, or does not."""
     stack = cast('pulumi_config.Stack', _Declared(exists=declared))
-    return SealerHoldingWrites(certificate='', open_stack=lambda _name: stack, run=sealed_as_marked)
+    return SealerHoldingWrites(open_stack=lambda _name: stack, run=sealed_as_marked)
 
 
 def _sealed(*keys: str) -> list[tuple[conventions.sealed.SealedValue, dict[str, str]]]:

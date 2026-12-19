@@ -832,7 +832,7 @@ def _sealer(run: sealing.Kubeseal = sealed_as_marked) -> RecordedSealer:
             name=name, directory=pulumi_config.project_dir(), environment=environment, run=RecordedPulumi(stacks=[name])
         )
 
-    return RecordedSealer(certificate='', open_stack=open_stack, run=run)
+    return RecordedSealer(open_stack=open_stack, run=run)
 
 
 def _freshness_bucket(api: FakeApi, kit: KdbxStore) -> str:

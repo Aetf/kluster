@@ -4,9 +4,7 @@ It draws a key pair at its start when it holds none and needs nothing else, so
 it is installed right after the CNI and every later component's credentials
 can be sealed values (declarative/cluster-infra.md §1, item 3). The chart
 installs it under the name and in the namespace `kubeseal` looks for unless
-told otherwise (rfc-007 §6.1), so `kubeseal` run by hand finds it with no flag,
-and the `credentials` command, which names both from `conventions`, reaches the
-same controller. Its key renewal is off (`chart_values`).
+told otherwise (rfc-007 §6.1). Its key renewal is off (`chart_values`).
 
 `kube-system` is under Talos' Pod Security exemption, so this component creates
 no namespace (cluster-infra.md §0).

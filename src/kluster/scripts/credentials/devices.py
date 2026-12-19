@@ -55,13 +55,10 @@ where `-` reads standard input. A plain field is supplied as the value itself,
 being an address rather than a credential.
 
 **A row whose value the cluster needs too is sealed in the same run**
-(`Device.sealed`): `record` seals it to the cluster's certificate and writes
-the ciphertext where the stack that declares it reads it, once a cluster
-exists to seal to. Before then -- the session password is recorded before
-`physical` first brings the cluster up -- the run says so and delivers the
-configuration alone, and `seal` is the step that writes the sealed copy once
-the cluster's controller runs, reading the value back out of the stack that
-holds it rather than asking for it again.
+(`Device.sealed`): `record` seals it and writes the ciphertext where the
+stack that declares it reads it. `seal` writes that copy again for the value
+already in force, read back out of the stack that holds it rather than asked
+for.
 
 **A row whose only consumers are in the cluster is sealed and nothing
 else**, so the seal is the whole of its delivery. One made outside this
@@ -384,9 +381,8 @@ DEVICES: dict[str, Device] = {
                 "  -base64 24` -- and hand it in. The stack writes it into the site's BGP\n"
                 "  configuration on the gateway's controller (physical/gateway.md §1.3);\n"
                 "  the worker's half is Cilium's BGPv2 `authSecretRef`, this same\n"
-                '  value sealed to the cluster into `k8s-base` -- by this command once\n'
-                '  the cluster exists, and by `seal` for a value recorded before it\n'
-                '  did (declarative/cluster-infra.md §2). Rotating it is a fresh draw\n'
+                '  value sealed to the cluster into `k8s-base` by this command\n'
+                '  (declarative/cluster-infra.md §2). Rotating it is a fresh draw\n'
                 '  and this command again, then both ends re-applied: the session is\n'
                 '  down from the first apply to the second.'
             ),
@@ -453,14 +449,13 @@ def deliver(
     values in the same run. The stack that declares the sealed copy is found
     before the console steps too (`sealing.Sealer.stack`), and that one has
     to exist already: the seal fills it, and creating it is its own bring-up.
-    The values are sealed before the configuration is written, so a cluster
-    that refuses the seal leaves both slots as they were, and the ciphertext
-    is written after it. `None` is a run with no cluster to seal to yet,
-    which delivers the configuration alone and names `seal` as the step that
-    follows once there is one; a sealed row's `sealer` is the caller's to
-    build, and a caller that cannot reach a cluster that exists refuses
-    rather than passing `None`.
+    The values are sealed before the configuration is written, so a seal
+    that is refused leaves both slots as they were, and the ciphertext
+    is written after it. Such a row is refused without a `sealer`, since the
+    configuration alone would leave the two ends of the credential apart.
     """
+    if device.sealed is not None and sealer is None:
+        raise KdbxError(f'{device.title} has a copy in the cluster, so it is delivered with a sealer or not at all')
     log.info('finding the passphrase and the backend the %s stack is opened with', stack.name)
     stack.require_backend()
     if device.sealed is not None and sealer is not None:
@@ -480,24 +475,15 @@ def deliver(
     if sealed is not None:
         writer, value, ciphertexts = sealed
         writer.write(value, ciphertexts)
-    elif device.sealed is not None:
-        log.warning(
-            'no cluster to seal %s to yet, so its sealed copy for the %s stack is not written; once the '
-            "cluster's sealed-secrets controller runs, `credentials derived %s seal` writes it",
-            device.title,
-            device.sealed.stack,
-            device.member,
-        )
     return tuple(field.key for field in values)
 
 
 def seal(device: Device, *, stack: pulumi_config.Stack, sealer: sealing.Sealer) -> None:
     """Seal what `stack` already holds for a row the cluster needs too, and write it where its declaring stack reads it.
 
-    The step after a `record` that ran before there was a cluster: the value
-    is read back out of the configuration that holds it rather than typed in
-    again, so the two ends of the credential are one value. Every run writes
-    fresh ciphertext (`sealing.py`).
+    The value is read back out of the configuration that holds it rather than
+    typed in again, so the two ends of the credential are one value. Every run
+    writes fresh ciphertext (`sealing.py`).
     """
     if device.sealed is None:
         raise KdbxError(f'{device.title} has no copy in the cluster, so there is nothing to seal')
@@ -697,9 +683,9 @@ SEALED_RECORDS: dict[str, SealedRecord] = {
                 '    kubectl --context <legacy> -n mail-system get secret cert-dkim-exim \\\n'
                 "      -o jsonpath='{.data.tls\\.key}' | base64 -d \\\n"
                 '      | credentials derived dkim-exim record\n'
-                '  Once, after k8s-base runs the sealed-secrets controller and before\n'
-                '  exim moves to the new cluster. A key whose public half is not the one\n'
-                '  the mail zones publish is refused before anything is sealed.'
+                '  Once, before exim moves to the new cluster. A key whose public half\n'
+                '  is not the one the mail zones publish is refused before anything is\n'
+                '  sealed.'
             ),
             fields=(Field('key', 'tls.key', 'the PEM private key', multiline=True),),
             sealed=conventions.sealed.DKIM_EXIM,
@@ -722,10 +708,9 @@ SEALED_RECORDS: dict[str, SealedRecord] = {
                 '  terminal:\n'
                 '    kubectl --context <legacy> -n mon get secret prometheus-grafana-oauth \\\n'
                 "      -o jsonpath='{.data}' | credentials derived grafana-client record\n"
-                '  Once, from main, after k8s-base runs the sealed-secrets controller and\n'
-                "  before the merge that configures Grafana's sign-in. Data that is not\n"
-                '  both keys, or a key that decodes to nothing, is refused before\n'
-                '  anything is sealed.'
+                "  Once, from main, before the merge that configures Grafana's sign-in.\n"
+                '  Data that is not both keys, or a key that decodes to nothing, is\n'
+                '  refused before anything is sealed.'
             ),
             fields=(Field('data', 'data', "the Secret's data in the JSON kubectl prints", multiline=True),),
             sealed=conventions.sealed.GRAFANA_CLIENT,

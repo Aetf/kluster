@@ -4,8 +4,8 @@ Sealing runs the real tool against a key pair this module generates, and the
 proof that a value was sealed for the Secret its row names is opening it the
 way the controller would, with `kubeseal --recovery-unseal` and the private
 half: under its own name and namespace it opens, and under any other it does
-not. No cluster is involved; the certificate a run fetches from one is the
-public half of that pair here.
+not. No cluster is involved: the certificate a seal reads is the public half
+of that pair here, in a file as the committed one is.
 
 The write goes through the `pulumi` runner the package already fakes
 (`fake_pulumi`), taught here the two invocations a seal makes -- a write at a
@@ -24,11 +24,12 @@ from __future__ import annotations
 import base64
 import dataclasses
 import datetime as dt
+import functools
 import io
 import json
 import logging
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
@@ -92,7 +93,7 @@ KUBECONFIG = 'apiVersion: v1\nkind: Config\nclusters: [a-fake-cluster-nothing-re
 class KeyPair:
     """A sealing key pair of the module's own: the certificate a run seals to, and the key that opens it."""
 
-    certificate: str
+    certificate: Path
     private_key: Path
 
 
@@ -118,13 +119,16 @@ def key_pair(tmp_path_factory: pytest.TempPathFactory) -> KeyPair:
         .not_valid_after(now + dt.timedelta(days=1))
         .sign(key, hashes.SHA256())
     )
-    private_key = tmp_path_factory.mktemp('sealing-key') / 'tls.key'
+    directory = tmp_path_factory.mktemp('sealing-key')
+    private_key = directory / 'tls.key'
     _ = private_key.write_bytes(
         key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()
         )
     )
-    return KeyPair(certificate=certificate.public_bytes(serialization.Encoding.PEM).decode(), private_key=private_key)
+    committed = directory / 'tls.crt'
+    _ = committed.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    return KeyPair(certificate=committed, private_key=private_key)
 
 
 class Unopened(Exception):
@@ -254,6 +258,12 @@ def stacks() -> Stacks:
     return found
 
 
+@pytest.fixture(scope='module')
+def locked_kit(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A kit file nothing has unlocked, so a command that reaches into it asks for its password."""
+    return KdbxStore.create(tmp_path_factory.mktemp('locked-kit') / 'kit.kdbx', 'kit-password').path
+
+
 @pytest.fixture
 def sealer(kubeseal: str, key_pair: KeyPair, stacks: Stacks) -> sealing.Sealer:
     """A sealer over the module's certificate and the recorded stacks, running the real tool."""
@@ -328,7 +338,7 @@ def test_a_seal_refuses_data_whose_keys_are_not_the_rows(sealer: sealing.Sealer)
 
 def test_the_ciphertext_is_written_in_the_clear_at_its_rows_path_in_its_rows_stack(stacks: Stacks) -> None:
     value = conventions.sealed.BGP_PASSWORD
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
 
     sealer.deliver(value, {'password': 'a-password'})
 
@@ -350,7 +360,7 @@ def test_a_write_that_does_not_read_back_as_written_and_as_plain_is_refused(
     # stored as a secret is in the wrong channel even though it reads back
     # equal, and one that reads back as anything else was not delivered.
     stacks.runner(K8S_BASE).misreports = misreports
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         sealer.deliver(conventions.sealed.BGP_PASSWORD, {'password': 'a-password'})
@@ -364,7 +374,7 @@ def test_a_seal_into_a_stack_that_does_not_exist_is_refused_before_anything_is_s
         return sealed_as_marked(args, stdin=stdin)
 
     stacks.runner(K8S_BASE).stacks.clear()
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=recording)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=recording)
 
     with pytest.raises(SlotRefused):
         _ = sealer.stack(conventions.sealed.DNS01_TOKEN)
@@ -423,7 +433,7 @@ def test_the_write_is_held_to_what_the_real_cli_accepts(
     )
     stack = pulumi_config.Stack(name=value.stack, directory=project, environment=environment)
     stack.ensure()
-    sealer = sealing.Sealer(certificate='', open_stack=lambda _name: stack, run=shaped_like_kubeseal)
+    sealer = sealing.Sealer(open_stack=lambda _name: stack, run=shaped_like_kubeseal)
 
     sealer.deliver(value, dict.fromkeys(value.keys, 'a-value'))
 
@@ -446,40 +456,19 @@ def test_the_write_is_held_to_what_the_real_cli_accepts(
 
 
 def test_a_physical_stack_that_exports_no_kubeconfig_has_no_cluster(stacks: Stacks) -> None:
-    with pytest.raises(sealing.NoCluster):
+    with pytest.raises(SlotRefused):
         _ = sealing.cluster_kubeconfig(stacks.open(PHYSICAL))
 
     stacks.runner(PHYSICAL).stacks.clear()
-    with pytest.raises(sealing.NoCluster):
+    with pytest.raises(SlotRefused):
         _ = sealing.cluster_kubeconfig(stacks.open(PHYSICAL))
 
 
 def test_a_kubeconfig_left_as_the_unknown_sentinel_is_refused(stacks: Stacks) -> None:
     stacks.runner(PHYSICAL).outputs[conventions.PHYSICAL_OUTPUTS.kubeconfig] = rpc.UNKNOWN
 
-    with pytest.raises(SlotRefused) as refused:
+    with pytest.raises(SlotRefused):
         _ = sealing.cluster_kubeconfig(stacks.open(PHYSICAL))
-    assert not isinstance(refused.value, sealing.NoCluster)
-
-
-def test_the_certificate_is_fetched_from_the_controller_the_conventions_name_with_physicals_kubeconfig(
-    stacks: Stacks,
-) -> None:
-    stacks.runner(PHYSICAL).outputs[conventions.PHYSICAL_OUTPUTS.kubeconfig] = KUBECONFIG
-    seen: list[tuple[list[str], str]] = []
-
-    def fetching(args: Sequence[str], *, stdin: str | None) -> str:
-        _ = stdin
-        argv = list(args)
-        seen.append((argv, Path(argv[argv.index('--kubeconfig') + 1]).read_text()))
-        return '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n'
-
-    sealer = sealing.cluster_sealer(stacks.open(PHYSICAL), open_stack=stacks.open, run=fetching)
-
-    ((argv, kubeconfig),) = seen
-    assert kubeconfig == KUBECONFIG
-    assert '--fetch-cert' in argv
-    assert 'BEGIN CERTIFICATE' in sealer.certificate
 
 
 # -- the DNS-01 mint ----------------------------------------------------------
@@ -669,7 +658,7 @@ def test_the_metrics_reader_mint_refuses_a_missing_declaring_stack_before_anythi
 def test_a_metrics_reader_seal_that_fails_leaves_the_key_already_sealed_live(
     tenancy: Tenancy, oci_kit: KdbxStore, stacks: Stacks
 ) -> None:
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
     _ = derived.oci_metrics(oci_kit, sealer=sealer, connect=tenancy)
     (live,) = _reader_keys(tenancy)
     stacks.runner(K8S_BASE).misreports = 'value'
@@ -687,7 +676,7 @@ def test_a_metrics_reader_seal_that_fails_leaves_the_key_already_sealed_live(
 def test_rotating_the_metrics_reader_retires_the_key_it_replaces(
     tenancy: Tenancy, oci_kit: KdbxStore, stacks: Stacks
 ) -> None:
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
     _ = derived.oci_metrics(oci_kit, sealer=sealer, connect=tenancy)
     (first,) = _reader_keys(tenancy)
 
@@ -803,7 +792,7 @@ def test_the_freshness_mint_refuses_a_missing_declaring_stack_before_anything_is
 def test_a_freshness_write_that_fails_leaves_the_key_the_check_holds_live(
     b2_account: b2_api.FakeApi, b2_kit: KdbxStore, stacks: Stacks
 ) -> None:
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
     live = derived.b2_freshness_dumps(b2_kit, sealer=sealer)
     stacks.runner(K8S_BASE).misreports = 'value'
 
@@ -839,18 +828,16 @@ def test_the_session_password_is_recorded_for_the_gateway_and_sealed_for_the_wor
     assert unseal(kubeseal, key_pair, value, written(stacks, value)) == {'password': 'a-drawn-password'}
 
 
-def test_a_password_recorded_before_the_cluster_exists_says_where_its_sealed_copy_comes_from(
-    stacks: Stacks, tmp_path: Path, caplog: pytest.LogCaptureFixture
+def test_a_record_with_nothing_to_seal_the_workers_end_with_leaves_the_gateways_unwritten(
+    stacks: Stacks, tmp_path: Path
 ) -> None:
     secret = tmp_path / 'password'
     _ = secret.write_text('a-drawn-password\n')
 
-    with caplog.at_level(logging.WARNING):
+    with pytest.raises(KdbxError):
         _ = devices.deliver(BGP, stack=stacks.open(BGP.stack), given={'password': str(secret)}, sealer=None)
 
-    assert stacks.runner(PHYSICAL).config == {physical.GATEWAY_BGP_PASSWORD: 'a-drawn-password'}
-    assert written(stacks, conventions.sealed.BGP_PASSWORD) == {}
-    assert ('derived', devices.BGP, 'seal') in named_leaves(caplog.text)
+    assert stacks.runner(PHYSICAL).config == {}
 
 
 def test_a_seal_that_fails_leaves_the_gateways_end_unwritten(stacks: Stacks, tmp_path: Path) -> None:
@@ -861,7 +848,7 @@ def test_a_seal_that_fails_leaves_the_gateways_end_unwritten(stacks: Stacks, tmp
         _ = args, stdin
         raise SlotRefused('kubeseal refused: a certificate it cannot use')
 
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=refusing)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=refusing)
 
     with pytest.raises(SlotRefused):
         _ = devices.deliver(BGP, stack=stacks.open(BGP.stack), given={'password': str(secret)}, sealer=sealer)
@@ -891,7 +878,7 @@ def test_a_password_recorded_before_physical_exists_creates_it_and_writes_the_se
     secret = tmp_path / 'password'
     _ = secret.write_text('a-drawn-password\n')
     stacks.runner(PHYSICAL).stacks.clear()
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
 
     _ = devices.deliver(BGP, stack=stacks.open(BGP.stack), given={'password': str(secret)}, sealer=sealer)
 
@@ -923,7 +910,7 @@ def test_seal_before_the_password_is_recorded_names_the_command_that_records_it(
 def test_seal_before_the_declaring_stack_exists_is_refused_and_writes_nothing(stacks: Stacks) -> None:
     stacks.runner(PHYSICAL).config[physical.GATEWAY_BGP_PASSWORD] = 'the-recorded-password'
     stacks.runner(K8S_BASE).stacks.clear()
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         devices.seal(BGP, stack=stacks.open(BGP.stack), sealer=sealer)
@@ -943,7 +930,7 @@ def unsealed(args: Sequence[str], *, stdin: str | None) -> str:
 
 #: The sealer the cases about a refused read hand `seal`: reaching it at all
 #: fails the case, so a read that went through cannot pass for one refused.
-UNREACHED = sealing.Sealer(certificate='', open_stack=unopened, run=unsealed)
+UNREACHED = sealing.Sealer(open_stack=unopened, run=unsealed)
 
 
 def test_seal_against_a_state_backend_that_does_not_answer_is_not_told_the_password_is_missing() -> None:
@@ -1164,7 +1151,7 @@ class RecordedKubeseal:
         return sealing.run_kubeseal(args, stdin=stdin)
 
     def seals(self) -> list[tuple[list[str], str | None]]:
-        """The calls that sealed a value, as opposed to fetching a certificate."""
+        """The calls that sealed a value, as opposed to opening one."""
         return [(args, stdin) for args, stdin in self.calls if '--raw' in args]
 
 
@@ -1511,7 +1498,7 @@ def backed(stacks: Stacks) -> Stacks:
 
 
 def test_every_writer_key_is_sealed_out_of_physicals_state_in_the_clear_at_its_rows_path(backed: Stacks) -> None:
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     sealed = derived.b2_writer_seal(sealer=sealer)
 
@@ -1543,7 +1530,7 @@ def test_the_etcd_snapshots_key_is_sealed_alone_into_k8s_base_without_any_other_
     """
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: {conventions.ETCD_SCOPE: EXPORTED[conventions.ETCD_SCOPE]}}
     row = conventions.sealed.ETCD_WRITER_KEY
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     sealed = derived.b2_writer_seal(sealer=sealer, only=row.name)
 
@@ -1561,7 +1548,7 @@ def test_the_etcd_snapshots_key_physical_does_not_export_refuses_its_seal_before
     backed.runner(PHYSICAL).outputs = {
         BACKUP_KEYS: {scope: key for scope, key in EXPORTED.items() if scope != conventions.ETCD_SCOPE}
     }
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer, only=conventions.sealed.ETCD_WRITER_KEY.name)
@@ -1572,7 +1559,7 @@ def test_the_etcd_snapshots_key_physical_does_not_export_refuses_its_seal_before
 def test_an_only_that_names_no_writer_key_refuses_before_physical_is_read(backed: Stacks) -> None:
     # The alert webhook is a sealed value of `k8s-base`, and no writer key.
     name = conventions.sealed.ALERT_WEBHOOK.name
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer, only=name)
@@ -1586,7 +1573,7 @@ def test_a_writer_key_physical_does_not_export_refuses_the_seal_before_anything_
     # would have written every other one first.
     missing = list(EXPORTED)[-1]
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: {scope: key for scope, key in EXPORTED.items() if scope != missing}}
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
@@ -1606,7 +1593,7 @@ def test_a_writer_key_half_that_is_not_a_key_half_refuses_the_seal_before_anythi
     # nothing, in a repository Secret, which the first backup finds.
     scope = list(EXPORTED)[-1]
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: EXPORTED | {scope: exported}}
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
@@ -1617,7 +1604,7 @@ def test_a_writer_key_half_that_is_not_a_key_half_refuses_the_seal_before_anythi
 def test_a_writer_key_left_as_the_unknown_sentinel_is_refused(backed: Stacks) -> None:
     scope = next(iter(EXPORTED))
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: EXPORTED | {scope: {'id': rpc.UNKNOWN, 'secret': rpc.UNKNOWN}}}
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
@@ -1630,7 +1617,7 @@ def test_a_writer_key_seal_into_a_stack_that_does_not_exist_reads_nothing_of_phy
     backed: Stacks, stack: str
 ) -> None:
     backed.runner(stack).stacks.clear()
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         _ = derived.b2_writer_seal(sealer=sealer)
@@ -1673,7 +1660,7 @@ def test_the_etcd_snapshots_reader_is_sealed_out_of_physicals_state_for_its_one_
 def test_the_reader_seal_writes_the_readers_paths_and_no_writer_keys(backed: Stacks) -> None:
     # `physical` exports every key at once; the writer keys are the other
     # command's, so a seal that walked the whole export would write them too.
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     sealed = derived.b2_reader_seal(sealer=sealer)
 
@@ -1694,7 +1681,7 @@ def test_the_reader_seal_writes_the_readers_paths_and_no_writer_keys(backed: Sta
 def test_an_only_that_names_a_writer_key_refuses_the_reader_seal_before_physical_is_read(backed: Stacks) -> None:
     # The uploader's key is sealed by the writer command, and only there.
     name = conventions.sealed.ETCD_WRITER_KEY.name
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         _ = derived.b2_reader_seal(sealer=sealer, only=name)
@@ -1707,7 +1694,7 @@ def test_a_reader_physical_does_not_export_refuses_its_seal_before_anything_is_w
     # The state before the `physical` apply that declares the reader: the
     # writer keys are there, and the reader is not.
     backed.runner(PHYSICAL).outputs = {BACKUP_KEYS: EXPORTED}
-    sealer = sealing.Sealer(certificate='', open_stack=backed.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=backed.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         _ = derived.b2_reader_seal(sealer=sealer)
@@ -1763,8 +1750,7 @@ def test_a_bucket_key_seal_needs_no_kit_on_a_machine_holding_both_passphrase_slo
     key and their reader, are held to it.
     The kit is a real one, locked, every prompt fails the case, and the
     escrow holds nothing, so a run that reached for either would stop. Only
-    the certificate fetch is stood in for, which reads the kubeconfig as the
-    command does and asks `kubeseal` nothing.
+    `kubeseal` is stood in for.
     """
     credential_files.mkdir(parents=True)
     _ = (credential_files / workstation.PASSPHRASE).write_text('the-stack-passphrase\n')
@@ -1778,26 +1764,14 @@ def test_a_bucket_key_seal_needs_no_kit_on_a_machine_holding_both_passphrase_slo
         raise AssertionError(f'the run prompted: {prompt}')
 
     monkeypatch.setattr('getpass.getpass', unasked)
-    physical_state: dict[str, object] = {
-        conventions.PHYSICAL_OUTPUTS.kubeconfig: KUBECONFIG,
-        BACKUP_KEYS: {scope: (EXPORTED | READER_EXPORTED)[scope]},
-    }
+    physical_state: dict[str, object] = {BACKUP_KEYS: {scope: (EXPORTED | READER_EXPORTED)[scope]}}
     backend = UnderOwnPassphrases(
         runners={PHYSICAL: PathPulumi(outputs=physical_state), value.stack: PathPulumi()},
         passphrases={PHYSICAL: 'the-physical-passphrase', value.stack: 'the-stack-passphrase'},
     )
     monkeypatch.setattr(pulumi_cli, 'run_pulumi', backend)
 
-    def certificate_unfetched(
-        physical: pulumi_config.Stack,
-        *,
-        open_stack: Callable[[str], pulumi_config.Stack],
-        run: sealing.Kubeseal = sealed_as_marked,
-    ) -> sealing.Sealer:
-        _ = run, sealing.cluster_kubeconfig(physical)
-        return sealing.Sealer(certificate='', open_stack=open_stack, run=sealed_as_marked)
-
-    monkeypatch.setattr(sealing, 'cluster_sealer', certificate_unfetched)
+    monkeypatch.setattr(sealing, 'Sealer', functools.partial(sealing.Sealer, run=sealed_as_marked))
 
     status = cli.main(
         [
@@ -1820,6 +1794,52 @@ def test_a_bucket_key_seal_needs_no_kit_on_a_machine_holding_both_passphrase_slo
         value.path('AWS_ACCESS_KEY_ID'): f'AgB-sealed-{scope}-id',
         value.path('AWS_SECRET_ACCESS_KEY'): f'AgB-sealed-{scope}-secret',
     }
+
+
+def test_the_session_passwords_record_writes_both_ends_of_the_session(
+    tmp_path: Path, credential_files: Path, locked_kit: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`credentials derived bgp record`, the command as the operator runs it.
+
+    It writes into `physical` under that stack's passphrase and into
+    `k8s-base` under the stack passphrase, each from its workstation slot.
+    Only `kubeseal` is stood in for.
+    """
+    credential_files.mkdir(parents=True)
+    _ = (credential_files / workstation.PASSPHRASE).write_text('the-stack-passphrase\n')
+    _ = (credential_files / workstation.PHYSICAL_PASSPHRASE).write_text('the-physical-passphrase\n')
+    bundle_dir = tmp_path / 'bundle'
+    bundle_dir.mkdir()
+    _ = (bundle_dir / 'backend-url').write_text('postgres://operator@192.0.2.10:5432/pulumi_state\n')
+    password = tmp_path / 'password'
+    _ = password.write_text('a-drawn-password\n')
+    backend = UnderOwnPassphrases(
+        runners={PHYSICAL: PathPulumi(), K8S_BASE: PathPulumi()},
+        passphrases={PHYSICAL: 'the-physical-passphrase', K8S_BASE: 'the-stack-passphrase'},
+    )
+    monkeypatch.setattr(pulumi_cli, 'run_pulumi', backend)
+    monkeypatch.setattr(sealing, 'Sealer', functools.partial(sealing.Sealer, run=sealed_as_marked))
+
+    status = cli.main(
+        [
+            '--kdbx',
+            str(locked_kit),
+            '--escrow',
+            str(tmp_path / 'escrow'),
+            'derived',
+            devices.BGP,
+            'record',
+            '--password',
+            str(password),
+            '--bundle-dir',
+            str(bundle_dir),
+        ]
+    )
+
+    assert status == 0
+    assert backend.runners[PHYSICAL].config == {physical.GATEWAY_BGP_PASSWORD: 'a-drawn-password'}
+    value = conventions.sealed.BGP_PASSWORD
+    assert backend.runners[K8S_BASE].plain == {value.path('password'): 'AgB-sealed-a-drawn-password'}
 
 
 # -- the etcd restore-verify's age identity ---------------------------------------
@@ -1879,7 +1899,7 @@ def test_what_is_encrypted_to_the_recipient_on_file_opens_with_the_sealed_identi
 @pytest.mark.usefixtures('pinned_age')
 def test_running_the_etcd_drill_generator_again_replaces_both_halves(stacks: Stacks, tmp_path: Path) -> None:
     """A second run draws a new identity: one recipient on file, the new one, and the sealed value is its identity."""
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=sealed_as_marked)
     recipient_file = tmp_path / 'etcd-drill-recipient.txt'
     first = derived.etcd_drill_age_identity(sealer=sealer, recipient_file=recipient_file)
 
@@ -1901,7 +1921,7 @@ def test_the_etcd_drill_generator_into_a_k8s_base_that_does_not_exist_draws_noth
         raise AssertionError('an identity was drawn before the seal found its stack')
 
     monkeypatch.setattr(derived.age, 'generate', undrawn)
-    sealer = sealing.Sealer(certificate='', open_stack=absent.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=absent.open, run=sealed_as_marked)
     recipient_file = tmp_path / 'etcd-drill-recipient.txt'
 
     with pytest.raises(SlotRefused):
@@ -1918,7 +1938,7 @@ def test_a_seal_that_fails_leaves_the_recipient_on_file_as_it_was(stacks: Stacks
         del args, stdin
         return ''
 
-    sealer = sealing.Sealer(certificate='', open_stack=stacks.open, run=prints_nothing)
+    sealer = sealing.Sealer(open_stack=stacks.open, run=prints_nothing)
     recipient_file = tmp_path / 'etcd-drill-recipient.txt'
     _ = recipient_file.write_text('# the key in service\nage1inservice\n')
 
@@ -1929,22 +1949,19 @@ def test_a_seal_that_fails_leaves_the_recipient_on_file_as_it_was(stacks: Stacks
 
 
 @pytest.mark.usefixtures('pinned_age')
-def test_the_etcd_drill_generator_needs_no_kit_on_a_machine_holding_both_passphrase_slots(
+def test_the_etcd_drill_generator_needs_no_kit_on_a_machine_holding_its_stacks_passphrase_slot(
     tmp_path: Path, credential_files: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`credentials derived etcd-drill-age-identity generate`, the command as the operator runs it.
 
-    It reads `physical`'s state under that stack's passphrase for the
-    cluster's certificate and writes into `k8s-base` under the stack
-    passphrase, each from its workstation slot. The kit is a real one,
-    locked, every prompt fails the case, and the escrow holds nothing, so a
-    run that reached for either would stop. Only the certificate fetch is
-    stood in for, which reads the kubeconfig as the command does and asks
-    `kubeseal` nothing, and the recipient file is the case's own.
+    It writes into `k8s-base` under the stack passphrase, from its
+    workstation slot, and opens no other stack: the backend holds none. The
+    kit is a real one, locked, every prompt fails the case, and the escrow
+    holds nothing, so a run that reached for either would stop. Only
+    `kubeseal` is stood in for, and the recipient file is the case's own.
     """
     credential_files.mkdir(parents=True)
     _ = (credential_files / workstation.PASSPHRASE).write_text('the-stack-passphrase\n')
-    _ = (credential_files / workstation.PHYSICAL_PASSPHRASE).write_text('the-physical-passphrase\n')
     kit = KdbxStore.create(tmp_path / 'kit.kdbx', 'kit-password')
     bundle_dir = tmp_path / 'bundle'
     bundle_dir.mkdir()
@@ -1954,25 +1971,10 @@ def test_the_etcd_drill_generator_needs_no_kit_on_a_machine_holding_both_passphr
         raise AssertionError(f'the run prompted: {prompt}')
 
     monkeypatch.setattr('getpass.getpass', unasked)
-    backend = UnderOwnPassphrases(
-        runners={
-            PHYSICAL: PathPulumi(outputs={conventions.PHYSICAL_OUTPUTS.kubeconfig: KUBECONFIG}),
-            K8S_BASE: PathPulumi(),
-        },
-        passphrases={PHYSICAL: 'the-physical-passphrase', K8S_BASE: 'the-stack-passphrase'},
-    )
+    backend = UnderOwnPassphrases(runners={K8S_BASE: PathPulumi()}, passphrases={K8S_BASE: 'the-stack-passphrase'})
     monkeypatch.setattr(pulumi_cli, 'run_pulumi', backend)
 
-    def certificate_unfetched(
-        physical: pulumi_config.Stack,
-        *,
-        open_stack: Callable[[str], pulumi_config.Stack],
-        run: sealing.Kubeseal = sealed_as_marked,
-    ) -> sealing.Sealer:
-        _ = run, sealing.cluster_kubeconfig(physical)
-        return sealing.Sealer(certificate='', open_stack=open_stack, run=sealed_as_marked)
-
-    monkeypatch.setattr(sealing, 'cluster_sealer', certificate_unfetched)
+    monkeypatch.setattr(sealing, 'Sealer', functools.partial(sealing.Sealer, run=sealed_as_marked))
     recipient_file = tmp_path / 'etcd-drill-recipient.txt'
 
     def in_the_case(path: Path) -> Path:
@@ -2135,7 +2137,7 @@ def test_the_upkeep_seal_into_a_k8s_base_that_does_not_exist_opens_no_escrow() -
     def unopened() -> escrow.Vault:
         raise AssertionError('the escrow was opened before the seal found its stack')
 
-    sealer = sealing.Sealer(certificate='', open_stack=absent.open, run=sealed_as_marked)
+    sealer = sealing.Sealer(open_stack=absent.open, run=sealed_as_marked)
 
     with pytest.raises(SlotRefused):
         _ = derived.state_backend_upkeep(unopened, sealer=sealer)
@@ -2480,6 +2482,98 @@ def test_a_ciphertext_opens_as_its_rows_secret_under_the_key_it_was_sealed_to_an
 
             assert sealing.refusal(held, value, key_pair.private_key) is None
             assert sealing.refusal(held, value, other) is not None
+
+
+def test_a_value_sealed_with_no_cluster_opens_under_the_generation_whose_certificate_is_committed(
+    vault: escrow.Vault, kubeseal: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real tool on both sides, and nothing to reach: no `physical` in the backend, and no kubeconfig on the machine.
+
+    Each value is sealed while a generation is the newest and opened by
+    `check` as the controller would, so what a seal encrypts to and what the
+    escrow opens are one key, and a value sealed after the next generation is
+    drawn opens under that one.
+    """
+    _ = kubeseal
+    monkeypatch.setenv('KUBECONFIG', str(tmp_path / 'no-cluster'))
+    committed = tmp_path / 'sealing-certificate.pem'
+    found = Stacks()
+    found.runner(K8S_BASE).stacks.append(K8S_BASE)
+    sealed: dict[str, dict[str, str]] = {}
+    values = (conventions.sealed.DNS01_TOKEN, conventions.sealed.BGP_PASSWORD)
+
+    for start, value in zip((START, START + dt.timedelta(days=21)), values, strict=True):
+        _ = derived.sealing_key_import(lambda: vault, _sealing_value(start), certificate_file=committed)
+        sealer = sealing.Sealer(open_stack=found.open, certificate=committed)
+        sealer.deliver(value, dict.fromkeys(value.keys, 'a-value'))
+        sealed[value.name] = written(found, value)
+
+    files = tmp_path / 'checkout'
+    files.mkdir()
+    _stack_files(files, {K8S_BASE: sealed})
+    opened = derived.sealing_key_check(lambda: vault, registry=vault.registry, directory=files).opened
+    assert {ciphertext.name: generations for ciphertext, generations in opened.items()} == {
+        values[0].name: (1,),
+        values[1].name: (2,),
+    }
+
+
+def test_a_checkout_with_no_certificate_has_nothing_to_seal_with_and_names_the_command_that_writes_one(
+    stacks: Stacks, tmp_path: Path
+) -> None:
+    with pytest.raises(SlotRefused) as refused:
+        _ = sealing.Sealer(open_stack=stacks.open, certificate=tmp_path / 'absent.pem')
+
+    assert ('derived', derived.SEALING_KEY_ROW, 'generate') in named_leaves(str(refused.value))
+
+
+@pytest.mark.parametrize(
+    'command',
+    [
+        *dict.fromkeys(value.sealed_by for value in conventions.sealed.VALUES.values()),
+        # The rows whose `record` seals the value it takes, beside the `seal`
+        # the census names.
+        dataclasses.replace(conventions.sealed.BGP_PASSWORD.sealed_by, verb='record'),
+        dataclasses.replace(conventions.sealed.GITHUB_ALERTS_KEY.sealed_by, verb='record'),
+    ],
+    ids=str,
+)
+def test_a_sealing_command_with_no_certificate_to_seal_to_asks_for_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    locked_kit: Path,
+    caplog: pytest.LogCaptureFixture,
+    command: conventions.sealed.SealingCommand,
+) -> None:
+    """The refusal comes ahead of every password and every value the command takes."""
+    absent = tmp_path / 'absent.pem'
+    monkeypatch.setattr(sealing, 'Sealer', functools.partial(sealing.Sealer, certificate=absent))
+
+    def unasked(prompt: str = '') -> str:
+        raise AssertionError(f'the run prompted: {prompt}')
+
+    monkeypatch.setattr('getpass.getpass', unasked)
+    monkeypatch.setattr('builtins.input', unasked)
+
+    status = cli.main(
+        ['--kdbx', str(locked_kit), '--escrow', str(tmp_path / 'escrow'), 'derived', command.row, command.verb]
+    )
+
+    assert status == 1
+    assert str(absent) in caplog.text
+
+
+def test_an_expired_certificate_has_nothing_sealed_to_it_and_the_refusal_names_the_command_that_replaces_it(
+    stacks: Stacks, tmp_path: Path
+) -> None:
+    expired = tmp_path / 'sealing-certificate.pem'
+    _ = expired.write_text(_certificate_of(_sealing_value(START - 2 * sealing.KEY_VALIDITY)))
+
+    with pytest.raises(SlotRefused) as refused:
+        _ = sealing.Sealer(open_stack=stacks.open, certificate=expired)
+
+    assert str(expired) in str(refused.value)
+    assert ('derived', derived.SEALING_KEY_ROW, 'generate') in named_leaves(str(refused.value))
 
 
 def test_import_files_a_key_once_and_commits_the_newest_generations_certificate(
