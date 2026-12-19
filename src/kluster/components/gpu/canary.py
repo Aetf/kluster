@@ -45,7 +45,16 @@ from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, sche
 from kluster.conventions.alert import Playbook
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib import templates
-from kluster.lib.k8s import ApplicationNamespace, application_namespace, restricted_container, restricted_pod
+from kluster.lib.k8s import (
+    ApplicationNamespace,
+    Cpu,
+    Estimate,
+    Memory,
+    Resources,
+    application_namespace,
+    restricted_container,
+    restricted_pod,
+)
 from kluster.lib.versions import ImagePin
 from putils import Component
 
@@ -93,16 +102,24 @@ _DIRECTORY = '/canary'
 #: whether the run opens it.
 CANARY_USER = 65534
 
+#: What a run asks for beside the GPU, and is held to: the limits stop a shell
+#: that loops until the deadline ends its run.
+_RESOURCES = Resources(
+    Memory(request=8, limit=16),
+    Cpu(request=5, limit=50),
+    Estimate(
+        'no reading covers a run: it is one busybox shell that opens a device and exits, shorter than the two '
+        '30-second scrapes a rate needs (cluster/nodes.md §4.4)'
+    ),
+)
+
 
 def _job(image: ImagePin, gpu: GpuRequest) -> k8s.batch.v1.JobTemplateSpecArgs:
     container = k8s.core.v1.ContainerArgs(
         name='canary',
         image=str(image),
         command=['sh', f'{_DIRECTORY}/{_SCRIPT}'],
-        resources=gpu.resources(
-            requests={'cpu': '5m', 'memory': '8Mi'},
-            limits={'cpu': '50m', 'memory': '16Mi'},
-        ),
+        resources=gpu.resources(_RESOURCES),
         security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='run', mount_path=_DIRECTORY, read_only=True)],
     )

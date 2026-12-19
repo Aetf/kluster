@@ -67,7 +67,15 @@ from kluster.components.monitoring.rules import RuleGroup, rule_group_spec, sche
 from kluster.conventions.alert import Playbook
 from kluster.conventions.schedule import ScheduledJob
 from kluster.lib import templates
-from kluster.lib.k8s import Constraints, restricted_container, restricted_pod
+from kluster.lib.k8s import (
+    Constraints,
+    Cpu,
+    Estimate,
+    Memory,
+    Resources,
+    restricted_container,
+    restricted_pod,
+)
 from kluster.lib.versions import ImagePin
 
 __all__ = (
@@ -125,11 +133,18 @@ POSTGRES_PACKAGE = '/usr/src/app/server/node_modules/postgres/package.json'
 _DIRECTORY = '/watchdog'
 SCRIPT = 'watchdog.mjs'
 
-#: What the watchdog's pod asks for and is held to: one Redis scan and a few
-#: calls to the API.
-_RESOURCES = k8s.core.v1.ResourceRequirementsArgs(
-    requests={'cpu': '50m', 'memory': '128Mi'},
-    limits={'cpu': '500m', 'memory': '256Mi'},
+#: What the watchdog's pod asks for and is held to, on whichever node the
+#: scheduler places it: one Redis scan and a few calls to the API, under Node.
+#: The memory limit stops a scan whose queues outgrow what one run should hold,
+#: and the CPU limit a run that spins, until its deadline ends it, at a quarter
+#: of a control plane's two cores.
+_RESOURCES = Resources(
+    Memory(request=128, limit=256),
+    Cpu(request=50, limit=500),
+    Estimate(
+        'no reading covers a run on either cluster: it lasts seconds, shorter than the two 30-second scrapes a rate '
+        'needs (cluster/nodes.md §4.4). The figures bound one Node process and the jobs it reads'
+    ),
 )
 
 
@@ -224,7 +239,7 @@ def job_slot_watchdog(
             k8s.core.v1.EnvVarArgs(name='FIXED_POSTGRES_MAJOR', value=str(FIXED_POSTGRES_MAJOR)),
             k8s.core.v1.EnvVarArgs(name='POSTGRES_PACKAGE', value=POSTGRES_PACKAGE),
         ],
-        resources=_RESOURCES,
+        resources=_RESOURCES.requirements(),
         security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='script', mount_path=_DIRECTORY, read_only=True)],
     )

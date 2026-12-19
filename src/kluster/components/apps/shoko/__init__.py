@@ -56,6 +56,11 @@ from kluster.conventions.routes import Exposure, Proxied, Route
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Legacy,
+    LegacyNode,
+    Memory,
+    Resources,
     application_namespace,
     restricted_container,
 )
@@ -113,6 +118,32 @@ _TIME_ZONE = 'America/Los_Angeles'
 
 #: The claim of the configuration, in GiB: it holds about 3.3 GiB.
 _CONFIGURATION_SIZE = 8
+
+#: What the server asks for and is held to on the worker: an estimate until its
+#: wave's soak reads it there (cluster/migration.md §0 rule 7), which cites the
+#: legacy server for the shape of its need. The requests are what that server
+#: ran at: its mean working set of 628 MiB, rounded up to 8 MiB, which stands
+#: in for the anonymous memory cluster/nodes.md §4.4 sizes a request by, the
+#: readings holding no mean of it, and errs high; and the 99th percentile of
+#: its five-minute CPU rate, 0.0152 cores, rounded up to 5m. It holds steady
+#: memory, with a peak a third above the mean, and almost no CPU. The memory
+#: limit is nearly twice the peak, and stops a leak; the CPU limit is an eighth
+#: of the worker's cores, and stops an import that hashes a whole library's
+#: files from taking more.
+_RESOURCES = Resources(
+    Memory(request=632, limit=1536),
+    Cpu(request=20, limit=2000),
+    Legacy(
+        declared='`media/shoko-5cc27f6f`, `shoko`: requests cpu 200m, memory 512Mi; limits cpu 2, memory 1536Mi',
+        working_set=819.0,
+        cpu=0.073,
+        throttled=0.0,
+        kills=0,
+        node=LegacyNode.HOMELAB,
+        window='the 57 days to 2026-12-19, the retention of its store; the throttled share over the last 30 of them',
+        source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
+    ),
+)
 
 #: The runtime's temporary directory, on a read-only root. ASP.NET Core's JSON
 #: input formatter, which the server's API reads its requests with, buffers a
@@ -253,12 +284,7 @@ class Shoko(Component, pulumi_type='kluster:apps:Shoko'):
                     ports=[k8s.core.v1.ContainerPortArgs(name='http', container_port=PORT, protocol='TCP')],
                     readiness_probe=k8s.core.v1.ProbeArgs(http_get=status, period_seconds=10),
                     liveness_probe=k8s.core.v1.ProbeArgs(http_get=status, period_seconds=60, timeout_seconds=10),
-                    # The memory is rfc-008 §6.1's, from the legacy server's
-                    # running size and its 30-day peak; the CPU the legacy pod's.
-                    resources=k8s.core.v1.ResourceRequirementsArgs(
-                        requests={'cpu': '200m', 'memory': '300Mi'},
-                        limits={'cpu': '2', 'memory': '1Gi'},
-                    ),
+                    resources=_RESOURCES.requirements(),
                     security_context=restricted_container(),
                     volume_mounts=[
                         k8s.core.v1.VolumeMountArgs(name='configuration', mount_path=CONFIGURATION),

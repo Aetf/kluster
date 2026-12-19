@@ -139,7 +139,8 @@ from kluster.lib.k8s import (
     Ciphertext,
     Constraints,
     Cpu,
-    Estimate,
+    Legacy,
+    LegacyNode,
     Memory,
     PortedSecret,
     Resources,
@@ -281,31 +282,162 @@ _CACHE_GIB = 16
 #: The database's claim, in GiB: 1.5 GiB of data, with room for its WAL.
 _DATABASE_GIB = 5
 
-#: What each workload asks for and is held to (rfc-008 §6.1): the server's and
-#: the service's memory from what each runs at and its 30-day peak, the
-#: database's and Redis's together 1.1 GiB and 2 GiB. The server and the
-#: service are given the GPU beside these, by the namespace's request of it.
-_SERVER_REQUESTS = {'cpu': '1', 'memory': '2Gi'}
-_SERVER_LIMITS = {'cpu': '8', 'memory': '5Gi'}
-_ML_REQUESTS = {'cpu': '500m', 'memory': '1Gi'}
-_ML_LIMITS = {'cpu': '6', 'memory': '5Gi'}
-_DATABASE_RESOURCES = Resources(
-    Memory(request=1024, limit=1792),
-    Cpu(request=250, limit=2000),
-    Estimate(
-        "the figures stand as declared until immich's wave sizes them from its readings "
-        '(cluster/migration.md §0 rule 7)'
+# What each container asks for and is held to: an estimate for the node it runs
+# on, until immich's soak reads it there (cluster/migration.md §0 rule 7),
+# which cites the legacy container for the shape of its need. Each request is
+# what the legacy container ran at. Its memory is the mean working set, rounded
+# up to 8 MiB, which stands in for the anonymous memory cluster/nodes.md §4.4
+# sizes a request by, since the readings hold no mean of that; it errs high.
+# Its CPU is that section's: the 99th percentile of the five-minute rate,
+# rounded up to 5m and at no less than 10m. Each limit stands above the peak,
+# for what its own comment says it stops. The server and the service are given
+# the GPU beside these, by the namespace's request of it.
+
+#: Where and over what the legacy readings the bases below cite were taken.
+_LEGACY_IN = "the legacy cluster's Prometheus, `mon/prometheus-prometheus`"
+_LEGACY_OVER = 'the 57 days to 2026-12-19, the retention of its store; the throttled share over the last 30 of them'
+
+#: The server's, on the worker. Its mean working set is 1026 MiB and the 99th
+#: percentile of its CPU rate 0.888 cores. It idles at a twentieth of a core,
+#: and its job queues take it to 7.5 cores over five minutes: thumbnails five
+#: at a time, and videos decoded on the CPU. No limit cut that burst in the
+#: window, and a limit of 8 cores did hold back a longer one before it, a
+#: backlog of media jobs at full concurrency (Aetf/kluster-code
+#: `ffb33237cd79`). So the CPU limit stands above both, at three quarters of
+#: the worker's cores, and leaves the worker's other pods a quarter to answer
+#: on.
+#:
+#: The memory limit rests on that backlog and not on the window, which holds
+#: none like it, so its peak bounds none. At a limit of 4 GiB the backlog killed
+#: the legacy server four times in a row, and at 12 GiB memory no longer held it
+#: back (Aetf/kluster-code `ca2118a959f4`, `ffb33237cd79`); nothing between was
+#: read. A backlog is a working day this limit has to pass, so it is those
+#: 12 GiB, three eighths of the worker's memory, until the soak reads one's peak
+#: there. It stops a leak from taking the rest.
+_SERVER_RESOURCES = Resources(
+    Memory(request=1032, limit=12288),
+    Cpu(request=890, limit=12000),
+    Legacy(
+        declared='`immich/immich-server`, `main`: requests cpu 4, memory 4Gi; limits cpu 20, memory 12Gi',
+        working_set=4225.0,
+        cpu=7.52,
+        throttled=0.0,
+        kills=0,
+        node=LegacyNode.HOMELAB,
+        window=_LEGACY_OVER,
+        source=_LEGACY_IN,
     ),
 )
-# A CPU limit of a tenth of a core throttled the legacy Redis into failed
-# probes whenever the queues got busy.
-_REDIS_RESOURCES = k8s.core.v1.ResourceRequirementsArgs(
-    requests={'cpu': '100m', 'memory': '128Mi'},
-    limits={'cpu': '1', 'memory': '256Mi'},
+
+#: The machine-learning service's, on the worker. Its mean working set is 299
+#: MiB and the 99th percentile of its CPU rate 0.127 cores. It runs at that
+#: mean until a job loads its models, and then at up to fourteen times that,
+#: half of it its own memory and half charged to it beside that. Its CPU comes
+#: in bursts far shorter than five minutes: its highest rate is 0.4 cores, and
+#: the legacy limit of 8 cut 2.5 % of its periods in its worst hour. The CPU
+#: limit is 8 cores, half the worker's, and stops an inference that has fallen
+#: back from the GPU to the CPU from taking them all. The memory limit is half
+#: as much again as the peak, and stops models loaded and never released.
+_ML_RESOURCES = Resources(
+    Memory(request=304, limit=6144),
+    Cpu(request=130, limit=8000),
+    Legacy(
+        declared='`immich/immich-machine-learning`, `main`: requests cpu 1, memory 1Gi; limits cpu 8, memory 6Gi',
+        working_set=4127.0,
+        cpu=0.404,
+        throttled=0.1,
+        kills=0,
+        node=LegacyNode.HOMELAB,
+        window=_LEGACY_OVER,
+        source=_LEGACY_IN,
+    ),
 )
-_EXPORTER_RESOURCES = k8s.core.v1.ResourceRequirementsArgs(
-    requests={'cpu': '10m', 'memory': '16Mi'},
-    limits={'cpu': '100m', 'memory': '64Mi'},
+
+#: The database's, which the instance its restore drill recovers takes too, on
+#: whichever node the scheduler places each. The legacy database ran two
+#: instances, both on the VPS, and the basis is the busier one's, the larger in
+#: every reading: its mean working set is 309 MiB and the 99th percentile of
+#: its CPU rate 0.062 cores. Its CPU is the VPS's, a core neither the worker
+#: nor a control plane has (cluster/nodes.md §4.4), so the CPU figures stand
+#: for no class until each is read.
+#:
+#: The CPU limit is what the server's start asks for. There it rebuilds its two
+#: vector indexes at once, each on four threads, when the extension is upgraded
+#: or a table has outgrown its index's lists
+#: (`server/src/repositories/database.repository.ts`, `updateVectorExtension`
+#: and `reindexVectorsIfNeeded`, at the pinned v3.3.3), and its startup probe
+#: stops it after 300 seconds, so a rebuild that takes longer begins again at
+#: every restart. One core would make the eight threads take up to twice as long
+#: as two do, and no reading shows that they would end in time. Two cores are
+#: all a control plane has, so there the limit holds nothing back: what etcd and
+#: the API server keep is the control plane's reservation, by weight, whatever
+#: this limit is (cluster/nodes.md §1.1). On the worker it is an eighth of the
+#: cores, and stops queries that run on from taking more.
+#:
+#: The memory limit is nearly twice the peak, read under the default settings
+#: this instance also runs, and stops backends whose memory grows without end.
+_DATABASE_RESOURCES = Resources(
+    Memory(request=312, limit=1792),
+    Cpu(request=65, limit=2000),
+    Legacy(
+        declared='`immich/immich-db-b925d327-12`, `postgres`: requests cpu 1, memory 2Gi; limits cpu 2, memory 4Gi',
+        working_set=922.0,
+        cpu=0.12,
+        throttled=0.0,
+        kills=0,
+        node=LegacyNode.VPS,
+        window=_LEGACY_OVER,
+        source=_LEGACY_IN,
+    ),
+)
+
+#: Redis's, on whichever node the scheduler places its pod. Its mean working
+#: set is 29 MiB and the 99th percentile of its CPU rate 0.026 cores, of the
+#: i9, which are no cores of A1 (cluster/nodes.md §4.4). Its CPU follows the
+#: queues in bursts: held to a twentieth of a core, it throttles into failed
+#: probes whenever they get busy. It runs its commands on one thread, which one
+#: core is all the CPU of, so the CPU limit is one core: it leaves the queues'
+#: bursts alone, and stops Redis from taking both of a control plane's two. The
+#: memory limit is over twice the peak, and stops queues that grow without end;
+#: the kill it ends in loses them, and their jobs re-run.
+_REDIS_RESOURCES = Resources(
+    Memory(request=32, limit=256),
+    Cpu(request=30, limit=1000),
+    Legacy(
+        declared='`immich/immich-redis-master`, `redis`: requests cpu 100m, memory 128Mi; limits cpu 1, memory 256Mi',
+        working_set=95.0,
+        cpu=0.048,
+        throttled=0.0,
+        kills=0,
+        node=LegacyNode.HOMELAB,
+        window=_LEGACY_OVER,
+        source=_LEGACY_IN,
+    ),
+)
+
+#: The exporter's, beside Redis. Its mean working set is 23 MiB and the 99th
+#: percentile of its CPU rate 0.003 cores, of the i9 as Redis's are, so on a
+#: control plane the same scrape takes another share of a period. The legacy
+#: one ran into its 50m CPU limit: it was throttled in 64 % of its periods
+#: while its five-minute rate never passed 8m, since its work comes in bursts
+#: inside a period. So that limit shows where it stood and not the need, and
+#: this one is ten times it, 50 ms of a core in each 100 ms period, an estimate
+#: until a reading under it throttles fewer than 5 % of the periods. It stops
+#: an exporter that spins. The memory limit is half as much again as the peak,
+#: and stops a leak.
+_EXPORTER_RESOURCES = Resources(
+    Memory(request=24, limit=64),
+    Cpu(request=10, limit=500),
+    Legacy(
+        declared='`immich/immich-redis-master`, `metrics`: requests cpu 10m, memory 32Mi; limits cpu 50m, memory 64Mi',
+        working_set=44.0,
+        cpu=0.0073,
+        throttled=64.0,
+        kills=0,
+        node=LegacyNode.HOMELAB,
+        window=_LEGACY_OVER,
+        source=_LEGACY_IN,
+    ),
 )
 
 #: The server's rollout, which stops the old pod before it starts the new one.
@@ -514,7 +646,7 @@ def _server(
         startup_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=10, timeout_seconds=10, failure_threshold=30),
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=10, timeout_seconds=5, failure_threshold=3),
         liveness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=30, timeout_seconds=10, failure_threshold=6),
-        resources=gpu.resources(requests=_SERVER_REQUESTS, limits=_SERVER_LIMITS),
+        resources=gpu.resources(_SERVER_RESOURCES),
         security_context=restricted_container(read_only=False),
         volume_mounts=[
             k8s.core.v1.VolumeMountArgs(name='library', mount_path=MEDIA),
@@ -564,7 +696,7 @@ def _machine_learning(image: ImagePin, cache: Claim, gpu: GpuRequest) -> k8s.cor
         startup_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=10, failure_threshold=60),
         readiness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=10),
         liveness_probe=k8s.core.v1.ProbeArgs(http_get=ping, period_seconds=30, timeout_seconds=10),
-        resources=gpu.resources(requests=_ML_REQUESTS, limits=_ML_LIMITS),
+        resources=gpu.resources(_ML_RESOURCES),
         security_context=restricted_container(read_only=False),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='cache', mount_path=CACHE)],
     )
@@ -593,7 +725,7 @@ def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) 
         readiness_probe=k8s.core.v1.ProbeArgs(
             tcp_socket=k8s.core.v1.TCPSocketActionArgs(port='redis'), period_seconds=10
         ),
-        resources=_REDIS_RESOURCES,
+        resources=_REDIS_RESOURCES.requirements(),
         security_context=restricted_container(),
         volume_mounts=[k8s.core.v1.VolumeMountArgs(name='data', mount_path='/data')],
     )
@@ -608,7 +740,7 @@ def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) 
         readiness_probe=k8s.core.v1.ProbeArgs(
             http_get=k8s.core.v1.HTTPGetActionArgs(path='/health', port='metrics'), period_seconds=30
         ),
-        resources=_EXPORTER_RESOURCES,
+        resources=_EXPORTER_RESOURCES.requirements(),
         security_context=restricted_container(),
     )
     return k8s.core.v1.PodSpecArgs(

@@ -144,6 +144,12 @@ from kluster.lib import templates
 from kluster.lib.k8s import (
     ApplicationNamespace,
     Ciphertext,
+    Cpu,
+    Estimate,
+    Legacy,
+    LegacyNode,
+    Memory,
+    Resources,
     application_namespace,
     immutable_config_map,
     restricted_container,
@@ -252,11 +258,47 @@ _DATA_SIZE = 4
 #: transcoded at a television's bitrate with room beside it.
 _CACHE_GIB = conventions.HOMELAB_DISK_GIB // 3
 
-#: What each init container asks for and is held to: one short `install`, or
-#: one `awk` over a file of a few dozen lines.
-_INIT_RESOURCES = k8s.core.v1.ResourceRequirementsArgs(
-    requests={'cpu': '10m', 'memory': '16Mi'},
-    limits={'cpu': '100m', 'memory': '64Mi'},
+#: What the server asks for and is held to on the worker, beside the GPU: an
+#: estimate until its wave's soak reads it there (cluster/migration.md §0 rule
+#: 7), which cites the legacy server for the shape of its need. The requests
+#: are what that server ran at: its mean working set of 667 MiB, rounded up to
+#: 8 MiB, which stands in for the anonymous memory cluster/nodes.md §4.4 sizes
+#: a request by, the readings holding no mean of it, and errs high; and the
+#: 99th percentile of its five-minute CPU rate, 0.081 cores, rounded up to 5m.
+#: Its memory peaks at five times its mean, most of it the server's own rather
+#: than page cache, 509 MiB short of the legacy limit of 4 GiB, so the memory
+#: limit stands well above that one, where it stops a leak or a library scan
+#: that grows without end, and not a day as busy as the legacy server's
+#: busiest. The GPU does the transcode, and the CPU rate peaks at 1.34 cores;
+#: the CPU limit is three times that, a quarter of the worker's cores, and
+#: stops a transcode the GPU does not take from spreading over the whole
+#: worker.
+_RESOURCES = Resources(
+    Memory(request=672, limit=6144),
+    Cpu(request=85, limit=4000),
+    Legacy(
+        declared='`media/jellyfin-04vx5ttt`, `jellyfin`: requests cpu 200m, memory 512Mi; limits cpu 4, memory 4Gi',
+        working_set=3587.0,
+        cpu=1.34,
+        throttled=0.0,
+        kills=0,
+        node=LegacyNode.HOMELAB,
+        window='the 57 days to 2026-12-19, the retention of its store; the throttled share over the last 30 of them',
+        source="the legacy cluster's Prometheus, `mon/prometheus-prometheus`",
+    ),
+)
+
+#: What each init container asks for and is held to. Both end before the server
+#: starts, and each asks for less than the server, so they add nothing to what
+#: the pod reserves. The limits stop a merge that loops over a file it cannot
+#: read from growing, or spinning, on the worker.
+_INIT_RESOURCES = Resources(
+    Memory(request=16, limit=64),
+    Cpu(request=10, limit=100),
+    Estimate(
+        'no reading covers either: each is one short `install`, or one `awk` over a file of a few dozen lines, and '
+        'ends sooner than the two 30-second scrapes a rate needs (cluster/nodes.md §4.4)'
+    ),
 )
 
 #: Where custom fonts for subtitles are read from, which the image's fontconfig
@@ -416,7 +458,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                     name='directories',
                     image=str(image),
                     command=['install', '-d', '-m', '0750', DATA_PATH],
-                    resources=_INIT_RESOURCES,
+                    resources=_INIT_RESOURCES.requirements(),
                     security_context=restricted_container(read_only=False),
                     volume_mounts=[data],
                 ),
@@ -424,7 +466,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                     name='network',
                     image=str(image),
                     command=['/bin/sh', f'{RENDERED_MOUNT}/{_MERGE}', NETWORK_CONFIG, f'{RENDERED_MOUNT}/{_RENDERED}'],
-                    resources=_INIT_RESOURCES,
+                    resources=_INIT_RESOURCES.requirements(),
                     security_context=restricted_container(read_only=False),
                     volume_mounts=[
                         data,
@@ -451,9 +493,7 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                     startup_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10, failure_threshold=60),
                     readiness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=10, timeout_seconds=5),
                     liveness_probe=k8s.core.v1.ProbeArgs(http_get=health, period_seconds=30, timeout_seconds=10),
-                    resources=self.gpu.resources(
-                        requests={'cpu': '200m', 'memory': '512Mi'}, limits={'cpu': '4', 'memory': '4Gi'}
-                    ),
+                    resources=self.gpu.resources(_RESOURCES),
                     security_context=restricted_container(read_only=False),
                     volume_mounts=[
                         data,
