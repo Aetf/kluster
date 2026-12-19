@@ -338,9 +338,10 @@ machine_secrets
     attaches to (§1), the **node volume** and a **node label** naming
     it (`conventions.NODE_VOLUME_LABEL`), which the volume's class
     matches as its allowed topology, in the configuration the node
-    boots with; and on a node with a thin pool, the **raw volume**
-    `local` on the thin pool's disk, the thin pool's kernel module and
-    the **thin pool label** (`conventions.THIN_POOL_LABEL`), under
+    boots with; and on every node, the **raw volume** `local` its thin
+    pool is built on, the thin pool's kernel module and the **thin pool
+    label** (`conventions.THIN_POOL_LABEL`), with **EPHEMERAL's cap**
+    on a control plane, whose thin pool shares its boot volume, under
     "Document kinds" below.
 -   **Each node is named what the declaration names it.** The node's
     name in the rolls (`conventions.CLOUD_NODES`,
@@ -732,21 +733,44 @@ machine_secrets
         on a node outside the cluster and two volumes on one node, since
         the selector cannot tell two data disks apart.
     -   `RawVolumeConfig` named `local` (`conventions.THIN_POOL_VOLUME`), on
-        each node with a thin pool, today the homelab worker: one partition
-        filling the disk its selector finds, `maxSize: 100%` with `grow`
-        on, and no filesystem, since the cluster builds the volume group
-        and its thin pool on the partition itself (cluster/storage.md
-        §3.4). `THIN_POOL_DISKS` in `components/talos` holds each such node's
-        selector, keyed by its hostname, so every rendering of the node
-        carries it; the worker's is `disk.serial == "kluster-pool"`, the
-        serial the domain's stylesheet gives its pool disk (§3, "Pool
-        disk"). A positive selector names the disk rather than excluding
-        the others, so it holds whatever disks the domain gains. Talos labels the
-        partition `r-local` and finds the volume by that label at every
-        later boot. Beside it, in `v1alpha1`, the node loads
+        every node: one partition on the disk its selector finds, and no
+        filesystem, since the cluster builds the volume group and its thin
+        pool on the partition itself (cluster/storage.md §3.4).
+        `THIN_POOLS` in `components/talos` holds each node's selector, size
+        and EPHEMERAL cap, keyed by its hostname, so every rendering of the
+        node carries them. The worker's fills its pool disk, `maxSize: 100%` with
+        `grow` on, by the selector `disk.serial == "kluster-pool"`, the
+        serial the domain's stylesheet gives that disk (§3, "Pool disk"):
+        a positive selector names the disk rather than excluding the
+        others, so it holds whatever disks the domain gains. A control
+        plane's is 30 GiB of its boot volume
+        (`conventions.CONTROL_PLANE_THIN_POOL_GIB`), by the selector
+        `system_disk`, with `minSize` and `maxSize` both at that size:
+        Talos makes a partition as large as the room it finds between its
+        least and its most, so a least below the most could make a smaller
+        pool.
+        Talos labels the partition `r-local` and finds the volume by that
+        label at every later boot. Beside it, in `v1alpha1`, the node loads
         `dm_thin_pool` (`machine.kernel.modules`), which Talos does not
         load on demand and a thin pool cannot be made without, and carries
         `conventions.THIN_POOL_LABEL`, whose value is the volume's name.
+    -   `VolumeConfig` named `EPHEMERAL`, on each control plane, its one
+        field `maxSize` at 16 GiB (`conventions.CONTROL_PLANE_EPHEMERAL_GIB`),
+        so that EPHEMERAL leaves the thin pool its room on the boot volume;
+        the disk and every other field stay Talos' defaults. The worker
+        renders none, and its EPHEMERAL fills its system disk. Talos makes
+        EPHEMERAL in the system disk's wave, ahead of every user and raw
+        volume, and each volume states its size, so each is made at its
+        own beside the other on 47.8 GiB. **Talos reads the cap only when it
+        makes the partition**: on a node whose EPHEMERAL already fills the
+        disk it changes nothing, the existing partition being past its cap,
+        which Talos leaves as it is rather than shrinking. That node's raw
+        volume finds no room. Its `volumestatus` reads `failed`, its error
+        that one disk matched and had not enough space, and Talos retries
+        it. Nothing waits on it but a volume the node has yet to make that
+        Talos orders after it: no boot step, no health check, no volume
+        already made, and no reset. EPHEMERAL takes its cap when it is made
+        again, in place, by operations.md §3.1's sitting.
     -   `UserVolumeConfig` named `storage` (`conventions.LOCAL_PATH_VOLUME`),
         on every node: the directory `local-path` hands out. A
         `directory` volume, which has no disk: Talos creates
@@ -779,9 +803,11 @@ machine_secrets
     `machine.kubelet.extraConfig`, and the API server's requests as
     `cluster.apiServer.resources` among it, and the `blockio` class's
     files as `machine.files`.
-    A change to `machine.kubelet`, `machine.nodeLabels` or `cluster`
-    applies to a running node without a reboot, since Talos applies those
-    fields immediately (`CanApplyImmediate`); a change to `machine.files`
+    A change to `machine.kubelet`, `machine.kernel`,
+    `machine.nodeLabels` or `cluster` applies to a running node without a
+    reboot, since Talos applies those fields immediately
+    (`CanApplyImmediate`), and so does any change to a document of its own
+    kind, which that check does not read; a change to `machine.files`
     waits for one. The kubelet restarts under
     a changed `machine.kubelet`, and a changed `cluster.apiServer`
     replaces the API server's static pod on each control plane. The

@@ -123,10 +123,12 @@ def plain_control_plane() -> str:
 
 #: Every node shape the component renders, with the inputs the physical stack
 #: gives it, each under the name of a node the fleet renders it for, which is
-#: the node's hostname. A plain control plane is a cloud node with nothing of
-#: its own; the dedicated-VIP control plane carries the volume that follows
-#: the VIP; the homelab worker states its own address and takes BGP from its
-#: gateway.
+#: the node's hostname, which also gives it its thin pool (`talos.THIN_POOLS`).
+#: A plain control plane is a cloud node with nothing else of its own, its
+#: thin pool beside a capped EPHEMERAL on its boot volume; the dedicated-VIP
+#: control plane carries the volume that follows the VIP too; the homelab
+#: worker states its own address, takes BGP from its gateway, and fills a
+#: disk of its own with its thin pool.
 SHAPES: dict[str, Shape] = {
     'control-plane': Shape(
         'controlplane', conventions.Site.CLOUD, image.CLOUD_PLATFORM, {'hostname': plain_control_plane()}

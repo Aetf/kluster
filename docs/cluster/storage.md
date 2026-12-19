@@ -627,8 +627,10 @@ Two changes in cost reopen the decision without deciding it:
 **The shape adoption takes**, so that adopting is a set of slices
 rather than a new design.
 
--   **Where.** The worker first, since nearly all the census is there.
-    The cloud control planes only when a criterion holds for the cloud.
+-   **Where.** Every node, so that `local` is one class a pod can carry
+    to any node: its claim states its retention alone, and the scheduler
+    places the pod where a pool has room. The worker's pool holds nearly
+    all the census.
 -   **The worker's pool** is the worker's third virtual disk, after
     the system disk and the seed, declared by `physical`: a sparse raw
     file in the ZFS dataset `fast/kluster` on the host's PM983, which
@@ -647,12 +649,16 @@ rather than a new design.
     keep the pool's room; `drill rebuild` replaces the system disk alone
     (operations.md §3.5), and the pool disk's replacement in that
     rebuild is not yet built (Aetf/kluster-ops#1203).
--   **The cloud's pool** is a partition of the boot volume, a
-    `RawVolumeConfig` with a `VolumeConfig` capping EPHEMERAL. The cap
-    applies only when EPHEMERAL is created, so each control plane takes
-    it in a rebuild. Its writes land on the volume that holds etcd,
-    inside nodes.md §1.2's rule 2, where every cloud claim's writes
-    already land. A block volume of its own buys isolation that the
+-   **A control plane's pool** is the raw volume `local`, 30 GiB of its
+    boot volume, beside an EPHEMERAL capped at 16 GiB, three times what
+    each holds; both state their size, so each is made at its own on the
+    boot volume (declarative/physical.md §2, "Document kinds"). Talos
+    reads the cap only when it makes EPHEMERAL, so each control plane
+    takes its pool in a sitting of its own that makes EPHEMERAL again in
+    place, one node at a time, keeping the instance, its addresses and
+    its place in the AD (operations.md §3.1). Its claims' writes land
+    on the volume that holds etcd, inside nodes.md §1.2's rule 2, where
+    every cloud claim's writes already land. A block volume of its own buys isolation that the
     cloud's claims do not need, and a second data disk on the node that
     carries `hath-cache` would break the node-volume selector, which
     matches one disk only.

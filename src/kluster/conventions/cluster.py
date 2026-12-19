@@ -156,10 +156,29 @@ THIN_POOL_VOLUME = 'local'
 
 #: A node carries this label, with `THIN_POOL_VOLUME` as its value, exactly
 #: when its machine configuration declares the raw volume `THIN_POOL_VOLUME`
-#: and loads the kernel module a thin pool needs. It is the one statement that
-#: a node has a thin pool: whatever runs on every such node is placed by it,
-#: and a node without it is never offered a thin pool's work.
+#: and loads the kernel module a thin pool needs. It states the declaration
+#: and not the partition: a node whose EPHEMERAL still fills its disk carries
+#: it while its raw volume finds no room (operations.md §3.1). Whatever runs on
+#: every node with a thin pool is placed by it and waits where the partition is
+#: not made, and a node without it is never offered a thin pool's work.
 THIN_POOL_LABEL = f'{LABEL_DOMAIN}/thin-pool'
+
+#: A control plane's thin pool, in GiB: a partition of its boot volume
+#: (`cloud.NODE_BOOT_VOLUME_GB`) beside EPHEMERAL, each of a stated size, so
+#: that their sum, and not the order Talos makes them in, decides that both
+#: fit. What the boot volume leaves beside Talos' own partitions and
+#: EPHEMERAL's cap, about 31.8 GiB, holds it (cluster/storage.md §3.4). A pool
+#: holds each claim at its declared size, so this bounds the claims of
+#: `THIN_POOL_VOLUME` a control plane takes.
+CONTROL_PLANE_THIN_POOL_GIB = 30
+
+#: A control plane's EPHEMERAL, in GiB, made at this size where it would
+#: otherwise fill the boot volume, so that the thin pool has room beside it
+#: (`CONTROL_PLANE_THIN_POOL_GIB`). It holds etcd, the node's images and logs,
+#: its `emptyDir`s and the `local-path` volume (`LOCAL_PATH_VOLUME`), 4.8 to
+#: 5.6 GiB on each control plane (the kubelet, 2026-12-13), and the cap is
+#: three times that, room for them to grow (cluster/nodes.md §1.2).
+CONTROL_PLANE_EPHEMERAL_GIB = 16
 
 #: The label a pod carries to call the kube-apiserver from an application's
 #: namespace, as the one-entry mapping a pod's template carries. The

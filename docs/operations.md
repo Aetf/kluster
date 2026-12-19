@@ -848,7 +848,9 @@ control planes not ready at once is quorum to read before any
 replacement: §3.6, and §3.7 where no member is left.
 
 -   **§3.1 Cloud CP node.** Trigger: hardware loss, A1 reclamation,
-    or deliberate rebuild. **Rule: no instance is destroyed through the
+    or deliberate rebuild; or a volume configuration that Talos reads
+    only when it makes EPHEMERAL, which is made again in place (below).
+    **Rule: no instance is destroyed through the
     program.** Each node's instance is protected, so the engine refuses
     to delete it and refuses its replacement, planned or targeted,
     before it creates anything, while a refresh still drops an instance
@@ -1132,6 +1134,117 @@ replacement: §3.6, and §3.7 where no member is left.
         before the create that follows it. A create refused on the
         quota rather than on capacity is that case, and the same `up`,
         run again later, retries it.
+
+    **EPHEMERAL made again in place.** **Rule: a control plane whose
+    EPHEMERAL must be made again, to take a volume configuration, is
+    reset in place with `--system-labels-to-wipe EPHEMERAL`, one node per
+    sitting; a replacement is for a node that does not come back.** A
+    control plane takes its thin pool this way: its configuration caps
+    EPHEMERAL and declares the raw volume `local` beside it, which finds
+    no room while EPHEMERAL fills the boot volume, and Talos reads the
+    cap only when it makes EPHEMERAL (declarative/physical.md §2,
+    "Document kinds"). The reset wipes EPHEMERAL and drops its partition
+    and keeps STATE, so the node boots its own configuration under its
+    own identity; the instance, its boot volume and its addresses are
+    untouched, and the next boot makes EPHEMERAL at its cap and the raw
+    volume in the room it leaves. A deliberate replacement reaches the
+    same state, at the price of the node's place in the AD, which the
+    cloud may refuse to give back for days. The first sittings run
+    `cp2`, then `cp3`, then `cp1`: the first two hold neither the
+    dedicated VIP nor a claim, and `cp1`'s stops hath for its length,
+    which is a drain, a reboot and the node's images pulled again one
+    at a time, inside the 25 minutes after which `HathOffline` fires
+    (§10.4).
+
+    **No `physical` run happens inside a sitting**, the deploy chain's
+    included. `physical`'s health gate, `TalosDay1.health`, fails while
+    any node is cordoned or down, and the node is one or the other from
+    the reset until its closing readings, so any run in between fails
+    the gate. `deploy.yml` runs on every push to `main`, so any merge,
+    a dispatcher's or an automerge, starts the chain, and whatever else
+    runs the program meets the same gate. Before the reset,
+
+        mise x -- gh run list --workflow deploy.yml --repo Aetf/kluster
+
+    lists no run `queued` or `in_progress`, and no merge lands until the
+    closing readings pass. A run that starts anyway fails at `physical`'s
+    health gate, having written nothing and left no lock, and is
+    dispatched again once the closing readings pass, with
+    `mise x -- gh workflow run deploy.yml --repo Aetf/kluster`.
+
+    The setup is the deliberate replacement's, with `<node>` the node
+    whose EPHEMERAL is made again, and one function more, which prints
+    each of the node's two volumes with its phase and its size:
+
+        vols() { tal -n "$(ip_of <node>)" get volumestatus -o json | mise x -- jq -r 'select(.metadata.id == "EPHEMERAL" or .metadata.id == "r-local") | "\(.metadata.id) \(.spec.phase) \(((.spec.size // 0) / 1073741824 * 10 | round) / 10) GiB"'; }
+
+    **Readings, all of which pass before anything is written.**
+
+    1.  *Quorum is whole*: the deliberate replacement's reading 1.
+    2.  *The configuration waits for room.* `vols` prints `EPHEMERAL
+        ready` at the disk's size, about 47.8 GiB, and `r-local failed`
+        at 0 GiB: the raw volume is declared and finds no room.
+        `tal -n "$(ip_of <node>)" read /proc/modules | grep -c '^dm_thin_pool '`
+        prints `1`, and `kub get node <node> -L kluster.ucw.phd/thin-pool`
+        shows `local` in the label's column: the module and the label
+        need no room, and arrived with the configuration.
+    3.  *What the node holds is given up knowingly*: the deliberate
+        replacement's reading 3, under its rule. EPHEMERAL holds the
+        node's `local-path` volumes, which the reset wipes as a
+        termination does, and a node volume's claim is on a disk of its
+        own, which the reset leaves alone.
+
+    **The node is stepped down and reset.**
+
+        tal -n "$(ip_of <node>)" etcd forfeit-leadership
+        (umask 077; tal -n "$(ip_of <another node>)" etcd snapshot ~/.talos/kluster-etcd-before-<node>.snapshot)
+        tal -n "$(ip_of <node>)" reset --graceful --reboot --system-labels-to-wipe EPHEMERAL
+
+    The snapshot is the deliberate replacement's, kept the same way.
+    `--graceful` has Talos cordon the node, drain it, and remove its etcd
+    member before the wipe, so the other two members form the cluster,
+    two of two its quorum: etcd tolerates no failure from here until
+    the new member is promoted, and a second node lost in that window
+    is §3.6. `talosctl` follows the reset through the reboot. On the
+    way up, Talos makes EPHEMERAL first, at its cap, and then the raw
+    volume; etcd's data went with EPHEMERAL, so the member joins again
+    as a learner and is promoted; and the kubelet registers into the
+    `Node` it had, which Talos cordoned at the reset. Talos lifts its own
+    cordon once the node is running again, and only its own, which it
+    marks with the annotation `talos.dev/cordoned`; the closing readings
+    read the cordon rather than assume it gone.
+
+    **A node that does not come back.** One that does not answer once
+    `talosctl` gives up is read by §3's steps 2 to 5. One that stays
+    down is given up by the deliberate replacement above, from its
+    termination step on, its etcd steps left out: its member has already
+    left, so there is no leadership to forfeit and no member for the new
+    instance's join to remove. The cluster stays on two members until the
+    new member is promoted, and a second loss inside that is §3.6. A node
+    that comes back with `r-local` not `ready` runs as it did before the
+    sitting, on an EPHEMERAL at its cap, and the next sitting waits until
+    `tal -n "$(ip_of <node>)" get volumestatus r-local -o yaml` has been
+    read and recorded on the issue.
+
+    **Closing readings**, which the next sitting waits for:
+
+    1.  `vols` prints `EPHEMERAL ready 16 GiB` and `r-local ready 30
+        GiB`: EPHEMERAL at its cap, and the raw volume made.
+    2.  The deliberate replacement's reading 1 again: three members,
+        none a learner, one leader, and no alarm.
+    3.  The node is `Ready` and not cordoned:
+
+            kub get node <node> -o json | mise x -- jq -r '"\(.status.conditions[] | select(.type == "Ready") | .status) unschedulable=\(.spec.unschedulable // false)"'
+
+        prints `True unschedulable=false`. A node that reads `Ready`
+        and still `unschedulable=true` is a cordon Talos did not undo,
+        which `kub uncordon <node>` does, and the run's record says so.
+    4.  The etcd fsync item of declarative/physical.md §6, for the
+        node's member, recorded on the issue beside its baseline as a
+        diagnostic that holds nothing up.
+
+    Each sitting is recorded on its issue as a run, with the readings
+    before and after.
 -   **§3.2 Homelab worker VM.** Trigger: VM/disk loss or rebuild.
     Gist: from the root of the checkout that holds `.credentials/`,
     with `physical` the function of declarative/physical.md §6, which
