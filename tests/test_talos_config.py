@@ -30,6 +30,9 @@ PEER = '192.0.2.1/32'
 #: A node volume's name. Not a census row: what is held here is how any name
 #: renders, and which rows exist is `conventions`' to say.
 VOLUME = 'example-data'
+#: A node with a thin pool: the component's table, `talos.THIN_POOL_DISKS`,
+#: says which nodes have one and on what disk, and a node takes it by its name.
+THIN_POOL_NODE = conventions.HOMELAB_NODE
 #: A node's own installer, as an artifact names it. Invented: what is held
 #: here is where any installer lands in the configuration.
 INSTALLER = 'factory.talos.dev/example-installer/0123abcd:v1.13.9'
@@ -87,8 +90,8 @@ def uplink(**kwargs: Any) -> dict[str, Any]:
 
 
 #: The node shapes the component renders: a plain control plane, a control
-#: plane carrying a node volume, and the homelab worker with its own address
-#: and its BGP peer.
+#: plane carrying a node volume, and the homelab worker with its own address,
+#: its BGP peer and its thin pool.
 SHAPES: dict[str, dict[str, Any]] = {
     'control-plane': {},
     'node-volume': {'volume': VOLUME},
@@ -97,6 +100,7 @@ SHAPES: dict[str, dict[str, Any]] = {
         'site': conventions.Site.HOME,
         'static_address': talos.STATIC_ADDRESSES[conventions.HOMELAB_NODE],
         'bgp_peer': PEER,
+        'hostname': conventions.HOMELAB_NODE,
     },
 }
 
@@ -820,6 +824,38 @@ def test_a_node_volume_labels_its_node() -> None:
 def test_a_node_without_a_volume_mounts_no_node_volume_and_carries_no_label(shape: str) -> None:
     assert not node_volumes(**SHAPES[shape])
     assert conventions.NODE_VOLUME_LABEL not in merged('machine', **SHAPES[shape])['nodeLabels']
+
+
+def test_a_thin_pool_is_one_raw_partition_filling_the_disk_its_selector_finds() -> None:
+    (volume,) = of_kind('RawVolumeConfig', role='worker', hostname=THIN_POOL_NODE)
+    # One name on every node with a thin pool: Talos labels the partition
+    # `r-<name>`, which the thin pool's builder finds on whichever node it runs.
+    assert volume['name'] == conventions.THIN_POOL_VOLUME
+    assert volume['provisioning']['diskSelector'] == {'match': talos.THIN_POOL_DISKS[THIN_POOL_NODE]}
+    # The whole disk, and the whole of it again after the disk grows.
+    assert volume['provisioning']['maxSize'] == '100%'
+    assert volume['provisioning']['grow'] is True
+    # Raw: no filesystem and no encryption, since the volume group is built
+    # on the partition itself.
+    assert set(volume) == {'apiVersion', 'kind', 'name', 'provisioning'}
+
+
+def test_a_node_with_a_thin_pool_loads_its_module_and_carries_the_thin_pool_label() -> None:
+    machine = merged('machine', role='worker', hostname=THIN_POOL_NODE)
+    # Talos loads no device-mapper target on demand, and a thin pool cannot be
+    # created without this one.
+    assert {'name': 'dm_thin_pool'} in machine['kernel']['modules']
+    assert machine['nodeLabels'][conventions.THIN_POOL_LABEL] == conventions.THIN_POOL_VOLUME
+
+
+@pytest.mark.parametrize(
+    'shape', [shape for shape, arguments in SHAPES.items() if arguments.get('hostname') not in talos.THIN_POOL_DISKS]
+)
+def test_a_node_without_a_thin_pool_carries_nothing_of_one(shape: str) -> None:
+    assert not of_kind('RawVolumeConfig', **SHAPES[shape])
+    machine = merged('machine', **SHAPES[shape])
+    assert conventions.THIN_POOL_LABEL not in machine['nodeLabels']
+    assert 'kernel' not in machine
 
 
 def test_a_node_volume_is_mounted_where_conventions_says_it_is() -> None:

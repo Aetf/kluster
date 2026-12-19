@@ -629,12 +629,24 @@ rather than a new design.
 
 -   **Where.** The worker first, since nearly all the census is there.
     The cloud control planes only when a criterion holds for the cloud.
--   **The worker's pool** is a second virtual disk, sparse and raw, on
-    the same nodatacow subvolume as the system disk
-    (physical/homelab-host.md §1), declared by `physical`. It keeps the
-    pool off the path by which the worker grows, and attaching it
-    redefines the domain, which is a drained window. It is replaced with
-    the node, so nothing on it outlives its node (§2).
+-   **The worker's pool** is the worker's third virtual disk, after
+    the system disk and the seed, declared by `physical`: a sparse raw
+    file in the ZFS dataset `fast/kluster` on the host's PM983, which
+    reserves the file's whole length, so a full `fast` never meets the
+    guest's writes (physical/homelab-host.md §1). It keeps the pool off
+    the root's DRAM-less disk and off the path by which the system disk
+    grows, and attaching it replaces the domain, which is a drained
+    window. Talos makes it the raw volume `local`, which it finds by
+    the disk's serial; the device class that maps the class to the
+    volume group names no device. **It lives as long as the cluster's
+    record of the volumes on it**: a rebuild of the worker keeps it, and
+    the claims on it with their `Node` (operations.md §3.2), so the
+    worker's claims outlive its system disk and are lost only with the
+    pool disk. A rebuild of the whole cluster has to replace it, since
+    the new cluster knows none of the volumes it holds, which would
+    keep the pool's room; `drill rebuild` replaces the system disk alone
+    (operations.md §3.5), and the pool disk's replacement in that
+    rebuild is not yet built (Aetf/kluster-ops#1203).
 -   **The cloud's pool** is a partition of the boot volume, a
     `RawVolumeConfig` with a `VolumeConfig` capping EPHEMERAL. The cap
     applies only when EPHEMERAL is created, so each control plane takes
@@ -660,7 +672,7 @@ The slices, each a pull request of its own, in this order:
 1.  The snapshot controller in `k8s-base`, from the pin that already
     serves the definitions; a driver's chart that bundles a controller
     has it turned off.
-2.  The worker's data disk in `physical`, applied in a drained window.
+2.  The worker's pool disk in `physical`, applied in a drained window.
 3.  `TopoLVM` in `k8s-base`: the chart, the Job that builds the thin pool
     and, stricter than Talos is with a node volume (§6), refuses a disk
     carrying any signature it did not write, the `StorageClass` and the
@@ -669,7 +681,7 @@ The slices, each a pull request of its own, in this order:
     application's claim defaults to the worker's snapshot class, so no
     application chooses a copy method.
 5.  The rent line in nodes.md §4.4, from a scratch install's readings,
-    and the data disk's place in the rebuild runbooks (operations.md
+    and the pool disk's place in the rebuild runbooks (operations.md
     §3.2, §3.5).
 
 A node class adopted before its first backed claim lands has nothing to
@@ -685,8 +697,9 @@ move, or by a restore from its repository into a claim of the new class.
 -   `TopoLVM` deletes the claims of a node that is deleted, and `apps`
     would recreate them empty on its next `up`, so adoption puts the
     restore ahead of that `up` in the rebuild runbooks.
--   Whether `dm_thin_pool` loads on demand on Talos or needs
-    `machine.kernel.modules`, and what each driver's pods request, are
+-   `dm_thin_pool` does not load on demand on Talos, so a node with a
+    thin pool names it in `machine.kernel.modules`
+    (declarative/physical.md §2). What each driver's pods request is
     read on the scratch install; no chart states requests.
 -   Not Longhorn by another door: no replica, no live detach and no RWX,
     so §3.2's criteria are untouched. Longhorn, adopted by them, brings

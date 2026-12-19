@@ -569,6 +569,47 @@ def node_volume_label_patch(name: str) -> dict[str, Any]:
     return {'machine': {'nodeLabels': {conventions.NODE_VOLUME_LABEL: name}}}
 
 
+#: The kernel module a thin pool needs, which Talos does not load on demand:
+#: an LVM command that creates a thin pool fails with the module unloaded.
+THIN_POOL_MODULE = 'dm_thin_pool'
+
+
+def thin_pool_patch() -> dict[str, Any]:
+    """What a node with a thin pool carries besides its raw volume: the thin pool's module, and `conventions.THIN_POOL_LABEL`.
+
+    The label is the statement that the node has a thin pool, which whatever
+    runs on every such node is placed by (cluster/storage.md §3.4).
+    """
+    return {
+        'machine': {
+            'kernel': {'modules': [{'name': THIN_POOL_MODULE}]},
+            'nodeLabels': {conventions.THIN_POOL_LABEL: conventions.THIN_POOL_VOLUME},
+        }
+    }
+
+
+def thin_pool_volume_document(disk_selector: str) -> dict[str, Any]:
+    """The raw volume `conventions.THIN_POOL_VOLUME`: one partition filling the disk `disk_selector` matches, and no filesystem.
+
+    Talos labels the partition `r-<name>`, finds the volume by that label at
+    every later boot, and grows it into a disk grown since. What is built on
+    it, the volume group and its thin pool, is the cluster's, not the node's
+    (cluster/storage.md §3.4).
+    """
+    return {
+        'apiVersion': 'v1alpha1',
+        'kind': 'RawVolumeConfig',
+        'name': conventions.THIN_POOL_VOLUME,
+        'provisioning': {
+            'diskSelector': {'match': disk_selector},
+            # A raw volume must be bounded; this bound is the whole disk, and
+            # `grow` takes a resized disk at the node's next boot.
+            'maxSize': '100%',
+            'grow': True,
+        },
+    }
+
+
 def uplink_alias_document() -> dict[str, Any]:
     """Name the node's physical link `UPLINK`, whatever the kernel called it.
 
@@ -604,6 +645,18 @@ STATIC_ADDRESSES: Mapping[str, StaticAddress] = {
         address=IPv4Interface(f'{conventions.HOMELAB_NODE_IPV4}/{conventions.CLUSTER_VLAN.v4.prefixlen}'),
         gateway=conventions.CLUSTER_VLAN.require_gateway(),
     ),
+}
+
+#: Nodes with a thin pool, each with the CEL disk selector its raw volume
+#: finds the thin pool's disk by on first boot. The homelab worker's is a disk
+#: of its own, its pool disk, named by the serial its domain gives it rather
+#: than by excluding the others, so the selector holds whatever disks the
+#: domain gains (physical/homelab-host.md §1). A table keyed by hostname
+#: rather than an input, so that no caller can give a node a thin pool on a
+#: disk its machine was never given, and every rendering of the node carries
+#: it.
+THIN_POOL_DISKS: Mapping[str, str] = {
+    conventions.HOMELAB_NODE: f'disk.serial == "{conventions.HOMELAB_POOL_DISK_SERIAL}"',
 }
 
 
@@ -663,7 +716,9 @@ def patches(
     worker does not render. `volume` is the node volume attached to the node,
     if any. `bgp_peer` is a subnet, who may open a BGP session with the node.
     `static_address` is the node's own address where no platform assigns
-    one; a node without it is configured by its lease.
+    one; a node without it is configured by its lease. A node `hostname`
+    names in `THIN_POOL_DISKS` has a thin pool on the disk its selector finds
+    (`thin_pool_volume_document`); any other node carries nothing of one.
     """
     documents: list[Mapping[str, Any]] = [
         node_patch(site),
@@ -685,6 +740,10 @@ def patches(
         documents += static_address_documents(static_address)
     if volume is not None:
         documents.append(node_volume_document(volume))
+    pool_disk = None if hostname is None else THIN_POOL_DISKS.get(hostname)
+    if pool_disk is not None:
+        documents.append(thin_pool_patch())
+        documents.append(thin_pool_volume_document(pool_disk))
     extra = [
         *(CONTROL_PLANE_OPENINGS if role == 'controlplane' else ()),
         *((Opening(BGP_PORT, 'tcp', (bgp_peer,)),) if bgp_peer is not None else ()),
@@ -726,7 +785,8 @@ class TalosCluster(Component, pulumi_type='kluster:talos:TalosCluster'):
         the provider was built from rather than anything this program pins.
 
     A node named in `STATIC_ADDRESSES` boots with its own address rather
-    than a lease.
+    than a lease, and one named in `THIN_POOL_DISKS` with a thin pool on the
+    disk it selects.
     """
 
     def __init__(

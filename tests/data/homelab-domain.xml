@@ -3,8 +3,14 @@
   before it applies the declaration's `xml.xslt`: the `Generated XML for
   libvirt domain` lines of its debug output (`TF_LOG=DEBUG`, and `pulumi
   up` logging to stderr at `-v=9`), from a run of the component against a
-  session-mode libvirtd of its own. Recorded again whenever the pinned
-  provider moves; `tests/test_homelab.py` fails until it is.
+  session-mode libvirtd of its own. The third disk, the pool disk in a
+  pool of its own, is written as that provider generates every disk it is
+  handed by `volume_id`: its `setDisks` and `newDefDisk` at
+  terraform-provider-libvirt v0.8.1, which the release wraps, give each the
+  `vd` name of its place in the list, a `raw` driver for a raw volume, and
+  the volume's pool and name as its source, as the two entries above it
+  read. Recorded again whenever the pinned provider moves;
+  `tests/test_homelab.py` fails until it is.
 -->
 <domain type="kvm">
     <name>kluster-worker</name>
@@ -29,6 +35,11 @@
             <driver name="qemu" type="raw"></driver>
             <source pool="kluster" volume="kluster-worker-seed.iso"></source>
             <target dev="vdb" bus="virtio"></target>
+        </disk>
+        <disk type="volume" device="disk">
+            <driver name="qemu" type="raw"></driver>
+            <source pool="kluster-fast" volume="kluster-worker-pool.raw"></source>
+            <target dev="vdc" bus="virtio"></target>
         </disk>
         <interface type="bridge">
             <mac address="52:54:00:e6:d7:b3"></mac>

@@ -393,11 +393,13 @@ async def main() -> None:
         cluster=cluster,
         host=str(conventions.overlay.member(conventions.overlay.MEMBER_HOMELAB).address),
         storage_dir=conventions.HOMELAB_STORAGE_DIR,
+        pool_disk_dir=conventions.HOMELAB_POOL_DISK_DIR,
         bridge=conventions.HOMELAB_BRIDGE,
         mac=conventions.HOMELAB_NODE_MAC,
         vcpus=conventions.HOMELAB_VCPUS,
         memory_gib=conventions.HOMELAB_MEMORY_GIB,
         disk_gib=conventions.HOMELAB_DISK_GIB,
+        pool_disk_gib=conventions.HOMELAB_POOL_DISK_GIB,
         image_path=worker_image.path,
     )
 

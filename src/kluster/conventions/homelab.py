@@ -111,6 +111,35 @@ HOMELAB_BRIDGE = 'kvmbr1'
 #: a pool over a directory nobody prepared.
 HOMELAB_STORAGE_DIR = '/var/lib/libvirt/kluster'
 
+#: The directory the second libvirt pool points at, holding the worker's pool
+#: disk alone: `volumes/` inside the ZFS dataset `fast/kluster` on the PM983,
+#: not the dataset's mountpoint. The directory exists only while the dataset is
+#: mounted, so once the pool is defined, an unmounted `fast` leaves the pool
+#: and the worker down rather than a new disk written onto the root
+#: filesystem. The run that defines the pool builds the directory wherever it
+#: is, so that run needs the dataset mounted first. A convention for the
+#: reason `HOMELAB_STORAGE_DIR` is one: this program declares the pool, and the
+#: host's change-set creates the dataset and the directory
+#: (physical/homelab-host.md §1, §4).
+HOMELAB_POOL_DISK_DIR = '/var/lib/libvirt/kluster-fast/volumes'
+
+#: The pool disk's capacity, in GiB: every claim the worker holds through the
+#: migration at its declared size, each backed claim's size once more and its
+#: destination's cache, and the thin pool's metadata beside them, so that the
+#: disk is at its end-state size before the waves (physical/homelab-host.md
+#: §1; migration.md §0 rule 4). The file is sparse, and the dataset's reservation
+#: is what makes this length a promise the host keeps: it covers the whole
+#: length and 1 %, and is raised before this constant is
+#: (physical/homelab-host.md §1).
+HOMELAB_POOL_DISK_GIB = 210
+
+#: The serial the pool disk presents to the guest, and the one fact by which
+#: Talos finds it: the domain's stylesheet writes it on the disk, and the
+#: worker's raw volume selects the disk whose serial it is. A name rather than
+#: a position, so the selector holds whatever other disks the domain carries
+#: (declarative/physical.md §2, §3).
+HOMELAB_POOL_DISK_SERIAL = 'kluster-pool'
+
 #: The host's SSH host key, pinned. It is code rather than configuration for
 #: two reasons: a public key is not a secret, and a pin typed in beside the
 #: client credential could be replaced by whoever could already replace the

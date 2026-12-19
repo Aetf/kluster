@@ -187,6 +187,14 @@ node volume
     node label and its storage class (`cloud.node_volume_mount`,
     `cloud.NODE_VOLUME_LABEL`, `cluster.node_volume_class`).
 
+thin pool
+    The LVM thin pool that claims of the class `local` are provisioned from,
+    one on each node that has one, built on the node's Talos raw volume
+    `local` and announced by the node's label (`cluster.THIN_POOL_VOLUME`,
+    `cluster.THIN_POOL_LABEL`; cluster/storage.md §3.4). Not the load balancer's address pools (`cluster.POOL_INTERNET`,
+    `cluster.POOL_WORKER`, `cluster.LB_POOL_LABEL`), the overlay's assignment
+    pools, or a libvirt storage pool on the homelab host.
+
 raw port
     A port an application is reached on at a Gateway's address rather than
     through a Gateway's proxy by name (`routes.Port`; rfc-008 §4.1), named
@@ -341,6 +349,8 @@ from kluster.conventions.cluster import (
     SITE_LABEL,
     SNAPSHOT_CONTROLLER_NAMESPACE,
     STATE_UPKEEP_NAMESPACE,
+    THIN_POOL_LABEL,
+    THIN_POOL_VOLUME,
     UDM_ASN,
     VOLSYNC_NAMESPACE,
     WRITER_KEY_FIELDS,
@@ -380,6 +390,9 @@ from kluster.conventions.homelab import (
     HOMELAB_NODE_IPV4,
     HOMELAB_NODE_LINK_LOCAL,
     HOMELAB_NODE_MAC,
+    HOMELAB_POOL_DISK_DIR,
+    HOMELAB_POOL_DISK_GIB,
+    HOMELAB_POOL_DISK_SERIAL,
     HOMELAB_STORAGE_DIR,
     HOMELAB_VCPUS,
     NAS_EXPORT,
@@ -494,6 +507,9 @@ __all__ = (
     'HOMELAB_NODE_IPV4',
     'HOMELAB_NODE_LINK_LOCAL',
     'HOMELAB_NODE_MAC',
+    'HOMELAB_POOL_DISK_DIR',
+    'HOMELAB_POOL_DISK_GIB',
+    'HOMELAB_POOL_DISK_SERIAL',
     'HOMELAB_STORAGE_DIR',
     'HOMELAB_VCPUS',
     'HOME_ASSISTANT',
@@ -562,6 +578,8 @@ __all__ = (
     'STATE_BACKEND',
     'STATE_DUMP_PREFIX',
     'STATE_UPKEEP_NAMESPACE',
+    'THIN_POOL_LABEL',
+    'THIN_POOL_VOLUME',
     'UDM_ASN',
     'UPS_CARD',
     'USER_VOLUME_ROOT',
