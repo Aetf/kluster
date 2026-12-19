@@ -18,7 +18,7 @@ resort, object storage used directly where an app supports it.
 > `local`, served by `TopoLVM` (§3.4). Companion to
 > [nodes.md](nodes.md); topology and pools per
 > [architecture.md](architecture.md). Declared in code: the backup
-> bucket and its keys (`BackupBucket`, §4) and the cloud block volumes
+> buckets and their keys (`BackupBucket`, §4) and the cloud block volumes
 > (`conventions.NODE_VOLUMES`, §6), both by the `physical` stack. The
 > storage classes — `local`, `local-clone`, `local-path` and one class
 > per node volume — VolSync and CNPG are the `k8s-base` stack's, and the
@@ -926,7 +926,14 @@ regardless of where the cloud pool lands. The bucket, its keys and its
 lifecycle rules are Pulumi-managed, declared by the `physical` stack
 (`BackupBucket`).
 
-It is not the installation's only bucket. Every other bucket is
+**The databases have a bucket apart**, `aetf-kluster-backup-databases`
+(`conventions.backup.BUCKET_DATABASES`), declared beside the shared
+bucket, `aetf-kluster-backup`, with the same lifecycle floor and the
+writer keys of the barman family. It holds no archive yet: the databases
+archive to the shared bucket (§5), which the other documents call the
+backup bucket.
+
+These are not the installation's only buckets. Every other bucket is
 declared by the stack it serves, beside what it serves, and one on OCI
 holds only what is staged there on the way to an image import, which
 is nothing the placement rule insures. Today those are:
@@ -948,7 +955,7 @@ mechanism (§5), so backup *deletability* is a first-class threat
 (architecture.md §4.1): a compromised app namespace or CI job must not
 be able to destroy the safety net it lives inside.
 
--   The backup bucket keeps **prior file versions ≥30 days** (B2
+-   Each backup bucket keeps **prior file versions ≥30 days** (B2
     lifecycle: hide, then delete) — restic/barman deletions become
     recoverable hides, which is the ransomware/fat-finger floor. Costs
     a modest storage overhead on churn; that is the price of the floor.
@@ -960,7 +967,11 @@ be able to destroy the safety net it lives inside.
     likewise. A store's writer key is `listFiles + readFiles +
     writeFiles`. One key per family of each backed namespace, from the
     census `conventions.backup.BACKED_NAMESPACES`, minted by
-    `physical`.
+    `physical` on the family's bucket (`BackupFamily.bucket`). A
+    namespace's databases hold a second key, on the shared bucket, which
+    they archive with: B2 fixes the buckets a key reaches when it makes
+    the key, so one that reaches the shared bucket cannot be given the
+    other.
     (restic/barman need list+read even to *back up*, and `vmbackup`
     lists the destination to upload only what it lacks — a literally
     write-only key cannot work — and their prunes still run in-cluster
@@ -1010,6 +1021,26 @@ be able to destroy the safety net it lives inside.
     hide there would delete live backups on a schedule.
 -   Verification item (physical.md §6): a scoped key must fail to
     list/delete a foreign prefix.
+
+**New rule: which bucket a family belongs in.** A listing is priced by
+what sorts after its prefix. Backblaze does not document this. It is what
+its answers' times show: at 1,000 names to a page, the default of S3
+clients, a prefix that holds nothing answers in 0.2 s where it sorts
+after the hidden versions under `vm/`, and in 10 s where it sorts before
+them. So a listing is taken to read on past its prefix, hidden versions
+included, until the page it asked for is full or the bucket ends.
+
+A family whose consumer lists once for each object it reads has a bucket
+of its own. A family added to the shared bucket states, at its member of
+`conventions.backup.BackupFamily`, which prefixes sort before it, since
+their listings run on into it.
+
+The databases are the family with a bucket of its own: a recovery lists
+once for each WAL file it replays, and `cnpg/` sorts before every other
+prefix of the shared bucket, among them `vm/`, where the metrics' copies
+leave their hidden versions. Inside their bucket, one database's listing
+still passes the versions of the databases named after it. Should a
+listing there take over 1 s, the answer is a bucket for that database.
 
 ## 5. Backup architecture (the actual HA mechanism)
 

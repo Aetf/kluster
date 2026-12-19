@@ -66,7 +66,14 @@ from physical_installation import (
 from unifi_controller import zone_id
 
 from kluster import conventions
-from kluster.components.backup import BackupBucket, etcd_reader_scope, etcd_scope
+from kluster.components.backup import (
+    BackupBucket,
+    barman_scope,
+    etcd_reader_scope,
+    etcd_scope,
+    metrics_scope,
+    volsync_scope,
+)
 from kluster.components.cloud.guardrails import Guardrails
 from kluster.components.gateway import Gateway, nspawn, persistence
 from kluster.components.gateway.container import CaddyService, Container
@@ -1574,48 +1581,34 @@ def test_each_node_is_labelled_with_the_site_the_stack_creates_it_at(ran: Run) -
     assert labelled == {node: {site.value} for node, site in machines.items()}
 
 
-@on_the_runs_loop
-async def test_the_bucket_census_is_exported_for_the_stacks_that_fill_the_buckets(ran: Run) -> None:
-    """Names, endpoints and credentials — what configuring a mover takes.
-
-    Nothing downstream re-derives a bucket name from a convention and hopes it
-    matches: the export is the contract. That each credential half is
-    classified as a secret is a property of the resource it comes from, and
-    is held by the suites for those components.
-    """
-    exported = ran.exported
+def test_the_backup_endpoint_is_exported_for_the_stacks_that_fill_the_buckets(ran: Run) -> None:
+    """Nothing downstream re-derives the endpoint and hopes it matches: the export is the contract."""
     assert (
-        exported[conventions.PHYSICAL_OUTPUTS.backup_endpoint]
+        ran.exported[conventions.PHYSICAL_OUTPUTS.backup_endpoint]
         == f'https://s3.{conventions.B2_ACCOUNT.region}.backblazeb2.com'
     )
 
-    # A key per consumer, each exported under its scope and carrying the id of
-    # the key minted for that scope: its prefix and what it may do there. The
-    # prefix alone does not tell them apart, since the etcd snapshots'
-    # uploader and reader share one.
-    scopes = physical.backup_scopes(conventions.BACKED_NAMESPACES)
-    keys = cast('dict[str, dict[str, pulumi.Output[str]]]', exported[conventions.PHYSICAL_OUTPUTS.backup_keys])
-    assert set(keys) == {scope.name for scope in scopes}
-    minted = {
-        (inputs['namePrefix'], frozenset(inputs['capabilities'])): name
-        for name, inputs in ran.recorded.by_name(APPLICATION_KEY).items()
-    }
-    assert len(minted) == len(scopes)
-    for scope in scopes:
-        declared = minted[scope.prefix, frozenset(scope.capabilities)]
-        assert await keys[scope.name]['id'].future() == f'{declared}-key-id'
+
+def bucket_reached(recorded: Installation, key: str) -> str:
+    """The name of the bucket the declared key `key` reaches: the one its `bucketIds` is an output of."""
+    (request,) = (r for r in recorded.requested if r.type == APPLICATION_KEY and r.name == key)
+    (bucket,) = request.propertyDependencies['bucketIds'].urns
+    return cast('str', recorded.inputs_of(recorded.registrations[bucket].name)['bucketName'])
 
 
 @pytest.mark.asyncio
-async def test_the_bucket_holds_a_writer_key_per_family_of_each_backed_namespace_beside_the_etcd_snapshots(
+async def test_each_exported_key_reaches_the_bucket_and_the_prefix_its_scope_names(
     setup: Installation, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The census of backed namespaces decides the bucket's keys, and the etcd snapshots' keys stand beside them.
+    """The census of backed namespaces decides the keys, and a family's keys are on the family's bucket.
 
     Run under a census of the case's own, so a roll written into the program
     in place of the census -- today's namespaces, or any other -- declares the
     wrong keys here. Each key is exported under the scope `credentials` reads
-    it by when it seals the key for the stack that declares what reads it.
+    it by when it seals the key for the stack that declares what reads it. A
+    database namespace has a key on either bucket under one prefix, so what
+    each name exports is held by the key's bucket too: the scope's own name
+    is the key on the databases' bucket.
     """
     census = {
         'alpha': frozenset({conventions.BackupFamily.VOLSYNC, conventions.BackupFamily.BARMAN}),
@@ -1635,25 +1628,30 @@ async def test_the_bucket_holds_a_writer_key_per_family_of_each_backed_namespace
     async with declaring():
         await physical.main()
 
-    minted = [inputs['namePrefix'] for inputs in setup.by_name(APPLICATION_KEY).values()]
-    assert sorted(minted) == sorted(
-        [
-            etcd_scope().prefix,
-            etcd_reader_scope().prefix,
-            conventions.volsync_repo_path('alpha', ''),
-            conventions.barman_repo_path('alpha', ''),
-            conventions.barman_repo_path('beta', ''),
-            conventions.metrics_repo_path('gamma', ''),
-        ]
-    )
-    keys = cast('dict[str, object]', exported[conventions.PHYSICAL_OUTPUTS.backup_keys])
-    assert set(keys) == {
-        etcd_scope().name,
-        etcd_reader_scope().name,
-        conventions.writer_scope('alpha', conventions.BackupFamily.VOLSYNC),
-        conventions.writer_scope('alpha', conventions.BackupFamily.BARMAN),
-        conventions.writer_scope('beta', conventions.BackupFamily.BARMAN),
-        conventions.writer_scope('gamma', conventions.BackupFamily.VM),
+    declared = {
+        f'{name}-key-id': (bucket_reached(setup, name), inputs['namePrefix'], frozenset(inputs['capabilities']))
+        for name, inputs in setup.by_name(APPLICATION_KEY).items()
+    }
+    keys = cast('dict[str, dict[str, pulumi.Output[str]]]', exported[conventions.PHYSICAL_OUTPUTS.backup_keys])
+    ids = {scope: await key['id'].future() for scope, key in keys.items()}
+    # Every key minted is exported, and none under two names.
+    assert sorted(declared) == sorted(str(key_id) for key_id in ids.values())
+
+    shared, databases = conventions.BUCKET_BACKUP, conventions.BUCKET_DATABASES
+    expected = [
+        (shared, '', etcd_scope()),
+        (shared, '', etcd_reader_scope()),
+        (shared, '', volsync_scope('alpha')),
+        (shared, '', metrics_scope('gamma')),
+        *(
+            (bucket, prefix, barman_scope(namespace))
+            for namespace in ('alpha', 'beta')
+            for bucket, prefix in ((databases, ''), (shared, 'retiring-'))
+        ),
+    ]
+    assert {scope: declared[str(key_id)] for scope, key_id in ids.items()} == {
+        f'{prefix}{scope.name}': (bucket, scope.prefix, frozenset(scope.capabilities))
+        for bucket, prefix, scope in expected
     }
 
 
@@ -1732,11 +1730,11 @@ async def test_a_recipient_list_that_is_not_json_is_refused_without_its_value() 
 
 
 def test_the_signing_configuration_is_read_from_the_keys_the_mint_writes() -> None:
-    """Three values, written by one command and read at one line.
+    """Each account's values, written by one command and read at one line.
 
     None of them is configuration of this program's own: they are the signing
-    configuration the credential mint installs, and the stack program reads
-    them where it builds the cloud provider. Asserting against the minter's
+    configuration the credential mints install, and the stack program reads
+    them where it builds each account's provider. Asserting against the minters'
     constants is what keeps the reader from drifting onto keys nothing fills.
     """
     from kluster.scripts.credentials import derived
@@ -1745,10 +1743,8 @@ def test_the_signing_configuration_is_read_from_the_keys_the_mint_writes() -> No
     assert physical.OCI_FINGERPRINT == derived.OCI_FINGERPRINT_KEY
     assert physical.OCI_PRIVATE_KEY == derived.OCI_PRIVATE_KEY_KEY
 
-    from kluster.components.backup import APPLICATION_KEY, APPLICATION_KEY_ID
-
-    assert APPLICATION_KEY_ID == derived.B2_KEY_ID_KEY
-    assert APPLICATION_KEY == derived.B2_KEY_KEY
+    assert physical.B2_KEY_ID == derived.B2_KEY_ID_KEY
+    assert physical.B2_KEY == derived.B2_KEY_KEY
 
 
 def test_no_provider_namespace_is_configured_at_all(committed_stack_files: StackFiles) -> None:
@@ -1931,6 +1927,12 @@ def test_the_cloud_provider_is_the_stack_programs_and_is_shared(ran: Run) -> Non
 
     signed = {d.provider for d in ran.recorded.declared if d.typ.startswith('oci:')}
     assert len(signed) == 1, 'the cloud account has more than one provider'
+
+
+def test_the_backup_accounts_provider_is_built_from_its_own_key_pair_and_both_halves_stay_secret(ran: Run) -> None:
+    built = ran.recorded.inputs_of(f'{conventions.CLUSTER_NAME}-b2')
+    assert _unwrapped(built['applicationKeyId']) == ACCOUNT_CONFIG['kluster:b2ApplicationKeyId']
+    assert _unwrapped(built['applicationKey']) == ACCOUNT_CONFIG['kluster:b2ApplicationKey']
 
 
 def test_the_placement_lookups_name_the_provider_they_sign_with(ran: Run) -> None:

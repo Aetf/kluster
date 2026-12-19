@@ -8,7 +8,6 @@ retention to the bucket. A backup regime fails silently when any of those
 slips, and it fails at exactly the moment it is needed.
 """
 
-import inspect
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -17,7 +16,7 @@ import pulumi
 import pytest
 import pytest_asyncio
 from b2_api import API_URL, AUTHORIZE_URL, DOWNLOAD_URL, FakeApi
-from mock_monitor import Recorder, declaring, run_with
+from mock_monitor import Recorder, run_with
 from pulumi_b2.outputs import BucketLifecycleRule
 
 from kluster import conventions
@@ -44,13 +43,6 @@ BUCKET_NAME = 'a-backup-bucket'
 VERSION_RETENTION_DAYS = 7
 
 
-#: The key pair the component builds its provider from. Both are invented:
-#: what the suite checks is that they are read here at all, and that every
-#: resource below is signed with the provider they configure.
-KEY_ID = 'an-application-key-id'
-KEY = 'an-application-key'
-
-
 class B2(Recorder):
     """The identifiers the account assigns: a bucket id, and each key's pair."""
 
@@ -64,9 +56,6 @@ class B2(Recorder):
 
 @pytest_asyncio.fixture(autouse=True)
 async def monitor() -> B2:
-    from kluster.components.backup import APPLICATION_KEY, APPLICATION_KEY_ID
-
-    pulumi.runtime.set_all_config({f'kluster:{APPLICATION_KEY_ID}': KEY_ID, f'kluster:{APPLICATION_KEY}': KEY})
     return await run_with(B2(), stack='physical')
 
 
@@ -303,8 +292,14 @@ ETCD_SNAPSHOT = f'{conventions.ETCD_SNAPSHOT_PREFIX}/a-snapshot'
 
 
 async def fleet_rules() -> Sequence[BucketLifecycleRule]:
-    """The lifecycle rules of a bucket carrying the `physical` stack's own roll of consumers."""
-    bucket = build(physical.backup_scopes(conventions.BACKED_NAMESPACES))
+    """The lifecycle rules of one bucket carrying every consumer the `physical` stack declares, on whichever bucket."""
+    bucket = build(
+        [
+            *physical.FIXED_SCOPES,
+            *physical.writer_scopes(conventions.BACKED_NAMESPACES, conventions.BUCKET_BACKUP),
+            *physical.writer_scopes(conventions.BACKED_NAMESPACES, conventions.BUCKET_DATABASES),
+        ]
+    )
     rules = await bucket.bucket.lifecycle_rules.future()
     assert rules is not None
     return rules
@@ -503,43 +498,6 @@ def test_two_scopes_may_not_share_a_name() -> None:
     with pytest.raises(DuplicateScope) as refused:
         build([Scope(name='etcd', prefix='etcd/'), Scope(name='etcd', prefix='other/')])
     assert refused.value.scope == 'etcd'
-
-
-@pytest.mark.asyncio
-async def test_the_account_key_is_read_where_the_provider_is_built() -> None:
-    """The credential reaches no signature - not this component's, not below it.
-
-    A provider and the secret that opens it are one thing (rfc-002 §8.1), and
-    this account has exactly one consumer, so the provider is built here rather
-    than by the stack program. What that buys is the property below: the key
-    pair is a configuration read at one line, and a reader answering "what does
-    this authenticate as" has one file to open.
-    """
-    bucket = build()
-
-    assert await bucket.provider.application_key_id.future() == KEY_ID
-    assert await bucket.provider.application_key.future() == KEY
-    # Nothing threads it in: the constructor has no parameter that could.
-    assert 'application_key' not in inspect.signature(BackupBucket.__init__).parameters
-
-
-@pytest.mark.asyncio
-async def test_every_resource_is_signed_by_that_provider(monitor: B2) -> None:
-    """Inheritance, not re-plumbing: no child names the provider and all of them carry it.
-
-    The bucket and its keys are children of the component, and a component's
-    provider map is what a child inherits - so setting the provider once, on
-    the component, reaches the whole subtree.
-    """
-    async with declaring():
-        bucket = build()
-
-    component = await bucket.urn.future()
-    provider = await bucket.provider.urn.future()
-    children = [request for request in monitor.registrations.values() if request.parent == component]
-
-    assert children
-    assert [child.name for child in children if not child.provider.startswith(f'{provider}::')] == []
 
 
 @pytest.mark.parametrize('family', list(conventions.BackupFamily), ids=str)

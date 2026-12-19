@@ -1,7 +1,7 @@
 """The `physical` stack: everything that exists before the Kubernetes API.
 
 OCI network and nodes, the Talos day-1 chain, the homelab worker VM, the
-UDM's device files and firewall, and the B2 buckets — declared per
+UDM's device files and firewall, and the B2 backup buckets — declared per
 docs/declarative/physical.md. The state-backend appliance is
 deliberately *not* here: it is this program's own prerequisite
 (docs/physical/state-backend.md).
@@ -37,6 +37,7 @@ from collections.abc import Callable, Mapping
 from ipaddress import IPv4Address, IPv6Address, ip_address
 
 import pulumi
+import pulumi_b2 as b2
 import pulumi_oci as oci
 import pulumiverse_talos
 
@@ -78,6 +79,12 @@ from kluster.lib.versions import ImagePin, versions
 OCI_USER_OCID = 'ociUserOcid'
 OCI_FINGERPRINT = 'ociFingerprint'
 OCI_PRIVATE_KEY = 'ociPrivateKey'
+
+#: What the backup account's provider is built from, read at that line and
+#: nowhere else. Both halves are secrets: the id is not the key, but it names
+#: the one key of that name the account holds, and the pair is one credential.
+B2_KEY_ID = 'b2ApplicationKeyId'
+B2_KEY = 'b2ApplicationKey'
 
 #: Further stack configuration this program reads: the audience for the
 #: budget's alerts, the certificate account the gateway buys its own TLS with,
@@ -128,8 +135,8 @@ BUDGET_ALERT_RULES: tuple[AlertRule, ...] = (
     ),
 )
 
-#: The bucket's consumers that exist whether or not any application does: the
-#: etcd snapshots' uploader, and what reads the snapshots back.
+#: The shared bucket's consumers that exist whether or not any application
+#: does: the etcd snapshots' uploader, and what reads the snapshots back.
 FIXED_SCOPES: tuple[Scope, ...] = (etcd_scope(), etcd_reader_scope())
 
 
@@ -142,17 +149,24 @@ FAMILY_SCOPES: Mapping[conventions.BackupFamily, Callable[[str], Scope]] = {
 }
 
 
-def backup_scopes(backed: Mapping[str, frozenset[conventions.BackupFamily]]) -> tuple[Scope, ...]:
-    """Every key the bucket carries: the fixed consumers', and a writer key per family of each backed namespace.
+def writer_scopes(backed: Mapping[str, frozenset[conventions.BackupFamily]], bucket: str) -> tuple[Scope, ...]:
+    """The writer keys `bucket` carries: one per backed namespace and family whose bucket it is (`BackupFamily.bucket`).
 
     `backed` is `conventions.backup.BACKED_NAMESPACES`, the census
     `credentials` seals the keys by too, so a namespace that starts backing up
     is one row there and a key here on the next apply.
     """
-    return (
-        *FIXED_SCOPES,
-        *(FAMILY_SCOPES[family](namespace) for namespace, families in backed.items() for family in sorted(families)),
+    return tuple(
+        FAMILY_SCOPES[family](namespace)
+        for namespace, families in backed.items()
+        for family in sorted(families)
+        if family.bucket == bucket
     )
+
+
+def _key_halves(bucket: BackupBucket, scope: str) -> dict[str, pulumi.Output[str]]:
+    """One scope's key as the stack exports it."""
+    return {'id': bucket.key_id(scope), 'secret': bucket.key_secret(scope)}
 
 
 async def main() -> None:
@@ -174,7 +188,7 @@ async def main() -> None:
     # the worker's own disk image — and they are one version by construction.
     talos_version = versions.talos
 
-    # The two providers this program shares, and therefore the two the stack
+    # The providers this program shares, and therefore the ones the stack
     # program builds (rfc-002 §8.1). The first is the cloud account's: six
     # components declare against it — the network, the balancer, the nodes,
     # the guardrails, the block volumes and the image import — and a provider
@@ -202,6 +216,15 @@ async def main() -> None:
     # provider nothing in the program names.
     talos = pulumiverse_talos.Provider(f'{conventions.CLUSTER_NAME}-talos')
     on_talos = pulumi.ResourceOptions(providers=[talos])
+    # The backup account's, which every backup bucket is declared against. Its
+    # management key is minted by the `credentials` family from the B2 seed
+    # (docs/credentials.md §3).
+    backups = b2.Provider(
+        f'{conventions.CLUSTER_NAME}-b2',
+        application_key_id=config.require_secret(B2_KEY_ID),
+        application_key=config.require_secret(B2_KEY),
+    )
+    on_backups = pulumi.ResourceOptions(providers=[backups])
 
     network = CloudNetwork(conventions.CLUSTER_NAME, compartment_id=compartment_id, opts=on_cloud)
     # The one component on both: its schematic is the factory's, and the image
@@ -408,17 +431,35 @@ async def main() -> None:
         opts=on_cloud,
     )
 
-    # §5: the backup bucket, on the other account deliberately — a backup kept
+    # §5: the backup buckets, on the other account deliberately — a backup kept
     # at the provider whose loss it insures is not a backup, and the
-    # version-retention rule beside it is what makes a deletion by automation
-    # recoverable. It builds its own provider and reads its own key pair
-    # (rfc-002 §8.1); its endpoint is a property of that account rather than
-    # a setting, which the component reads from `conventions` itself.
+    # version-retention rule beside each is what makes a deletion by automation
+    # recoverable. Their endpoint is a property of that account rather than
+    # a setting, which the component reads from `conventions` itself. The
+    # databases have a bucket apart from the one every other consumer shares,
+    # so that their listings pass no other consumer's versions (storage.md §4).
+    databases = BackupBucket(
+        f'{conventions.CLUSTER_NAME}-databases',
+        bucket_name=conventions.BUCKET_DATABASES,
+        retention_days=conventions.BACKUP_VERSION_RETENTION_DAYS,
+        scopes=writer_scopes(conventions.BACKED_NAMESPACES, conventions.BUCKET_DATABASES),
+        opts=on_backups,
+    )
     backup = BackupBucket(
         conventions.CLUSTER_NAME,
         bucket_name=conventions.BUCKET_BACKUP,
         retention_days=conventions.BACKUP_VERSION_RETENTION_DAYS,
-        scopes=backup_scopes(conventions.BACKED_NAMESPACES),
+        scopes=(
+            *FIXED_SCOPES,
+            *writer_scopes(conventions.BACKED_NAMESPACES, conventions.BUCKET_BACKUP),
+            # The databases' keys on this bucket, the ones they archive with.
+            # B2 fixes a key's buckets when it makes the key, so these cannot
+            # be given the databases' own bucket, and the keys beside them are
+            # new. These are removed once no database writes here and the
+            # archives left here are hidden, with these keys.
+            *databases.scopes,
+        ),
+        opts=on_backups,
     )
 
     # §4: the gateway and the overlay it is the site's member of. Two top-level
@@ -524,7 +565,9 @@ async def main() -> None:
     # Names, endpoints and credentials, because that is what a consumer of a
     # bucket is configured with (physical.md §0). The keys are one per scope:
     # the etcd snapshots' uploader and reader, and a writer key per family of
-    # every backed namespace. `credentials derived b2-writer seal` reads each
+    # every backed namespace. Of a scope both buckets carry, the scope's name
+    # is the key on the databases' bucket, and `retiring-<scope>` the one on
+    # the shared bucket. `credentials derived b2-writer seal` reads each
     # writer key out of this stack's state by its scope and seals it into the
     # stack that declares what reads it, `apps` or `k8s-base`
     # (`conventions.sealed.WRITER_KEY_STACKS`), and `b2-reader seal` does the
@@ -533,7 +576,13 @@ async def main() -> None:
     pulumi.export(outputs.backup_endpoint, backup.endpoint)
     pulumi.export(
         outputs.backup_keys,
-        {scope: {'id': backup.key_id(scope), 'secret': backup.key_secret(scope)} for scope in backup.keys},
+        {
+            **{scope: _key_halves(databases, scope) for scope in databases.keys},
+            **{
+                f'retiring-{scope}' if scope in databases.keys else scope: _key_halves(backup, scope)
+                for scope in backup.keys
+            },
+        },
     )
 
     # The key material of the two identities generated above, which is how a
