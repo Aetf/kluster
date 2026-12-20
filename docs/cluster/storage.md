@@ -542,9 +542,7 @@ and the pod, which needs both, then runs on neither. A claim of `local`,
 and one nothing backs up, binds where its pod is placed, so either may
 stand beside a node volume's claim. A second backed claim has no place
 on a pod whatever its class: `Claim.pod` writes the volume and the label
-of one claim, and refuses a second by name. The render holds the rule
-too, whatever a component handed its claims
-(`tests/test_apps_placement.py`).
+of one claim, and refuses a second by name.
 
 **New rule:** a claim is moved only while it is the one claim on a node
 its pod mounts, and two claims of one pod are not moved together. That
