@@ -30,9 +30,11 @@ import datetime as dt
 import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlsplit
 
+import process_sessions
 import pulumi
 import pulumi_kubernetes as k8s
 import pytest
@@ -711,6 +713,65 @@ async def test_a_claim_made_again_is_restored_and_its_image_released_again() -> 
 
     assert tags[0] != tags[1]
     assert templates[0] != templates[1]
+
+
+#: A `kubectl` that answers the release Job's calls as the API would for a
+#: claim, `data-g2`, whose restore has made its image: it is bound, its node
+#: is `CLAIM_NODE` and its mover's volume's is `MOVER_NODE`, each empty where
+#: none is named, and a read of the volume ends in `READ_STATUS`. A wait for a
+#: node nobody names fails, as one does at its end. Every object it is asked
+#: to delete goes on a line of `DELETED`, and it uses the shell alone.
+KUBECTL = r"""#!/bin/sh
+case "$1 $2" in
+'wait pvc/data-g2')
+	case "$3" in
+	*phase*) ;;
+	*selected-node*) test -n "$CLAIM_NODE" ;;
+	*) exit 99 ;;
+	esac
+	;;
+'get pvc/volsync-data-g2-dest') printf '%s' "$MOVER_NODE"; exit "$READ_STATUS" ;;
+'get replicationdestination.volsync.backube/data-g2') printf image ;;
+'delete '*) shift; echo "$*" >>"$DELETED" ;;
+*) echo "unexpected: $*" >&2; exit 99 ;;
+esac
+"""
+
+
+@pytest.mark.parametrize(
+    ('claim_node', 'mover_node', 'read_status', 'deleted'),
+    [
+        pytest.param('a', '', 0, ['job.batch/volsync-dst-data-g2', 'volumesnapshot'], id='a mover with no node'),
+        pytest.param('a', 'a', 0, ['volumesnapshot'], id='a mover with a node'),
+        pytest.param('', '', 0, [], id='a claim with no node'),
+        pytest.param('a', '', 1, [], id='a mover that cannot be read'),
+    ],
+)
+def test_a_restores_mover_is_made_again_only_where_it_has_no_node_and_its_claim_has_one(
+    restored: Recorder, tmp_path: Path, claim_node: str, mover_node: str, read_status: int, deleted: list[str]
+) -> None:
+    """Deleting the Job of a mover that has a node ends a restore that runs, and keeping one that has none costs the scheduler's five minutes: neither says anything."""
+    (release,) = in_namespace(restored, JOB, 'restored')
+    (container,) = release['spec']['template']['spec']['containers']
+    stub, record = tmp_path / 'kubectl', tmp_path / 'deleted'
+    _ = stub.write_text(KUBECTL)
+    stub.chmod(0o755)
+    record.touch()
+
+    _ = process_sessions.run(
+        container['command'],
+        env={
+            **{it['name']: it['value'] for it in container['env']},
+            'PATH': str(tmp_path),
+            'CLAIM_NODE': claim_node,
+            'MOVER_NODE': mover_node,
+            'READ_STATUS': str(read_status),
+            'DELETED': str(record),
+        },
+        timeout=30,
+    )
+
+    assert [line.split()[0].split('.snapshot')[0] for line in record.read_text().splitlines()] == deleted
 
 
 @pytest.mark.asyncio

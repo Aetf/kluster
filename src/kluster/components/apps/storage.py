@@ -48,9 +48,10 @@ first land, and where it holds none that `restore_as_of` names.
 The restore's mover runs beside the workload's pod: it requires the node of a
 pod that carries the claim's label (`Claim.pod_labels`), so the workload's
 placement decides where the claim is bound, and no mover is its first
-consumer. The source copies a clone, and none can be made of a claim that is
-not bound, so no copy is taken of a claim that is still being restored. The
-claim keeps its pod as any volume does (`kluster.lib.k8s.Keeper.VOLUME`), so a
+consumer. A mover made ahead of that pod is refused, and the release Job has
+VolSync make it again once the claim names its node (`_MOVER_AGAIN`). The
+source copies a clone, and none can be made of a claim that is not bound, so
+no copy is taken of a claim that is still being restored. The claim keeps its pod as any volume does (`kluster.lib.k8s.Keeper.VOLUME`), so a
 pod may mount it beside a node volume's claim or one under `off`. It mounts no
 second claim that restores itself: `Claim.pod` writes one claim's label.
 
@@ -200,6 +201,7 @@ from kluster.lib.versions import versions
 __all__ = (
     'CLAIM_LABEL',
     'COPY_SECONDS_PER_GIB',
+    'KUBERNETES_READ',
     'MOVER_LABEL',
     'MOVER_RESOURCES',
     'RSYNC_TLS_PORT',
@@ -229,7 +231,7 @@ MOVER_LABEL = f'{conventions.LABEL_DOMAIN}/volsync-mover'
 #: claim's name as its value: what the restore's mover finds its node by.
 CLAIM_LABEL = f'{conventions.LABEL_DOMAIN}/claim'
 
-#: The VolSync releases whose source the two layers below were read at, which
+#: The VolSync releases whose source these two layers were read at, which
 #: `tests/test_volsync_layers.py` holds the chart's pin to. Each layer answers
 #: something VolSync lacks, and is whole in its one place here:
 #:
@@ -248,8 +250,27 @@ CLAIM_LABEL = f'{conventions.LABEL_DOMAIN}/claim'
 #:     one declaration then stands for. VolSync's populator keeps the image
 #:     it filled a claim from, which holds the claim's size in the node's
 #:     pool. Removed once VolSync deletes a consumed image, or a
-#:     destination can be told not to keep one.
+#:     destination can be told not to keep one, but for what the layer of
+#:     `KUBERNETES_READ` needs of it while that one stands.
 VOLSYNC_READ = ('0.16.0', '0.17.0')
+
+#: The Kubernetes minor versions whose scheduler was read for the layer below,
+#: which `tests/test_volsync_layers.py` holds `versions:kubernetes` to:
+#:
+#: -   **The mover made again** (`_MOVER_AGAIN`). The scheduler refuses a
+#:     restore's mover while no pod of the workload has a node, and looks at
+#:     a refused pod again when another pod is bound. The workload's pod is
+#:     bound only after its claim, which waits for the restore, and the
+#:     scheduler raises no event for a pod it has placed and not yet bound,
+#:     so the mover would stand until the scheduler's sweep of the pods it
+#:     refused, up to five and a half minutes later. The layer is those lines
+#:     of the release Job's script with their test; in `_release` the rights
+#:     `mover_rights` and the variables `mover_names`; `_mover_volume`; and
+#:     the two passages that describe it, the rule in cluster/storage.md §3.1
+#:     and the third reading of operations.md §12.2. Removed once the
+#:     scheduler raises that event, or VolSync places a destination's mover
+#:     by the node its claim names.
+KUBERNETES_READ = ('v1.36',)
 
 
 #: The window the readings the basis below quotes were taken over.
@@ -518,9 +539,9 @@ def claim(
 
     Under a class it emits, beside the claim, the restic source, the password
     generated in state and the repository Secret, and on `local` what restores
-    the claim: the destination its data source names, and the Job that
-    deletes the restore's image once the claim is filled. Under `off` it emits
-    the claim alone. With `moving_to` it is the copy of a move instead: the claim of the
+    the claim: the destination its data source names, and the Job that has a
+    refused mover made again and deletes the restore's image once the claim
+    is filled. Under `off` it emits the claim alone. With `moving_to` it is the copy of a move instead: the claim of the
     generation before, the claim of this one, and the `rsync-tls` pair from the
     one to the other. With `seeded_from` it adds the `rsync-tls` pair from a
     NAS claim into this one. Every claim with a mover emits the allow for the
@@ -849,7 +870,7 @@ def _refuse_backing(
             f'{resource_name}: {name!r} restores itself when it is made, so it is moved by being made again where '
             'its pod is placed, not by `moving_to`'
         )
-    job = f'volsync-dst-{claim_name(name, generation)}'
+    job = _mover_job(claim_name(name, generation))
     if len(job) > _NAME_LIMIT:
         raise ValueError(
             f'{resource_name}: {name!r} would be restored by the Job {job!r}, past the {_NAME_LIMIT} characters a '
@@ -1165,6 +1186,16 @@ def _mover_affinity(
     )
 
 
+def _mover_job(claim: str) -> str:
+    """The Job VolSync runs the mover of `claim`'s restore in."""
+    return f'volsync-dst-{claim}'
+
+
+def _mover_volume(claim: str) -> str:
+    """The claim VolSync makes for the mover of `claim`'s restore to write the copy into."""
+    return f'volsync-{claim}-dest'
+
+
 def _restore(
     resource_name: str,
     name: str,
@@ -1187,7 +1218,9 @@ def _restore(
 
     The mover requires the node of a pod that mounts the claim
     (`CLAIM_LABEL`), so the image is made where the claim will be bound, and
-    nothing is restored for a workload that has no pod.
+    nothing is restored for a workload that has no pod. The scheduler does
+    not look again by itself at a mover it refused for want of that pod, so
+    the release Job has such a mover made again (`_MOVER_AGAIN`).
     """
     v = crds.volsync.v1alpha1
     own_name = claim_name(name, generation)
@@ -1260,10 +1293,23 @@ def _owned_by(target: k8s.core.v1.PersistentVolumeClaim, name: str) -> k8s.meta.
     )
 
 
-#: The release Job's whole work. It succeeds only once the destination has
-#: named an image: a claim that was bound under `off` is bound before its
-#: destination has restored anything, and the Job then fails and is run
-#: again. `kubectl` takes a negative timeout as a week, after which the Job
+#: What the release Job does ahead of the release (`KUBERNETES_READ`). The
+#: scheduler names a node on a claim only for a pod it has placed, so once
+#: `CLAIM` names one, a mover made again is placed at its first try. A mover
+#: whose volume names a node is placed already and is left alone, since
+#: deleting its Job would end a restore that runs. Each line that fails ends
+#: the run before the delete, which the shell's `-e` holds, and the next run
+#: looks again.
+_MOVER_AGAIN = r"""node='{.metadata.annotations.volume\.kubernetes\.io/selected-node}'
+kubectl wait "pvc/$CLAIM" --for=jsonpath="$node" --timeout=-1s
+placed=$(kubectl get "pvc/$MOVER_VOLUME" --ignore-not-found -o jsonpath="$node")
+test -n "$placed" || kubectl delete "job.batch/$MOVER_JOB" --ignore-not-found --wait=false
+"""
+
+#: The release of the image (`VOLSYNC_READ`). It succeeds only once the
+#: destination has named an image: a claim that was bound under `off` is
+#: bound before its destination has restored anything, and the Job then fails
+#: and is run again. `kubectl` takes a negative timeout as a week, after which the Job
 #: is run again too.
 _RELEASE = """\
 kubectl wait "pvc/$CLAIM" --for=jsonpath='{.status.phase}'=Bound --timeout=-1s
@@ -1299,7 +1345,10 @@ def _release(
     namespace: str,
     opts: pulumi.ResourceOptions | None,
 ) -> None:
-    """The Job that deletes the image `target` was filled from, once the claim is bound (`VOLSYNC_READ`).
+    """The Job that has a refused mover of `target`'s restore made again, and deletes the restore's image once the claim is bound.
+
+    The first is `_MOVER_AGAIN` and the second `_RELEASE`. No restore depends
+    on the Job: without it the scheduler's own sweep places the mover.
 
     One run for each making of the claim: the claim's uid is in the pod's
     environment, and a Job's template cannot change, so a claim made again
@@ -1308,16 +1357,30 @@ def _release(
     It never gives up, since an image left behind holds the claim's size in
     the node's pool with nothing to say so: it has no deadline, and its
     failures are retried past any number it reaches. Nothing waits on it, and
-    it waits as long as the claim is not bound. Its pod calls the API, which
-    the namespace admits from `conventions.API_CLIENT_LABEL`
+    it waits as long as the claim is not bound, so for good where the
+    workload has no pod. Its pod calls the API, which the namespace admits
+    from `conventions.API_CLIENT_LABEL`
     (`kluster.lib.k8s.application_namespace`). What it may delete is every
     snapshot of the namespace, since the image has no name before the
-    restore; a namespace holds no other, a source copying a clone.
+    restore; a namespace holds no other, a source copying a clone. What it
+    may read and delete of the mover is one object each, by name.
     """
     resource = f'{resource_name}-release-g{generation}'
     own_name = claim_name(name, generation)
     job_name = f'{own_name}-release'
     metadata = k8s.meta.v1.ObjectMetaArgs(name=job_name, namespace=namespace)
+    mover_names = {'MOVER_JOB': _mover_job(own_name), 'MOVER_VOLUME': _mover_volume(own_name)}
+    mover_rights = [
+        k8s.rbac.v1.PolicyRuleArgs(
+            api_groups=[''],
+            resources=['persistentvolumeclaims'],
+            resource_names=[_mover_volume(own_name)],
+            verbs=['get'],
+        ),
+        k8s.rbac.v1.PolicyRuleArgs(
+            api_groups=['batch'], resources=['jobs'], resource_names=[_mover_job(own_name)], verbs=['delete']
+        ),
+    ]
     account = k8s.core.v1.ServiceAccount(resource, metadata=metadata, opts=opts)
     role = k8s.rbac.v1.Role(
         resource,
@@ -1338,6 +1401,7 @@ def _release(
             k8s.rbac.v1.PolicyRuleArgs(
                 api_groups=['snapshot.storage.k8s.io'], resources=['volumesnapshots'], verbs=['delete']
             ),
+            *mover_rights,
         ],
         opts=opts,
     )
@@ -1370,11 +1434,12 @@ def _release(
                         k8s.core.v1.ContainerArgs(
                             name='release',
                             image=str(versions.image['claim-release']),
-                            command=['/bin/sh', '-ec', _RELEASE],
+                            command=['/bin/sh', '-ec', _MOVER_AGAIN + _RELEASE],
                             env=[
                                 k8s.core.v1.EnvVarArgs(name='CLAIM', value=own_name),
                                 k8s.core.v1.EnvVarArgs(name='CLAIM_UID', value=target.metadata.uid),
                                 k8s.core.v1.EnvVarArgs(name='HOME', value=_RELEASE_HOME),
+                                *(k8s.core.v1.EnvVarArgs(name=key, value=value) for key, value in mover_names.items()),
                             ],
                             resources=_RELEASE_RESOURCES.requirements(),
                             security_context=restricted_container(),
