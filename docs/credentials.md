@@ -855,7 +855,7 @@ column to the map lists it as one the map does not carry.
 
 | Credential | From | Scope | Slot | Consumer |
 | --- | --- | --- | --- | --- |
-| OCI API key (`physical`) | OCI seed key | Its own user, group and policy; administrator of the `physical` compartment, and in the tenancy `manage quota` and `manage usage-budgets` for the quota and the budget its guardrails declare in the root compartment, which reach the cap that limits it; a stranger to everything else | Pulumi config secret | `physical` |
+| OCI API key (`physical`) | OCI seed key | Its own user, group and policy; administrator of the `physical` compartment, and in the tenancy `manage quota` and `manage usage-budgets` for the quota and the budget its guardrails declare in the root compartment, which reach the cap that limits it, and `manage compute-capacity-reports`, which reads what room OCI has; a stranger to everything else | Pulumi config secret | `physical` |
 | OCI API key (state backend) | OCI seed key (`credentials derived oci-state-backend mint`) | The same shape, over the appliance's own compartment | Pulumi config secret (`state-backend`) | the `state-backend` stack, which builds its OCI provider with it (rfc-006 §4) |
 | OCI API key (metrics reader) | OCI seed key (`credentials derived oci-metrics mint`) | Its own user, group and policy, whose one statement is `read metrics` in the `physical` compartment where the metric namespace is `oci_blockstore` or `oci_vcn`: the series OCI publishes for the block and boot volumes and for each VNIC, which name each volume and each VNIC by OCID alone. It reads no resource, no volume or VNIC included, holds nothing in the tenancy, and its policy lets it create, change or delete nothing. The excess, which the platform cannot scope away: like every OCI user it manages its own user credentials (§4.3), so a holder can add an API key to the reader's user, which carries the same statement and which the next mint retires | SealedSecret (`k8s-base`, `sealedSecrets.oci-metrics`, in the monitoring namespace) | the hourly pull of the volume and VNIC metrics into the monitoring stack's stores (`components.monitoring.oci_metrics`) |
 | OCI API key (address reader) | OCI seed key (`credentials derived oci-address-reader mint`) | Its own user, group and policy, all in the state backend's compartment: `read public-ips`, and `inspect` on private IPs, VNIC attachments and instances — what follows the reserved address to the private IP, the VNIC and the instance it is assigned to. Never `read instances`: Oracle's Core Services policy reference puts `ListInstances` and `GetInstance` under that verb, and both return the instance's metadata, which carries the box's Ignition and the keys in it (`oci_iam.ADDRESS_READER_GRANT` cites the verb each type needs). It holds nothing in the tenancy, and its policy lets it create, change or delete nothing. What a holder learns is the identifiers of the public IPs, private IPs, VNIC attachments and instances in the state backend's compartment (and any compartment under it): today the state backend's own, which the committed checkpoint already publishes. The excess, which the platform cannot scope away: like every OCI user it manages its own user credentials (§4.3), so a holder can add an API key to the reader's user, which carries the same statements and which the next mint retires | SealedSecret (`k8s-base`, `sealedSecrets.oci-address-reader`, in the monitoring namespace) | The cluster's hourly reading of the state backend's reserved address against the instance the checkpoint on `main` records, the CronJob `state-backend-checkpoint`, which mounts the Secret (state-backend.md §6) |
@@ -1045,19 +1045,27 @@ quota and the budget of its spend guardrails
 (`components/cloud/guardrails.py`), which OCI keeps in the root compartment
 whatever compartment they act on. So the `physical` key also holds, in the
 tenancy, the two families Oracle authorizes those under, `manage quota` and
-`manage usage-budgets`, and nothing else there (`oci_iam.TENANCY_POLICIES`;
-no other consumer holds any). Both are at `manage` because no lower verb
-covers what a run does: Oracle grants creating and updating a quota at
-`manage` alone, and deleting a budget's alert rule likewise, which a run
-does when the roll of alert rules loses one. That reach includes the cap
-that limits the key, since it can raise or remove the quota and rewrite the
-budget and its alerts. The residual is accepted, and threat-model.md §4
-says against whom. A test holds every resource `physical` declares in the
-root compartment against the families this policy grants, so a new one
-declared without its grant fails there rather than at the first `up`. The
-mint converges an existing policy to the register's statements, so
-re-running `credentials derived oci-physical mint` is what brings a group
-minted before a change up to it.
+`manage usage-budgets`, and beside them only the capacity report below
+(`oci_iam.TENANCY_POLICIES`; no other consumer holds any). Both are at
+`manage` because no lower verb covers what a run does: Oracle grants
+creating and updating a quota at `manage` alone, and deleting a budget's
+alert rule likewise, which a run does when the roll of alert rules loses
+one. That reach includes the cap that limits the key, since it can raise or
+remove the quota and rewrite the budget and its alerts. The residual is
+accepted, and threat-model.md §4 says against whom. A test holds every
+resource `physical` declares in the root compartment against the families
+this policy grants, so a new one declared without its grant fails there
+rather than at the first `up`. `credentials derived oci-physical policy`
+brings the live policy up to a change of these statements, with the key
+left as it is.
+
+**The third family is the compute capacity report**, `manage
+compute-capacity-reports`: whether an availability domain has room for an
+instance of a given size, which the rebuild drill reads before it
+terminates anything ([operations.md](operations.md) §3.5). OCI takes such a
+report in the tenancy's root alone, and `manage` is the only verb that
+permits it. It permits nothing else: a report reserves nothing and changes
+nothing, and tells the holder of the key what room OCI has.
 
 **The compartment is part of the mint, not a prerequisite of it.**
 `conventions.OCI_TENANCY.compartments` names one per consumer, and the mint creates
@@ -1337,10 +1345,11 @@ person makes — in a console, where no
 API of that platform makes one, or by drawing it, where no console does
 — into the stack that authenticates with it, or into
 the escrow where a row whose consumer does not exist yet rests. One row
-also has verbs its credential serves at recovery time, beside the one
-that brings its value into being: `oci-physical`, whose `terminate`,
-`read` and `detach` make the OCI calls the recovery runbooks take
-outside the program, signed as `physical`'s own user. The escrow
+also has verbs beside the one that brings its value into being:
+`oci-physical`, whose `policy` converges what the key may do, and whose
+`terminate`, `read`, `detach` and `capacity` make the OCI calls the
+recovery runbooks take outside the program, signed as `physical`'s own
+user. The escrow
 *directory* keeps the `/` paths it files ciphertexts under
 (`escrow/pulumi/passphrase/1.age`); only the command surface uses the row
 name.
@@ -1366,9 +1375,11 @@ name.
 | `credentials derived oci-metrics mint` | At the sitting of §4.1 stage 11, once the `OCID` of `physical`'s compartment is recorded in `conventions`. Signs as the OCI seed to converge the metrics reader's user, group and policy (§3) and mint its key, which is used before anything else happens to it; seals the user's `OCID`, the key's fingerprint and the key with `kubeseal` strict for the Secret the pull reads in the monitoring namespace, and writes the ciphertext in the clear at `sealedSecrets.oci-metrics` in `k8s-base`'s config, reading it back; the stack file is then committed. The tenancy, the region and the compartment are not sealed with it: each is a constant `conventions` names. A `k8s-base` stack that does not exist, a `physical` compartment `conventions` records no `OCID` for, or one the tenancy no longer holds under it, and a seed in another account each refuse before anything is created; a live key on the reader's user is retired only once the ciphertext is written. Re-running it rotates the key. |
 | `credentials derived oci-address-reader mint` | At the sitting of §4.1 stage 11; the state backend's compartment is recorded in `conventions` by then: `credentials derived oci-state-backend mint` creates it where the tenancy has none and prints the `OCID` to record. Signs as the OCI seed to converge the address reader's user, group and policy (§3) and mint its key, which is used before anything else happens to it; seals the user's `OCID`, the key's fingerprint and the key with `kubeseal` strict for the Secret the reading takes it from in the monitoring namespace, and writes the ciphertext in the clear at `sealedSecrets.oci-address-reader` in `k8s-base`'s config, reading it back; the stack file is then committed. The tenancy, the region and the compartment are not sealed with it: each is a constant `conventions` names. A `k8s-base` stack that does not exist, a state backend's compartment `conventions` records no `OCID` for, or one the tenancy no longer holds under it, and a seed in another account each refuse before anything is created; a live key on the reader's user is retired only once the ciphertext is written. Re-running it rotates the key. |
 | `credentials derived oci-physical mint` | After the state backend exists. The same mint for the `physical` stack, into that stack's config secrets; the stack file is then committed. It also creates that stack's compartment where the tenancy has none, and prints the `OCID` to record in `conventions` and commit. Before it creates anything, it refuses a seed that belongs to an account other than the one `conventions` records. |
+| `credentials derived oci-physical policy` | When the statements of the `physical` key's policy change (§3). Signs as the OCI seed, sets the live policy to the checkout's statements and prints them. The user, the group and the key stay as they are, so no stack file changes. It refuses a seed of another account, and a compartment `conventions` records no `OCID` for. |
 | `credentials derived oci-physical terminate <instance OCID>…` | At a recovery that takes control planes down outside the program ([operations.md](operations.md) §3.5 step 3). Signs as `physical`'s own OCI user, reading its user and private key out of that stack's configuration with the passphrase in its workstation slot (§4.4), no kit opened; the key goes to the OCI SDK in memory and is never written or printed. Terminates each instance in turn with its boot volume deleted, waits for the work request OCI answers with to end and then for the instance and the boot volume to read `TERMINATED`, and prints a reading of each. A work request that ends anywhere but `SUCCEEDED` stops the run, naming its status and every error OCI recorded on it, before the next instance is touched; an instance already `TERMINATED` is read and left. |
 | `credentials derived oci-physical read <OCID>…` | Whenever a runbook reads what OCI holds against what state says ([operations.md](operations.md) §3.1, §3.4, §3.5). The same credential, read the same way. Prints one line per OCID, its kind told by the OCID's resource type: an instance with its shape and size, a public IP with its address, lifetime and the entity it is assigned to, a block volume with the instances it is attached to, or a boot volume. A resource OCI answers it does not hold reads `absent`. |
 | `credentials derived oci-physical detach <volume OCID>…` | At the node-volume drill ([declarative/physical.md](declarative/physical.md) §6). The same credential, read the same way. Detaches each block volume from the one instance it is attached to, waits for the work request to end and the attachment to read `DETACHED`, and prints the volume's reading. A volume attached to no instance is read and left; one attached to several is refused. |
+| `credentials derived oci-physical capacity` | Before a resize, and by the rebuild drill ([operations.md](operations.md) §3.4, §3.5). The same credential, read the same way. Makes a compute capacity report in each availability domain of the region for one instance at the size `conventions` declares for a control plane, and prints a line for each: the domain, its `availability-status` and its `available-count`, `null` where OCI gives none. OCI refuses it until the live policy holds the statement (§3). |
 | `credentials derived b2-management mint` | After the state backend exists. Mints the B2 management key (§3) from the B2 seed into the `physical` stack's config secret. Before it creates anything, it refuses a seed that authorizes as an account other than the one `conventions` records. Re-running it rotates that key and retires the one it replaces. |
 | `operator-stack state-backend pulumi --issue N stack init` | Once per installation, after `derived operator-passphrase generate`, and before any row below. Writes the `state-backend` stack's first checkpoint under `checkpoints/`, and `Pulumi.state-backend.yaml` holding the stack's `encryptionsalt`, which every row below encrypts under; the run lands the checkpoint (framework/pulumi.md §3.3), and the operator lands `Pulumi.state-backend.yaml` like any change. Each row below refuses, before it mints anything, while the stack has no checkpoint: none of them creates the stack. |
 | `credentials derived oci-state-backend mint` | After the stack's first checkpoint. Mints the appliance's own user, group, policy and API key from the OCI seed into the `state-backend` stack's config secrets, confined to the compartment `conventions` names for it and created where it does not exist yet. Before it creates anything, it refuses a seed that belongs to an account other than the one `conventions` records. Re-running it rotates that key. |

@@ -1,8 +1,8 @@
 """What a rebuild keeps while it runs: `run.json`, and a transcript of each step.
 
 Both live in the run's directory, `.claude/drill/` in the checkout that holds
-`.credentials/` (operations.md §3.5), which `.gitignore` covers and the
-pass readings delete once the run closes.
+`.credentials/` (operations.md §3.5), which `.gitignore` covers. The run ends
+by naming the command that deletes it.
 
 -   **`run.json`** holds each step's verdict with its start and end, the parts
     of a step that passed, the baselines step 0 took, and the facts a later
@@ -56,8 +56,6 @@ class Record:
 
     path: Path
     data: dict[str, Any] = field(default_factory=dict[str, Any])
-    #: Set once the run's directory is deleted, after which nothing is written.
-    closed: bool = False
 
     @classmethod
     def open(cls, directory: Path) -> Record:
@@ -66,8 +64,6 @@ class Record:
         return cls(path=path, data=data)
 
     def save(self) -> None:
-        if self.closed:
-            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         staged = self.path.with_name(f'.{self.path.name}.new')
         _ = staged.write_text(json.dumps(self.data, indent=2, sort_keys=True) + '\n')

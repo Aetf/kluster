@@ -1,4 +1,4 @@
-"""`credentials derived oci-physical terminate|read|detach`, against a fake OCI served over HTTP.
+"""The verbs of `credentials derived oci-physical` that call the Core Services, against a fake OCI served over HTTP.
 
 The SDK's own clients, signer, composite operations and waiter run unchanged:
 what is faked is the service, one local server answering the compute, block
@@ -27,6 +27,7 @@ and records the passphrase it was handed.
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
 import re
@@ -44,6 +45,7 @@ from credentials_command_tree import named_leaves
 from kluster import conventions
 from kluster.lib import stack_environment
 from kluster.scripts.credentials import cli, derived, oci_iam, oci_recovery, pulumi_config, workstation
+from kluster.scripts.drill import capacity
 
 COMPARTMENT = 'ocid1.compartment.oc1..physical'
 AD = 'Uocm:PHX-AD-1'
@@ -71,6 +73,8 @@ class Request:
     #: The `keyId` the request was signed with: `<tenancy>/<user>/<fingerprint>`.
     key_id: str
     user_agent: str
+    #: The JSON body the request carried, or None.
+    body: Any = None
 
 
 @dataclass
@@ -83,6 +87,8 @@ class FakeOci:
     volumes: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
     volume_attachments: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
     public_ips: dict[str, dict[str, Any]] = field(default_factory=dict[str, dict[str, Any]])
+    #: What a capacity report answers of each availability domain of the region: its status, and its count or None.
+    capacity: dict[str, tuple[str, int | None]] = field(default_factory=dict[str, tuple[str, int | None]])
     #: What each work request a termination or a detach answers with reads, one entry per poll, in the
     #: order the work requests are made; the last serves every work request after it.
     scripts: list[list[dict[str, Any]]] = field(default_factory=lambda: [[IN_PROGRESS, SUCCEEDED]])
@@ -144,10 +150,19 @@ class FakeOci:
                 'compartmentId': COMPARTMENT,
             }
 
-    def answer(self, method: str, path: str, query: dict[str, list[str]]) -> tuple[int, Any, dict[str, str]]:
+    def answer(self, method: str, path: str, query: dict[str, list[str]], body: Any) -> tuple[int, Any, dict[str, str]]:
         """The status, the JSON body and the headers the service answers a request with."""
         parts = path.removeprefix('/20160918/').strip('/').split('/')
         match method, parts:
+            case 'GET', ['availabilityDomains']:
+                return 200, [{'name': name, 'compartmentId': COMPARTMENT} for name in self.capacity], {}
+            case 'POST', ['computeCapacityReports'] if body['compartmentId'] == conventions.OCI_TENANCY.tenancy_ocid:
+                status, count = self.capacity[body['availabilityDomain']]
+                asked = [
+                    {**each, 'availabilityStatus': status, 'availableCount': count}
+                    for each in body['shapeAvailabilities']
+                ]
+                return 200, {**body, 'shapeAvailabilities': asked, 'timeCreated': '2026-11-17T00:00:00Z'}, {}
             case 'GET', ['instances', ocid]:
                 return self._found(self.instances.get(ocid))
             case 'DELETE', ['instances', ocid] if ocid in self.instances:
@@ -237,12 +252,10 @@ class _Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(url.query)
         signed = re.search(r'keyId="([^"]+)"', self.headers.get('authorization', ''))
-        self.fake.requests.append(
-            Request(
-                self.command, url.path, query, signed.group(1) if signed else '', self.headers.get('user-agent', '')
-            )
-        )
-        status, body, headers = self.fake.answer(self.command, url.path, query)
+        asked = json.loads(self.rfile.read(int(self.headers.get('content-length') or 0)) or 'null')
+        signer, agent = signed.group(1) if signed else '', self.headers.get('user-agent', '')
+        self.fake.requests.append(Request(self.command, url.path, query, signer, agent, asked))
+        status, body, headers = self.fake.answer(self.command, url.path, query, asked)
         payload = b'' if body is None else json.dumps(body).encode()
         self.send_response(status)
         self.send_header('content-type', 'application/json')
@@ -255,6 +268,7 @@ class _Handler(BaseHTTPRequestHandler):
     # The method names `BaseHTTPRequestHandler` dispatches to.
     do_GET = _serve
     do_DELETE = _serve
+    do_POST = _serve
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 -- the signature it overrides
         pass
@@ -347,6 +361,25 @@ def command(physical: pulumi_config.Stack, endpoint: str, monkeypatch: pytest.Mo
 
 def _lines(readings: Sequence[oci_recovery.Reading]) -> list[str]:
     return [reading.line() for reading in readings]
+
+
+# -- capacity -------------------------------------------------------------------------------------------------
+
+
+def test_the_capacity_report_asks_each_domain_for_a_control_plane_and_prints_what_the_drill_reads(
+    command: None, fake: FakeOci, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.capacity = {AD: ('AVAILABLE', None), 'Uocm:PHX-AD-2': ('OUT_OF_HOST_CAPACITY', 0)}
+
+    assert cli.main(['derived', derived.OCI_PHYSICAL_ROW, 'capacity']) == 0
+
+    read = capacity.parse(capsys.readouterr().out.splitlines(), dt.datetime(2026, 11, 17, tzinfo=dt.UTC))
+    assert read.domains == (
+        capacity.Domain(AD, 'AVAILABLE', None),
+        capacity.Domain('Uocm:PHX-AD-2', 'OUT_OF_HOST_CAPACITY', 0),
+    )
+    sizes = [each['instanceShapeConfig'] for r in fake.requests if r.body for each in r.body['shapeAvailabilities']]
+    assert sizes == [{'ocpus': conventions.NODE_OCPUS, 'memoryInGBs': conventions.NODE_MEMORY_GB}] * len(fake.capacity)
 
 
 # -- terminate ------------------------------------------------------------------------------------------------

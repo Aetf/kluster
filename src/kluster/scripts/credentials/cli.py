@@ -1186,7 +1186,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="the physical stack's OCI user and API key",
         description=(
             'The OCI credential the physical stack acts with: its own IAM user, administering one '
-            'compartment and, in the tenancy, only the quota and budget its guardrails need. Which stack takes it is not a choice -- the user is '
+            'compartment and, in the tenancy, only the quota and budget its guardrails need and the capacity report. '
+            'Which stack takes it is not a choice -- the user is '
             'named after this row, and minting retires every other key of that name.'
         ),
     )
@@ -1207,7 +1208,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="mint the user, group, policy and key from the seed into that stack's config secrets",
         description=(
             'Sign as the OCI seed to create the compartment this stack acts in, the user, its group and '
-            "the policy that confines that group to the compartment and the guardrails' tenancy families, "
+            'the policy that confines that group to the compartment and its tenancy families, '
             'then write the signing configuration '
             "into the stack's committed config: the user, the fingerprint and the private key, all "
             'encrypted. The tenancy, the region and the compartment do not travel with the credential -- '
@@ -1218,6 +1219,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_oci_mint_options(physical_mint, conventions.PHYSICAL)
     _add_bundle_dir(physical_mint)
+
+    def converge_physical_policy(_args: argparse.Namespace, context: _Context) -> None:
+        oci_iam.converge_policy(context.kit, consumer=conventions.PHYSICAL, seed_entry=derived.OCI_SEED_ENTRY)
+
+    _ = _leaf(
+        physical_verbs,
+        'policy',
+        converge_physical_policy,
+        help="set the live policy to this checkout's statements, with the key left as it is",
+        description=(
+            "Sign as the OCI seed and set the policy of this row's group to the statements of this checkout, which "
+            'are printed. The user, the group and the key are left alone, so nothing is delivered and no stack file '
+            'changes: it is what a change of the statements needs, where `mint` would rotate the key as well.'
+        ),
+    )
 
     # The calls a recovery procedure makes by hand, signed as the credential
     # this row delivers. They need no kit: the key is read out of the stack's
@@ -1281,7 +1297,24 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     _ = physical_detach.add_argument('ocid', nargs='+', help='the OCID of a block volume')
-    for spender in (physical_terminate, physical_read, physical_detach):
+
+    def report_capacity(args: argparse.Namespace, _context: _Context) -> None:
+        session = oci_recovery.open_session(oci_recovery.physical_stack(args.bundle_dir))
+        for line in oci_recovery.capacity(session):
+            print(line, flush=True)
+
+    physical_capacity = _leaf(
+        physical_verbs,
+        'capacity',
+        report_capacity,
+        help='print whether each availability domain has room for a control plane',
+        description=(
+            'Make a compute capacity report in every availability domain of the region, for one instance of the '
+            "control planes' shape and declared size, and print a line for each: its name, its "
+            '`availability-status` and its `available-count`, `null` where OCI gives none. ' + spending
+        ),
+    )
+    for spender in (physical_terminate, physical_read, physical_detach, physical_capacity):
         _add_bundle_dir(spender)
 
     management_key = rows.add_parser(

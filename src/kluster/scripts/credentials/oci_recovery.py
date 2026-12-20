@@ -3,8 +3,8 @@
 A runbook that takes a step the program must not take -- the termination of
 operations.md §3.5 step 3, which a `destroy` cannot make without reaching the
 reserved IP -- or that reads what the cloud holds against what state says
-makes these calls through `credentials derived oci-physical <verb>`. Three
-verbs, each over OCIDs:
+makes these calls through `credentials derived oci-physical <verb>`, each over
+OCIDs but the last:
 
 -   `terminate` an instance with its boot volume, wait for the work request
     OCI answers the termination with to end, and read the instance and its
@@ -12,21 +12,19 @@ verbs, each over OCIDs:
 -   `read` the state of an instance (with its shape), a public IP, a block
     volume or a boot volume, the kind told by the OCID's own resource type;
 -   `detach` a block volume from the instance it is attached to, and wait for
-    the attachment to read `DETACHED`.
+    the attachment to read `DETACHED`;
+-   `capacity`, what each availability domain of the region answers for an
+    instance of the size the program declares (operations.md §3.4).
 
 **The credential is `physical`'s.** The user and the private key are read out
 of that stack's configuration, where `credentials derived oci-physical mint`
 writes them, with `physical`'s own passphrase from its workstation slot
 (credentials.md §4.4), the one a run of `pulumi` by hand names. So the calls
 can reach what the stack declares and nothing else: the key administers one
-compartment. The key goes to the SDK in memory (`oci_iam.signing_config`),
+compartment, and in the tenancy, whose root is a capacity report's compartment,
+it holds the families `oci_iam.TENANCY_POLICIES` names. The key goes to the SDK in memory (`oci_iam.signing_config`),
 reaches no file, and is in no line this module logs or prints, nor in the
 repr of what holds it.
-
-**What this cannot do is a capacity report.** `CreateComputeCapacityReport`
-takes the tenancy's root compartment, which `physical`'s key cannot reach, so
-operations.md §3.4's capacity reading stays with the operator's identity in
-the console's Cloud Shell.
 
 Every call is announced before it is made, and every wait says what it waits
 for and how long it may take. A failure is never passed over: a service error
@@ -45,7 +43,7 @@ OCI recorded on it.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -60,8 +58,8 @@ from .masters import CredentialRejected
 
 log = logging.getLogger(__name__)
 
-#: The verbs, in the order the command line offers them.
-VERBS = ('terminate', 'read', 'detach')
+#: The shape of every control plane, which a capacity report asks about.
+SHAPE = 'VM.Standard.A1.Flex'
 
 #: Appended to the SDK's own `User-Agent`, which names the SDK and its version:
 #: a fixed string, so a request from here is told apart in an audit log by
@@ -116,15 +114,15 @@ class Session:
     blockstorage: Any
     network: Any
     work_requests: Any
+    identity: Any
 
     @classmethod
     def open(cls, key: oci_iam.ApiKey, *, endpoint: str | None = None) -> Session:
         """Clients for `key`, in this installation's region.
 
         `endpoint` addresses every service at one URL in place of the region's,
-        which is how a test serves them; the compute, block storage, network and
-        work request services share a version prefix, so one server answers all
-        four.
+        which is how a test serves them; the services share a version prefix,
+        so one server answers them all.
         """
         config = oci_iam.signing_config(key.tenancy, key.user, key.private_key)
         config['additional_user_agent'] = USER_AGENT
@@ -136,6 +134,7 @@ class Session:
             blockstorage=oci.core.BlockstorageClient(config, **kwargs),
             network=oci.core.VirtualNetworkClient(config, **kwargs),
             work_requests=oci.work_requests.WorkRequestClient(config, **kwargs),
+            identity=oci.identity.IdentityClient(config, **kwargs),
         )
 
 
@@ -506,3 +505,45 @@ def detach(session: Session, ocid: str) -> list[Reading]:
     )
     _ = _settle(f'attachment {attachment.id}', session.compute, response, DETACHED, seconds=SETTLE_SECONDS)
     return [_read_volume(session, ocid)]
+
+
+def capacity(session: Session) -> Iterator[str]:
+    """Each availability domain of the region, its `availability-status` and its `available-count`, as OCI answers.
+
+    Asked for one instance of `SHAPE` at the size `conventions` declares a
+    control plane at. The count is `null` where the report gives none. The
+    domains are listed under `physical`'s compartment, as the program lists
+    them, and each report is made under the tenancy's root, which is the one
+    compartment OCI takes for it.
+    """
+    log.info('listing the availability domains of the region')
+    listed = _call(
+        'listing the availability domains',
+        lambda: (
+            session.identity.list_availability_domains(
+                conventions.OCI_TENANCY.compartments[conventions.PHYSICAL].require()
+            ).data
+        ),
+    )
+    models = oci.core.models
+    for domain in listed:
+        log.info('reporting the capacity of %s', domain.name)
+        details = models.CreateComputeCapacityReportDetails(
+            compartment_id=conventions.OCI_TENANCY.tenancy_ocid,
+            availability_domain=domain.name,
+            shape_availabilities=[
+                models.CreateCapacityReportShapeAvailabilityDetails(
+                    instance_shape=SHAPE,
+                    instance_shape_config=models.CapacityReportInstanceShapeConfig(
+                        ocpus=float(conventions.NODE_OCPUS), memory_in_gbs=float(conventions.NODE_MEMORY_GB)
+                    ),
+                )
+            ],
+        )
+        report = _call(
+            f'reporting the capacity of {domain.name}',
+            lambda details=details: session.compute.create_compute_capacity_report(details).data,
+        )
+        for each in report.shape_availabilities:
+            count = 'null' if each.available_count is None else each.available_count
+            yield f'{domain.name} {each.availability_status} {count}'

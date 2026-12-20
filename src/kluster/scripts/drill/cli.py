@@ -3,6 +3,9 @@
     drill rebuild            resume at the first step not recorded as a pass, and run on
     drill rebuild <step>     run one step again from its first part: 0 to 9, or `pass`
 
+`--legacy-context` names the legacy cluster whose sealing keys step 8 carries,
+in the workstation's default kubeconfig, or `none` once that cluster is gone.
+
 Run as `mise x -- uv run drill rebuild` from the root of the checkout that
 holds `.credentials/`, as every command of operations.md §3.5 is. Before
 anything else, the manual-run preflight refuses a run under a `.claude/`
@@ -48,10 +51,21 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             'Run operations.md §3.5: with no step, from the first step `.claude/drill/run.json` does not record as a '
             'pass, on through the rest until one does not pass; with a step, that step alone, from its first part. '
-            "Each step writes `.claude/drill/step-<step>.log`, and stops at each act that is the operator's."
+            'Each step writes `.claude/drill/step-<step>.log`. What the operator gives is asked for in step 0, ahead of '
+            'anything that stops, or at the start of a run gone on from later; after that the run asks only where '
+            'something failed.'
         ),
     )
     _ = rebuild.add_argument('step', nargs='?', choices=[step.key for step in steps.SEQUENCE])
+    _ = rebuild.add_argument(
+        '--legacy-context',
+        default=steps.LEGACY_CONTEXT,
+        metavar='<context>',
+        help=(
+            "the legacy cluster's context in the workstation's default kubeconfig, whose sealing keys step 8 carries; "
+            f'`{steps.NO_LEGACY}` once that cluster is gone (default: %(default)s)'
+        ),
+    )
     return parser
 
 
@@ -80,11 +94,14 @@ def rebuild(
     physical: Callable[[], str] = oci_recovery.slot_passphrase,
     require_main: Callable[[Path], None] = manual_run.require_main,
     configure: Callable[[steps.Context], None] = lambda _: None,
+    sitting: steps.Sitting | None = None,
 ) -> int:
     """Run `step`, or resume at the first step not recorded as a pass and run on; an exit of `DONE`, `STOPPED` or `REFUSED`.
 
     `configure` adjusts each step's context before its first part runs, as a
-    case points the client configurations into its own directory.
+    case points the client configurations into its own directory. `sitting`
+    is what the run holds across its steps, and what runs beside them ends
+    with the run.
     """
     directory = checkout / record.DIRECTORY
     kept = record.Record.open(directory)
@@ -120,26 +137,40 @@ def rebuild(
     else:
         pending = [each for each in steps.SEQUENCE if kept.verdict(each.key) is not Verdict.PASS]
         if not pending:
-            say('every step of the rebuild is recorded as a pass')
+            say(f'every step of the rebuild is recorded as a pass. {steps.KEEP_THEN_DELETE}')
             return DONE
         chosen = pending
-    for each in chosen:
-        with record.Transcript(directory / f'step-{each.key}.log') as transcript:
-            session = Session(checkout=checkout, transcript=transcript, environments=environments, exec=exec)
-            context = steps.Context(
-                checkout=checkout, record=kept, session=session, ask=ask, say=say, require_main=require_main
-            )
-            configure(context)
-            verdict = _step(context, each, again=step is not None)
-        if verdict is None:
-            return REFUSED
-        if verdict is not Verdict.PASS:
-            return STOPPED
-    return DONE
+    sitting = sitting or steps.Sitting()
+    sitting.ahead = tuple(each.key for each in chosen)
+    try:
+        for each in chosen:
+            with record.Transcript(directory / f'step-{each.key}.log') as transcript:
+                session = Session(checkout=checkout, transcript=transcript, environments=environments, exec=exec)
+                context = steps.Context(
+                    checkout=checkout,
+                    record=kept,
+                    session=session,
+                    ask=ask,
+                    say=say,
+                    require_main=require_main,
+                    sitting=sitting,
+                )
+                configure(context)
+                verdict = _step(context, each, again=step is not None, first=each is chosen[0])
+            if verdict is None:
+                return REFUSED
+            if verdict is not Verdict.PASS:
+                return STOPPED
+        return DONE
+    finally:
+        sitting.end()
 
 
-def _step(context: steps.Context, step: steps.Step, *, again: bool) -> Verdict | None:
-    """Run `step` from its first part not recorded as passed, or from its first where `again`; None where refused."""
+def _step(context: steps.Context, step: steps.Step, *, again: bool, first: bool) -> Verdict | None:
+    """Run `step` from its first part not recorded as passed, or from its first where `again`; None where refused.
+
+    The `first` step of a run starts by having what the run lacks of the opening.
+    """
     context.note(f'step {step.key}: {step.title}')
     try:
         context.require_main(context.checkout)
@@ -153,39 +184,50 @@ def _step(context: steps.Context, step: steps.Step, *, again: bool) -> Verdict |
         context.record.forget(step.key)
     context.record.started(step.key, record.now())
     passed = context.record.passed_parts(step.key)
-    for part in step.parts:
-        if part.name in passed:
-            continue
+    parts = [part for part in step.parts if part.name not in passed]
+    for part in [*([steps.Part(AT_START, steps.at_start)] if first else []), *parts]:
         context.note(f'-- {part.name}')
-        try:
-            verdict = part.act(context)
-        except (pulumi_config.MachineRefused, manual_run.NoBackend) as exc:
-            # `physical`'s passphrase, or another a `pulumi` run needs, that
-            # this machine cannot give; or a backend the drill's environment
-            # does not name.
-            context.note(str(exc))
-            verdict = Verdict.FAIL
-        except Refused as exc:
-            # A reading the part stands on that was not had: of the cluster,
-            # or of what a stack declares.
-            context.note(str(exc))
-            verdict = Verdict.NO_READING
-        except KeyboardInterrupt:
-            # A ^C between commands: a command that was running answers it
-            # itself (`tools.shell`), so this is the drill's own, and the step
-            # stops as for any other stop, saying what it leaves.
-            context.note(f'interrupted at {part.name}')
-            verdict = Verdict.FAIL
+        if part.name != AT_START:
+            steps.keep_recorder(context, step.key)
+        verdict = _act(context, part)
         if verdict is not Verdict.PASS:
             context.note(f'step {step.key} stops at {part.name}: {verdict}')
             context.record.ended(step.key, verdict, record.now())
             if step.on_stop is not None:
                 step.on_stop(context)
             return verdict
-        context.record.part_passed(step.key, part.name)
+        if part.name != AT_START:
+            context.record.part_passed(step.key, part.name)
     context.note(f'step {step.key}: pass')
     context.record.ended(step.key, Verdict.PASS, record.now())
     return Verdict.PASS
+
+
+#: What a run does ahead of its first part, which no record keeps: the next run does it again.
+AT_START = 'at the start'
+
+
+def _act(context: steps.Context, part: steps.Part) -> Verdict:
+    """The verdict `part` ends on, a refusal or a ^C among them."""
+    try:
+        return part.act(context)
+    except (pulumi_config.MachineRefused, manual_run.NoBackend) as exc:
+        # `physical`'s passphrase, or another a `pulumi` run needs, that this
+        # machine cannot give; or a backend the drill's environment does not
+        # name.
+        context.note(str(exc))
+        return Verdict.FAIL
+    except Refused as exc:
+        # A reading the part stands on that was not had: of the cluster, or of
+        # what a stack declares.
+        context.note(str(exc))
+        return Verdict.NO_READING
+    except KeyboardInterrupt:
+        # A ^C between commands: a command that was running answers it itself
+        # (`tools.shell`), so this is the drill's own, and the step stops as
+        # for any other stop, saying what it leaves.
+        context.note(f'interrupted at {part.name}')
+        return Verdict.FAIL
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -195,7 +237,8 @@ def main(argv: list[str] | None = None) -> int:
         checkout = workstation.repo_root()
         manual_run.preflight(checkout)
         with manual_run.helm_homes(prefix='drill-helm-') as helm:
-            return rebuild(checkout, args.step, base=dict(os.environ), helm=helm)
+            sitting = steps.Sitting(legacy=args.legacy_context)
+            return rebuild(checkout, args.step, base=dict(os.environ), helm=helm, sitting=sitting)
     except Refused as exc:
         print(exc, file=sys.stderr)
         return REFUSED

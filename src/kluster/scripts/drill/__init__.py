@@ -9,7 +9,8 @@ holds the two to one list of steps (style/README.md, "Comments and docs").
 -   `readings`: the baselines and the readings compared with them, a read
     that is not whole being a value of its own (`readings.NoReading`).
 -   `scope`: which resources a rebuild changes, from the component types.
--   `capacity`: §3.4's capacity reading, as the operator pastes it.
+-   `capacity`: §3.4's capacity reading, as `credentials derived
+    oci-physical capacity` prints it or the operator pastes it.
 -   `chain`: the deploy chain on the forge, read through `gh`.
 -   `record`: the run's directory, its `run.json` and a transcript per step.
 -   `tools`: how a step starts a command, and the environment it gets.

@@ -171,15 +171,22 @@ def domains(listed: Sequence[dict[str, Any]], kind: str, display_names: Collecti
     )
 
 
-def outside_scope(preview: str) -> list[str] | None:
-    """The URN of every step a `pulumi preview --json` plans outside `SCOPE`; None where it printed no plan."""
+def planned(preview: str) -> list[tuple[str, str]] | None:
+    """The operation and the URN of every step that a `pulumi` preview under `--json` plans, less those that change nothing; None where it printed no plan."""
     try:
         document = json.loads(preview)
     except ValueError:
         return None
-    if not isinstance(document, dict):
+    if not isinstance(document, dict) or not isinstance(steps := cast('dict[str, Any]', document).get('steps'), list):
         return None
-    steps = cast('list[dict[str, Any]]', cast('dict[str, Any]', document).get('steps') or [])
     return [
-        str(step.get('urn')) for step in steps if step.get('op') != 'same' and not SCOPE.search(str(step.get('urn')))
+        (str(step.get('op')), str(step.get('urn')))
+        for step in cast('list[dict[str, Any]]', steps)
+        if step.get('op') != 'same'
     ]
+
+
+def outside_scope(preview: str) -> list[str] | None:
+    """The URN of every step a preview plans outside `SCOPE`; None where it printed no plan."""
+    steps = planned(preview)
+    return None if steps is None else [urn for _, urn in steps if not SCOPE.search(urn)]

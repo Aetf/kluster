@@ -1,15 +1,12 @@
-"""§3.4's capacity reading, as the operator pastes it from Cloud Shell.
+"""§3.4's capacity reading, and the rule it passes by.
 
-The reading runs under the operator's own identity, since a capacity report's
-compartment is the tenancy's root, which `physical`'s key cannot reach
-(operations.md §3.4). So the drill applies the pass rule to what the operator
-pastes and records when it was taken; it makes no call of its own.
-
-Each line is an availability domain, its `availability-status` and its
-`available-count`. **An AD passes at `AVAILABLE`, with a count of at least 1
-where a count is given**; for `VM.Standard.A1.Flex` the count comes back
-`null`. A deliberate run terminates only within `FRESH` of a reading in which
-every AD passed, a line for the domain of every instance in state among them.
+Each line of a reading is an availability domain, its `availability-status`
+and its `available-count`, as `credentials derived oci-physical capacity`
+prints it and as §3.4's loop in the console's Cloud Shell does. **An AD passes
+at `AVAILABLE`, with a count of at least 1 where a count is given**; for
+`VM.Standard.A1.Flex` the count comes back `null`. A deliberate run terminates
+only within `FRESH` of a reading in which every AD passed, a line for the
+domain of every instance in state among them.
 """
 
 from __future__ import annotations
@@ -20,7 +17,9 @@ from dataclasses import dataclass
 from typing import cast
 
 #: How old a reading may be when the nodes are terminated (operations.md §3.5).
-FRESH = dt.timedelta(hours=1)
+#: One the drill makes itself is seconds old there. One that was pasted at the
+#: opening has both rounds of copies and the state's changes behind it.
+FRESH = dt.timedelta(hours=2)
 
 AVAILABLE = 'AVAILABLE'
 
@@ -75,11 +74,11 @@ class Capacity:
 
 
 class Unreadable(ValueError):
-    """A pasted line that is not `<AD> <status> <count>`."""
+    """A line that is not `<AD> <status> <count>`."""
 
 
 def parse(lines: Sequence[str], taken: dt.datetime) -> Capacity:
-    """The reading the operator pasted, one AD per line."""
+    """The reading `lines` hold, one AD per line, made at `taken`."""
     domains: list[Domain] = []
     for line in lines:
         fields = line.split()
@@ -89,7 +88,7 @@ def parse(lines: Sequence[str], taken: dt.datetime) -> Capacity:
             raise Unreadable(f'{line!r} is not `<AD> <status> <count>`')
         name, status, count = fields
         if any(each.name == name for each in domains):
-            raise Unreadable(f'{name} is pasted twice')
+            raise Unreadable(f'{name} is named twice')
         if count != 'null' and not count.isdigit():
             raise Unreadable(f'{line!r}: the count is neither a number nor null')
         domains.append(Domain(name, status, None if count == 'null' else int(count)))
