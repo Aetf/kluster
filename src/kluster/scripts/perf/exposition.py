@@ -3,15 +3,15 @@
 **A line is `<name>{job="…",node="…",source="peak-recorder",<own labels>} <value> <ms>`**,
 the form VictoriaMetrics' `/api/v1/import/prometheus` reads. Its `job` is the
 one the cluster's own scrape gives the same series (`kluster.lib.monitoring.jobs`)
-and its `node` the node it was read on, so every reading
-(`kluster.lib.monitoring.readings`), which selects a series by its job and
-groups it by node, reads a recorded period as it reads a scraped one. It
-carries no `cluster` label, which marks the legacy cluster's series, and its
-`source` tells it apart from the series the cluster scraped. The three
-labels lead, in that order, so the import reads a line's job and node and its
-timestamp without parsing the labels its source gave it, and it adds the
-fourth that writes each region of the recording to a series of its own
-(`REGION_LABEL`) after them.
+and its `node` the node it was read on, so a reading
+(`kluster.lib.monitoring.readings`) that takes every input from the file,
+selecting each by its job and grouping it by node, reads a recorded period as
+it reads a scraped one. It carries no `cluster` label, which marks the legacy
+cluster's series, and its `source` tells it apart from the series the cluster
+scraped. The three labels lead, in that order, so the import reads a line's
+job and node and its timestamp without parsing the labels its source gave it,
+and it adds the fourth that writes each region of the recording to a series of
+its own (`REGION_LABEL`) after them.
 
 **etcd's own exposition is kept by name** (`etcd_families`): the families a
 reading reads from etcd's job, read off the readings' expressions by the walk

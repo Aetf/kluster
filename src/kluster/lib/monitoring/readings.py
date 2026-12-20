@@ -719,6 +719,10 @@ def _cpu() -> tuple[Reading, ...]:
     )
 
 
+#: The API server's container among `cAdvisor`'s series, one on each control plane.
+_APISERVER = ('namespace="kube-system"', 'container="kube-apiserver"')
+
+
 def _memory() -> tuple[Reading, ...]:
     node = ('node',)
     available = series('node_memory_MemAvailable_bytes', job=NODE_EXPORTER_JOB)
@@ -736,25 +740,34 @@ def _memory() -> tuple[Reading, ...]:
             ),
         ),
         Reading(
-            name='node_memory_pressure_full',
+            # The API server's own control group rather than the node's
+            # figure, which counts the wait of any container held at its own
+            # `memory.high`. The API server has a request and no limit, so its
+            # threshold lies near the node's allocatable memory
+            # (declarative/physical.md §2).
+            name='apiserver_memory_pressure_full',
             window=_FIVE,
             compute=lambda window: _rate(
-                'node_pressure_memory_stalled_seconds_total', 'node', window, job=NODE_EXPORTER_JOB
+                'container_pressure_memory_stalled_seconds_total', 'node', window, *_APISERVER, job=KUBELET_JOB
             ),
             unit='percentunit',
-            title='Memory pressure (full)',
+            title="Memory pressure (full), the API server's",
             resource=Resource.MEMORY,
             per=node,
             # 0.1 % of 5 minutes is 300 ms of full stall in a window, under
-            # etcd's election timeout of 5 s
-            # (`components.talos.ETCD_ELECTION_TIMEOUT_MS`,
-            # declarative/physical.md §2), so no window inside the limit
-            # holds a stall that alone outlasts it.
+            # the 10 s the holder of a lease keeps trying to renew it
+            # (declarative/physical.md §2), so no window inside the limit
+            # holds a stall of the API server that alone costs a lease.
             budget=Budget(
                 limit=0.001,
                 bound=Bound.AT_MOST,
-                stated='memory pressure (full) at most 0.1 % in every 5 minutes',
+                stated="the API server's memory pressure (full) at most 0.1 % in every 5 minutes",
                 source=_GATE,
+            ),
+            note=(
+                "The share of time in which every task of `kube-apiserver`'s container waited for memory. Another "
+                "container held at its own memory threshold is not in it. Nor is etcd's, which runs in a control group "
+                'of its own.'
             ),
         ),
     )
