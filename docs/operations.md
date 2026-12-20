@@ -6139,6 +6139,21 @@ in the Redis beside it. Disabling or deleting the user, a ban, and a
 change of groups or rules need no restart: each takes effect on the
 next request.
 
+**A server whose log says `open /storage/users.yaml: no such file or
+directory` has a claim with no users file**, and it exits so at each
+start, serving nobody. Where the portal has run before, the file is in
+the claim's copies, and §3.8 brings it back. On a new installation it is
+written once, by hand, in
+[Authelia's format](https://www.authelia.com/reference/guides/passwords/#yaml-format),
+from a copy of the server's pod that sleeps. The second command prints
+the digest the file holds for a password, and the server's next start
+reads the file:
+
+    mise x -- kubectl -n serving-system debug <pod> --copy-to=first-users --container=authelia --profile=restricted -- sleep 900
+    mise x -- kubectl -n serving-system exec -it first-users -c authelia -- authelia crypto hash generate argon2
+    mise x -- kubectl -n serving-system exec -i first-users -c authelia -- sh -c 'cat > /storage/users.yaml' < users.yaml
+    mise x -- kubectl -n serving-system delete pod first-users
+
 ### 10.4 hath's own alerts
 
 **Trigger**: the alerts hath's component declares over the client's

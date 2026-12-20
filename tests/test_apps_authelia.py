@@ -203,10 +203,13 @@ def raw_configuration(monitor: Recorder) -> str:
 #: writes every one: the file it reads, then `mindent` and `msquote`.
 SECRET = re.compile(r'\{\{ secret "([^"]+)" \| mindent \d+ "\|" \| msquote \}\}')
 
+#: The read of the users file, which writes nothing into the configuration.
+USERS_READ = re.compile(r'\{\{ \$users := fileContent "[^"]+" \}\}')
+
 
 def configuration(monitor: Recorder) -> dict[str, Any]:
     """The configuration as YAML, each `secret` expression standing as `secret:<the file it reads>`."""
-    text = raw_configuration(monitor)
+    text = USERS_READ.sub('', raw_configuration(monitor))
     assert '{{' not in SECRET.sub('', text), 'an expression of the template filter this reading does not model'
     return yaml.safe_load(SECRET.sub(lambda found: f'"secret:{found.group(1)}"', text))
 
@@ -867,6 +870,19 @@ def run_pinned(
 #: and Redis's variable carries as the Secret holds it.
 TEST_SECRET = 'a-test-value-long-enough-for-every-key-0123456789abcdef\n'
 
+#: The password of every user of the server's users file.
+USER_PASSWORD = 'the-password-of-every-test-user'
+
+#: Writes the users file where the configuration reads it: `admin` in
+#: `admins`, and `nobody` in no group.
+USERS = """hash=$(authelia crypto hash generate argon2 --password "$USER_PASSWORD" --no-confirm | sed 's/^Digest: //')
+cat > {users} <<EOF
+users:
+  admin: {{displayname: Admin, email: admin@example.com, password: '$hash', groups: [admins]}}
+  nobody: {{displayname: Nobody, email: nobody@example.com, password: '$hash', groups: []}}
+EOF
+"""
+
 #: Writes a test value into every file the configuration and the server's
 #: variables read, as the pod's Secrets would: a key pair for the provider, a
 #: client identifier and a hashed secret for each client, and `TEST_SECRET`
@@ -892,6 +908,10 @@ sed -e 's#{directory}/#/tmp/config-secrets/#g' -e "s#{redis}#$REDIS_AT#" {config
 """
 
 
+def users_file(monitor: Recorder) -> str:
+    return configuration(monitor)['authentication_backend']['file']['path']
+
+
 def _server_script(monitor: Recorder, then: str) -> str:
     variables = env(container_of(monitor))
     keys = CONFIG_SECRETS.keys
@@ -906,6 +926,7 @@ def _server_script(monitor: Recorder, then: str) -> str:
             redis=configuration(monitor)['session']['redis']['host'],
             configuration=CONFIGURATION,
         )
+        + USERS.format(users=users_file(monitor))
         + then
     )
 
@@ -916,6 +937,7 @@ def _server_env(monitor: Recorder) -> dict[str, str]:
         'X_AUTHELIA_CONFIG_FILTERS': variables['X_AUTHELIA_CONFIG_FILTERS']['value'],
         'TEST_SECRET': TEST_SECRET,
         'REDIS_AT': '127.0.0.1',
+        'USER_PASSWORD': USER_PASSWORD,
     }
 
 
@@ -927,6 +949,7 @@ def as_the_server(monitor: Recorder, then: str) -> tuple[int, str]:
         _server_script(monitor, then),
         {CONFIGURATION: Placed(raw_configuration(monitor).encode())},
         env=_server_env(monitor),
+        tmpfs=('/tmp', users_file(monitor).rsplit('/', 1)[0]),
     )
 
 
@@ -935,6 +958,15 @@ def test_the_pinned_authelia_loads_the_declared_configuration_without_an_error_o
 
     assert status == 0, out
     assert 'Configuration parsed and loaded successfully without errors.' in out, out
+
+
+def test_the_pinned_authelia_refuses_the_configuration_where_the_users_file_is_absent(portal: Recorder) -> None:
+    """Past the configuration, it would write an example file, whose administrator's password is published, and serve it from its next start."""
+    users = users_file(portal)
+    status, out = as_the_server(portal, f'rm {users} && exec authelia validate-config --config /tmp/configuration.yml')
+
+    assert status != 0, out
+    assert f'open {users}: no such file or directory' in out, out
 
 
 def policies(monitor: Recorder, checks: list[tuple[str, str]]) -> list[str]:
@@ -997,20 +1029,7 @@ def test_a_rule_on_a_user_admits_that_user_in_no_group_and_no_one_else(portal: R
 # The pinned server serves the declared configuration beside the pinned
 # Redis, in one network namespace with nothing but its loopback, and a client
 # of the pinned curl image asks it every request below in one run, each as the
-# gateway composes it. Two users are in its users file: `admin` in `admins`,
-# and `nobody` in no group.
-
-#: The password of every user of the served portal's users file.
-USER_PASSWORD = 'the-password-of-every-test-user'
-
-#: Writes the served portal's users file where the configuration reads it.
-USERS = """hash=$(authelia crypto hash generate argon2 --password "$USER_PASSWORD" --no-confirm | sed 's/^Digest: //')
-cat > {users} <<EOF
-users:
-  admin: {{displayname: Admin, email: admin@example.com, password: '$hash', groups: [admins]}}
-  nobody: {{displayname: Nobody, email: nobody@example.com, password: '$hash', groups: []}}
-EOF
-"""
+# gateway composes it.
 
 #: The headers Envoy's ext_authz sends the portal beside the request's own
 #: `Host` and path: the scheme and the client's address the filter forwards.
@@ -1120,7 +1139,7 @@ def served(portal: Recorder) -> Iterator[dict[str, Answer]]:
     """
     require_podman('the configuration is served by the pinned Authelia')
     redis, server, client = _name('redis'), _name('server'), _name('client')
-    users = configuration(portal)['authentication_backend']['file']['path']
+    users = users_file(portal)
     declared = container_of(portal, 'authelia-redis')
     # Each of Redis's variables is a key of the server's Secret, which holds the
     # test value under every key.
@@ -1147,11 +1166,11 @@ def served(portal: Recorder) -> Iterator[dict[str, Answer]]:
                 '-c',
                 _server_script(
                     portal,
-                    USERS.format(users=users) + REDIS_WAIT.format() + 'exec authelia --config /tmp/configuration.yml\n',
+                    REDIS_WAIT.format() + 'exec authelia --config /tmp/configuration.yml\n',
                 ),
             ),
             {CONFIGURATION: Placed(raw_configuration(portal).encode())},
-            env={**_server_env(portal), 'USER_PASSWORD': USER_PASSWORD},
+            env=_server_env(portal),
             tmpfs=('/tmp', users.rsplit('/', 1)[0]),
             network=f'container:{redis}',
             kept=True,
