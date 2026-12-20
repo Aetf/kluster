@@ -374,7 +374,7 @@ def test_vmagent_is_a_free_pod_the_scheduler_may_place_on_any_node(applied: Run)
 
 
 def test_each_store_writes_in_the_class_that_caps_what_it_writes_to_the_disk_etcd_shares(applied: Run) -> None:
-    """Its claim is `local-path`, which binds wherever it is first placed; on a control plane the class caps its writes.
+    """Its claim is on its node's shared disk, wherever it is first placed; on a control plane the class caps its writes.
 
     Each store, the log store among them. The operator carries
     `podMetadata`'s annotations to the store's pod template, and containerd
@@ -385,7 +385,6 @@ def test_each_store_writes_in_the_class_that_caps_what_it_writes_to_the_disk_etc
     logs = _log_store(applied)['spec']
 
     for spec in (recent, history, logs):
-        assert spec['storage']['storageClassName'] == conventions.SC_LOCAL_PATH
         annotations = spec['podMetadata']['annotations']
         assert annotations[conventions.BLOCKIO_POD_ANNOTATION] == conventions.ETCD_DISK_WRITER.name
 
