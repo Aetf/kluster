@@ -138,16 +138,26 @@ def _records(prefix: Prefix, environment: Mapping[str, str], ids: frozenset[str]
     return records
 
 
-def read(prefix: Prefix, environment: Mapping[str, str]) -> Archive:
-    """What the archive under `prefix` lists, its current names alone."""
+def _listed(
+    prefix: Prefix, environment: Mapping[str, str], tree: str, *arguments: str, what: str
+) -> dict[str, datetime]:
+    """Every name under `tree` of the archive, relative to it, by when the bucket took it."""
     # A name's time is the bucket's own: rclone's, and the type `lsjson` adds, each take a request for the name.
     printed = rclone.run(
-        ['lsjson', '-R', '--files-only', '--fast-list', '--no-mimetype', '--use-server-modtime', prefix.source],
+        [
+            'lsjson', '-R', '--files-only', '--fast-list', '--no-mimetype', '--use-server-modtime',
+            *arguments, f'{prefix.source}{tree}',
+        ],
         environment,
         scope=prefix.scope,
-        what=f'the listing of {prefix.address}',
-    )
-    stored = {str(it['Path']): datetime.fromisoformat(it['ModTime']) for it in json.loads(printed)}
+        what=what,
+    )  # fmt: skip
+    return {str(it['Path']): datetime.fromisoformat(it['ModTime']) for it in json.loads(printed)}
+
+
+def read(prefix: Prefix, environment: Mapping[str, str]) -> Archive:
+    """What the archive under `prefix` lists, its current names alone."""
+    stored = _listed(prefix, environment, '', what=f'the listing of {prefix.address}')
     wal = tuple(wal_name(path.removeprefix(WALS), at) for path, at in stored.items() if path.startswith(WALS))
     ids = frozenset(
         backup_id
@@ -158,3 +168,17 @@ def read(prefix: Prefix, environment: Mapping[str, str]) -> Archive:
     )
     records = _records(prefix, environment, ids)
     return Archive(wal, tuple(base_backup(it, records[it]) for it in sorted(ids)))
+
+
+def names_at(prefix: Prefix, environment: Mapping[str, str], *, timeline: str, moment: datetime) -> tuple[WalName, ...]:
+    """The names under `wals/` of `timeline` that were current at `moment`, hidden since or not.
+
+    The bucket answers for a moment no older than its version retention,
+    `BACKUP_VERSION_RETENTION_DAYS`: past that, a name hidden since is gone
+    from the answer, and one that stands still is in it.
+    """
+    stored = _listed(
+        prefix, environment, WALS, '--s3-version-at', moment.isoformat(), '--include', f'{timeline}*',
+        what=f'the listing of {prefix.address}{WALS} as it stood at {moment:%Y-%m-%d %H:%M:%SZ}',
+    )  # fmt: skip
+    return tuple(wal_name(path, at) for path, at in stored.items())
