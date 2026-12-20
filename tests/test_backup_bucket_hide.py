@@ -222,6 +222,33 @@ def _recovered_short(server: s3_server.S3Server) -> None:
         server.put(BARMAN.bucket, name, body)
 
 
+def test_the_names_of_a_timeline_are_listed_as_they_stood_at_a_moment(server: s3_server.S3Server) -> None:
+    """What a recovery opened its timeline over: a name hidden since was there, and one stored since was not."""
+    begun, hidden, stored = (
+        datetime(2026, 12, 1, tzinfo=UTC),
+        datetime(2026, 12, 3, tzinfo=UTC),
+        datetime(2026, 12, 5, tzinfo=UTC),
+    )
+    (early, late, other) = (*_wal('0000000B', '02', '03'), *_wal('0000000A', '02'))
+    backend = s3_backends[DEFAULT_ACCOUNT_ID]['aws']
+
+    def dated(name: str, moment: datetime) -> None:
+        backend.get_bucket(BARMAN.bucket).keys.getlist(name)[-1].last_modified = moment.replace(tzinfo=None)
+
+    for name, moment in ((early, begun), (other, begun), (late, stored)):
+        server.put(BARMAN.bucket, name, b'a version')
+        dated(name, moment)
+    _ = backend.delete_object(BARMAN.bucket, early)
+    dated(early, hidden)
+
+    def listed(day: int) -> list[str | None]:
+        moment = datetime(2026, 12, day, tzinfo=UTC)
+        names = archive.names_at(DATABASE, _environment(server), timeline='0000000B', moment=moment)
+        return [it.segment for it in names]
+
+    assert [listed(day) for day in (2, 4, 6)] == [['0000000000000002'], [], ['0000000000000003']]
+
+
 def _take_back(server: s3_server.S3Server, tli: str) -> None:
     """What the command does once its guard has passed and its question is answered."""
     environment = _environment(server)
