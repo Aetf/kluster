@@ -13,8 +13,16 @@ ends it, its verdict the step's. `run.json` records each part that passed, so
 **Every step first checks that the working copy holds the forge's `main`**
 (`manual_run.require_main`), since a rebuild spans an hour and merges move
 `main` during it; a working copy that does not is refused before any command
-of the step runs. The termination checks it again as it starts, since a
-prompt stands between it and its step's start.
+of the step runs. The termination checks it again as it starts, since the last
+copies stand between it and its step's start.
+
+**What the operator gives is given at the opening** (`_go`), in step 0 and
+ahead of anything that stops: the kit's password, a capacity reading where OCI
+refuses the drill its own, and the word (`WORD`) that licenses the rest. A run
+that goes on from later is given what it lacks ahead of its first part
+(`at_start`), so no part after either asks for anything unless something has
+failed.
+
 A step runs by name only once every step before it is recorded as a pass, and
 one of `UP_TO_THE_REBUILD` only until it or the loss is.
 """
@@ -27,7 +35,7 @@ import datetime as dt
 import json
 import re
 import shlex
-import shutil
+import socket
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -41,11 +49,13 @@ from kluster.lib import Refused, stack_addresses, versions, workstation
 from kluster.lib.monitoring.vmsingle import vmsingle_workload
 from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
-from kluster.scripts.credentials import oci_recovery, pulumi_config, sealing
+from kluster.scripts.credentials import derived, escrow, oci_recovery, pulumi_config, sealing
+from kluster.scripts.credentials import workstation as slots
+from kluster.scripts.credentials.kdbx import KdbxError, KdbxStore
 from kluster.scripts.drill import capacity, chain, readings, record, scope, stores
 from kluster.scripts.drill.readings import NoReading, Reading
 from kluster.scripts.drill.record import Record, Verdict, now
-from kluster.scripts.drill.tools import Completed, Mode, Session
+from kluster.scripts.drill.tools import Background, Completed, Mode, Session, stop_left
 from kluster.scripts.make_again import cli as make_again
 from kluster.scripts.make_again.declared import Declared
 from kluster.scripts.make_again.live import Live
@@ -63,6 +73,8 @@ DNS, K8S_BASE, APPS = 'dns', 'k8s-base', 'apps'
 
 #: Where the peak recorder appends, in the run's directory (operations.md §8.5).
 PEAKS = record.DIRECTORY / 'peaks'
+#: What the recorder itself prints.
+PEAKS_LOG = record.DIRECTORY / 'peaks.log'
 #: The cluster's CA, written for the fronts item's IPv4 request.
 CLUSTER_CA = record.DIRECTORY / 'kluster-ca.pem'
 #: `physical`'s state as step 1 found it, which a stand-down imports: readable
@@ -87,6 +99,10 @@ GATEWAY_HEALTH = (
     '--state',
 )
 
+#: The legacy cluster's context in the workstation's default kubeconfig, and
+#: the name that takes the carry of its sealing keys out once it is gone.
+LEGACY_CONTEXT, NO_LEGACY = 'default', 'none'
+
 #: The label Talos gives every control plane.
 CONTROL_PLANE_LABEL = 'node-role.kubernetes.io/control-plane'
 
@@ -94,6 +110,41 @@ CONTROL_PLANE_LABEL = 'node-role.kubernetes.io/control-plane'
 #: within, 8 ms: the bucket nearest under the 10 ms of cluster/nodes.md §1.2
 #: rule 1 (declarative/physical.md §6).
 FSYNC_BUCKET = '0.008'
+
+
+def _restore_sealing_key(vault: escrow.Vault) -> sealing.Restore:
+    """`credentials derived sealing-key restore`, over an escrow already open."""
+    return derived.sealing_key_restore(
+        lambda: vault,
+        registry=vault.registry,
+        physical=oci_recovery.physical_stack(slots.bundle_dir()),
+        certificate_file=derived.SEALING_CERTIFICATE_FILE,
+    )
+
+
+@dataclass
+class Sitting:
+    """What one run of the drill holds across its steps, in memory alone."""
+
+    #: The context of the legacy cluster whose sealing keys step 8 carries, or `NO_LEGACY`.
+    legacy: str = LEGACY_CONTEXT
+    #: The keys of the steps this run takes, unless one stops.
+    ahead: tuple[str, ...] = ()
+    #: The escrow, opened with the kit at the start of a run that restores the
+    #: sealing key.
+    vault: escrow.Vault | None = field(default=None, repr=False)
+    #: The peak recorder, once a step has started it.
+    recorder: Background | None = None
+
+    kit: Callable[[], KdbxStore] = KdbxStore.from_env
+    restore: Callable[[escrow.Vault], sealing.Restore] = _restore_sealing_key
+    background: Callable[..., Background] = Background.start
+
+    def end(self) -> None:
+        """Stop what runs beside the steps."""
+        if self.recorder is not None:
+            self.recorder.stop()
+            self.recorder = None
 
 
 @dataclass
@@ -106,6 +157,7 @@ class Context:
     session: Session
     ask: Ask
     say: Callable[[str], None]
+    sitting: Sitting = field(default_factory=Sitting)
     clock: Callable[[], dt.datetime] = now
     #: The pause between two reads of something no command waits for.
     pause: Callable[[float], None] = time.sleep
@@ -216,6 +268,43 @@ class Context:
                 conventions.SEALING_CONTROLLER,
             ]
         )
+
+    def sealing_cluster(self, kubeconfig: Path, *context: str) -> sealing.Cluster:
+        """The sealing controller's namespace of the cluster `kubeconfig` names; the transcript keeps no key's content."""
+
+        def run(args: Sequence[str], *, stdin: str | None, timeout: float) -> str:
+            del timeout
+            # A document on the input is a key, which an error may quote.
+            done = self.session.run(
+                ['kubectl', *context, *args], stdin=stdin, quiet=stdin is None, secret=stdin is not None
+            )
+            if not done.ok:
+                raise Refused(readings.failed(done, f'`kubectl` under {kubeconfig}').why)
+            return done.out
+
+        return sealing.Cluster(kubeconfig, run=run)
+
+    def legacy_cluster(self) -> sealing.Cluster:
+        """The legacy cluster's, in the workstation's default kubeconfig, which stands beside the cluster's own."""
+        return self.sealing_cluster(self.legacy_kubeconfig, '--context', self.sitting.legacy)
+
+    @property
+    def legacy_kubeconfig(self) -> Path:
+        return self.kubeconfig.with_name('config')
+
+    def legacy_key(self, key: sealing.ClusterKey) -> sealing.SealingKey:
+        """A sealing key of the legacy cluster with its private half, which reaches this process's memory and nothing else."""
+        done = self.session.run(
+            [
+                *('kubectl', '--kubeconfig', str(self.legacy_kubeconfig), '--context', self.sitting.legacy),
+                *('--namespace', conventions.SEALING_NAMESPACE, 'get', 'secret', key.name),
+                *('--output', r'jsonpath={.data.tls\.key}'),
+            ],
+            quiet=True,
+        )
+        if not done.ok or not done.out:
+            raise Refused(readings.failed(done, f"the read of the legacy cluster's {key.name}").why)
+        return sealing.SealingKey(certificate=key.certificate, key=base64.b64decode(done.out).decode())
 
 
 @dataclass(frozen=True)
@@ -357,8 +446,8 @@ def _compare[T](ctx: Context, kind: readings.Kind[T], reading: Reading[T]) -> bo
 # --------------------------------------------------------------------------
 
 
-def gateway_health(ctx: Context) -> Verdict:
-    """`GATEWAY_HEALTH`, clean when it prints nothing and exits 0; asked of the operator where it cannot run here."""
+def _gateway(ctx: Context) -> Verdict:
+    """`GATEWAY_HEALTH`: clean when it prints nothing and exits 0, and no reading where it cannot run here."""
     done = ctx.run(list(GATEWAY_HEALTH))
     if done.exit == 0 and not done.out.strip():
         ctx.note('gateway-health is clean')
@@ -366,12 +455,27 @@ def gateway_health(ctx: Context) -> Verdict:
     if done.exit == 1 and done.out.strip():
         ctx.note(f'gateway-health reports findings:\n{done.out.rstrip()}')
         return FAIL
+    ctx.note(f'gateway-health did not run from here: {done.said}')
+    return NO_READING
+
+
+def _gateway_at_the_opening(ctx: Context) -> Verdict:
+    if (read := _gateway(ctx)) is not NO_READING:
+        return read
     got = ctx.answer(
-        f'gateway-health did not run from here ({done.said}). Run `gateway-health --state` as physical/gateway.md '
-        '§1.6 gives, and type '
-        '`clean` if it printed nothing and exited 0:'
+        'Run `gateway-health --state` as physical/gateway.md §1.6 gives, and type `clean` if it printed nothing and '
+        'exited 0:'
     )
     return _verdict(got is not None and got.strip() == 'clean')
+
+
+def _gateway_still_clean(ctx: Context) -> Verdict:
+    """The same reading once the instances are gone, where one that cannot run is owed and holds nothing up."""
+    if (read := _gateway(ctx)) is not NO_READING:
+        return read
+    owed = '`gateway-health --state`, which did not run from here, after step 3 and at the end'
+    ctx.record.keep_fact(OWED, sorted({*cast('list[str]', ctx.record.fact(OWED) or []), owed}))
+    return PASS
 
 
 def _serves_committed(ctx: Context) -> Verdict:
@@ -429,7 +533,28 @@ def _preview(ctx: Context, stack: str) -> bool:
     return ctx.pulumi(stack, 'preview', '--refresh', *program, '--expect-no-changes', mode=Mode.SHOWN).ok
 
 
-def _take_capacity(ctx: Context) -> capacity.Capacity | None:
+def _keep_capacity(ctx: Context, lines: Sequence[str]) -> bool:
+    try:
+        taken = capacity.parse(lines, ctx.clock())
+    except capacity.Unreadable as exc:
+        ctx.note(f'the reading is not read: {exc}')
+        return False
+    ctx.record.keep_fact(CAPACITY, taken.dump())
+    return True
+
+
+def _report_capacity(ctx: Context) -> bool:
+    """A capacity reading made now with `physical`'s key, in the recorded one's place; False, said, where OCI makes none."""
+    done = ctx.run(['credentials', 'derived', 'oci-physical', 'capacity'])
+    if not done.ok:
+        ctx.note(
+            f'{readings.failed(done, "the capacity report").why}. Where OCI refused it, the live policy lacks the '
+            'statement `credentials derived oci-physical policy` writes'
+        )
+    return done.ok and _keep_capacity(ctx, done.out.splitlines())
+
+
+def _paste_capacity(ctx: Context) -> None:
     ctx.note(
         "Take operations.md §3.4's capacity reading in the OCI console's Cloud Shell, at "
         f'{conventions.NODE_OCPUS} OCPUs and {conventions.NODE_MEMORY_GB} GB, for every AD of the region.'
@@ -437,17 +562,11 @@ def _take_capacity(ctx: Context) -> capacity.Capacity | None:
     lines: list[str] = []
     while (line := ctx.answer('paste its lines, one AD each, then an empty line:')) not in (None, ''):
         lines.append(line)
-    try:
-        taken = capacity.parse(lines, ctx.clock())
-    except capacity.Unreadable as exc:
-        ctx.note(f'the reading is not read: {exc}')
-        return None
-    ctx.record.keep_fact('capacity', taken.dump())
-    return taken
+    _ = _keep_capacity(ctx, lines)
 
 
 def _recorded_capacity(ctx: Context) -> capacity.Capacity | None:
-    kept = ctx.record.fact('capacity')
+    kept = ctx.record.fact(CAPACITY)
     return capacity.Capacity.load(cast('dict[str, object]', kept)) if isinstance(kept, dict) else None
 
 
@@ -473,8 +592,9 @@ def _stand_down(ctx: Context) -> None:
         "the run does not go: giving the applications back, resuming the backup schedules, putting `physical`'s state "
         'back and enabling deploy.yml'
     )
-    # The next run starts at the freeze again, and takes its last copies
-    # again: an application that is back writes past the ones taken.
+    # The next run starts at the freeze again, asks for the word again, and
+    # takes its last copies again: an application that is back writes past the
+    # ones taken.
     for step in STEPS:
         ctx.record.forget(step.key)
         if step.key == LOSS:
@@ -498,11 +618,10 @@ def _stand_down(ctx: Context) -> None:
             f'ci-stack physical stack import --file {STATE_KEPT}`'
         )
     else:
-        enabled = ctx.gh('workflow', 'enable', chain.WORKFLOW, '--repo', chain.REPOSITORY)
-        if enabled.ok:
+        enabled = _enable(ctx)
+        if not enabled:
             ctx.record.keep_fact(DISABLED, False)
-        else:
-            left.append(f'`{shlex.join(enabled.argv)}` ({enabled.said})')
+        left += [f'`{shlex.join(done.argv)}` ({done.said})' for done in enabled]
     if left:
         ctx.note(f'still frozen, since these did not take; put each right by hand: {"; ".join(left)}')
         return
@@ -546,7 +665,7 @@ def _change_state(ctx: Context, *command: str) -> Verdict:
     """One `pulumi` command that changes `physical`'s state alone, and the state it left, read whether or not it passed."""
     ctx.record.keep_fact(STATE_LEFT, None)
     ctx.record.keep_fact(STATE_CHANGED, True)
-    done = ctx.pulumi(PHYSICAL, *command, mode=Mode.ATTACHED)
+    done = ctx.pulumi(PHYSICAL, *command, '--yes', mode=Mode.SHOWN)
     try:
         ctx.record.keep_fact(STATE_LEFT, _state(ctx))
     except Refused as exc:
@@ -596,7 +715,23 @@ def _put_back(ctx: Context) -> str | None:
 #: The command that gives a cluster the escrowed sealing key (credentials.md §4).
 RESTORE = ('credentials', 'derived', 'sealing-key', 'restore')
 
-#: The fact that step 0 has disabled `deploy.yml`.
+#: When the operator gave the word that licenses the run. Step 0 asks for it each time it runs.
+WORD = 'word'
+#: How long the word licenses a stop and a termination: a run gone on from
+#: later the same day stands on it, and one left for longer asks again.
+WORD_LASTS = dt.timedelta(hours=24)
+#: The last capacity reading.
+CAPACITY = 'capacity'
+#: What the run could not read and the operator reads after it.
+OWED = 'owed'
+#: The peak recorder's pid and start time, while the run that started it may still run it.
+RECORDER = 'recorder'
+
+#: The workflows that write the estate or move `main` with nobody reading:
+#: the deploy chain, and the merge of a Renovate pull request whose previews
+#: plan nothing, after which the next step's check of `main` stops the run.
+FROZEN_WORKFLOWS = (chain.WORKFLOW, 'noop-automerge.yml')
+#: The fact that step 0 has disabled them.
 DISABLED = 'deploy.yml disabled'
 #: The fact that step 0 has suspended the metrics stores' backup schedules.
 SUSPENDED = 'schedules suspended'
@@ -629,6 +764,12 @@ UP_TO_THE_REBUILD = ('1', '2', LOSS, '4')
 STAND_DOWN = 'stand down'
 
 
+def _enable(ctx: Context) -> list[Completed]:
+    """`FROZEN_WORKFLOWS` enabled again; the commands that did not take."""
+    enabled = [ctx.gh('workflow', 'enable', name, '--repo', chain.REPOSITORY) for name in FROZEN_WORKFLOWS]
+    return [done for done in enabled if not done.ok]
+
+
 def _still_frozen(ctx: Context) -> None:
     """A step that stops between the freeze and the loss: what the run still holds, and the offer to give it back now."""
     # No instance is terminated before the last copies are recorded.
@@ -644,7 +785,7 @@ def _still_frozen(ctx: Context) -> None:
     frozen = [
         said
         for fact, said in (
-            (DISABLED, 'deploy.yml is disabled'),
+            (DISABLED, f'{" and ".join(FROZEN_WORKFLOWS)} are disabled'),
             (SUSPENDED, "the metrics stores' backup schedules are suspended"),
             (TAGGED, "the backed claims' sources are off their schedules"),
             (STATE_CHANGED, "the day-1 chain, or the protection of the worker's disks, is out of `physical`'s state"),
@@ -677,9 +818,11 @@ def _freeze(ctx: Context) -> Verdict:
         ctx.note(f'`{shlex.join(done.argv)}` did not take: {done.said}')
     if failed:
         return FAIL
+    ctx.record.keep_fact(OWED, [])
     # Recorded ahead of the command, so that a run killed at it still names it.
     ctx.record.keep_fact(DISABLED, True)
-    return _verdict(ctx.gh('workflow', 'disable', chain.WORKFLOW, '--repo', chain.REPOSITORY).ok)
+    disabled = [ctx.gh('workflow', 'disable', name, '--repo', chain.REPOSITORY).ok for name in FROZEN_WORKFLOWS]
+    return _verdict(all(disabled))
 
 
 def _converged(ctx: Context) -> Verdict:
@@ -794,19 +937,61 @@ def _domains(ctx: Context) -> frozenset[str] | None:
     return scope.domains(listed, INSTANCE, [_display(node) for node in conventions.CLOUD_NODES])
 
 
-def _capacity(ctx: Context) -> Verdict:
-    if (required := _domains(ctx)) is None:
-        return NO_READING
-    taken = _take_capacity(ctx)
-    refusal = 'no reading was pasted' if taken is None else taken.refusal(ctx.clock(), required)
-    if refusal is None:
-        return PASS
-    ctx.note(f'the capacity reading does not pass: {refusal}; the run waits for another day')
-    _stand_down(ctx)
-    return FAIL
+def _open_kit(ctx: Context) -> bool:
+    """The escrow open in memory, its password proven by the kit; False where none was typed."""
+    ctx.note('opening the kit, whose recovery key step 8 needs for the sealing key')
+    kit = ctx.sitting.kit()
+    while True:
+        try:
+            kit.unlock()
+            break
+        except KdbxError as exc:
+            ctx.note(str(exc))
+        except EOFError:
+            return False
+    ctx.sitting.vault = escrow.Vault.open(kit, escrow.Registry.open(ctx.checkout / escrow.DIRECTORY))
+    return True
+
+
+def _ready_for_the_keys(ctx: Context) -> bool:
+    """What step 8 needs of this machine, had ahead of the first step where this run comes to it: the kit open, and the legacy cluster answering."""
+    if KEYS not in ctx.sitting.ahead:
+        return True
+    passed = ctx.record.passed_parts(KEYS)
+    if 'carry' not in passed and ctx.sitting.legacy != NO_LEGACY:
+        ctx.note(f'the legacy cluster answers, and holds {len(ctx.legacy_cluster().keys())} sealing key(s)')
+    return 'sealing' in passed or ctx.sitting.vault is not None or _open_kit(ctx)
+
+
+def _word_refusal(ctx: Context) -> str | None:
+    """Why the recorded word licenses nothing now, or None where it does."""
+    given = cast('str | None', ctx.record.fact(WORD))
+    if given is None:
+        return 'no word is given'
+    if ctx.clock() - (at := dt.datetime.fromisoformat(given)) > WORD_LASTS:
+        return f'the word was given at {at:%Y-%m-%d %H:%M}Z, more than {WORD_LASTS} before now'
+    return None
+
+
+def _ask_the_word(ctx: Context) -> bool:
+    names = ', '.join(_display(node) for node in conventions.CLOUD_NODES)
+    got = ctx.answer(
+        f'Type `{GO}` to license the rest of the run, with no further question unless something fails: the '
+        f"applications stop, the instances {names} are terminated, the stacks' state is rewritten, and the cluster is "
+        'rebuilt from its last copies. Anything else licenses nothing:'
+    )
+    if got != GO:
+        return False
+    ctx.record.keep_fact(WORD, ctx.clock().isoformat())
+    return True
+
+
+#: The operator's word.
+GO = 'go'
 
 
 def _go(ctx: Context) -> Verdict:
+    """The opening: everything the operator gives, ahead of anything that stops."""
     for kind, _ in _baselines(ctx):
         ctx.note(kind.shown(baseline(ctx, kind)))
     if unwhole := unwhole_baselines(ctx):
@@ -815,14 +1000,63 @@ def _go(ctx: Context) -> Verdict:
             f'`drill rebuild {STEPS[0].key}` takes them again'
         )
         return NO_READING
-    if ctx.answer('Every baseline is whole. Type `go` to begin, anything else to stand down:') != 'go':
+    if not _ready_for_the_keys(ctx):
+        return NO_READING
+    if not _report_capacity(ctx):
+        _paste_capacity(ctx)
+    if (refusal := _capacity_refusal(ctx)) is not None:
+        ctx.note(f'the capacity reading does not pass: {refusal}; the run waits for another day')
+    if refusal is not None or not _ask_the_word(ctx):
         _stand_down(ctx)
         return FAIL
-    ctx.note(
-        'Start the peak recorder now, in a terminal of its own at the root of the checkout, and leave it running: '
-        f'`mise x uv -- uv run perf record {PEAKS}`'
-    )
     return PASS
+
+
+def at_start(ctx: Context) -> Verdict:
+    """What a run that goes on past the opening lacks of it, given ahead of its first part; a run still to come to the opening is given it there."""
+    if 'go' not in ctx.record.passed_parts(STEPS[0].key):
+        return PASS
+    if not _ready_for_the_keys(ctx):
+        return NO_READING
+    if 'stop' in ctx.record.passed_parts(LOSS):
+        # The word and the reading licensed the stop, and what they licensed runs on to the termination.
+        return PASS
+    # Whether the reading passes is judged where something stands on it.
+    if not _report_capacity(ctx) and _capacity_refusal(ctx) is not None:
+        _paste_capacity(ctx)
+    return _verdict(_word_refusal(ctx) is None or _ask_the_word(ctx))
+
+
+def keep_recorder(ctx: Context, step: str) -> None:
+    """The peak recorder, running from step 1 until step 9 imports what it recorded; one that ended is named and started again."""
+    if step in (STEPS[0].key, PASS_READINGS_KEY) or 'peaks' in ctx.record.passed_parts(STEP_9):
+        return
+    if (running := ctx.sitting.recorder) is not None:
+        if (how := running.ended()) is None:
+            return
+        ctx.note(f'the peak recorder ended by itself: {how}')
+    _start_recorder(ctx)
+
+
+def _start_recorder(ctx: Context) -> None:
+    """A recorder of this run's own, recorded so that a drill started after this one ends it where it outlives this one."""
+    if isinstance(left := ctx.record.fact(RECORDER), list):
+        pid, started = cast('list[Any]', left)
+        if stop_left(int(pid), str(started)):
+            ctx.note(f'stopped the peak recorder an earlier run left running, pid {pid}')
+        ctx.record.keep_fact(RECORDER, None)
+    argv = ['perf', 'record', str(PEAKS)]
+    ctx.note(f'starting the peak recorder beside the steps: {shlex.join(argv)}, which prints to {PEAKS_LOG}')
+    try:
+        ctx.sitting.recorder = ctx.sitting.background(
+            argv, env=ctx.session.environments.tool(), cwd=ctx.checkout, log=ctx.checkout / PEAKS_LOG
+        )
+    except OSError as exc:
+        ctx.sitting.recorder = None
+        ctx.note(f'the peak recorder did not start, and the run goes on without it: {exc}')
+        return
+    if (identity := ctx.sitting.recorder.identity()) is not None:
+        ctx.record.keep_fact(RECORDER, list(identity))
 
 
 # --------------------------------------------------------------------------
@@ -853,8 +1087,19 @@ def _day1(ctx: Context) -> Verdict:
     selected = _targets(ctx, scope.DAY1, 'the day-1 chain')
     if selected is None:
         return FAIL
-    targets = [f'--target={urn}' for urn in selected]
-    return _change_state(ctx, 'destroy', '--run-program', *targets)
+    command = ('destroy', '--run-program', *(f'--target={urn}' for urn in selected))
+    previewed = ctx.pulumi(PHYSICAL, *command, '--preview-only', '--json', quiet=True)
+    if not previewed.ok:
+        ctx.note(readings.failed(previewed, "the destroy's preview").why)
+        return NO_READING
+    if (plan := scope.planned(previewed.out)) is None:
+        ctx.note('what the preview printed is not a plan: nothing is run')
+        return NO_READING
+    if sorted(plan) != sorted(('delete', urn) for urn in selected):
+        ctx.note('\n'.join(f'{op} {urn}' for op, urn in plan) or '(nothing)')
+        ctx.note('the plan is not the delete of those resources and nothing else: nothing is run')
+        return FAIL
+    return _change_state(ctx, *command)
 
 
 def _unprotect(ctx: Context) -> Verdict:
@@ -888,22 +1133,6 @@ def _capacity_refusal(ctx: Context) -> str | None:
         return 'the availability domains of the instances are not read'
     kept = _recorded_capacity(ctx)
     return 'no reading is recorded' if kept is None else kept.refusal(ctx.clock(), required)
-
-
-def _fresh_capacity(ctx: Context) -> Verdict:
-    """A capacity reading the termination can stand on, taken again where the recorded one does not pass."""
-    if (refusal := _capacity_refusal(ctx)) is None:
-        return PASS
-    ctx.note(f'the recorded capacity reading is refused: {refusal}; a fresh one is taken')
-    _ = _take_capacity(ctx)
-    if (refusal := _capacity_refusal(ctx)) is not None:
-        ctx.note(f'nothing is terminated: {refusal}')
-        return FAIL
-    return PASS
-
-
-#: The operator's word for the applications' stop.
-STOP = 'stop'
 
 
 @dataclass(frozen=True)
@@ -959,13 +1188,15 @@ def _copies_stand(ctx: Context) -> bool:
 
 
 def _stop_applications(ctx: Context) -> Verdict:
+    """The applications stopped, under a word and a capacity reading that license the termination after it.
+
+    Both are judged here, where a refusal costs no outage.
+    """
     if _copies_stand(ctx):
         return PASS
-    got = ctx.answer(
-        'From here the applications are away until the chain of step 9 has brought them back, the login portal among '
-        f'them. Type `{STOP}` to stop them, anything else stops the step:'
-    )
-    if got != STOP:
+    _ = _report_capacity(ctx)
+    if (refusal := _word_refusal(ctx) or _capacity_refusal(ctx)) is not None:
+        ctx.note(f'nothing is stopped: {refusal}. `drill rebuild` asks for what it lacks as it starts')
         return FAIL
     _hold_stopped(ctx)
     return PASS
@@ -1072,16 +1303,12 @@ def _terminate(ctx: Context) -> Verdict:
     if not standing:
         ctx.note('every instance is terminated already')
         return PASS
-    names = [each.name for each in standing]
     ctx.note('\n'.join(f'{each.name} {each.ocid} {each.state}' for each in standing))
-    got = ctx.answer(f'From here the way is forward only. Type the names to terminate them: {" ".join(names)}')
-    if got is None or got.split() != names:
-        ctx.note('nothing is terminated')
-        return FAIL
-    # What licenses the termination is judged here, as it starts: a part that
-    # passed an hour ago, or a prompt left waiting, licenses nothing.
-    if (refusal := _capacity_refusal(ctx)) is not None:
-        ctx.note(f'nothing is terminated: {refusal}. `drill rebuild 3` takes a fresh reading')
+    # The word and a pasted reading were judged at the stop, which licensed
+    # this; what is judged again here is the cloud, where OCI makes the
+    # drill's own report.
+    if _report_capacity(ctx) and (refusal := _capacity_refusal(ctx)) is not None:
+        ctx.note(f'nothing is terminated: {refusal}')
         return FAIL
     if not _at_main(ctx):
         ctx.note('nothing is terminated')
@@ -1089,7 +1316,7 @@ def _terminate(ctx: Context) -> Verdict:
     if not _still_last(ctx):
         return FAIL
     ocids = [each.ocid for each in standing]
-    return _verdict(ctx.run(['credentials', 'derived', 'oci-physical', 'terminate', *ocids], mode=Mode.ATTACHED).ok)
+    return _verdict(ctx.run(['credentials', 'derived', 'oci-physical', 'terminate', *ocids], mode=Mode.SHOWN).ok)
 
 
 def _left(ctx: Context) -> Verdict:
@@ -1128,7 +1355,7 @@ def _refresh_loss(ctx: Context) -> Verdict:
     if selected is None:
         return FAIL
     targets = [f'--target={urn}' for urn in selected]
-    return _verdict(ctx.pulumi(PHYSICAL, 'refresh', '--run-program', *targets, mode=Mode.ATTACHED).ok)
+    return _verdict(ctx.pulumi(PHYSICAL, 'refresh', '--run-program', *targets, '--yes', mode=Mode.SHOWN).ok)
 
 
 def _loss_recorded(ctx: Context) -> Verdict:
@@ -1212,7 +1439,7 @@ def _rebuild(ctx: Context) -> Verdict:
     if beyond:
         ctx.note('the plan steps outside the scope: nothing is applied until it has been read')
         return FAIL
-    return _verdict(ctx.pulumi(PHYSICAL, 'up', '--diff', *replace, mode=Mode.ATTACHED).ok)
+    return _verdict(ctx.pulumi(PHYSICAL, 'up', '--diff', *replace, '--yes', mode=Mode.SHOWN).ok)
 
 
 #: What a system disk holds beside EPHEMERAL, in GiB: the image's boot
@@ -1220,33 +1447,45 @@ def _rebuild(ctx: Context) -> Verdict:
 #: does not boot from and makes STATE in the room it leaves, and EPHEMERAL
 #: gets none of it.
 BESIDE_EPHEMERAL_GIB = 4
+#: How far EPHEMERAL may read from that, in bytes: what the alignment of the
+#: partitions takes, and far less than two declared sizes are apart.
+EPHEMERAL_SLACK = 256 << 20
 
 
 def _ephemeral(ctx: Context) -> Verdict:
     worker = str(conventions.HOMELAB_NODE_IPV4)
-    done = ctx.talosctl('-n', worker, 'get', 'volumestatus', 'EPHEMERAL')
-    ctx.note(done.out.rstrip() or done.said)
-    expected = conventions.HOMELAB_DISK_GIB - BESIDE_EPHEMERAL_GIB
-    got = ctx.answer(
-        f'Does EPHEMERAL read about {expected * (1 << 30) / 1e9:.0f} GB, as `talosctl` prints {expected} GiB, '
-        'with no reboot of the worker? [y/N]'
-    )
-    return _verdict(done.ok and got is not None and got.strip().lower() in {'y', 'yes'})
+    done = ctx.talosctl('-n', worker, 'get', 'volumestatus', 'EPHEMERAL', '-o', 'json')
+    if (documents := _documents(ctx, done, "the worker's EPHEMERAL")) is None:
+        return NO_READING
+    sizes = [size for each in documents if isinstance(size := readings.specification(each).get('size'), int)]
+    if len(sizes) != 1:
+        ctx.note(f'EPHEMERAL: {len(sizes)} sizes read, not one')
+        return NO_READING
+    expected = (conventions.HOMELAB_DISK_GIB - BESIDE_EPHEMERAL_GIB) << 30
+    ctx.note(f'EPHEMERAL: {sizes[0] / (1 << 30):.2f} GiB; {expected / (1 << 30):.0f} GiB expected')
+    # For the reader of the transcript, beside the time of the domain's create above.
+    up = ctx.talosctl('-n', worker, 'read', '/proc/uptime')
+    ctx.note(f'the worker has been up for {up.out.split()[0]} s' if up.ok and up.out.split() else 'uptime not read')
+    return _verdict(abs(sizes[0] - expected) <= EPHEMERAL_SLACK)
 
 
 def _restart_recorder(ctx: Context) -> Verdict:
-    ctx.note(
-        'Stop the peak recorder with Ctrl-C and start it again with the same command, so that it reads the new '
-        f'nodes: `mise x uv -- uv run perf record {PEAKS}`'
-    )
-    return _verdict(ctx.answer('press Enter once it runs again') is not None)
+    """The peak recorder started anew, since it reads the control planes' addresses once, as it starts."""
+    ctx.sitting.end()
+    _start_recorder(ctx)
+    return PASS
 
 
 def _physical_converges(ctx: Context) -> Verdict:
-    # A further `up` reports no changes: it fails where it would make one.
-    if not ctx.pulumi(PHYSICAL, 'up', '--expect-no-changes', mode=Mode.ATTACHED).ok:
-        return FAIL
-    return _verdict(_preview(ctx, PHYSICAL))
+    # A preview and no `up`, which would apply an unexpected change ahead of refusing it.
+    if _preview(ctx, PHYSICAL):
+        return PASS
+    ctx.note(
+        f'`physical` plans a change after the rebuild: read it in {record.DIRECTORY}/step-6.log. Where it is the '
+        'stack converging and touches nothing outside the scope, apply it with `mise x uv -- uv run ci-stack '
+        'physical up`, and `drill rebuild 6` reads it again; anything else is a diff nobody expected'
+    )
+    return FAIL
 
 
 def _nothing_else_moved(ctx: Context) -> Verdict:
@@ -1463,39 +1702,46 @@ def _node_label(ctx: Context) -> Verdict:
 
 
 def _restore_key(ctx: Context) -> Verdict:
-    return _verdict(ctx.run(RESTORE, mode=Mode.ATTACHED).ok)
-
-
-#: The operator's answers to the carry's question.
-CARRIED, DECOMMISSIONED = 'carried', 'decommissioned'
+    if (vault := ctx.sitting.vault) is None:
+        ctx.note('the kit is not open in this run; `drill rebuild` opens it as it starts')
+        return NO_READING
+    ctx.note(f'`{" ".join(RESTORE)}`, over the kit opened as the run started')
+    restored = ctx.sitting.restore(vault)
+    ctx.note(f'generations written: {list(restored.write)}; keys retired: {list(restored.retire)}')
+    return PASS
 
 
 def _carry(ctx: Context) -> Verdict:
-    """The legacy sealing keys carried into the cluster, or the word that the cluster they come from is gone."""
-    got = ctx.answer(
-        "Until the legacy cluster's decommission, carry its sealing keys now with the commands of "
-        f'cluster/migration.md §1 item 5, then type `{CARRIED}`. Once the legacy cluster is gone, type '
-        f'`{DECOMMISSIONED}`:'
-    )
-    if got == DECOMMISSIONED:
+    """Each legacy sealing key that starts before generation 1 does, written into the cluster (cluster/migration.md §1 item 5)."""
+    if ctx.sitting.legacy == NO_LEGACY:
+        ctx.note('no sealing key is carried: the legacy cluster is named as gone')
         return PASS
-    if got != CARRIED:
-        return FAIL
-    # Names alone: the Secrets hold the private keys.
-    active = ctx.kubectl(
-        *('-n', conventions.SEALING_NAMESPACE, 'get', 'secrets', '-l', f'{sealing.KEY_LABEL}={sealing.ACTIVE}'),
-        *('-o', 'name'),
-    )
-    if not active.ok:
-        ctx.note(readings.failed(active, 'the list of the active sealing keys').why)
+    legacy, cluster = ctx.legacy_cluster().keys(), ctx.sealing_cluster(ctx.kubeconfig)
+    present = cluster.keys()
+    held = {key.name: key for key in present}
+    if (first := held.get(sealing.key_secret_name(1))) is None:
+        ctx.note('generation 1 of the sealing key is not in the cluster, so no legacy key is held to its start')
         return NO_READING
-    carried = [name for name in active.out.split() if sealing.generation_of(name.removeprefix('secret/')) is None]
-    ctx.note(f'active sealing keys that are no generation of the escrowed one: {", ".join(carried) or "none"}')
-    return _verdict(bool(carried))
+    starts = {key: sealing.not_before(key.certificate) for key in legacy if key.state == sealing.ACTIVE}
+    early = [key for key, start in starts.items() if start < sealing.not_before(first.certificate)]
+    missing = [key for key in early if key.name not in held]
+    for key in missing:
+        cluster.write(key.name, ctx.legacy_key(key))
+    for key, start in starts.items():
+        ctx.note(f'{"carried" if key in early else "left"} {record.stamp(start)} {key.name}')
+    if missing and cluster.controller_runs():
+        cluster.restart_controller()
+    if not early:
+        ctx.note(
+            f'no sealing key of the context {ctx.sitting.legacy} starts before generation 1. Either the context names '
+            'another cluster than the legacy one, the rebuilt one among them: `--legacy-context` names the right '
+            'one; or the legacy cluster holds no key any more: `--legacy-context none` says so'
+        )
+    return _verdict(bool(early))
 
 
 def _refresh_cluster_stacks(ctx: Context) -> Verdict:
-    refreshed = [ctx.pulumi(stack, 'refresh', mode=Mode.ATTACHED).ok for stack in (K8S_BASE, APPS)]
+    refreshed = [ctx.pulumi(stack, 'refresh', '--yes', mode=Mode.SHOWN).ok for stack in (K8S_BASE, APPS)]
     return _verdict(all(refreshed))
 
 
@@ -1524,7 +1770,7 @@ def _run_workflow(ctx: Context) -> Verdict:
 def _dispatch(ctx: Context) -> Verdict:
     # A dispatch starts step 9 over, on the run it creates.
     ctx.record.forget(STEP_9)
-    if not ctx.gh('workflow', 'enable', chain.WORKFLOW, '--repo', chain.REPOSITORY).ok:
+    if _enable(ctx):
         return FAIL
     return _run_workflow(ctx)
 
@@ -1791,8 +2037,26 @@ def _gate(ctx: Context) -> Verdict:
     proxy = ctx.kubectl('-n', 'kube-system', 'get', 'daemonset', 'kube-proxy')
     no_proxy = not proxy.ok and 'NotFound' in proxy.err
     ctx.note(f'every node Ready: {every}; no kube-proxy DaemonSet: {no_proxy}')
-    memory = ctx.answer("The homelab host's available memory, read on the host with the worker running:")
-    return _verdict(every and pressure and no_proxy and bool(memory and memory.strip()))
+    ctx.note(f"the homelab host's available memory, with the worker running: {_host_memory(ctx)}")
+    return _verdict(every and pressure and no_proxy)
+
+
+def _host_memory(ctx: Context) -> str:
+    """`MemAvailable` on the homelab host: read here where this machine holds the host's address, and over `ssh` elsewhere."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            # A socket binds to an address this machine holds, and to no other.
+            probe.bind((str(conventions.HOMELAB_HOST.v4), 0))
+            printed = Path('/proc/meminfo').read_text()
+        except OSError:
+            printed = ctx.run(
+                [
+                    *('ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10'),
+                    *(conventions.HOMELAB_HOST_NAME, 'cat', '/proc/meminfo'),
+                ]
+            ).out
+    found = re.search(r'^MemAvailable:\s+(\d+) kB$', printed, re.M)
+    return f'{int(found[1]) / (1 << 20):.1f} GiB' if found else 'not read from here'
 
 
 def _stores(ctx: Context) -> Verdict:
@@ -1856,13 +2120,24 @@ def _history(ctx: Context) -> Verdict:
 
 
 def _import_peaks(ctx: Context) -> Verdict:
-    _ = ctx.answer('Stop the peak recorder with Ctrl-C, then press Enter')
-    if ctx.run(['perf', 'import', str(PEAKS)], mode=Mode.SHOWN).ok:
+    ctx.sitting.end()
+    if not (recorded := ctx.checkout / PEAKS).exists() or not recorded.stat().st_size:
+        ctx.note(f'the recorder left nothing to import; {PEAKS_LOG} says why')
         return PASS
     ctx.note(
-        'the import refuses while vmagent holds what it queued; `drill rebuild` runs it again once that has drained'
+        'importing the recording, which is refused while vmagent holds what it queued for the stores; tried for '
+        f'{IMPORT_TRIES * IMPORT_PAUSE / 60:g} minutes at most'
     )
+    for tried in range(IMPORT_TRIES):
+        if tried:
+            ctx.pause(IMPORT_PAUSE)
+        if ctx.run(['perf', 'import', str(PEAKS)], mode=Mode.SHOWN).ok:
+            return PASS
     return FAIL
+
+
+#: How often the recording's import is tried, and how far apart in seconds.
+IMPORT_TRIES, IMPORT_PAUSE = 30, 60.0
 
 
 # --------------------------------------------------------------------------
@@ -1894,8 +2169,8 @@ def _enabled(ctx: Context) -> Verdict:
         return NO_READING
     rows = [cast('dict[str, Any]', row) for row in cast('list[object]', parsed) if isinstance(row, dict)]
     states = {str(row.get('path')).rsplit('/', 1)[-1]: str(row.get('state')) for row in rows}
-    ctx.note(f'{chain.WORKFLOW}: {states.get(chain.WORKFLOW)}')
-    return _verdict(states.get(chain.WORKFLOW) == 'active')
+    ctx.note('; '.join(f'{name}: {states.get(name)}' for name in FROZEN_WORKFLOWS))
+    return _verdict(all(states.get(name) == 'active' for name in FROZEN_WORKFLOWS))
 
 
 def _pressure_through(ctx: Context) -> Verdict:
@@ -1920,25 +2195,27 @@ def summary(ctx: Context) -> str:
 
 def _close(ctx: Context) -> Verdict:
     ctx.note(summary(ctx))
-    ctx.note(
-        "Still owed, and read after the record is gone: the history's backup job succeeding on its next run "
-        '(operations.md §6.2), with pass condition 5; and no node reporting DiskPressure before then, with pass '
-        'condition 3, which the drill read at the gate and at the end.'
-    )
-    got = ctx.answer(
-        'Post the summary and the transcripts on the issue, then type `delete` to delete the run directory:'
-    )
-    if got != 'delete':
-        return NO_READING
-    ctx.record.closed = True
-    shutil.rmtree(ctx.checkout / record.DIRECTORY)
-    ctx.say(f'deleted {record.DIRECTORY}')
+    owed = [
+        "the history's backup job succeeding on its next run (operations.md §6.2), with pass condition 5",
+        'no node reporting DiskPressure before then, with pass condition 3, which the drill read at the gate and now',
+        *cast('list[str]', ctx.record.fact(OWED) or []),
+    ]
+    ctx.note(f'Still owed: {"; ".join(owed)}.')
+    ctx.note(KEEP_THEN_DELETE)
     return PASS
 
+
+#: What ends a run, once every step has passed.
+KEEP_THEN_DELETE = (
+    'Post the summary and the transcripts on the issue that records the run, and then delete the record: '
+    f'`rm -r {record.DIRECTORY}`. The next rebuild starts once it is gone.'
+)
 
 #: Where the run after an actual loss is designed, which step 0 cannot take.
 LOSS_MODE = 'Aetf/kluster-ops#903'
 
+#: The step that gives the cluster its sealing keys.
+KEYS = '8'
 #: The step a dispatch starts over.
 STEP_9 = '9'
 
@@ -1956,10 +2233,9 @@ STEPS: tuple[Step, ...] = (
             Part('sealing', _serves_committed),
             Part('claims', _restores_itself),
             Part('declared', _declared),
-            Part('first copies', _first_copies),
-            Part('gateway-health', gateway_health),
-            Part('capacity', _capacity),
+            Part('gateway-health', _gateway_at_the_opening),
             Part('go', _go),
+            Part('first copies', _first_copies),
         ),
         on_stop=_still_frozen,
     ),
@@ -1979,12 +2255,11 @@ STEPS: tuple[Step, ...] = (
         LOSS,
         'the loss',
         (
-            Part('capacity', _fresh_capacity),
             Part('stop', _stop_applications),
             Part('last copies', _last_copies),
             Part('terminate', _terminate),
             Part('left', _left),
-            Part('gateway-health', gateway_health),
+            Part('gateway-health', _gateway_still_clean),
         ),
         on_stop=_still_frozen,
     ),
@@ -2014,7 +2289,7 @@ STEPS: tuple[Step, ...] = (
         ),
     ),
     Step(
-        '8',
+        KEYS,
         'the sealing keys, then `k8s-base` and `apps` from empty, by a dispatched chain',
         (
             Part('sealing', _restore_key),
@@ -2047,7 +2322,7 @@ PASS_READINGS = Step(
     PASS_READINGS_KEY,
     'the pass readings',
     (
-        Part('gateway-health', gateway_health),
+        Part('gateway-health', _gateway_still_clean),
         Part('physical', _physical_unchanged),
         Part('dns', _dns_unchanged),
         Part('scope', _scoped),

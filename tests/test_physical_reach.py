@@ -1,4 +1,4 @@
-"""What `physical` declares in the tenancy's root compartment, its key may create.
+"""What `physical` declares in the tenancy's root compartment, its key may create, and it holds no family beyond those and the capacity report's.
 
 The `physical` key administers its own compartment, and a resource OCI keeps
 in the root compartment — a compartment quota, a budget — is outside it, whatever
@@ -47,6 +47,15 @@ FAMILIES = {
     # https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/budgetsoverview.htm
     'oci:Budget/budget:Budget': 'usage-budgets',
 }
+
+#: The family of the capacity report, which the rebuild drill makes with this
+#: key and no program declares. "Details for the Core Services": of its
+#: verbs, `manage` alone carries a permission,
+#: `COMPUTE_CAPACITY_REPORT_CREATE`, and that permits
+#: `CreateComputeCapacityReport` and nothing else. OCI takes the tenancy's
+#: root as the report's compartment and no other.
+#: https://docs.oracle.com/en-us/iaas/Content/Identity/Reference/corepolicyreference.htm
+CAPACITY_REPORT = 'compute-capacity-reports'
 
 #: The verb every family is needed at. A stack creates, updates and deletes
 #: what it declares, and both pages above grant deletion at `manage` alone.
@@ -108,7 +117,9 @@ async def test_every_root_resource_the_program_declares_is_granted_to_its_key(se
 
 
 @pytest.mark.asyncio
-async def test_the_key_holds_nothing_in_the_tenancy_its_root_resources_do_not_need(setup: Installation) -> None:
-    needed = {(VERB, _family(typ)) for typ in await _root_types(setup)}
+async def test_the_key_holds_nothing_in_the_tenancy_beyond_its_root_resources_and_the_capacity_report(
+    setup: Installation,
+) -> None:
+    needed = {(VERB, _family(typ)) for typ in await _root_types(setup)} | {(VERB, CAPACITY_REPORT)}
 
     assert set(_tenancy_grants()) <= needed

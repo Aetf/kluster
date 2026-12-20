@@ -16,12 +16,14 @@ headings and `steps.STEPS` are one list, each heading naming its own
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import datetime as dt
 import itertools
 import json
 import os
 import re
+import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -41,7 +43,8 @@ from kluster.lib import workstation
 from kluster.lib.monitoring.vmsingle import vmsingle_workload
 from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
-from kluster.scripts.credentials import oci_recovery, sealing
+from kluster.scripts.credentials import escrow, oci_recovery, sealing
+from kluster.scripts.credentials.kdbx import KdbxStore
 from kluster.scripts.drill import capacity, chain, cli, readings, record, scope, steps, stores, tools
 from kluster.scripts.drill.readings import NoReading
 from kluster.scripts.drill.record import Verdict
@@ -110,6 +113,12 @@ def done(out: str = '', *, exit: int = 0, err: str = '') -> Completed:  # noqa: 
     return Completed((), exit, out, err)
 
 
+def _would_ask(argv: Sequence[str]) -> bool:
+    """Whether a `pulumi` started so confirms at its own prompt, which refuses where no terminal is attached."""
+    writes = argv[0] == 'pulumi' and {'up', 'destroy', 'refresh', 'unprotect'} & set(argv[1:3])
+    return bool(writes) and not {'--yes', '--preview-only'} & set(argv)
+
+
 @dataclass
 class Estate:
     """Every tool a step starts, answering by the words of its command line; the last rule given wins."""
@@ -125,6 +134,8 @@ class Estate:
     ) -> Completed:
         del cwd
         self.calls.append(Call(tuple(argv), mode, dict(env), stdin))
+        if _would_ask(argv) and mode is not Mode.ATTACHED:
+            return Completed(tuple(argv), 255, '', 'error: --yes must be passed in to proceed in non-interactive mode')
         for needle, reply in self.rules:
             if _holds(argv, needle):
                 got = reply(tuple(argv)) if callable(reply) else reply
@@ -222,6 +233,7 @@ class State:
         stand.answer('pulumi', 'stack', 'export', reply=lambda argv: _exported(self.resources, argv))
         stand.answer('pulumi', 'stack', 'import', reply=self._imported)
         stand.answer('pulumi', 'destroy', reply=self.destroyed)
+        stand.answer('pulumi', 'destroy', '--preview-only', '--json', reply=self._planned_destroy)
         stand.answer('pulumi', 'state', 'unprotect', reply=self._unprotected)
         stand.answer('pulumi', 'preview', '--json', '--stack', steps.PHYSICAL, reply=self._planned)
         stand.answer('pulumi', 'up', '--diff', '--stack', steps.PHYSICAL, reply=self.upped)
@@ -235,6 +247,19 @@ class State:
     def _planned(self, argv: tuple[str, ...]) -> Completed:
         replaced = [word.removeprefix('--replace=') for word in argv if word.startswith('--replace=')]
         return self._refused(argv) or done(json.dumps({'steps': [{'op': 'replace', 'urn': urn} for urn in replaced]}))
+
+    def _planned_destroy(self, argv: tuple[str, ...]) -> Completed:
+        targets = {word.removeprefix('--target=') for word in argv}
+        return done(
+            json.dumps(
+                {
+                    'steps': [
+                        {'op': 'delete' if each['urn'] in targets else 'same', 'urn': each['urn']}
+                        for each in self.resources
+                    ]
+                }
+            )
+        )
 
     def upped(self, argv: tuple[str, ...]) -> Completed:
         """Each replacement made, and the disks protected again as the program declares them."""
@@ -286,9 +311,16 @@ class Cloud:
 
     states: dict[str, str] = field(default_factory=lambda: {f'ocid1.instance.{name}': 'RUNNING' for name in INSTANCES})
 
+    #: What OCI answers the drill's own capacity report.
+    capacity: Completed = field(default_factory=lambda: done('\n'.join(f'{each} AVAILABLE null' for each in DOMAINS)))
+
+    def refuses_the_report(self) -> None:
+        self.capacity = done(exit=1, err='HTTP 404 NotAuthorizedOrNotFound')
+
     def install(self, stand: Estate) -> None:
         stand.answer('credentials', 'derived', 'oci-physical', 'read', reply=self._read)
         stand.answer('credentials', 'derived', 'oci-physical', 'terminate', reply=self.terminated)
+        stand.answer('credentials', 'derived', 'oci-physical', 'capacity', reply=lambda _: self.capacity)
 
     def _read(self, argv: tuple[str, ...]) -> Completed:
         others = {
@@ -626,16 +658,34 @@ FAILED = [{'type': 'FailureTarget', 'status': 'True'}, {'type': 'Failed', 'statu
 
 
 def operator(**extra: list[str]) -> Operator:
-    """The operator of a deliberate run: a capacity reading in which every AD passes, and the go."""
-    return Operator(
-        {
-            'paste its lines': [f'{DOMAINS[0]} AVAILABLE null', *(f'{each} AVAILABLE 3' for each in DOMAINS[1:]), ''],
-            f'Type `{steps.STOP}`': [steps.STOP],
-            'Type `go`': ['go'],
-            'Type the names': [' '.join(INSTANCES)],
-            **extra,
-        }
-    )
+    """The operator of a deliberate run: the one word."""
+    return Operator({f'Type `{steps.GO}`': [steps.GO], **extra})
+
+
+#: A paste in which every AD passes.
+PASTED = [f'{DOMAINS[0]} AVAILABLE null', *(f'{each} AVAILABLE 3' for each in DOMAINS[1:]), '']
+
+#: The kit's master password, and the recovery key the kit holds.
+PASSWORD = 'correct horse battery staple'
+RECOVERY = 'AGE-SECRET-KEY-OF-THE-CASE'
+
+
+@dataclass
+class Recorder:
+    """A peak recorder: running until it is stopped, or from the start ended as `how` says."""
+
+    how: str | None
+    estate: Estate
+    stopped_after: int | None = None
+
+    def ended(self) -> str | None:
+        return self.how
+
+    def stop(self) -> None:
+        self.stopped_after = len(self.estate.calls)
+
+    def identity(self) -> tuple[int, str] | None:
+        return None
 
 
 @dataclass
@@ -648,7 +698,18 @@ class Drill:
     stores: Stores
     state: State
     cloud: Cloud
+    kit: KdbxStore
     said: list[str] = field(default_factory=list[str])
+    #: What is typed at each prompt for the kit's password in turn, `PASSWORD`
+    #: once these run out, and how many commands had run at each prompt.
+    typed: list[str] = field(default_factory=list[str])
+    prompts: list[int] = field(default_factory=list[int])
+    restored: list[escrow.Vault] = field(default_factory=list[escrow.Vault])
+    recorders: list[Recorder] = field(default_factory=list[Recorder])
+    #: How each recorder started from now on ends by itself, or None.
+    dies: str | None = None
+    #: What the drill's clock reads.
+    now: dt.datetime = NOW
 
     @property
     def directory(self) -> Path:
@@ -657,8 +718,21 @@ class Drill:
     def record(self) -> record.Record:
         return record.Record.open(self.directory)
 
+    def password(self, _prompt: str) -> str:
+        self.prompts.append(len(self.stand.calls))
+        return self.typed.pop(0) if self.typed else PASSWORD
+
+    def _restore(self, vault: escrow.Vault) -> sealing.Restore:
+        self.restored.append(vault)
+        return sealing.Restore(write=(1,), retire=())
+
+    def _background(self, argv: Sequence[str], **_: object) -> tools.Background:
+        assert tuple(argv) == ('perf', 'record', str(steps.PEAKS))
+        self.recorders.append(Recorder(self.dies, self.stand))
+        return cast('tools.Background', self.recorders[-1])
+
     def configure(self, context: steps.Context) -> None:
-        context.clock = lambda: NOW
+        context.clock = lambda: self.now
         context.pause = lambda _: None
         context.kubeconfig = self.checkout / 'home' / 'kubeconfig'
         context.talosconfig = self.checkout / 'home' / 'talosconfig'
@@ -671,6 +745,7 @@ class Drill:
         *,
         require_main: Callable[[Path], None] = lambda _: None,
         base: dict[str, str] = BASE,
+        legacy: str = steps.LEGACY_CONTEXT,
     ) -> int:
         return cli.rebuild(
             self.checkout,
@@ -683,13 +758,25 @@ class Drill:
             physical=lambda: 'physicals-own-passphrase',
             require_main=require_main,
             configure=self.configure,
+            sitting=steps.Sitting(
+                legacy=legacy,
+                # A kit nobody has opened, as each process finds it.
+                kit=lambda: KdbxStore(path=self.kit.path),
+                restore=self._restore,
+                background=self._background,
+            ),
         )
 
     def passed(self, *keys: str, parts: dict[str, Sequence[str]] | None = None) -> None:
-        """Record `keys` as passed, and `parts` of a step as passed within it."""
+        """Record `keys` as passed with every part of theirs, the word with step 0, and `parts` of a step as passed within it."""
         kept = self.record()
         for key in keys:
             kept.started(key, NOW)
+            for step in steps.STEPS:
+                for part in step.parts if step.key == key else ():
+                    kept.part_passed(key, part.name)
+            if key == '0':
+                kept.keep_fact(steps.WORD, NOW.isoformat())
             kept.ended(key, Verdict.PASS, NOW)
         for key, names in (parts or {}).items():
             for name in names:
@@ -703,7 +790,7 @@ class Drill:
 
 
 @pytest.fixture
-def drill(tmp_path: Path) -> Drill:
+def drill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Drill:
     checkout = tmp_path / 'kluster'
     checkout.mkdir()
     _ = (checkout / 'Pulumi.yaml').write_text((ROOT / 'Pulumi.yaml').read_text())
@@ -713,7 +800,44 @@ def drill(tmp_path: Path) -> Drill:
     state, cloud = State(checkout), Cloud()
     state.install(stand)
     cloud.install(stand)
-    return Drill(checkout=checkout, stand=stand, person=operator(), stores=held, state=state, cloud=cloud)
+    kit = KdbxStore.create(tmp_path / 'kit.kdbx', PASSWORD)
+    kit.put(escrow.RECOVERY_ENTRY, '', RECOVERY)
+    drill = Drill(checkout=checkout, stand=stand, person=operator(), stores=held, state=state, cloud=cloud, kit=kit)
+    monkeypatch.setattr('getpass.getpass', drill.password)
+    _legacy_keys(drill, {'sealed-secrets-old': CARRIED_KEY})
+    return drill
+
+
+#: When the rebuilt cluster's generation 1 starts, a legacy key that starts ahead of it, and one that starts after.
+FIRST_START = dt.datetime(2026, 9, 15, tzinfo=dt.UTC)
+with pytest.MonkeyPatch.context() as _patch:
+    # A key of the shape the controller draws, at a size that costs no time.
+    _patch.setattr(sealing, 'KEY_SIZE', 2048)
+    GENERATION_1, CARRIED_KEY, LEFT_KEY = (
+        sealing.SealingKey.parse(sealing.draw_key(now=FIRST_START + dt.timedelta(days=days))) for days in (0, -30, 30)
+    )
+
+
+def _encoded(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
+def _key_rows(keys: Mapping[str, sealing.SealingKey]) -> str:
+    return ''.join(f'{name} {sealing.ACTIVE} {_encoded(key.certificate)}\n' for name, key in keys.items())
+
+
+def _legacy_keys(drill: Drill, keys: Mapping[str, sealing.SealingKey]) -> None:
+    """The rebuilt cluster with its generation 1, and the legacy cluster with `keys`."""
+    stand = drill.stand
+    stand.answer(
+        'kubectl', 'get', 'secrets', '--selector', reply=done(_key_rows({sealing.key_secret_name(1): GENERATION_1}))
+    )
+    stand.answer('kubectl', 'apply', '--server-side', reply=done())
+    stand.answer('kubectl', 'get', 'deployment', conventions.SEALING_CONTROLLER, '--ignore-not-found', reply=done())
+    legacy = ('kubectl', '--context', steps.LEGACY_CONTEXT, 'get')
+    stand.answer(*legacy, 'secrets', '--selector', reply=done(_key_rows(keys)))
+    for name, key in keys.items():
+        stand.answer(*legacy, 'secret', name, reply=done(_encoded(key.key)))
 
 
 def _whole_baselines(drill: Drill) -> None:
@@ -892,7 +1016,7 @@ def test_the_go_is_refused_over_each_kind_of_reading_that_is_not_whole(drill: Dr
 
 def test_a_baseline_not_whole_refuses_the_go_however_the_step_resumes(drill: Drill) -> None:
     """The go reads the kept baselines itself, so a resume that skips the readings meets the same refusal."""
-    drill.passed(parts={'0': [part.name for part in steps.STEPS[0].parts if part.name != 'go']})
+    drill.passed(parts={'0': [part.name for part in steps.STEPS[0].parts if part.name not in ('go', 'first copies')]})
     _whole_baselines(drill)
     drill.kept(readings.OUTSIDE, NoReading('the export of physical with its secrets failed'))
 
@@ -903,18 +1027,84 @@ def test_a_baseline_not_whole_refuses_the_go_however_the_step_resumes(drill: Dri
 
 
 def test_a_capacity_reading_that_does_not_pass_stands_the_run_down(drill: Drill) -> None:
-    drill.person.answers['paste its lines'] = [
-        f'{DOMAINS[0]} OUT_OF_HOST_CAPACITY 0',
-        *(f'{each} AVAILABLE 3' for each in DOMAINS[1:]),
-        '',
-    ]
+    drill.cloud.capacity = done(
+        '\n'.join([f'{DOMAINS[0]} OUT_OF_HOST_CAPACITY 0', *(f'{each} AVAILABLE 3' for each in DOMAINS[1:])])
+    )
 
     assert drill.run('0') == cli.STOPPED
 
+    assert drill.person.asked == []
     assert drill.stand.ran('gh', 'workflow', 'enable', chain.WORKFLOW)
     suspended = [call.argv[-1] for call in drill.stand.ran('kubectl', 'patch', 'cronjob')]
     assert suspended.count('{"spec":{"suspend":false}}') == len(schedule.METRICS_BACKUPS)
     assert drill.record().passed_parts('0') == (), 'a run that stood down resumes at the freeze'
+
+
+def test_a_capacity_report_oci_refuses_is_pasted_once_at_the_opening_and_stands_to_the_termination(
+    drill: Drill,
+) -> None:
+    drill.cloud.refuses_the_report()
+    _by_hand(drill, 'paste its lines', *PASTED)
+
+    _ = drill.run()
+
+    assert drill.record().verdict('3') is Verdict.PASS
+    opening = [f'Type `{steps.GO}`' in question for question in drill.person.asked]
+    assert opening == [*(False for _ in PASTED), True]
+
+
+def test_everything_the_operator_gives_is_given_once_and_ahead_of_any_stop(drill: Drill) -> None:
+    drill.typed = ['mistyped']
+    scaled: list[int] = []
+    drill.stand.answer(
+        'kubectl',
+        'scale',
+        reply=lambda argv: scaled.append(len(drill.stand.calls)) or drill.stores.scaled(argv),
+    )
+
+    _ = drill.run()
+
+    assert drill.record().verdict('3') is Verdict.PASS
+    assert [f'Type `{steps.GO}`' in question for question in drill.person.asked] == [True]
+    assert len(drill.prompts) == 2
+    assert max(drill.prompts) < min(scaled)
+
+
+def test_the_kits_password_reaches_the_restore_and_nothing_the_run_starts_or_writes(drill: Drill) -> None:
+    _step_8_estate(drill)
+
+    assert drill.run('8') == cli.DONE
+
+    assert [vault.identity for vault in drill.restored] == [RECOVERY]
+    reached = [drill.transcripts(), *drill.said, *(repr(call) for call in drill.stand.calls)]
+    assert not any(secret in text for text in reached for secret in (PASSWORD, RECOVERY))
+
+
+def test_a_run_stood_down_is_licensed_by_no_earlier_word(drill: Drill) -> None:
+    _before_the_loss(drill)
+    drill.stores.fails.add('web/files')
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+    assert drill.run('3') == cli.STOPPED
+    drill.stores.fails.clear()
+    stopped = len(drill.stand.ran('kubectl', 'scale'))
+
+    assert drill.run() == cli.STOPPED
+
+    assert f'Type `{steps.GO}`' in drill.person.asked[-1]
+    assert len(drill.stand.ran('kubectl', 'scale')) == stopped
+    assert not _terminated(drill)
+
+
+@pytest.mark.parametrize(('hours', 'asks'), [(5, False), (25, True)])
+def test_a_word_is_asked_for_again_once_it_is_a_day_old(drill: Drill, hours: int, asks: bool) -> None:
+    _instances(drill)
+    drill.record().keep_fact(steps.WORD, (NOW - dt.timedelta(hours=hours)).isoformat())
+    drill.person.answers.clear()
+
+    assert drill.run('3') == (cli.STOPPED if asks else cli.DONE)
+
+    assert any(f'Type `{steps.GO}`' in question for question in drill.person.asked) is asks
+    assert _terminated(drill) is not asks
 
 
 # --------------------------------------------------------------------------
@@ -1123,16 +1313,6 @@ def test_a_reading_that_passes_over_a_store_stops_the_rebuild_in_step_0(drill: D
     assert drill.run('0') == exit_status
 
 
-def test_a_stop_that_is_not_given_stops_nothing(drill: Drill) -> None:
-    _before_the_loss(drill)
-    _by_hand(drill, f'Type `{steps.STOP}`', '')
-
-    assert drill.run('3') == cli.STOPPED
-
-    assert drill.stand.ran('kubectl', 'scale') == []
-    assert _offered(drill)
-
-
 def test_an_application_stopped_as_the_run_is_killed_has_its_count_back_at_the_stand_down(drill: Drill) -> None:
     _before_the_loss(drill)
 
@@ -1163,7 +1343,7 @@ def test_a_stand_down_cut_short_is_offered_again(drill: Drill) -> None:
 
     assert drill.run('0') == cli.STOPPED
 
-    assert len(drill.stand.ran('gh', 'workflow', 'enable')) == 2
+    assert len(drill.stand.ran('gh', 'workflow', 'enable', chain.WORKFLOW)) == 2
     assert not drill.record().fact(steps.DISABLED)
     assert not drill.record().fact(steps.SUSPENDED)
 
@@ -1171,10 +1351,9 @@ def test_a_stand_down_cut_short_is_offered_again(drill: Drill) -> None:
 def test_a_step_0_run_again_gives_the_applications_back_before_it_reads_them(drill: Drill) -> None:
     """The counts survive a stand-down that did not take: the previews plan none, and the stop records them afresh."""
     _before_the_loss(drill)
-    _by_hand(drill, 'Type the names', '')
     _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
     drill.stand.answer('kubectl', 'scale', '--replicas=2', reply=done(exit=1, err='connection refused'))
-    assert drill.run('3') == cli.STOPPED
+    assert drill.run('3', require_main=_left_main_at_the_termination()) == cli.STOPPED
     assert drill.stores.count(WEB) == 0
     drill.stand.answer('kubectl', 'scale', '--replicas=2', reply=drill.stores.scaled)
     drill.person.answers.update(operator().answers)
@@ -1229,10 +1408,7 @@ def test_nothing_is_terminated_over_copies_that_may_not_be_the_last_and_the_next
     drill: Drill, case: str
 ) -> None:
     _before_the_loss(drill)
-    names = ' '.join(INSTANCES)
-    _by_hand(drill, 'Type the names', '', names, names)
-    _by_hand(drill, f'Type `{steps.STOP}`', steps.STOP, steps.STOP)
-    assert drill.run('3') == cli.STOPPED
+    assert drill.run('3', require_main=_left_main_at_the_termination()) == cli.STOPPED
     NOT_THE_LAST[case](drill)
 
     assert drill.run() == cli.STOPPED
@@ -1247,6 +1423,17 @@ def test_nothing_is_terminated_over_copies_that_may_not_be_the_last_and_the_next
     assert len(drill.stores.writing['web/files']) == copies + 1
 
 
+def _left_main_at_the_termination() -> Callable[[Path], None]:
+    """A working copy that leaves `main` between the step's start and its termination."""
+    checks = itertools.count()
+
+    def moved(_: Path) -> None:
+        if next(checks):
+            raise manual_run.CheckRefused("the forge's main moved")
+
+    return moved
+
+
 def _changed_by_somebody(drill: Drill) -> None:
     drill.state.resources = drill.state.resources[1:]
 
@@ -1256,7 +1443,7 @@ def test_a_run_stood_down_after_steps_1_and_2_leaves_the_state_as_it_found_it_an
     kept = drill.checkout / steps.STATE_KEPT
     assert kept.stat().st_mode & 0o777 == 0o600
     assert SECRET not in kept.read_text()
-    _by_hand(drill, f'Type `{steps.STOP}`', '')
+    drill.stores.fails.add('web/files')
     _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
 
     assert drill.run('3') == cli.STOPPED
@@ -1267,6 +1454,7 @@ def test_a_run_stood_down_after_steps_1_and_2_leaves_the_state_as_it_found_it_an
     (imported,) = [index for index, argv in enumerate(calls) if 'import' in argv]
     assert not any('enable' in argv for argv in calls[:imported])
     assert any('enable' in argv for argv in calls[imported:])
+    drill.stores.fails.clear()
     drill.person.answers.update(operator().answers)
     assert drill.run('0') == cli.DONE
 
@@ -1278,7 +1466,7 @@ def test_a_destroy_that_stopped_half_way_is_put_back_from_before_its_first_run(d
         _ = drill.state.destroyed(argv[:-5])
         return done(exit=1, err='a node did not answer')
 
-    drill.stand.answer('pulumi', 'destroy', reply=half)
+    drill.stand.answer('pulumi', 'destroy', '--yes', reply=half)
     assert drill.run('1') == cli.STOPPED
     assert drill.state.resources != _resources()
     _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
@@ -1292,7 +1480,7 @@ def test_a_state_somebody_else_has_changed_is_not_taken_back(drill: Drill) -> No
     _before_the_loss(drill)
     _changed_by_somebody(drill)
     left = list(drill.state.resources)
-    _by_hand(drill, f'Type `{steps.STOP}`', '')
+    drill.stores.fails.add('web/files')
     _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
 
     assert drill.run('3') == cli.STOPPED
@@ -1326,8 +1514,6 @@ def _ask_to_terminate(drill: Drill, *, ended: int, state: str = 'TERMINATED') ->
     drill.stand.answer('credentials', 'derived', 'oci-physical', 'terminate', reply=refused)
     assert drill.run('3') == cli.STOPPED
     drill.cloud.install(drill.stand)
-    left = INSTANCES[ended:] if state == 'TERMINATED' else INSTANCES
-    drill.person.answers['Type the names'] = [' '.join(left)]
 
 
 def _cluster_away(drill: Drill) -> None:
@@ -1346,7 +1532,6 @@ def test_a_cluster_that_does_not_answer_is_not_gone_while_its_instances_run(dril
     asked = len(drill.stand.ran('credentials', 'derived', 'oci-physical', 'terminate'))
     drill.stores.start(WEB)
     _cluster_away(drill)
-    _by_hand(drill, f'Type `{steps.STOP}`', steps.STOP)
 
     assert drill.run(step) == cli.STOPPED
 
@@ -1427,7 +1612,6 @@ def test_an_instance_that_ended_ahead_of_the_last_copies_stops_the_step_and_leav
     """A node lost on its own while the run stood between steps: no copy can be taken of a claim that was on it."""
     _before_the_loss(drill)
     _ = drill.cloud.terminated(tuple(drill.cloud.states)[:ended])
-    _by_hand(drill, 'Type the names', ' '.join(INSTANCES[ended:]))
 
     assert drill.run('3') == cli.STOPPED
 
@@ -1438,8 +1622,7 @@ def test_an_instance_that_ended_ahead_of_the_last_copies_stops_the_step_and_leav
 
 def test_a_resume_refused_from_behind_main_offers_the_stand_down(drill: Drill) -> None:
     _before_the_loss(drill)
-    _by_hand(drill, 'Type the names', '')
-    assert drill.run('3') == cli.STOPPED
+    assert drill.run('3', require_main=_left_main_at_the_termination()) == cli.STOPPED
     _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
 
     def moved(_: Path) -> None:
@@ -1505,32 +1688,34 @@ def _reading(at: dt.datetime, *, failing: str | None = None, leaving_out: str | 
 
 
 def _instances(drill: Drill) -> None:
-    """Steps 0 to 2 passed, and the capacity reading of the hour."""
+    """Steps 0 to 2 passed, the word and a capacity reading given at the opening, and OCI refusing a report of the drill's own."""
     drill.passed('0', '1', '2')
+    drill.cloud.refuses_the_report()
     drill.record().keep_fact(steps.CLAIMS, ['web/files', 'ledger/uploads'])
     drill.record().keep_fact(steps.DATABASES, ['ledger/db'])
-    drill.record().keep_fact('capacity', _reading(NOW))
+    drill.record().keep_fact(steps.CAPACITY, _reading(NOW))
 
 
 def test_step_3_is_refused_over_a_capacity_reading_in_which_an_ad_fails(drill: Drill) -> None:
     _instances(drill)
-    drill.record().keep_fact('capacity', _reading(NOW, failing=DOMAINS[1]))
+    drill.record().keep_fact(steps.CAPACITY, _reading(NOW, failing=DOMAINS[1]))
     drill.person.answers['paste its lines'] = [f'{DOMAINS[1]} OUT_OF_HOST_CAPACITY 0', '']
 
     assert drill.run('3') == cli.STOPPED
 
-    assert drill.stand.ran('credentials') == []
+    assert drill.stand.ran('kubectl', 'scale') == []
+    assert not _terminated(drill)
 
 
 def test_a_capacity_reading_that_leaves_out_an_instances_domain_is_refused(drill: Drill) -> None:
     _instances(drill)
-    drill.record().keep_fact('capacity', _reading(NOW, leaving_out=DOMAINS[2]))
+    drill.record().keep_fact(steps.CAPACITY, _reading(NOW, leaving_out=DOMAINS[2]))
     drill.person.answers['paste its lines'] = [f'{each} AVAILABLE null' for each in DOMAINS[:2]] + ['']
-    drill.person.answers['Type the names'] = [' '.join(INSTANCES)]
 
     assert drill.run('3') == cli.STOPPED
 
-    assert drill.stand.ran('credentials') == []
+    assert drill.stand.ran('kubectl', 'scale') == []
+    assert not _terminated(drill)
     assert any(DOMAINS[2] in line for line in drill.said)
 
 
@@ -1541,32 +1726,58 @@ def test_a_capacity_paste_naming_a_domain_twice_is_not_read() -> None:
 
 def test_step_3_is_refused_over_a_capacity_reading_that_is_stale(drill: Drill) -> None:
     _instances(drill)
-    drill.record().keep_fact('capacity', _reading(NOW - dt.timedelta(hours=2)))
+    drill.record().keep_fact(steps.CAPACITY, _reading(NOW - dt.timedelta(hours=3)))
     drill.person.answers['paste its lines'] = ['']
-    drill.person.answers['Type the names'] = [' '.join(INSTANCES)]
 
     assert drill.run('3') == cli.STOPPED
 
-    assert drill.stand.ran('credentials') == []
+    assert drill.stand.ran('kubectl', 'scale') == []
+    assert not _terminated(drill)
     assert drill.record().verdict('3') is Verdict.FAIL
 
 
-def test_a_resume_hours_after_the_capacity_part_passed_terminates_nothing(drill: Drill) -> None:
-    """The termination is licensed as it starts, not by the part that passed when the reading was fresh."""
+def test_a_resume_over_a_reading_hours_old_stops_nothing(drill: Drill) -> None:
     _instances(drill)
-    drill.record().part_passed('3', 'capacity')
-    drill.record().keep_fact('capacity', _reading(NOW - dt.timedelta(hours=5)))
-    drill.person.answers['Type the names'] = [' '.join(INSTANCES)]
+    drill.record().keep_fact(steps.CAPACITY, _reading(NOW - dt.timedelta(hours=5)))
 
     assert drill.run() == cli.STOPPED
 
-    assert any('Type the names' in question for question in drill.person.asked)
-    assert drill.stand.ran('credentials', 'derived', 'oci-physical', 'terminate') == []
+    assert drill.record().passed_parts('3') == ()
+    assert drill.stand.ran('kubectl', 'scale') == []
+
+
+def test_a_word_and_a_paste_that_lapse_after_the_stop_still_license_the_termination(drill: Drill) -> None:
+    """What licensed the stop runs on to the termination, the last copies between them taking however long they take."""
+    _instances(drill)
+
+    def later(argv: tuple[str, ...]) -> Completed:
+        drill.now = NOW + steps.WORD_LASTS + capacity.FRESH
+        return drill.stores.scaled(argv)
+
+    drill.stand.answer('kubectl', 'scale', reply=later)
+
+    assert drill.run('3') == cli.DONE
+
+    assert _terminated(drill)
+
+
+def test_the_termination_is_judged_on_a_report_made_as_it_starts(drill: Drill) -> None:
+    """A passing reading from the step's start does not outweigh what OCI answers ahead of the termination."""
+    _instances(drill)
+    answers = iter(['AVAILABLE', 'AVAILABLE', 'OUT_OF_HOST_CAPACITY'])
+    drill.stand.answer(
+        *('credentials', 'derived', 'oci-physical', 'capacity'),
+        reply=lambda _: done('\n'.join(f'{each} {status} null' for status in [next(answers)] for each in DOMAINS)),
+    )
+
+    assert drill.run('3') == cli.STOPPED
+
+    assert drill.record().passed_parts('3')[-1] == 'last copies'
+    assert not _terminated(drill)
 
 
 def test_the_termination_is_refused_from_a_working_copy_that_left_main_during_the_step(drill: Drill) -> None:
     _instances(drill)
-    drill.person.answers['Type the names'] = [' '.join(INSTANCES)]
     checks: list[Path] = []
 
     def moved(checkout: Path) -> None:
@@ -1582,24 +1793,34 @@ def test_the_termination_is_refused_from_a_working_copy_that_left_main_during_th
 
 def test_a_whole_step_3_terminates_and_reads_the_loss(drill: Drill) -> None:
     _instances(drill)
-    drill.person.answers['Type the names'] = [' '.join(INSTANCES)]
 
     assert drill.run('3') == cli.DONE
 
     assert drill.stand.ran('credentials', 'derived', 'oci-physical', 'read', VIP_OCID, VOLUME_OCID)
 
 
-def test_step_3_terminates_only_the_instances_confirmed_by_name(drill: Drill) -> None:
-    _instances(drill)
-    drill.person.answers['Type the names'] = [' '.join(INSTANCES[:2]), ' '.join(INSTANCES)]
+def test_a_destroy_whose_plan_is_more_than_the_day_1_chain_is_not_made(drill: Drill) -> None:
+    assert drill.run('0') == cli.DONE
+    day1 = [each['urn'] for each in drill.state.resources if scope.DAY1.of([each['urn']])]
+    plan = [{'op': 'delete', 'urn': urn} for urn in (*day1, SYSTEM_DISK_URN)]
+    drill.stand.answer('pulumi', 'destroy', '--preview-only', reply=done(json.dumps({'steps': plan})))
 
-    assert drill.run('3') == cli.STOPPED
-    assert drill.stand.ran('credentials', 'terminate') == []
+    assert drill.run('1') == cli.STOPPED
+
+    assert drill.stand.ran('pulumi', 'destroy', '--yes') == []
+
+
+def test_a_gateway_that_cannot_be_read_after_the_loss_is_owed_and_holds_nothing_up(drill: Drill) -> None:
+    _instances(drill)
+    drill.stand.answer('ssh', reply=done(exit=255, err='connection timed out'))
+
+    assert drill.run('3') == cli.DONE
+    drill.passed('4', '5', '6', '7', '8', '9')
     _ = drill.run()
 
-    (terminated,) = drill.stand.ran('credentials', 'derived', 'oci-physical', 'terminate')
-    assert terminated.argv[-3:] == tuple(f'ocid1.instance.{name}' for name in INSTANCES)
-    assert terminated.mode is Mode.ATTACHED
+    assert not any('gateway-health' in question for question in drill.person.asked)
+    assert '-- physical' in drill.said, 'the pass readings stopped at the gateway'
+    assert drill.record().fact(steps.OWED)
 
 
 def test_a_target_list_off_its_count_runs_nothing(drill: Drill) -> None:
@@ -1627,6 +1848,26 @@ def test_a_plan_stepping_outside_the_scope_is_not_applied(drill: Drill) -> None:
     assert drill.record().fact('scope checks') == [[beyond]]
 
 
+def _ephemeral_reads(drill: Drill, gib: float) -> None:
+    """The worker's EPHEMERAL at `gib` less the nine MiB that alignment takes."""
+    size = int(gib * (1 << 30)) - (9 << 20)
+    drill.stand.answer('talosctl', 'get', 'volumestatus', reply=done(json.dumps({'spec': {'size': size}})))
+
+
+@pytest.mark.parametrize(
+    ('gib', 'verdict'),
+    [(conventions.HOMELAB_DISK_GIB - 4, Verdict.PASS), (conventions.HOMELAB_DISK_GIB - 5, Verdict.FAIL)],
+    ids=['the declared disk', 'a smaller one'],
+)
+def test_the_workers_ephemeral_is_held_to_the_declared_disk(drill: Drill, gib: int, verdict: Verdict) -> None:
+    drill.passed('0', '1', '2', '3', '4', parts={'5': ['rebuild']})
+    _ephemeral_reads(drill, gib)
+
+    _ = drill.run()
+
+    assert drill.record().verdict('5') is verdict
+
+
 @pytest.mark.parametrize(
     ('remade', 'left'),
     [
@@ -1651,8 +1892,7 @@ def test_step_5_run_again_after_an_up_that_failed_replaces_only_what_is_left(
     drill.stand.answer('pulumi', 'up', '--diff', '--stack', steps.PHYSICAL, reply=refused)
     assert drill.run() == cli.STOPPED
     drill.state.install(drill.stand)
-    drill.stand.answer('talosctl', 'get', 'volumestatus', reply=done())
-    _by_hand(drill, 'Does EPHEMERAL read', 'y')
+    _ephemeral_reads(drill, conventions.HOMELAB_DISK_GIB - 4)
 
     _ = drill.run()
 
@@ -1791,7 +2031,6 @@ def _run_row(run_id: int) -> dict[str, Any]:
 
 
 #: What the carry's question holds, and no other.
-CARRY = 'carry its sealing keys'
 
 #: When every run's `up-apps` started, and a time before and one after it.
 EARLIER, STARTED, LATER = '2026-01-02T03:00:00Z', '2026-01-02T04:00:00Z', '2026-01-02T04:15:00.123456789Z'
@@ -1843,12 +2082,9 @@ def _step_9_estate(drill: Drill) -> None:
     ]
     stand.answer('kubectl', 'get', 'nodes', '-o', 'json', reply=done(json.dumps({'items': nodes})))
     stand.answer('kubectl', 'get', 'daemonset', 'kube-proxy', reply=done(exit=1, err='Error from server (NotFound)'))
-    drill.person.answers.update(
-        {
-            'available memory': ['9 GiB'],
-            'peak recorder': [''],
-        }
-    )
+    drill.directory.mkdir(parents=True, exist_ok=True)
+    _ = (drill.checkout / steps.PEAKS).write_text('a line\n')
+    stand.answer('perf', 'import', reply=done())
 
 
 def test_a_dispatched_run_is_the_one_listed_after_the_dispatch_and_not_before() -> None:
@@ -1861,46 +2097,73 @@ def test_a_dispatched_run_is_the_one_listed_after_the_dispatch_and_not_before() 
         _ = chain.created([1], after)
 
 
-def test_no_chain_is_dispatched_over_a_cluster_that_was_not_given_the_sealing_key(drill: Drill) -> None:
-    drill.passed('0', '1', '2', '3', '4', '5', '6', '7')
-    drill.stand.answer(*steps.RESTORE, reply=done(exit=1))
+def test_no_chain_is_dispatched_over_a_cluster_that_was_not_given_the_sealing_key(
+    drill: Drill, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(_: Drill, _vault: escrow.Vault) -> sealing.Restore:
+        raise sealing.ToolRefused('kubectl refused')
+
+    monkeypatch.setattr(Drill, '_restore', refused)
+    _step_8_estate(drill)
 
     assert drill.run() == cli.STOPPED
 
-    assert [call.argv for call in drill.stand.calls] == [steps.RESTORE]
+    assert drill.record().verdict('8') is Verdict.NO_READING
+    assert drill.stand.ran('pulumi', 'refresh') == []
+    assert drill.stand.ran('gh', 'workflow') == []
 
 
-def _step_8_estate(drill: Drill, *, keys: Completed) -> None:
-    """Steps 0 to 7 passed, and the active sealing keys in the cluster listed as `keys`."""
+def _step_8_estate(drill: Drill) -> None:
+    """Steps 0 to 7 passed."""
     drill.passed('0', '1', '2', '3', '4', '5', '6', '7')
     drill.stand.answer('gh', 'run', 'list', reply=done(json.dumps([_run_row(1)])))
-    drill.stand.answer('kubectl', 'get', 'secrets', reply=keys)
-    drill.person.answers[CARRY] = [steps.CARRIED]
 
 
-OWN_KEYS = ''.join(f'secret/{sealing.key_secret_name(generation)}\n' for generation in (1, 2))
-
-
-def test_a_carry_that_left_a_legacy_key_goes_on_to_the_dispatch(drill: Drill) -> None:
-    _step_8_estate(drill, keys=done(f'{OWN_KEYS}secret/sealed-secrets-keyabcde\n'))
+def test_only_a_legacy_key_that_starts_ahead_of_generation_1_is_carried_and_no_private_half_is_kept(
+    drill: Drill,
+) -> None:
+    _step_8_estate(drill)
+    _legacy_keys(drill, {'sealed-secrets-old': CARRIED_KEY, 'sealed-secrets-new': LEFT_KEY})
 
     assert drill.run('8') == cli.DONE
 
-    assert drill.stand.ran('gh', 'workflow', 'run', chain.WORKFLOW)
+    (applied,) = drill.stand.ran('kubectl', 'apply', '--server-side')
+    assert steps.LEGACY_CONTEXT not in applied.argv
+    manifest = json.loads(applied.stdin or '')
+    assert manifest['metadata']['name'] == 'sealed-secrets-old'
+    assert base64.b64decode(manifest['data']['tls.key']).decode() == CARRIED_KEY.key
+    written = '\n'.join([drill.transcripts(), *drill.said])
+    assert not any(_encoded(key.key) in written or key.key in written for key in (CARRIED_KEY, LEFT_KEY))
+    assert re.search(r'carried \S+ sealed-secrets-old', written)
+    assert re.search(r'left \S+ sealed-secrets-new', written)
 
 
-@pytest.mark.parametrize(
-    ('keys', 'verdict'),
-    [(done(OWN_KEYS), Verdict.FAIL), (done(exit=1, err='connection refused'), Verdict.NO_READING)],
-)
-def test_a_carry_that_left_no_legacy_key_dispatches_nothing(drill: Drill, keys: Completed, verdict: Verdict) -> None:
-    _step_8_estate(drill, keys=keys)
+def test_a_carry_with_no_key_to_carry_dispatches_nothing(drill: Drill) -> None:
+    _step_8_estate(drill)
+    _legacy_keys(drill, {'sealed-secrets-new': LEFT_KEY})
 
     assert drill.run('8') == cli.STOPPED
 
-    assert drill.record().verdict('8') is verdict
-    assert drill.stand.ran('pulumi', 'refresh') == []
+    assert drill.record().verdict('8') is Verdict.FAIL
     assert drill.stand.ran('gh', 'workflow') == []
+
+
+def test_a_legacy_cluster_that_does_not_answer_stops_the_run_ahead_of_any_stop(drill: Drill) -> None:
+    drill.stand.answer('kubectl', '--context', steps.LEGACY_CONTEXT, reply=done(exit=1, err='connection refused'))
+
+    assert drill.run() == cli.STOPPED
+
+    assert drill.record().verdict('0') is Verdict.NO_READING
+    assert drill.stand.ran('kubectl', 'scale') == []
+
+
+def test_a_legacy_cluster_named_as_gone_is_asked_for_nothing(drill: Drill) -> None:
+    _step_8_estate(drill)
+
+    assert drill.run('8', legacy=steps.NO_LEGACY) == cli.DONE
+
+    assert drill.stand.ran('kubectl', '--context') == []
+    assert drill.stand.ran('kubectl', 'apply') == []
 
 
 def _watched(drill: Drill) -> list[str]:
@@ -1925,9 +2188,9 @@ def test_the_dispatched_run_is_waited_for_until_the_forge_lists_it(drill: Drill)
     assert _watched(drill) == ['2']
 
 
-@pytest.mark.parametrize(('step', 'next_question'), [('0', 'Type `go`'), (steps.STEP_9, 'available memory')])
+@pytest.mark.parametrize(('step', 'next_part'), [('0', 'claims'), (steps.STEP_9, 'chain')])
 def test_a_controller_serving_another_certificate_than_the_committed_one_stops_the_step(
-    drill: Drill, step: str, next_question: str
+    drill: Drill, step: str, next_part: str
 ) -> None:
     if step == steps.STEP_9:
         _step_9_estate(drill)
@@ -1935,7 +2198,7 @@ def test_a_controller_serving_another_certificate_than_the_committed_one_stops_t
 
     assert drill.run(step) == cli.STOPPED
 
-    assert not any(next_question in question for question in drill.person.asked)
+    assert f'-- {next_part}' not in drill.said
 
 
 def test_a_backed_claim_of_local_path_stops_the_rebuild_before_the_go(drill: Drill) -> None:
@@ -2100,7 +2363,7 @@ def test_a_chain_that_failed_on_anything_else_is_dispatched_again_on_the_word_al
     assert drill.record().verdict(steps.STEP_9) is Verdict.PASS
     assert _watched(drill) == ['2', '2', '3']
     assert drill.stand.ran('credentials', *steps.RESTORE[1:]) == []
-    assert not any(CARRY in question for question in drill.person.asked)
+    assert drill.restored == []
     assert drill.stand.ran('pulumi', 'refresh') == []
 
 
@@ -2252,7 +2515,7 @@ def test_a_run_resumes_at_the_first_part_not_recorded_as_a_pass(drill: Drill) ->
     _ = drill.run()
 
     assert '-- refresh' not in drill.said
-    assert drill.said.index('-- recorded') == drill.said.index('step 4: the state records the loss') + 1
+    assert [line for line in drill.said if line.startswith('-- ')][1] == '-- recorded'
 
 
 def test_naming_a_step_runs_it_from_its_first_part(drill: Drill) -> None:
@@ -2260,7 +2523,7 @@ def test_naming_a_step_runs_it_from_its_first_part(drill: Drill) -> None:
 
     _ = drill.run('6')
 
-    assert drill.said.index('-- recorder') == drill.said.index('step 6: `physical` converges') + 1
+    assert [line for line in drill.said if line.startswith('-- ')][1] == '-- recorder'
 
 
 # --------------------------------------------------------------------------
@@ -2317,7 +2580,6 @@ def test_the_scope_holds_every_target_and_leaves_out_what_the_rebuild_keeps(regi
 def test_a_dispatch_starts_step_9_over(drill: Drill) -> None:
     drill.passed('0', '1', '2', '3', '4', '5', '6', '7', '9', parts={'9': ['dispatched']})
     drill.stand.answer('gh', 'run', 'list', reply=done(json.dumps([_run_row(1)])))
-    drill.person.answers[CARRY] = [steps.DECOMMISSIONED]
 
     assert drill.run('8') == cli.DONE
 
@@ -2348,13 +2610,13 @@ def test_a_step_0_that_stops_after_the_freeze_says_so_and_stands_down_on_the_wor
     assert drill.run('0') == cli.STOPPED
 
     (question,) = [each for each in drill.person.asked if steps.STAND_DOWN in each]
-    assert 'deploy.yml is disabled' in question
+    assert 'deploy.yml and noop-automerge.yml are disabled' in question
     assert drill.stand.ran('gh', 'workflow', 'enable', chain.WORKFLOW)
     assert drill.record().passed_parts('0') == ()
 
 
 def test_a_step_0_left_frozen_says_what_is_still_frozen(drill: Drill) -> None:
-    drill.stand.answer('ssh', reply=done('gw: BGP session down\n', exit=1))
+    drill.stores.fails.add('web/files')
 
     assert drill.run('0') == cli.STOPPED
 
@@ -2366,15 +2628,23 @@ def test_a_step_0_left_frozen_says_what_is_still_frozen(drill: Drill) -> None:
 
 def test_a_stand_down_that_did_not_take_says_what_is_still_frozen(drill: Drill) -> None:
     drill.stand.answer('gh', 'workflow', 'enable', reply=done(exit=1, err='HTTP 502'))
-    drill.person.answers['paste its lines'] = [f'{DOMAINS[0]} OUT_OF_HOST_CAPACITY 0', '']
+    _by_hand(drill, f'Type `{steps.GO}`', '')
 
     assert drill.run('0') == cli.STOPPED
 
     assert any('still frozen' in line and 'gh workflow enable' in line for line in drill.said)
 
 
-def _loss_state(drill: Drill, *, private_ip_id: str) -> None:
-    drill.passed('0', '1', '2', '3', parts={'4': ['refresh']})
+def _loss_state(drill: Drill, *, private_ip_id: str = '') -> None:
+    """Steps 0 to 3 passed, and a state that drops the instances and the attachments once it is refreshed."""
+    drill.passed('0', '1', '2', '3')
+    gone = [
+        *(f'urn:pulumi:physical::kluster::{scope.CLOUD_NODES}$oci:Core/instance:Instance::{it}' for it in INSTANCES),
+        *(
+            f'urn:pulumi:physical::kluster::{scope.NODE_VOLUME}$oci:Core/volumeAttachment:VolumeAttachment::{volume}'
+            for volume in conventions.NODE_VOLUMES
+        ),
+    ]
     urns = [
         'urn:pulumi:physical::kluster::kluster:cloud:Balancer$oci:NetworkLoadBalancer/backendSet:BackendSet::set',
         f'urn:pulumi:physical::kluster::{scope.CLOUD_NODES}$oci:Core/publicIp:PublicIp::{steps.VIP}',
@@ -2383,7 +2653,10 @@ def _loss_state(drill: Drill, *, private_ip_id: str) -> None:
             for node in conventions.CLOUD_NODES
         ),
     ]
-    drill.stand.answer('pulumi', 'stack', '--show-urns', reply=done('\n'.join(f'    URN: {urn}' for urn in urns)))
+    drill.stand.answer(
+        'pulumi', 'stack', '--show-urns', reply=lambda _: done('\n'.join(f'    URN: {it}' for it in (*urns, *gone)))
+    )
+    drill.stand.answer('pulumi', 'refresh', reply=lambda _: gone.clear() or done())
     drill.stand.answer(
         'pulumi', 'stack', 'export', reply=lambda argv: _exported(_resources(private_ip_id=private_ip_id), argv)
     )
@@ -2450,7 +2723,8 @@ def test_a_ctrl_c_during_step_0s_first_copies_says_what_is_still_frozen(drill: D
 
 def test_a_stand_down_whose_patch_did_not_take_still_counts_the_schedules_suspended(drill: Drill) -> None:
     drill.stand.answer('kubectl', 'patch', 'cronjob', '{"spec":{"suspend":false}}', reply=done(exit=1, err='Forbidden'))
-    drill.person.answers['paste its lines'] = [f'{DOMAINS[0]} OUT_OF_HOST_CAPACITY 0', '']
+    drill.stores.fails.add('web/files')
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
 
     assert drill.run('0') == cli.STOPPED
 
@@ -2462,13 +2736,13 @@ def test_a_stand_down_whose_patch_did_not_take_still_counts_the_schedules_suspen
 # --------------------------------------------------------------------------
 
 
-def _whole_step_3(drill: Drill) -> None:
-    _instances(drill)
-    drill.person.answers['Type the names'] = [' '.join(INSTANCES)]
-
-
 #: Each step a case runs whole, from the estate it meets.
-WHOLE_STEPS: dict[str, Callable[[Drill], None]] = {'0': lambda _: None, '3': _whole_step_3, '9': _step_9_estate}
+WHOLE_STEPS: dict[str, Callable[[Drill], None]] = {
+    '0': lambda _: None,
+    '3': _instances,
+    '8': _step_8_estate,
+    '9': _step_9_estate,
+}
 
 
 @pytest.mark.parametrize('step', list(WHOLE_STEPS))
@@ -2481,3 +2755,90 @@ def test_every_command_a_whole_step_starts_is_a_pin_a_console_script_or_the_host
 
     started = {call.argv[0] for call in drill.stand.calls}
     assert started - pinned - scripts - tools.HOST_TOOLS == set()
+
+
+@pytest.mark.parametrize('step', list(WHOLE_STEPS))
+def test_a_whole_step_asks_for_the_word_alone_and_hands_the_terminal_to_no_command_that_would(
+    drill: Drill, step: str
+) -> None:
+    WHOLE_STEPS[step](drill)
+
+    assert drill.run(step) == cli.DONE
+
+    assert len(drill.person.asked) == (1 if step == '0' else 0)
+    assert {call.argv[:3] for call in drill.stand.calls if call.mode is Mode.ATTACHED} <= {('gh', 'run', 'watch')}
+
+
+# --------------------------------------------------------------------------
+# The peak recorder.
+# --------------------------------------------------------------------------
+
+
+def test_a_recorder_that_dies_is_named_and_started_again_and_stops_no_step(drill: Drill) -> None:
+    drill.dies = 'exit 1, no control plane answers'
+    _step_9_estate(drill)
+
+    assert drill.run('9') == cli.DONE
+
+    assert len(drill.recorders) > 1
+    assert any('no control plane answers' in line for line in drill.said)
+
+
+def test_the_recorder_is_stopped_ahead_of_the_import_and_with_a_run_that_stops(drill: Drill) -> None:
+    _step_9_estate(drill)
+    drill.stand.answer('perf', 'import', reply=done(exit=1))
+
+    assert drill.run('9') == cli.STOPPED
+
+    (recorder,) = drill.recorders
+    imports = [index for index, call in enumerate(drill.stand.calls) if call.argv[:2] == ('perf', 'import')]
+    assert recorder.stopped_after == imports[0]
+
+
+def test_the_recorder_ends_with_a_run_that_stops(drill: Drill) -> None:
+    assert drill.run('0') == cli.DONE
+    drill.stand.answer('pulumi', 'destroy', reply=done(exit=1))
+
+    assert drill.run('1') == cli.STOPPED
+
+    (recorder,) = drill.recorders
+    assert recorder.stopped_after is not None
+
+
+def test_a_recorder_an_earlier_drill_left_running_is_stopped_before_another_starts(
+    drill: Drill, tmp_path: Path
+) -> None:
+    left = tools.Background.start(['sleep', '600'], env=BASE, cwd=tmp_path, log=tmp_path / 'left.log')
+    identity = left.identity()
+    assert identity is not None
+    drill.passed('0')
+    drill.record().keep_fact(steps.RECORDER, list(identity))
+
+    try:
+        _ = drill.run('1')
+
+        assert left.process.poll() is not None
+        assert len(drill.recorders) == 1
+    finally:
+        left.stop()
+
+
+def test_a_process_that_only_shares_the_recorders_pid_is_left_alone(tmp_path: Path) -> None:
+    other = tools.Background.start(['sleep', '600'], env=BASE, cwd=tmp_path, log=tmp_path / 'other.log')
+    try:
+        assert not tools.stop_left(other.process.pid, 'another start')
+        assert other.ended() is None
+    finally:
+        other.stop()
+
+
+def test_a_command_in_the_background_ends_when_it_is_stopped_and_says_how_it_ended_by_itself(tmp_path: Path) -> None:
+    runs = tools.Background.start(['sleep', '600'], env=BASE, cwd=tmp_path, log=tmp_path / 'runs.log')
+    assert runs.ended() is None
+    runs.stop()
+    assert runs.process.returncode is not None
+
+    said = [sys.executable, '-c', 'import sys; print("why"); sys.exit(3)']
+    ended = tools.Background.start(said, env=BASE, cwd=tmp_path, log=tmp_path / 'ended.log')
+    _ = ended.process.wait()
+    assert ended.ended() == 'exit 3, why'

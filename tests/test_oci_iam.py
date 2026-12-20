@@ -636,6 +636,27 @@ def test_a_mint_creates_the_compartment_conventions_names_for_the_consumer(
     ]
 
 
+def test_converging_the_policy_corrects_its_statements_and_rotates_no_key(
+    seeded: KdbxStore, tenancy: Tenancy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded = named('compartment', conventions.OCI_TENANCY.compartments[conventions.PHYSICAL].name)
+    tenancy.identity.compartments[recorded.id] = recorded
+    with_compartment(
+        monkeypatch, conventions.Compartment(consumer=conventions.PHYSICAL, name=recorded.name, ocid=recorded.id)
+    )
+    _ = oci_iam.mint_api_key(seeded, consumer=conventions.PHYSICAL, seed_entry=SEED_ENTRY, connect=tenancy)
+    name = oci_iam.Identity.name_for(conventions.PHYSICAL)
+    minted = _policy(tenancy, name)
+    (live,) = [policy for policy in tenancy.identity.policies.values() if policy.name == name]
+    live.statements = minted[:1]
+    keys = {user: list(held) for user, held in tenancy.identity.keys.items()}
+
+    oci_iam.converge_policy(seeded, consumer=conventions.PHYSICAL, seed_entry=SEED_ENTRY, connect=tenancy)
+
+    assert _policy(tenancy, name) == minted
+    assert {user: list(held) for user, held in tenancy.identity.keys.items()} == keys
+
+
 def test_the_ocid_of_a_new_compartment_is_announced_as_the_line_to_commit(
     seeded: KdbxStore, tenancy: Tenancy, caplog: pytest.LogCaptureFixture, unrecorded: None
 ) -> None:

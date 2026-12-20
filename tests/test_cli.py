@@ -184,6 +184,8 @@ class Dispatch:
             (cli.oci_recovery, 'terminate', []),
             (cli.oci_recovery, 'read', []),
             (cli.oci_recovery, 'detach', []),
+            (cli.oci_recovery, 'capacity', []),
+            (cli.oci_iam, 'converge_policy', None),
         )
         for module, attribute, result in handlers:
             name = f'{module.__name__.rsplit(".", 1)[-1]}.{attribute}'

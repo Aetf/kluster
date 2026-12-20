@@ -18,9 +18,12 @@ keeps what that mode lets it keep:
 -   `SHOWN`: what the operator reads as it happens, a preview's diff, a wait;
     standard error is merged into standard output, which is echoed line by
     line and kept.
--   `ATTACHED`: the operator's terminal, for a command that asks something of
-    a person -- a `pulumi up`'s confirmation, a kit's master password, a
-    webhook's id. Nothing it prints is kept.
+-   `ATTACHED`: the terminal itself, for a command that redraws what it shows
+    until it ends, as `gh run watch` does. Nothing it prints is kept.
+
+A `CAPTURED` command and a `SHOWN` one have an empty standard input, so a tool
+that would ask for a word on it ends instead of waiting. What runs beside the
+steps is a `Background`.
 
 **A ^C is the command's to answer**, in every mode
 (`manual_run.started_leaving_sigint`).
@@ -36,6 +39,9 @@ every command (`manual_run.ci_helm`).
 from __future__ import annotations
 
 import enum
+import os
+import select
+import signal
 import subprocess as sp
 import sys
 from collections.abc import Mapping, Sequence
@@ -127,6 +133,88 @@ def shell(argv: Sequence[str], *, env: Mapping[str, str], cwd: Path, mode: Mode,
         return Completed(tuple(argv), 127, '', str(exc))
     except sp.TimeoutExpired as exc:
         return Completed(tuple(argv), 124, '', f'stopped at its bound of {exc.timeout:g}s')
+
+
+#: How long a command in the background may take to end once it is asked to.
+STOP_SECONDS = 60.0
+
+
+@dataclass
+class Background:
+    """A command that runs beside the steps until it is stopped, what it prints kept in `log`.
+
+    It is in the drill's own process group, so a ^C or a hang-up of the
+    terminal reaches it as it reaches the drill.
+    """
+
+    process: sp.Popen[bytes]
+    log: Path
+
+    @classmethod
+    def start(cls, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path, log: Path) -> Background:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open('ab') as out:
+            process = sp.Popen(list(argv), env=dict(env), cwd=cwd, stdin=sp.DEVNULL, stdout=out, stderr=sp.STDOUT)
+        return cls(process, log)
+
+    def ended(self) -> str | None:
+        """How it ended by itself, its exit and the last line it printed; None while it runs."""
+        if (code := self.process.poll()) is None:
+            return None
+        lines = self.log.read_text(errors='replace').strip().splitlines()
+        return f'exit {manual_run.exit_status(code)}{f", {lines[-1]}" if lines else ""}'
+
+    def identity(self) -> tuple[int, str] | None:
+        """Its pid and the time the kernel records it started at, which `stop_left` takes; None once it has ended."""
+        pid = self.process.pid
+        return None if (started := started_at(pid)) is None else (pid, started)
+
+    def stop(self) -> None:
+        """Ask it to end and wait until it has; one that does not end within `STOP_SECONDS` is killed."""
+        self.process.terminate()
+        try:
+            _ = self.process.wait(STOP_SECONDS)
+        except sp.TimeoutExpired:
+            self.process.kill()
+            _ = self.process.wait()
+
+
+def started_at(pid: int) -> str | None:
+    """When the process `pid` started, in clock ticks since boot as `/proc` gives it; None where there is none."""
+    try:
+        stat = Path(f'/proc/{pid}/stat').read_text()
+    except OSError:
+        return None
+    # The fields after the command's name, which is in parentheses and may hold
+    # spaces; the start time is the 22nd field, the 20th after it.
+    return stat.rpartition(')')[2].split()[19]
+
+
+def stop_left(pid: int, started: str) -> bool:
+    """Stop the process an earlier drill started as `pid` at `started`, where it still runs; whether one was stopped.
+
+    A pid is reused once its process has ended, so the start time is what
+    tells the process from another: a process descriptor is taken first and
+    the time read after it, so the process signalled is the one read.
+    """
+    try:
+        handle = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return False
+    try:
+        if started_at(pid) != started:
+            return False
+        for sent in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                signal.pidfd_send_signal(handle, sent)
+            except ProcessLookupError:
+                break
+            # The descriptor reads as ready once the process has ended.
+            if select.select([handle], [], [], STOP_SECONDS)[0]:
+                break
+        return True
+    finally:
+        os.close(handle)
 
 
 @dataclass

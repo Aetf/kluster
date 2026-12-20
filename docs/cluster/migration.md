@@ -497,12 +497,11 @@ platform's values are [credentials.md](../credentials.md) §4.1, stages
               | mise x -- jq .spec.encryptedData
 
         A rebuild of the cluster before the decommission takes the
-        carried keys with etcd, and carries them again by the same
-        commands before its controller is installed
+        carried keys with etcd, and the rebuild drill carries them
+        again, by the rule above, before the controller is installed
         ([operations.md](../operations.md) §3.5, step 8). The legacy
         keys have no channel of their own: their last use is the
         decommission's re-sealing, which deletes them (§4).
-    -   **The writer keys are sealed**, once the certificate is
         confirmed: `credentials` reads each namespace's key from
         `physical`'s state under that stack's passphrase and seals it
         namespace-wide into the `sealedSecrets` of the stack that

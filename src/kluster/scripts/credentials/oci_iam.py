@@ -127,7 +127,7 @@ KEY_QUOTA = 3
 #: (`kluster.lib.templates`).
 SEED_POLICY = 'templates/seed-policy.oci.j2'
 CONSUMER_POLICY = 'templates/consumer-policy.oci.j2'
-GUARDRAILS_POLICY = 'templates/guardrails-policy.oci.j2'
+PHYSICAL_TENANCY_POLICY = 'templates/physical-tenancy-policy.oci.j2'
 METRICS_READER_POLICY = 'templates/metrics-reader-policy.oci.j2'
 ADDRESS_READER_POLICY = 'templates/address-reader-policy.oci.j2'
 
@@ -179,13 +179,18 @@ ADDRESS_READER_GRANT: Mapping[str, str] = {
 #: the root compartment whatever compartment they act on, so administering its
 #: own compartment does not let the stack create either. Its file grants the
 #: two families those resources are authorized under, `quota` and
-#: `usage-budgets`, and nothing else in the tenancy. Both at `manage`: Oracle's
+#: `usage-budgets`. Both at `manage`: Oracle's
 #: Quotas policy reference grants creating and updating a quota at `manage`
 #: alone, `use` adding nothing to `read`; and its Budgets page grants deleting
 #: a budget or an alert rule only at `manage`, which a run takes the moment the
-#: roll of alert rules loses one. What this costs is credentials.md §3's and
-#: threat-model.md §4's to say: the key can move the cap that limits it.
-TENANCY_POLICIES: Mapping[str, str] = {conventions.PHYSICAL: GUARDRAILS_POLICY}
+#: roll of alert rules loses one. It grants a third, `compute-capacity-reports`,
+#: for the report of which availability domain has room for an instance, whose
+#: compartment is always the root (`oci_recovery.capacity`). Oracle's Core
+#: Services policy reference puts that call's one permission under `manage` and
+#: gives the lower verbs none. The file grants nothing else in the tenancy. What
+#: this costs is credentials.md §3's and threat-model.md §4's to say: the key can
+#: move the cap that limits it.
+TENANCY_POLICIES: Mapping[str, str] = {conventions.PHYSICAL: PHYSICAL_TENANCY_POLICY}
 
 #: The package the policy files sit beside, for `importlib.resources`.
 _PACKAGE = 'kluster.scripts.credentials'
@@ -280,9 +285,8 @@ class Identity:
         do there is a resource it declares in its own compartment rather than
         an edit here, and the blast radius of the key is a boundary the
         console shows rather than a list to audit. Outside the compartment it
-        holds what `TENANCY_POLICIES` names for it — families a resource the
-        root compartment alone can hold is authorized under — and is a
-        stranger to everything else.
+        holds what `TENANCY_POLICIES` names for it — families of what only the root
+        compartment holds — and is a stranger to everything else.
         """
         name = cls.name_for(consumer)
         statements = _statements(CONSUMER_POLICY, group=name, compartment_id=compartment_id)
@@ -1799,6 +1803,25 @@ def mint_api_key(
 
     compartment = ensure_compartment(seed.iam, consumer, override=compartment_id)
     return _mint_for(seed, Identity.for_consumer(consumer, compartment_id=compartment))
+
+
+def converge_policy(kit: KdbxStore, *, consumer: str, seed_entry: str, connect: Connect = identity_client) -> None:
+    """Set `consumer`'s live policy to the register's statements, and leave its user, its group and its key as they are.
+
+    What a change of the statements needs where nothing has to rotate. It
+    creates no compartment: it refuses by naming `consumer`'s mint while
+    `conventions` records no OCID for it, and proves the account first, as the
+    mint does.
+    """
+    _ = conventions.OCI_TENANCY.compartments[consumer].require()
+    log.info('opening the OCI seed from the kit')
+    seed = _seed_session(kit, seed_entry, connect=connect)
+    verify_tenancy(seed.row.tenancy)
+    compartment = ensure_compartment(seed.iam, consumer)
+    identity = Identity.for_consumer(consumer, compartment_id=compartment)
+    log.info('holding the policy %s to the register', identity.name)
+    for statement in seed.iam.policy(identity).statements:
+        log.info('%s', statement)
 
 
 def mint_metrics_reader(kit: KdbxStore, *, seed_entry: str, connect: Connect = identity_client) -> Delivery[ApiKey]:
