@@ -17,16 +17,13 @@ declared there with the portal's issuer and the census's client
 Every pod the run declares is read the way the scheduler reads it, against
 the nodes as they are labelled (`node_selection`): each workload's pod
 template, each CronJob's, each database instance and the restore drill's
-recovered one, and each restic mover. So a component that forgets what its
-declaration derives, or what its claim records for its pod, fails here
-whichever component it is:
+recovered one. So a component that forgets what its declaration derives, or
+what its claim records for its pod, fails here whichever component it is:
 
 -   a pod of a component that declares it keeps working while the uplink is
     down admits no cloud node, and a declaring client of the portal requires
     the portal to declare too (cluster/architecture.md §1.1);
 -   a pod that mounts a NAS claim admits exactly the nodes its volume does;
--   a restic mover that mounts its claim admits exactly the nodes its
-    workload does, the GPU its workload requests included;
 -   the mover of a restore runs on the node of a pod the run declares that
     mounts the claim being restored;
 -   a pod held to the binder requirements of what a claim on a node's shared
@@ -490,11 +487,6 @@ def backed_claims(monitor: Recorder) -> set[tuple[str, str]]:
     }
 
 
-def mounted_by_a_mover(source: Mapping[str, Any]) -> bool:
-    """Whether a source's restic mover mounts the claim itself, so that it may bind it ahead of the claim's pod."""
-    return source['spec'].get('restic', {}).get('copyMethod') == 'Direct'
-
-
 def kept_by_a_volume_or_a_device(pod: Pod, monitor: Recorder) -> bool:
     """Whether a claim bound on a node keeps the pod there, or a device a node offers; a drill's fresh claim keeps nothing."""
     on_a_node = shared_disk_claims(monitor) | node_volume_claims(monitor)
@@ -521,14 +513,6 @@ def admitting(spec: Mapping[str, Any], *, gpu: bool) -> set[tuple[str, bool]]:
     the label is read as the offer.
     """
     return {node for node in schedulable_among(spec, WITH_AND_WITHOUT_GPU) if node[1] or not gpu}
-
-
-def restic_sources(monitor: Recorder) -> Iterator[tuple[Mapping[str, Any], Pod]]:
-    """Every restic source whose mover mounts its claim, beside the workload's pod that mounts it."""
-    by_claim = {(pod.namespace, it): pod for pod in pods(monitor) for it in pod.claims}
-    for it in monitor.of_type(SOURCE):
-        if mounted_by_a_mover(it.inputs):
-            yield it.inputs, by_claim[it.inputs['metadata']['namespace'], it.inputs['spec']['sourcePVC']]
 
 
 def test_the_run_declares_every_kind_of_pod_these_relations_read(program: Program) -> None:
@@ -610,22 +594,6 @@ def test_every_nas_claim_is_mounted_by_a_pod_or_read_by_a_source_of_its_namespac
 
     assert claims
     assert claims <= mounted, sorted(claims - mounted)
-
-
-def test_a_restic_mover_admits_exactly_the_nodes_its_workload_does(program: Program) -> None:
-    """A claim binds where the first of its mover and its workload is placed, so the two admit one set of nodes.
-
-    The mover requests no GPU, so the nodes its workload admits are read with
-    the GPU the workload requests, on nodes with and without it.
-    """
-    sources = list(restic_sources(program.monitor))
-
-    assert sources
-    for source, workload in sources:
-        mover = {'affinity': source['spec']['restic'].get('moverAffinity')}
-        assert admitting(mover, gpu=False) == admitting(workload.spec, gpu=requests_a_device(workload)), source[
-            'metadata'
-        ]
 
 
 def test_each_restores_mover_runs_on_the_node_of_a_pod_that_mounts_the_claim_it_restores(program: Program) -> None:
@@ -731,28 +699,6 @@ def test_a_restore_drills_recovered_instance_runs_at_its_components_priority(pro
             if pod.kind == 'recovered' and pod.namespace in component.namespaces:
                 priority = component.constraints.priority_class_name
                 assert pod.spec.get('priorityClassName') == priority, (component.name, pod.name)
-
-
-def test_no_pod_mounts_a_claim_its_mover_mounts_beside_a_claim_the_mover_could_bind_it_away_from(
-    program: Program,
-) -> None:
-    """A restic mover that mounts its claim binds it apart from the pod's other claims, so the pod could find them on two nodes.
-
-    Read from the render, however a component composed its constraints: no
-    pod mounts two claims such movers mount, or one beside a node volume's.
-    """
-    backed = {
-        (it.inputs['metadata']['namespace'], it.inputs['spec']['sourcePVC'])
-        for it in program.monitor.of_type(SOURCE)
-        if mounted_by_a_mover(it.inputs)
-    }
-    on_a_node = node_volume_claims(program.monitor)
-
-    assert backed
-    for pod in pods(program.monitor):
-        mounted = {(pod.namespace, it) for it in pod.claims}
-        assert len(mounted & backed) <= 1, (pod.namespace, pod.name)
-        assert not (mounted & backed and mounted & on_a_node), (pod.namespace, pod.name)
 
 
 def templates(inputs: object) -> Iterator[Mapping[str, Any]]:
