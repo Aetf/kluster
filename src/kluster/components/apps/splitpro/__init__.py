@@ -458,7 +458,12 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             uid=SPLITPRO_USER,
             constraints=self.constraints,
             storage_class=conventions.SC_LOCAL_PATH,
-            protect=True,
+            # Off for the claim's crossing to `local` alone, which deletes the
+            # claim of this generation: Pulumi refuses that while its state holds
+            # the claim protected (cluster/storage.md §3.3). A precious claim is
+            # protected, so the change that declares generation 1 puts
+            # `protect=True` back.
+            protect=False,
             opts=behind,
         )
         self.deployment = k8s.apps.v1.Deployment(

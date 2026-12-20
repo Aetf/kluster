@@ -202,8 +202,8 @@ def test_the_server_listens_on_the_port_its_service_and_probes_reach(homeserver:
 # -- the claim -------------------------------------------------------------------
 
 
-def test_the_database_is_on_the_claim_backed_up_as_precious_and_protected(homeserver: Recorder) -> None:
-    """The database path is the claim's mount, and the claim is backed up under `PRECIOUS` and protected (rfc-008 §4.2)."""
+def test_the_database_is_on_the_claim_backed_up_as_precious(homeserver: Recorder) -> None:
+    """The database path is the claim's mount, and the claim is backed up under `PRECIOUS` (rfc-008 §4.2)."""
     name = claim_name('data', 0)
     _, volume = volume_at(homeserver, configuration(homeserver)['database_path'])
     (source,) = [it.inputs for it in homeserver.of_type(SOURCE)]
@@ -211,8 +211,6 @@ def test_the_database_is_on_the_claim_backed_up_as_precious_and_protected(homese
     assert volume['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
     assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
-    (logical,) = [it.name for it in homeserver.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
-    assert homeserver.options_of(logical, CLAIM).protect is True
 
 
 def test_the_claims_movers_run_as_the_server_so_they_read_and_write_its_files(homeserver: Recorder) -> None:

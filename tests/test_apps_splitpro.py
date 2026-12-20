@@ -207,16 +207,14 @@ def volume_at(monitor: Recorder, path: str) -> dict[str, Any]:
 RECEIPTS = '/app/uploads'
 
 
-def test_the_receipts_are_on_a_claim_backed_up_as_precious_and_protected(declared: Recorder) -> None:
+def test_the_receipts_are_on_a_claim_backed_up_as_precious(declared: Recorder) -> None:
     """A receipt annotates an expense the database keeps as `PRECIOUS`, and is no more replaceable than the row."""
     name = claim_name('uploads', 0)
     (source,) = [it.inputs for it in declared.of_type(SOURCE)]
-    (logical,) = [it.name for it in declared.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
 
     assert volume_at(declared, RECEIPTS)['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
     assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
-    assert declared.options_of(logical, CLAIM).protect is True
 
 
 def test_the_receipts_movers_run_as_the_server_so_they_read_and_write_its_files(declared: Recorder) -> None:
