@@ -2891,11 +2891,18 @@ def cpu(group: Group) -> Iterator[Case]:
 
 
 def memory(group: Group) -> Iterator[Case]:
-    """A control plane's available memory dipping for one scrape, and its memory pressure; and the legacy cluster's alone."""
+    """A control plane's available memory dipping for one scrape; its API server stalled for memory; and the legacy cluster's alone.
+
+    Each node's own pressure, and that of a container beside the API server,
+    stand at 10 % on the control plane whose API server never waits, and at 0
+    on the one whose API server waits a tenth of the time.
+    """
     until = _minutes(30)
     start = dt.timedelta(0)
     dip = _minutes(10)
     gib = 2**30
+    stalled = conventions.CLOUD_NODES[1]
+    waited = 'container_pressure_memory_stalled_seconds_total'
     inputs = [
         series(
             'node_memory_MemAvailable_bytes',
@@ -2904,8 +2911,15 @@ def memory(group: Group) -> Iterator[Case]:
             until,
         ),
         series('node_memory_MemAvailable_bytes', _exporter(WORKER), {start: 4 * gib}, until),
-        counter('node_pressure_memory_stalled_seconds_total', _exporter(CONTROL), {start: 3.0}, until),
-        counter('node_pressure_memory_stalled_seconds_total', _exporter(WORKER), {start: 0.0}, until),
+        *(
+            counter(metric, labels, {start: slope}, until)
+            for node, others, apiserver in ((CONTROL, 3.0, 0.0), (stalled, 0.0, 3.0))
+            for metric, labels, slope in (
+                ('node_pressure_memory_stalled_seconds_total', _exporter(node), others),
+                (waited, _pod(node, 'kube-system', 'coredns-0', container='coredns'), others),
+                (waited, _pod(node, 'kube-system', f'kube-apiserver-{node}', container='kube-apiserver'), apiserver),
+            )
+        ),
     ]
     yield Case(
         'a dip in available memory',
@@ -2923,8 +2937,8 @@ def memory(group: Group) -> Iterator[Case]:
             ),
             Sample(
                 dip + 2 * MARGIN,
-                group.record('node_memory_pressure_full'),
-                [({'node': CONTROL}, 0.1), ({'node': WORKER}, 0)],
+                group.record('apiserver_memory_pressure_full'),
+                [({'node': CONTROL}, 0), ({'node': stalled}, 0.1)],
             ),
         ],
     )

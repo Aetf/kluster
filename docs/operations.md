@@ -5244,11 +5244,15 @@ left out, as scraped and as imported already.
 
 **What the readings show of a recorded period.** Each recorded series
 carries the `job` and the `node` the cluster's scrape gives the same
-series, and `source="peak-recorder"`, so every reading, the
-`Control planes` dashboard and the per-wave gate read a recorded period
-as they read a scraped one. **At a seam, where the recording meets a
-new series of the cluster's own scrape** or a new series of the
-recording meets the end of the cluster's, neither holds the time from
+series, and `source="peak-recorder"`, so a reading that takes every
+input from the recording, the files above or etcd's metrics, reads a
+recorded period as it reads a scraped one, on the `Control planes`
+dashboard and in the per-wave gate. A reading that takes an input from
+any other source, such as the kubelet's series of a container, lacks
+that input over a recorded period and is not read there: a bound on it
+has no value, which the gate reads as unread (§8.6). **At a seam, where
+the recording meets a new series of the cluster's own scrape** or a new
+series of the recording meets the end of the cluster's, neither holds the time from
 the last recorded round to the first scrape, or from the last scrape to
 the next recorded round, so a count, such as the WAL's syncs over a
 second or the leader changes, loses at most what one round of 5
@@ -5269,8 +5273,8 @@ which VictoriaMetrics reads across the gap from its sample before it.
 An instant query reads it true outside the window that holds the
 resume.
 
-**Confirm**: on the dashboard, the run's window holds the pressure,
-disk and etcd rows of every control plane.
+**Confirm**: on the dashboard, the run's window holds every control
+plane's CPU and I/O pressure, disk and etcd readings.
 
 ### 8.6 A wave's gate
 

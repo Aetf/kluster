@@ -646,7 +646,10 @@ machine_secrets
         the disk" to where a limit is set, and the sentence on a working
         set that peaked between the threshold and the limit;
     -   in cluster/migration.md §0, rule 6, the file written faster than
-        its disk took it;
+        its disk took it, and item 5's reason for reading the API
+        server's container;
+    -   in `kluster.lib.monitoring.readings`, the thresholds in the
+        comment and the note of `apiserver_memory_pressure_full`;
     -   in `components.monitoring.memory`, the threshold in the reason of
         the recent store's limit and in Grafana's comment.
 -   **The Talos ingress firewall is the only filter on ports.** It is a

@@ -59,6 +59,7 @@ from kluster.lib.monitoring.jobs import (
     CILIUM_ENVOY_JOB,
     ETCD_JOB,
     KUBE_STATE_METRICS_JOB,
+    KUBELET_JOB,
     NODE_EXPORTER_JOB,
     SCRAPE_INTERVAL,
 )
@@ -1151,6 +1152,7 @@ class Member:
     cpu_waiting: Callable[[int], float] = lambda _s: 0.05
     io_waiting: Callable[[int], float] = lambda _s: 0.02
     memory_stalled: Callable[[int], float] = lambda _s: 0.0
+    """The share of the time its API server waits for memory."""
     available: Callable[[int], float] = lambda _s: 4 * 2**30
     """The node's available memory, in bytes."""
     network: Callable[[int], float] = lambda _s: 1e6
@@ -1251,11 +1253,6 @@ def scene(
                 ),
                 ('node_pressure_io_waiting_seconds_total', '', counters.grow('io', member.io_waiting(seconds) * step)),
                 ('node_pressure_io_stalled_seconds_total', '', counters.grow('stalled', 0.001 * step)),
-                (
-                    'node_pressure_memory_stalled_seconds_total',
-                    '',
-                    counters.grow('memory', member.memory_stalled(seconds) * step),
-                ),
                 ('node_memory_MemAvailable_bytes', '', member.available(seconds)),
                 ('node_disk_writes_completed_total', 'device="sda"', counters.grow('writes', WRITES * step)),
                 ('node_disk_written_bytes_total', 'device="sda"', counters.grow('written', WRITES * 8192 * step)),
@@ -1268,8 +1265,14 @@ def scene(
                     for way in ('receive', 'transmit')
                 ),
             ]
+            stalled = (
+                'container_pressure_memory_stalled_seconds_total',
+                'namespace="kube-system",container="kube-apiserver"',
+                counters.grow('memory', member.memory_stalled(seconds) * step),
+            )
             at_ms = (G0 + seconds) * 1000
             at = f'node="{node.name}"'
+            lines.append(_line_of(stalled, f'job="{KUBELET_JOB}",{at}', at_ms))
             if member.etcd(seconds):
                 lines.extend(_line_of(sample, f'job="{ETCD_JOB}",{at}', at_ms) for sample in etcd)
             if member.exporter(seconds):
@@ -1432,7 +1435,7 @@ def test_one_control_planes_memory_under_its_budget_in_one_window_is_the_one_bre
 
 @pytest.mark.parametrize(('start', 'end'), [(270, 290), (285, 295)], ids=['inside', 'at-the-edge'])
 def test_a_peak_inside_an_exclusion_breaches_no_budget(store: Store, proxied: Proxied, start: int, end: int) -> None:
-    """Memory pressure at 50 % inside the excluded peak, and up to its end, where the windows after it reach back into it."""
+    """The API server's memory pressure at 50 % inside the excluded peak, and up to its end, where the windows after it reach back into it."""
     peak = _between(start, end)
     judged = _judged(store, proxied, {'cp1': Member(memory_stalled=lambda s: 0.5 if peak(s) else 0.0)})
     assert _failed(judged) == set()

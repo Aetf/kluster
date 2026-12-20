@@ -12,9 +12,9 @@ run, and `perf import` once the history store is back:
     file of Prometheus exposition, each series under the name and the `job`
     the cluster's own scrape gives it (`perf.procfs`, `perf.exposition`).
 -   `import` (`perf.history`) writes that file into the history store where
-    the store holds nothing of the same node and job, so the readings
-    (`kluster.lib.monitoring.readings`) read a recorded period as they read a
-    scraped one.
+    the store holds nothing of the same node and job, so a reading
+    (`kluster.lib.monitoring.readings`) that takes every input from the file
+    reads a recorded period as it reads a scraped one.
 
 `gate` (`perf.gate`) judges a wave's window in the history store against
 every reading's budgets, beside the previous soak's

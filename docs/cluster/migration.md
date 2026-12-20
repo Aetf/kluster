@@ -236,8 +236,19 @@ owns sequencing, data movement, and teardown.
             plane, which the wave's issue records with each failed run's
             cause.
         5.  **Memory**, on every control plane: available memory at
-            least 1 GiB at its lowest; memory pressure (full) at most
-            0.1 % in every 5 minutes.
+            least 1 GiB at its lowest; the API server's memory pressure
+            (full) at most 0.1 % in every 5 minutes. The first is the
+            node's, and the second is read from the container of
+            `kube-apiserver`. The node's own pressure bounds nothing: it
+            counts the wait of any container the kubelet slows before
+            that container's limit (declarative/physical.md §2), on a
+            node short of nothing. The API server has no memory limit,
+            and its own threshold lies near the node's whole allocatable
+            memory, so it waits where the node is short. etcd's own wait
+            is in neither figure: it runs in a control group of Talos'
+            that no store reads (nodes.md §1.1), so a shortage of etcd's
+            alone shows in its latencies, which are diagnostics, and in
+            item 4 once it costs the objective.
         6.  **Scheduling**, across the cluster: no pod left unscheduled
             for 5 minutes over the window, for any cause. A pod short of
             CPU or memory is one such pod, and so is one held by an
