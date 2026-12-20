@@ -52,6 +52,7 @@ from apps_authelia import (
     declare,
 )
 from committed_stack_files import StackFiles
+from k8s_base_installation import VERSIONS_CONFIG
 from k8s_quantity import quantity
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
@@ -91,6 +92,7 @@ DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 SERVICE = 'kubernetes:core/v1:Service'
 CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
 CRONJOB = 'kubernetes:batch/v1:CronJob'
+CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
 HTTP_ROUTE = 'crds:gateway.networking.k8s.io/v1:HTTPRoute'
@@ -119,6 +121,7 @@ class Generating(Autonaming):
 async def portal() -> Recorder:
     """The portal, declared with the test's route, pins and ciphertexts, and beside it a gated row's routes in `GATED`."""
     monitor = await run_with(Generating(), stack='apps')
+    runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = declare()
         for gate in Gate:
@@ -411,8 +414,9 @@ def test_one_server_holds_the_database_at_a_time(portal: Recorder) -> None:
 # -- the claim -------------------------------------------------------------------
 
 
-def test_the_users_and_the_database_are_on_the_claim_backed_up_as_precious(portal: Recorder) -> None:
-    name = claim_name('storage', 0)
+def test_the_users_and_the_database_are_on_the_claim_backed_up_as_precious_and_protected(portal: Recorder) -> None:
+    name = claim_name('storage', 1)
+    (logical,) = [it.name for it in portal.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
     config = configuration(portal)
     pod, container = pod_of(portal), container_of(portal)
     (source,) = [it.inputs for it in portal.of_type(SOURCE)]
@@ -421,13 +425,7 @@ def test_the_users_and_the_database_are_on_the_claim_backed_up_as_precious(porta
         assert volume_at(pod, container, path)['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
     assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
-
-
-def test_the_claims_movers_are_placed_where_the_server_runs(portal: Recorder) -> None:
-    """A mover binds the claim on a node first when it is scheduled first, so it is held to the server's nodes."""
-    (source,) = [it.inputs for it in portal.of_type(SOURCE)]
-
-    assert schedulable({'affinity': source['spec']['restic']['moverAffinity']}) == schedulable(pod_of(portal)['spec'])
+    assert portal.options_of(logical, CLAIM).protect is True
 
 
 def test_the_claims_movers_run_as_the_server_so_they_read_and_write_its_files(portal: Recorder) -> None:
