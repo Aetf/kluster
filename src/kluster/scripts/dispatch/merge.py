@@ -704,7 +704,8 @@ def close_out(
     `end` record naming the dispatches it ends, and quoting `waiver`; the claim label, once no
     dispatch on the issue is live; the directory under `built`'s root of each
     dispatch it ends that no live dispatch names, and its workspace, where the
-    workspace is gone already as where it stands.
+    workspace is gone already as where it stands. A directory that cannot be
+    removed is left with a warning, and the steps after it go on.
     """
     number = dispatch.issue.number
     others = dispatch.others
@@ -737,11 +738,12 @@ def close_out(
     )
     for name in names:
         try:
-            directory = built.of(name)
+            built.remove(name)
         except products.NameRefused as exc:
             log.warning('left the workspace %s and its directory standing: %s', name, exc)
             continue
-        products.remove(directory, f'the directory of the dispatch in the workspace {name}')
+        except products.NotRemoved as exc:
+            log.warning('%s', exc)
         if name in standing:
             root = repository.workspace_root(name)
             if root.resolve() == repository.root.resolve() or not _under_workspaces(root):

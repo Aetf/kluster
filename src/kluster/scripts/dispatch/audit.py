@@ -130,7 +130,7 @@ def audit(forge: Forge, workspaces: Sequence[str], built: products.Products) -> 
         Finding(
             Anomaly.DIRECTORY_WITHOUT_RECORD,
             f'directory {directory}',
-            f'is named by no live dispatch; `{products.by_hand(directory)}` removes it',
+            f'is named by no live dispatch; `{built.by_hand(directory)}` removes it',
         )
         for directory in built.found()
         if directory.name not in named

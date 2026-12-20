@@ -310,11 +310,16 @@ These references are not provenance, and stay:
   directory of its own**, `<workspace>/` under the root that
   `src/kluster/scripts/dispatch/products.py` declares, and it dies with
   the dispatch as well. The agent that finishes with no pull request
-  removes it beside its workspace, with `chmod -R u+rwX` and then
-  `rm -rf`, since a test can leave a directory there that `rm -rf` alone
-  cannot empty; `dispatch merge` removes it for each dispatch it ends.
+  removes it beside its workspace, with `rm -rf`. What a test or a
+  container left there can refuse that, and then `podman run --rm
+  --network none --volume <dir>:/dispatch:bind --entrypoint find <image>
+  /dispatch -mindepth 1 -delete` empties it and `rmdir <dir>` removes it.
+  `<image>` is what `mise x uv -- uv run python -c 'from
+  kluster.scripts.dispatch.products import IMAGE; print(IMAGE)'` prints.
+  `dispatch merge` removes the directory of each dispatch it ends.
   A reviewer's stays until then, for the review's next round to build
-  in.
+  in. A container given a directory there keeps data that nothing reads
+  after it on a `--tmpfs`.
   **Scratch goes under the workspace's own `.claude/`**, which
   `.gitignore` covers apart from the tracked `agents/` and
   `settings.json`: a workspace root is a checkout, so a file written

@@ -369,7 +369,11 @@ longer run a `finally`. Today's instances:
     `state` and `table` run, and the `kubectl proxy` of
     `perf.cluster.proxied`. The runners keep `subprocess.run`'s kill of the
     child alone, and the proxy is stopped by the block that started it, on
-    every way out that runs a `finally`.
+    every way out that runs a `finally`. The container the dispatch script's
+    `Products.remove` starts is another: it carries `--rm` and none of the
+    name, the label and the `--timeout` a case's own container has (below),
+    so the label census does not list it, and it ends with the `find` it
+    runs.
 -   **The test process killed outright.** SIGKILL, or the outer `timeout`'s
     SIGTERM (§1), which Python turns into no exception, runs no clean-up.
     And because each command leads a group of its own, the outer `timeout`'s
