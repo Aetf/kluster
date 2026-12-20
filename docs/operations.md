@@ -1019,9 +1019,10 @@ replacement: §3.6, and §3.7 where no member is left.
     `local` from its newest copy, one under `off` empty, and each database
     from its own archive. A metrics store's claim waits for no command: the
     VictoriaMetrics operator makes it again, and the store restores itself
-    from its last hourly backup (cluster/storage.md §5). The node's volumes
-    went with its system disk, and its claims with the `Node`, which is
-    read first:
+    from its last hourly backup (cluster/storage.md §5). The log store's
+    is made again by the same operator, and the store starts empty
+    (§15.2). The node's volumes went with its system disk, and its claims
+    with the `Node`, which is read first:
 
         claims=$(kub get pvc -A -o json) && mise x -- jq -r --arg n <node> '[.items[] | select(.spec.storageClassName == "local" and .metadata.annotations["volume.kubernetes.io/selected-node"] == $n)] | (.[] | "\(.metadata.namespace)/\(.metadata.name) made \(.metadata.creationTimestamp), \(.metadata.deletionTimestamp // "stands")"), "\(length) claims"' <<<"$claims"
         mise x uv -- uv run make-again
@@ -1091,8 +1092,9 @@ replacement: §3.6, and §3.7 where no member is left.
         §2). The delete of the `Node` object then deletes the claim of
         `local` as well, and `make-again` makes it again: a backed one
         from its newest copy, and one under `off` empty. A metrics
-        store's is made again by the VictoriaMetrics operator, and
-        restores itself from its last hourly backup.
+        store's is made again by the VictoriaMetrics operator, and the
+        store restores itself from its last hourly backup. The log store's
+        is made again by the same operator, and the store starts empty.
 
         So each such claim is replicated, backed up, or moved by its
         owner's procedure before the sitting goes on, or given up by it,
@@ -1447,8 +1449,8 @@ replacement: §3.6, and §3.7 where no member is left.
     of a lost node's claims shows for `worker`. Once the closing readings
     below have passed and the chain they let run has ended, `make-again`
     (§3.8) makes each that `apps` declares again, a backed claim from its
-    newest copy and a database from its own archive. A metrics store's
-    comes back without it, as after a lost node (§3.1).
+    newest copy and a database from its own archive. A metrics store's and
+    the log store's come back without it, as after a lost node (§3.1).
 
     **A lost worker takes no window**, having nothing to hold, and its
     rebuild is run from the checkout, since the deploy chain names no
@@ -6651,7 +6653,8 @@ for itself.
         where it stands, so the claim is also made again: by its delete and
         `make-again` (§3.8) where it is a claim of `local`, and by §3.8's
         step 3 where it is another. A metrics store's is given up as step 6
-        of §6.2 does, and its operator makes it again.
+        of §6.2 does, and the log store's by the two deletes at the end of
+        §15.2, and the operator makes either again.
         `kub -n <namespace> get pvc <claim>`, read just ahead of its delete,
         shows the claim `Pending` with no `VOLUME`: then it holds no data and
         nothing is lost.
@@ -7105,6 +7108,21 @@ claim never raises it, since its figures are its node's disk's.
         component. Nothing is deleted from the volume by hand.
     -   **The application's data has grown.** Raise the claim's declared
         size, step 3.
+    -   **The claim is the log store's**, `monitoring/vlsingle-logs`: its two
+        newest days have outgrown the bound it keeps itself to. Growth alone
+        does not raise the alert, since a store at that bound has about 83 %
+        of the volume in use and drops its oldest day to stay there. So a
+        container is writing far more than it did, and the first answer is
+        that container. With §8.7's `vl`, the ten that sent most in the last
+        two days, by the bytes of their lines unpacked:
+
+            vl '_time:2d | stats by (kubernetes.pod_namespace, kubernetes.container_name) count() lines, sum_len(*) bytes | sort by (bytes desc) | limit 10'
+
+        The repair is in the application that writes it. The store drops the
+        days of the burst by itself once two newer ones have begun. Its size
+        is raised, step 3, where it should keep more days than the bound
+        leaves it. No alert says that it drops days short of its 31, and the
+        reading that does is its oldest line (§8.7).
 3.  **Raise the size** in the component that declares the claim, with the
     reason beside the number ([cluster/storage.md](cluster/storage.md) §2).
     The size is room the node's pool must have: the claim grows by the
@@ -7114,10 +7132,13 @@ claim never raises it, since its figures are its node's disk's.
     holds: a backed claim of `local` is made again from its newest copy,
     without what was written since, and any other claim is made again empty
     ([cluster/storage.md](cluster/storage.md) §3.1). The volume and its
-    filesystem grow with the application running. A metrics store's claim is
-    in no stack's state, and the preview shows its `VMSingle` updated
-    instead: the operator grows the claim
-    ([cluster/storage.md](cluster/storage.md) §5).
+    filesystem grow with the application running. The claim of a metrics
+    store or of the log store is in no stack's state, and the preview shows
+    the store's `VMSingle` or `VLSingle` updated instead: the operator grows
+    the claim ([cluster/storage.md](cluster/storage.md) §3.4). The log store
+    restarts with it, since the bound it keeps itself to is derived from the
+    size ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
+    item 6).
 4.  **Where the pool has no room**, the claim's events repeat a
     `VolumeResizeFailed` that says `not enough space`, and the claim keeps
     its old size and its data. Make room by step 3 of §12.2; the driver
@@ -7525,7 +7546,7 @@ condition back at `True`, whichever form it was raised in.
 ## 15. The log store's playbooks
 
 What to do when lines are lost on their way into the log store, and what
-the store asks of a node's replacement. The store and its agents are
+a node's replacement costs it. The store and its agents are
 declared in `components.monitoring.logs`
 ([declarative/cluster-infra.md](declarative/cluster-infra.md) §1,
 item 6): one `VictoriaLogs`, the `VLSingle` `logs`, whose Deployment and
@@ -7598,36 +7619,47 @@ it is where it can still be read, on its node (§8.7).
 
 ### 15.2 The store's claim at a node's replacement
 
-The store's claim is `local-path`, bound on the node the store was first
-placed on, and it dies with that node's system disk (cluster/storage.md
-§2). What it holds is a diagnostic's keep, backed up nowhere, so §3's
-replacement gives it up rather than moving it, and the store starts
-empty on another node. **The claim is the `VLSingle`'s**: the operator
-makes it with the object as its owner, and Kubernetes deletes it with
-the object. So the object stays, and the claim alone is deleted, which
-the operator makes again, empty, when it next reconciles the store.
+The store's claim is of `local`, on the node the store was first placed
+on, and it is lost with that node's thin pool (cluster/storage.md §2): a
+control plane's goes with its boot volume, and the worker's only with the
+pool disk, which a rebuild of the worker keeps, and the store's lines with
+it. What it holds is a diagnostic's keep, backed up nowhere, so §3's
+replacement gives it up rather than moving it. **The store comes back
+empty with nothing done by hand**: the delete of the `Node` deletes the
+claim (cluster/storage.md §3.4), the operator, whose claim it is, makes it
+again within a few minutes, and the scheduler places the store on a node
+whose pool has room.
 
-1. **Read where it is bound**: the store runs on the node its claim is
-   bound on,
+1. **Read where it is bound**, before anything is drained: the store runs
+   on the node its claim is bound on,
    `mise x -- kubectl -n monitoring get pods -l app.kubernetes.io/name=vlsingle,app.kubernetes.io/instance=logs -o wide`,
    and §3.1's listing of what a node holds names
-   `local-path monitoring/vlsingle-logs` when it is on `<node>`. Where
-   it is on another node, nothing below applies.
-2. **Once the store cannot run where it is**, after the drain, whose
-   eviction leaves the store pending for the node it is bound on, or
-   once a lost node's store reads `Pending`:
-
-       mise x -- kubectl -n monitoring delete pvc vlsingle-logs --wait=false
-       mise x -- kubectl -n monitoring delete pod -l app.kubernetes.io/name=vlsingle,app.kubernetes.io/instance=logs
-
-   The claim goes once no pod holds it, and the operator makes it again.
-   The scheduler places the new pod on a node it may run on, and the
-   claim binds there.
-3. **The agents need nothing.** A drain leaves the node's agent
-   running (`--ignore-daemonsets`), delivering what it holds while the
-   store answers, and its directory goes with the node. The new node's
-   agent starts with an empty one and reads its pods' files from their
-   start.
+   `local monitoring/vlsingle-logs` when it is on `<node>`. Where it is
+   on another node, nothing below applies.
+2. **Take out what is still wanted**, while the store runs. After the
+   `Node` is deleted its lines are gone, but for what each remaining
+   node's kubelet still holds of its own pods. §8.7 reads both. The store
+   ends a query at 30 seconds, so a wide one is asked a day at a time.
+3. **From the drain to the delete of the `Node`** the store is pending,
+   since its claim holds it to the drained node, and so is one whose node
+   was lost. The agents on the other nodes keep what they read and deliver
+   it once the store answers. A drain leaves the node's own agent running
+   (`--ignore-daemonsets`), and what it still holds goes with the node.
+   The new node's agent starts with nothing and reads its pods' files from
+   their start.
 4. **Confirm**: `mise x -- kubectl -n monitoring get vlsingle logs`
-   reads `operational`, its claim is `Bound` on a node other than
-   `<node>`, and `ScrapeTargetDown` for `log-store` is silent.
+   reads `operational`,
+   `mise x -- kubectl -n monitoring get pvc vlsingle-logs` reads `Bound`
+   at an age since the delete, and `ScrapeTargetDown` for `log-store` is
+   silent.
+
+**To give the claim up while its node stands**, which empties the store:
+
+    mise x -- kubectl -n monitoring delete pvc vlsingle-logs --wait=false
+    mise x -- kubectl -n monitoring delete pod -l app.kubernetes.io/name=vlsingle,app.kubernetes.io/instance=logs
+
+The claim goes once no pod holds it, and the operator makes it again, of
+the class and the size the `VLSingle` declares. That is also how a changed
+class or a smaller size reaches the store, since the operator changes
+neither on a claim that stands. The `VLSingle` itself stays: the claim is
+its own, and goes with it.

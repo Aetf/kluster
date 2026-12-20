@@ -230,14 +230,15 @@ HISTORY_STORE = Container(
 #: that is the blocks it is being sent, up to two requests at once for each
 #: CPU it sees (`-maxConcurrentInserts`,
 #: `lib/writeconcurrencylimiter/concurrencylimiter.go` L20 of VictoriaMetrics
-#: v1.156.0), each an agent's block of up to 8 MiB unpacked
-#: (`app/vlagent/remotewrite/pendinglogrows.go` L22 at VictoriaLogs v1.55.0),
-#: the rows parsed out of them, and the garbage the Go runtime lets its heap
-#: grow by between two collections. Its reading shows that this alone can
-#: pass 512 MiB. The limit less the bound also sizes the parts the store
-#: expects the page cache to keep (`lib/logstorage/datadb.go` L1172-1183 at
-#: VictoriaLogs v1.55.0, and `lib/mergeset/table.go` L61-70 of VictoriaMetrics
-#: v1.156.0), cache the kernel reclaims (cluster/nodes.md §4.4).
+#: v1.156.0), which is its CPU limit rounded down and at least one, whatever
+#: the node has (`lib/cgroup/cpu.go` L61-84 there), each an agent's block of
+#: up to 8 MiB unpacked (`app/vlagent/remotewrite/pendinglogrows.go` L22 at
+#: VictoriaLogs v1.55.0), the rows parsed out of them, and the garbage the Go
+#: runtime lets its heap grow by between two collections. Its reading shows
+#: that this alone can pass 512 MiB. The limit less the bound also sizes the
+#: parts the store expects the page cache to keep (`lib/logstorage/datadb.go`
+#: L1172-1183 at VictoriaLogs v1.55.0, and `lib/mergeset/table.go` L61-70 of
+#: VictoriaMetrics v1.156.0), cache the kernel reclaims (cluster/nodes.md §4.4).
 #:
 #: The bound is the one the store's reading was taken under, 60 % of its
 #: 512Mi limit then, so the whole of the limit's rise since lies outside it.
@@ -260,8 +261,13 @@ LOG_STORE = Container(
                 'burst alone ran past the whole limit, its height falling between two of the 30-second scrapes; '
                 'taking the same backlog again after its restart, it peaked at 341.9 MiB. 1024Mi is twice the limit '
                 f'the burst ran past and three times that peak. Its caches are held at {LOG_STORE_CACHES} MiB whatever '
-                'the limit, so the room a later burst finds does not shrink as they fill. Its claim keeps it to the '
-                'worker, where it was read and whose memory has that room. An estimate until a backlog is read again'
+                'the limit, so the room a later burst finds does not shrink as they fill. The request and the limit are '
+                'for a control plane as well, where a claim made afresh may bind: what the store holds follows its '
+                'lines, the bound on its caches and the one CPU it sees under its CPU limit, the same on every node, '
+                'and what a control plane leaves its pods has room for the whole limit beside their requests '
+                '(cluster/nodes.md §1.1). No reading covers its arm64 build, nor a store whose writes are capped, as its '
+                'blockio class caps them on a control plane and not on the worker. An estimate until a backlog is read '
+                'again'
             ),
         ),
         Cpu(request=20, limit=500),
