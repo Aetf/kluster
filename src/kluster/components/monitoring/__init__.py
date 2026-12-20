@@ -116,14 +116,13 @@ with, which the backup-freshness family reads under the class's reach
 (`rules`), so a database is watched from its declaration on. It reads the
 stores in every namespace, under a grant the chart adds to its role.
 
-**Each backed claim's size at its last sync is served by a reader of its
-own** (`backup_sizes`): a Deployment that lists the VolSync sources carrying a
-retention class, reads off each one's status the files and bytes its mover's
-last copy read, and serves them to vmagent's scrape, under a role that reads
-those sources and nothing else. VolSync publishes no copy's size, so the
-reader is a layer of its own, whose boundary and removal condition
-`backup_sizes` states. A copy far smaller than its claim's copies before it
-raises `BackupShrunk`, and a size the reader cannot read `BackupSizeUnread`
+**How many files each backed claim's last copy read is served by a reader of
+its own** (`backup_sizes`): a Deployment that lists the VolSync sources
+carrying a retention class, reads the count off each one's status, and serves
+it to vmagent's scrape, under a role that reads those sources and nothing
+else. VolSync publishes no such count, so the reader is a layer of its own,
+whose boundary and removal condition `backup_sizes` states. Copies that stay
+empty raise `BackupEmpty`, and one the reader cannot read `BackupFilesUnread`
 (`rules`).
 
 **The control planes and the workloads are read by

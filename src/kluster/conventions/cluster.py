@@ -213,6 +213,11 @@ MAIL_SENDER_LABEL: Mapping[str, str] = MappingProxyType({f'{LABEL_DOMAIN}/mail-s
 #: Barman Cloud plugin's carry one (declarative/workloads.md §3).
 RETENTION_LABEL = f'{LABEL_DOMAIN}/retention'
 
+#: The annotation of a claim's backup source whose claim may be empty, with the
+#: reason as its value. An empty copy of such a claim is no finding
+#: (declarative/workloads.md §3).
+MAY_BE_EMPTY = f'{LABEL_DOMAIN}/may-be-empty'
+
 #: The fields of a namespace's sealed writer key: restic's own names for an S3
 #: key's two halves, read off the mover's environment. A repository Secret
 #: carries them as they are, and a key under any other field is refused.

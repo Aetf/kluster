@@ -2,9 +2,9 @@
 
 The reader is read over a list of sources in the API's shape: a source whose
 last sync succeeded with restic's summary in its status, one whose mover found
-its claim empty, one whose last sync failed after restic printed its summary,
-one whose log holds neither line, a move's source, which carries no retention
-label and no restic repository, and one that lacks each of the two alone. A
+its claim empty, one whose copy read directories alone, one whose last sync
+failed after restic printed its summary, one whose log holds neither line, one
+whose claim may be empty, and one that names no restic repository. A
 successful sync's log is VolSync's filter of a mover's log as the status holds
 it (`internal/controller/mover/restic/logfilter.go`, VolSync 0.16.0), and a
 failed one's is the log unfiltered, cut to the same tail.
@@ -43,8 +43,8 @@ import pytest
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
 from kluster import conventions
-from kluster.components.monitoring import backup_size_reader
-from kluster.components.monitoring.backup_size_reader import Cluster, Size
+from kluster.components.monitoring import backup_size_reader, backup_sizes
+from kluster.components.monitoring.backup_size_reader import Cluster
 from kluster.lib.versions import Versions, read_project
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,38 +68,27 @@ REPOSITORY = '/repository'
 RUN_TIMEOUT = 120
 CASE_TIMEOUT = PULL_TIMEOUT + RUN_TIMEOUT + 60
 
-RETENTION = conventions.RETENTION_LABEL
-
 
 def _source(
     namespace: str,
     name: str,
     *,
-    retention: str | None,
     repository: str | None,
-    result: str | None = None,
-    logs: str = '',
-    synced: str | None = '2026-12-14T03:00:41Z',
+    logs: str,
+    result: str = 'Successful',
+    synced: str = '2026-12-14T03:00:41Z',
+    annotations: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """A `ReplicationSource` as the API lists it, with the fields the reader reads."""
     spec: dict[str, object] = (
         {'restic': {'repository': repository}} if repository is not None else {'rsyncTLS': {'address': 'mover'}}
     )
-    status: dict[str, object] = {}
-    if synced is not None:
-        status['lastSyncTime'] = synced
-    if result is not None:
-        status['latestMoverStatus'] = {'result': result, 'logs': logs}
     return {
         'apiVersion': 'volsync.backube/v1alpha1',
         'kind': 'ReplicationSource',
-        'metadata': {
-            'namespace': namespace,
-            'name': name,
-            'labels': {} if retention is None else {RETENTION: retention},
-        },
+        'metadata': {'namespace': namespace, 'name': name, 'annotations': dict(annotations or {})},
         'spec': spec,
-        'status': status,
+        'status': {'lastSyncTime': synced, 'latestMoverStatus': {'result': result, 'logs': logs}},
     }
 
 
@@ -107,9 +96,7 @@ def _source(
 SUMMARY = _source(
     'golinks',
     'data-g0',
-    retention='standard',
     repository='data',
-    result='Successful',
     logs=(
         'no parent snapshot found, will read all files\n'
         'Added to the repository: 14.391 KiB (5.230 KiB stored)\n'
@@ -118,14 +105,15 @@ SUMMARY = _source(
         'Restic completed in 4s'
     ),
 )
-#: A source whose mover found its claim empty, and took no copy.
-EMPTIED = _source(
-    'splitpro',
-    'uploads-g0',
-    retention='precious',
-    repository='uploads',
-    result='Successful',
-    logs='== Directory is empty skipping backup ===',
+#: The line of a mover that found its claim empty, and took no copy.
+SKIPPED = '== Directory is empty skipping backup ==='
+EMPTIED = _source('spoolman', 'data-g0', repository='data', logs=SKIPPED)
+#: A source whose claim holds directories and no file, which the mover copies.
+DIRECTORIES = _source(
+    'syncthing',
+    'state-g0',
+    repository='state',
+    logs='processed 0 files, 0 B in 0:00\nsnapshot 5e8d2b4f saved\nRestic completed in 3s',
 )
 #: A source whose last sync failed after restic's summary: the copy could not
 #: read some of the claim, and restic exits 3. VolSync keeps a failed run's
@@ -133,7 +121,6 @@ EMPTIED = _source(
 FAILED = _source(
     'webdav',
     'files-g0',
-    retention='bulky',
     repository='files',
     result='Failed',
     logs=(
@@ -145,29 +132,19 @@ FAILED = _source(
     ),
 )
 #: A source whose last sync succeeded and whose log holds neither line.
-UNSTATED = _source(
-    'matrix',
-    'data-g0',
-    retention='precious',
-    repository='data',
-    result='Successful',
-    logs='snapshot 9b1f0c2d saved\nRestic completed in 6s',
+UNSTATED = _source('matrix', 'data-g0', repository='data', logs='snapshot 9b1f0c2d saved\nRestic completed in 6s')
+#: A source whose claim may be empty, and is.
+MAY_BE = _source(
+    'splitpro',
+    'uploads-g0',
+    repository='uploads',
+    logs=SKIPPED,
+    annotations={conventions.MAY_BE_EMPTY: 'nothing is in it yet'},
 )
-#: A move's source: an rsync source with no retention label.
-MOVE = _source('golinks', 'data-g0-to-g1', retention=None, repository=None, result='Successful', logs='')
-#: A source carrying a retention class and no restic repository.
-UNREPOSITORIED = _source('spoolman', 'data-g0', retention='standard', repository=None, result='Successful', logs='')
-#: A restic source carrying no retention label, whose sync succeeded.
-UNCLASSED = _source(
-    'emailproxy',
-    'cache-g0',
-    retention=None,
-    repository='cache',
-    result='Successful',
-    logs='processed 2 files, 512 B in 0:00',
-)
+#: A source that copies over rsync, with no restic repository.
+UNREPOSITORIED = _source('golinks', 'data-g0-to-g1', repository=None, logs='')
 
-SOURCES = [SUMMARY, EMPTIED, FAILED, UNSTATED, MOVE, UNREPOSITORIED, UNCLASSED]
+SOURCES = [SUMMARY, EMPTIED, DIRECTORIES, FAILED, UNSTATED, MAY_BE, UNREPOSITORIED]
 
 type Sample = tuple[str, frozenset[tuple[str, str]]]
 
@@ -190,72 +167,40 @@ def _parsed(text: str) -> dict[Sample, float]:
     return found
 
 
-def _claim(namespace: str, retention: str, repository: str) -> frozenset[tuple[str, str]]:
-    return frozenset({('namespace', namespace), ('class', retention), ('repository', repository)})
+def _claim(namespace: str, repository: str) -> frozenset[tuple[str, str]]:
+    return frozenset({('namespace', namespace), ('repository', repository)})
 
 
 def _served(sources: list[dict[str, object]]) -> dict[Sample, float]:
-    return _parsed(backup_size_reader.exposition(backup_size_reader.readings(sources, RETENTION)))
+    return _parsed(backup_size_reader.exposition(backup_size_reader.readings(sources, conventions.MAY_BE_EMPTY)))
 
 
-def test_each_kind_of_source_is_served_as_its_last_syncs_size_or_as_unread() -> None:
-    """A summary is its files and bytes, the empty line zero, a failed sync no size, neither line unread.
+def test_each_kind_of_source_is_served_as_the_files_its_last_copy_read_or_as_unread() -> None:
+    """A summary is its files, the empty line zero, a failed sync no files, neither line unread.
 
-    A source with no retention label is not read, nor one with no restic
-    repository; a move's source has neither.
+    A source whose claim may be empty is not read, nor one with no restic
+    repository.
     """
-    golinks = _claim('golinks', 'standard', 'data')
-    splitpro = _claim('splitpro', 'precious', 'uploads')
-    webdav = _claim('webdav', 'bulky', 'files')
-    matrix = _claim('matrix', 'precious', 'data')
-    files, data, unread = backup_size_reader.FILES, backup_size_reader.BYTES, backup_size_reader.UNREAD
+    files, unread = backup_size_reader.FILES, backup_size_reader.UNREAD
 
     assert _served(SOURCES) == {
-        (files, golinks): 9,
-        (data, golinks): pytest.approx(13.745 * 1024),
-        (unread, golinks): 0,
-        (files, splitpro): 0,
-        (data, splitpro): 0,
-        (unread, splitpro): 0,
-        (unread, webdav): 0,
-        (unread, matrix): 1,
+        (files, _claim('golinks', 'data')): 9,
+        (unread, _claim('golinks', 'data')): 0,
+        (files, _claim('spoolman', 'data')): 0,
+        (unread, _claim('spoolman', 'data')): 0,
+        (files, _claim('syncthing', 'state')): 0,
+        (unread, _claim('syncthing', 'state')): 0,
+        (unread, _claim('webdav', 'files')): 0,
+        (unread, _claim('matrix', 'data')): 1,
     }
 
 
 def test_two_sources_of_one_claim_are_served_as_the_later_ones_sync() -> None:
     """One repository written by two generations reads as one claim, at the newer copy."""
-    older = _source(
-        'golinks',
-        'data-g1',
-        retention='standard',
-        repository='data',
-        result='Successful',
-        logs='processed 2 files, 512 B in 0:00',
-        synced='2026-12-13T03:00:41Z',
-    )
-    files = backup_size_reader.FILES
+    older = _source('golinks', 'data-g1', repository='data', logs=SKIPPED, synced='2026-12-13T03:00:41Z')
 
     for sources in ([older, SUMMARY], [SUMMARY, older]):
-        assert _served(sources)[(files, _claim('golinks', 'standard', 'data'))] == 9
-
-
-@pytest.mark.parametrize(
-    ('line', 'expected'),
-    [
-        ('processed 3 files, 512 B in 0:00', Size(3, 512)),
-        ('processed 9 files, 13.745 KiB in 0:02', Size(9, 13.745 * 2**10)),
-        ('processed 3947 files, 1.023 GiB in 0:03', Size(3947, 1.023 * 2**30)),
-        ('processed 120 files, 4.500 MiB in 1:02:03', Size(120, 4.5 * 2**20)),
-        ('processed 1 files, 2.000 TiB in 3:04:05', Size(1, 2 * 2**40)),
-        ('  processed 0 files, 0 B in 0:00', Size(0, 0)),
-    ],
-)
-def test_restics_summary_is_read_in_every_unit_it_prints(line: str, expected: Size) -> None:
-    """`%d B` under a KiB, and otherwise three decimals of the largest binary unit under the size (restic 0.18.1, `internal/ui/format.go`)."""
-    found = backup_size_reader.size(f'snapshot 1 saved\n{line}\nRestic completed in 3s')
-
-    assert found is not None
-    assert (found.files, found.bytes) == (expected.files, pytest.approx(expected.bytes))
+        assert _served(sources)[(backup_size_reader.FILES, _claim('golinks', 'data'))] == 9
 
 
 def test_the_program_imports_nothing_the_image_does_not_carry() -> None:
@@ -290,7 +235,7 @@ class _Listed(Cluster):
 @contextmanager
 def _scraped(cluster: Cluster) -> Generator[http.client.HTTPResponse]:
     """The answer to one scrape of a reader listing from `cluster`, served on a port of its own."""
-    server = backup_size_reader.server(cluster, RETENTION, 0)
+    server = backup_size_reader.server(cluster, conventions.RETENTION_LABEL, conventions.MAY_BE_EMPTY, 0)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -316,8 +261,14 @@ def test_a_scrape_whose_listing_fails_is_answered_with_an_error() -> None:
 
 
 def test_the_program_told_to_stop_exits_0() -> None:
-    """SIGTERM ends the program by its own exit, where a program without a handler ends by the signal, and as process 1 not at all."""
-    command = [sys.executable, '-I', '-B', backup_size_reader.__file__, '--port=0', f'--label={RETENTION}']
+    """SIGTERM ends the program by its own exit, where a program without a handler ends by the signal, and as process 1 not at all.
+
+    It is started by the command line its pod runs, from this checkout's file
+    and interpreter and on a free port.
+    """
+    mounted = f'{backup_sizes.PROGRAM_DIR}/{backup_sizes.PROGRAM_FILE}'
+    here = {'python': sys.executable, mounted: backup_size_reader.__file__}
+    command = [*(here.get(word, word) for word in backup_sizes.args()), '--port=0']
     api_server = {'KUBERNETES_SERVICE_HOST': 'api.invalid', 'KUBERNETES_SERVICE_PORT': '443'}
     with process_sessions.started(command, env=api_server, stderr=process_sessions.PIPE, text=True) as program:
         log = program.stderr
@@ -384,26 +335,17 @@ def test_the_movers_output_over_an_empty_claim_reads_as_zero(tmp_path: Path) -> 
     data = tmp_path / 'data'
     data.mkdir()
 
-    assert backup_size_reader.size(_copied(data, tmp_path)) == Size(0, 0)
+    assert backup_size_reader.files_read(_copied(data, tmp_path)) == 0
 
 
 @pytest.mark.timeout(CASE_TIMEOUT)
-def test_the_movers_output_over_known_files_reads_as_their_count_and_bytes(tmp_path: Path) -> None:
-    """Every file under the claim's root but `lost+found`, which the mover excludes, at the precision restic prints.
-
-    The files are over a MiB in all, so the summary prints a unit and three
-    decimals of it, which bounds the reading to half a thousandth of a MiB.
-    """
+def test_the_movers_output_over_known_files_reads_as_their_count(tmp_path: Path) -> None:
+    """Every file under the claim's root but `lost+found`, which the mover excludes."""
     data = tmp_path / 'data'
     (data / 'sub').mkdir(parents=True)
     (data / 'lost+found').mkdir()
-    sizes = {'a.txt': 5, 'b.bin': 3 << 19, 'sub/c': 1}
-    for path, length in sizes.items():
-        _ = (data / path).write_bytes(b'k' * length)
-    _ = (data / 'lost+found' / 'orphan').write_bytes(b'x' * 4096)
+    known = ('a.txt', 'b.bin', 'sub/c')
+    for path in (*known, 'lost+found/orphan'):
+        _ = (data / path).write_bytes(b'k')
 
-    found = backup_size_reader.size(_copied(data, tmp_path))
-
-    assert found is not None
-    assert found.files == len(sizes)
-    assert found.bytes == pytest.approx(sum(sizes.values()), abs=2**20 / 2000)
+    assert backup_size_reader.files_read(_copied(data, tmp_path)) == len(known)

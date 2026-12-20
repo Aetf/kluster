@@ -171,7 +171,7 @@ async def declared() -> Recorder:
             'notes-index',
             'index',
             1,
-            backed(WEEKDAY, writer_key('notes')),
+            backed(WEEKDAY, writer_key('notes'), may_be_empty='nothing is indexed until a note is written'),
             namespace='notes',
             uid=UID,
             constraints=CONSTRAINTS['notes'],
@@ -328,9 +328,11 @@ def test_off_emits_the_claim_alone(declared: Recorder) -> None:
 
 
 @pytest.mark.parametrize('reason', ['', '   '])
-def test_off_refuses_an_empty_reason(reason: str) -> None:
+def test_a_decision_on_record_refuses_an_empty_reason(reason: str) -> None:
     with pytest.raises(ValueError, match='reason'):
         _ = off(reason)
+    with pytest.raises(ValueError, match='reason'):
+        _ = backed(WEEKDAY, writer_key('refused'), may_be_empty=reason)
 
 
 # -- a backed claim -----------------------------------------------------------
@@ -343,6 +345,16 @@ def test_a_backed_claims_source_schedules_by_its_class_and_keeps_its_counts(decl
     assert source['spec']['trigger'] == {'schedule': WEEKDAY.schedule}
     assert restic['retain'] == {'daily': WEEKDAY.daily, 'monthly': WEEKDAY.monthly}
     assert source['metadata']['labels'][conventions.RETENTION_LABEL] == WEEKDAY.name
+
+
+def test_the_source_of_a_claim_that_may_be_empty_says_why_and_no_other_says_so(declared: Recorder) -> None:
+    """The backup-sizes reader passes over a source that carries the annotation, so one on another claim would hide its empty copy."""
+    said = {
+        it['spec']['sourcePVC']: it['metadata'].get('annotations', {}).get(conventions.MAY_BE_EMPTY)
+        for it in in_namespace(declared, SOURCE, 'notes')
+    }
+
+    assert said == {'data-g0': None, 'index-g0': 'nothing is indexed until a note is written'}
 
 
 def test_a_backed_claims_source_writes_to_the_repository_of_its_namespace_and_name(declared: Recorder) -> None:

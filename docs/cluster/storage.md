@@ -1177,20 +1177,17 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     each `claim` under a class declares its `ReplicationSource`
     (`kluster.components.apps.storage`), and its freshness is the
     backup-freshness family's (declarative/workloads.md §3).
-    -   **Its size** is the backup-size family's: the files and bytes
+    -   **Whether a copy is empty** is the backup-size family's: the files
         each sync's mover read, which the backup-sizes reader in
         `monitoring` reads off the source's status
         (`kluster.components.monitoring.backup_sizes`). A copy that
         succeeded read every file under the claim's root but
-        `lost+found`. Under `Clone` its size is the claim's at the one
-        instant the clone was made; under `Direct` it is the live claim's
-        while the mover read it (§3.1). Either way a copy is judged
-        against the claim's own history: one under half of every
-        non-empty size the claim had in the month before raises
-        `BackupShrunk`, which holds while the claim stays under half of
-        that month's largest (operations.md §12.1). That is how an
-        emptied claim, which the mover skips and VolSync records as a
-        sync that succeeded, is told from one that is written.
+        `lost+found`, and the mover skips a claim that holds nothing,
+        which VolSync records as a sync that succeeded. Copies that read
+        no file for longer than a day raise `BackupEmpty`, which is how a
+        backup that copies nothing is told from one that works
+        (operations.md §12.1). A claim that may be empty is declared as one
+        (declarative/workloads.md §3).
     -   **The repository** is at `conventions.volsync_repo_path` of the
         namespace and the claim's base name, `volsync/<namespace>/<name>`.
         A land retried after a revert initializes the path again once its
@@ -1315,7 +1312,7 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     out of that regime. (hath's cache is deliberately outside *every*
     backup regime — §3.3.)
 6.  **A volume's copies are read on no clock.** A backed claim's backup
-    is judged by its freshness and its size (item 2), and its restore is
+    is judged by its age and by not being empty (item 2); its restore is
     proven by the change that alters the restore's path, and by the
     whole-cluster rebuild drill, which holds each claim to the snapshot
     it took last. The rule, and the restores that are drilled on a
