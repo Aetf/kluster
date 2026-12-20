@@ -1,0 +1,82 @@
+"""The tripwires of the layer `kluster.components.apps.database` keeps for what CloudNativePG lacks.
+
+`_STORE_RETRIES` answers the behavior of a release of CloudNativePG
+(`CNPG_READ`) through the sidecar of a release of the Barman Cloud plugin
+(`BARMAN_PLUGIN_READ`), and goes once CloudNativePG has what it stands in for.
+Renovate moves either chart in a pull request that shows no layer, so a pin
+whose source nobody read fails here, and names what to read.
+"""
+
+from __future__ import annotations
+
+from pinned_image import ROOT
+
+from kluster.components.apps import database
+from kluster.lib.versions import Versions, read_project
+
+#: What a reader of another release of CloudNativePG looks for, in its source,
+#: and what each finding decides.
+CNPG_TO_READ = """\
+Read each passage in the release's source, then add the chart to `CNPG_READ`, or remove the layer.
+
+-   Whether a WAL file that could not be fetched still reads to PostgreSQL as one that does not exist
+    (cloudnative-pg/cloudnative-pg#12106). In `internal/cmd/manager/walrestore/cmd.go`, `run` writes the plugin's error
+    to the log's trace level and goes on to `ErrNoBackupConfigured`, and `cmd/manager/main.go` exits 1 for that as for
+    every error. PostgreSQL stops a recovery only at a status above 125 or a signal, and takes any other failure for
+    the archive's end. The plugin does tell the two apart, by the code of its answer (its
+    `internal/cnpgi/common/errors.go`, `classifyWALRestoreError`).
+    -   Both still end alike: the retries stay.
+    -   A failed fetch stops the recovery, or is tried again until the store answers: the retries go, with
+        everything the comment on `_STORE_RETRIES` names. So does what stands for the same defect in the documents, the
+        comparison of the new timeline with the archive after each recovery (docs/cluster/storage.md §5,
+        docs/operations.md §3.8).
+-   Whether a call to the sidecar still has no bound in time: `internal/cnpi/plugin/connection`, where `unix.go` sets
+    none and `remote.go` gives a plugin in another pod 30 seconds. Under a bound shorter than the retries last, a fetch
+    ends at the bound: the retries stay, and reach no further than it.
+-   How long a stop of the instance waits for its last segments to be archived: `pkg/management/postgres/instance.go`,
+    `TryShuttingDownSmartFast`, where the fast shutdown names no timeout, so `pg_ctl` gives up after its own 60
+    seconds and the instance manager ends all the same. Under a longer wait, a stop while the store is away lasts as
+    many failed uploads as PostgreSQL tries, each as long as the retries last: weigh `AWS_MAX_ATTEMPTS` against it.
+"""
+
+#: What a reader of another release of the plugin looks for, in its source and
+#: its sidecar's, and what each finding decides.
+PLUGIN_TO_READ = """\
+Read each passage in the release's source, then add the chart to `BARMAN_PLUGIN_READ`.
+
+-   How long the tries last, which the sidecar's `botocore` decides (`containers/sidecar-requirements.txt`; in that
+    release of it, `retries/standard.py`, `ExponentialBackoff`). At 1.43.56 the bound of the waits doubles from one
+    second, and thirty tries last 255 seconds on average. At 1.45.5 it doubles from 50 milliseconds, and they last 213.
+    There each retry also takes 14 from a quota of 500 (`RetryQuotaChecker`), which the listing and the download of one
+    fetch share, so `AWS_MAX_ATTEMPTS` can be no more than 36. Where thirty last much under three minutes, raise it
+    within what the quota allows.
+-   Whether barman now asks again for a file cut off while it comes down, which it reads outside the client's tries: in
+    the release of it the same file pins, `barman/cloud_providers/aws_s3.py`, `download_file`. Once it does, the
+    sentence of docs/cluster/storage.md §5 on such a file goes, and the item on it beside `_STORE_RETRIES`.
+-   Whether barman still sets no retries of its own, which would win over the variables: the same module, the
+    `Config` of `_reinit_session`.
+-   Whether the variables still reach barman: the plugin puts an `ObjectStore`'s
+    `spec.instanceSidecarConfiguration.env` into the sidecar of each instance and of each recovery's Job
+    (`internal/cnpgi/operator/lifecycle_envs.go`, `collectAdditionalEnvs`), and runs barman with its own environment
+    (`internal/cnpgi/common/wal.go`, `os.Environ`).
+"""
+
+
+def test_the_layer_for_what_cloudnativepg_lacks_was_read_at_the_release_the_chart_installs() -> None:
+    """A release that fixed the defect would leave the retries standing for nothing, and one that bounds the sidecar's calls would cut them short unseen."""
+    installed = Versions(read_project(ROOT / 'Pulumi.yaml')).chart['cloudnative-pg'].version
+
+    assert installed in database.CNPG_READ, (
+        f'the cloudnative-pg chart {installed} is none of those whose release was read, {database.CNPG_READ}.\n'
+        f'{CNPG_TO_READ}'
+    )
+
+
+def test_the_retries_were_read_at_the_release_of_the_plugin_the_chart_installs() -> None:
+    """The sidecar's client decides how long the declared tries last, so a release of the plugin can shorten them with nothing here changed."""
+    installed = Versions(read_project(ROOT / 'Pulumi.yaml')).chart['plugin-barman-cloud'].version
+
+    assert installed in database.BARMAN_PLUGIN_READ, (
+        f'the plugin-barman-cloud chart {installed} is none of those whose release was read, '
+        f'{database.BARMAN_PLUGIN_READ}.\n{PLUGIN_TO_READ}'
+    )
