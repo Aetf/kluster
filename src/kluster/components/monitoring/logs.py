@@ -6,7 +6,7 @@ after it is written, whatever became of its pod or its run, from one place
 and by time span. Both pieces are resources of the operator the stack chart
 installs.
 
-**The store** is a free pod on a `local-path` claim of `SIZE_GIB`: the claim
+**The store** is a free pod on a claim of `local`, of `SIZE_GIB`: the claim
 binds on the node the store is first placed on and keeps it there, at the
 held priority, and the pod writes in the blockio class
 `conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
@@ -15,16 +15,19 @@ each line for `RETENTION`, the recent metrics store's retention, so a line is
 readable for as long as the full-resolution series beside it are.
 
 **Retention is two bounds**, the period and the disk the store may take,
-`max_disk_bytes`, which the store's own retention holds because `local-path`
-does not hold a claim to its size (cluster/storage.md §3.1). The bound is
-derived from the claim's size, leaving the share of it free that
-VictoriaLogs asks for (`FREE_SHARE`), so the two cannot part. VictoriaLogs
-drops its oldest per-day partition past either bound, but keeps its two
-newest days whatever they take (`docs/victorialogs/README.md` L187-189 at
-v1.55.0), so the disk bound holds only while two days' lines fit in it, and
-the free share is what takes a burst past it. Its other form of the
-bound, a percentage of the filesystem, would read the node's whole partition
-that every `local-path` claim shares, not the claim.
+`max_disk_bytes`. The claim is a volume of exactly its size
+(cluster/storage.md §3.4), which keeps the store out of every other claim's
+room, and the disk bound decides what the store does as that volume fills:
+past it VictoriaLogs drops its oldest per-day partition and goes on taking
+lines. A full volume would stop it instead: with less than 10 MB free it
+takes no line until there is room again (`-storage.minFreeDiskSpaceBytes`,
+`app/vlstorage/main.go` L57-58 at VictoriaLogs v1.55.0), so it would keep the
+old lines and refuse the new. The bound is derived from the claim's size,
+leaving free the share of it that VictoriaLogs asks for to merge its parts in
+(`FREE_SHARE`), so the two cannot part. VictoriaLogs keeps its two newest
+days whatever they take (`docs/victorialogs/README.md` L187-189 at v1.55.0),
+so the disk bound holds only while two days' lines fit in it, and the free
+share is what takes a burst past it.
 
 **Its caches are a bound of their own**, `memory.LOG_STORE_CACHES`, which
 the store is given as `-memory.allowedBytes` rather than left to take its
@@ -62,16 +65,20 @@ store's Service, under a stated job (`LOG_STORE_JOB`), and it keeps the
 store's counters of the lines it was sent and did not keep alone
 (`STORE_DROPPED`), the series `LogsDropped` reads (`rules`).
 
-**It is backed up nowhere.** What it holds is a diagnostic's keep: a store
-whose node is lost stays pending until its claim is deleted
-(cluster/storage.md §2), and then starts empty where it is next placed, and
-each node's kubelet still holds the files it holds of its pods. **The claim
-is the `VLSingle`'s**: the operator makes it with the object as its owner
+**It is backed up nowhere.** What it holds is a diagnostic's keep. A lost
+node's claim of `local` is deleted with its `Node` (cluster/storage.md §3.4),
+the operator makes it again, and the store starts empty where it is next
+placed, with nothing done by hand (operations.md §15.2). Each node that stands
+still holds the files its kubelet keeps of its pods. **The claim is the
+`VLSingle`'s**: the operator makes it with the object as its owner
 (`factory/vlsingle/vlsingle.go` L49-58 of `internal/controller/operator/` at
-operator v0.74.0) and leaves that reference in place when the object is
-deleted (`factory/finalize/vlsingle.go` L42-43 there), so Kubernetes deletes
-the claim with the object, and `local-path` its directory. A delete or a
-replacement of the object takes every line the store holds.
+operator v0.74.0). Of one that exists it changes the size alone, upward
+(`modifyPVC`, `factory/reconcile/statefulset_pvc_expand.go` there), so a class
+or a smaller size declared here reaches the store once its claim is deleted.
+The operator leaves the owner reference in place when the object is deleted
+(`factory/finalize/vlsingle.go` L42-43 there), so Kubernetes deletes the claim
+with the object, and the driver its volume. A delete or a replacement of the
+object takes every line the store holds.
 
 **The agents** are one `VLAgent` with its Kubernetes collector, which the
 operator runs as a DaemonSet (`agent_spec`): on each node a `vlagent` reads
@@ -112,10 +119,10 @@ release is a pin of its own beside the store's.
     `app/vlinsert/main.go` L25 at VictoriaLogs v1.55.0), and the port still
     serves the agent's health and metrics.
 -   **It writes to the node's system disk**, so its pod runs in the blockio
-    class `conventions.ETCD_DISK_WRITER`, as a pod that writes to a
-    `local-path` claim does (cluster/nodes.md §1.2 rule 5), and at the class
-    per-node agents run at (`conventions.NODE_AGENT_PRIORITY_CLASS`), since
-    its DaemonSet keeps it on the node it serves.
+    class `conventions.ETCD_DISK_WRITER`, as a pod that writes to a claim
+    on its node's shared disk does (cluster/nodes.md §1.2 rule 5), and at the
+    class per-node agents run at (`conventions.NODE_AGENT_PRIORITY_CLASS`),
+    since its DaemonSet keeps it on the node it serves.
 -   **It reaches the store as its own pod**: the store's policy admits the
     namespace's pods carrying `AGENT_LABELS`, and an agent on another node
     arrives with its identity, which Cilium carries in the tunnel's header
@@ -192,9 +199,23 @@ PORT = 9428
 #: How long the store keeps a line: the recent metrics store's retention.
 RETENTION = stores.RECENT_RETENTION
 
-#: The store's claim, in GiB: a budget line on its node's disk, which
-#: `max_disk_bytes` holds the store to.
-SIZE_GIB = 10
+#: The store's claim, in GiB: its reservation in its node's pool and the size
+#: of its volume (cluster/storage.md §2). On 2026-12-20 the store held 41 MB
+#: after its first 8 days, its index counted, so about 5 MB a day and 160 MB at
+#: its full `RETENTION`. `max_disk_bytes` leaves it about ten times that, the
+#: room for what the workloads to come write. Its two newest days, which it
+#: never drops, stay within that bound up to some 160 times today's rate. An
+#: outage asks for no more, however much the agents buffered through it: what
+#: they then deliver is lines of the same 31 days, and the store refuses any
+#: older.
+#:
+#: A store at `max_disk_bytes` has about 83 % of the volume in use, an estimate
+#: that counts what the filesystem keeps for itself, which is under the 85 % at
+#: which `ClaimFilling` is raised. So growth never raises it: the store drops
+#: days younger than `RETENTION` and nothing says so but its oldest line
+#: (operations.md §8.7). Raised for this claim, it says that the two newest
+#: days have outgrown the bound (operations.md §12.4).
+SIZE_GIB = 2
 
 #: The share of its disk VictoriaLogs asks to find free, below which ingestion
 #: and queries slow down (`docs/victorialogs/README.md` L318-319 at
@@ -218,9 +239,9 @@ STORE_LABELS = MappingProxyType({'app.kubernetes.io/name': 'vlsingle', 'app.kube
 #: v0.74.0), by which the policy admits the agents of the store's namespace.
 AGENT_LABELS = MappingProxyType({'app.kubernetes.io/name': 'vlagent'})
 
-#: The store's constraints: no site, and its claim's hold, since a
-#: `local-path` claim keeps its store to the node it is bound on.
-_CONSTRAINTS = kept(Keeper.VOLUME, 'its `local-path` claim is bound on the node it is first placed on')
+#: The store's constraints: no site, and its claim's hold, since a claim of
+#: `local` keeps its store to the node it is bound on.
+_CONSTRAINTS = kept(Keeper.VOLUME, 'its claim is bound on the node it is first placed on')
 
 #: The name of the port the operator gives the store's container and Service,
 #: and the agent's container, which each scrape reads (`vlsingle.go` L227 of
@@ -305,14 +326,14 @@ def store_spec(*, image: ImagePin) -> dict[str, object]:
         'retentionPeriod': conventions.duration(RETENTION),
         'retentionMaxDiskSpaceUsageBytes': str(max_disk_bytes()),
         **_CONSTRAINTS.pod_fields_json(),
-        'podMetadata': {'annotations': dict(writer_annotations(conventions.SC_LOCAL_PATH))},
+        'podMetadata': {'annotations': dict(writer_annotations(conventions.SC_LOCAL))},
         'securityContext': {'fsGroup': STORE_GROUP, 'fsGroupChangePolicy': 'OnRootMismatch'},
         'resources': memory.LOG_STORE.resources.rendered(),
         # Stated rather than left to the cluster's default class: a claim made
         # before any class is the default would be made with none, and never
         # bind.
         'storage': {
-            'storageClassName': conventions.SC_LOCAL_PATH,
+            'storageClassName': conventions.SC_LOCAL,
             'accessModes': ['ReadWriteOnce'],
             'resources': {'requests': {'storage': f'{SIZE_GIB}Gi'}},
         },

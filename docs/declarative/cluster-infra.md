@@ -261,13 +261,16 @@ classes its objects fall into (§1.2):
     `VictoriaLogs`, a `VLSingle` the component declares
     (`components/monitoring/logs.py`), pinned at a release of its own
     (`versions:image-logs-store`), since `VictoriaLogs` releases apart
-    from VictoriaMetrics. Its volume is a 10 GiB `local-path` claim, and
-    its pod writes in `etcd-disk-writer`, as each metrics store's does.
+    from VictoriaMetrics. Its volume is a 2 GiB claim of `local`, room
+    for about ten times the lines it takes in 31 days, and its pod writes
+    in `etcd-disk-writer`, as each metrics store's does.
     **Its retention is two bounds**: the period, and the disk the store
     may take, four fifths of its claim, derived from the claim's size.
-    The store's own retention holds that bound because `local-path` does
-    not hold a claim to its size (storage.md §3.1), and the fifth left
-    free is what `VictoriaLogs` asks to find. The two newest days are
+    The claim is a volume of its own size (storage.md §3.4), which the
+    store cannot leave, and the bound decides what it does as that volume
+    fills: it drops its oldest day and goes on taking lines, where a full
+    volume would have it refuse new ones. The fifth left free is what
+    `VictoriaLogs` asks to find. The two newest days are
     kept whatever they take, so the bound holds while two days' lines
     fit in it. **A policy of its own admits to its port** the scraper,
     the monitoring namespace's log agents and every other node, and
@@ -290,13 +293,14 @@ classes its objects fall into (§1.2):
     agents' first backlog was in. Its caches are bounded by a figure of
     their own rather than by a share of its limit, so the limit's room
     above them is what a burst of lines has. **It is backed up
-    nowhere**: what it holds is a diagnostic's keep. A store whose node
-    is lost stays pending until its claim is deleted (storage.md §2),
-    and then starts empty where it is next placed. The claim is the
-    `VLSingle`'s, which the operator makes with the object as its owner
-    and does not release when the object is deleted, so a delete or a
-    replacement of the object takes every line the store holds; a
-    node's replacement gives the claim up alone ([operations.md](../operations.md) §15.2).
+    nowhere**: what it holds is a diagnostic's keep. A lost node's claim
+    is deleted with its `Node` (storage.md §3.4), the operator makes it
+    again, and the store starts empty where it is next placed, with
+    nothing done by hand ([operations.md](../operations.md) §15.2). The
+    claim is the `VLSingle`'s, which the operator makes with the object
+    as its owner and does not release when the object is deleted, so a
+    delete or a replacement of the object takes every line the store
+    holds.
     **An agent on every node sends the store each line**: `vlagent`, of
     a `VLAgent` the component declares with its Kubernetes collector,
     which the operator runs as a DaemonSet. It is pinned beside the
@@ -689,9 +693,10 @@ classes its objects fall into (§1.2):
 8.  **The small standing set the legacy cluster already proved**
     (nodes.md §4.4 counted them as "kept as-is" but this list never
     named them — explicit now so the closed list is honest):
-    **local-path-provisioner** (the class the declared claims are on,
-    and not the default one, which is `TopoLVM`'s, item 13; its backing
-    directory is a Talos user volume on every node, physical.md §2),
+    **local-path-provisioner** (the class `local-path`, which no
+    declared claim is on, and the node volumes' classes; the default
+    class is `TopoLVM`'s, item 13; the backing directory of `local-path`
+    is a Talos user volume on every node, physical.md §2),
     declared as resources of this program after the
     release's own manifest rather than installed from a chart, since
     its upstream publishes no chart repository; its namespace is
