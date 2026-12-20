@@ -90,20 +90,31 @@ def rebuild(
     kept = record.Record.open(directory)
     environments = manual_run.Environments(base=base, helm=helm, physical=physical)
     if step is not None:
-        chosen = [next(each for each in steps.SEQUENCE if each.key == step)]
+        at = next(index for index, each in enumerate(steps.SEQUENCE) if each.key == step)
+        chosen = [steps.SEQUENCE[at]]
         started = [each.key for each in steps.SEQUENCE[1:] if kept.times(each.key)[0] is not None]
-        if step == steps.STEPS[0].key and started:
+        if at == 0 and started:
             say(
-                f'step 0 is not run again once step {started[0]} has started: its freeze and its baselines are '
-                'what that step stood on, and from step 3 the way is forward only. `drill rebuild` resumes where '
-                'the run stands, and `drill rebuild <n>` runs a later step again.'
+                f'step 0 is not run again once step {started[0]} has started: its freeze and its baselines are what '
+                f'that step stood on. A step that stops before an instance has ended offers `{steps.STAND_DOWN}`, '
+                'which gives everything back and leads to step 0 again; from there on the way is forward only. `drill '
+                'rebuild` resumes where the run stands, and `drill rebuild <n>` runs a later step again.'
             )
             return REFUSED
-        if step != steps.STEPS[0].key and kept.verdict(steps.STEPS[0].key) is not Verdict.PASS:
+        owed = next((each.key for each in steps.SEQUENCE[:at] if kept.verdict(each.key) is not Verdict.PASS), None)
+        if owed is not None:
             say(
-                f'step {step} runs by name only once step 0 is recorded as a pass: the baselines and the go are what '
-                'every later step stands on. A run after an actual loss, whose step 0 cannot pass, waits on a mode of '
-                f'its own ({steps.LOSS_MODE}).'
+                f'step {step} runs by name only once every step before it is recorded as a pass, since it stands on '
+                f'what they did, and step {owed} is not. A run after an actual loss, whose step 0 cannot pass, waits '
+                f'on a mode of its own ({steps.LOSS_MODE}).'
+            )
+            return REFUSED
+        done = next((each for each in (steps.LOSS, step) if kept.verdict(each) is Verdict.PASS), None)
+        if step in steps.UP_TO_THE_REBUILD and done is not None:
+            why = 'the instances have ended, and the way is forward only' if done == steps.LOSS else 'its work is done'
+            say(
+                f'step {step} does not run by name once step {done} has passed: {why}. `drill rebuild` goes on from '
+                'where the run stands.'
             )
             return REFUSED
     else:
@@ -134,6 +145,9 @@ def _step(context: steps.Context, step: steps.Step, *, again: bool) -> Verdict |
         context.require_main(context.checkout)
     except manual_run.CheckRefused as exc:
         context.note(f'refused before any command ran: {exc}')
+        # What an earlier stop left frozen is given back from no working copy.
+        if step.on_stop is not None:
+            step.on_stop(context)
         return None
     if again:
         context.record.forget(step.key)
@@ -151,6 +165,11 @@ def _step(context: steps.Context, step: steps.Step, *, again: bool) -> Verdict |
             # does not name.
             context.note(str(exc))
             verdict = Verdict.FAIL
+        except Refused as exc:
+            # A reading the part stands on that was not had: of the cluster,
+            # or of what a stack declares.
+            context.note(str(exc))
+            verdict = Verdict.NO_READING
         except KeyboardInterrupt:
             # A ^C between commands: a command that was running answers it
             # itself (`tools.shell`), so this is the drill's own, and the step

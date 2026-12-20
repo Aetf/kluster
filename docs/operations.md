@@ -1801,11 +1801,11 @@ replacement: §3.6, and §3.7 where no member is left.
     diff, `up-physical` is skipped, and the chain runs on to the
     layers the rejected run never reached.
 
--   **§3.5 The whole cluster, the account intact.** Trigger: the loss
-    of every cloud control plane while the tenancy, the region and the
-    balancer survive; and a deliberate run, which `drill rebuild`
-    takes. Gist: the three instances are gone, by the loss or by a
-    termination outside the program; a targeted refresh records that in `physical`'s
+-   **§3.5 The whole cluster, the account intact.** Trigger: the loss of
+    every cloud control plane while the tenancy, the region and the
+    balancer survive; and a deliberate run, which `drill rebuild` takes.
+    Gist: the three instances are gone, by the loss or by a termination
+    outside the program; a targeted refresh records that in `physical`'s
     state; one `physical up` creates the fleet, the worker and the day-1
     chain again; then the cluster is given its escrowed sealing key, the
     states of `k8s-base` and `apps` are refreshed, and the deploy chain
@@ -1813,8 +1813,8 @@ replacement: §3.6, and §3.7 where no member is left.
     deliberate run, which is the run the drill takes. After an actual
     loss, step 3 has already happened, and the drill's step 0 stops at
     its previews, which plan the lost instances anew and cannot reach
-    the cluster; a step named after it runs only once step 0 has passed.
-    The run after a loss waits on a mode of its own
+    the cluster; no later step runs then, named or not. The run after a
+    loss waits on a mode of its own
     ([Aetf/kluster-ops#903](https://github.com/Aetf/kluster-ops/issues/903)).
     After a loss, §3.7 comes first wherever a snapshot in the backup
     bucket restores, since it keeps the objects this procedure loses;
@@ -1849,8 +1849,10 @@ replacement: §3.6, and §3.7 where no member is left.
     boot volumes and their primary private IPs, whose addresses OCI
     picks again, so the `node_private_ips` output moves and `k8s-base`
     reads the new one at its first `up`; the balancer's backends; the
-    volume's attachment; the worker's image, disk, seed and domain, by
-    §3.2's form; and the day-1 chain, one `ConfigurationApply` per node,
+    volume's attachment; the worker's image, system disk, seed and
+    domain, by §3.2's form, and its pool disk, whose volumes no object
+    of the new cluster names (cluster/storage.md §3.4); and the day-1
+    chain, one `ConfigurationApply` per node,
     the `Bootstrap` and the `Kubeconfig`, so that a fresh etcd is
     bootstrapped under the kept PKI. With etcd go every object of
     `k8s-base` and `apps`, the KubeSpan keys and node identities, which
@@ -1865,7 +1867,8 @@ replacement: §3.6, and §3.7 where no member is left.
     every such value. Both metrics stores then restore themselves from
     the backup bucket before they start (storage.md §5), under the
     monitoring namespace's writer key, and the readings below hold the
-    history to its baseline. A ciphertext ported from the legacy cluster
+    history to its baseline and both stores to their last backups. A
+    ciphertext ported from the legacy cluster
     opens under a legacy key, which step 8 carries again until the
     decommission.
 
@@ -1877,6 +1880,34 @@ replacement: §3.6, and §3.7 where no member is left.
     (cluster/storage.md §5), up to the last segment that reached the
     archive before the loss.
 
+    **A deliberate run takes that copy itself**, in step 3, right ahead
+    of the termination, with every application that writes a claim or a
+    database stopped. So it loses nothing they wrote, and step 9 holds
+    each store to the copy the record names. Of the metrics it loses
+    what was collected between the last backup and the loss. After an
+    actual loss there is no such copy: each store starts from the newest
+    one its schedule took, and of the stores only the databases are
+    read, by `make-again`.
+
+    **No rebuild starts while a store is declared to begin elsewhere.**
+    A database whose declared origin is a land's bootstrap would come
+    back as it landed, without what was written since, and a claim that
+    declares an older restore point would pass its last copy over. Step
+    0 reads both off the program of `apps`, as `make-again` does (§3.8),
+    names each one, and stops while the applications still run. The
+    database's origin moves to its own archive at the land's cut
+    (cluster/storage.md §5); the claim's restore point is taken out of
+    its declaration, merged and deployed.
+
+    **Nor while a store is passed over.** A claim or a database the drill
+    did not know of would be ended without a last copy. So it holds the
+    two readings to each other, in step 0 and at each later step that
+    copies, stops or judges: the claims and databases the program
+    declares are the claims the cluster backs up and the databases it
+    archives, each by name. One missing on either side stops the step,
+    which names it, and so does a reading with no claim or no database
+    in it.
+
     **No rebuild runs before every backed claim is of `local`.** One of
     `local-path` comes back empty, and its source, whose writer key
     opens from the controller's first start, would push the real copies
@@ -1887,8 +1918,8 @@ replacement: §3.6, and §3.7 where no member is left.
 
     **How far each database's recovery came is read by `make-again`
     (§3.8)**, since a recovery that stopped short reports itself nowhere
-    else. The drill asks for it at step 9, once the chain has converged.
-    What it says of each database is recorded on the run's issue.
+    else. The drill runs it at step 9, once the chain has converged, and
+    the step passes once it ends with nothing left to do.
 
     What differs at a rebuild is that nothing waits for the reading. The
     chain starts the application once its database answers, and the new
@@ -1930,13 +1961,17 @@ replacement: §3.6, and §3.7 where no member is left.
     first part that did not pass, and runs on until a step does not
     pass; `drill rebuild <n>` runs step `n` again from its start, step 0
     excepted once a later step has started, since that step stood on
-    step 0's freeze and baselines. Before any command of a step, the
-    working copy is checked against the forge's `main`
+    step 0's freeze and baselines, and steps 1 to 4 once the step itself
+    is a pass, since its work is done, or step 3 is, since the instances
+    have ended and the way is forward only. Before any command of a
+    step, the working copy is checked against the forge's `main`
     (framework/pulumi.md §3.3), because a run spans an hour and merges
     move `main` during it, and a working copy behind it is refused; the
     termination of step 3 checks it again as it starts, since a prompt
-    stands between it and its step's start. A step named after step 0
-    runs only once step 0 has passed. Every command runs under CI's Helm
+    stands between it and its step's start. A step runs by name only
+    once every step before it is recorded as a pass, since it stands on
+    what they did: step 5, named ahead of step 3, would replace disks
+    whose claims have no last copy. Every command runs under CI's Helm
     environment, and every `pulumi` run under its own stack's
     passphrase, `physical`'s for `physical`. Steps 1 to 5 run in one
     sitting.
@@ -1946,27 +1981,31 @@ replacement: §3.6, and §3.7 where no member is left.
     later step reads back, and `step-<n>.log`, the transcript of each
     step, every line stamped in UTC and every command with its exit and
     what it printed. Nothing a command prints under `--show-secrets`
-    reaches either. The record is deleted when the run closes, once the
-    summary the drill prints at the end and the transcripts are on the
-    issue that records the run. Each act that is the operator's is a
-    prompt: the capacity reading, the go, the termination, the peak
-    recorder, the kit's password for the sealing key, the carry of the
-    legacy keys, the word to dispatch a failed chain again, the reading
-    of each database's recovery, the homelab host's memory, and
-    `pulumi`'s own confirmations. A `gateway-health` that cannot run
-    from the workstation in the form of physical/gateway.md §1.6 is
-    asked for.
+    reaches either. Beside them, from step 1 until a stand-down has
+    imported it, is `physical-before.json`, `physical`'s state as step 1
+    found it, at mode `0600`: its secrets are the ciphertexts the state
+    itself holds, and nothing of it is printed. The record is deleted
+    when the run closes, once the summary the drill prints at the end
+    and the transcripts are on the issue that records the run. Each act
+    that is the operator's is a prompt: the capacity reading, the go,
+    the applications' stop, the termination, the peak recorder, the
+    kit's password for the sealing key, the carry of the legacy keys,
+    the word to dispatch a failed chain again, what `make-again` left to
+    do, the bytes a metrics store restored where its first pod is gone,
+    the homelab host's memory, and `pulumi`'s own confirmations. A
+    `gateway-health` that cannot run from the workstation in the form of
+    physical/gateway.md §1.6 is asked for.
 
     **The scope** is every resource the run changes, and nothing else:
     the cloud nodes with what hangs off them, the attachment, the day-1
-    chain, the worker's domain and volumes with its image, and the
-    stack's outputs. It holds the components `CloudNodes`, `NodeVolume`,
-    `TalosDay1` and `HomelabHost` themselves as well, because a
-    component's registered outputs change with what it holds. Each
-    component sits at the top of the stack, so the scope anchors on `::`
-    before its type (§3.1). The resources a step targets are selected
-    from the same types, and the step acts only where its list holds the
-    count it states.
+    chain, the worker's domain and image, its system disk, pool disk and
+    seed, each by its name, and the stack's outputs. It holds the
+    components `CloudNodes`, `NodeVolume`, `TalosDay1` and `HomelabHost`
+    themselves as well, because a component's registered outputs change
+    with what it holds. Each component sits at the top of the stack, so
+    the scope anchors on `::` before its type (§3.1). The resources a
+    step targets are selected from the same types, and the step acts
+    only where its list holds the count it states.
 
     **The baselines** are taken at step 0, and every comparison after it
     is with them:
@@ -2010,29 +2049,83 @@ replacement: §3.6, and §3.7 where no member is left.
     **Step 0: the baseline, and the go.** `drill rebuild 0` disables
     `deploy.yml`, previews `physical` refreshed with its program run and
     `dns`, `k8s-base` and `apps` refreshed, each expecting no change,
-    takes the baselines and shows each one, backs the history up once
-    more, reads `gateway-health --state`, takes the capacity reading and
-    asks for the go.
+    takes the baselines and shows each one, reads what the stores are
+    declared to start from, copies the claims and the metrics stores a
+    first time, reads `gateway-health --state`, takes the capacity
+    reading, and asks for the go, the word to begin. No application
+    stops in it, nor in steps 1 and 2.
 
-    The history is backed up once more after its baseline is read, so
+    **The claims and the metrics stores are copied here a first time**,
+    while the applications run, so that the last copies of step 3, which
+    are paid for in an outage, send only what changed since. Each backed
+    claim has its source take a snapshot, and each metrics store a run of
+    its backup job. A database's base backup is whole every time, so a
+    first one would spare the last nothing.
+
+    **A round takes its copies at once.** At most `stores.MOVERS` claims
+    are copied together, so that their movers leave the worker room for
+    what else runs on it, and the round ends when its last copy does.
+    Every wait is for a condition the cluster reports, and the drill
+    prints what it waits for. A mover that failed is run again by
+    VolSync within the same copy, so a wait on one prints the mover's
+    log.
+
+    **A copy that fails stops the step, which names the store.** A copy
+    that ended in failure and a log that names no copy are each one. So
+    is a claim that holds no file while its repository holds a snapshot,
+    since a mover takes none of an empty claim: that snapshot holds
+    files, and the rebuild would bring them back. Where the files went on
+    purpose, `backup-bucket hide` takes the repository out (§3.8), and
+    `drill rebuild` goes on. A claim with no file and no snapshot passes
+    with no copy recorded, and step 3 names it.
+
+    Both backup schedules of the metrics stores are suspended ahead of
+    the first round, and a store's job is created only once no other job
+    of its schedule is running: a job created from a CronJob runs beside
+    the CronJob's own, which `Forbid` does not stop, and two runs copying
+    one store from two snapshots each delete what the other uploads, so
+    the last to finish marks complete a set neither snapshot held. A
+    claim's source keeps to no schedule while it carries the drill's
+    tag, so none of them copies a claim after its last copy. Every
+    schedule goes with etcd at step 3, and the rebuilt cluster declares
+    it anew, running.
+
+    The history's last backup is taken after its baseline is read, so
     the backup a rebuild restores holds at least the baseline's rows.
-    Both backup schedules are suspended first, and the drill's own job
-    is created only once no backup job is running: a job created from a
-    CronJob runs beside the CronJob's own, which `Forbid` does not stop,
-    and two runs copying one store from two snapshots each delete what
-    the other uploads, so the last to finish marks complete a set
-    neither snapshot held. Suspended, neither runs again before step 3,
-    so the loss cuts no run off. A wait ends when the job completes, or,
-    for a job that fails, once its bound has elapsed, and the step goes
-    on only after the drill's own job completes. Both schedules go with
-    etcd at step 3, and the rebuilt cluster declares them anew, running;
-    a run that does not go resumes them, beside enabling `deploy.yml`
-    again, which the drill does where the capacity reading does not
-    pass, or where the go is not given. **A step 0 that stops after the
-    freeze, at any part, says what is still frozen**, and stands it down
-    on the operator's word or leaves it for the step to go on from; a
-    command of the stand-down that did not take is named, to be run by
-    hand.
+
+    **A run that stops while every instance runs can give everything
+    back**: each application its count, each claim's source its
+    schedule, the metrics stores' schedules, `physical`'s state and
+    `deploy.yml`. Where the capacity reading of step 0 does not pass, or
+    the go is not given, the drill does so at once. Wherever else one of
+    steps 0 to 3 stops, at any part, the drill says what is still
+    frozen, the stopped applications among it, and asks: `stand down`
+    gives it back, and anything else leaves it for the step to go on
+    from. A step refused because the working copy is behind `main` asks
+    as well, since a stand-down writes nothing from the working copy.
+    The drill names each command that did not take, to be run by hand.
+
+    **What was given back is taken again from step 0.** The last copies
+    are void once an application runs, and so is the go. Step 0 run
+    again from its start gives the applications back first, since its
+    previews expect no change.
+
+    **The state is put back by an import, and never by an `up`.** Steps
+    1 and 2 change `physical`'s state alone, so the state as step 1
+    found it is still true of the cluster. An `up` would create the
+    `Bootstrap` again, which Talos refuses on a control plane whose etcd
+    holds data (§3.6), and it would fail at every later run as well. So
+    the drill imports `physical-before.json`, reads that the state is
+    the one step 1 found, and shows a refreshed preview of `physical`:
+    what that plans is said, and left.
+
+    **The import takes back nobody else's change.** It runs only over
+    the state the drill's own last change left, read as a digest of
+    every resource. Over any other state it is refused. The applications
+    and the backups are given back all the same, and `deploy.yml` stays
+    disabled, since the chain's next run would apply `physical` as it
+    stands. The drill names the file, to compare with the state, and the
+    command that imports it by hand.
 
     **Every baseline is shown where it is taken, and the go needs each
     one whole.** The `protected` count is not zero, and `outside` is a
@@ -2070,8 +2163,7 @@ replacement: §3.6, and §3.7 where no member is left.
     then takes §3.4's capacity reading, which the operator pastes at the
     drill's prompt, and goes only if every AD passes and the reading
     holds a line for the AD of every instance in state; otherwise it
-    waits for another day, with nothing changed but the workflow and the
-    two backup schedules, which are enabled and resumed again.
+    waits for another day, the workflow and the schedules given back.
 
     **On the go, the peak recorder starts** (§8.5), in a terminal of its
     own at the root of the checkout, which outlives the sitting, and
@@ -2080,14 +2172,15 @@ replacement: §3.6, and §3.7 where no member is left.
     control planes' addresses once, when it starts, and the rebuilt
     nodes have new ones, so step 6 starts it again.
 
-    **Step 1: the day-1 chain leaves state.** `drill rebuild 1` lists
-    the resources of the day-1 chain and destroys them, running the
-    program, once the list holds six: one `ConfigurationApply` per node,
-    the `Bootstrap` and the `Kubeconfig`. The destroy's preview holds
-    the same six and nothing else, and the destroy is confirmed at
-    `pulumi`'s own prompt. Their delete resets nothing, because
-    `on_destroy` keeps `reset` off (`components/talos`): every node
-    still answers `talosctl version`.
+    **Step 1: the day-1 chain leaves state.** `drill rebuild 1` keeps
+    `physical`'s state beside the record, which a second run of the step
+    does not write over, lists the resources of the day-1 chain and
+    destroys them, running the program, once the list holds six: one
+    `ConfigurationApply` per node, the `Bootstrap` and the `Kubeconfig`.
+    The destroy's preview holds the same six and nothing else, and the
+    destroy is confirmed at `pulumi`'s own prompt. Their delete resets
+    nothing, because `on_destroy` keeps `reset` off
+    (`components/talos`): every node still answers `talosctl version`.
 
     The destroy runs the program, although the worker's disk is not
     among its targets. The disk's `before_delete` hook (§3.2) is
@@ -2096,31 +2189,114 @@ replacement: §3.6, and §3.7 where no member is left.
     without `--run-program` refuses while any resource in the stack's
     state records a delete hook, whichever resources it targets.
 
-    **Step 2: the worker's disk loses its protection.** `drill rebuild
-    2` takes the protection off the disk of §3.2 in `physical`'s state,
-    since step 5 replaces it.
+    **Step 2: the worker's disks lose their protection.** `drill rebuild
+    2` takes the protection off the system disk of §3.2 and off the pool
+    disk in `physical`'s state, once its list holds those two, since
+    step 5 replaces both. It is refused over a state that is not the one
+    step 1 left.
 
-    **Step 3: the loss.** `drill rebuild 3` terminates `kluster-cp1`,
+    **Step 3: the last copies, and the loss.** `drill rebuild 3` takes
+    the capacity reading again where the recorded one is older than the
+    hour, stops the applications on the operator's word, copies every
+    store, and terminates the instances on the operator's word. The
+    outage starts at that first word, and ends for each application when
+    step 9's chain has brought it back.
+
+    **The applications stop on a word of their own, `stop`**. The drill
+    holds at zero every Deployment and StatefulSet of each namespace with
+    a backed claim or a database, keeps the count each one had, and waits
+    until none of their pods is left and none mounts a backed claim. The
+    other namespaces, the monitoring among them, run on until the loss.
+
+    **The login portal stops with them, and the alerts that follow are
+    the stop's.** The gate fails closed, so every gated route answers
+    `403` to everyone, the signed-in included, also where its own
+    application runs. A route with no gate whose application is stopped
+    answers `503`. An alert about a stopped application, about the gate
+    or about a backup the drill suspended is the stop's, and any other
+    is a fault, read before the termination. From the stop until the
+    loss takes the monitoring as well, those are:
+
+    -   `AuthCanaryFailed` (§10.2), at the canary's next run, which
+        reads that `403`, and `AuthCanaryStale` once it has not succeeded
+        for seven and a half minutes;
+    -   `ScrapeTargetDown` (§6.4) for the job `authelia`, after five
+        minutes;
+    -   `GateCheckErrors` (§13.4) and `RouteErrors` (§13.6), both
+        `urgent`, once the stop has lasted their hold of 10 minutes, the
+        second for a route somebody goes on calling;
+    -   `MetricsBackupStale` (§6.2), from step 0's freeze on, where the
+        schedules have been suspended for an hour and a half.
+
+    `WorkloadShort` does not name a stopped workload, which asks for no
+    replica.
+
+    **The last copies are the round of step 0 again, and a base backup
+    of every database beside it.** A database's waits until no client is
+    connected to it, reads the place in the WAL it has written to, and
+    asks for the backup, whose end archives everything up to that place.
+    PostgreSQL's own background workers are no clients: a job scheduled
+    in `pg_cron`, which only the database of `splitpro` has, still
+    writes where it comes due after the copy, and the rebuild may lose
+    that write. The drill prints what each copy left, and names each
+    claim that has none because it holds no file.
+
+    **The copies are read to be the last, right ahead of the
+    termination, and the cloud says what is left to lose.** The drill
+    reads the state of each instance off OCI, with `credentials derived
+    oci-physical read`, and goes by that: a termination that was asked
+    for may have ended nothing, and a cluster that does not answer may
+    only be out of reach.
+
+    -   **Every instance runs**: nothing is terminated unless every
+        workload the drill stopped is at zero with no pod left, and
+        every claim's source still carries the tag of the last round,
+        has taken its copy under it, and takes no other. Otherwise, the
+        drill names what runs, voids the copies, and stops, and `drill
+        rebuild` takes them again. A cluster that does not answer stops
+        the step.
+    -   **One instance has ended**, or is ending: the way is forward
+        only, and the recorded copies stand, since a claim of `local` on
+        that node has no volume left to copy. The other two still hold a
+        quorum, so the drill reads that nothing runs that could write a
+        store. It names what does and stops, keeping the copies, and
+        goes on once that is held at zero. Where the cluster does not
+        answer, start each of the other two that is stopped; or, where
+        nothing was started since the copies, end both by hand with
+        `credentials derived oci-physical terminate`, after which step 3
+        passes.
+    -   **Two or more have ended**: with no quorum nothing can have been
+        started since, and the recorded copies stand without a reading
+        of the cluster.
+    -   **The state of one is not read**: the step stops, and nothing is
+        given back either.
+
+    An instance that ended ahead of the last copies was not ended by the
+    drill. The step stops with nothing terminated, the run is stood
+    down, and §3.1 replaces the node.
+
+    **The loss itself.** The drill terminates `kluster-cp1`,
     `kluster-cp2` and `kluster-cp3`, each with its boot volume deleted,
     with `credentials derived oci-physical terminate`. It does so only
     over a capacity reading taken within the hour, in which every AD
     passed and the AD of each instance has its line, judged as the
-    termination starts, once the operator has typed the three names; a
-    recorded reading that does not pass is taken again first, and one
-    that does not pass then terminates nothing. `terminate` takes the
-    instances in turn: it deletes each with its boot volume, waits for
-    the work request OCI answers with, a few minutes each, and prints
-    the instance and its boot volume once both read `TERMINATED`. A work
-    request that ends anywhere but `SUCCEEDED` stops it, naming its
-    errors, before the next instance is touched; run again, it leaves an
-    instance already `TERMINATED` as it is. The loss is taken outside
-    the program rather than by a `destroy`, because a destroy of `cp1`
-    reaches the reserved IP (§3.1). Readings: the three instances and
-    their boot volumes print `TERMINATED`; `credentials derived
-    oci-physical read` reads `kluster-vip1` as `lifetime=RESERVED
-    assigned=-` and `kluster-hath-cache` as `AVAILABLE attached-to=-`;
-    `gateway-health --state` is still clean. From here the way is
-    forward only.
+    termination starts, once the operator has typed the names of the
+    instances that are left; a recorded reading that does not pass is
+    taken again first, and one that does not pass then terminates
+    nothing. `terminate` takes the instances in turn: it deletes each
+    with its boot volume, waits for the work request OCI answers with, a
+    few minutes each, and prints the instance and its boot volume once
+    both read `TERMINATED`. A work request that ends anywhere but
+    `SUCCEEDED` stops it, naming its errors, before the next instance is
+    touched; run again, it leaves an instance already `TERMINATED` as it
+    is. The loss is taken outside the program rather than by a
+    `destroy`, because a destroy of `cp1` reaches the reserved IP
+    (§3.1). Readings: the three instances and their boot volumes print
+    `TERMINATED`; `credentials derived oci-physical read` reads
+    `kluster-vip1` as `lifetime=RESERVED assigned=-` and
+    `kluster-hath-cache` as `AVAILABLE attached-to=-`; `gateway-health
+    --state` is still clean. From the first instance that ends, the way
+    is forward only.
 
     **Step 4: the state records the loss.** `drill rebuild 4` refreshes,
     running the program, the three instances, the reserved IP, the
@@ -2133,23 +2309,29 @@ replacement: §3.6, and §3.7 where no member is left.
     program to its end with no control plane in existence.
 
     **Step 5: the rebuild.** `drill rebuild 5` previews `physical` with
-    the worker's `FactoryImage` and its disk replaced, showing the diff,
-    checks the same plan against the scope, and applies it with the same
+    the worker's `FactoryImage` and both its disks replaced, each that
+    was made before step 3 ended, and the image wherever the system disk
+    is, checks the plan against the scope, and applies it with the same
     replacements once the check finds no planned step outside the scope.
-    The check reads only what a preview that succeeded returned, so a
-    failed preview is no reading. The plan holds ten creates: the three
-    instances, the attachment and the six resources of the day-1 chain;
-    one update, the reserved IP's `private_ip_id`, naming the new `cp1`'s
-    primary private IP; replacements of every backend and of the worker's
-    image, disk, seed and domain; and the stack's outputs. Anything
-    else, the node volume above all, is a diff nobody expected, and
-    nothing is applied until it has been read: a plan with a step
-    outside the scope is applied by nothing. The `up` ends on the Talos
-    health gate, every node named, with no reboot of the worker: the new
-    disk is created at the capacity `HOMELAB_DISK_GIB` declares
-    (physical/homelab-host.md §1), and the worker's `EPHEMERAL`, which
-    the drill shows and the operator confirms, reads that capacity less
-    the image's partitions and STATE.
+    The `up` shows its diff ahead of its own prompt. The check reads
+    only what a preview that succeeded returned, so a failed preview is
+    no reading. The plan holds ten creates: the three instances, the
+    attachment and the six resources of the day-1 chain; one update, the
+    reserved IP's `private_ip_id`, naming the new `cp1`'s primary
+    private IP; replacements of every backend and of the worker's image,
+    system disk, pool disk, seed and domain; and the stack's outputs.
+    The pool disk is made empty: what its volumes held comes back from
+    the last copies. Anything else, the node volume above all, is a diff
+    nobody expected, and nothing is applied until it has been read: a
+    plan with a step outside the scope is applied by nothing. The `up`
+    ends on the Talos health gate, every node named, with no reboot of
+    the worker: the new disk is created at the capacity
+    `HOMELAB_DISK_GIB` declares (physical/homelab-host.md §1), and the
+    worker's `EPHEMERAL`, which the drill shows and the operator
+    confirms, reads 4 GiB less: the image's boot partitions, for UEFI
+    and for BIOS alike, whose room `EPHEMERAL` gets none of. The
+    question names the figure, in GiB and in the decimal GB `talosctl`
+    prints.
 
     **Step 6: `physical` converges.** `drill rebuild 6` asks for the
     peak recorder to be stopped with Ctrl-C and started again with the
@@ -2267,8 +2449,8 @@ replacement: §3.6, and §3.7 where no member is left.
     **Step 9: the controller serves the escrowed key, and the chain
     converges.** `drill rebuild 9` waits for the controller, holds the
     certificate it serves to the committed one, watches the dispatched
-    chain to its end, and asks for the reading of each database's
-    recovery.
+    chain to its end, runs `make-again`, and holds every store to its
+    last copy.
 
     The wait is read by two conditions in order, each a condition and
     neither a time: the dispatched run exists, the one listed after step
@@ -2327,17 +2509,24 @@ replacement: §3.6, and §3.7 where no member is left.
     leaves nothing in the state.
 
     **After any other failure, the drill says what it was and asks for
-    `again`**, as it does for a failed `up-k8s-base`. The word is given
-    once the cause is gone, and the drill then dispatches the chain and
-    judges that run. No key, carry or refresh comes before it: the
+    `again`**, as it does for a failed `up-k8s-base`. A database whose
+    recovery gave up is named with the end of its log and the command
+    that has it tried again, which nothing else does: a recovery that
+    started before its writer key was there to read ends so. The word is
+    given once the cause is gone, and the drill then dispatches the chain
+    and judges that run. No key, carry or refresh comes before it: the
     cluster holds the keys, and the states are what the last `up` left.
     Where a fix merged, its own run of the chain may still be under way,
     and the dispatched one queues behind it. Without the word the step
     stops, and run again it asks again.
 
-    **Each database's recovery is then read**, as above: the drill asks
-    for `make-again`, and goes on once the operator has recorded what it
-    said.
+    **`make-again` then runs, and the step goes on once it ends with
+    nothing left** (§3.8). Where it ends otherwise, the drill asks: for
+    `again` once what it named is done, or for the `--keep` argument it
+    printed, which keeps a database that stopped short of its archive as
+    it is, and which the record holds for every later run of the step.
+    Where it has something to apply, it asks for a terminal, so that run
+    is made in one of its own, and `again` reads the result.
 
     Step 9's gate is then read on the rebuilt cluster: every node
     `Ready` and none reporting `DiskPressure`, no `kube-proxy`
@@ -2345,13 +2534,33 @@ replacement: §3.6, and §3.7 where no member is left.
     worker running, since the worker grows into its 32 GiB as the
     scheduler places the platform's pods. Both stores leave `Init`, and
     `metrics` reads the baseline's earliest sample and at least the
-    baseline's rows. Then the peak recorder is stopped with Ctrl-C, and
-    the drill imports what it recorded into the history store, which
-    prints the lines written for each control plane (§8.5). The import
-    refuses while vmagent still holds what it queued for the stores
-    while they waited in `Init`, and the step runs it again once that
-    has drained. Then the pass readings, which the drill takes after
-    step 9.
+    baseline's rows.
+
+    **Then the peak recorder is stopped** with Ctrl-C, and the drill
+    imports what it recorded into the history store, which prints the
+    lines written for each control plane (§8.5). The import refuses
+    while vmagent still holds what it queued for the stores while they
+    waited in `Init`, and the step runs it again once that has drained.
+
+    **Last, every store is held to its last copy**, and each is named with
+    what was read. A store that did not come back reads the same at every
+    run, and the step fails there with the readings ahead of it taken:
+
+    -   a claim's restore names the snapshot it restored, and it is the
+        last copy's. `No eligible snapshots found` fails for a claim
+        that had a copy, and passes for one whose last copy found no
+        file;
+    -   a database's recovery followed the timeline its last copy was
+        taken on, at least to the place in the WAL that was read once its
+        last client had gone. The history of its new timeline names
+        where it left the old one, so what the application has written
+        since changes nothing in the reading;
+    -   a metrics store's restore names as many bytes as its last backup
+        did, both of them the size of the whole backup. Where the pod
+        that restored is gone, its log is too, and the drill asks for the
+        figure from the log store.
+
+    Then come the pass readings, which the drill takes after step 9.
 
     **It passes when each of these holds:**
 
@@ -2380,9 +2589,8 @@ replacement: §3.6, and §3.7 where no member is left.
         rows only over a read that succeeded, so a failed read gives no
         reading at all rather than a count of zero, at step 0 as here.
     6.  `deploy.yml` is enabled again, and `.claude/drill/` is deleted.
-    7.  How far the recovery came has been read for every database at
-        step 9, and the steps §3.8 gives after that reading are done, or
-        stand on the run's issue.
+    7.  **Every store came back from its last copy**, as step 9 reads
+        it, and `make-again` ended with nothing left to do.
 
     The drill reads `DiskPressure` at step 9's gate and once more among
     the pass readings, and before it deletes its record it says what is
@@ -2390,20 +2598,30 @@ replacement: §3.6, and §3.7 where no member is left.
     until then.
 
     **What a failure leaves running.** Through step 2, the old cluster,
-    whole: steps 1 and 2 changed state alone, and they run in the same
-    sitting as step 3, after step 0's go. After step 3 and until step 5
+    whole, with its applications: steps 1 and 2 changed state alone. In
+    step 3, until an instance has ended, the same cluster with its
+    applications stopped. Through both, the answer `stand down` gives
+    everything back, and the drill asks for it again at each stop. A
+    termination that stopped half way leaves the instances it did not
+    reach, and step 3 again ends them. After step 3 and until step 5
     passes, no control plane exists, the old worker idles until step 5
     deletes it, and the balancer answers nothing; the reserved IP is
     unassigned and the volume detached; the gateway, the overlay and the
     zones run as before, since nothing in them reads the cluster.
-    Recovery is forward, steps 4 and 5 again. A create refused at step 5
-    leaves that instance missing, and its dependents, the day-1 chain
-    among them, are not created, so nothing is bootstrapped; the
-    launched nodes reboot on Talos's 70-minute timer. A preview of a
-    plain `physical up` is read and the `up` run, at intervals, until
-    the instance launches, by hand rather than by `drill rebuild 5`,
-    which replaces the worker's image and disk again where the failed
-    run already replaced them; §3.2 covers a worker left half-built.
+    Recovery is forward, with `drill rebuild`, which goes on inside the
+    step that stopped.
+
+    A create refused at step 5 leaves that instance missing, and its
+    dependents, the day-1 chain among them, are not created, so nothing
+    is bootstrapped; the launched nodes reboot on Talos's 70-minute
+    timer. `drill rebuild` is run again, at intervals, until the
+    instance launches, and the same way after a health gate that timed
+    out. Step 5 then replaces only what the failed run did not: a disk
+    made since step 3 is protected again, as the program declares it,
+    and stays. The image goes with the system disk, whose new one is
+    made from the file the image fetches (§3.2). With nothing left to
+    replace, the step is a plain preview, the scope check and a plain
+    `up`. §3.2 covers a worker left half-built.
 
     From step 8 on, `deploy.yml` is enabled. A dispatched chain that
     fails leaves what its jobs applied, which the stacks' states record.
@@ -2512,10 +2730,14 @@ replacement: §3.6, and §3.7 where no member is left.
         (cluster/storage.md §2, "What local-path data outlives"), so
         step 4 costs each wiped node its images, its kubelet state and
         every `local-path` claim on it, and each such claim returns by
-        storage.md §5, but the log store's, which holds nothing restored:
-        the store stays pending until its claim is deleted, and then
-        starts empty (§15.2). `STATE` is kept, so the node boots configured, and
-        a node volume (`conventions.NODE_VOLUMES`) is a disk of its own.
+        storage.md §5. What it leaves is every claim of `local`, whose
+        pool is a partition of its own beside `EPHEMERAL`
+        (cluster/storage.md §3.4); `STATE`, so the node boots configured;
+        and a node volume (`conventions.NODE_VOLUMES`), which is a disk
+        of its own. A lost node's claims of `local` are gone with its
+        boot volume, and come back once step 8 has deleted its `Node`, as
+        §3.1 says. The log store's is one of those that come back empty,
+        since nothing copies it (§15.2).
     -   **`physical`'s state is not touched until step 8.** Its
         `Bootstrap` resource stays in state and is never run again,
         since a changed `node` only rewrites state (§3.1), so the hand
@@ -3002,8 +3224,8 @@ replacement: §3.6, and §3.7 where no member is left.
 
     **After a loss**, the section of what was lost has deleted the
     objects, its replacement is `Ready`, and the chain it dispatched has
-    ended, since both write the state of `apps`. One command is left, and
-    it is the last reading of a rebuild (§3.5) as well:
+    ended, since both write the state of `apps`. One command is left, which
+    the drill runs at the end of a rebuild (§3.5) as well:
 
         mise x uv -- uv run make-again
 
@@ -3683,7 +3905,7 @@ state-backend.md §7.3.1, and the whole-cluster rebuild's is §3.5.
 | CNPG restore (immich pattern, ported from legacy) | Monthly | In-cluster CronJob, alert on failure |
 | State-backend rebuild — scratch micro from Butane → restore latest dump (drill key) → verify → destroy (state-backend.md §7.3) | Quarterly | Ops-repo workflow, alert on failure |
 | etcd snapshot restore-verify — newest B2 snapshot, decrypted with an identity of its own, restored into a scratch etcd, health + key sanity (§7.2) | Daily | In-cluster CronJob in `etcd-backup`, alert on failure |
-| Metrics-history restore — both metrics stores restore themselves on the rebuilt cluster, and the history's earliest sample and rows match the baseline (§3.5, pass condition 5) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
+| Metrics-history restore — both metrics stores restore themselves on the rebuilt cluster, each from its last backup, and the history's earliest sample and rows match the baseline (§3.5, pass conditions 5 and 7) | Each whole-cluster rebuild (§3.5) | The rebuild drill's readings |
 | Orphan-volume audit, target zero (storage.md §3.3) | Quarterly | In-cluster CronJob, alert only on findings |
 | Credential expiry tripwires (credentials.md §4; each trust anchor's watch, credentials.md §5.4) | Continuous (scheduled checks) | Each placed by the rule below like any scheduled job (the census), and read by the tripwire rule below; a `routine` alert when an expiry approaches, or when a renewal nobody makes has not happened |
 | **Offline day**: age key rotation (proves offline custody, state-backend.md §7.4) + full cold-standby reverse bootstrap on homelab libvirt (nodes.md §5) + offline-kit verification against the register (credentials.md §2.1) + anything the probes can't reach | Yearly | One issue, human-run |
@@ -3706,9 +3928,9 @@ and nothing reads its copies on a clock.** Its freshness is
 `BackupStale`'s ([cluster/storage.md](cluster/storage.md) §5), and its
 size the backup-size family's (§12.1). Its restore is proven by the
 change that alters the restore's path, in that change's live proof, and
-by the whole-cluster rebuild drill once it carries data (§3.5). This
-narrows the principle above for the volumes alone: where an engine's own
-restore is drilled on a clock, the drill stands, as the table's rows for
+by the whole-cluster rebuild drill, which holds each claim to the
+snapshot it took last (§3.5). This narrows the principle above for the
+volumes alone: where an engine's own restore is drilled on a clock, the drill stands, as the table's rows for
 etcd, CNPG and the state backend do.
 
 **Destroy dates are not on that clock, and only one of them is a date.**

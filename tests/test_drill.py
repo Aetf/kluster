@@ -16,12 +16,14 @@ headings and `steps.STEPS` are one list, each heading naming its own
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
+import itertools
 import json
 import os
 import re
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -36,12 +38,27 @@ from physical_installation import install
 from kluster import conventions
 from kluster.conventions import schedule
 from kluster.lib import workstation
+from kluster.lib.monitoring.vmsingle import vmsingle_workload
 from kluster.scripts import manual_run
+from kluster.scripts.backup_bucket import hide
 from kluster.scripts.credentials import oci_recovery, sealing
-from kluster.scripts.drill import capacity, chain, cli, readings, record, scope, steps, tools
+from kluster.scripts.drill import capacity, chain, cli, readings, record, scope, steps, stores, tools
 from kluster.scripts.drill.readings import NoReading
 from kluster.scripts.drill.record import Verdict
 from kluster.scripts.drill.tools import Completed, Mode
+from kluster.scripts.make_again.declared import Claim, Database, Declared, Resource
+from kluster.scripts.make_again.objects import (
+    BACKUP,
+    CLAIM,
+    DATABASE,
+    DEPLOYMENT,
+    DESTINATION,
+    JOB,
+    KINDS,
+    POD,
+    SOURCE,
+    Ref,
+)
 from kluster.scripts.perf import cluster
 from kluster.stacks import physical
 
@@ -80,6 +97,7 @@ class Call:
     argv: tuple[str, ...]
     mode: Mode
     env: dict[str, str]
+    stdin: str | None = None
 
 
 def _holds(argv: Sequence[str], needle: Sequence[str]) -> bool:
@@ -92,59 +110,21 @@ def done(out: str = '', *, exit: int = 0, err: str = '') -> Completed:  # noqa: 
     return Completed((), exit, out, err)
 
 
-#: A finished Job's conditions as Kubernetes 1.36's controller leaves them: two
-#: of them true.
-COMPLETE = [('SuccessCriteriaMet', 'True'), ('Complete', 'True')]
-FAILED = [('FailureTarget', 'True'), ('Failed', 'True')]
-
-
-@dataclass
-class Jobs:
-    """The monitoring namespace's Jobs, by name, each with its conditions; one not named here has completed."""
-
-    conditions: dict[str, list[tuple[str, str]]] = field(default_factory=dict[str, list[tuple[str, str]]])
-    active: list[str] = field(default_factory=list[str])
-
-    def held(self, name: str) -> list[tuple[str, str]]:
-        return self.conditions.get(name, COMPLETE)
-
-    def wait(self, argv: tuple[str, ...]) -> Completed:
-        """`kubectl wait` on a Job, as the pinned release answers it."""
-        (target,) = [word.removeprefix('job/') for word in argv if word.startswith('job/')]
-        for word in argv:
-            if word.startswith('--for=condition='):
-                kind = word.removeprefix('--for=condition=')
-                return done() if (kind, 'True') in self.held(target) else done(exit=1, err='timed out waiting')
-            matched = sum(1 for _, status in self.held(target) if status == 'True')
-            if word.startswith('--for=jsonpath=') and '@.status=="True"' in word and matched > 1:
-                return done(exit=1, err='given jsonpath expression matches more than one value')
-        return done(exit=1, err='no condition this stand-in reads')
-
-    def get(self, argv: tuple[str, ...]) -> Completed:
-        name = argv[argv.index('job') + 1]
-        conditions = [{'type': kind, 'status': status} for kind, status in self.held(name)]
-        return done(json.dumps({'metadata': {'name': name}, 'status': {'conditions': conditions}}))
-
-    def listed(self, argv: tuple[str, ...]) -> Completed:
-        del argv
-        items = [{'metadata': {'name': name}, 'status': {'active': 1}} for name in self.active]
-        return done(json.dumps({'items': items}))
-
-
 @dataclass
 class Estate:
     """Every tool a step starts, answering by the words of its command line; the last rule given wins."""
 
     rules: list[tuple[tuple[str, ...], Reply]] = field(default_factory=list[tuple[tuple[str, ...], Reply]])
     calls: list[Call] = field(default_factory=list[Call])
-    jobs: Jobs = field(default_factory=Jobs)
 
     def answer(self, *needle: str, reply: Reply) -> None:
         self.rules.insert(0, (needle, reply))
 
-    def __call__(self, argv: Sequence[str], *, env: dict[str, str] | Any, cwd: Path, mode: Mode) -> Completed:
+    def __call__(
+        self, argv: Sequence[str], *, env: dict[str, str] | Any, cwd: Path, mode: Mode, stdin: str | None = None
+    ) -> Completed:
         del cwd
-        self.calls.append(Call(tuple(argv), mode, dict(env)))
+        self.calls.append(Call(tuple(argv), mode, dict(env), stdin))
         for needle, reply in self.rules:
             if _holds(argv, needle):
                 got = reply(tuple(argv)) if callable(reply) else reply
@@ -182,46 +162,156 @@ IN_SCOPE_URN = f'urn:pulumi:physical::kluster::{scope.CLOUD_NODES}$oci:Core/inst
 INSTANCES = [f'kluster-{node}' for node in conventions.CLOUD_NODES]
 DOMAINS = [f'ZRbp:PHX-AD-{index}' for index in range(1, len(INSTANCES) + 1)]
 VIP_OCID = 'ocid1.publicip.vip1'
+#: The worker's image and both its disks.
+IMAGE_URN = f'urn:pulumi:physical::kluster::pulumi-python:dynamic:{scope.FACTORY_IMAGE}::{scope.WORKER_IMAGE}'
+SYSTEM_DISK_URN, POOL_DISK_URN = (
+    f'urn:pulumi:physical::kluster::{scope.HOMELAB_HOST}$libvirt:index/volume:Volume::{name}'
+    for name in (scope.WORKER_DISK, scope.WORKER_POOL_DISK)
+)
+#: How a state holds a secret value, and an export without `--show-secrets` prints it.
+CIPHERTEXT = 'v1:ciphertext'
 VOLUME_OCID = 'ocid1.volume.hath-cache'
 
 
-def exported(*, private_ip_id: str = '') -> Callable[[tuple[str, ...]], Completed]:
-    """The export of that state, its reserved address on `private_ip_id`; every value secret under `--show-secrets`."""
-
-    def export(argv: tuple[str, ...]) -> Completed:
-        secret = SECRET if '--show-secrets' in argv else '[secret]'
-        volume = _resource(PROTECTED_URN, protect=True, secret=secret)
-        volume |= {'id': VOLUME_OCID, 'outputs': {'displayName': f'kluster-{VOLUME}', 'value': secret}}
-        instances = [
-            {
-                'urn': f'urn:pulumi:physical::kluster::{scope.CLOUD_NODES}$oci:Core/instance:Instance::{name}',
-                'type': steps.INSTANCE,
-                'id': f'ocid1.instance.{name}',
-                'outputs': {'displayName': name, 'availabilityDomain': domain, 'value': secret},
-            }
-            for name, domain in zip(INSTANCES, DOMAINS, strict=True)
-        ]
-        vip = {
-            'urn': f'urn:pulumi:physical::kluster::{scope.CLOUD_NODES}$oci:Core/publicIp:PublicIp::{steps.VIP}',
-            'type': steps.PUBLIC_IP,
-            'id': VIP_OCID,
-            'outputs': {'displayName': steps.VIP, 'privateIpId': private_ip_id},
+def _resources(*, private_ip_id: str = '') -> list[dict[str, Any]]:
+    """What `physical`'s program declares, as its state holds it: every value a ciphertext, the reserved address on `private_ip_id`."""
+    volume = _resource(PROTECTED_URN, protect=True, secret=CIPHERTEXT)
+    volume |= {'id': VOLUME_OCID, 'outputs': {'displayName': f'kluster-{VOLUME}', 'value': CIPHERTEXT}}
+    instances = [
+        {
+            'urn': f'urn:pulumi:physical::kluster::{scope.CLOUD_NODES}$oci:Core/instance:Instance::{name}',
+            'type': steps.INSTANCE,
+            'id': f'ocid1.instance.{name}',
+            'outputs': {'displayName': name, 'availabilityDomain': domain, 'value': CIPHERTEXT},
         }
-        return done(json.dumps({'deployment': {'resources': [volume, *instances, vip]}}))
-
-    return export
-
-
-def _left_read(argv: tuple[str, ...]) -> Completed:
-    """`credentials derived oci-physical read` over the reserved address and the volume, as its own lines print them."""
-    del argv
-    lines = [
-        oci_recovery.Reading(
-            'public-ip', VIP_OCID, steps.VIP, 'AVAILABLE', ('address=203.0.113.20', 'lifetime=RESERVED', 'assigned=-')
-        ),
-        oci_recovery.Reading('volume', VOLUME_OCID, f'kluster-{VOLUME}', 'AVAILABLE', ('attached-to=-',)),
+        for name, domain in zip(INSTANCES, DOMAINS, strict=True)
     ]
-    return done('\n'.join(line.line() for line in lines) + '\n')
+    vip = {
+        'urn': f'urn:pulumi:physical::kluster::{scope.CLOUD_NODES}$oci:Core/publicIp:PublicIp::{steps.VIP}',
+        'type': steps.PUBLIC_IP,
+        'id': VIP_OCID,
+        'outputs': {'displayName': steps.VIP, 'privateIpId': private_ip_id},
+    }
+    day1 = [
+        _resource(f'urn:pulumi:physical::kluster::{scope.TALOS_DAY1}$talos:x:Y::n{index}', secret=CIPHERTEXT)
+        for index in range(scope.DAY1.count)
+    ]
+    disks = [
+        _resource(urn, protect=True) | {'created': '2026-09-01T08:00:00.123456789Z'}
+        for urn in (SYSTEM_DISK_URN, POOL_DISK_URN)
+    ]
+    image = _resource(IMAGE_URN) | {'created': '2026-09-01T08:00:00.123456789Z'}
+    return [volume, *instances, vip, *day1, image, *disks]
+
+
+def _exported(resources: list[dict[str, Any]], argv: tuple[str, ...]) -> Completed:
+    printed = json.dumps({'deployment': {'resources': resources}})
+    return done(printed.replace(CIPHERTEXT, SECRET) if '--show-secrets' in argv else printed)
+
+
+@dataclass
+class State:
+    """`physical`'s state: each command changes it as `pulumi` would, and a preview is clean while it holds what the program declares."""
+
+    checkout: Path
+    resources: list[dict[str, Any]] = field(default_factory=_resources)
+
+    def install(self, stand: Estate) -> None:
+        stand.answer('pulumi', 'preview', '--stack', steps.PHYSICAL, reply=self._preview)
+        stand.answer('pulumi', 'stack', '--show-urns', reply=self._listed)
+        stand.answer('pulumi', 'stack', 'export', reply=lambda argv: _exported(self.resources, argv))
+        stand.answer('pulumi', 'stack', 'import', reply=self._imported)
+        stand.answer('pulumi', 'destroy', reply=self.destroyed)
+        stand.answer('pulumi', 'state', 'unprotect', reply=self._unprotected)
+        stand.answer('pulumi', 'preview', '--json', '--stack', steps.PHYSICAL, reply=self._planned)
+        stand.answer('pulumi', 'up', '--diff', '--stack', steps.PHYSICAL, reply=self.upped)
+
+    def _refused(self, argv: tuple[str, ...]) -> Completed | None:
+        """The engine's refusal where `argv` replaces a resource the state protects."""
+        protected = [each['urn'] for each in self.resources if each.get('protect')]
+        refused = [urn for urn in protected if f'--replace={urn}' in argv]
+        return done(exit=1, err=f'unable to replace {refused}: marked for protection') if refused else None
+
+    def _planned(self, argv: tuple[str, ...]) -> Completed:
+        replaced = [word.removeprefix('--replace=') for word in argv if word.startswith('--replace=')]
+        return self._refused(argv) or done(json.dumps({'steps': [{'op': 'replace', 'urn': urn} for urn in replaced]}))
+
+    def upped(self, argv: tuple[str, ...]) -> Completed:
+        """Each replacement made, and the disks protected again as the program declares them."""
+        if (refused := self._refused(argv)) is not None:
+            return refused
+        self.remake(*(word.removeprefix('--replace=') for word in argv if word.startswith('--replace=')))
+        return done()
+
+    def remake(self, *urns: str) -> None:
+        """Each of `urns` made anew after the loss; the image's original waits for its delete, as one created first does."""
+        made = (NOW + dt.timedelta(minutes=5)).isoformat()
+        self.resources = [
+            it
+            for each in self.resources
+            for it in (
+                [each | {'created': made, 'protect': each['urn'] != IMAGE_URN}]
+                + ([each | {'delete': True}] if each['urn'] == IMAGE_URN else [])
+                if each['urn'] in urns and not each.get('delete')
+                else [each]
+            )
+        ]
+
+    def _preview(self, argv: tuple[str, ...]) -> Completed:
+        del argv
+        return done() if self.resources == _resources() else done(exit=1, err='changes are planned')
+
+    def _listed(self, argv: tuple[str, ...]) -> Completed:
+        del argv
+        return done('\n'.join(f'    URN: {each["urn"]}' for each in self.resources))
+
+    def _imported(self, argv: tuple[str, ...]) -> Completed:
+        kept = json.loads((self.checkout / argv[argv.index('--file') + 1]).read_text())
+        self.resources = kept['deployment']['resources']
+        return done('Import complete.')
+
+    def destroyed(self, argv: tuple[str, ...]) -> Completed:
+        targets = {word.removeprefix('--target=') for word in argv}
+        self.resources = [each for each in self.resources if each['urn'] not in targets]
+        return done()
+
+    def _unprotected(self, argv: tuple[str, ...]) -> Completed:
+        self.resources = [each | {'protect': False} if each['urn'] in argv else each for each in self.resources]
+        return done()
+
+
+@dataclass
+class Cloud:
+    """What OCI says of each instance, and of the reserved address and the volume once the instances are gone."""
+
+    states: dict[str, str] = field(default_factory=lambda: {f'ocid1.instance.{name}': 'RUNNING' for name in INSTANCES})
+
+    def install(self, stand: Estate) -> None:
+        stand.answer('credentials', 'derived', 'oci-physical', 'read', reply=self._read)
+        stand.answer('credentials', 'derived', 'oci-physical', 'terminate', reply=self.terminated)
+
+    def _read(self, argv: tuple[str, ...]) -> Completed:
+        others = {
+            VIP_OCID: oci_recovery.Reading(
+                'public-ip',
+                VIP_OCID,
+                steps.VIP,
+                'AVAILABLE',
+                ('address=203.0.113.20', 'lifetime=RESERVED', 'assigned=-'),
+            ),
+            VOLUME_OCID: oci_recovery.Reading(
+                'volume', VOLUME_OCID, f'kluster-{VOLUME}', 'AVAILABLE', ('attached-to=-',)
+            ),
+        }
+        instances = {
+            ocid: oci_recovery.Reading('instance', ocid, ocid.rpartition('.')[2], state)
+            for ocid, state in self.states.items()
+        }
+        return done('\n'.join((others | instances)[ocid].line() for ocid in argv if ocid.startswith('ocid1.')) + '\n')
+
+    def terminated(self, argv: tuple[str, ...]) -> Completed:
+        self.states |= {ocid: 'TERMINATED' for ocid in argv if ocid in self.states}
+        return done()
 
 
 def _discovered(uuid: str | None, partition_uuid: str | None, *, label: str = f'u-{VOLUME}') -> str:
@@ -248,9 +338,9 @@ def estate() -> Estate:
     outputs = dict(zip(readings.OUTPUTS, ('203.0.113.10', '2001:db8::10', '203.0.113.20', '2001:db8::a'), strict=True))
     stand.answer('gh', reply=done())
     stand.answer('pulumi', reply=done())
-    stand.answer('pulumi', 'stack', 'export', reply=exported())
     for name, value in outputs.items():
         stand.answer('pulumi', 'stack', 'output', name, reply=done(value + '\n'))
+    stand.answer('pulumi', 'stack', 'output', '--json', '--show-secrets', reply=done(json.dumps({'keys': SECRET})))
     stand.answer('pulumi', 'stack', 'output', 'node_private_ips', '--json', reply=done(json.dumps(NODES)))
     anchors = {
         readings.ANCHORS[0]: '203.0.113.10\n',
@@ -278,19 +368,261 @@ def estate() -> Estate:
         reply=done('{"data":{"result":[{"value":[0,"1700000000"]}]}}'),
     )
     stand.answer('kubectl', 'get', 'replicationsource', reply=done(_sources({'apps/one': 'Clone'})))
-    stand.answer('kubectl', 'get', 'jobs', reply=stand.jobs.listed)
-    stand.answer('kubectl', 'get', 'job', '-o', 'json', reply=stand.jobs.get)
-    stand.answer('kubectl', 'get', 'job', steps.DRILL_BACKUP_JOB, '-o', 'jsonpath={.status.succeeded}', reply=done('1'))
-    stand.answer(
-        'kubectl',
-        'wait',
-        reply=lambda argv: stand.jobs.wait(argv) if any(word.startswith('job/') for word in argv) else done(),
-    )
     stand.answer('ssh', reply=done())
     stand.answer('credentials', reply=done())
-    stand.answer('credentials', 'derived', 'oci-physical', 'read', reply=_left_read)
     stand.answer('perf', reply=done())
+    stand.answer('make-again', reply=done('every database is read as whole or kept'))
     return stand
+
+
+# --------------------------------------------------------------------------
+# The stores a rebuild carries.
+# --------------------------------------------------------------------------
+
+#: A claim with files, and the application that writes it.
+FILES, WEB = Ref('web', SOURCE, 'files'), Ref('web', DEPLOYMENT, 'web')
+#: A claim nothing has written a file to, beside a database and its application.
+UPLOADS, DB, LEDGER = (
+    Ref('ledger', SOURCE, 'uploads'),
+    Ref('ledger', DATABASE, 'db'),
+    Ref('ledger', DEPLOYMENT, 'ledger'),
+)
+#: An application with no store.
+BLOG = Ref('blog', DEPLOYMENT, 'blog')
+COUNTS = {WEB: 2, LEDGER: 1, BLOG: 1}
+STORES = {'web/files', 'ledger/uploads', 'ledger/db', *schedule.METRICS_BACKUPS}
+METRICS_NAMESPACE = steps.HISTORY_BACKUP.namespace
+
+
+@dataclass
+class Stores:
+    """The cluster that holds them, as `kubectl` reads and changes it: each whole reading of it finds it one step on.
+
+    `writing` says of each copy, by the store and what names the copy,
+    whether an application ran as it was asked for.
+    """
+
+    stand: Estate
+    objects: dict[Ref, dict[str, Any]] = field(default_factory=dict[Ref, dict[str, Any]])
+    files: set[Ref] = field(default_factory=lambda: {FILES})
+    fails: set[str] = field(default_factory=set[str])
+    #: The claims whose mover's log names no copy.
+    silent: set[Ref] = field(default_factory=set[Ref])
+    #: What each repository lists, by its path.
+    repositories: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
+    #: Whether the database is declared to start from its own archive, and the copy a claim is declared to start from.
+    own_archive: bool = True
+    point: str | None = None
+    #: The place in the WAL the database writes at, and the history of its timeline.
+    position: str = '00000002|0/7000100'
+    history: str = ''
+    restored: dict[str, int] = field(default_factory=dict[str, int])
+    writing: dict[str, dict[str, bool]] = field(default_factory=dict[str, dict[str, bool]])
+    most_movers: int = 0
+    #: The readings a pod outlasts the stop of its workload by, and whether a connection that outlasts it is still open.
+    ending: int = 9
+    connected: bool = True
+    _serial: int = 0
+
+    #: The sources of the claims the program declares.
+    sources: list[Ref] = field(default_factory=lambda: [FILES, UPLOADS])
+
+    def __post_init__(self) -> None:
+        for source in self.sources:
+            self.source(source)
+        for workload, count in COUNTS.items():
+            labels = {'app': workload.name}
+            self.put(workload, spec={'replicas': count, 'selector': {'matchLabels': labels}})
+            self.put(workload._replace(kind=POD), labels=labels)
+        self.put(
+            DB,
+            spec={'plugins': [{'isWALArchiver': True}]},
+            status={'currentPrimary': 'db-1', 'conditions': [{'type': 'Ready', 'status': 'True'}]},
+        )
+
+    def install(self) -> None:
+        answers: dict[tuple[str, ...], Reply] = {
+            ('get', ','.join(KINDS.values()), '-A'): self._read,
+            ('get', 'scheduledbackups.postgresql.cnpg.io'): done(json.dumps({'spec': {'cluster': {'name': 'db'}}})),
+            ('patch', KINDS[SOURCE]): self._trigger,
+            ('scale',): self.scaled,
+            ('create', 'job'): self._create_job,
+            ('create', '-f', '-'): self._create_backup,
+            ('exec',): self._query,
+            ('logs',): self._log,
+        }
+        for words, reply in answers.items():
+            self.stand.answer('kubectl', *words, reply=reply)
+
+    def put(self, ref: Ref, *, labels: dict[str, str] | None = None, **more: Any) -> None:
+        self.objects[ref] = {
+            'kind': ref.kind,
+            'metadata': {'namespace': ref.namespace, 'name': ref.name, 'labels': labels or {}},
+            **more,
+        }
+
+    def source(self, ref: Ref) -> None:
+        self.put(
+            ref,
+            labels={conventions.RETENTION_LABEL: 'standard'},
+            spec={'trigger': {'schedule': '0 3 * * *'}, 'restic': {'repository': f'{ref.name}-base'}},
+        )
+
+    def count(self, workload: Ref) -> int:
+        return self.objects[workload]['spec']['replicas']
+
+    def start(self, workload: Ref) -> None:
+        """`workload` at its count again, by a hand that is not the drill's."""
+        self.objects[workload]['spec']['replicas'] = COUNTS[workload]
+        self.put(workload._replace(kind=POD), labels={'app': workload.name})
+
+    # What the drill asks of it.
+
+    def _read(self, _: tuple[str, ...]) -> Completed:
+        held = done(json.dumps({'items': list(self.objects.values())}))
+        self._move_on()
+        return held
+
+    def _asked(self, store: str, copy: str) -> None:
+        self.writing.setdefault(store, {})[copy] = any(
+            ref.kind == POD and ref.namespace != BLOG.namespace for ref in self.objects
+        )
+
+    def _trigger(self, argv: tuple[str, ...]) -> Completed:
+        ref = Ref(argv[argv.index('-n') + 1], SOURCE, argv[argv.index(KINDS[SOURCE]) + 1])
+        tag = json.loads(argv[-1])['spec']['trigger']['manual']
+        self.objects[ref]['spec']['trigger']['manual'] = tag
+        if tag is not None:
+            assert 'lastSyncStartTime' not in self.objects[ref].get('status', {}), 'a copy under way took the tag'
+            self._serial += 1
+            self._asked(stores.key(ref), f'{self._serial:08x}')
+            self.objects[ref]['status'] = {
+                **self.objects[ref].get('status', {}),
+                'lastSyncStartTime': 'now',
+                'next': f'{self._serial:08x}',
+            }
+            moving = sum(
+                'lastSyncStartTime' in it.get('status', {})
+                for other, it in self.objects.items()
+                if other.kind == SOURCE
+            )
+            self.most_movers = max(self.most_movers, moving)
+        return done()
+
+    def scaled(self, argv: tuple[str, ...]) -> Completed:
+        (count,) = [int(word.removeprefix('--replicas=')) for word in argv if word.startswith('--replicas=')]
+        (name,) = [word.partition('/')[2] for word in argv if word.startswith('deployments.apps/')]
+        workload = Ref(argv[argv.index('-n') + 1], DEPLOYMENT, name)
+        self.objects[workload]['spec']['replicas'] = count
+        if count:
+            self.put(workload._replace(kind=POD), labels={'app': workload.name})
+        return done()
+
+    def _create_job(self, argv: tuple[str, ...]) -> Completed:
+        name, cronjob = argv[-2], argv[-1].removeprefix('--from=cronjob/')
+        (store,) = [it for it, job in schedule.METRICS_BACKUPS.items() if job.cronjob == cronjob]
+        running = [ref.name for ref, it in self.objects.items() if ref.kind == JOB and self.runs(it, cronjob)]
+        assert not running, f'{name} runs beside {running}, which copies the same store'
+        self._asked(store, name)
+        self.job(name, cronjob)
+        return done()
+
+    def job(self, name: str, cronjob: str) -> None:
+        self.put(Ref(METRICS_NAMESPACE, JOB, name), status={'active': 1})
+        self.objects[Ref(METRICS_NAMESPACE, JOB, name)]['metadata']['ownerReferences'] = [
+            {'kind': 'CronJob', 'name': cronjob}
+        ]
+
+    @staticmethod
+    def runs(job: dict[str, Any], cronjob: str) -> bool:
+        owners = job['metadata'].get('ownerReferences', [])
+        return bool(job['status'].get('active')) and any(it['name'] == cronjob for it in owners)
+
+    def _create_backup(self, _: tuple[str, ...]) -> Completed:
+        assert not self.connected, 'the base backup was asked for beside a client that can still write'
+        asked = json.loads(self.stand.calls[-1].stdin or '')
+        self._asked('ledger/db', asked['metadata']['name'])
+        self.put(Ref(DB.namespace, BACKUP, asked['metadata']['name']), spec=asked['spec'])
+        return done()
+
+    def _query(self, argv: tuple[str, ...]) -> Completed:
+        if stores.CLIENTS in argv:
+            if LEDGER._replace(kind=POD) in self.objects:
+                return done('1\n')
+            clients, self.connected = int(self.connected), False
+            return done(f'{clients}\n')
+        if 'cat' in argv:
+            return done(self.history)
+        if any('pg_current_wal_lsn' in word for word in argv):
+            assert not self.connected, 'the position was read beside a client that can still write'
+            return done(self.position)
+        return done()
+
+    def _log(self, argv: tuple[str, ...]) -> Completed:
+        for store in schedule.METRICS_BACKUPS:
+            if f'deployments.apps/{vmsingle_workload(store)}' in argv:
+                size = self.restored.get(store)
+                said = 'the store starts without a restore' if size is None else f'restored {size} bytes from backup in'
+                return done(f'{said} 84.0 seconds; deleted 0 bytes; downloaded 7 bytes\n')
+        return done('complete; backed up 4863344721 bytes in 13.790 seconds; server-side deleted 0 bytes\n')
+
+    def declared(self, checkout: Path, base: Mapping[str, str]) -> Declared:
+        """What `apps` declares of the stores."""
+        del checkout, base
+
+        def made(ref: Ref) -> Resource:
+            return Resource(ref, f'urn:{ref}', recorded=True)
+
+        claims = [
+            Claim(
+                made(source._replace(kind=CLAIM)),
+                (made(source._replace(kind=DESTINATION)),),
+                self.point if source == FILES else None,
+            )
+            for source in self.sources
+        ]
+        return Declared(tuple(claims), (), (Database(made(DB), self.own_archive),), {})
+
+    def snapshots(self, prefix: hide.Prefix, outputs: Mapping[str, object]) -> Sequence[str]:
+        assert outputs == {'keys': SECRET}
+        return self.repositories.get(prefix.path, [])
+
+    # What becomes of it.
+
+    def _move_on(self) -> None:
+        for ref, it in list(self.objects.items()):
+            status: dict[str, Any] = it.setdefault('status', {})
+            failing = bool(
+                self.fails & {stores.key(ref), *(o['name'] for o in it['metadata'].get('ownerReferences', []))}
+            )
+            if status.get('readings left', 0):
+                status['readings left'] -= 1
+            elif ref.kind == SOURCE and 'next' in status:
+                said = f'snapshot {status["next"]} saved' if ref in self.files else stores.HELD_NOTHING
+                if ref in self.silent:
+                    said = 'restic is done'
+                taken = {'result': 'Successful', 'logs': said}
+                if failing:
+                    status['latestMoverStatus'] = {'result': 'Failed', 'logs': 'the store refused the key'}
+                    continue
+                it['status'] = {'lastManualSync': it['spec']['trigger'].get('manual'), 'latestMoverStatus': taken}
+            elif ref.kind == JOB and status.get('active'):
+                it['status'] = {'conditions': FAILED if failing else COMPLETE}
+            elif ref.kind == BACKUP:
+                failing = stores.key(DB) in self.fails
+                status['phase'] = 'running' if 'phase' not in status else 'failed' if failing else 'completed'
+            elif ref.kind == POD and not (
+                ref._replace(kind=DEPLOYMENT) in self.objects and self.count(ref._replace(kind=DEPLOYMENT))
+            ):
+                status['ended'] = status.get('ended', 0) + 1
+                if status['ended'] > self.ending:
+                    del self.objects[ref]
+
+
+#: A finished Job's conditions as Kubernetes 1.36's controller leaves them: two
+#: of them true.
+COMPLETE = [{'type': 'SuccessCriteriaMet', 'status': 'True'}, {'type': 'Complete', 'status': 'True'}]
+FAILED = [{'type': 'FailureTarget', 'status': 'True'}, {'type': 'Failed', 'status': 'True'}]
 
 
 def operator(**extra: list[str]) -> Operator:
@@ -298,7 +630,9 @@ def operator(**extra: list[str]) -> Operator:
     return Operator(
         {
             'paste its lines': [f'{DOMAINS[0]} AVAILABLE null', *(f'{each} AVAILABLE 3' for each in DOMAINS[1:]), ''],
+            f'Type `{steps.STOP}`': [steps.STOP],
             'Type `go`': ['go'],
+            'Type the names': [' '.join(INSTANCES)],
             **extra,
         }
     )
@@ -311,6 +645,9 @@ class Drill:
     checkout: Path
     stand: Estate
     person: Operator
+    stores: Stores
+    state: State
+    cloud: Cloud
     said: list[str] = field(default_factory=list[str])
 
     @property
@@ -325,6 +662,8 @@ class Drill:
         context.pause = lambda _: None
         context.kubeconfig = self.checkout / 'home' / 'kubeconfig'
         context.talosconfig = self.checkout / 'home' / 'talosconfig'
+        context.declares = self.stores.declared
+        context.snapshots = self.stores.snapshots
 
     def run(
         self,
@@ -368,7 +707,13 @@ def drill(tmp_path: Path) -> Drill:
     checkout = tmp_path / 'kluster'
     checkout.mkdir()
     _ = (checkout / 'Pulumi.yaml').write_text((ROOT / 'Pulumi.yaml').read_text())
-    return Drill(checkout=checkout, stand=estate(), person=operator())
+    stand = estate()
+    held = Stores(stand)
+    held.install()
+    state, cloud = State(checkout), Cloud()
+    state.install(stand)
+    cloud.install(stand)
+    return Drill(checkout=checkout, stand=stand, person=operator(), stores=held, state=state, cloud=cloud)
 
 
 def _whole_baselines(drill: Drill) -> None:
@@ -451,27 +796,30 @@ def behind(drill: Drill, tmp_path: Path) -> Drill:
     _git('commit', '-q', '-m', 'landed', cwd=other)
     _git('push', '-q', 'origin', 'main', cwd=other)
     _git('fetch', '-q', 'origin', cwd=drill.checkout)
-    drill.passed('0')
     return drill
 
 
 @pytest.mark.parametrize('step', [step.key for step in steps.SEQUENCE])
 def test_a_step_from_a_working_copy_behind_main_is_refused_before_any_command_runs(behind: Drill, step: str) -> None:
-    exit_status = behind.run(step, require_main=manual_run.require_main)
+    behind.passed(*(each.key for each in steps.SEQUENCE[: [each.key for each in steps.SEQUENCE].index(step)]))
+
+    exit_status = behind.run(require_main=manual_run.require_main)
 
     assert exit_status == cli.REFUSED
     assert behind.stand.calls == []
     assert behind.person.asked == []
-    assert behind.record().verdict(step) is (Verdict.PASS if step == '0' else None)
+    assert behind.record().verdict(step) is None
     assert any('refused before any command ran' in line for line in behind.said)
 
 
-@pytest.mark.parametrize('step', [step.key for step in steps.SEQUENCE[1:]])
-def test_a_named_step_is_refused_until_step_0_has_passed(drill: Drill, step: str) -> None:
+@pytest.mark.parametrize(('missing', 'step'), [*itertools.pairwise(step.key for step in steps.SEQUENCE), ('2', '5')])
+def test_a_named_step_is_refused_until_every_one_before_it_has_passed(drill: Drill, missing: str, step: str) -> None:
+    drill.passed(*(each.key for each in steps.SEQUENCE if each.key not in (missing, step)))
+
     assert drill.run(step) == cli.REFUSED
 
     assert drill.stand.calls == []
-    assert any(steps.LOSS_MODE in line for line in drill.said)
+    assert any(f'step {missing} is not' in line for line in drill.said)
 
 
 def test_a_run_the_manual_run_preflight_refuses_starts_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -497,7 +845,6 @@ def test_a_whole_estate_takes_every_baseline_and_goes(drill: Drill) -> None:
         == []
     )
     assert drill.stand.ran('gh', 'workflow', 'disable', chain.WORKFLOW)
-    assert drill.stand.ran('kubectl', 'create', 'job', steps.DRILL_BACKUP_JOB)
 
 
 def _no_answer(argv: tuple[str, ...]) -> Completed:
@@ -545,7 +892,7 @@ def test_the_go_is_refused_over_each_kind_of_reading_that_is_not_whole(drill: Dr
 
 def test_a_baseline_not_whole_refuses_the_go_however_the_step_resumes(drill: Drill) -> None:
     """The go reads the kept baselines itself, so a resume that skips the readings meets the same refusal."""
-    drill.passed(parts={'0': ['freeze', 'converged', 'baselines', 'backup', 'gateway-health', 'capacity']})
+    drill.passed(parts={'0': [part.name for part in steps.STEPS[0].parts if part.name != 'go']})
     _whole_baselines(drill)
     drill.kept(readings.OUTSIDE, NoReading('the export of physical with its secrets failed'))
 
@@ -571,14 +918,550 @@ def test_a_capacity_reading_that_does_not_pass_stands_the_run_down(drill: Drill)
 
 
 # --------------------------------------------------------------------------
+# The copies a rebuild carries: the first in step 0, the last in step 3.
+# --------------------------------------------------------------------------
+
+
+def _before_the_loss(drill: Drill) -> None:
+    for key in ('0', '1', '2'):
+        assert drill.run(key) == cli.DONE
+
+
+def _last_copies(drill: Drill) -> dict[str, dict[str, Any]]:
+    return cast('dict[str, dict[str, Any]]', drill.record().fact(steps.LAST_COPIES) or {})
+
+
+def _terminated(drill: Drill) -> bool:
+    return bool(drill.stand.ran('credentials', 'derived', 'oci-physical', 'terminate'))
+
+
+def _offered(drill: Drill) -> bool:
+    """Whether a stopped step offered to give everything back."""
+    return any(f'Type `{steps.STAND_DOWN}`' in question for question in drill.person.asked)
+
+
+def _by_hand(drill: Drill, key: str, *answers: str) -> None:
+    """The operator's answers to the question that holds `key`, from now on."""
+    drill.person.answers[key] = [*answers]
+
+
+def test_every_store_is_copied_while_its_application_runs_and_again_once_nothing_writes(drill: Drill) -> None:
+    _before_the_loss(drill)
+    assert drill.stand.ran('kubectl', 'scale') == []
+
+    assert drill.run('3') == cli.DONE
+
+    last = _last_copies(drill)
+    assert {name for copies in last.values() for name in copies} == STORES
+    copies = {name: list(asked.values()) for name, asked in drill.stores.writing.items()}
+    # A base backup is whole every time, so a first one would spare the last nothing.
+    assert copies == {name: [True, False] for name in STORES} | {'ledger/db': [False]}
+    taken = list(drill.stores.writing['web/files'])
+    assert last[stores.CLAIMS] == {'web/files': taken[-1], 'ledger/uploads': None}
+    assert last[stores.DATABASES]['ledger/db']['written'] == '0/7000100'
+    assert [drill.stores.count(it) for it in (WEB, LEDGER, BLOG)] == [0, 0, COUNTS[BLOG]]
+    assert any('hold no file' in line and 'ledger/uploads' in line for line in drill.said)
+    assert _terminated(drill)
+
+
+def test_the_copies_run_at_once_up_to_the_bound(drill: Drill) -> None:
+    for index in range(stores.MOVERS + 3):
+        drill.stores.sources.append(Ref('web', SOURCE, f'more-{index}'))
+        drill.stores.source(drill.stores.sources[-1])
+
+    assert drill.run('0') == cli.DONE
+
+    assert drill.stores.most_movers == stores.MOVERS
+
+
+def test_a_copy_waits_for_the_one_under_way_before_it_and_says_why_that_one_lasts(drill: Drill) -> None:
+    """The stand-in refuses a tag given to a source that copies, and a job of a store beside another."""
+    drill.stores.objects[FILES]['status'] = {
+        'lastSyncStartTime': 'before',
+        'next': '0badc0de',
+        'latestMoverStatus': {'result': 'Failed', 'logs': 'the store refused the key'},
+        'readings left': 3,
+    }
+    job = schedule.METRICS_BACKUPS['recent']
+    drill.stores.job(f'{job.cronjob}-1', job.cronjob)
+    drill.stores.objects[Ref(METRICS_NAMESPACE, JOB, f'{job.cronjob}-1')]['status']['readings left'] = 3
+
+    assert drill.run('0') == cli.DONE
+
+    assert len(drill.stores.writing['web/files']) == len(drill.stores.writing['recent']) == 1
+    assert any('waiting for' in line and 'the store refused the key' in line for line in drill.said)
+
+
+def _fails(name: str) -> Callable[[Drill], None]:
+    return lambda drill: drill.stores.fails.add(name)
+
+
+BROKEN: dict[str, tuple[str, Callable[[Drill], None]]] = {
+    'a claim': ('web/files', _fails('web/files')),
+    'a claim whose log names no copy': ('web/files', lambda drill: drill.stores.silent.add(FILES)),
+    'a database': ('ledger/db', _fails('ledger/db')),
+    'a metrics store': ('recent', _fails(schedule.METRICS_BACKUPS['recent'].cronjob)),
+}
+
+
+@pytest.mark.parametrize('case', list(BROKEN))
+def test_a_copy_that_fails_stops_the_rebuild_by_name_and_the_applications_come_back(drill: Drill, case: str) -> None:
+    store, break_it = BROKEN[case]
+    _before_the_loss(drill)
+    break_it(drill)
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    assert drill.run('3') == cli.STOPPED
+
+    (named,) = [line for line in drill.said if line.startswith('NOT COPIED')]
+    assert store in named
+    assert not _terminated(drill)
+    assert {it: drill.stores.count(it) for it in COUNTS} == COUNTS
+    assert all(
+        it['spec']['trigger'].get('manual') is None for ref, it in drill.stores.objects.items() if ref.kind == SOURCE
+    )
+
+
+def test_a_claim_found_empty_is_no_copy_while_its_repository_holds_one_with_files(drill: Drill) -> None:
+    """A rebuild would fill it from that one, so the run stops until the repository is hidden, however often it resumes."""
+    _before_the_loss(drill)
+    path = f'{conventions.volsync_repo_path("web", "files-base")}/'
+    drill.stores.repositories[path] = ['0ff74383']
+    drill.stores.files.clear()
+
+    assert drill.run('3') == cli.STOPPED
+    assert drill.run() == cli.STOPPED
+    assert sum('NOT COPIED: web/files' in line for line in drill.said) == 2
+    assert not _terminated(drill)
+
+    drill.stores.repositories.clear()
+    _ = drill.run()
+
+    assert _last_copies(drill)[stores.CLAIMS]['web/files'] is None
+    assert _terminated(drill)
+
+
+def test_a_cluster_that_stops_answering_during_the_last_copies_is_no_reading_and_the_step_goes_on_from_there(
+    drill: Drill,
+) -> None:
+    _before_the_loss(drill)
+
+    def refused(_: tuple[str, ...]) -> Completed:
+        drill.stores.install()
+        return done(exit=1, err='connection refused')
+
+    drill.stand.answer('kubectl', 'create', '-f', '-', reply=refused)
+
+    assert drill.run('3') == cli.STOPPED
+    assert drill.record().verdict('3') is Verdict.NO_READING
+    _ = drill.run()
+
+    assert drill.record().verdict('3') is Verdict.PASS
+    assert set(_last_copies(drill)[stores.DATABASES]) == {'ledger/db'}
+
+
+def test_an_application_started_between_two_tries_of_the_last_copies_is_stopped_again_first(drill: Drill) -> None:
+    _before_the_loss(drill)
+    drill.stores.fails = {'web/files'}
+    assert drill.run('3') == cli.STOPPED
+    drill.stores.fails.clear()
+    drill.stores.start(WEB)
+
+    _ = drill.run()
+
+    assert _terminated(drill)
+    assert list(drill.stores.writing['web/files'].values()) == [True, False, False]
+
+
+@pytest.mark.parametrize('case', ["a database that starts from a land's bootstrap", 'a claim that names an older copy'])
+def test_a_store_that_would_not_start_from_its_last_copy_refuses_the_rebuild_in_step_0(drill: Drill, case: str) -> None:
+    named = 'ledger/db' if case.startswith('a database') else 'web/files'
+    if named == 'ledger/db':
+        drill.stores.own_archive = False
+    else:
+        drill.stores.point = 'the newest copy at or before 2026-12-01T00:00:00Z'
+
+    assert drill.run('0') == cli.STOPPED
+
+    assert drill.record().verdict('0') is Verdict.FAIL
+    assert any(named in line and 'declared to' in line for line in drill.said)
+
+
+def _undeclared(drill: Drill, ref: Ref, *, archiving: bool) -> None:
+    drill.stores.put(ref, spec={'plugins': [{'isWALArchiver': True}]} if archiving else {})
+
+
+def _declares_no_database(drill: Drill) -> None:
+    """A reading that passes over the databases' type, over a cluster read the same way."""
+    declared = drill.stores.declared
+    drill.stores.declared = lambda checkout, base: dataclasses.replace(declared(checkout, base), databases=())
+    del drill.stores.objects[DB]
+
+
+#: Each way the stores come up short of what there is to carry, and one that is none.
+SHORT: dict[str, tuple[Callable[[Drill], object], int]] = {
+    'a claim the program does not name': (lambda drill: drill.stores.sources.remove(FILES), cli.STOPPED),
+    'a claim the cluster does not back up': (lambda drill: drill.stores.objects.pop(FILES), cli.STOPPED),
+    'a database the program does not name': (
+        lambda drill: _undeclared(drill, Ref('wiki', DATABASE, 'db'), archiving=True),
+        cli.STOPPED,
+    ),
+    'a database the cluster does not have': (lambda drill: drill.stores.objects.pop(DB), cli.STOPPED),
+    'no database at all': (_declares_no_database, cli.STOPPED),
+    "a restore drill's throwaway cluster": (
+        lambda drill: _undeclared(drill, Ref('ledger', DATABASE, 'db-drill'), archiving=False),
+        cli.DONE,
+    ),
+}
+
+
+@pytest.mark.parametrize('case', list(SHORT))
+def test_a_reading_that_passes_over_a_store_stops_the_rebuild_in_step_0(drill: Drill, case: str) -> None:
+    change, exit_status = SHORT[case]
+    _ = change(drill)
+
+    assert drill.run('0') == exit_status
+
+
+def test_a_stop_that_is_not_given_stops_nothing(drill: Drill) -> None:
+    _before_the_loss(drill)
+    _by_hand(drill, f'Type `{steps.STOP}`', '')
+
+    assert drill.run('3') == cli.STOPPED
+
+    assert drill.stand.ran('kubectl', 'scale') == []
+    assert _offered(drill)
+
+
+def test_an_application_stopped_as_the_run_is_killed_has_its_count_back_at_the_stand_down(drill: Drill) -> None:
+    _before_the_loss(drill)
+
+    def killed(argv: tuple[str, ...]) -> Completed:
+        _ = drill.stores.scaled(argv)
+        drill.stores.install()
+        raise KeyboardInterrupt
+
+    drill.stand.answer('kubectl', 'scale', reply=killed)
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    assert drill.run('3') == cli.STOPPED
+
+    assert any('interrupted at stop' in line for line in drill.said)
+    assert {it: drill.stores.count(it) for it in COUNTS} == COUNTS
+
+
+def test_a_stand_down_cut_short_is_offered_again(drill: Drill) -> None:
+    """What is given back is judged by what the record holds, and not by the parts a stand-down has dropped."""
+    _by_hand(drill, 'Type `go`', '')
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    def killed(_: tuple[str, ...]) -> Completed:
+        drill.stand.answer('gh', 'workflow', 'enable', reply=done())
+        raise KeyboardInterrupt
+
+    drill.stand.answer('gh', 'workflow', 'enable', reply=killed)
+
+    assert drill.run('0') == cli.STOPPED
+
+    assert len(drill.stand.ran('gh', 'workflow', 'enable')) == 2
+    assert not drill.record().fact(steps.DISABLED)
+    assert not drill.record().fact(steps.SUSPENDED)
+
+
+def test_a_step_0_run_again_gives_the_applications_back_before_it_reads_them(drill: Drill) -> None:
+    """The counts survive a stand-down that did not take: the previews plan none, and the stop records them afresh."""
+    _before_the_loss(drill)
+    _by_hand(drill, 'Type the names', '')
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+    drill.stand.answer('kubectl', 'scale', '--replicas=2', reply=done(exit=1, err='connection refused'))
+    assert drill.run('3') == cli.STOPPED
+    assert drill.stores.count(WEB) == 0
+    drill.stand.answer('kubectl', 'scale', '--replicas=2', reply=drill.stores.scaled)
+    drill.person.answers.update(operator().answers)
+    counts: list[int] = []
+    drill.stand.answer(
+        'pulumi', 'preview', '--stack', steps.APPS, reply=lambda _: counts.append(drill.stores.count(WEB)) or done()
+    )
+
+    assert drill.run('0') == cli.DONE
+
+    assert counts == [COUNTS[WEB]]
+
+
+def _asked_again(drill: Drill) -> None:
+    drill.stores.objects[FILES]['spec']['trigger']['manual'] = None
+
+
+def _copying(drill: Drill) -> None:
+    drill.stores.objects[FILES]['status'] |= {'lastSyncStartTime': 'now', 'next': '0badc0de', 'readings left': 2}
+
+
+def _pod_left(drill: Drill) -> None:
+    drill.stores.put(LEDGER._replace(kind=POD), labels={'app': LEDGER.name})
+
+
+def _counted_again(drill: Drill) -> None:
+    """An application at its count, of which no pod runs yet."""
+    drill.stores.objects[WEB]['spec']['replicas'] = COUNTS[WEB]
+
+
+def _a_pod_of_none(drill: Drill) -> None:
+    """A pod by hand, of no workload, on a backed claim."""
+    drill.stores.put(
+        Ref('web', POD, 'by-hand'),
+        spec={'volumes': [{'persistentVolumeClaim': {'claimName': 'files'}}]},
+        status={'phase': 'Running'},
+    )
+
+
+#: What says that a store may have been written, or copied, after its last copy.
+NOT_THE_LAST: dict[str, Callable[[Drill], None]] = {
+    'an application that is back': _counted_again,
+    'a pod of one that is stopped': _pod_left,
+    'a pod of no workload on a claim': _a_pod_of_none,
+    'a claim back on its schedule': _asked_again,
+    'a claim that is being copied': _copying,
+}
+
+
+@pytest.mark.parametrize('case', list(NOT_THE_LAST))
+def test_nothing_is_terminated_over_copies_that_may_not_be_the_last_and_the_next_run_takes_them_again(
+    drill: Drill, case: str
+) -> None:
+    _before_the_loss(drill)
+    names = ' '.join(INSTANCES)
+    _by_hand(drill, 'Type the names', '', names, names)
+    _by_hand(drill, f'Type `{steps.STOP}`', steps.STOP, steps.STOP)
+    assert drill.run('3') == cli.STOPPED
+    NOT_THE_LAST[case](drill)
+
+    assert drill.run() == cli.STOPPED
+
+    assert not _terminated(drill)
+    assert drill.record().verdict('3') is Verdict.FAIL
+    copies = len(drill.stores.writing['web/files'])
+
+    _ = drill.run()
+
+    assert _terminated(drill)
+    assert len(drill.stores.writing['web/files']) == copies + 1
+
+
+def _changed_by_somebody(drill: Drill) -> None:
+    drill.state.resources = drill.state.resources[1:]
+
+
+def test_a_run_stood_down_after_steps_1_and_2_leaves_the_state_as_it_found_it_and_starts_over(drill: Drill) -> None:
+    _before_the_loss(drill)
+    kept = drill.checkout / steps.STATE_KEPT
+    assert kept.stat().st_mode & 0o777 == 0o600
+    assert SECRET not in kept.read_text()
+    _by_hand(drill, f'Type `{steps.STOP}`', '')
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    assert drill.run('3') == cli.STOPPED
+
+    assert drill.state.resources == _resources()
+    assert not kept.exists()
+    calls = [call.argv for call in drill.stand.calls]
+    (imported,) = [index for index, argv in enumerate(calls) if 'import' in argv]
+    assert not any('enable' in argv for argv in calls[:imported])
+    assert any('enable' in argv for argv in calls[imported:])
+    drill.person.answers.update(operator().answers)
+    assert drill.run('0') == cli.DONE
+
+
+def test_a_destroy_that_stopped_half_way_is_put_back_from_before_its_first_run(drill: Drill) -> None:
+    assert drill.run('0') == cli.DONE
+
+    def half(argv: tuple[str, ...]) -> Completed:
+        _ = drill.state.destroyed(argv[:-5])
+        return done(exit=1, err='a node did not answer')
+
+    drill.stand.answer('pulumi', 'destroy', reply=half)
+    assert drill.run('1') == cli.STOPPED
+    assert drill.state.resources != _resources()
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    assert drill.run('1') == cli.STOPPED
+
+    assert drill.state.resources == _resources()
+
+
+def test_a_state_somebody_else_has_changed_is_not_taken_back(drill: Drill) -> None:
+    _before_the_loss(drill)
+    _changed_by_somebody(drill)
+    left = list(drill.state.resources)
+    _by_hand(drill, f'Type `{steps.STOP}`', '')
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    assert drill.run('3') == cli.STOPPED
+
+    assert drill.state.resources == left
+    assert drill.stand.ran('gh', 'workflow', 'enable') == []
+    assert any('stays disabled' in line and str(steps.STATE_KEPT) in line for line in drill.said)
+    assert (drill.checkout / steps.STATE_KEPT).exists()
+
+
+def test_step_2_is_refused_over_a_state_somebody_else_has_changed(drill: Drill) -> None:
+    """The state it left would read as the drill's own, and a stand-down would take the change back."""
+    for key in ('0', '1'):
+        assert drill.run(key) == cli.DONE
+    _changed_by_somebody(drill)
+
+    assert drill.run('2') == cli.STOPPED
+
+    assert drill.stand.ran('pulumi', 'state', 'unprotect') == []
+
+
+def _ask_to_terminate(drill: Drill, *, ended: int, state: str = 'TERMINATED') -> None:
+    """Steps 0 to 3 up to a `terminate` that fails with `ended` of the instances in `state`."""
+    _before_the_loss(drill)
+
+    def refused(argv: tuple[str, ...]) -> Completed:
+        del argv
+        drill.cloud.states |= dict.fromkeys(tuple(drill.cloud.states)[:ended], state)
+        return done(exit=1, err='HTTP 500')
+
+    drill.stand.answer('credentials', 'derived', 'oci-physical', 'terminate', reply=refused)
+    assert drill.run('3') == cli.STOPPED
+    drill.cloud.install(drill.stand)
+    left = INSTANCES[ended:] if state == 'TERMINATED' else INSTANCES
+    drill.person.answers['Type the names'] = [' '.join(left)]
+
+
+def _cluster_away(drill: Drill) -> None:
+    drill.stand.answer('kubectl', reply=done(exit=1, err='connection refused'))
+
+
+def test_a_terminate_that_ended_nothing_is_offered_the_stand_down(drill: Drill) -> None:
+    _ask_to_terminate(drill, ended=0)
+
+    assert _offered(drill)
+
+
+@pytest.mark.parametrize('step', [None, '3'])
+def test_a_cluster_that_does_not_answer_is_not_gone_while_its_instances_run(drill: Drill, step: str | None) -> None:
+    _ask_to_terminate(drill, ended=0)
+    asked = len(drill.stand.ran('credentials', 'derived', 'oci-physical', 'terminate'))
+    drill.stores.start(WEB)
+    _cluster_away(drill)
+    _by_hand(drill, f'Type `{steps.STOP}`', steps.STOP)
+
+    assert drill.run(step) == cli.STOPPED
+
+    assert len(drill.stand.ran('credentials', 'derived', 'oci-physical', 'terminate')) == asked
+    assert drill.record().verdict('3') is Verdict.NO_READING
+
+
+@pytest.mark.parametrize('step', [None, '3'])
+@pytest.mark.parametrize('state', ['TERMINATED', 'TERMINATING'])
+def test_once_an_instance_has_ended_the_copies_stand_and_the_rest_are_terminated(
+    drill: Drill, step: str | None, state: str
+) -> None:
+    _ask_to_terminate(drill, ended=1, state=state)
+    assert not _offered(drill)
+    copies, taken = _last_copies(drill), len(drill.stores.writing['web/files'])
+
+    assert drill.run(step) in (cli.DONE, cli.STOPPED)
+
+    assert drill.record().verdict('3') is Verdict.PASS
+    assert set(drill.cloud.states.values()) == {'TERMINATED'}
+    assert _last_copies(drill) == copies
+    assert len(drill.stores.writing['web/files']) == taken
+
+
+def test_a_step_that_has_passed_is_not_run_over_once_an_instance_has_ended(drill: Drill) -> None:
+    """Step 1 run over finds no day-1 chain to destroy, and with its pass gone no later step runs."""
+    _ask_to_terminate(drill, ended=1)
+
+    assert drill.run('1') == cli.REFUSED
+
+    assert drill.record().verdict('1') is Verdict.PASS
+
+
+def test_an_application_that_runs_once_an_instance_has_ended_stops_the_termination_and_keeps_the_copies(
+    drill: Drill,
+) -> None:
+    _ask_to_terminate(drill, ended=1)
+    copies = _last_copies(drill)
+    drill.stores.start(WEB)
+
+    assert drill.run() == cli.STOPPED
+
+    assert list(drill.cloud.states.values()).count('TERMINATED') == 1
+    assert any('kubectl scale' in line and str(WEB) in line for line in drill.said)
+    assert _last_copies(drill) == copies
+    assert not _offered(drill)
+
+
+@pytest.mark.parametrize('state', ['TERMINATED', 'TERMINATING'])
+def test_without_a_quorum_the_rest_are_terminated_over_a_cluster_that_does_not_answer(drill: Drill, state: str) -> None:
+    _ask_to_terminate(drill, ended=2, state=state)
+    _cluster_away(drill)
+
+    assert drill.run('3') == cli.DONE
+
+    assert set(drill.cloud.states.values()) == {'TERMINATED'}
+
+
+def test_a_cloud_that_does_not_answer_for_every_instance_terminates_nothing(drill: Drill) -> None:
+    _ask_to_terminate(drill, ended=0)
+    drill.person.asked.clear()
+    asked = len(drill.stand.ran('credentials', 'derived', 'oci-physical', 'terminate'))
+    answer = oci_recovery.Reading('instance', f'ocid1.instance.{INSTANCES[0]}', INSTANCES[0], 'TERMINATED')
+    drill.stand.answer('credentials', 'derived', 'oci-physical', 'read', reply=done(answer.line()))
+
+    assert drill.run('3') == cli.STOPPED
+
+    assert drill.record().verdict('3') is Verdict.NO_READING
+    assert len(drill.stand.ran('credentials', 'derived', 'oci-physical', 'terminate')) == asked
+    assert not _offered(drill)
+    assert any('nothing is offered back' in line for line in drill.said)
+
+
+@pytest.mark.parametrize('ended', [1, 2])
+def test_an_instance_that_ended_ahead_of_the_last_copies_stops_the_step_and_leaves_the_stand_down(
+    drill: Drill, ended: int
+) -> None:
+    """A node lost on its own while the run stood between steps: no copy can be taken of a claim that was on it."""
+    _before_the_loss(drill)
+    _ = drill.cloud.terminated(tuple(drill.cloud.states)[:ended])
+    _by_hand(drill, 'Type the names', ' '.join(INSTANCES[ended:]))
+
+    assert drill.run('3') == cli.STOPPED
+
+    assert drill.stand.ran('kubectl', 'scale') == []
+    assert drill.stand.ran('credentials', 'derived', 'oci-physical', 'terminate') == []
+    assert _offered(drill)
+
+
+def test_a_resume_refused_from_behind_main_offers_the_stand_down(drill: Drill) -> None:
+    _before_the_loss(drill)
+    _by_hand(drill, 'Type the names', '')
+    assert drill.run('3') == cli.STOPPED
+    _by_hand(drill, steps.STAND_DOWN, steps.STAND_DOWN)
+
+    def moved(_: Path) -> None:
+        raise manual_run.CheckRefused("the forge's main moved")
+
+    assert drill.run(require_main=moved) == cli.REFUSED
+
+    assert {it: drill.stores.count(it) for it in COUNTS} == COUNTS
+    assert not drill.record().fact(steps.DISABLED)
+
+
+# --------------------------------------------------------------------------
 # What reaches the run's directory.
 # --------------------------------------------------------------------------
 
 
 def test_a_value_printed_under_show_secrets_never_reaches_the_run_directory(drill: Drill) -> None:
-    drill.stand.answer(
-        'pulumi', 'stack', 'output', '--show-secrets', reply=done(f'kubeconfig: {SECRET}\n', err=f'warning {SECRET}')
-    )
+    for name in ('kubeconfig', 'talosconfig'):
+        drill.stand.answer(
+            *('pulumi', 'stack', 'output', name, '--show-secrets'),
+            reply=done(f'kubeconfig: {SECRET}\n', err=f'warning {SECRET}'),
+        )
     assert drill.run('0') == cli.DONE
     drill.passed('1', '2', '3', '4', '5', '6')
     _ = drill.run('7')
@@ -624,6 +1507,8 @@ def _reading(at: dt.datetime, *, failing: str | None = None, leaving_out: str | 
 def _instances(drill: Drill) -> None:
     """Steps 0 to 2 passed, and the capacity reading of the hour."""
     drill.passed('0', '1', '2')
+    drill.record().keep_fact(steps.CLAIMS, ['web/files', 'ledger/uploads'])
+    drill.record().keep_fact(steps.DATABASES, ['ledger/db'])
     drill.record().keep_fact('capacity', _reading(NOW))
 
 
@@ -731,11 +1616,6 @@ def test_a_target_list_off_its_count_runs_nothing(drill: Drill) -> None:
 
 def test_a_plan_stepping_outside_the_scope_is_not_applied(drill: Drill) -> None:
     drill.passed('0', '1', '2', '3', '4')
-    listed = '\n'.join(
-        f'    URN: urn:pulumi:physical::kluster::libvirt:index/volume:Volume::{name}'
-        for name in (scope.WORKER_IMAGE, scope.WORKER_DISK)
-    )
-    drill.stand.answer('pulumi', 'stack', '--show-urns', reply=done(listed))
     beyond = 'urn:pulumi:physical::kluster::oci:Core/volume:Volume::kluster-hath-cache'
     drill.stand.answer(
         'pulumi', 'preview', '--json', reply=done(json.dumps({'steps': [{'op': 'replace', 'urn': beyond}]}))
@@ -745,6 +1625,56 @@ def test_a_plan_stepping_outside_the_scope_is_not_applied(drill: Drill) -> None:
 
     assert drill.stand.ran('pulumi', 'up') == []
     assert drill.record().fact('scope checks') == [[beyond]]
+
+
+@pytest.mark.parametrize(
+    ('remade', 'left'),
+    [
+        ((), {IMAGE_URN, SYSTEM_DISK_URN, POOL_DISK_URN}),
+        # The system disk is made from the file the image's replacement fetches.
+        ((IMAGE_URN, POOL_DISK_URN), {IMAGE_URN, SYSTEM_DISK_URN}),
+        ((IMAGE_URN, SYSTEM_DISK_URN), {POOL_DISK_URN}),
+        ((IMAGE_URN, SYSTEM_DISK_URN, POOL_DISK_URN), set[str]()),
+    ],
+    ids=['nothing', 'the image and the pool disk', 'the image and the system disk', 'everything'],
+)
+def test_step_5_run_again_after_an_up_that_failed_replaces_only_what_is_left(
+    drill: Drill, remade: tuple[str, ...], left: set[str]
+) -> None:
+    drill.passed('0', '1', '2', '3', '4')
+    drill.state.resources = [each | {'protect': False} for each in drill.state.resources]
+
+    def refused(_: tuple[str, ...]) -> Completed:
+        drill.state.remake(*remade)
+        return done(exit=1, err='OUT_OF_HOST_CAPACITY')
+
+    drill.stand.answer('pulumi', 'up', '--diff', '--stack', steps.PHYSICAL, reply=refused)
+    assert drill.run() == cli.STOPPED
+    drill.state.install(drill.stand)
+    drill.stand.answer('talosctl', 'get', 'volumestatus', reply=done())
+    _by_hand(drill, 'Does EPHEMERAL read', 'y')
+
+    _ = drill.run()
+
+    assert drill.record().verdict('5') is Verdict.PASS
+    ups = drill.stand.ran('pulumi', 'up', '--diff', '--stack', steps.PHYSICAL)
+    assert len(ups) == 2
+    replaced = [word.removeprefix('--replace=') for word in ups[1].argv if word.startswith('--replace=')]
+    assert set(replaced) == left
+
+
+@pytest.mark.parametrize('step', steps.UP_TO_THE_REBUILD)
+@pytest.mark.parametrize('passed', [('0', '1', '2', '3'), ('0', '1', '2', '3', '4', '5')], ids=['lost', 'rebuilt'])
+def test_a_step_up_to_the_rebuild_is_not_run_over_once_the_loss_has_passed(
+    drill: Drill, step: str, passed: tuple[str, ...]
+) -> None:
+    drill.passed(*passed)
+
+    assert drill.run(step) == cli.REFUSED
+
+    assert drill.stand.calls == []
+    assert drill.person.asked == []
+    assert all(drill.record().verdict(each) is Verdict.PASS for each in passed)
 
 
 # --------------------------------------------------------------------------
@@ -876,10 +1806,17 @@ def _viewed(**conclusions: str) -> Completed:
     return done(json.dumps({'attempt': 1, 'conclusion': 'failure' if conclusions else 'success', 'jobs': jobs}))
 
 
-def _schedules(*keys: str) -> str:
-    return json.dumps(
-        {'items': [{'metadata': dict(zip(('namespace', 'name'), key.split('/'), strict=True))} for key in keys]}
-    )
+#: The last copies of a rebuild whose step 9 the estate meets.
+LAST: dict[str, dict[str, object]] = {
+    stores.CLAIMS: {'web/files': '0ff74383', 'ledger/uploads': None},
+    stores.DATABASES: {'ledger/db': {'backup': 'db-drill-1', 'timeline': '00000002', 'written': '0/7000100'}},
+    stores.METRICS: dict.fromkeys(schedule.METRICS_BACKUPS, 4863344721),
+}
+
+
+def _restore(held: Stores, source: Ref, logs: str) -> None:
+    """The restore of the claim of `source`, its log as VolSync keeps it."""
+    held.put(source._replace(kind=DESTINATION), status={'latestMoverStatus': {'logs': logs}})
 
 
 def _step_9_estate(drill: Drill) -> None:
@@ -892,7 +1829,14 @@ def _step_9_estate(drill: Drill) -> None:
         'gh', 'run', 'list', '--event', 'workflow_dispatch', reply=done(json.dumps([_run_row(1), _run_row(2)]))
     )
     stand.answer('gh', 'run', 'view', reply=_viewed())
-    stand.answer('kubectl', 'get', 'scheduledbackup', reply=done(_schedules('apps/db')))
+    drill.record().keep_fact(steps.DATABASES, ['ledger/db'])
+    drill.record().keep_fact(steps.LAST_COPIES, LAST)
+    _restore(drill.stores, FILES, 'restoring snapshot 0ff74383 of [/data] at 2026-12-20 by root@volsync to .')
+    _restore(drill.stores, UPLOADS, 'No eligible snapshots found')
+    drill.stores.restored = dict.fromkeys(schedule.METRICS_BACKUPS, 4863344721)
+    drill.stores.connected = False
+    drill.stores.position = '00000003|0/9000028'
+    drill.stores.history = '1\t0/5000000\tno recovery target specified\n\n2\t0/8000000\tno recovery target specified\n'
     nodes = [
         {'metadata': {'name': name}, 'status': {'conditions': [{'type': 'Ready', 'status': 'True'}]}}
         for name in conventions.ALL_NODES
@@ -901,7 +1845,6 @@ def _step_9_estate(drill: Drill) -> None:
     stand.answer('kubectl', 'get', 'daemonset', 'kube-proxy', reply=done(exit=1, err='Error from server (NotFound)'))
     drill.person.answers.update(
         {
-            'make-again': [steps.READ],
             'available memory': ['9 GiB'],
             'peak recorder': [''],
         }
@@ -982,7 +1925,7 @@ def test_the_dispatched_run_is_waited_for_until_the_forge_lists_it(drill: Drill)
     assert _watched(drill) == ['2']
 
 
-@pytest.mark.parametrize(('step', 'next_question'), [('0', 'Type `go`'), (steps.STEP_9, 'make-again')])
+@pytest.mark.parametrize(('step', 'next_question'), [('0', 'Type `go`'), (steps.STEP_9, 'available memory')])
 def test_a_controller_serving_another_certificate_than_the_committed_one_stops_the_step(
     drill: Drill, step: str, next_question: str
 ) -> None:
@@ -1188,16 +2131,114 @@ def test_a_step_stopped_after_the_second_dispatch_resumes_on_the_run_it_created(
     assert runs.dispatched() == 1
 
 
-def test_step_9_asks_for_the_reading_of_every_database(drill: Drill) -> None:
+def _web_restored_from(logs: str) -> Callable[[Drill], None]:
+    return lambda drill: _restore(drill.stores, FILES, logs)
+
+
+def _recent_restored(size: int) -> Callable[[Drill], None]:
+    return lambda drill: drill.stores.restored.update(recent=size)
+
+
+def _recovered(history: str, *, timeline: str = '00000003') -> Callable[[Drill], None]:
+    def change(drill: Drill) -> None:
+        drill.stores.position, drill.stores.history = f'{timeline}|0/9000028', history
+
+    return change
+
+
+CAME_BACK: dict[str, tuple[Callable[[Drill], None], str, Verdict]] = {
+    'a claim from an older copy': (
+        _web_restored_from('restoring snapshot 40dc1520 of [/data] at 2026-12-01 by root@volsync to .'),
+        'web/files',
+        Verdict.FAIL,
+    ),
+    'a claim that had a copy, empty': (_web_restored_from('No eligible snapshots found'), 'web/files', Verdict.FAIL),
+    'a claim whose restore says nothing': (_web_restored_from(''), 'web/files', Verdict.NO_READING),
+    'a claim of no file, with files': (
+        lambda drill: _restore(drill.stores, UPLOADS, 'restoring snapshot 40dc1520 of [/data] at 2026-12-01 by x to .'),
+        'ledger/uploads',
+        Verdict.FAIL,
+    ),
+    'a database recovered short of its last write': (_recovered('2\t0/7000000\tx\n'), 'ledger/db', Verdict.FAIL),
+    'a database recovered to exactly its last write': (_recovered('2\t0/7000100\tx\n'), 'ledger/db', Verdict.PASS),
+    'a database recovered twice': (
+        _recovered('2\t0/8000000\tx\n3\t0/9000000\tx\n', timeline='00000004'),
+        'ledger/db',
+        Verdict.PASS,
+    ),
+    'a database of another history': (_recovered('1\t0/9000000\tx\n'), 'ledger/db', Verdict.FAIL),
+    'a database that began afresh': (_recovered('', timeline='00000001'), 'ledger/db', Verdict.FAIL),
+    'a metrics store from another backup': (_recent_restored(4802864568), 'recent', Verdict.FAIL),
+}
+
+
+@pytest.mark.parametrize('case', list(CAME_BACK))
+def test_each_store_is_held_to_its_last_copy(drill: Drill, case: str) -> None:
     _step_9_estate(drill)
-    drill.stand.answer('kubectl', 'get', 'scheduledbackup', reply=done(_schedules('one/db', 'two/other')))
-    drill.person.answers['make-again'] = ['']
+    change, store, verdict = CAME_BACK[case]
+    change(drill)
+
+    assert drill.run('9') == (cli.DONE if verdict is Verdict.PASS else cli.STOPPED)
+
+    assert drill.record().verdict(steps.STEP_9) is verdict
+    assert any(line.startswith(f'{verdict}: ') and store in line for line in drill.said)
+
+
+@pytest.mark.parametrize(
+    ('typed', 'exit_status'), [('4863344721', cli.DONE), ('4802864568', cli.STOPPED), ('', cli.STOPPED)]
+)
+def test_a_metrics_store_whose_first_pod_is_gone_is_held_to_the_bytes_the_operator_reads(
+    drill: Drill, typed: str, exit_status: int
+) -> None:
+    _step_9_estate(drill)
+    del drill.stores.restored['recent']
+    drill.person.answers['names no bytes restored'] = [typed]
+
+    assert drill.run('9') == exit_status
+
+
+def test_a_short_recovery_stops_the_close_until_the_database_is_kept(drill: Drill) -> None:
+    """The word holds across a stop of the step, and what the drill read of the chain is not read again."""
+    _step_9_estate(drill)
+    keep = ('--keep', 'ledger/db@00000003')
+    drill.stand.answer('make-again', reply=done('db stopped SHORT of its archive', exit=1))
+    drill.stand.answer('make-again', *keep, reply=done())
+    # The database misspelled, then the timeline, then both as `make-again` takes them.
+    drill.person.answers['make-again left'] = [
+        '',
+        '--keep ledger/bd@00000003',
+        '--keep ledger/db@3',
+        '--keep ledger/db@00000002',
+        ' '.join(keep),
+    ]
+
+    assert drill.run('9') == cli.STOPPED
+    assert 'make-again' not in drill.record().passed_parts(steps.STEP_9)
+    _ = drill.run()
+
+    assert drill.record().verdict(steps.STEP_9) is Verdict.PASS
+    assert drill.stand.ran('make-again')[-1].argv[-3:] == ('make-again', *keep)
+    assert _watched(drill) == ['2']
+    assert 'stopped SHORT' in (drill.directory / 'step-9.log').read_text()
+
+
+def test_a_recovery_that_gave_up_is_named_where_the_chain_failed(drill: Drill) -> None:
+    _step_9_estate(drill)
+    Chain(drill.stand, ['failure'], [], errored=None).install()
+    recovery = Ref(DB.namespace, JOB, 'db-1-full-recovery')
+    drill.stores.objects[DB]['metadata']['uid'] = 'the-database'
+    drill.stores.objects[DB]['status'] = {}
+    drill.stores.put(recovery, status={'conditions': FAILED})
+    drill.stores.objects[recovery]['metadata']['ownerReferences'] = [
+        {'kind': DATABASE, 'name': 'db', 'uid': 'the-database'}
+    ]
+    drill.stand.answer('kubectl', 'logs', 'job/db-1-full-recovery', reply=done('the store refused the key'))
 
     assert drill.run('9') == cli.STOPPED
 
-    (question,) = [each for each in drill.person.asked if 'make-again' in each]
-    assert 'one/db' in question
-    assert 'two/other' in question
+    (named,) = [line for line in drill.said if 'gave up' in line]
+    assert 'delete job db-1-full-recovery' in named
+    assert 'the store refused the key' in named
 
 
 # --------------------------------------------------------------------------
@@ -1215,11 +2256,11 @@ def test_a_run_resumes_at_the_first_part_not_recorded_as_a_pass(drill: Drill) ->
 
 
 def test_naming_a_step_runs_it_from_its_first_part(drill: Drill) -> None:
-    drill.passed('0', '1', '2', '3', parts={'4': ['refresh']})
+    drill.passed('0', '1', '2', '3', '4', '5', parts={'6': ['recorder']})
 
-    _ = drill.run('4')
+    _ = drill.run('6')
 
-    assert drill.said.index('-- refresh') == drill.said.index('step 4: the state records the loss') + 1
+    assert drill.said.index('-- recorder') == drill.said.index('step 6: `physical` converges') + 1
 
 
 # --------------------------------------------------------------------------
@@ -1237,7 +2278,7 @@ async def registered(tmp_path_factory: pytest.TempPathFactory) -> list[str]:
     return list(engine_urns(recorded.registrations).values())
 
 
-TARGETS = {'day-1 chain': scope.DAY1, "worker's disk": scope.DISK, "worker's image and disk": scope.WORKER}
+TARGETS = {'day-1 chain': scope.DAY1, "worker's disks": scope.DISKS, "worker's image and disks": scope.WORKER}
 
 
 @pytest.mark.parametrize('name', list(TARGETS))
@@ -1257,6 +2298,8 @@ def test_the_losss_targets_find_their_count_in_the_program(registered: list[str]
 
 def test_the_scope_holds_every_target_and_leaves_out_what_the_rebuild_keeps(registered: list[str]) -> None:
     targeted = {urn for targets in (*TARGETS.values(), scope.loss(1)) for urn in targets.of(registered)}
+    # What a new system disk takes with it is in the plan and among no step's targets.
+    targeted |= {urn for urn in registered if re.search(r'\$libvirt:index/(domain|volume):', urn)}
     kept = [
         urn
         for urn in registered
@@ -1298,18 +2341,6 @@ def test_a_failed_show_secrets_command_names_its_exit_alone(drill: Drill) -> Non
     assert not any(SECRET in line for line in drill.said)
 
 
-def test_a_backup_job_holding_two_true_conditions_is_read_as_ended(drill: Drill) -> None:
-    """A job that failed while the drill waited ends the wait as one that completed does; the drill's own must complete."""
-    drill.stand.jobs.active = ['vmbackup-recent-1']
-    drill.stand.jobs.conditions['vmbackup-recent-1'] = FAILED
-
-    assert drill.run('0') == cli.DONE
-    assert drill.stand.ran('kubectl', 'create', 'job', steps.DRILL_BACKUP_JOB)
-
-    drill.stand.jobs.conditions[steps.DRILL_BACKUP_JOB] = FAILED
-    assert drill.run('0') == cli.STOPPED
-
-
 def test_a_step_0_that_stops_after_the_freeze_says_so_and_stands_down_on_the_word(drill: Drill) -> None:
     drill.stand.answer('pulumi', 'preview', reply=done(exit=1, err='1 change planned'))
     drill.person.answers[steps.STAND_DOWN] = [steps.STAND_DOWN]
@@ -1328,7 +2359,7 @@ def test_a_step_0_left_frozen_says_what_is_still_frozen(drill: Drill) -> None:
     assert drill.run('0') == cli.STOPPED
 
     (question,) = [each for each in drill.person.asked if steps.STAND_DOWN in each]
-    assert 'both backup schedules are suspended' in question
+    assert "the metrics stores' backup schedules are suspended" in question
     assert drill.stand.ran('gh', 'workflow', 'enable') == []
     assert any('left frozen' in line for line in drill.said)
 
@@ -1353,7 +2384,9 @@ def _loss_state(drill: Drill, *, private_ip_id: str) -> None:
         ),
     ]
     drill.stand.answer('pulumi', 'stack', '--show-urns', reply=done('\n'.join(f'    URN: {urn}' for urn in urns)))
-    drill.stand.answer('pulumi', 'stack', 'export', reply=exported(private_ip_id=private_ip_id))
+    drill.stand.answer(
+        'pulumi', 'stack', 'export', reply=lambda argv: _exported(_resources(private_ip_id=private_ip_id), argv)
+    )
 
 
 @pytest.mark.parametrize(('private_ip_id', 'verdict'), [('', Verdict.PASS), ('ocid1.privateip.old', Verdict.FAIL)])
@@ -1378,7 +2411,7 @@ def test_a_node_reporting_disk_pressure_fails_the_gate(drill: Drill) -> None:
 
     assert drill.run('9') == cli.STOPPED
 
-    assert drill.record().passed_parts(steps.STEP_9)[-1] == 'databases'
+    assert drill.record().passed_parts(steps.STEP_9)[-1] == 'make-again'
 
 
 # --------------------------------------------------------------------------
@@ -1404,13 +2437,15 @@ def _interrupted(argv: tuple[str, ...]) -> Completed:
     raise KeyboardInterrupt
 
 
-def test_a_ctrl_c_during_step_0s_backup_says_what_is_still_frozen(drill: Drill) -> None:
-    drill.stand.answer('kubectl', 'get', 'jobs', reply=_interrupted)
+def test_a_ctrl_c_during_step_0s_first_copies_says_what_is_still_frozen(drill: Drill) -> None:
+    drill.stand.answer('kubectl', 'create', 'job', reply=_interrupted)
 
     assert drill.run('0') == cli.STOPPED
 
-    assert any('interrupted at backup' in line for line in drill.said)
-    assert any('left frozen' in line and 'both backup schedules are suspended' in line for line in drill.said)
+    assert any('interrupted at first copies' in line for line in drill.said)
+    (left,) = [line for line in drill.said if 'left frozen' in line]
+    assert "the metrics stores' backup schedules are suspended" in left
+    assert "the backed claims' sources are off their schedules" in left
 
 
 def test_a_stand_down_whose_patch_did_not_take_still_counts_the_schedules_suspended(drill: Drill) -> None:

@@ -15,32 +15,41 @@ ends it, its verdict the step's. `run.json` records each part that passed, so
 `main` during it; a working copy that does not is refused before any command
 of the step runs. The termination checks it again as it starts, since a
 prompt stands between it and its step's start.
-A step named after step 0 runs only once step 0 has passed.
+A step runs by name only once every step before it is recorded as a pass, and
+one of `UP_TO_THE_REBUILD` only until it or the loss is.
 """
 
 from __future__ import annotations
 
+import argparse
 import base64
 import datetime as dt
 import json
+import re
 import shlex
 import shutil
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from typing import Any, cast
 
 from kluster import conventions
 from kluster.conventions import schedule
-from kluster.lib import stack_addresses, versions, workstation
+from kluster.lib import Refused, stack_addresses, versions, workstation
 from kluster.lib.monitoring.vmsingle import vmsingle_workload
 from kluster.scripts import manual_run
-from kluster.scripts.credentials import pulumi_config, sealing
-from kluster.scripts.drill import capacity, chain, readings, record, scope
+from kluster.scripts.backup_bucket import hide
+from kluster.scripts.credentials import oci_recovery, pulumi_config, sealing
+from kluster.scripts.drill import capacity, chain, readings, record, scope, stores
 from kluster.scripts.drill.readings import NoReading, Reading
 from kluster.scripts.drill.record import Record, Verdict, now
 from kluster.scripts.drill.tools import Completed, Mode, Session
+from kluster.scripts.make_again import cli as make_again
+from kluster.scripts.make_again.declared import Declared
+from kluster.scripts.make_again.live import Live
+from kluster.scripts.make_again.objects import DATABASE, KINDS, SOURCE, Ref
 from kluster.scripts.perf import cluster
 
 PASS, FAIL, NO_READING = Verdict.PASS, Verdict.FAIL, Verdict.NO_READING
@@ -56,9 +65,10 @@ DNS, K8S_BASE, APPS = 'dns', 'k8s-base', 'apps'
 PEAKS = record.DIRECTORY / 'peaks'
 #: The cluster's CA, written for the fronts item's IPv4 request.
 CLUSTER_CA = record.DIRECTORY / 'kluster-ca.pem'
+#: `physical`'s state as step 1 found it, which a stand-down imports: readable
+#: by the operator alone, its secrets as the state itself holds them.
+STATE_KEPT = record.DIRECTORY / 'physical-before.json'
 
-#: The Job step 0 creates from the history store's backup CronJob.
-DRILL_BACKUP_JOB = 'drill-history'
 HISTORY_BACKUP = schedule.METRICS_BACKUPS[conventions.HISTORY_STORE]
 
 #: How `gateway-health` is run, in the form physical/gateway.md §1.6 gives:
@@ -110,6 +120,13 @@ class Context:
     kubeconfig: Path = field(default_factory=lambda: workstation.kubeconfig())
     talosconfig: Path = field(default_factory=lambda: cluster.TALOSCONFIG.expanduser())
 
+    #: What `apps` declares, as `make-again` reads it.
+    declares: Callable[[Path, Mapping[str, str]], Declared] = make_again.declared
+    #: The snapshots a claim's repository lists, under the keys in `physical`'s outputs.
+    snapshots: Callable[[hide.Prefix, Mapping[str, object]], Sequence[str]] = lambda prefix, outputs: stores.snapshots(
+        prefix, outputs, stack=PHYSICAL
+    )
+
     def note(self, text: str) -> None:
         """Say `text` to the operator, and write it to the step's transcript."""
         self.say(text)
@@ -137,6 +154,14 @@ class Context:
 
     def kubectl(self, *args: str, mode: Mode = Mode.CAPTURED, quiet: bool = False) -> Completed:
         return self.run(['kubectl', '--kubeconfig', str(self.kubeconfig), *args], mode=mode, quiet=quiet)
+
+    def cluster(self) -> stores.Kubectl:
+        """The cluster as `make_again` reads it; each command is in the transcript, what it printed by its size."""
+
+        def start(argv: Sequence[str], *, stdin: str | None) -> Completed:
+            return self.session.run(argv, stdin=stdin, quiet=True)
+
+        return stores.Kubectl(self.kubeconfig, start)
 
     def talosctl(self, *args: str) -> Completed:
         return self.run(['talosctl', '--talosconfig', str(self.talosconfig), *args])
@@ -426,13 +451,36 @@ def _recorded_capacity(ctx: Context) -> capacity.Capacity | None:
     return capacity.Capacity.load(cast('dict[str, object]', kept)) if isinstance(kept, dict) else None
 
 
-def _stand_down(ctx: Context) -> bool:
-    """A run that does not go: `deploy.yml` enabled again, and both backup schedules resumed; False where one did not take."""
-    ctx.note('the run does not go: enabling deploy.yml and resuming the backup schedules')
-    # The next run starts at the freeze again, rather than at a go over an
-    # unfrozen estate.
-    ctx.record.forget(STEPS[0].key)
-    enabled = ctx.gh('workflow', 'enable', chain.WORKFLOW, '--repo', chain.REPOSITORY)
+def _give_back(ctx: Context) -> list[Completed]:
+    """Each application back at the count it was stopped at, and each claim's source on its schedule; what did not take."""
+    counted = cast('list[tuple[str, str, str, int]]', ctx.record.fact(STOPPED) or [])
+    scaled = [
+        ctx.kubectl('scale', '-n', namespace, f'{KINDS[kind]}/{name}', f'--replicas={count}')
+        for namespace, kind, name, count in counted
+    ]
+    tagged = [stores.named(SOURCE, name) for name in cast('list[str]', ctx.record.fact(TAGGED) or [])]
+    untagged = [ctx.kubectl(*stores.patch(source, stores.trigger(None))) for source in tagged]
+    # What did not take stays recorded whole, so that the next stop names it and the next freeze tries it again.
+    for fact, ran in ((STOPPED, scaled), (TAGGED, untagged)):
+        if all(done.ok for done in ran):
+            ctx.record.keep_fact(fact, [])
+    return [done for done in (*scaled, *untagged) if not done.ok]
+
+
+def _stand_down(ctx: Context) -> None:
+    """A run that does not go: the applications back, every backup on its schedule, `physical`'s state as it was, and `deploy.yml` enabled."""
+    ctx.note(
+        "the run does not go: giving the applications back, resuming the backup schedules, putting `physical`'s state "
+        'back and enabling deploy.yml'
+    )
+    # The next run starts at the freeze again, and takes its last copies
+    # again: an application that is back writes past the ones taken.
+    for step in STEPS:
+        ctx.record.forget(step.key)
+        if step.key == LOSS:
+            break
+    ctx.record.keep_fact(LAST_COPIES, {})
+    given = _give_back(ctx)
     resumed = [
         ctx.kubectl('-n', job.namespace, 'patch', 'cronjob', job.cronjob, '-p', '{"spec":{"suspend":false}}')
         for job in schedule.METRICS_BACKUPS.values()
@@ -441,39 +489,178 @@ def _stand_down(ctx: Context) -> bool:
     # later stop still names the schedules a failed patch left suspended.
     if all(done.ok for done in resumed):
         ctx.record.keep_fact(SUSPENDED, False)
-    if failed := [done for done in (enabled, *resumed) if not done.ok]:
-        ctx.note(
-            'still frozen, since these did not take; run each again by hand: '
-            + '; '.join(f'`{shlex.join(done.argv)}` ({done.said})' for done in failed)
+    left = [f'`{shlex.join(done.argv)}` ({done.said})' for done in (*given, *resumed) if not done.ok]
+    # The chain applies `physical`, so it runs again only over the state as it was.
+    if (why := _put_back(ctx)) is not None:
+        left.append(
+            f"deploy.yml, which stays disabled while `physical`'s state is not as step 1 found it: {why}. That state "
+            f'is in {STATE_KEPT}: hold it to a fresh `stack export`, and put it back with `mise x uv -- uv run '
+            f'ci-stack physical stack import --file {STATE_KEPT}`'
         )
-        return False
-    ctx.note('deploy.yml is enabled again, and both backup schedules resumed')
-    return True
+    else:
+        enabled = ctx.gh('workflow', 'enable', chain.WORKFLOW, '--repo', chain.REPOSITORY)
+        if enabled.ok:
+            ctx.record.keep_fact(DISABLED, False)
+        else:
+            left.append(f'`{shlex.join(enabled.argv)}` ({enabled.said})')
+    if left:
+        ctx.note(f'still frozen, since these did not take; put each right by hand: {"; ".join(left)}')
+        return
+    ctx.note('the applications have their counts, deploy.yml is enabled, and every backup is on its schedule')
+
+
+# --------------------------------------------------------------------------
+# `physical`'s state, which steps 1 and 2 change and a stand-down puts back.
+# --------------------------------------------------------------------------
+
+#: What matches no resource, so that a digest of the state leaves none out.
+_NOTHING = re.compile(r'(?!)')
+
+
+def _state(ctx: Context) -> str:
+    """A digest of `physical`'s whole state, secrets included; refused where it is not read."""
+    digest = readings.outside(
+        ctx.pulumi(PHYSICAL, 'stack', 'export', '--show-secrets', secret=True),
+        _NOTHING,
+    )
+    if isinstance(digest, NoReading):
+        raise Refused(digest.why)
+    return digest
+
+
+def _keep_state(ctx: Context) -> Verdict:
+    """The state as it stands ahead of the destroy, kept; a state the run has changed already is not kept over it."""
+    if ctx.record.fact(STATE_CHANGED):
+        return PASS
+    ctx.record.keep_fact(STATE_FOUND, _state(ctx))
+    export = ctx.export()
+    if not export.ok:
+        ctx.note(readings.failed(export, 'the export of physical').why)
+        return NO_READING
+    _write_secret(ctx.checkout / STATE_KEPT, export.out)
+    ctx.note(f"kept `physical`'s state in {STATE_KEPT}")
+    return PASS
+
+
+def _change_state(ctx: Context, *command: str) -> Verdict:
+    """One `pulumi` command that changes `physical`'s state alone, and the state it left, read whether or not it passed."""
+    ctx.record.keep_fact(STATE_LEFT, None)
+    ctx.record.keep_fact(STATE_CHANGED, True)
+    done = ctx.pulumi(PHYSICAL, *command, mode=Mode.ATTACHED)
+    try:
+        ctx.record.keep_fact(STATE_LEFT, _state(ctx))
+    except Refused as exc:
+        ctx.note(f'the state it left is not read: {exc}')
+    return _verdict(done.ok)
+
+
+def _state_left(ctx: Context) -> Verdict:
+    """The state as the step left it, read again where the reading beside its command failed."""
+    if ctx.record.fact(STATE_LEFT) is None:
+        ctx.record.keep_fact(STATE_LEFT, _state(ctx))
+    return PASS
+
+
+def _state_is_back(ctx: Context) -> None:
+    ctx.record.keep_fact(STATE_CHANGED, False)
+    (ctx.checkout / STATE_KEPT).unlink(missing_ok=True)
+
+
+def _put_back(ctx: Context) -> str | None:
+    """`physical`'s state as step 1 found it, imported unless somebody else has changed it since; why it is not back, or None."""
+    if not ctx.record.fact(STATE_CHANGED):
+        return None
+    found = ctx.record.fact(STATE_FOUND)
+    try:
+        # An import takes a moment after which a stopped run finds the state back already.
+        if (now := _state(ctx)) != found:
+            if now != ctx.record.fact(STATE_LEFT):
+                return (
+                    "the state is not the one the drill's last change of it left, so an import may take back a change"
+                )
+            done = ctx.pulumi(PHYSICAL, 'stack', 'import', '--file', str(STATE_KEPT))
+            if not done.ok:
+                return readings.failed(done, 'the import').why
+            if _state(ctx) != found:
+                return 'the state the import left is another one'
+        _state_is_back(ctx)
+        if not _preview(ctx, PHYSICAL):
+            ctx.note(
+                "`physical`'s state is as step 1 found it, and the preview above says what its program would change"
+            )
+    except Refused as exc:
+        return str(exc)
+    return None
 
 
 #: The command that gives a cluster the escrowed sealing key (credentials.md §4).
 RESTORE = ('credentials', 'derived', 'sealing-key', 'restore')
 
-#: The fact that step 0 has suspended the backup schedules.
+#: The fact that step 0 has disabled `deploy.yml`.
+DISABLED = 'deploy.yml disabled'
+#: The fact that step 0 has suspended the metrics stores' backup schedules.
 SUSPENDED = 'schedules suspended'
+#: The backed claims whose sources the drill has taken off their schedules.
+TAGGED = 'claims off their schedules'
+#: Each workload step 3 has held at zero, and the count it had.
+STOPPED = 'stopped'
+#: The fact that the run has changed `physical`'s state, in steps 1 and 2.
+STATE_CHANGED = 'state changed'
+#: A digest of that state as step 1 found it, and as the run's last change of it left it.
+STATE_FOUND = 'state found'
+STATE_LEFT = 'state left'
+#: The backed claims `apps` declares.
+CLAIMS = 'claims'
+#: The databases `apps` declares.
+DATABASES = 'databases'
+#: What the last copy of each store left, which step 9 holds the store to.
+LAST_COPIES = 'last copies'
+#: The tag the claims' sources took those copies under.
+LAST_TAG = 'last tag'
+#: The timeline each database is kept on, as the operator told `make-again`.
+KEPT = 'kept databases'
 
-#: The answer that stands a stopped step 0 down.
+#: The step that terminates.
+LOSS = '3'
+#: The steps that do not run by name once they, or `LOSS`, have passed: their work is not done over.
+UP_TO_THE_REBUILD = ('1', '2', LOSS, '4')
+
+#: The answer that stands a stopped run down.
 STAND_DOWN = 'stand down'
 
 
 def _still_frozen(ctx: Context) -> None:
-    """Where step 0 stops after its freeze: say what is still frozen, and offer to stand it down."""
-    if 'freeze' not in ctx.record.passed_parts(STEPS[0].key):
+    """A step that stops between the freeze and the loss: what the run still holds, and the offer to give it back now."""
+    # No instance is terminated before the last copies are recorded.
+    if _last(ctx):
+        try:
+            ended = [each.name for each in _instances(ctx) if each.ended]
+        except Refused as exc:
+            ctx.note(f'nothing is offered back, since whether the cloud still runs every instance is not read: {exc}')
+            return
+        if ended:
+            ctx.note(f'the way is forward only: {", ".join(ended)} ended')
+            return
+    frozen = [
+        said
+        for fact, said in (
+            (DISABLED, 'deploy.yml is disabled'),
+            (SUSPENDED, "the metrics stores' backup schedules are suspended"),
+            (TAGGED, "the backed claims' sources are off their schedules"),
+            (STATE_CHANGED, "the day-1 chain, or the protection of the worker's disks, is out of `physical`'s state"),
+        )
+        if ctx.record.fact(fact)
+    ]
+    if stopped := cast('list[object]', ctx.record.fact(STOPPED) or []):
+        frozen.append(f'the applications are stopped, {len(stopped)} workload(s) held at zero')
+    if not frozen:
         return
-    frozen = ['deploy.yml is disabled']
-    if ctx.record.fact(SUSPENDED):
-        frozen.append('both backup schedules are suspended')
     got = ctx.answer(
-        f'{" and ".join(frozen)}. Type `{STAND_DOWN}` to undo that now, or leave it and run `drill rebuild` to go on '
-        'from where step 0 stopped:'
+        f'{"; ".join(frozen)}. Type `{STAND_DOWN}` to undo that now, or leave it and run `drill rebuild` to go on '
+        'from where it stopped:'
     )
     if got == STAND_DOWN:
-        _ = _stand_down(ctx)
+        _stand_down(ctx)
     else:
         ctx.note(f'left frozen: {"; ".join(frozen)}')
 
@@ -484,13 +671,24 @@ def _still_frozen(ctx: Context) -> None:
 
 
 def _freeze(ctx: Context) -> Verdict:
+    # A step 0 run again over applications it had stopped starts as the first
+    # did: the previews below plan a count that is not the declared one.
+    for done in (failed := _give_back(ctx)):
+        ctx.note(f'`{shlex.join(done.argv)}` did not take: {done.said}')
+    if failed:
+        return FAIL
+    # Recorded ahead of the command, so that a run killed at it still names it.
+    ctx.record.keep_fact(DISABLED, True)
     return _verdict(ctx.gh('workflow', 'disable', chain.WORKFLOW, '--repo', chain.REPOSITORY).ok)
 
 
 def _converged(ctx: Context) -> Verdict:
     # Every preview runs, so that a diff in one does not hide another's.
     clean = [_preview(ctx, stack) for stack in (PHYSICAL, DNS, K8S_BASE, APPS)]
-    return _verdict(all(clean))
+    if not all(clean):
+        return FAIL
+    _state_is_back(ctx)
+    return PASS
 
 
 def _take_baselines(ctx: Context) -> Verdict:
@@ -504,52 +702,86 @@ def _take_baselines(ctx: Context) -> Verdict:
     return NO_READING if unwhole else PASS
 
 
-def _ended(ctx: Context, namespace: str, job: str, bound: dt.timedelta) -> str | None:
-    """Wait for `job` to complete within `bound`; then its terminal condition, `Complete` or `Failed`, or None.
+def _declared(ctx: Context) -> Verdict:
+    """Every database and every claim of `apps` is declared to start from its own newest copy, which the last copy becomes."""
+    ctx.note('reading what `apps` declares: a preview of it, which refreshes every resource of the stack first')
+    read = ctx.declares(ctx.checkout, ctx.session.environments.base)
+    elsewhere = [stores.key(it.ref) for it in read.databases if not it.own_archive]
+    if elsewhere:
+        ctx.note(
+            f'declared to start from another origin than its own archive: {", ".join(elsewhere)}. A rebuild would '
+            'bring such a database back as it landed, without what was written since: it runs once the cut has the '
+            'declaration name the archive (cluster/storage.md §5)'
+        )
+    older = {stores.key(it.ref): it.point for it in read.claims if it.point is not None}
+    for claim, point in older.items():
+        ctx.note(
+            f'{claim} is declared to restore from {point}, so a rebuild would pass its last copy over: take the '
+            'restore point out of its declaration, and merge and deploy that first'
+        )
+    ctx.record.keep_fact(CLAIMS, [stores.key(it.ref) for it in read.claims if it.restore is not None])
+    ctx.record.keep_fact(DATABASES, [stores.key(it.ref) for it in read.databases])
+    sources, databases = _carried(ctx, ctx.cluster().read())
+    ctx.note(f'the stores: {len(sources)} claim(s), {len(databases)} database(s), {len(schedule.METRICS_BACKUPS)} more')
+    return _verdict(not elsewhere and not older)
 
-    One condition is waited on, since a finished Job holds two that are true
-    (`SuccessCriteriaMet` and `Complete`, or `FailureTarget` and `Failed`), and
-    an expression matching both is an error to `kubectl wait`. A Job that
-    fails is read once the bound has elapsed.
-    """
-    ctx.note(f'waiting for the job {job} to complete (at most {bound}; a job that fails is read then)')
-    timeout = f'--timeout={int(bound.total_seconds())}s'
-    if ctx.kubectl('-n', namespace, 'wait', f'job/{job}', '--for=condition=Complete', timeout, mode=Mode.SHOWN).ok:
-        return 'Complete'
-    read = ctx.kubectl('-n', namespace, 'get', 'job', job, '-o', 'json')
-    parsed = _json(ctx, read, f'the job {job}')
-    job_read = cast('dict[str, Any]', parsed) if isinstance(parsed, dict) else {}
-    status = cast('dict[str, Any]', job_read.get('status') or {})
-    conditions = cast('list[dict[str, Any]]', status.get('conditions') or [])
-    failed = any(each.get('type') == 'Failed' and each.get('status') == 'True' for each in conditions)
-    ctx.note(f'the job {job} {"failed" if failed else "did not end within its bound"}')
-    return 'Failed' if failed else None
+
+def _databases(ctx: Context) -> list[Ref]:
+    return [stores.named(DATABASE, it) for it in cast('list[str]', ctx.record.fact(DATABASES) or [])]
 
 
-def _backup(ctx: Context) -> Verdict:
-    namespace = HISTORY_BACKUP.namespace
-    bound = HISTORY_BACKUP.deadline + dt.timedelta(minutes=5)
+def _carried(ctx: Context, held: Live) -> tuple[tuple[Ref, ...], tuple[Ref, ...]]:
+    """The claims' sources and the databases `held` has, which are those step 0 read off the program."""
+    return stores.carried(
+        held,
+        claims=cast('list[str]', ctx.record.fact(CLAIMS) or []),
+        databases=cast('list[str]', ctx.record.fact(DATABASES) or []),
+    )
+
+
+def _copy(ctx: Context, tag: str, *, with_databases: bool) -> dict[str, dict[str, object]] | None:
+    """Copy every backed claim, both metrics stores and, where asked, every database, all at once; what each copy left, or None where one is broken."""
+    cluster = ctx.cluster()
+    sources, databases = _carried(ctx, cluster.read())
+    if not with_databases:
+        databases = ()
+    ctx.record.keep_fact(TAGGED, [stores.key(it) for it in sources])
+    ctx.note(
+        f'copying {len(sources)} claim(s), {len(databases)} database(s) and {len(schedule.METRICS_BACKUPS)} metrics '
+        'stores at once'
+    )
+
+    @cache
+    def outputs() -> Mapping[str, object]:
+        done = ctx.pulumi(PHYSICAL, 'stack', 'output', '--json', '--show-secrets', secret=True)
+        if not done.ok:
+            raise Refused(readings.failed(done, "the writer keys in `physical`'s outputs").why)
+        try:
+            return record.as_mapping(json.loads(done.out))
+        except ValueError:
+            raise Refused("what the read of `physical`'s outputs printed is not JSON") from None
+
+    copies: list[stores.Copy] = [
+        *(stores.ClaimCopy(it, cluster, tag, lambda prefix: ctx.snapshots(prefix, outputs())) for it in sources),
+        *(stores.DatabaseCopy(it, cluster, f'{it.name}-{tag}') for it in databases),
+        *(stores.MetricsCopy(it, cluster, f'{tag}-{it}') for it in schedule.METRICS_BACKUPS),
+    ]
+    kept, whole = stores.copy_all(cluster, copies, say=ctx.note, pause=ctx.pause)
+    return kept if whole else None
+
+
+def _tag(ctx: Context, round_: str) -> str:
+    """The name a round's copies go by, which no other round has."""
+    return f'drill-{round_}-{ctx.clock():%Y%m%d%H%M%S}'
+
+
+def _first_copies(ctx: Context) -> Verdict:
+    """A copy of every claim and metrics store while the applications run, which leaves the last one little to send."""
     ctx.record.keep_fact(SUSPENDED, True)
     for job in schedule.METRICS_BACKUPS.values():
         if not ctx.kubectl('-n', job.namespace, 'patch', 'cronjob', job.cronjob, '-p', '{"spec":{"suspend":true}}').ok:
             return FAIL
-    listed = ctx.kubectl('-n', namespace, 'get', 'jobs', '-o', 'json')
-    if not listed.ok:
-        return FAIL
-    if (items := _items(ctx, listed, 'the jobs')) is None:
-        return NO_READING
-    for job in (_name(item) for item in items if cast('dict[str, Any]', item.get('status') or {}).get('active')):
-        if _ended(ctx, namespace, job, bound) is None:
-            return FAIL
-    _ = ctx.kubectl('-n', namespace, 'delete', 'job', DRILL_BACKUP_JOB, '--ignore-not-found')
-    if not ctx.kubectl(
-        '-n', namespace, 'create', 'job', DRILL_BACKUP_JOB, f'--from=cronjob/{HISTORY_BACKUP.cronjob}'
-    ).ok:
-        return FAIL
-    if _ended(ctx, namespace, DRILL_BACKUP_JOB, bound) != 'Complete':
-        return FAIL
-    succeeded = ctx.kubectl('-n', namespace, 'get', 'job', DRILL_BACKUP_JOB, '-o', 'jsonpath={.status.succeeded}')
-    return _verdict(succeeded.ok and succeeded.out.strip() == '1')
+    return _verdict(_copy(ctx, _tag(ctx, 'first'), with_databases=False) is not None)
 
 
 def _domains(ctx: Context) -> frozenset[str] | None:
@@ -570,7 +802,7 @@ def _capacity(ctx: Context) -> Verdict:
     if refusal is None:
         return PASS
     ctx.note(f'the capacity reading does not pass: {refusal}; the run waits for another day')
-    _ = _stand_down(ctx)
+    _stand_down(ctx)
     return FAIL
 
 
@@ -583,8 +815,8 @@ def _go(ctx: Context) -> Verdict:
             f'`drill rebuild {STEPS[0].key}` takes them again'
         )
         return NO_READING
-    if ctx.answer('Every baseline is whole. Type `go` to go, anything else to stand down:') != 'go':
-        _ = _stand_down(ctx)
+    if ctx.answer('Every baseline is whole. Type `go` to begin, anything else to stand down:') != 'go':
+        _stand_down(ctx)
         return FAIL
     ctx.note(
         'Start the peak recorder now, in a terminal of its own at the root of the checkout, and leave it running: '
@@ -594,7 +826,7 @@ def _go(ctx: Context) -> Verdict:
 
 
 # --------------------------------------------------------------------------
-# Steps 1 and 2: the day-1 chain leaves state, and the worker's disk loses its protection.
+# Steps 1 and 2: the day-1 chain leaves state, and the worker's disks lose their protection.
 # --------------------------------------------------------------------------
 
 
@@ -604,6 +836,11 @@ def _targets(ctx: Context, targets: scope.Targets, what: str) -> list[str] | Non
     if isinstance(found, NoReading):
         ctx.note(found.why)
         return None
+    return _selected(ctx, targets, found, what)
+
+
+def _selected(ctx: Context, targets: scope.Targets, found: Sequence[str], what: str) -> list[str] | None:
+    """Those of `found` that `targets` selects, printed; None where they are not the count its step holds them to."""
     selected = targets.of(found)
     ctx.note('\n'.join(selected) or '(none)')
     if len(selected) != targets.count:
@@ -617,14 +854,17 @@ def _day1(ctx: Context) -> Verdict:
     if selected is None:
         return FAIL
     targets = [f'--target={urn}' for urn in selected]
-    return _verdict(ctx.pulumi(PHYSICAL, 'destroy', '--run-program', *targets, mode=Mode.ATTACHED).ok)
+    return _change_state(ctx, 'destroy', '--run-program', *targets)
 
 
 def _unprotect(ctx: Context) -> Verdict:
-    selected = _targets(ctx, scope.DISK, "the worker's disk")
+    selected = _targets(ctx, scope.DISKS, "the worker's disks")
     if selected is None:
         return FAIL
-    return _verdict(ctx.pulumi(PHYSICAL, 'state', 'unprotect', *selected, mode=Mode.ATTACHED).ok)
+    if _state(ctx) != ctx.record.fact(STATE_LEFT):
+        ctx.note("nothing is run: `physical`'s state is not the one the drill's last change of it left")
+        return FAIL
+    return _change_state(ctx, 'state', 'unprotect', *selected)
 
 
 # --------------------------------------------------------------------------
@@ -662,6 +902,157 @@ def _fresh_capacity(ctx: Context) -> Verdict:
     return PASS
 
 
+#: The operator's word for the applications' stop.
+STOP = 'stop'
+
+
+@dataclass(frozen=True)
+class Instance:
+    """One control plane's instance, as `physical`'s state names it and the cloud answers for it."""
+
+    name: str
+    ocid: str
+    state: str
+
+    @property
+    def terminated(self) -> bool:
+        return self.state in {oci_recovery.TERMINATED, 'absent'}
+
+    @property
+    def ended(self) -> bool:
+        return self.terminated or self.state == 'TERMINATING'
+
+
+def _cloud(ctx: Context, ocids: Sequence[str]) -> dict[str, list[str]]:
+    """The words of the cloud's answer for each of `ocids`, its state the fourth; refused where one has none."""
+    read = ctx.run(['credentials', 'derived', 'oci-physical', 'read', *ocids])
+    if not read.ok:
+        raise Refused(readings.failed(read, 'the reading of the cloud').why)
+    lines = {words[2]: words for line in read.out.splitlines() if len(words := line.split()) >= 4}
+    if silent := [ocid for ocid in ocids if ocid not in lines]:
+        raise Refused(f'the cloud was not read for {", ".join(silent)}')
+    return {ocid: lines[ocid] for ocid in ocids}
+
+
+def _instances(ctx: Context) -> list[Instance]:
+    """Every control plane's instance, read off the cloud now; refused where one is not."""
+    names = [_display(node) for node in conventions.CLOUD_NODES]
+    ocids = _one_each(ctx, ctx.export(), INSTANCE, names)
+    if ocids is None:
+        raise Refused("the instances are not read off `physical`'s state")
+    answered = _cloud(ctx, ocids)
+    return [Instance(name, ocid, answered[ocid][3]) for name, ocid in zip(names, ocids, strict=True)]
+
+
+def _copies_stand(ctx: Context) -> bool:
+    """Whether an instance has ended, from where the recorded copies are the last there can be; refused where it has none to stand on."""
+    ended = [each.name for each in _instances(ctx) if each.ended]
+    if not ended:
+        return False
+    if not _last(ctx):
+        raise Refused(
+            f'{", ".join(ended)} ended ahead of the last copies, and not by this run: a node that is lost is '
+            'replaced by operations.md §3.1, with this run stood down'
+        )
+    ctx.note(f'{", ".join(ended)} ended, so the copies recorded ahead of it stand')
+    return True
+
+
+def _stop_applications(ctx: Context) -> Verdict:
+    if _copies_stand(ctx):
+        return PASS
+    got = ctx.answer(
+        'From here the applications are away until the chain of step 9 has brought them back, the login portal among '
+        f'them. Type `{STOP}` to stop them, anything else stops the step:'
+    )
+    if got != STOP:
+        return FAIL
+    _hold_stopped(ctx)
+    return PASS
+
+
+def _beside(ctx: Context) -> frozenset[str]:
+    """The namespaces of the stores, whose workloads are what writes them."""
+    return frozenset(
+        stores.named(DATABASE, it).namespace
+        for fact in (CLAIMS, DATABASES)
+        for it in cast('list[str]', ctx.record.fact(fact) or [])
+    )
+
+
+def _hold_stopped(ctx: Context) -> None:
+    """Every workload beside a backed claim or a database at zero, and its pods gone."""
+
+    def record_counts(running: Mapping[Ref, int]) -> None:
+        before = cast('list[tuple[str, str, str, int]]', ctx.record.fact(STOPPED) or [])
+        counts = {Ref(*it[:3]): it[3] for it in before} | dict(running)
+        ctx.record.keep_fact(STOPPED, [[*ref, count] for ref, count in sorted(counts.items())])
+
+    stores.stop(ctx.cluster(), _beside(ctx), record=record_counts, say=ctx.note, pause=ctx.pause)
+
+
+def _last_copies(ctx: Context) -> Verdict:
+    """The copies the rebuilt cluster starts from: of every claim, database and metrics store, with no application running."""
+    if _copies_stand(ctx):
+        return PASS
+    # An earlier round's are the last of nothing once this one begins.
+    ctx.record.keep_fact(LAST_COPIES, {})
+    # A step resumed here finds them stopped, unless somebody has started one since.
+    _hold_stopped(ctx)
+    tag = _tag(ctx, 'last')
+    kept = _copy(ctx, tag, with_databases=True)
+    if kept is None:
+        return FAIL
+    ctx.record.keep_fact(LAST_COPIES, kept)
+    ctx.record.keep_fact(LAST_TAG, tag)
+    if empty := sorted(name for name, snapshot in kept.get(stores.CLAIMS, {}).items() if snapshot is None):
+        ctx.note(f'these claims hold no file and have no copy, and come back empty: {", ".join(empty)}')
+    return PASS
+
+
+def _last(ctx: Context) -> dict[str, dict[str, object]]:
+    return cast('dict[str, dict[str, object]]', ctx.record.fact(LAST_COPIES) or {})
+
+
+def _still_last(ctx: Context) -> bool:
+    """Whether the last copies are still the last, by what the cloud says of the instances and the cluster of the stores."""
+    instances = _instances(ctx)
+    up = [each for each in instances if not each.ended]
+    if 2 * len(up) <= len(instances):
+        # No quorum is left, so nothing has been started since it went.
+        return True
+    try:
+        held = ctx.cluster().read()
+    except Refused as exc:
+        if len(up) == len(instances):
+            raise
+        raise Refused(
+            f'{exc}. An instance ended, and of the others {", ".join(f"{it.name} is {it.state}" for it in up)}. '
+            'Start each one that is stopped and run `drill rebuild` again; or, where nothing was started since the '
+            'last copies, end them by hand with `credentials derived oci-physical terminate '
+            f'{" ".join(it.ocid for it in up)}`, after which step {LOSS} passes'
+        ) from exc
+    since = stores.writing(held, _beside(ctx))
+    if len(up) < len(instances):
+        if since:
+            ctx.note(
+                f'nothing more is terminated: {"; ".join(since)}. An instance ended, so the copies cannot be taken '
+                'again: hold it at zero with `kubectl scale`, and `drill rebuild` goes on. What it wrote since the '
+                'copies is lost'
+            )
+        return not since
+    sources, _ = _carried(ctx, held)
+    since += stores.asked_since(held, sources, tag=str(ctx.record.fact(LAST_TAG)))
+    if since:
+        ctx.note(
+            f'nothing is terminated: the last copies may not be the last. {"; ".join(since)}. `drill rebuild` stops '
+            'the applications and takes the copies again'
+        )
+        ctx.record.forget(LOSS)
+        ctx.record.keep_fact(LAST_COPIES, {})
+    return not since
+
+
 def _one_each(ctx: Context, export: Completed, kind: str, names: Sequence[str]) -> list[str] | None:
     if not export.ok:
         ctx.note(readings.failed(export, 'the export of physical').why)
@@ -677,11 +1068,12 @@ def _one_each(ctx: Context, export: Completed, kind: str, names: Sequence[str]) 
 
 
 def _terminate(ctx: Context) -> Verdict:
-    names = [_display(node) for node in conventions.CLOUD_NODES]
-    instances = _one_each(ctx, ctx.export(), INSTANCE, names)
-    if instances is None:
-        return FAIL
-    ctx.note('\n'.join(f'{name} {ocid}' for name, ocid in zip(names, instances, strict=True)))
+    standing = [each for each in _instances(ctx) if not each.terminated]
+    if not standing:
+        ctx.note('every instance is terminated already')
+        return PASS
+    names = [each.name for each in standing]
+    ctx.note('\n'.join(f'{each.name} {each.ocid} {each.state}' for each in standing))
     got = ctx.answer(f'From here the way is forward only. Type the names to terminate them: {" ".join(names)}')
     if got is None or got.split() != names:
         ctx.note('nothing is terminated')
@@ -694,7 +1086,10 @@ def _terminate(ctx: Context) -> Verdict:
     if not _at_main(ctx):
         ctx.note('nothing is terminated')
         return FAIL
-    return _verdict(ctx.run(['credentials', 'derived', 'oci-physical', 'terminate', *instances], mode=Mode.ATTACHED).ok)
+    if not _still_last(ctx):
+        return FAIL
+    ocids = [each.ocid for each in standing]
+    return _verdict(ctx.run(['credentials', 'derived', 'oci-physical', 'terminate', *ocids], mode=Mode.ATTACHED).ok)
 
 
 def _left(ctx: Context) -> Verdict:
@@ -704,14 +1099,9 @@ def _left(ctx: Context) -> Verdict:
     held = _one_each(ctx, export, VOLUME, volumes)
     if vip is None or held is None:
         return FAIL
-    read = ctx.run(['credentials', 'derived', 'oci-physical', 'read', *vip, *held])
-    if not read.ok:
-        return FAIL
-    lines = {line.split()[2]: line.split() for line in read.out.splitlines() if len(line.split()) >= 4}
-    reserved = 'lifetime=RESERVED' in lines.get(vip[0], []) and 'assigned=-' in lines.get(vip[0], [])
-    detached = all(
-        lines.get(ocid, [''] * 4)[3] == 'AVAILABLE' and 'attached-to=-' in lines.get(ocid, []) for ocid in held
-    )
+    answered = _cloud(ctx, [*vip, *held])
+    reserved = {'lifetime=RESERVED', 'assigned=-'} <= set(answered[vip[0]])
+    detached = all(answered[ocid][3] == 'AVAILABLE' and 'attached-to=-' in answered[ocid] for ocid in held)
     ctx.note(f'{VIP} reserved and unassigned: {reserved}; every node volume available and detached: {detached}')
     return _verdict(reserved and detached)
 
@@ -780,13 +1170,35 @@ def _loss_recorded(ctx: Context) -> Verdict:
 # --------------------------------------------------------------------------
 
 
+def _to_replace(ctx: Context) -> list[str] | None:
+    """The worker's image and disks made before the loss; None, said, where the state is not read or is short of one.
+
+    An `up` that failed after remaking some of them has protected those disks
+    again, as the program declares them, and a replacement of one is refused.
+    The image goes with the system disk, remade or not: the disk is made from
+    the file the image's replacement fetches where the cache has lost it.
+    """
+    export = ctx.export()
+    if not export.ok or (listed := scope.resources(export.out)) is None:
+        ctx.note(f"`physical`'s state is not read: {export.said}")
+        return None
+    selected = _selected(ctx, scope.WORKER, scope.standing(listed), "the worker's image and disks")
+    if selected is None:
+        return None
+    loss = dt.datetime.fromisoformat(cast('str', ctx.record.times(LOSS)[1]))
+    older = scope.made_before(listed, selected, loss)
+    with_disk = any(urn.endswith(f'::{scope.WORKER_DISK}') for urn in older)
+    named = [urn for urn in selected if urn in older or (with_disk and urn.endswith(f'::{scope.WORKER_IMAGE}'))]
+    if remade := [urn for urn in selected if urn not in named]:
+        ctx.note(f'made since the loss, and not replaced again: {", ".join(remade)}')
+    return named
+
+
 def _rebuild(ctx: Context) -> Verdict:
-    selected = _targets(ctx, scope.WORKER, "the worker's image and disk")
+    selected = _to_replace(ctx)
     if selected is None:
         return FAIL
     replace = [f'--replace={urn}' for urn in selected]
-    if not ctx.pulumi(PHYSICAL, 'preview', '--diff', *replace, mode=Mode.SHOWN).ok:
-        return FAIL
     planned = ctx.pulumi(PHYSICAL, 'preview', '--json', *replace, quiet=True)
     if not planned.ok:
         ctx.note(readings.failed(planned, 'the scope check').why)
@@ -800,15 +1212,23 @@ def _rebuild(ctx: Context) -> Verdict:
     if beyond:
         ctx.note('the plan steps outside the scope: nothing is applied until it has been read')
         return FAIL
-    return _verdict(ctx.pulumi(PHYSICAL, 'up', *replace, mode=Mode.ATTACHED).ok)
+    return _verdict(ctx.pulumi(PHYSICAL, 'up', '--diff', *replace, mode=Mode.ATTACHED).ok)
+
+
+#: What a system disk holds beside EPHEMERAL, in GiB: the image's boot
+#: partitions, for UEFI and for BIOS alike. Talos deletes the set the machine
+#: does not boot from and makes STATE in the room it leaves, and EPHEMERAL
+#: gets none of it.
+BESIDE_EPHEMERAL_GIB = 4
 
 
 def _ephemeral(ctx: Context) -> Verdict:
     worker = str(conventions.HOMELAB_NODE_IPV4)
     done = ctx.talosctl('-n', worker, 'get', 'volumestatus', 'EPHEMERAL')
     ctx.note(done.out.rstrip() or done.said)
+    expected = conventions.HOMELAB_DISK_GIB - BESIDE_EPHEMERAL_GIB
     got = ctx.answer(
-        f"Does EPHEMERAL read {conventions.HOMELAB_DISK_GIB} GiB less the image's partitions and STATE, "
+        f'Does EPHEMERAL read about {expected * (1 << 30) / 1e9:.0f} GB, as `talosctl` prints {expected} GiB, '
         'with no reboot of the worker? [y/N]'
     )
     return _verdict(done.ok and got is not None and got.strip().lower() in {'y', 'yes'})
@@ -1257,8 +1677,24 @@ def _bound(ctx: Context, claims: Sequence[chain.Claim]) -> Verdict:
     return NO_READING
 
 
-#: The operator's answer once the cause of a failed chain is gone.
+#: The operator's answer once the cause of a failure is gone.
 AGAIN = 'again'
+
+
+def _say_recoveries(ctx: Context) -> None:
+    """Each database whose recovery gave up, with the last of its log and what has it tried again."""
+    cluster = ctx.cluster()
+    try:
+        held = cluster.read()
+        for database in _databases(ctx):
+            if not held.ready(database) and (job := held.gave_up(database)) is not None:
+                ctx.note(
+                    f'the recovery of {stores.key(database)} gave up, and nothing tries it again by itself. Put right '
+                    f'what its log names, then `kubectl -n {job.namespace} delete job {job.name}`. The last of its '
+                    f'log:\n{cluster.log(job)}'
+                )
+    except Refused as exc:
+        ctx.note(f'how the recoveries stand is not read: {exc}')
 
 
 def _chain(ctx: Context) -> Verdict:
@@ -1286,6 +1722,7 @@ def _chain(ctx: Context) -> Verdict:
         ctx.note(f'{run.url}: {"; ".join(f"{job} {ended}" for job, ended in failing.items())}')
         held = _held_claims(ctx, run, view) if failing == {chain.APPS_JOB: 'failure'} else FAIL
         if held is FAIL:
+            _say_recoveries(ctx)
             if ctx.answer(f'Once the cause is gone, type `{AGAIN}` to dispatch the chain again:') != AGAIN:
                 return FAIL
         elif isinstance(held, Verdict):
@@ -1296,21 +1733,39 @@ def _chain(ctx: Context) -> Verdict:
             return again
 
 
-#: The operator's answer once what `make-again` says of each database is recorded.
-READ = 'read'
+def _make_again(ctx: Context) -> Verdict:
+    """`make-again` to an end with nothing left: every claim and database stands, and each database is whole or kept."""
+    while True:
+        kept = cast('dict[str, str]', ctx.record.fact(KEPT) or {})
+        keep = [word for database, timeline in sorted(kept.items()) for word in ('--keep', f'{database}@{timeline}')]
+        if ctx.run(['make-again', *keep], mode=Mode.SHOWN).ok:
+            return PASS
+        got = ctx.answer(
+            'make-again left something, above. Do what it names, then type '
+            f'`{AGAIN}` to run it again; or type the `--keep` argument it printed, to keep that database as it is. '
+            'An apply it has to make asks for a terminal: run `mise x uv -- uv run make-again` in one. Anything else '
+            'stops the step:'
+        )
+        if got == AGAIN:
+            continue
+        match (got or '').split():
+            case ['--keep', value]:
+                ctx.record.keep_fact(KEPT, {**kept, **_keep(ctx, value)})
+            case _:
+                return FAIL
 
 
-def _databases(ctx: Context) -> Verdict:
-    """The operator's reading of how far each database's recovery came."""
-    listed = ctx.kubectl('get', 'scheduledbackup', '-A', '-l', conventions.RETENTION_LABEL, '-o', 'json')
-    if (schedules := _items(ctx, listed, "the databases' backup schedules")) is None:
-        return NO_READING
-    databases = ', '.join(f'{schedule["metadata"]["namespace"]}/{_name(schedule)}' for schedule in schedules)
-    got = ctx.answer(
-        'Run `mise x uv -- uv run make-again` (operations.md §3.8 says what each reading means). '
-        f"Record what it says of each database ({databases}) on the run's issue, then type `{READ}`:"
-    )
-    return _verdict(got == READ)
+def _keep(ctx: Context, value: str) -> dict[str, str]:
+    """The database `value` names, by the timeline it is kept on; none, said, where `make-again` would refuse it."""
+    try:
+        database, timeline = make_again.kept(value)
+    except argparse.ArgumentTypeError as exc:
+        ctx.note(str(exc))
+        return {}
+    if database not in _databases(ctx):
+        ctx.note(f'{database} is no database `{APPS}` declares')
+        return {}
+    return {stores.key(database): timeline}
 
 
 def _true(node: dict[str, Any], kind: str) -> bool:
@@ -1355,6 +1810,41 @@ def _stores(ctx: Context) -> Verdict:
         for store in schedule.METRICS_BACKUPS
     ]
     return _verdict(all(out_of_init))
+
+
+def _came_back(ctx: Context) -> Verdict:
+    """Every store held to its last copy: each claim's snapshot, how far each database's recovery came, each metrics store's bytes."""
+    last, cluster = _last(ctx), ctx.cluster()
+    if not last:
+        ctx.note('no last copy is recorded to hold the stores to')
+        return NO_READING
+    held = cluster.read()
+    read = [
+        *(stores.claim_back(held, it, cast('str | None', left)) for it, left in last.get(stores.CLAIMS, {}).items()),
+        *(
+            stores.database_back(cluster, held, it, record.as_mapping(left))
+            for it, left in last.get(stores.DATABASES, {}).items()
+        ),
+        *(_metrics_back(ctx, cluster, it, left) for it, left in last.get(stores.METRICS, {}).items()),
+    ]
+    for verdict, said in read:
+        ctx.note(f'{verdict}: {said}')
+    verdicts = {verdict for verdict, _ in read}
+    return FAIL if FAIL in verdicts else NO_READING if NO_READING in verdicts else PASS
+
+
+def _metrics_back(ctx: Context, cluster: stores.Kubectl, store: str, copied: object) -> tuple[Verdict, str]:
+    """Whether the metrics store `store` restored the `copied` bytes, asked of the operator where its first pod is gone."""
+    restored = stores.metrics_restored(cluster, store)
+    if restored is None:
+        got = ctx.answer(
+            f"The {store} store's pod names no bytes restored: it started on data or on none. Where another pod of it "
+            'ran before, read its line `restored <n> bytes from backup` in the log store, and type <n>:'
+        )
+        if got is None or not got.strip().isdigit():
+            return NO_READING, f'the {store} store: no line names the bytes it restored'
+        restored = int(got)
+    return _verdict(restored == copied), f'the {store} store restored {restored} bytes; its last copy is {copied}'
 
 
 def _history(ctx: Context) -> Verdict:
@@ -1465,24 +1955,38 @@ STEPS: tuple[Step, ...] = (
             Part('baselines', _take_baselines),
             Part('sealing', _serves_committed),
             Part('claims', _restores_itself),
-            Part('backup', _backup),
+            Part('declared', _declared),
+            Part('first copies', _first_copies),
             Part('gateway-health', gateway_health),
             Part('capacity', _capacity),
             Part('go', _go),
         ),
         on_stop=_still_frozen,
     ),
-    Step('1', 'the day-1 chain leaves state', (Part('destroy', _day1),)),
-    Step('2', "the worker's disk loses its protection", (Part('unprotect', _unprotect),)),
     Step(
-        '3',
+        '1',
+        'the day-1 chain leaves state',
+        (Part('state kept', _keep_state), Part('destroy', _day1), Part('state left', _state_left)),
+        on_stop=_still_frozen,
+    ),
+    Step(
+        '2',
+        "the worker's disks lose their protection",
+        (Part('unprotect', _unprotect), Part('state left', _state_left)),
+        on_stop=_still_frozen,
+    ),
+    Step(
+        LOSS,
         'the loss',
         (
             Part('capacity', _fresh_capacity),
+            Part('stop', _stop_applications),
+            Part('last copies', _last_copies),
             Part('terminate', _terminate),
             Part('left', _left),
             Part('gateway-health', gateway_health),
         ),
+        on_stop=_still_frozen,
     ),
     Step('4', 'the state records the loss', (Part('refresh', _refresh_loss), Part('recorded', _loss_recorded))),
     Step('5', 'the rebuild', (Part('rebuild', _rebuild), Part('ephemeral', _ephemeral))),
@@ -1527,11 +2031,14 @@ STEPS: tuple[Step, ...] = (
             Part('controller', _controller),
             Part('sealing', _serves_committed),
             Part('chain', _chain),
-            Part('databases', _databases),
+            Part('make-again', _make_again),
             Part('gate', _gate),
             Part('stores', _stores),
             Part('history', _history),
             Part('peaks', _import_peaks),
+            # Last: a store that did not come back reads the same at each run,
+            # and the readings ahead of it are still wanted.
+            Part('came back', _came_back),
         ),
     ),
 )

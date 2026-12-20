@@ -13,7 +13,8 @@ keeps what that mode lets it keep:
 
 -   `CAPTURED`: read for its output, which goes to the transcript unless the
     step marks it secret, when the transcript says it withheld it. Bounded,
-    since such a read answers in seconds.
+    since such a read answers in seconds. One that reads a document from its
+    standard input is handed it.
 -   `SHOWN`: what the operator reads as it happens, a preview's diff, a wait;
     standard error is merged into standard output, which is echoed line by
     line and kept.
@@ -86,20 +87,27 @@ class Completed:
 class Exec(Protocol):
     """How a command is started. Substituted in tests."""
 
-    def __call__(self, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path, mode: Mode) -> Completed: ...
+    def __call__(
+        self, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path, mode: Mode, stdin: str | None = None
+    ) -> Completed: ...
 
 
-def shell(argv: Sequence[str], *, env: Mapping[str, str], cwd: Path, mode: Mode) -> Completed:
-    """Start `argv` in `mode`, with SIGINT left to it while it runs; a command not found exits 127."""
+def shell(argv: Sequence[str], *, env: Mapping[str, str], cwd: Path, mode: Mode, stdin: str | None = None) -> Completed:
+    """Start `argv` in `mode`, a `CAPTURED` one with `stdin` on its input, with SIGINT left to it while it runs; a command not found exits 127."""
     try:
         if mode is Mode.ATTACHED:
             return Completed(tuple(argv), manual_run.attached(argv, env=env, cwd=cwd))
         if mode is Mode.CAPTURED:
             with manual_run.started_leaving_sigint(
-                argv, cwd=cwd, env=env, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.PIPE
+                argv,
+                cwd=cwd,
+                env=env,
+                stdin=sp.DEVNULL if stdin is None else sp.PIPE,
+                stdout=sp.PIPE,
+                stderr=sp.PIPE,
             ) as child:
                 try:
-                    out, err = child.communicate(timeout=CAPTURED_TIMEOUT)
+                    out, err = child.communicate(stdin, timeout=CAPTURED_TIMEOUT)
                 except sp.TimeoutExpired:
                     child.kill()
                     _ = child.wait()
@@ -138,6 +146,7 @@ class Session:
         mode: Mode = Mode.CAPTURED,
         secret: bool = False,
         quiet: bool = False,
+        stdin: str | None = None,
     ) -> Completed:
         """Start `argv` from the checkout and write it to the transcript; `stack` picks a `pulumi` environment.
 
@@ -150,7 +159,7 @@ class Session:
         if secret:
             mode = Mode.CAPTURED
         started = record.now()
-        done = self.exec(argv, env=env, cwd=self.checkout, mode=mode)
+        done = self.exec(argv, env=env, cwd=self.checkout, mode=mode, stdin=stdin)
         if secret:
             printed = record.WITHHELD
             done = Completed(done.argv, done.exit, done.out)
