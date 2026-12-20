@@ -2,12 +2,13 @@
 
 One server, and beside it its database, one CNPG instance
 (`kluster.components.apps.database`), which archives to the databases' bucket.
-Receipts are kept on a claim of their own, backed up as `PRECIOUS`
-(Aetf/kluster-ops#883). It declares nothing that holds it to a site, so the
-scheduler places the server on any node (`kluster.lib.k8s.UNCONSTRAINED`) and
-the instance on any of its architecture; each is kept to its claim's node once
-bound, and writes in the claim's blockio class. **The database starts from its
-own archive** (`OwnArchive`) whenever its `Cluster` is made.
+Receipts, and the pictures of users and groups, are kept on a claim of their
+own, `PRECIOUS` and protected. It declares nothing that holds it to a site,
+so the scheduler places the server on any node
+(`kluster.lib.k8s.UNCONSTRAINED`) and the instance on any of its
+architecture; each is kept to its claim's node once bound, and writes in the
+claim's blockio class. **The database starts from its own archive**
+(`OwnArchive`) whenever its `Cluster` is made.
 
 **The portal is the only way in.** The server signs in through the client the
 program hands it, its row of `conventions.sso.CLIENTS`, and registers no other
@@ -223,11 +224,14 @@ def _from_secret(variable: str, secret: pulumi.Input[str], key: str) -> k8s.core
     )
 
 
-#: The receipts' claim's base name, and its size in GiB: a receipt is
-#: resized to a WebP of at most 1200 pixels across, a few hundred kB with
-#: its thumbnail.
+#: The uploads' claim's base name, and its size in GiB, which its node's pool
+#: reserves whole: the least a claim takes. The server keeps each image a
+#: person uploads, a receipt or a user's or a group's picture, as a WebP of at
+#: most 1200 pixels across with its thumbnail, a few hundred kB together for a
+#: photo, and stages the upload elsewhere (`_EMPTY_DIRECTORIES`). So the claim
+#: has room for thousands of them.
 _RECEIPTS = 'uploads'
-_RECEIPTS_GIB = 2
+_RECEIPTS_GIB = 1
 
 #: Each empty directory the server writes to: its volume's name, where it is
 #: mounted, and its size limit.
@@ -337,7 +341,7 @@ def _server(
                     ),
                 ),
                 note=(
-                    'its claim keeps it to the worker, where it was read. A claim made afresh binds where the pod '
+                    'it was read on the worker, where its claim held it. A claim made afresh binds where the pod '
                     'is next placed, which may be a control plane, where no reading covers its CPU and its 1000m '
                     'limit is half the two cores'
                 ),
@@ -457,13 +461,8 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             namespace=NAMESPACE,
             uid=SPLITPRO_USER,
             constraints=self.constraints,
-            storage_class=conventions.SC_LOCAL_PATH,
-            # Off for the claim's crossing to `local` alone, which deletes the
-            # claim of this generation: Pulumi refuses that while its state holds
-            # the claim protected (cluster/storage.md §3.3). A precious claim is
-            # protected, so the change that declares generation 1 puts
-            # `protect=True` back.
-            protect=False,
+            generation=1,
+            protect=True,
             opts=behind,
         )
         self.deployment = k8s.apps.v1.Deployment(
