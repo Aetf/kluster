@@ -3,11 +3,11 @@
 One syncthing instance, the NAS's, with its folders on the host's export and
 its device identity in its configuration. It runs at the home site, which
 alone reaches the export (`nas_claim`): its pod states the NAS claim's
-constraints, and its claim's movers follow them (`claim`). It is reached two
-ways: its interface
-by name, through the Gateways, and its peer port raw, at the balancer for a
-roaming device and at the LAN VIP for one at home. Both are rows of the
-exposure the component receives, and `expose` declares them.
+constraints, and its claim's movers run beside the claim (`claim`). It is
+reached two ways: its interface by name, through the Gateways, and its peer
+port raw, at the balancer for a roaming device and at the LAN VIP for one at
+home. Both are rows of the exposure the component receives, and `expose`
+declares them.
 
 **The configuration is the instance's, and the component owns the parts it
 renders.** The instance's `config.xml` lives in its home beside its key, its
@@ -38,11 +38,13 @@ reads a file cut short or emptied as nothing, which a merge would replace with
 no device and no folder.
 
 **The interface's API key goes with the replaced part.** The instance's
-`<gui>` is the rendered one, which names no key, and syncthing writes none into
-a configuration it loads without one: the REST API then answers the
-interface's own session, which a browser behind the gate holds, and the
-unauthenticated health check, and refuses every other caller. Nothing in the
-installation calls the REST API with a key.
+`<gui>` is the rendered one, which names no key. syncthing makes one up for a
+configuration it loads without one, and writes it into the file when it next
+saves the configuration; the merge drops it there at the next pod's start, so
+a key lasts no longer than the pod. Nothing in the installation calls the REST
+API with one, and it opens no more than a session of the interface does, which
+a browser behind the gate holds. Beside those two callers the REST API answers
+the unauthenticated health check, and refuses every other.
 
 **What the rendered options say, and from where.** syncthing listens for peers
 on the peer row's port, on TCP where the row carries TCP and on QUIC where it
@@ -200,7 +202,19 @@ RENDERED_MOUNT = '/rendered'
 #: The instance's configuration file, which the merge writes and syncthing reads.
 CONFIG_FILE = f'{HOME}/config.xml'
 
-#: The claim that holds the instance's home, in GiB: its index runs to about 145 MB.
+#: The claim of the home, in GiB, which its node's pool reserves whole. It
+#: holds under 250 MiB, nearly all of it the index: a SQLite database for the
+#: instance and one for each folder, each with its write-ahead log beside it.
+#: The rest is the configuration, with the copies syncthing keeps of it for a
+#: month when a release changes its form, the certificates and keys of the
+#: device and of the interface, and what a crash or a support bundle leaves
+#: there, which it deletes by age. The index grows with the number of files in
+#: the folders and with their size, those deleted in the last fifteen months
+#: among them. A release that changes a database's form copies a table beside
+#: the old one and then runs `VACUUM`, which together take about two and a half
+#: more copies of that database while they run, one database at a time. So the
+#: claim holds the index and that much of its largest database, with room for
+#: both to grow. On a claim without that room, such a release does not start.
 _STATE_SIZE = 1
 
 #: The relays syncthing's own pool serves, which a device that reaches the
@@ -413,7 +427,7 @@ class Syncthing(Component, pulumi_type='kluster:apps:Syncthing'):
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.sync.constraints,
-            storage_class=conventions.SC_LOCAL_PATH,
+            generation=1,
             opts=in_namespace,
         )
         # The merge writes it into the server's configuration at the pod's start.

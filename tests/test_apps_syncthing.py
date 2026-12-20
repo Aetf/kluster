@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 
 import image_busybox
 import process_sessions
+import pulumi
 import pytest
 import pytest_asyncio
 from apps_syncthing import (
@@ -42,6 +43,7 @@ from apps_syncthing import (
     writer_key,
 )
 from exposure_fronts import FRONTS
+from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
 from node_selection import CLOUD, NODES, schedulable
 
@@ -86,6 +88,7 @@ MISTYPED = '3RC4PLI-37YMKAT-PKEXMJM-QKPPZ4Z-T7IG4QT-OM7E3O2-JZ6GWX5-RSKBJQN'
 async def declared() -> Recorder:
     """The instance, retiring two devices, and the WebDAV server, as the `apps` program declares them."""
     monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Syncthing(
             'syncthing',
@@ -111,6 +114,7 @@ async def declared() -> Recorder:
 async def tcp_only() -> Recorder:
     """The instance on a peer port on TCP alone, retiring no device."""
     monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Syncthing(
             'syncthing',
@@ -314,6 +318,7 @@ async def with_the_discovery_server() -> Recorder:
     """The instance and the discovery server, each from its row of the census, the server admitting the instance."""
     discovery = conventions.routes.EXPOSURES['stdiscosrv']
     monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = Syncthing(
             'syncthing',
@@ -425,15 +430,22 @@ def test_a_new_folder_lands_on_the_nas(declared: Recorder) -> None:
 
 
 @pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])
-def test_each_pod_and_its_claims_mover_run_at_the_home_site_alone(declared: Recorder, namespace: str) -> None:
-    """The NAS is reached from home alone, so a mover that bound the node claim elsewhere would strand the pod."""
+def test_each_pod_and_a_mover_that_mounts_its_claim_run_at_the_home_site_alone(
+    declared: Recorder, namespace: str
+) -> None:
+    """The NAS is reached from home alone, so a mover that bound the node claim elsewhere would strand the pod.
+
+    A mover that reads a clone binds no claim of the pod's, and is not held.
+    """
     pod = pod_of(declared, namespace)
     sources = in_namespace(declared, SOURCE, namespace)
 
     assert schedulable(pod['spec']) == set(NODES) - CLOUD
     assert sources
     for source in sources:
-        assert schedulable({'affinity': source['spec']['restic'].get('moverAffinity')}) == set(NODES) - CLOUD
+        restic = source['spec']['restic']
+        if restic['copyMethod'] == 'Direct':
+            assert schedulable({'affinity': restic.get('moverAffinity')}) == set(NODES) - CLOUD
 
 
 @pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])
