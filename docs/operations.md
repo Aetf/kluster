@@ -6056,7 +6056,8 @@ is known to refuse a request that carries no session.
    `mise x -- kubectl -n serving-system get pods,endpoints`, then
    `mise x -- kubectl -n serving-system logs deploy/authelia`. A pod that
    does not start names a Secret it waits on, or its configuration's
-   refusal in its log.
+   refusal in its log, which for a users file that is not there is
+   §10.3's.
 5. **`FAILED — answered 302 <address>`, to anywhere but the portal.**
    Either something other than the portal answered, or the portal sends
    a browser to a name other than the one the canary requests: compare
@@ -6141,9 +6142,10 @@ next request.
 
 **A server whose log says `open /storage/users.yaml: no such file or
 directory` has a claim with no users file**, and it exits so at each
-start, serving nobody. Where the portal has run before, the file is in
-the claim's copies, and §3.8 brings it back. On a new installation it is
-written once, by hand, in
+start, serving nobody. The lines after it in the log are what a
+configuration that was not read lacks, and go with it. Where the portal
+has run before, the file is in the claim's copies, and §3.8 brings it
+back. On a new installation it is written once, by hand, in
 [Authelia's format](https://www.authelia.com/reference/guides/passwords/#yaml-format),
 from a copy of the server's pod that sleeps. The second command prints
 the digest the file holds for a password, and the server's next start
@@ -6151,7 +6153,7 @@ reads the file:
 
     mise x -- kubectl -n serving-system debug <pod> --copy-to=first-users --container=authelia --profile=restricted -- sleep 900
     mise x -- kubectl -n serving-system exec -it first-users -c authelia -- authelia crypto hash generate argon2
-    mise x -- kubectl -n serving-system exec -i first-users -c authelia -- sh -c 'cat > /storage/users.yaml' < users.yaml
+    mise x -- kubectl -n serving-system exec -i first-users -c authelia -- sh -c 'umask 077 && cat > /storage/users.yaml' < users.yaml
     mise x -- kubectl -n serving-system delete pod first-users
 
 ### 10.4 hath's own alerts
@@ -6584,9 +6586,9 @@ for itself.
         FailedPrecondition desc = no enough space left on VG: free=<bytes>,
         desiredSize=<bytes>`**: the claim is a copy of another volume,
         such as the clone a backup reads in `local-clone`, and a copy is
-        made on its source's node alone. That node's pool has `free` left
-        and the copy asks for `desiredSize`. It is asked for again at most
-        every 5 minutes, and binds by itself once there is room: step 3,
+        made on its source's node alone. The copy asks for `desiredSize`,
+        and that node's pool has `free` left. The copy is asked for again
+        at most every 5 minutes, and binds by itself once there is room: step 3,
         on the node that `volume.kubernetes.io/selected-node` names in the
         claim's annotations, or, where it names none, on the node of the
         claim the copy's `dataSource` names.
@@ -7327,8 +7329,9 @@ judge (§8.6). The alert resolves 5 minutes after the last error.
    `mise x -- kubectl -n serving-system get pods,endpoints`, then
    `mise x -- kubectl -n serving-system logs deploy/authelia`. A pod that
    does not start names a Secret it waits on, or its configuration's
-   refusal in its log. `AuthCanaryFailed` reading `answered 403` beside
-   this alert is the same fault, §10.2 step 4.
+   refusal in its log, which for a users file that is not there is
+   §10.3's. `AuthCanaryFailed` reading `answered 403` beside this alert
+   is the same fault, §10.2 step 4.
 2. **Read the errors by Envoy**:
    `sum by (instance) (increase(envoy_http_ext_authz_error{job="cilium-envoy"}[5m]))`
    in Grafana's Explore. Errors on every Envoy are the portal; errors on
