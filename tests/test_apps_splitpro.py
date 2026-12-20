@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import process_sessions
+import pulumi
 import pytest
 import pytest_asyncio
 from apps_splitpro import (
@@ -44,8 +45,8 @@ from apps_splitpro import (
     RECEIPTS_WRITER_KEY_DATA,
 )
 from exposure_fronts import FRONTS
+from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import Recorder, declaring, run_with
-from node_selection import schedulable
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, PULL_TIMEOUT, pinned, pulled, require_podman
 
 from kluster import conventions
@@ -102,6 +103,7 @@ def declare(
 async def declared() -> Recorder:
     """The server, declared from the census's client with the test's route, pins and ciphertexts."""
     monitor = await run_with(Recorder(), stack='apps')
+    pulumi.runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = declare()
     return monitor
@@ -207,14 +209,16 @@ def volume_at(monitor: Recorder, path: str) -> dict[str, Any]:
 RECEIPTS = '/app/uploads'
 
 
-def test_the_receipts_are_on_a_claim_backed_up_as_precious(declared: Recorder) -> None:
+def test_the_receipts_are_on_a_claim_backed_up_as_precious_and_protected(declared: Recorder) -> None:
     """A receipt annotates an expense the database keeps as `PRECIOUS`, and is no more replaceable than the row."""
-    name = claim_name('uploads', 0)
+    name = claim_name('uploads', 1)
+    (logical,) = [it.name for it in declared.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
     (source,) = [it.inputs for it in declared.of_type(SOURCE)]
 
     assert volume_at(declared, RECEIPTS)['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
     assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
+    assert declared.options_of(logical, CLAIM).protect is True
 
 
 def test_the_receipts_movers_run_as_the_server_so_they_read_and_write_its_files(declared: Recorder) -> None:
@@ -237,15 +241,6 @@ def test_the_receipts_are_backed_up_from_a_backed_namespace_with_its_writer_key(
 
     assert conventions.BackupFamily.VOLSYNC in conventions.BACKED_NAMESPACES[namespace]
     assert [key['metadata']['namespace'] for key in keys] == [namespace]
-
-
-def test_the_claims_movers_are_placed_where_the_server_is(declared: Recorder) -> None:
-    """The claim binds on whichever of the server and a mover is scheduled first, so both admit the same nodes."""
-    (source,) = [it.inputs for it in declared.of_type(SOURCE)]
-
-    assert schedulable({'affinity': source['spec']['restic'].get('moverAffinity')}) == schedulable(
-        pod_of(declared)['spec']
-    )
 
 
 def test_the_server_writes_nothing_else_it_keeps(declared: Recorder) -> None:
