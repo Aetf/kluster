@@ -114,7 +114,8 @@ class Machine:
     b2_bucket: str
     b2_prefix: str
     #: The environment that configures rclone's remote on the bucket's
-    #: account, every variable but the key's two halves (`kluster.lib.bucket`).
+    #: account for an upload, every variable but the key's two halves
+    #: (`kluster.lib.bucket.uploader`).
     b2_remote: tuple[tuple[str, str], ...]
     #: The image the dump is uploaded from, which the box pulls at boot.
     rclone_image: str
@@ -173,7 +174,7 @@ def machine(
         b2_dump_key=dump_key,
         b2_bucket=settings.B2_BUCKET,
         b2_prefix=settings.B2_PREFIX,
-        b2_remote=tuple(bucket.remote(conventions.B2_ACCOUNT).items()),
+        b2_remote=tuple(bucket.uploader(conventions.B2_ACCOUNT).items()),
         rclone_image=settings.RCLONE_IMAGE,
         dump_script=machine_file(DUMP_SCRIPT).strip(),
         dump_schedule=settings.DUMP_SCHEDULE,
