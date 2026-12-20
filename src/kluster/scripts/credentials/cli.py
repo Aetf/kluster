@@ -1100,11 +1100,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     writer = rows.add_parser(
         derived.B2_WRITER_ROW,
-        help="the backup bucket's writer keys, sealed to the cluster",
+        help="the backup buckets' writer keys, sealed to the cluster",
         description=(
             "The keys VolSync, barman and vmbackup write a namespace's backups with: one per family of each "
             "namespace the census of backed namespaces names, each confined to that family's prefix of the "
-            'namespace on the backup bucket, with no capability to delete. The physical stack mints them from the '
+            "namespace on its family's bucket, with no capability to delete. The physical stack mints them from the "
             'B2 management key and keeps them in its state; their consumers are in the cluster, so they reach it '
             'sealed.'
         ),

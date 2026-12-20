@@ -746,7 +746,7 @@ def _redis(image: ImagePin, exporter_image: ImagePin, constraints: Constraints) 
 # Until its cut the database starts from the legacy store, where the legacy
 # cluster archived under its `Cluster`'s name, with the legacy Secret's
 # service-account key ported as it is (rfc-008 §4.3). From its land on the
-# database archives to the backup bucket, and nothing reads the legacy store
+# database archives to the databases' bucket, and nothing reads the legacy store
 # again.
 #
 # The layer goes with Wave C's cut, slice 41 (rfc-008 §10.3), where the origin

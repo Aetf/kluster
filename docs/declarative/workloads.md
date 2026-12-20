@@ -456,7 +456,8 @@ per-app number:
         refuse every eviction and hang each drain of its node.
     -   **The archive**: the Barman Cloud plugin as its WAL archiver,
         to `conventions.barman_repo_path` of the namespace and the
-        server name, the database's name, through an
+        server name, the database's name, in the databases' bucket
+        (cluster/storage.md §4), through an
         `ObjectStore` that reads `writer_key`, the namespace's sealed
         writer key of the
         barman family, as the program read it, and holds the plugin's

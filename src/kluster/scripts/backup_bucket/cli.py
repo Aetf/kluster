@@ -1,10 +1,11 @@
-"""`backup-bucket` -- an operator's act on the backup bucket from a workstation.
+"""`backup-bucket` -- an operator's act on the backup buckets from a workstation.
 
 `hide <namespace>` hides each `--claim`'s restic repository and each
-`--database`'s barman archive in the namespace, every name under each
-prefix, so the store takes the prefix as empty; the versions stay stored for
-the bucket's version retention (cluster/storage.md §5). It refuses while the
-namespace exists in the cluster, or when the cluster cannot be read, unless
+`--database`'s barman archive in the namespace, each in its family's bucket
+(`conventions.BackupFamily.bucket`), every name under each prefix, so the
+store takes the prefix as empty; the versions stay stored for the bucket's
+version retention (cluster/storage.md §5). It refuses while the namespace
+exists in the cluster, or when the cluster cannot be read, unless
 `--live` is given, and it refuses a prefix that still lists a name after the
 hide. It prints, per prefix, how many names it hid. A `--claim` or
 `--database` that is no Kubernetes object name is refused before anything
@@ -90,7 +91,8 @@ def build_parser() -> argparse.ArgumentParser:
         '--live',
         action='store_true',
         help='hide while the namespace exists, for a source that cannot open what its prefix holds and so writes '
-        'nothing there',
+        'nothing there; for a database, this hides the archive the running database writes to and starts from when '
+        'it is made again',
     )
     _ = hiding.add_argument(
         '--bundle',
@@ -115,7 +117,7 @@ def run_hide(args: argparse.Namespace) -> int:
         hide.refuse_while_present(namespace, hide.read_namespace(namespace, sealing.cluster_kubeconfig(stack)))
     for prefix in prefixes:
         hid = hide.hide(prefix, rclone.environment(keys[prefix.scope]))
-        print(f'hid {hid} names under {prefix.path}' if hid else f'nothing listed under {prefix.path}')
+        print(f'hid {hid} names under {prefix.address}' if hid else f'nothing listed under {prefix.address}')
     return 0
 
 

@@ -1137,7 +1137,8 @@ by construction; Tier 0 remains the foundation everything else sits on:
     snapshots shipped to B2 (off-provider by the storage.md §4
     placement rule) — a CronJob in the cluster, a free pod
     (storage.md §5), which `k8s-base` declares; VolSync volume
-    backups and CNPG barman to the same bucket (storage.md §5) —
+    backups to the same bucket and CNPG barman to the databases' own
+    (storage.md §4, §5) —
     whose operators the `k8s-base` stack declares, with no backup
     declared against either until the first database and the first
     `claim` under a retention class, so neither runs; and periodically

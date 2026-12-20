@@ -929,9 +929,8 @@ lifecycle rules are Pulumi-managed, declared by the `physical` stack
 **The databases have a bucket apart**, `aetf-kluster-backup-databases`
 (`conventions.backup.BUCKET_DATABASES`), declared beside the shared
 bucket, `aetf-kluster-backup`, with the same lifecycle floor and the
-writer keys of the barman family. It holds no archive yet: the databases
-archive to the shared bucket (§5), which the other documents call the
-backup bucket.
+writer keys of the barman family. Every database archives to it (§5). The
+backup bucket, where another document names it, is the shared one.
 
 These are not the installation's only buckets. Every other bucket is
 declared by the stack it serves, beside what it serves, and one on OCI
@@ -969,9 +968,9 @@ be able to destroy the safety net it lives inside.
     census `conventions.backup.BACKED_NAMESPACES`, minted by
     `physical` on the family's bucket (`BackupFamily.bucket`). A
     namespace's databases hold a second key, on the shared bucket, which
-    they archive with: B2 fixes the buckets a key reaches when it makes
-    the key, so one that reaches the shared bucket cannot be given the
-    other.
+    reads and hides the archives left there. Nothing archives with it:
+    B2 fixes the buckets a key reaches when it makes the key, so the one
+    key cannot be given the other bucket.
     (restic/barman need list+read even to *back up*, and `vmbackup`
     lists the destination to upload only what it lacks — a literally
     write-only key cannot work — and their prunes still run in-cluster
@@ -1036,8 +1035,8 @@ of its own. A family added to the shared bucket states, at its member of
 their listings run on into it.
 
 The databases are the family with a bucket of its own: a recovery lists
-once for each WAL file it replays, and `cnpg/` sorts before every other
-prefix of the shared bucket, among them `vm/`, where the metrics' copies
+once for each WAL file it replays, and `cnpg/` would sort before every
+other prefix of the shared bucket, among them `vm/`, where the metrics' copies
 leave their hidden versions. Inside their bucket, one database's listing
 still passes the versions of the databases named after it. Should a
 listing there take over 1 s, the answer is a bucket for that database.
@@ -1137,10 +1136,10 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         namespace and the claim's base name, `volsync/<namespace>/<name>`.
         A land retried after a revert initializes the path again once its
         rollback has hidden the first land's repository (below).
-3.  **CNPG**: one instance per database, its archive in the bucket,
-    and a monthly restore drill, all declared by the database shape on
-    the application base (`kluster.components.apps.database`,
-    declarative/workloads.md §4).
+3.  **CNPG**: one instance per database, its archive in the databases'
+    bucket (§4), and a monthly restore drill, all declared by the
+    database shape on the application base
+    (`kluster.components.apps.database`, declarative/workloads.md §4).
     -   **The archive**: the Barman Cloud plugin archives WAL
         continuously and takes base backups on the database's retention
         class's schedule, kept for the class's reach, to
@@ -1185,9 +1184,9 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         what proves it.
     -   **A migrated database** lands from the legacy store it is
         handed (`LegacyStore`), through the legacy credential ported as
-        it is, and archives to the bucket from then on. The legacy store
-        is its origin until its cut, which waits for a base backup of its
-        own, and its own archive after it.
+        it is, and archives to the databases' bucket from then on. The
+        legacy store is its origin until its cut, which waits for a base
+        backup of its own, and its own archive after it.
     -   **The drill**: a CronJob beside each database recovers a
         throwaway cluster from the newest base backup in the archive
         and the WAL after it, checks that it left recovery and holds
@@ -1216,9 +1215,9 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     restores that are drilled on a clock, etcd's, the databases' and the
     state backend's, are operations.md §4.
 
-**A land's rollback hides what the land wrote to the bucket.** A land
+**A land's rollback hides what the land wrote to the backup buckets.** A land
 reverted before its cut (rfc-008 §3.6) leaves its backed claims'
-repositories and its databases' archives in the bucket, and nothing is
+repositories and its databases' archives in their buckets, and nothing is
 restored from them: the rollback restarts the legacy application on its
 own data. A land retried after it writes the same paths (items 2 and 3),
 and neither store starts on a path that holds one: restic opens a
@@ -1234,7 +1233,8 @@ the checkout root:
 out of `physical`'s state, as `etcd-snapshot fetch` reads the snapshots'
 reader key. It hides every name under each claim's
 `conventions.volsync_repo_path` and each database's
-`conventions.barman_repo_path` with `rclone delete`: a deletion by name,
+`conventions.barman_repo_path`, each in its family's bucket
+(`BackupFamily.bucket`), with `rclone delete`: a deletion by name,
 which B2 makes a hide and which the key's `writeFiles` allows (§4). A
 hidden name is missing from the listings restic's `init` and barman's
 emptiness check read, and a read of its current version answers 404, so

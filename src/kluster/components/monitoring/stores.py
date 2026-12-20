@@ -148,7 +148,7 @@ BUCKET_USER = 65534
 
 #: The bucket the stores are backed up to, as rclone addresses it under the
 #: remote the steps' environment configures (`_bucket_env`).
-_BUCKET = f'{bucket.REMOTE}:{conventions.BUCKET_BACKUP}'
+_BUCKET = f'{bucket.REMOTE}:{conventions.BackupFamily.VM.bucket}'
 
 #: Where each image keeps its one binary.
 _VMBACKUP = '/vmbackup-prod'
@@ -378,7 +378,7 @@ def _bucket_env(writer_secret: str) -> list[dict[str, Any]]:
 
 
 def _bucket_url(store: Store) -> str:
-    return f's3://{conventions.BUCKET_BACKUP}/{store.repository}'
+    return f's3://{conventions.BackupFamily.VM.bucket}/{store.repository}'
 
 
 def _mounts(*, data: bool, data_read_only: bool = True, snapshot_key: bool = False) -> list[dict[str, Any]]:

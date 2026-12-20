@@ -1,7 +1,7 @@
-"""A workstation's rclone over the backup bucket: one scope's key out of `physical`'s state, the environment, and a run.
+"""A workstation's rclone over the backup buckets: one scope's key out of `physical`'s state, the environment, and a run.
 
 **The key** is one scope's, read out of the `physical` stack's outputs, where
-`physical` exports every key it mints on the backup bucket under
+`physical` exports every key it mints on the backup buckets under
 `backup_keys`, by scope (`derived.bucket_key`). A scope `physical` exports
 no key for is refused by its name, never by the content of what is there.
 
@@ -33,7 +33,7 @@ from kluster.scripts.credentials import b2, derived
 #: The pinned client (`mise.toml`, the `rclone` pin).
 RCLONE = 'rclone'
 
-#: The output `physical` exports the backup bucket's keys under, by scope.
+#: The output `physical` exports the backup buckets' keys under, by scope.
 BACKUP_KEYS = conventions.PHYSICAL_OUTPUTS.backup_keys
 
 #: rclone's exit status for a run that read nothing under
