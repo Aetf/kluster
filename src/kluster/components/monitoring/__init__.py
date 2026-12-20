@@ -509,7 +509,7 @@ HISTORY_SIZE = '8Gi'
 #: of that month's own, and deletes a part once its newest sample is past
 #: `stores.RECENT_RETENTION`, so it holds up to two months of samples, 11 GB.
 #: That leaves room for about a third more below the 85 % at which
-#: `ClaimFilling` asks for more, for the series of the workloads to come. A
+#: `ClaimFilling` asks for more, for the series of the workloads to come. Each
 #: merge's output, beside the parts it merges, takes a quarter of what is free
 #: at most (`removeStaleParts` and `getMaxBigPartSize`,
 #: `lib/storage/partition.go`, at v1.150.0).
@@ -549,10 +549,10 @@ def _store_pod() -> dict[str, object]:
 
     The claim binds on the node its store is first placed on, which may be a
     control plane, where the blockio class caps what the store writes to the
-    disk etcd shares (cluster/nodes.md §1.2). The claim keeps the store to that node, which
-    the scheduler reads from the volume, so the store states no affinity and
-    runs at the held priority. The operator puts `podMetadata`'s annotations
-    on the store's pod template.
+    disk etcd shares (cluster/nodes.md §1.2). The claim keeps the store to
+    that node, which the scheduler reads from the volume, so the store states
+    no affinity and runs at the held priority. The operator puts
+    `podMetadata`'s annotations on the store's pod template.
 
     The claim's root opens to the pod's `fsGroup` alone (cluster/storage.md
     §2), and the restore's check reads the data directory as
