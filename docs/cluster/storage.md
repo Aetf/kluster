@@ -854,12 +854,11 @@ the most room.
     the claims on it with their `Node` (operations.md §3.2), so the
     worker's claims outlive its system disk and are lost only with the
     pool disk. Where that is lost, the `Node` is deleted, so that the
-    record goes with the volumes. A rebuild of the whole cluster has to
-    replace it, since the new cluster knows none of the volumes it
-    holds, which would keep the pool's room; `drill rebuild` replaces
-    the system disk alone (operations.md §3.5), and the pool disk's
-    replacement in that rebuild is not yet built
-    (Aetf/kluster-ops#1203).
+    record goes with the volumes. A rebuild of the whole cluster
+    replaces it, since the new cluster knows none of the volumes it
+    holds, which would keep the pool's room; the claims come back from
+    the last copies that `drill rebuild` takes ahead of it
+    (operations.md §3.5).
 -   **A control plane's pool** is the raw volume `local`, 30 GiB of its
     boot volume, beside an EPHEMERAL capped at 16 GiB, three times what
     each holds; both state their size, so each is made at its own on the
@@ -1308,9 +1307,10 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
 6.  **A volume's copies are read on no clock.** A backed claim's backup
     is judged by its freshness and its size (item 2), and its restore is
     proven by the change that alters the restore's path, and by the
-    whole-cluster rebuild drill once it carries data. The rule, and the
-    restores that are drilled on a clock, etcd's, the databases' and the
-    state backend's, are operations.md §4.
+    whole-cluster rebuild drill, which holds each claim to the snapshot
+    it took last. The rule, and the restores that are drilled on a
+    clock, etcd's, the databases' and the state backend's, are
+    operations.md §4.
 
 **A land's rollback hides what the land wrote to the backup buckets.** A land
 reverted before its cut (rfc-008 §3.6) leaves its backed claims'

@@ -2,11 +2,12 @@
 
 `SCOPE` matches every resource the rebuild changes and nothing else
 (operations.md §3.5): the cloud nodes with what hangs off them, the node
-volumes' attachments, the day-1 chain, the worker's domain and volumes with
-its image, and the stack's outputs. It names the components `CloudNodes`,
-`NodeVolume`, `TalosDay1` and `HomelabHost` themselves as well, since a
-component's registered outputs change with what it holds, and anchors on `::`
-before each type, since each sits at the top of the stack.
+volumes' attachments, the day-1 chain, the worker's domain and image, its
+system disk, pool disk and seed, each by its name, and the stack's outputs. It
+names the components `CloudNodes`, `NodeVolume`, `TalosDay1` and `HomelabHost`
+themselves as well, since a component's registered outputs change with what it
+holds, and anchors on `::` before each type, since each sits at the top of the
+stack.
 
 The targets of steps 1, 2, 4 and 5 are patterns over the same types, each
 with the count its step holds the list to before it acts (`Targets`). A
@@ -17,6 +18,7 @@ spelled here, and `tests/test_drill.py` holds each pattern to the URNs the
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 from collections.abc import Collection, Sequence
@@ -33,9 +35,12 @@ HOMELAB_HOST = 'kluster:homelab:HomelabHost'
 #: The worker's Talos image, a dynamic resource, by the name its type ends in.
 FACTORY_IMAGE = 'FactoryImage'
 
-#: The worker's image and disk, by their logical names.
+#: The worker's image, its system disk and the disk its volume pool is on, by their logical names.
 WORKER_IMAGE = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}-nocloud'
 WORKER_DISK = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}-disk'
+WORKER_POOL_DISK = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}-pool-disk'
+#: The volume a new system disk boots its configuration from, replaced with it.
+WORKER_SEED = f'{conventions.CLUSTER_NAME}-{conventions.HOMELAB_NODE}-seed'
 
 
 def _type(token: str) -> str:
@@ -48,7 +53,9 @@ SCOPE = re.compile(
             rf'::{_type(CLOUD_NODES)}(\$|::)',
             rf'::{_type(NODE_VOLUME)}(::|\$oci:Core/volumeAttachment:)',
             rf'::{_type(TALOS_DAY1)}(\$|::)',
-            rf'::{_type(HOMELAB_HOST)}(::|\$libvirt:index/(domain|volume):)',
+            rf'::{_type(HOMELAB_HOST)}(::|\$libvirt:index/domain:)',
+            rf'::{_type(HOMELAB_HOST)}\$libvirt:index/volume:Volume::'
+            rf'({"|".join(re.escape(name) for name in (WORKER_DISK, WORKER_POOL_DISK, WORKER_SEED))})$',
             rf'{FACTORY_IMAGE}::{re.escape(WORKER_IMAGE)}$',
             rf'{_type(pulumi_engine.STACK_TYPE)}::',
         )
@@ -71,8 +78,9 @@ class Targets:
 #: `Bootstrap` and the `Kubeconfig`.
 DAY1 = Targets(re.compile(rf'::{_type(TALOS_DAY1)}\$talos:'), len(conventions.ALL_NODES) + 2)
 
-#: Step 2: the worker's disk.
-DISK = Targets(re.compile(rf'::{re.escape(WORKER_DISK)}$'), 1)
+#: Step 2: the worker's disks. The volumes of the pool disk go with the
+#: cluster whose objects name them, so a rebuilt worker starts on an empty one.
+DISKS = Targets(re.compile(rf'::({re.escape(WORKER_DISK)}|{re.escape(WORKER_POOL_DISK)})$'), 2)
 
 #: Step 4: the backend sets, whose count `LOSS` scales with.
 BACKEND_SETS = re.compile(r'\$oci:NetworkLoadBalancer/backendSet:BackendSet::')
@@ -101,8 +109,8 @@ LEFT_STATE = re.compile(
 #: ... and what stays: the reserved IP and the backends.
 STAYED = re.compile(rf'::{_type(CLOUD_NODES)}\$oci:(Core/publicIp:PublicIp|NetworkLoadBalancer/backend:Backend)::')
 
-#: Step 5: the worker's image and disk, replaced.
-WORKER = Targets(re.compile(rf'::{re.escape(WORKER_IMAGE)}$|::{re.escape(WORKER_DISK)}$'), 2)
+#: Step 5: the worker's image and disks, replaced.
+WORKER = Targets(re.compile(rf'::{re.escape(WORKER_IMAGE)}$|{DISKS.pattern.pattern}'), 1 + DISKS.count)
 
 
 def urns(show_urns: str) -> list[str]:
@@ -120,6 +128,22 @@ def resources(export: str) -> list[dict[str, Any]] | None:
         return None
     deployment = cast('dict[str, Any]', cast('dict[str, Any]', document).get('deployment') or {})
     return cast('list[dict[str, Any]]', deployment.get('resources') or [])
+
+
+def standing(listed: Sequence[dict[str, Any]]) -> list[str]:
+    """Every URN the state holds a resource for, the original of a replacement that waits for its delete left out."""
+    return [str(resource.get('urn')) for resource in listed if not resource.get('delete')]
+
+
+def made_before(listed: Sequence[dict[str, Any]], urns: Collection[str], moment: dt.datetime) -> list[str]:
+    """Those of `urns` whose resource was made before `moment`, or whose state records no time, as of an adopted one."""
+    return [
+        str(resource.get('urn'))
+        for resource in listed
+        if resource.get('urn') in urns
+        and not resource.get('delete')
+        and ((made := resource.get('created')) is None or dt.datetime.fromisoformat(str(made)) < moment)
+    ]
 
 
 def displayed(resource: dict[str, Any]) -> object:
