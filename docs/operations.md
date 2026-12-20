@@ -1020,10 +1020,9 @@ replacement: §3.6, and §3.7 where no member is left.
     made again empty, by the first `up` of `apps` after a refresh. A
     database's instance claim, `<name>-1`, is made again by no `up`: the
     database comes back from its own archive once its `Cluster` is made
-    again (§3.8). The metrics history store's claim, `vmsingle-history`,
-    is made again by the VictoriaMetrics operator, and the store restores
-    itself from its last hourly backup with nothing done by hand
-    (cluster/storage.md §5).
+    again (§3.8). A metrics store's claim is made again by the
+    VictoriaMetrics operator, and the store restores itself from its last
+    hourly backup with nothing done by hand (cluster/storage.md §5).
 
     The PersistentVolume objects of its `local-path` volumes stay, naming
     the node, so reading 3 below lists them for `<node>` after the loss as
@@ -1083,8 +1082,8 @@ replacement: §3.6, and §3.7 where no member is left.
         §2). The delete of the `Node` object then deletes the claim of
         `local` as well, and `apps` makes it again: a backed one from its
         newest copy, and one under `off` empty (cluster/storage.md §3.4).
-        The metrics history store's is made again by the VictoriaMetrics
-        operator, and restores itself from its last hourly backup.
+        A metrics store's is made again by the VictoriaMetrics operator,
+        and restores itself from its last hourly backup.
 
         So each such claim is replicated, backed up, or moved by its
         owner's procedure before the sitting goes on, or given up by it,

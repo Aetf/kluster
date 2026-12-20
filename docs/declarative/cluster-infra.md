@@ -195,11 +195,10 @@ classes its objects fall into (§1.2):
     at, pinned beside its backup and restore images
     (`versions:image-metrics-*`). Its memory, a 150 Mi request, is a line
     of its own in the same table, beside the monitoring line (nodes.md
-    §4.4), and a test holds it to that line's 150 Mi. The history store's
-    volume is of `local` and the recent store's of `local-path`, each
-    named rather than left to the default class, and each store's pod
-    writes in the `blockio` class `etcd-disk-writer`, which caps its
-    writes where its claim binds on a control plane (cluster/nodes.md
+    §4.4), and a test holds it to that line's 150 Mi. Each store's
+    volume is of `local`, named rather than left to the default class, and
+    each store's pod writes in the `blockio` class `etcd-disk-writer`,
+    which caps its writes where its claim binds on a control plane (cluster/nodes.md
     §1.2). **Each metrics store is backed up hourly to the backup
     bucket** by `vmbackup`, under `vm/monitoring/<store>/` and the monitoring
     namespace's writer key, which `k8s-base` holds sealed (§1.1): one
