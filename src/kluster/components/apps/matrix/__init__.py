@@ -1,14 +1,14 @@
 """The Matrix homeserver: continuwuity, signing its users in through the portal (rfc-008 §5.3).
 
-One server, with its database and media store on one claim, `PRECIOUS` and
-protected. It declares nothing that holds it to a site, so the scheduler
-places it (`kluster.lib.k8s.UNCONSTRAINED`); the claim keeps it to the claim's
-node once bound, and it writes in the claim's blockio class. An account comes into being only through the
-portal's sign-in: continuwuity provisions one for whoever the portal lets
-through, so the client's policy in `conventions.sso.CLIENTS` is the one gate on
-who has one. Its route carries no gate, since federation and the sign-in flow
-reach the server without the portal's session, which holds of every client's
-host (`conventions.sso`).
+One server, with its database and media store on one claim, `PRECIOUS`. It
+declares nothing that holds it to a site, so the scheduler places it
+(`kluster.lib.k8s.UNCONSTRAINED`); the claim keeps it to the claim's node once
+bound, and it writes in the claim's blockio class. An account comes into being
+only through the portal's sign-in: continuwuity provisions one for whoever the
+portal lets through, so the client's policy in `conventions.sso.CLIENTS` is the
+one gate on who has one. Its route carries no gate, since federation and the
+sign-in flow reach the server without the portal's session, which holds of
+every client's host (`conventions.sso`).
 
 **The server name is the apex** (`SERVER_NAME`), and the homeserver answers at
 its client's host. The apex's `/.well-known/matrix/server` and
@@ -388,7 +388,12 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
             uid=MATRIX_USER,
             constraints=self.constraints,
             storage_class=conventions.SC_LOCAL_PATH,
-            protect=True,
+            # Off for the claim's crossing to `local` alone, which deletes the
+            # claim of this generation: Pulumi refuses that while its state holds
+            # the claim protected (cluster/storage.md §3.3). A precious claim is
+            # protected, so the change that declares generation 1 puts
+            # `protect=True` back.
+            protect=False,
             opts=behind,
         )
         self.deployment = k8s.apps.v1.Deployment(
