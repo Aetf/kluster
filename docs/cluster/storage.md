@@ -280,14 +280,32 @@ no repository yet, and a `restore_as_of` (declarative/workloads.md §2)
 that no copy answers. The destination's log then reads
 `No eligible snapshots found`, and VolSync reports the sync as a success.
 
+**New rule: a mover that was refused before its claim had a node is made
+again when the claim has one; a mover that has a node is left alone.** An
+apply makes the destination and the workload together, so the mover can be
+scheduled first, and it is then refused for want of the workload's pod.
+The scheduler does not look at it again when that pod is placed, since it
+raises no event for a pod that is placed and not yet bound, and the pod is
+bound only after its claim, so after the restore. What is left is the
+scheduler's sweep of the pods it has refused, up to five and a half
+minutes later. So the release Job waits until the claim names its node,
+which the scheduler writes only for a pod it has placed, and deletes the
+mover's Job where the mover's volume names none. VolSync makes the Job
+again at once, and the new mover is placed at its first try.
+
+The restore does not depend on the release Job: a mover nothing makes
+again is placed by that sweep. And the mover keeps its requirement, so
+nothing is restored for a workload with no pod, whose claim names no node.
+
 **What an apply waits for is the workload**: its claim bound and its pods
 ready, for ten minutes. A restore that takes longer ends the apply
 non-zero there, with nothing to undo. The restore goes on, and the next
 apply waits at the workload again and changes nothing.
 
-**Two layers stand for what VolSync lacks**, and the rest of the form is
-what it would be without them. `kluster.components.apps.storage` states
-the extent of each beside what removes it (`VOLSYNC_READ`).
+**Three layers stand for what VolSync and the scheduler lack**, and the
+rest of the form is what it would be without them.
+`kluster.components.apps.storage` states the extent of each beside what
+removes it (`VOLSYNC_READ`, `KUBERNETES_READ`).
 
 -   **The clone's class.** VolSync places the mover of a clone nowhere
     in particular
@@ -299,20 +317,28 @@ the extent of each beside what removes it (`VOLSYNC_READ`).
     cache, which would otherwise take the clone's class. Once VolSync
     places the mover beside the claim, the two fields go, and the class
     `local-clone` with them.
--   **The release Job.** VolSync keeps the image it filled a claim from,
-    which counts at the claim's size in the node's pool for as long as
-    the claim lives. The Job waits for the claim to bind and deletes the
-    image. It never gives up, since an image left behind has nothing to
-    report it. The layer is the Job with its account, role and
+-   **The release of the image.** VolSync keeps the image it filled a
+    claim from, which counts at the claim's size in the node's pool for as
+    long as the claim lives. The release Job waits for the claim to bind
+    and deletes the image. It never gives up, since an image left behind
+    has nothing to report it. The layer is the Job with its account, role and
     binding, its pin (`versions:image-claim-release`), and what admits
     its pod to the API
     (declarative/workloads.md §1). Once VolSync deletes an image it has
-    consumed, or lets a destination keep none, all of it goes.
+    consumed, or lets a destination keep none, all of it goes but what
+    the next layer needs.
+-   **The mover made again.** The rule above, for the event the scheduler
+    does not raise. The layer is the lines of the release Job's script
+    ahead of the release, with the Job's two rights on the mover, each on
+    one object by its name. Once the scheduler raises an event for a pod
+    it has placed, or VolSync places a destination's mover by the node
+    its claim names, they go.
 
-Both answer how a release of VolSync behaves. `VOLSYNC_READ` names the
-releases whose source they were read at, and a chart pin outside it
-fails `tests/test_volsync_layers.py`, which says what to read and what
-each finding decides.
+Each answers how a release behaves. `VOLSYNC_READ` names the VolSync
+releases whose source the first two were read at, and `KUBERNETES_READ`
+the Kubernetes versions whose scheduler the third was. A pin outside
+either fails `tests/test_volsync_layers.py`, which says what to read and
+what each finding decides.
 
 **A `Direct` copy of an embedded database can be torn.** The mover
 reads the claim file by file while the application keeps writing to
