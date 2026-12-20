@@ -59,11 +59,10 @@ the server's pods carry, `conventions.MAIL_SENDER_LABEL`.
     `internal/authentication/cached.go`, at Authelia v4.39.4).
 
 **The users and the second factors live on one claim**, the users file and the
-SQLite database, `PRECIOUS` and protected: the database's second factors and
-OpenID Connect data are encrypted with the storage key, which the escrow
-holds. One server owns the database at a time. **The sessions live in a Redis
-with no claim**: a restart of it signs everyone in again, which is all it
-costs (rfc-008 §4.2).
+SQLite database, `PRECIOUS`: the database's second factors and OpenID Connect
+data are encrypted with the storage key, which the escrow holds. One server
+owns the database at a time. **The sessions live in a Redis with no claim**: a
+restart of it signs everyone in again, which is all it costs (rfc-008 §4.2).
 
 **The server's own metrics** are served on a listener of their own,
 `telemetry.metrics` at `METRICS`' port, plain HTTP with no authentication
@@ -1067,7 +1066,12 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             uid=AUTHELIA_USER,
             constraints=self.constraints,
             storage_class=conventions.SC_LOCAL_PATH,
-            protect=True,
+            # Off for the claim's crossing to `local` alone, which deletes the
+            # claim of this generation: Pulumi refuses that while its state holds
+            # the claim protected (cluster/storage.md §3.3). A precious claim is
+            # protected, so the change that declares generation 1 puts
+            # `protect=True` back.
+            protect=False,
             opts=behind,
         )
         self.deployment = k8s.apps.v1.Deployment(

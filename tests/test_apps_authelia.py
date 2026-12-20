@@ -90,7 +90,6 @@ NAMESPACE_TYPE = 'kubernetes:core/v1:Namespace'
 DEPLOYMENT = 'kubernetes:apps/v1:Deployment'
 SERVICE = 'kubernetes:core/v1:Service'
 CONFIG_MAP = 'kubernetes:core/v1:ConfigMap'
-CLAIM = 'kubernetes:core/v1:PersistentVolumeClaim'
 CRONJOB = 'kubernetes:batch/v1:CronJob'
 SEALED_SECRET = 'crds:bitnami.com/v1alpha1:SealedSecret'
 SOURCE = 'crds:volsync.backube/v1alpha1:ReplicationSource'
@@ -412,7 +411,7 @@ def test_one_server_holds_the_database_at_a_time(portal: Recorder) -> None:
 # -- the claim -------------------------------------------------------------------
 
 
-def test_the_users_and_the_database_are_on_the_claim_backed_up_as_precious_and_protected(portal: Recorder) -> None:
+def test_the_users_and_the_database_are_on_the_claim_backed_up_as_precious(portal: Recorder) -> None:
     name = claim_name('storage', 0)
     config = configuration(portal)
     pod, container = pod_of(portal), container_of(portal)
@@ -422,8 +421,6 @@ def test_the_users_and_the_database_are_on_the_claim_backed_up_as_precious_and_p
         assert volume_at(pod, container, path)['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
     assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
-    (logical,) = [it.name for it in portal.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
-    assert portal.options_of(logical, CLAIM).protect is True
 
 
 def test_the_claims_movers_are_placed_where_the_server_runs(portal: Recorder) -> None:
