@@ -6,8 +6,8 @@ syncthing folder and live in a claim backed up under `STANDARD`, and, at
 the server writes to as a peer of the instance would. The folder is the
 export's `Sync/Stuff`, so the server runs at the home site, which alone
 reaches the export (`nas_claim`): its pod states the NAS claim's constraints,
-and its claim's mover follows them (`claim`). What it writes there the
-instance finds at its next scan.
+and its claim's movers run beside the claim (`claim`). What it writes there
+the instance finds at its next scan.
 
 **The gate is all that guards it.** The server allows every operation to every
 client and checks no credential: its route's `internet` side asks the portal
@@ -103,8 +103,11 @@ FILES = '/files'
 #: Where syncthing's `Stuff` folder appears under the root.
 STUFF_MOUNT = f'{FILES}/stuff'
 
-#: The claim of the server's own files, in GiB: they run to about 1.1 GiB.
-_FILES_SIZE = 5
+#: The claim of the server's own files, in GiB, which its node's pool reserves
+#: whole. They run to about 1 GiB. The server writes an upload straight to its
+#: name, over the file it replaces, and keeps nothing of its own beside the
+#: files. So the rest is the room for what a person saves through the client.
+_FILES_SIZE = 3
 
 
 class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
@@ -153,7 +156,7 @@ class WebDav(Component, pulumi_type='kluster:apps:WebDav'):
             namespace=NAME,
             uid=USER,
             constraints=self.constraints & self.stuff.constraints,
-            storage_class=conventions.SC_LOCAL_PATH,
+            generation=1,
             opts=in_namespace,
         )
 

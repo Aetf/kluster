@@ -430,22 +430,9 @@ def test_a_new_folder_lands_on_the_nas(declared: Recorder) -> None:
 
 
 @pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])
-def test_each_pod_and_a_mover_that_mounts_its_claim_run_at_the_home_site_alone(
-    declared: Recorder, namespace: str
-) -> None:
-    """The NAS is reached from home alone, so a mover that bound the node claim elsewhere would strand the pod.
-
-    A mover that reads a clone binds no claim of the pod's, and is not held.
-    """
-    pod = pod_of(declared, namespace)
-    sources = in_namespace(declared, SOURCE, namespace)
-
-    assert schedulable(pod['spec']) == set(NODES) - CLOUD
-    assert sources
-    for source in sources:
-        restic = source['spec']['restic']
-        if restic['copyMethod'] == 'Direct':
-            assert schedulable({'affinity': restic.get('moverAffinity')}) == set(NODES) - CLOUD
+def test_each_pod_runs_at_the_home_site_alone(declared: Recorder, namespace: str) -> None:
+    """The NAS is reached from home alone."""
+    assert schedulable(pod_of(declared, namespace)['spec']) == set(NODES) - CLOUD
 
 
 @pytest.mark.parametrize('namespace', [syncthing_app.NAME, webdav_app.NAME])
