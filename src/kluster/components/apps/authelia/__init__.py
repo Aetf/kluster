@@ -136,10 +136,11 @@ has a home side on `lan`, which the component refuses an exposure without
 the `lan` VIP for a browser at home, and an OpenID Connect client's pod dials
 the name at the same address (`conventions.sso.issuer`). Each pod
 carries CPU and memory limits. The server's states the claim's
-constraints, which compose its hold in, and runs in its blockio class, so
-the claim binds at home, and its movers run beside it (`claim`).
+constraints, which compose its hold in, so the claim binds at home and its
+movers run beside it (`claim`); it runs in the claim's blockio class.
 The server's, Redis's and the curl image's users are stated as numbers
-(rfc-008 §10.2). Nothing here calls the Kubernetes API.
+(rfc-008 §10.2). None of the portal's own pods calls the Kubernetes API; the
+claim's release Job does (`claim`).
 """
 
 from __future__ import annotations
