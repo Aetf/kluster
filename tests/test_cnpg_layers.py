@@ -28,8 +28,8 @@ Read each passage in the release's source, then add the chart to `CNPG_READ`, or
     -   Both still end alike: the retries stay.
     -   A failed fetch stops the recovery, or is tried again until the store answers: the retries go, with
         everything the comment on `_STORE_RETRIES` names. So does what stands for the same defect in the documents, the
-        comparison of the new timeline with the archive after each recovery (docs/cluster/storage.md §5,
-        docs/operations.md §3.8).
+        comparison of the new timeline with the archive after each recovery, which
+        `kluster.scripts.make_again.verdict` makes (docs/cluster/storage.md §5, docs/operations.md §3.8).
 -   Whether a call to the sidecar still has no bound in time: `internal/cnpi/plugin/connection`, where `unix.go` sets
     none and `remote.go` gives a plugin in another pod 30 seconds. Under a bound shorter than the retries last, a fetch
     ends at the bound: the retries stay, and reach no further than it.

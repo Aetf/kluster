@@ -949,6 +949,9 @@ replacement: §3.6, and §3.7 where no member is left.
     (credentials.md §4.4). `kub delete node` removes the Node object
     the lost machine registered, so that the new machine registers one
     of its own rather than inheriting the old one's cordon and status.
+    It also gives up every claim of `local` that was on the node, which the
+    driver then deletes (cluster/storage.md §3.4), so it is run only once
+    the `read` ahead of it printed `TERMINATED`.
     A URN carries `$`, which the array keeps as
     it is, since the output of a command substitution is not expanded
     again. A component of
@@ -1011,18 +1014,24 @@ replacement: §3.6, and §3.7 where no member is left.
     so until both have run the new node takes no traffic the balancer
     hands it.
 
-    **What the lost node held comes back by its class, §3.8.** Its
-    volumes went with its system disk. A claim of `local` goes with the
-    `Node` object (cluster/storage.md §3.4): each `Clone` source of
-    §3.8's census whose claim is gone is one, and §3.8's making brings
-    the claim back from its newest copy, with no source held. What was
-    written since that copy is lost. A claim of `local` under `off` is
-    made again empty, by the first `up` of `apps` after a refresh. A
-    database's instance claim, `<name>-1`, is made again by no `up`: the
-    database comes back from its own archive once its `Cluster` is made
-    again (§3.8). A metrics store's claim is made again by the
-    VictoriaMetrics operator, and the store restores itself from its last
-    hourly backup with nothing done by hand (cluster/storage.md §5).
+    **What the lost node held is made again by `make-again`, §3.8**, once
+    the node is `Ready` and that chain has ended: each backed claim of
+    `local` from its newest copy, one under `off` empty, and each database
+    from its own archive. A metrics store's claim waits for no command: the
+    VictoriaMetrics operator makes it again, and the store restores itself
+    from its last hourly backup (cluster/storage.md §5). The node's volumes
+    went with its system disk, and its claims with the `Node`, which is
+    read first:
+
+        claims=$(kub get pvc -A -o json) && mise x -- jq -r --arg n <node> '[.items[] | select(.spec.storageClassName == "local" and .metadata.annotations["volume.kubernetes.io/selected-node"] == $n)] | (.[] | "\(.metadata.namespace)/\(.metadata.name) made \(.metadata.creationTimestamp), \(.metadata.deletionTimestamp // "stands")"), "\(length) claims"' <<<"$claims"
+        mise x uv -- uv run make-again
+
+    It passes on `0 claims`, and a claim listed with a second time is being
+    deleted, which `make-again` waits for. One that `stands` and was made
+    earlier than the loss is given up by hand, `kub -n <namespace> delete
+    pvc <claim> --wait=false`, and recorded on the issue: the driver did
+    not delete it, and `make-again` would take it for a claim that is
+    whole. One made later is on the new node, and is left.
 
     The PersistentVolume objects of its `local-path` volumes stay, naming
     the node, so reading 3 below lists them for `<node>` after the loss as
@@ -1080,10 +1089,10 @@ replacement: §3.6, and §3.7 where no member is left.
         A `local-path` volume dies with the instance's system disk, and a
         volume of `local` with the thin pool on it (cluster/storage.md
         §2). The delete of the `Node` object then deletes the claim of
-        `local` as well, and `apps` makes it again: a backed one from its
-        newest copy, and one under `off` empty (cluster/storage.md §3.4).
-        A metrics store's is made again by the VictoriaMetrics operator,
-        and restores itself from its last hourly backup.
+        `local` as well, and `make-again` makes it again: a backed one
+        from its newest copy, and one under `off` empty. A metrics
+        store's is made again by the VictoriaMetrics operator, and
+        restores itself from its last hourly backup.
 
         So each such claim is replicated, backed up, or moved by its
         owner's procedure before the sitting goes on, or given up by it,
@@ -1114,10 +1123,11 @@ replacement: §3.6, and §3.7 where no member is left.
     that still answers, whole, so that the application is back before the
     drain. Reading 3, taken again, then no longer lists the claim. Where no
     other node of the architecture is there, the same path runs up to its
-    delete, and the application stays at zero and the chain held until the
-    instance is terminated. The chain is enabled again for the recovery
-    below, and once that has ended the database is made again by §3.8's
-    path after a loss, from its hold on. A database whose last segment the
+    delete, and the application stays at zero until the recovery below,
+    whose `make-again` makes the database with the node's claims. The
+    chain is held from that zero until the `terminate` below has ended
+    (§3.8): a merge could otherwise start the application again on a
+    database about to be lost. A database whose last segment the
     archive does not take stops the sitting, and `kub uncordon <node>`
     undoes the cordon.
 
@@ -1415,10 +1425,30 @@ replacement: §3.6, and §3.7 where no member is left.
     `local` on the worker is unmounted when the domain goes. The worker's
     claims of `local` are lost only with the pool disk, and a rebuild of
     the system disk alone loses none of them, a database's instance claim
-    among them. What is lost with the pool disk comes back by §3.8, each
-    backed claim from its newest copy and each database from its own
-    archive, and the objects of those claims still stand meanwhile, since
-    the `Node` does.
+    among them.
+
+    **Where the pool disk is lost, the `Node` goes too**, ahead of the
+    rebuild's first `up`. Its claims are lost with the disk, and while the
+    `Node` stands their objects do as well, each naming a volume that no
+    longer exists. So the disk is read as gone first, on the host, with
+    the worker down:
+
+        virsh -c qemu:///system domstate kluster-worker
+        virsh -c qemu:///system vol-info --pool kluster-fast kluster-worker-pool.raw
+
+    The first does not answer `running`. The second finds no volume, or
+    the pool `fast` it was on is itself lost (physical/homelab-host.md §1).
+    Any other answer is a disk that may still be there, and the `Node`
+    stays. Then:
+
+        kub delete node worker
+
+    The driver deletes the claims of `local` with it, which §3.1's reading
+    of a lost node's claims shows for `worker`. Once the closing readings
+    below have passed and the chain they let run has ended, `make-again`
+    (§3.8) makes each that `apps` declares again, a backed claim from its
+    newest copy and a database from its own archive. A metrics store's
+    comes back without it, as after a lost node (§3.1).
 
     **A lost worker takes no window**, having nothing to hold, and its
     rebuild is run from the checkout, since the deploy chain names no
@@ -1489,7 +1519,9 @@ replacement: §3.6, and §3.7 where no member is left.
         continues a rebuild stopped at that apply before the new disk
         was created;
     -   the refresh of a domain the host no longer defines, which is
-        read from the provider's source.
+        read from the provider's source;
+    -   a lost pool disk: its readings, how it leaves `physical`'s state to
+        be made again, and the `Node` deleted for it.
 
     **The window that replaces the worker's domain.** **Rule: a run that
     replaces the domain on purpose is made with the worker held empty by
@@ -1599,15 +1631,15 @@ replacement: §3.6, and §3.7 where no member is left.
     closes with the pods of the `local-path` claims §3.1's reading 3
     names for the worker still listed too, and, where the pool disk was
     lost, with the pods of its claims of `local`, its databases and their
-    applications: those wait on §3.8 and not on the taint.
+    applications: those wait on `make-again` and not on the taint.
 
-    **What the worker held comes back by hand, §3.8.** §3.1's reading 3,
-    with `<node>` the worker, `worker`, lists its volumes: those of
-    `local` are on the pool disk and are left alone where it was kept, and
-    what follows is for its `local-path` volumes, whose PersistentVolume
-    objects outlive the disk and name the worker still. Each backed
-    claim's source is held before the claim is made again, and until
-    then its mover cannot mount the lost directory and copies nothing.
+    **What the worker held of `local-path` comes back by hand, §3.8.**
+    §3.1's reading 3, with `<node>` the worker, `worker`, lists its
+    volumes. Those of `local` are on the pool disk, and what follows is for
+    its `local-path` volumes, whose PersistentVolume objects outlive the
+    disk and name the worker still. Each backed claim's source is held
+    before the claim is made again, and until then its mover cannot mount
+    the lost directory and copies nothing.
     Each copy a running source takes of the claim made again counts
     toward its class's retention, which is the deadline of the restore
     (§3.8).
@@ -1851,27 +1883,22 @@ replacement: §3.6, and §3.7 where no member is left.
     copies `Direct`, as a claim of `local-path` does, stops the run
     before anything is lost.
 
-    **How far each database's recovery came is read by hand, by §3.8's
-    `fork`**, since a recovery that stopped short reports itself nowhere
-    else. The drill names the databases and asks for the reading at step
-    9, once the chain has converged. It can be made from the moment a
-    database is healthy, and the earlier it is, the less is written
-    after it. Each reading is recorded on the run's issue. §3.8 alone
-    says what the reading means and what follows it.
+    **How far each database's recovery came is read by `make-again`
+    (§3.8)**, since a recovery that stopped short reports itself nowhere
+    else. The drill asks for it at step 9, once the chain has converged.
+    What it says of each database is recorded on the run's issue.
 
     What differs at a rebuild is that nothing waits for the reading. The
     chain starts the application once its database answers, and the new
     `ScheduledBackup` takes a base backup at once, so both can have
     written before the reading is made.
 
-    **The chain is not held while step 9 watches it, and §3.8's hold of
-    the deploy chain starts after that.** The dispatched runs are what
-    makes the databases, so `deploy.yml` is enabled from step 8 on.
-    Where a reading calls for one of §3.8's repairs, the repair waits
-    for the run step 9 watches to end, since both write `apps`'s state,
-    and then holds the chain as §3.8 says. The hold is released, and
-    the run its release dispatches has converged, before the pass
-    readings, which hold `deploy.yml` to be enabled.
+    **The chain is enabled from step 8 on**, since its runs make the
+    databases. `make-again` waits for the run step 9 watches to end, since
+    both write the state of `apps`. Where an answer outlasts the sitting,
+    the chain is held as §3.8 says, and the hold is released, and the run
+    that follows has converged, before the pass readings, which hold
+    `deploy.yml` to be enabled.
 
     **A1 capacity is the risk it takes.** It gives up, by construction,
     the hold of cluster/nodes.md §3.2, never needing more than one
@@ -2306,9 +2333,9 @@ replacement: §3.6, and §3.7 where no member is left.
     and the dispatched one queues behind it. Without the word the step
     stops, and run again it asks again.
 
-    **Each database's recovery is then read**, as above: the drill names
-    the databases and goes on once the operator has read `fork` for
-    each.
+    **Each database's recovery is then read**, as above: the drill asks
+    for `make-again`, and goes on once the operator has recorded what it
+    said.
 
     Step 9's gate is then read on the rebuilt cluster: every node
     `Ready` and none reporting `DiskPressure`, no `kube-proxy`
@@ -2944,348 +2971,247 @@ replacement: §3.6, and §3.7 where no member is left.
         `--s3-versions` and downloaded by its version, which B2 offers
         once a snapshot is past its retention (cluster/storage.md §4).
 
--   **§3.8 A lost claim or database, restored.** Trigger: a node's disk
-    is gone with claims on it: every node's at §3.5, the lost node's at
-    §3.1, the worker's at §3.2; or a claim is to go back to an older
-    copy. Gist: how a claim comes back follows its class
-    (cluster/storage.md §3.1). **A claim of `local` restores itself**
-    once it is made again, and what is left to a person is the making,
-    the reading and the application's judgment. **A claim of
-    `local-path` comes back empty** and is restored by hand from its
-    restic repository: its source held first, its workload stopped, the
-    claim made again where its directory is gone, the newest copy from
-    before the loss that opens restored into it, and its source resumed.
-    **A database starts from its own archive** once its `Cluster` is made
-    again, and what is left to a person is the making, and the reading of
-    how far the recovery came before its application is let back.
-    The commands run from the root of the checkout, with `kub` §3.1's,
-    and `<namespace>`, `<claim>` and `<name>` the census's.
+-   **§3.8 A lost claim or database, restored.** Trigger: something
+    `apps` declares is gone, or is given up: a node with its claims
+    (§3.1), the worker's pool disk (§3.2), one claim, one database; or a
+    claim or a database is to go back to an older copy. Gist: **a person
+    gives up what is lost, by deleting it, and `make-again` makes it again
+    from its copies** (cluster/storage.md §3.3). A claim of `local`
+    restores itself from its restic repository, and a database recovers
+    from its own archive. `make-again` reads how far each recovery came
+    before it lets the application back. A claim of `local-path` is
+    outside it, and is restored by steps 1 to 6 below. The commands run
+    from the root of the checkout, at the forge's `main`, with `kub`
+    §3.1's, and `<namespace>`, `<claim>` and `<name>` the census's.
 
-    **The census is the retention label.** `claim` puts
-    `conventions.RETENTION_LABEL` on the restic source of every claim
-    under a retention class, and `database` on every database's
-    `ScheduledBackup`, so
+    **The census is the retention label**, which every claim's restic
+    source and every database's `ScheduledBackup` carries under a
+    retention class (`conventions.RETENTION_LABEL`):
 
         kub get replicationsource,scheduledbackup -A -l kluster.ucw.phd/retention -L kluster.ucw.phd/retention
         kub get replicationsource -A -l kluster.ucw.phd/retention -o custom-columns=NAMESPACE:.metadata.namespace,NAME:.metadata.name,COPY:.spec.restic.copyMethod
 
-    lists every backed claim's source, named after its claim, and every
-    database's schedule, named after the database, each with its
-    retention class. The second read tells the two kinds of claim apart,
-    a lost one's included: `Clone` is a claim of `local`, and `Direct`
-    one of `local-path`. A move's or a seed's source carries no such
-    label. At §3.5 the listing is read once step 8's chain has applied
-    `apps`. After a node's loss, §3.1's reading 3 for that node names
-    the claims that held data there: a backed claim by its own name, and
-    a database's instance claim as `<name>-1`.
+    A source is named after its claim, and a schedule after its database.
+    The second read tells the two kinds of claim apart, a lost one's
+    included: `Clone` is a claim of `local`, and `Direct` one of
+    `local-path`. At §3.5 the listing is read once step 8's chain has
+    applied `apps`. A database's instance runs from the claim
+    `<name>-1`, which the database operator makes and no row lists.
 
-    **A claim of `local`, made again.** Nothing is held and nothing is
-    stopped: no copy can be taken of a claim that is not bound, and the
-    restore follows the workload's pod, so a workload at zero is not
-    restored. At §3.5, step 8's chain makes every claim, whose restore
-    reads the bucket under the namespace's writer key, open from the
-    controller's first start; only the reading and the judgment below
-    are left.
+    **After a loss**, the section of what was lost has deleted the
+    objects, its replacement is `Ready`, and the chain it dispatched has
+    ended, since both write the state of `apps`. One command is left, and
+    it is the last reading of a rebuild (§3.5) as well:
 
-    -   **The making.** Deleting the claim deletes everything written to
-        it since the copy it will start from, so it is run only on a
-        claim whose data is lost or refused.
+        mise x uv -- uv run make-again
 
-            U=($(mise x uv -- uv run ci-stack apps stack export | mise x -- jq -r --arg n <namespace> --arg c <claim> '.deployment.resources[] | {PersistentVolumeClaim: $c, ReplicationDestination: $c, Job: "\($c)-release"}[.type | split(":") | last] as $name | select($name != null and .outputs.metadata.namespace == $n and .outputs.metadata.name == $name) | .urn'))
-            printf '%s\n' "${U[@]}"
-            pods=$(kub -n <namespace> get pods -o json) && mise x -- jq -r --arg c <claim> '[.items[] | select(any(.spec.volumes[]?; .persistentVolumeClaim.claimName == $c)) | .metadata.name] | (.[]), "\(length) pods"' <<<"$pods"
-            [ ${#U[@]} -eq 3 ] && kub -n <namespace> delete pvc/<claim> replicationdestination/<claim> job/<claim>-release pvc/volsync-src-<claim>-cache pod/<pod> --cascade=foreground --ignore-not-found
+    It previews `apps` with a refresh first, which says what is declared
+    and reads every resource of the stack. It names everything that is gone
+    with the copy it will start from, and for a claim when its source last
+    ran, so what is lost since is on the screen. Then it stops the
+    application of each database that is gone, clears what is left of what
+    is gone, and makes everything in one apply of `apps`. That apply shows
+    its plan and asks.
+    The plan creates what the screen named and changes nothing else, and
+    one that does more is not confirmed. Then it prints the reading of each
+    database, and for each claim when it was made and the line of the copy
+    it came from, `restoring snapshot <id> of [<path>] at <time> by
+    <user>@<host> to .`, or that it `came back EMPTY`, its repository
+    holding no copy. Where the source had run before the claim was made,
+    an empty one is left as unfinished and goes on the issue: either each
+    run found the claim empty, or its copies are no longer in the
+    repository.
 
-        `U` is read first: the claim, its destination and its release
-        Job, and the delete runs only once it lists those three. It names
-        each pod the second read lists, one `pod/<pod>` for each and none
-        where it ends in `0 pods`, since the claim goes once no running
-        pod mounts it; the pod the workload makes in its place waits
-        `Pending`, and keeps no claim. The source's restic cache goes
-        with the claim, since it is bound to the claim's old node, and
-        VolSync makes it again at the source's next run.
+    It deletes nothing that holds data, waits with no deadline, and prints
+    what it waits for. **It is stopped and run again at any time**, in the
+    middle of its apply as well. An apply that ends part way, by a create
+    the cluster refuses, a `^C` or a kill, can leave the state without what
+    it had not made, or without the last thing it made. The run again reads
+    what is declared from the program, so it names both and goes on: it
+    makes the first, and has the apply take the second over as it stands. A
+    `pulumi` that was killed leaves the lock on the state as well, which the
+    next apply refuses by name and `mise x uv -- uv run ci-stack apps
+    cancel` clears. That apply then warns of a pending operation, which is
+    the create that was cut off.
 
-        **The delete returns only once nothing of this making can fill
-        the next one** (cluster/storage.md §3.1), so what follows waits
-        for it. `--cascade=foreground` keeps the claim until its
-        destination and its release Job are gone, and the delete names
-        those two as well, for a claim the driver has already deleted
-        with its `Node`. Then:
+    It refuses before it changes anything where the state holds a claim, a
+    restore or a database under another resource name than `apps` declares
+    it by, and prints both. That is a rename that is merged and not
+    deployed, and has no alias: the next deploy would delete the object by
+    its old name after the command had made it or taken it over. A merge
+    gives the resource an alias to the name the state holds
+    (`pulumi.Alias`), and the command is run again.
 
-            [ ${#U[@]} -eq 3 ] && mise x uv -- uv run ci-stack apps refresh "${U[@]/#/--target=}"
-            [ ${#U[@]} -eq 3 ] && mise x -- gh workflow run deploy.yml --repo Aetf/kluster
+    It ends 0 when everything declared stands and every database is read as
+    whole or kept. It ends 1 where anything is left, with a line
+    `UNFINISHED` for each. **A claim that stands is not checked for its
+    volume**: one whose disk is lost reads `Bound` as before, so a lost
+    disk is §3.2's, and what it held is given up there first.
 
-        The refresh, confirmed at `pulumi`'s prompt, drops the three from
-        `apps`'s state, and the chain's `up-apps` makes them again. Where
-        the chain is held for a database ("The hold", below), the last line
-        is left out, and the run its release dispatches makes them.
-    -   **The reading**, once the dispatched run's `up-apps` has ended:
-        that job makes the claim, and before it there is nothing here to
-        read. It waits for the workload for ten minutes and ends non-zero
-        where the restore takes longer, with nothing to undo
-        (cluster/storage.md §3.1). The commands follow the order the
-        restore runs in.
+    A claim of `local-path` that is gone is named too, and comes back by
+    steps 1 to 6 below. One whose directory is lost while the claim itself
+    still stands is not named: §3.1's reading 3 finds those of a lost
+    node. **Where its application has a database as well, steps 1 to 5
+    come first**, and `make-again` takes the place of step 6's scale: it
+    gives each application of a database's namespace its count back, which
+    would otherwise start this one on an empty claim. A claim of `local`
+    that nothing mounts, its workload being at zero for another reason, is
+    made and not filled, and is named as unfinished.
 
-            kub -n <namespace> wait --for=jsonpath='{.status.phase}'=Bound pvc/<claim> --timeout=9m
-            kub -n <namespace> get replicationdestination <claim> -o jsonpath='{.status.latestMoverStatus.logs}'
-            kub -n <namespace> wait --for=condition=Complete job/<claim>-release --timeout=9m
-            kub -n <namespace> get volumesnapshot
+    **What it says of a database, and what to do:**
 
-        A `wait` that runs out is taken again, since a restore takes as
-        long as its copy is large, and §12.2 reads where a claim that
-        stays `Pending` stands. The log is read once the claim is
-        bound. It holds restic's line
-        `restoring snapshot <id> of [<path>] at <time> by <user>@<host> to .`,
-        which names the copy the claim started from, for as long as the
-        claim stands. `No eligible snapshots found` is a claim that
-        bound empty: its repository holds no copy, or none that its
-        `restore_as_of` names. The last command reads no snapshot, the
-        image deleted.
-    -   **The judgment** is the application's, as in step 6: the
-        workload starts by itself once the claim is bound, and its log
-        says whether its engine opened the store. A refusal is answered
-        by a merge that gives the claim's `backed` a
-        `restore_as_of=AsOf(<time>, previous=1)`
-        (declarative/workloads.md §2), with `<time>` the one on the
-        refused copy's line, and by the making again. Each further
-        refusal raises `previous` by one and leaves the time as it is.
-        Between the two the claim is bound, and its source copies it on
-        its class's schedule, so the deadline below runs. A making that
-        reads `No eligible snapshots found` has passed the oldest copy,
-        and the claim is bound empty. The merge after the judgment
-        drops `restore_as_of`, which changes nothing on the bound claim.
+    | What it says | What that means | What to do |
+    | --- | --- | --- |
+    | it is whole | The recovery reached the end of the archive, or the archive holds nothing from before it to compare | Nothing: the application has its count, and a base backup is taken |
+    | it stopped `SHORT` | The recovery, or one before it, left a timeline ahead of its end, or did not follow it | The question below. The application stays at zero |
+    | it is `BEHIND` its archive | The archive holds WAL the database never wrote, and what it archives collides with that | "An archive ahead of its database", at once |
+    | no reading | A query or a listing failed, and the line says which | The command again, once what failed answers |
+    | its recovery gave up | The recovery's Job has spent its tries | "A recovery that gave up" |
+    | it waits for it to recover and answer, and the phase it reads does not move | Its pod does not start, or its recovery is long | The events of its pod, `kub -n <namespace> describe pod -l cnpg.io/cluster=<name>`. `failed to find LV` is a lost volume: §3.2 where the node's disk is lost, else the database is given up by its delete, `kub -n <namespace> delete cluster <name> --cascade=foreground`, and the command run again |
+    | it is not made again | It starts from another origin, it has no completed base backup, its archive is not read, or a workload that `apps` does not declare runs beside it | For the first two, "A database of another origin". For an archive that is not read, the command again. For the workload, `kub -n <namespace> scale` to zero and the command again |
+    | nothing, and a later deploy of `apps` fails with `conflict with "pulumi-kubernetes-…"` | Two runs in a row were killed in their apply, and each wrote the object under a field manager of its own. A claim can have this as well. Until that is put right, a field that `apps` drops stays on the object, and nothing says so | The command below, and then the deploy again |
 
-    **A database, made again**, is its `Cluster` deleted on the cluster
-    and made again by a refreshed apply, which starts it from its own
-    archive and has it archive on to the same path (cluster/storage.md
-    §5). No declaration changes, and no run of the deploy chain makes it,
-    since the chain refreshes nothing (cluster/storage.md §3.3). What
-    follows, down to "Done on", is the whole path after a loss, in order.
-    Each other case stands after it, under the name a reading gives.
+    It takes the other manager's entry out of the object and changes
+    nothing else of it. `<manager>` is the one the error names after
+    `conflict with`, and where it names several, each is taken out:
 
-    -   **What it shows**, which says whether this path is the one:
+        kub -n <namespace> get <kind> <name> -o json --show-managed-fields | mise x -- jq '.metadata.managedFields |= map(select(.manager != "<manager>"))' | kub -n <namespace> replace -f -
 
-            kub -n <namespace> get cluster <name> -o jsonpath='{.status.phase}: {.status.phaseReason}{"\n"}'
-            kub -n <namespace> get pvc,pod
+    What was written after the last archived segment is lost in every
+    case: the operator has PostgreSQL close a segment within five minutes
+    of a write (`archive_timeout`). An application that already runs is
+    never stopped for what the reading says. After a rebuild every
+    application runs already, and what it has written since is its owner's
+    to judge.
 
-        | The reading | What happened | Where it goes |
-        | --- | --- | --- |
-        | `Cluster is unrecoverable and needs manual intervention`, because `no PersistentVolumeClaims (PVCs) exist` | its node was lost (§3.1), and the claim `<name>-1` with the `Node` | this path |
-        | the claim `<name>-1` stands, and its pod does not start: its events name `failed to find LV` | the worker's pool disk was lost (§3.2), which keeps the `Node` and so the claim | this path |
-        | the same `Cluster is unrecoverable`, because `Instance creation failed for the following jobs` | its recovery failed | "A recovery that gave up" |
-        | the database answers | it is to go to another node or class | "A database that still answers" |
+    **Where an answer outlasts the sitting, the chain is held.** A merge
+    that changes a stopped workload starts it at its count:
 
-        A rebuild of the whole cluster (§3.5) makes every `Cluster` by its
-        chain, which starts its application and takes a base backup of it
-        as well. What is left is the setup, "The two readings" and "How far
-        it came", and `t|t` there ends it, unless the chain is held by then
-        for a repair, which "Its application back" and "The release" end.
+        mise x -- gh workflow disable deploy.yml --repo Aetf/kluster
 
-    -   **The setup**, with `<database>` the database's own name in
-        PostgreSQL, which is its owner's too, and `<table>` the drill's
-        table, both printed by the last line. It is taken again for each
-        database:
+    `gh workflow enable` with the same arguments ends the hold as soon as
+    the answer is carried out, whatever it is, and `mise x -- gh workflow
+    run deploy.yml --repo Aetf/kluster` then applies what merged
+    meanwhile. A chain left disabled applies no merge, and nothing reports
+    it.
 
-            short= over=
-            db() { kub -n <namespace> exec <name>-1 -c postgres -- psql -U postgres -d "$1" -AtXc "$2"; }
-            archive() (
-                eval "$(mise x uv -- uv run python -c 'import shlex; from kluster import conventions; from kluster.lib import bucket; print("\n".join(f"export {k}={shlex.quote(v)}" for k, v in bucket.remote(conventions.B2_ACCOUNT).items()))')"
-                store=$(kub -n <namespace> get objectstore <name>-backup -o jsonpath='{.spec.configuration.destinationPath}') && key=$(kub -n <namespace> get secret <name>-backup -o json) || exit
-                export RCLONE_CONFIG_BUCKET_ACCESS_KEY_ID="$(mise x -- jq -r '.data.AWS_ACCESS_KEY_ID | @base64d' <<<"$key")"
-                export RCLONE_CONFIG_BUCKET_SECRET_ACCESS_KEY="$(mise x -- jq -r '.data.AWS_SECRET_ACCESS_KEY | @base64d' <<<"$key")"
-                for a; do
-                    case $a in (@*) a="bucket:${store#s3://}/<name>/${a#@}" ;; esac
-                    set -- "$@" "$a"; shift
-                done
-                mise x -- rclone "$@"
-            )
-            fork() (
-                t=$(db postgres 'select substr(pg_walfile_name(pg_current_wal_lsn()), 1, 8)') && [ ${#t} -eq 8 ] || { echo 'no reading: the timeline'; exit 1; }
-                line=$(kub -n <namespace> exec <name>-1 -c postgres -- tail -n 1 "/var/lib/postgresql/data/pgdata/pg_wal/$t.history") || { echo "no reading: $t.history"; exit 1; }
-                names=$(archive lsf -R --files-only --fast-list @wals/) || { echo 'no reading: the archive'; exit 1; }
-                now=$(db postgres 'select pg_walfile_name(pg_current_wal_lsn() + 1) /* at a segment start, PostgreSQL 15 names the one before */') && [ ${#now} -eq 24 ] || { echo 'no reading: the WAL position'; exit 1; }
-                ahead=$(awk -F/ -v now="$now" '{ n = $NF; sub(/\.[a-z0-9]+$/, "", n) } (length(n) == 24 && n >= now) || (length(n) == 8 || n ~ /\.history$/) && substr(n, 1, 8) > substr(now, 1, 8)' <<<"$names")
-                made=$(kub -n <namespace> get cluster <name> -o jsonpath='{.metadata.creationTimestamp}') && [ -n "$made" ] || { echo 'no reading: when the database was made'; exit 1; }
-                was=$(archive lsf -R --files-only --s3-version-at "$made" --include "$t*" @wals/) || echo 'not read: the archive as it stood at the making'
-                ahead=$(printf '%s\n' "$ahead" "$was" | grep . | sort -u)
-                [ -z "$ahead" ] || { printf 'the archive is ahead of timeline %s, which writes %s:\n%s\n' "$t" "$now" "$ahead"; exit 1; }
-                read -r newest last <<<"$(awk -F/ -v t="$t" '{ n = $NF; sub(/\.[a-z0-9]+$/, "", n); l = substr(n, 1, 8) } l < t { if (l > newest) newest = l; if (length(n) == 24 && n ~ /^[0-9A-F]+$/ && n > last) last = n } END { print newest, last }' <<<"$names")"
-                [ ${#last} -eq 24 ] || { echo "no reading: no segment of a timeline before $t"; exit 1; }
-                echo "timeline $t left $line"
-                echo "the archive before it: newest timeline $newest, last segment $last"
-                read -r left at rest <<<"$line"
-                start="'${last:8:8}/${last:22:2}000000'::pg_lsn"
-                db postgres "select $left = $((16#$newest)), '$at'::pg_lsn > $start and '$at'::pg_lsn <= $start + 16777216"
-            )
-            backup() {
-                b="<name>-$(date -u +%Y%m%d%H%M%S)"
-                kub -n <namespace> get scheduledbackup <name> -o json | mise x -- jq --arg b "$b" '{apiVersion, kind: "Backup", metadata: {name: $b, namespace: .metadata.namespace}, spec: (.spec | {cluster, method, pluginConfiguration})}' | kub apply -f - &&
-                    kub -n <namespace> wait --for=jsonpath='{.status.phase}'=completed "backup/$b" --timeout=9m
-            }
-            kub -n <namespace> get cronjob <name>-restore-drill -o jsonpath='{range .spec.jobTemplate.spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' | grep -E '^(DATABASE|TABLE)='
+    **A claim whose application refuses its copy.** The judgment of a
+    restored claim is the application's: it starts by itself once the
+    claim is bound, and its log says whether its engine opened the store.
+    A refusal is answered by a merge that gives the claim's `backed` a
+    `restore_as_of=AsOf(<time>, previous=1)` (declarative/workloads.md
+    §2), with `<time>` the one on the refused copy's line. Once its chain
+    has ended, the claim is made again, which deletes everything written
+    to it since:
 
-        `archive` runs the pinned `rclone`, with `@<path>` for a path in
-        the database's archive, under the namespace's writer key, which
-        stays in the subshell's environment. That key lists, reads,
-        writes and hides, and deletes nothing (cluster/storage.md §4).
+        kub -n <namespace> delete pvc <claim> --wait=false
+        mise x uv -- uv run make-again
 
-    -   **The hold**, one for every database the node held, once a node of
-        their architecture is `Ready` and the chain §3.1, §3.2 or §3.5
-        dispatched has ended. A run of the chain would give an application
-        its count back before its database has been read, and would take
-        the lock on the state of `apps`. So the chain is held until "The
-        release", and whatever else ends the sitting runs that first: a
-        chain left disabled applies no merge, and nothing reports it. Then
-        every application stops:
+    Each further refusal raises `previous` by one and leaves the time as
+    it is. Between the two the claim is bound, and its source copies it on
+    its class's schedule, so the deadline below runs. A making that came
+    back empty has passed the oldest copy. The merge after the judgment
+    drops `restore_as_of`, which changes nothing on the bound claim. The
+    same two commands take a claim back to an older copy, behind the merge
+    that names it, and make a claim again on another node, from its newest
+    copy. §12.2 reads where a claim that stays `Pending` stands.
 
-            mise x -- gh workflow disable deploy.yml --repo Aetf/kluster
-            mise x -- gh api repos/Aetf/kluster/actions/workflows/deploy.yml --jq .state
-            mise x -- gh run list --workflow deploy.yml --repo Aetf/kluster --limit 5
-            kub -n <namespace> get deployment,statefulset
-            kub -n <namespace> scale <kind>/<workload> --replicas=0
+    **Has anything written to the database since the short recovery began
+    its timeline that is worth keeping?** After a loss nothing has, the
+    application being at zero since before. After a rebuild it has, and
+    its owner judges. The screen names the newest timeline that began
+    short. A database kept before reads `SHORT` again on each run, until
+    its archive's retention has removed the end that was left behind, and
+    the answer is yes for the timeline it was kept on. Of any later
+    timeline the question is asked anew: that recovery stopped short as
+    well, of the history that was kept.
 
-        The state reads `disabled_manually`, which can take a few seconds,
-        and every run listed is `completed`. The last two are for each
-        database's namespace. Each workload listed is the application's,
-        the instance being a bare pod: the count of each is written down,
-        and each is scaled to zero.
+    -   **No**: the recovery is taken back. Everything the archive held is
+        still in it, on the timeline that was left, but every later
+        recovery follows the short one for as long as the archive lists
+        it. `<timeline>` is the one the screen prints, with these lines
+        filled in:
 
-        **The node's other claims are made again under the same hold**, as
-        far as it goes: a backed claim of `local` by its making above, one
-        of `local-path` by steps 1 to 3 below, and one under `off` by steps
-        2 and 3. Each ends in a dispatch of the chain, which GitHub refuses
-        while the workflow is disabled, so that line is left out. Its
-        refresh has dropped the claim from state by then, and the one run
-        "The release" dispatches makes every such claim. A workload step 2
-        stops for a claim under `off` gets its count back after that run. An
-        application that mounts a claim of `local-path` beside its database
-        stays at zero until step 6: it would otherwise write into the claim
-        while that is empty.
+            kub -n <namespace> delete cluster <name> --cascade=foreground
+            mise x uv -- uv run backup-bucket hide <namespace> --database <name> --timeline <timeline>
+            mise x uv -- uv run make-again
 
-    Then, for each database in turn, from here to "Its application back":
+        The screen leaves them out where the archive holds no completed
+        base backup from before the timeline. What the recovery lacks is
+        then lost, and the database is kept as it is.
 
-    -   **The two readings**, of where the database starts from:
+        `backup-bucket hide --timeline` shows that timeline and every later
+        one, each with its base backups, its names and its segments, and
+        asks once. Below them stand the base backup the next recovery
+        starts from and the newest timeline left. **A short timeline
+        begins before the last segment of the newest timeline left. Where
+        it does not, the answer is `no`**, but for two cases: the screen
+        said that a timeline `was not followed`, or a run cut off has
+        hidden some of its first segments already. Cut off part way, it is
+        run again with the same arguments; where it then says that the
+        archive lists nothing of the timeline, the hide is complete. What
+        it takes stays stored for `BACKUP_VERSION_RETENTION_DAYS`. Where it
+        refuses, the `Cluster` stays deleted, and what it printed goes on
+        the issue, which is a `blocker`. A `make-again` run ahead of the
+        hide costs one recovery, which follows the short timeline and is
+        read as short.
 
-            kub -n <namespace> get cluster <name> -o jsonpath='{.spec.bootstrap.recovery.source} {.spec.externalClusters[*].plugin.parameters.serverName}{"\n"}'
-            kub -n <namespace> get objectstore <name>-backup -o jsonpath='{.status.serverRecoveryWindow}{"\n"}'
+        The store can fail a second recovery as it did the first, so the
+        last line can read `SHORT` again.
+    -   **Yes**: the database is kept as it is, on the timeline the screen
+        prints, and a later one that is short holds the application again.
+        A timeline the database has not reached is refused.
 
-        The second holds, under `<name>`, a `lastSuccessfulBackupTime`:
-        the archive has a base backup to start from. The first prints
-        `backup <name>`, its own archive. Any other line: "A database of
-        another origin".
+            mise x uv -- uv run make-again --keep <namespace>/<name>@<timeline>
 
-    -   **The making**, the URN read first:
+        What it lacks is read beside it, under "An older point of a
+        database", from the base backup and to the timeline the screen
+        names, and is brought over by hand or given up, as the
+        application's owner judges. That can be done until the archive's
+        retention removes the base backups from before the fork, so the
+        issue is a `blocker`.
 
-            U=($(mise x uv -- uv run ci-stack apps stack export | mise x -- jq -r --arg n <namespace> --arg c <name> '.deployment.resources[] | select((.type | split(":") | last) == "Cluster" and .outputs.metadata.namespace == $n and .outputs.metadata.name == $c) | .urn'))
-            printf '%s\n' "${U[@]}"
-            [ ${#U[@]} -eq 1 ] && kub -n <namespace> delete cluster <name> --cascade=foreground
-            kub -n <namespace> wait --for=delete pvc/<name>-1 pod/<name>-1 --timeout=5m
-            [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack apps up --refresh "${U[@]/#/--target=}"
+    **A recovery that gave up** is not lost: the Job
+    `<name>-1-full-recovery` has spent its tries, over about ten minutes
+    where the cause fails at once, and about forty where the store does
+    not answer, and nothing starts another. `make-again` prints the end of
+    its log, which says why. A key the store refuses, or a Secret that is
+    not there, is §9.1 step 5's. For any other, the cause is put right,
+    and the failed Job deleted, which has the operator make it again:
 
-        The delete takes the claim, the pod, and the Services and Secrets
-        the operator made, and leaves the archive, its `ObjectStore` and
-        the schedule. The `up` runs once the `wait` has ended without an
-        error, since a claim that still stands would be taken over as it
-        is. Its refresh drops the `Cluster` from state, protected or not,
-        and its preview plans that one create; any other plan is not
-        confirmed. The target keeps the refresh from reading the zeros of
-        the application's workloads into state.
+        kub -n <namespace> delete job <name>-1-full-recovery
+        mise x uv -- uv run make-again
 
-            kub -n <namespace> wait --for=condition=Ready cluster/<name> --timeout=9m
-            kub -n <namespace> logs job/<name>-1-full-recovery --all-containers --tail=50
+    **A database of another origin** is left alone by the command, since
+    making it again would not bring its own data back. Where its archive
+    holds a completed base backup, a merge first gives the database that
+    archive as its origin (declarative/workloads.md §4), and `make-again`
+    runs from a checkout at that merge, once its chain has ended. Where it
+    holds none, there is nothing of its own to recover, and the database
+    lands again as it first did (cluster/storage.md §5).
 
-        A `wait` that runs out is taken again while the recovery's Job
-        runs, whose log the last command reads until the operator removes
-        the Job. Where the Job has failed, the phase says so ("What it
-        shows").
+    **A database that still answers** is made again to take it off a node
+    that is to go, or to a claim of another class. Deleting the `Cluster`
+    deletes everything the archive has not taken, so each of these passes
+    first:
 
-    -   **How far it came**, before the application is let back. A WAL
-        file the store does not answer for ends a recovery as the
-        archive's end does, and the database comes up healthy and
-        archiving with less than its archive holds (cluster/storage.md
-        §5). Nothing but this says so:
+        db() { kub -n <namespace> exec <name>-1 -c postgres -- psql -U postgres -d postgres -AtXc "$1"; }
+        kub -n <namespace> get cluster <name> -o jsonpath='{.spec.bootstrap.recovery.source} {.spec.externalClusters[*].plugin.parameters.serverName}{"\n"}'
+        kub -n <namespace> get objectstore <name>-backup -o jsonpath='{.status.serverRecoveryWindow}{"\n"}'
+        kub -n <namespace> get deployment,statefulset
+        kub -n <namespace> scale <kind>/<workload> --replicas=0
+        db "select count(*) from pg_stat_activity where usename = '<database>' and backend_type = 'client backend'"
+        db "select pg_create_restore_point('made-again')"; W=$(db 'select pg_walfile_name(pg_switch_wal())'); echo "$W"
+        [ ${#W} -eq 24 ] && db "select last_archived_wal collate \"C\" >= '$W', last_archived_wal from pg_stat_archiver"
 
-            fork
-            db '<database>' 'select count(*) from "<table>"'
-
-        The last line of `fork` says what is next:
-
-        -   **`t|t`**: the recovery is whole. It left the newest timeline
-            the archive has, inside its last segment or at that segment's
-            end. Its application back follows.
-        -   two letters with an `f` among them, a recovery that stopped
-            short, or names under `the archive is ahead`: "Before a
-            repair".
-        -   anything else is no reading, and it is taken again.
-
-        Where `not read: the archive as it stood at the making` stands
-        ahead of a verdict, `fork` is run again. A `t|t` that keeps that
-        line has not ruled out "An archive ahead of its database". It goes
-        on as `t|t`, with the line on the issue.
-
-        The count is not zero, unless the application had written nothing.
-        What was written after the last archived segment is lost: the
-        operator has PostgreSQL close a segment within five minutes of a
-        write (`archive_timeout`).
-
-    -   **Its application back**, each workload at its count, but for one
-        that waits for step 6:
-
-            kub -n <namespace> scale <kind>/<workload> --replicas=<count>
-            backup
-
-        `backup` takes a base backup on the new timeline and ends in
-        `condition met`. A wait that runs out is taken again alone, with
-        `kub -n <namespace> wait --for=jsonpath='{.status.phase}'=completed
-        "backup/$b" --timeout=9m`, since a second `backup` would ask for
-        another. Until one has completed, the next recovery starts from
-        before the fork again and can miss the new timeline, which `fork`
-        does not see in every case. The application starts anew and so
-        reads the password the recovery drew into the Secret `<name>-app`.
-
-    -   **The release**, one, after the last database:
-
-            mise x -- gh workflow enable deploy.yml --repo Aetf/kluster
-            mise x -- gh api repos/Aetf/kluster/actions/workflows/deploy.yml --jq .state
-            mise x -- gh workflow run deploy.yml --repo Aetf/kluster
-
-        The state reads `active`, again within a few seconds. The
-        dispatched run applies what merged during the hold and makes the
-        node's other claims, whose readings above and steps 4 to 6 below
-        follow. A pod that mounts one waits for it, so `rollout status`,
-        as in step 6 below, is read for each application once that run has
-        ended.
-
-    **Done on 2026-12-19** (`kluster-ops#1203`) for splitpro's database,
-    which still answered, to cross to `local`: the base backup, the closed
-    segment, the delete, the apply of the one resource and the reading of
-    the fork, by a script of its own and not by the commands above. The
-    application was away for 296 s, 132 s of them the recovery's Job.
-
-    **A database of another origin** starts from somewhere else whenever it
-    is made, and `fork` says nothing about it. Where its archive holds a
-    base backup, a merge first gives the database its own archive as its
-    origin (declarative/workloads.md §4), and "The making" runs from a
-    checkout at that merge. At a rebuild, "The hold" comes ahead of that
-    making, and what the application has written since is taken out first
-    where it is worth keeping, by the dump of "Before a repair". Where the
-    archive holds none, there is nothing of its own to recover, and the
-    database lands again as it first did (cluster/storage.md §5).
-
-    **A database that still answers** is made again by the same path, to
-    take it off a node that is to go or to a claim of another class.
-    Deleting the `Cluster` deletes everything the archive has not taken,
-    so after "The two readings" these pass as well, and only then the
-    delete:
-
-        db postgres "select count(*) from pg_stat_activity where usename = '<database>' and backend_type = 'client backend'"
-        db '<database>' 'select count(*) from "<table>"'
-        db postgres "select pg_create_restore_point('made-again')"; W=$(db postgres 'select pg_walfile_name(pg_switch_wal())'); echo "$W"
-        [ ${#W} -eq 24 ] && db postgres "select last_archived_wal collate \"C\" >= '$W', last_archived_wal from pg_stat_archiver"
-
-    -   The first prints `0`: the application holds no connection. A read
-        that prints no count is no reading.
-    -   The second is written down, and "How far it came" prints it again.
+    -   The first read prints `backup <name>`, its own archive, and the
+        second holds a `lastSuccessfulBackupTime` under `<name>`. Any other
+        line is "A database of another origin", and nothing is deleted.
+    -   Each workload listed is scaled to zero, the instance being a bare
+        pod; `make-again` gives the counts back. `<database>` is the
+        application's role in PostgreSQL, the database's own name. Its
+        count of connections prints `0`, and a read that prints no count is
+        no reading.
     -   The last prints `t`, taken again until it does: the archive holds
         the segment the switch closed, and so everything written before
         it. The restore point gives the switch something to close. An idle
@@ -3294,189 +3220,41 @@ replacement: §3.6, and §3.7 where no member is left.
 
     Where the last cannot be had, "The volume kept" comes before the
     delete. A volume on a node that is to go is none to keep, so there the
-    archiving is repaired first.
+    archiving is repaired first. Then:
 
-    **A recovery that gave up** is not lost: the Job
-    `<name>-1-full-recovery` has spent its tries, over about ten minutes
-    where the cause fails at once, and about forty where the store does
-    not answer, and nothing starts another. The log of its pods says
-    why. A key the store refuses, or a Secret that is not there, is §9.1
-    step 5's. `no target backup found` is an archive with no completed
-    base backup, which no retry mends: the database then needs another
-    origin, declared by a merge (cluster/storage.md §5). For any other,
-    the cause is put right, and the failed Job deleted:
+        kub -n <namespace> delete cluster <name> --cascade=foreground
+        mise x uv -- uv run make-again
 
-        kub -n <namespace> delete job <name>-1-full-recovery
-
-    The operator makes the Job again, and the path goes on from the `wait`
-    under "The making".
-
-    **Before a repair**, the verdict is read once more and the question
-    below is answered, since each repair deletes the `Cluster` and all that
-    was written to it since it was made. Where a rebuild's chain has
-    started the application, "The hold" comes first; it deletes nothing.
-
-        verdict=$(fork); echo "$verdict"
-        short=$(awk '/^timeline / { t = $2 } /^[tf]\|[tf]$/ && !/^t\|t$/ { print t }' <<<"$verdict")
-        over=$(awk '/^the archive is ahead of timeline / { sub(/,$/, "", $7); print $7 }' <<<"$verdict")
-        made=$(kub -n <namespace> get cluster <name> -o jsonpath='{.metadata.creationTimestamp}')
-        echo "short ${short:-none}, ahead ${over:-none}, made ${made:-unread}"
-
-    The last line names one timeline, after `short` or after `ahead`, and a
-    time. It goes on the issue before anything is deleted. **Has anything
-    written to the database since that time that is worth keeping?** After a
-    loss nothing has, the application being at zero since before. After a
-    rebuild the application has, and its owner judges whether that is worth
-    keeping.
-
-    -   **No**: "A recovery that stopped short" for a timeline after
-        `short`, "An archive ahead of its database" for one after `ahead`.
-    -   **Yes, after `short`**: "A short timeline that is kept". Nothing is
-        deleted or hidden.
-    -   **Yes, after `ahead`**: the database cannot stay, since it archives
-        over the history it lacks. What it holds is taken out of it, and
-        the file is read back, before that repair begins:
-
-            kub -n <namespace> exec <name>-1 -c postgres -- pg_dump -U postgres -Fc -d <database> > .claude/<name>.dump
-            kub -n <namespace> exec -i <name>-1 -c postgres -- pg_restore --list < .claude/<name>.dump | grep 'TABLE DATA'
-
-        The list names the application's tables. What is worth keeping is
-        brought over by hand once the database has been made again. The
-        file is the application's data, and is removed once the database has
-        been read whole.
-
-    The repair of an archive ahead of its database uses these, defined now:
-
-        gone() {
-            stands=$(kub -n <namespace> get cluster <name> --ignore-not-found -o name) || { echo 'no reading: the cluster'; return 1; }
-            [ -z "$stands" ] || { echo "refused: $stands stands, and archives on"; return 1; }
-        }
-        bases() (
-            infos=$(archive lsf -R --files-only --fast-list --include '*/backup.info' @base/) || exit 1
-            while read -r B; do
-                [[ "$B" =~ ^[0-9]{8}T[0-9]{6}/backup.info$ ]] || continue
-                info=$(archive cat "@base/$B" </dev/null) || exit 1
-                of=$(awk -F= '$1 == "status" { s = $2 } $1 == "timeline" { t = $2 } END { if (s == "DONE") print t }' <<<"$info")
-                [ -n "$of" ] || continue
-                [ "$of" -ge $((16#$1)) ] || exit 0
-                echo "${B%/*}"
-            done <<<"$(sort -r <<<"$infos")"
-            exit 1
-        )
-        drop() {
-            while read -r B; do
-                [ -z "$B" ] || { archive delete --fast-list "@base/$B/" </dev/null && echo "base backup $B hidden"; } || return 1
-            done <<<"$1"
-        }
-
-    `bases <timeline>` reads the archive's base backups from the newest
-    down and prints those on that timeline or a later one. It fails where
-    none from before it is left to recover from, or where one cannot be
-    read. Where either repair refuses, the `Cluster` stays deleted, what it
-    printed goes on the issue, which is a `blocker`, and "The release" is
-    run.
-
-    **A recovery that stopped short** is taken back, where nothing written
-    to the database since it was made is worth keeping. Everything the
-    archive held is still in it, on the timeline that was left. But every
-    later recovery follows the short one, for as long as the archive lists
-    it, and one that starts from a base backup on it can do nothing else.
-    So the `Cluster` goes, and then the timeline `short` names:
-
-        U=($(mise x uv -- uv run ci-stack apps stack export | mise x -- jq -r --arg n <namespace> --arg c <name> '.deployment.resources[] | select((.type | split(":") | last) == "Cluster" and .outputs.metadata.namespace == $n and .outputs.metadata.name == $c) | .urn'))
-        [ ${#U[@]} -eq 1 ] && kub -n <namespace> delete cluster <name> --cascade=foreground
-        kub -n <namespace> wait --for=delete pvc/<name>-1 pod/<name>-1 --timeout=5m && mise x uv -- uv run backup-bucket hide <namespace> --database <name> --timeline "$short"
-
-    Once that has ended in `hid timeline(s)`, the database is made again:
-
-        [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack apps up --refresh "${U[@]/#/--target=}"
-
-    `backup-bucket hide --timeline` shows the timeline and every later
-    one, each with its base backups, its count of names, the times of
-    the first and the last, and its segments. Below them stand the base
-    backup the next recovery starts from and the newest timeline left,
-    with its names and its segments. It asks once. **A short timeline
-    begins before the last segment of the newest timeline left. Where
-    it does not, nothing is short, and the answer is `no`**, but for
-    two cases: `fork` printed that it left an older timeline than the
-    newest, or a run cut off has hidden some of its first segments
-    already.
-
-    The command refuses while the `Cluster` stands, where the archive
-    lists nothing of the timeline, and where no completed base backup
-    from before it is left. Cut off part way, it is run again with the
-    same arguments. Where a run again says that the archive lists
-    nothing of the timeline it had begun to hide, the hide is complete,
-    and only the `up` is left. What it takes is hidden rather than
-    deleted, and stays stored for `BACKUP_VERSION_RETENTION_DAYS`.
-
-    The preview of the `up` is read as under "The making". After it,
-    "How far it came" is read again, since the store can fail a second
-    recovery as it did the first.
-
-    **A short timeline that is kept**: the database goes on as it is, and
-    "Its application back" follows at once, with its `backup`. What the
-    database lacks is read beside it, under "An older point of a database",
-    from that timeline, and is brought over by hand or given up, as the
-    application's owner judges. That can be done until the archive's
-    retention removes the base backups from before the fork, so the issue
-    is a `blocker`.
-
-    **An archive ahead of its database** is a recovery that did not see
-    the archive's newest timeline, took its number again, and archives its
-    own segments over that timeline's. The names `fork` prints are what the
-    archive holds past the database's position, and what it held under the
-    same number when the database was made. Hiding the number would hide
-    both histories, so what was written over is put back instead, from the
-    older versions the bucket keeps for `BACKUP_VERSION_RETENTION_DAYS`.
-    "The making" runs from its first line to its `wait` at once, so that
-    the database archives over nothing more. Then `putback`, and then its
-    `up`:
-
-        putback() (
-            gone || exit 1
-            [[ "$over" =~ ^[0-9A-F]{8}$ && "$made" =~ ^[0-9]{4}-.*Z$ ]] || { echo "refused: the timeline is ${over:-not read}, made ${made:-not read}"; exit 1; }
-            on=$(bases "$over") || { echo "refused: no base backup from before timeline $over is left, or one was not read"; exit 1; }
-            was=$(mktemp -d ".claude/<name>-wals.XXXXXX") && archive copy --s3-version-at "$made" --include "$over*" @wals/ "$was" || { echo 'no reading: the older versions'; exit 1; }
-            [ -n "$(find "$was" -name "$over.history*")" ] || { echo "refused: no history of timeline $over from before $made"; exit 1; }
-            archive sync --include "$over*" "$was" @wals/ && archive check --include "$over*" "$was" @wals/ && drop "$on" || { echo 'not put back: run it again'; exit 1; }
-            echo "$(find "$was" -type f | wc -l) names of timeline $over put back from $was"
-        )
-        putback
-
-    It reads the timeline as it stood when the `Cluster` was made and makes
-    it that again, so a segment only the false one wrote is hidden. It
-    hides every base backup taken on the false one as well: a recovery
-    starts from the newest, and from one of those it cannot reach the
-    history put back. It ends in the count of names put back, which is
-    never zero, after a `check` that found `0 differences`. After the `up`,
-    "How far it came" is read again. The copy in `.claude/` is the
-    application's data, and is removed once the database has been read
-    whole.
+    **Done on 2026-12-19** (`kluster-ops#1203`) for splitpro's database, to
+    cross to `local`: the base backup, the closed segment, the delete, the
+    apply of the one resource and the reading of the fork, by a script of
+    its own and not by the commands above. The application was away for
+    296 s, 132 s of them the recovery's Job.
 
     **An older point of a database is read beside it**, by the restore
     drill's own recovery: the manifest its CronJob applies each month
     (§9.1), with a target. It makes a `Cluster` `<name>-drill`, which reads
     the database's archive and archives nowhere. The drill is suspended
     meanwhile, and no manual run of it is made, since a run removes the
-    `<name>-drill` it finds:
+    `<name>-drill` it finds. The first line prints `<database>`, the
+    database's name in PostgreSQL, and `<table>`, the drill's table:
 
-        archive lsf --dirs-only @base/
+        kub -n <namespace> get cronjob <name>-restore-drill -o jsonpath='{range .spec.jobTemplate.spec.template.spec.containers[0].env[*]}{.name}={.value}{"\n"}{end}' | grep -E '^(DATABASE|TABLE)='
         kub -n <namespace> patch cronjob <name>-restore-drill -p '{"spec":{"suspend":true}}'
         kub -n <namespace> get configmap <name>-restore-drill -o jsonpath='{.data.cluster\.json}' | mise x -- jq --argjson target '<target>' '.spec.bootstrap.recovery.recoveryTarget = $target' | kub create -f -
         kub -n <namespace> wait --for=condition=Ready cluster/<name>-drill --timeout=1h
         kub -n <namespace> exec <name>-drill-1 -c postgres -- psql -U postgres -d <database> -tAc 'select count(*) from "<table>"'
 
-    The first lists the base backups by their IDs, each the time it was
-    begun. The `create` refuses where a stopped run left a `<name>-drill`,
-    which holds another point: it is deleted as below, and the `create` run
+    The `create` refuses where a stopped run left a `<name>-drill`, which
+    holds another point: it is deleted as below, and the `create` run
     again. `<target>` is one of:
 
     -   `{"backupID": "<backup ID>", "targetTLI": "<timeline>"}`, the end of
         a timeline the database is no longer on, such as the one a short
-        recovery left: the newest base backup from before the fork, and the
-        number `fork` printed after `left`. Without `targetTLI`, a recovery
-        follows the newest timeline, whichever base backup it starts from;
+        recovery left. `make-again` prints both beside `SHORT`: the newest
+        base backup from before the fork, and the timeline as PostgreSQL
+        counts it, in decimal. Without `targetTLI`, a recovery follows the
+        newest timeline, whichever base backup it starts from;
     -   `{"targetTime": "<time>"}`, the database at that time, in RFC 3339.
         The archive has to hold WAL from after it: where a target is
         configured and "the archive recovery ends before the target is
@@ -3488,7 +3266,7 @@ replacement: §3.6, and §3.7 where no member is left.
     the database:
 
         kub -n <namespace> exec <name>-drill-1 -c postgres -- pg_dump -U postgres -Fc -d <database> | kub -n <namespace> exec -i <name>-1 -c postgres -- pg_restore -U postgres --clean --if-exists -d <database>
-        db '<database>' 'select count(*) from "<table>"'
+        kub -n <namespace> exec <name>-1 -c postgres -- psql -U postgres -d <database> -tAc 'select count(*) from "<table>"'
 
     Its output is read, and the two counts are equal and not zero. Then the
     recovered cluster goes, its claim with it, and the drill is resumed:
@@ -3496,8 +3274,27 @@ replacement: §3.6, and §3.7 where no member is left.
         kub -n <namespace> delete cluster <name>-drill --cascade=foreground
         kub -n <namespace> patch cronjob <name>-restore-drill -p '{"spec":{"suspend":false}}'
 
-    **The volume kept.** Ahead of the delete, with the claim's manifest
-    written to the ignored `.claude/`:
+    **An archive ahead of its database** is a recovery that did not see the
+    archive's newest timeline, took its number again, and archives its own
+    segments over that timeline's. The database cannot stay, and every
+    minute it stands it writes over more. The line `BEHIND` and when the
+    `Cluster` was made, `kub -n <namespace> get cluster <name> -o
+    jsonpath='{.metadata.creationTimestamp}'`, go on the issue, which is a
+    `blocker`. Where the application has written something worth keeping,
+    `pg_dump`, as above and into the ignored `.claude/`, takes it out.
+    Then the `Cluster` is deleted at once, with `--cascade=foreground`.
+    What was written over is still stored as older versions, for
+    `BACKUP_VERSION_RETENTION_DAYS`. So `backup-bucket hide --timeline`
+    hides the timeline, with the base backups taken on the false one, and
+    the names the archive held under that number and any later one when the
+    `Cluster` was made are put back with `rclone copy --s3-version-at`
+    under the namespace's writer key, the base backups of that moment among
+    them. `make-again` then recovers along them. No command does the
+    middle of this. Reading older versions has been seen to work on the
+    bucket, and writing one back has not.
+
+    **The volume kept.** Ahead of the delete of a `Cluster`, with the
+    claim's manifest written to the ignored `.claude/`:
 
         V=$(kub -n <namespace> get pvc <name>-1 -o jsonpath='{.spec.volumeName}'); echo "$V"
         kub -n <namespace> get pvc <name>-1 -o json | mise x -- jq '{apiVersion, kind, metadata: {name: .metadata.name, namespace: .metadata.namespace, labels: .metadata.labels, annotations: (.metadata.annotations | with_entries(select(.key | startswith("cnpg.io/"))))}, spec: .spec}' > .claude/<name>-1.json
@@ -3505,21 +3302,27 @@ replacement: §3.6, and §3.7 where no member is left.
         kub get pv "$V" -o jsonpath='{.spec.persistentVolumeReclaimPolicy} {.spec.claimRef.namespace}/{.spec.claimRef.name}{"\n"}'
 
     The last prints `Retain <namespace>/<name>-1`, and the volume then
-    outlives the delete as `Released`. **To go back to it**, the `Cluster`
-    is deleted and waited for, and the claim is made again over the volume
-    ahead of the `up`:
+    outlives the delete as `Released`. **To go back to it**, with the
+    application at zero, the `Cluster` is deleted and gone, and the archive
+    is hidden, since it can hold a second history by now, which the next
+    recovery would follow (cluster/storage.md §5). The claim is made again
+    over the volume, then the `Cluster`, which takes the claim over with no
+    recovery. `U` lists its one URN, and nothing runs where it does not:
 
+        U=($(mise x uv -- uv run ci-stack apps stack export | mise x -- jq -r --arg n <namespace> --arg c <name> '.deployment.resources[] | select((.type | split(":") | last) == "Cluster" and .outputs.metadata.namespace == $n and .outputs.metadata.name == $c) | .urn'))
+        [ ${#U[@]} -eq 1 ] && kub -n <namespace> delete cluster <name> --cascade=foreground
+        kub -n <namespace> wait --for=delete pvc/<name>-1 pod/<name>-1 --timeout=5m
+        mise x uv -- uv run backup-bucket hide <namespace> --database <name> --live
         kub patch pv "$V" --type json -p '[{"op":"remove","path":"/spec/claimRef"}]'
         kub apply -f .claude/<name>-1.json
+        [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack apps up --refresh "${U[@]/#/--target=}"
 
-    The `up` then makes a `Cluster` that takes the claim over and starts on
-    it, with no recovery. Where a recovery had run in between, the archive
-    holds a second history, which the next recovery would follow. So the
-    archive is hidden, and a base backup taken at once (cluster/storage.md
-    §5), both before the application is let back:
+    Once the `Cluster` reads `Ready`, a base backup is the first thing in
+    its archive, and `make-again` gives the application back behind it:
 
-        mise x uv -- uv run backup-bucket hide <namespace> --database <name> --live
-        backup
+        kub -n <namespace> get scheduledbackup <name> -o json | mise x -- jq '{apiVersion, kind: "Backup", metadata: {name: "<name>-kept", namespace: .metadata.namespace}, spec: (.spec | {cluster, method, pluginConfiguration})}' | kub create -f -
+        kub -n <namespace> wait --for=jsonpath='{.status.phase}'=completed backup/<name>-kept --timeout=9m
+        mise x uv -- uv run make-again
 
     Last, the volume's policy is put back:
     `kub patch pv "$V" -p '{"spec":{"persistentVolumeReclaimPolicy":"Delete"}}'`.
@@ -3749,9 +3552,11 @@ replacement: §3.6, and §3.7 where no member is left.
         and `BackupShrunk` is silent for the claim (§12.1).
     **Not established, and read by the first run that meets it:**
 
-    -   a claim of `local` made again by the program: the targeted refresh
-        that drops the three objects, and the apply that makes them again
-        and waits at the workload;
+    -   `make-again` against the cluster and the bucket: its preview of
+        `apps` with nodes or claims gone, its one apply of a claim, its
+        destination and its release Job with their targets, the
+        line of a copy read off a destination, and the archive as it stood
+        when a database was made;
     -   step 5's destination whole: the restic mover's restore into a
         claim with `enableFileDeletion` and `previous`, placed by the
         affinity it copies, the cache claim VolSync makes for it, and its
@@ -3768,27 +3573,22 @@ replacement: §3.6, and §3.7 where no member is left.
         step 5 after a resume;
     -   a copy brought back from the bucket's hidden versions, past the
         deadline;
-    -   `archive`, `fork`, `backup`, `bases` and `putback` as written, and
-        `backup-bucket hide --timeline`, against the cluster and the
-        bucket;
-    -   a database made again where its claim went with a node or a pool
-        disk: what `get pvc,pod` shows, and what the delete of its
-        `Cluster` then waits for;
+    -   `backup-bucket hide --timeline` against the bucket, with the
+        recovery after it;
+    -   a node's claims of `local` deleted with its `Node`, and what each
+        database and claim then shows;
     -   every database recovered by the chain of a rebuild (§3.5);
     -   a node replaced on purpose while it holds a database (§3.1);
-    -   after a short recovery, the short timeline's WAL and a base backup
-        on it hidden in the bucket under the writer key, and the drill's
-        manifest under a `targetTLI`;
-    -   an archive ahead of its database: the older versions copied under
-        the writer key and written back;
-    -   a node's other claims made by the one run that the release
-        dispatches, and a database made again straight after the merge that
-        gives it its own archive as its origin;
+    -   the drill's manifest under a `targetTLI`;
+    -   an archive ahead of its database: older versions written back under
+        the writer key;
+    -   a database made again straight after the merge that gives it its own
+        archive as its origin;
     -   an older point read under a `targetTime`, and the copy of a whole
         database out of `<name>-drill-1`, with its extensions;
     -   the way back to a kept volume: one of `local` taken over by a
         `Cluster` made again, which has been read for one of `local-path`,
-        and after it `backup-bucket hide --live` and `backup`.
+        and a base backup into the archive hidden ahead of it.
 
 ## 4. Drill program
 
@@ -6813,9 +6613,10 @@ for itself.
         stands", below.
     -   The claim asks for more than it needs. Its size is lowered in the
         component that declares it. A pending claim's size cannot be changed
-        where it stands, so the claim is also made again: by the making of
-        §3.8 where it is a backed claim of `local`, and by §3.8's step 3
-        where it is another.
+        where it stands, so the claim is also made again: by its delete and
+        `make-again` (§3.8) where it is a claim of `local`, and by §3.8's
+        step 3 where it is another. A metrics store's is given up as step 6
+        of §6.2 does, and its operator makes it again.
         `kub -n <namespace> get pvc <claim>`, read just ahead of its delete,
         shows the claim `Pending` with no `VOLUME`: then it holds no data and
         nothing is lost.

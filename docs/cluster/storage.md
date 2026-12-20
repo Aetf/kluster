@@ -251,8 +251,8 @@ its image.** Both are keyed by the claim's UID, as the destination's
 manual tag and in the release Job's pod template, so an apply over a
 bound claim runs neither again. The claim owns the destination and the
 Job, and the destination owns its image: deleting the claim takes all of
-them with it, and a refreshed apply makes the claim, the destination and
-the Job again.
+them with it, and `make-again` makes the claim, the destination and the
+Job again (§3.3).
 
 **New rule: a claim is made again only once the destination of its last
 making is gone.** VolSync fills a claim from whatever image its
@@ -267,9 +267,9 @@ in the foreground (`kubectl delete --cascade=foreground`) then keeps the
 claim until both are gone, so a claim's name that is free has no
 destination behind it. It takes the two together: a delete in the
 background frees the name at once. The driver deletes a claim with its
-`Node` in the background (§3.4), so the delete of operations.md §3.8
-names the destination and the Job as well, and returns once all three
-are gone, whoever deleted the claim. The Pulumi provider deletes in the
+`Node` in the background (§3.4), so `make-again` makes no claim before
+its destination and its Job are gone, whoever deleted the claim and
+however. The Pulumi provider deletes in the
 foreground unless a resource says otherwise
 ([`overrides.go`, v4.34.2](https://github.com/pulumi/pulumi-kubernetes/blob/v4.34.2/provider/pkg/metadata/overrides.go#L69)),
 so a claim the program replaces or drops is held the same way.
@@ -713,20 +713,32 @@ Three related lessons, folded into policy:
     the apply of the revert then fails at the same resources.
     Once that apply has deleted the application's namespace, the
     rollback hides what the land wrote to the bucket (§5).
-    A database's `Cluster` is also deleted on the cluster, by hand,
-    where an apply that refreshes is to make it again from its own
-    archive, and no declaration changes: the refresh finds it gone and
-    drops it from state, protected or not, and the `up` creates it. An
-    apply that runs no refresh plans nothing for it.
-    The `Cluster` takes its claim with it, so it is deleted once the
-    application is at zero and the archive holds the last of its WAL:
-    after `select pg_switch_wal()`, `pg_stat_archiver` names the closed
-    segment as archived. Where that cannot be had, the volume is kept
-    (`Retain`) before the `Cluster` is deleted.
     (Where a real resource must outlive its Pulumi entry,
     `retainOnDelete` is the tool — used case-by-case, never as a
     default, because it manufactures exactly the unaccounted-resource
     problem `Retain` had.)
+-   **New rule: what holds data is given up by a person's delete, and
+    made again by `make-again`.** A claim, a `Node` with its claims, or a
+    database's `Cluster` is deleted on the cluster, by name, by the person
+    who judges it lost or refused, and no declaration changes. From then
+    on what is declared and absent has one meaning, whatever lost it, and
+    one command answers it: `make-again` (`kluster.scripts.make_again`)
+    reads what the program of `apps` declares, and makes what the cluster
+    does not have of it again from its copies (operations.md §3.8). The
+    program is read and not the state, which an apply that was cut off
+    leaves short. The command deletes nothing that holds data. `protect`
+    does not stand in its way: the refresh of its apply finds the object
+    gone and drops it from the state, protected or not, and the apply
+    creates it. An apply that runs no refresh plans nothing for it, so the
+    deploy chain makes nothing again by itself.
+
+    The `Cluster` takes its claim with it, so one that still answers is
+    deleted once the application is at zero and the archive holds the last
+    of its WAL. Where that cannot be had, the volume is kept (`Retain`)
+    before the `Cluster` is deleted.
+
+    A metrics store's claim, which no stack declares, is given up by a
+    delete as well, and its operator makes it again (§5).
 -   **Orphan audit is a standing procedure.** A `just` recipe compares
     on-disk PV directories against live PVs (per node) and reports
     unaccounted entries; scheduled quarterly as an unattended check
@@ -840,11 +852,13 @@ the most room.
     record of the volumes on it**: a rebuild of the worker keeps it, and
     the claims on it with their `Node` (operations.md §3.2), so the
     worker's claims outlive its system disk and are lost only with the
-    pool disk. A rebuild of the whole cluster has to replace it, since
-    the new cluster knows none of the volumes it holds, which would
-    keep the pool's room; `drill rebuild` replaces the system disk alone
-    (operations.md §3.5), and the pool disk's replacement in that
-    rebuild is not yet built (Aetf/kluster-ops#1203).
+    pool disk. Where that is lost, the `Node` is deleted, so that the
+    record goes with the volumes. A rebuild of the whole cluster has to
+    replace it, since the new cluster knows none of the volumes it
+    holds, which would keep the pool's room; `drill rebuild` replaces
+    the system disk alone (operations.md §3.5), and the pool disk's
+    replacement in that rebuild is not yet built
+    (Aetf/kluster-ops#1203).
 -   **A control plane's pool** is the raw volume `local`, 30 GiB of its
     boot volume, beside an EPHEMERAL capped at 16 GiB, three times what
     each holds; both state their size, so each is made at its own on the
@@ -884,13 +898,17 @@ Two choices shape how it is installed:
     every namespace while the driver's controller is down.
 
 **What the driver does with a node that is deleted**: it deletes the
-claims of `local` that were on it, and `apps` makes them again on the
-first `up` after a refresh has dropped them from its state. A backed one
-restores itself from its newest copy (§3.1), so what was written since
-that copy is lost, and one under `off` comes back empty. A metrics
-store's claim waits for no `up`: the VictoriaMetrics operator makes it
-again, and the store restores itself (§5). So a rebuild
-that keeps a pool keeps its `Node` (operations.md §3.2).
+claims of `local` that were on it, and `make-again` makes them again
+(§3.3). A backed one restores itself from its newest copy (§3.1), so what
+was written since that copy is lost, and one under `off` comes back empty.
+A metrics store's claim waits for no command: the VictoriaMetrics operator
+makes it again, and the store restores itself (§5).
+
+**New rule: a `Node` lives as long as the pool its claims are on.** A
+rebuild that keeps the pool keeps the `Node`, and the claims with it. Where
+the pool is lost, the `Node` is deleted, the worker's as any other's
+(operations.md §3.1, §3.2). So a claim that stands has its volume, and a
+lost one is absent.
 
 **New rule: a claim declared from now on is of `local`.** A claim that
 names `local-path` at its call is one still to cross. A backed one
@@ -1200,17 +1218,27 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         what removes it (`_STORE_RETRIES`), and
         `tests/test_cnpg_layers.py` fails at a release of CNPG or of the
         plugin that nobody has read.
-        So before its application is let back, the fork is read, the
-        position in the last line of `pg_wal/<new timeline>.history`. It
-        is past the start of the last segment the archive lists on its
-        newest timeline before the new one: inside that segment, whose
-        last record can run on into the next, or at its end, which is
-        written as the start of the next. It is never past that end, since
-        the recovery takes its WAL from the archive alone. The new timeline
-        is the successor of that one. A fork at the very start of the
-        last segment is a recovery that never had it: where the last is
-        `…3B`, a fork at `0/3B000000` is the end of `…3A`, and all of
-        `…3B` is missing.
+    -   **New rule: after a loss, an application returns only once its
+        database's recovery is read as whole, or a person has kept it by
+        name on the timeline it came back on.** A later recovery that stops
+        short holds the application again. `make-again` reads it, with the
+        application at zero, and compares where the recovery left each
+        earlier timeline with the end of what the archive lists of that
+        timeline. A recovery that reached the end left the timeline inside
+        its last whole segment or at that segment's end. One that left it
+        earlier stopped short, and one that left it later, or where it
+        began, went on along the timeline before it and is short as well.
+        `kluster.scripts.make_again.verdict` states the comparison, and
+        operations.md §3.8 what a person does with each reading. The chain
+        of a rebuild starts every application without it, so `make-again`
+        is run after it (operations.md §3.5).
+
+        This is a layer for the same defect. It is `verdict`, the `--keep`
+        of `make-again` with the reading its `run` makes before it gives an
+        application back, `backup-bucket hide --timeline`
+        (`kluster.scripts.backup_bucket.timeline`), and the passages of
+        operations.md §3.8 on a short recovery. It goes once a recovery
+        fails where a fetch failed.
     -   **One database writes under a server name.** Barman's check is
         skipped for `OwnArchive` alone, since the path then holds the
         very history the database continues. That holds while one

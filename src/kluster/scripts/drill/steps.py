@@ -1296,7 +1296,7 @@ def _chain(ctx: Context) -> Verdict:
             return again
 
 
-#: The operator's answer once each database's `fork` is read.
+#: The operator's answer once what `make-again` says of each database is recorded.
 READ = 'read'
 
 
@@ -1307,8 +1307,8 @@ def _databases(ctx: Context) -> Verdict:
         return NO_READING
     databases = ', '.join(f'{schedule["metadata"]["namespace"]}/{_name(schedule)}' for schedule in schedules)
     got = ctx.answer(
-        f'For each database ({databases}), read `fork`, as operations.md §3.8 gives it with what the reading means and '
-        f"what follows it. Record each on the run's issue, then type `{READ}`:"
+        'Run `mise x uv -- uv run make-again` (operations.md §3.8 says what each reading means). '
+        f"Record what it says of each database ({databases}) on the run's issue, then type `{READ}`:"
     )
     return _verdict(got == READ)
 

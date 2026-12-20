@@ -1,0 +1,184 @@
+"""What the program of `apps` declares that a run may have to make again, read from a preview of it.
+
+The program is what says what should exist, and it says it here through
+`pulumi preview --json --show-sames`, so nothing is declared to this package
+a second time. A claim is one of `conventions.SC_LOCAL`, and what is made
+with it is what names it as its owner. A database is a `Cluster`, and an
+application is each Deployment and StatefulSet of a namespace, with its
+count.
+
+**The state says only what it holds** (`Resource.recorded`). An apply that
+ends part way leaves it short: of what it found gone and had not come to, and
+of what it had made and was killed before writing down.
+
+**An object the state holds under another URN is no such thing**, and is
+refused. It is a resource renamed with no alias and not deployed yet: made
+under its new name here, it would be deleted under the old one by the next
+deploy.
+
+A claim of `conventions.SC_LOCAL_PATH` is read for its name alone: it comes
+back by the steps of docs/operations.md §3.8, not by a run.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from kluster import conventions
+from kluster.lib import Refused, state_only
+
+from .objects import CLAIM, DATABASE, DESTINATION, KINDS, WORKLOADS, Ref, at, items
+
+
+@dataclass(frozen=True)
+class Resource:
+    """One object the program declares, and the URN an apply makes it by."""
+
+    ref: Ref
+    urn: str
+    recorded: bool
+    """Whether the refreshed state holds it: False for one that is gone, and for one that stands and was never written down."""
+
+
+@dataclass(frozen=True)
+class Claim:
+    """One claim of `local`, with what is made again with it."""
+
+    resource: Resource
+    owned: tuple[Resource, ...]
+    """What names the claim as its owner: its restore and that restore's release."""
+    point: str | None
+    """The copy the declaration names for the restore to start from, where it names one."""
+
+    @property
+    def ref(self) -> Ref:
+        return self.resource.ref
+
+    @property
+    def restore(self) -> Ref | None:
+        """The restore that fills the claim, or None for one that is made empty."""
+        return next((it.ref for it in self.owned if it.ref.kind == DESTINATION), None)
+
+    @property
+    def resources(self) -> tuple[Resource, ...]:
+        return (self.resource, *self.owned)
+
+
+@dataclass(frozen=True)
+class Database:
+    """One database."""
+
+    resource: Resource
+    own_archive: bool
+    """Whether it is declared to start from the archive it writes."""
+
+    @property
+    def ref(self) -> Ref:
+        return self.resource.ref
+
+
+@dataclass(frozen=True)
+class Declared:
+    """What a run reads of the program of `apps`."""
+
+    claims: tuple[Claim, ...]
+    by_hand: tuple[Ref, ...]
+    """The claims of `local-path`."""
+    databases: tuple[Database, ...]
+    counts: Mapping[Ref, int]
+    """The count of each workload."""
+
+
+def parse(printed: str) -> Declared:
+    """What `printed`, the document of a refreshed `pulumi preview --json --show-sames`, declares; refused where it does not say, or a count is not read."""
+    # A resource has a step for its refresh and then the one the program plans for it. A delete has no state after it.
+    read = state_only.read_steps(printed)
+    steps = {it.urn: it for it in read}
+    found: list[tuple[Resource, object]] = []
+    for urn, step in steps.items():
+        ref = _ref(step.new)
+        if ref is not None:
+            found.append((Resource(ref, urn, recorded=bool(step.old)), step.new))
+
+    claims: list[Claim] = []
+    by_hand: list[Ref] = []
+    databases: list[Database] = []
+    counts: dict[Ref, int] = {}
+    for resource, it in found:
+        ref, inputs = resource.ref, at(it, 'inputs')
+        if ref.kind == CLAIM:
+            match at(inputs, 'spec', 'storageClassName'):
+                case conventions.SC_LOCAL:
+                    claims.append(_claim(resource, found))
+                case conventions.SC_LOCAL_PATH:
+                    by_hand.append(ref)
+                case _:
+                    pass
+        elif ref.kind == DATABASE:
+            databases.append(Database(resource, _own_archive(inputs)))
+        elif ref.kind in WORKLOADS:
+            counts[ref] = _count(ref, at(inputs, 'spec', 'replicas'))
+    if not claims and not databases:
+        raise Refused('the preview of `apps` declares no claim of `local` and no database')
+    held = [(_ref(it.old), it.urn) for it in read]
+    for it in (*(made for claim in claims for made in claim.resources), *(it.resource for it in databases)):
+        other = next((urn for ref, urn in held if ref == it.ref and urn != it.urn), None)
+        if not it.recorded and other is not None:
+            raise Refused(
+                f'{it.ref} is declared as {it.urn}, and the state holds it as {other}, which the next deploy would '
+                'delete it by. Give the resource an alias to that name, merge it, and run this again'
+            )
+    return Declared(
+        tuple(sorted(claims, key=lambda it: it.ref)),
+        tuple(sorted(by_hand)),
+        tuple(sorted(databases, key=lambda it: it.ref)),
+        counts,
+    )
+
+
+def _ref(resource: object) -> Ref | None:
+    """The object `resource` declares, or None where it is no namespaced object of Kubernetes."""
+    kind = str(at(resource, 'type'))
+    metadata = at(resource, 'inputs', 'metadata')
+    namespace, name = at(metadata, 'namespace'), at(metadata, 'name')
+    if not kind.startswith('kubernetes:') or not isinstance(namespace, str) or not isinstance(name, str):
+        return None
+    return Ref(namespace, kind.rpartition(':')[2], name)
+
+
+def _claim(resource: Resource, found: list[tuple[Resource, object]]) -> Claim:
+    """The claim of `resource`, with what of `found` names it as its owner."""
+    owned = [(it, at(state, 'inputs')) for it, state in found if _owns(resource.ref, it.ref, at(state, 'inputs'))]
+    if unread := [it.ref for it, _ in owned if it.ref.kind not in KINDS]:
+        raise Refused(f'{resource.ref} owns {unread[0]}, of a kind that is not read from the cluster (objects.KINDS)')
+    restic: object = next((at(it, 'spec', 'restic') for found, it in owned if found.ref.kind == DESTINATION), None)
+    moment, previous = at(restic, 'restoreAsOf'), at(restic, 'previous')
+    named = [f'the newest copy at or before {moment}'] if moment is not None else []
+    if previous:
+        named.insert(0, f'the copy {previous} before')
+    return Claim(resource, tuple(it for it, _ in owned), ' '.join(named) or None)
+
+
+def _owns(claim: Ref, ref: Ref, inputs: object) -> bool:
+    """Whether `inputs`, what `ref` is declared with, name `claim` as its owner: by name, since a claim still to be made has no uid."""
+    named = [(at(it, 'kind'), at(it, 'name')) for it in items(inputs, 'metadata', 'ownerReferences')]
+    return ref.namespace == claim.namespace and (CLAIM, claim.name) in named
+
+
+def _own_archive(cluster: object) -> bool:
+    """Whether the recovery `cluster` declares starts from the archive its own WAL goes to."""
+    writes = next((it for it in items(cluster, 'spec', 'plugins') if at(it, 'isWALArchiver')), None)
+    source = at(cluster, 'spec', 'bootstrap', 'recovery', 'source')
+    reads = next((it for it in items(cluster, 'spec', 'externalClusters') if at(it, 'name') == source), None)
+    archive = at(writes, 'parameters')
+    return source is not None and archive is not None and at(reads, 'plugin', 'parameters') == archive
+
+
+def _count(ref: Ref, replicas: object) -> int:
+    """The count `replicas` declares, one where it declares none, as Kubernetes reads it."""
+    if replicas is None:
+        return 1
+    if isinstance(replicas, bool) or not isinstance(replicas, int | float) or replicas != int(replicas):
+        raise Refused(f'`apps` declares the count of {ref} as {replicas!r}')
+    return int(replicas)
