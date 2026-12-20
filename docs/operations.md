@@ -4610,14 +4610,23 @@ behind, and a rebuild would restore it only as far as its last success
    rows, fewer than the <m> the last backup recorded at
    vm/monitoring/history.rows`. Its retention keeps every row, so a
    store holding fewer started without its history, and its backup
-   would overwrite the history in the bucket. Restore it: delete its
-   claim, `mise x -- kubectl -n monitoring delete pvc vmsingle-history`, and its
-   pod; the operator makes the claim again, empty, when it next
-   reconciles the store, and the restore
-   brings the store back from its last backup, losing only what it took
-   in since it started empty. Where fewer rows are deliberate, series
-   deleted through the store's keyed delete endpoint, the record is
-   hidden instead, in the B2 console, and the next run records afresh.
+   would overwrite the history in the bucket. Restore it by giving up its
+   claim. The claim goes only once no pod that names it is left, and a
+   finished backup run's pod names it as the store's own does
+   (storage.md §5), so the claim is marked for deletion first, which
+   keeps a new pod off it, and then each pod that names it is deleted:
+
+       mise x -- kubectl -n monitoring delete pvc <claim> --wait=false
+       pods=$(mise x -- kubectl -n monitoring get pods -o json) && mise x -- jq -r --arg c <claim> '[.items[] | select(.spec.nodeName and any(.spec.volumes[]?; .persistentVolumeClaim.claimName == $c)) | .metadata.name] | (.[]), "\(length) pods"' <<<"$pods"
+       mise x -- kubectl -n monitoring delete pod <each pod it names>
+
+   `<claim>` is `vmsingle-history`. The read is taken again until it ends
+   in `0 pods`. The operator makes the claim again, empty, when it next
+   reconciles the store, and the restore brings the store back from its
+   last backup, losing only what it took in since it started empty. Where
+   fewer rows are deliberate, series deleted through the store's keyed
+   delete endpoint, the record is hidden instead, in the B2 console, and
+   the next run records afresh.
 7. **A store that does not restore** sits in `Init`, one of its two
    restore containers failing: `mise x -- kubectl -n monitoring logs <pod> -c
    restore-check`, then `-c restore`. The first fails where the bucket
@@ -4667,11 +4676,10 @@ behind, and a rebuild would restore it only as far as its last success
    (storage.md §4). The repair has to come inside those 30 days of the
    cut-off run, or the history it hid is gone. For the recent store,
    whose loss costs a month of detail, the store may start empty
-   instead: hide everything under its prefix, then delete its claim,
-   `mise x -- kubectl -n monitoring delete pvc
-   vmsingle-monitoring-victoria-metrics-k8s-stack`, and its pod, since
-   the claim holds the lock file, and the restore refuses a lock with
-   no backup behind it.
+   instead: hide everything under its prefix, then give up its claim,
+   `vmsingle-monitoring-victoria-metrics-k8s-stack`, as step 6 does,
+   since the claim holds the lock file, and the restore refuses a lock
+   with no backup behind it.
 8. **Confirm**: the next run's log ends with the backup, and for the
    history with `recorded <n> rows`; both alerts resolve at the next
    evaluation after it.

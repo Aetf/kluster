@@ -792,7 +792,7 @@ def test_every_pod_that_serves_a_client_of_the_portal_reaches_the_issuers_name_a
 
 @pytest.mark.parametrize('store', ['recent', 'history', 'logs'])
 def test_each_monitoring_store_writes_in_the_class_and_runs_at_the_held_priority(applied: Run, store: str) -> None:
-    """Its `local-path` claim keeps it to its node, wherever the scheduler first placed it."""
+    """Its claim keeps it to its node, wherever the scheduler first placed it."""
     spec = _store(applied, store)
 
     assert spec['podMetadata']['annotations'][conventions.BLOCKIO_POD_ANNOTATION] == conventions.ETCD_DISK_WRITER.name
