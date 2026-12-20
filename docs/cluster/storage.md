@@ -1188,10 +1188,18 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         database never starts, and no empty one is served in its place.
         The origin is read only as the `Cluster` is made, so a change of
         it leaves a running database as it is.
-    -   **A recovery can stop short, and nothing reports it.** A WAL
-        file the store does not answer for ends the recovery as the
-        archive's end does, and the database then starts with less than
-        the archive holds, on a timeline every later recovery follows.
+    -   **A recovery can stop short, and nothing reports it.** Where the
+        store does not answer, the recovery waits: the sidecar asks again
+        for the WAL file it needs, for a few minutes, and the recovery
+        goes on once the store answers. A file the store still does not
+        answer for, or one cut off while it comes down, ends the recovery
+        as the archive's end does, and the database then starts with less
+        than the archive holds, on a timeline every later recovery
+        follows. The defect is CNPG's, and the asking again a layer for
+        it: `kluster.components.apps.database` states its extent beside
+        what removes it (`_STORE_RETRIES`), and
+        `tests/test_cnpg_layers.py` fails at a release of CNPG or of the
+        plugin that nobody has read.
         So before its application is let back, the fork is read, the
         position in the last line of `pg_wal/<new timeline>.history`. It
         is past the start of the last segment the archive lists on its

@@ -3297,13 +3297,14 @@ replacement: §3.6, and §3.7 where no member is left.
     archiving is repaired first.
 
     **A recovery that gave up** is not lost: the Job
-    `<name>-1-full-recovery` has spent its tries, over about ten minutes,
-    and nothing starts another. The log of its pods says why. A key the
-    store refuses, or a Secret that is not there, is §9.1 step 5's. `no
-    target backup found` is an archive with no completed base backup,
-    which no retry mends: the database then needs another origin, declared
-    by a merge (cluster/storage.md §5). For any other, the cause is put
-    right, and the failed Job deleted:
+    `<name>-1-full-recovery` has spent its tries, over about ten minutes
+    where the cause fails at once, and about forty where the store does
+    not answer, and nothing starts another. The log of its pods says
+    why. A key the store refuses, or a Secret that is not there, is §9.1
+    step 5's. `no target backup found` is an archive with no completed
+    base backup, which no retry mends: the database then needs another
+    origin, declared by a merge (cluster/storage.md §5). For any other,
+    the cause is put right, and the failed Job deleted:
 
         kub -n <namespace> delete job <name>-1-full-recovery
 

@@ -32,7 +32,8 @@ One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
     class (`components.monitoring.custom_resources`), so a base backup older
     than the class allows raises `BackupStale`. The plugin's
     sidecar in each instance and each recovery is held to
-    `SIDECAR_RESOURCES`. **The server name is the database's name**, at every
+    `SIDECAR_RESOURCES`, and tries a request the bucket does not answer again
+    (`_STORE_RETRIES`). **The server name is the database's name**, at every
     origin.
 -   **Its bootstrap, by its origin** (`Origin`): what the database starts
     from each time its `Cluster` is made. `Empty` is a land from nothing;
@@ -128,6 +129,8 @@ from kluster.lib.versions import ImagePin
 
 __all__ = (
     'API_CLIENTS',
+    'BARMAN_PLUGIN_READ',
+    'CNPG_READ',
     'DATABASE_LABEL',
     'DRILL_ADMISSION_LABEL',
     'DRILL_PLAYBOOK',
@@ -323,6 +326,52 @@ SIDECAR_RESOURCES = Resources(
         ),
     ),
 )
+
+#: What the S3 client in the plugin's sidecar is told of a request the store
+#: does not answer: a layer for what CloudNativePG lacks.
+#:
+#: CloudNativePG gives PostgreSQL one answer for a WAL file that could not be
+#: fetched and for one that does not exist
+#: (cloudnative-pg/cloudnative-pg#12106), and PostgreSQL takes it for the
+#: archive's end. So one failed fetch ends a recovery early, as a healthy
+#: database that holds less than its archive (cluster/storage.md §5). Barman
+#: sets no retries of its own, so its client reads these two, and asks a store
+#: that does not answer again.
+#:
+#: -   **How long**: thirty tries, each wait random up to a bound that
+#:     doubles from a second to 20, so about four minutes, and over three in
+#:     ninety-nine fetches of a hundred. Told nothing, the client gives up
+#:     within 15 seconds. Either is longer by a minute for each try the store
+#:     takes and never answers. A file that does not exist is an answer, so
+#:     the archive's end costs nothing more.
+#: -   **What it does not reach**: a file cut off while it comes down. Barman
+#:     reads the body itself, outside the client's tries, and asks for it
+#:     once, so that ends a recovery early at any number of tries. Reading how
+#:     far each recovery came stands for it (operations.md §3.8).
+#: -   **What else it reaches**: barman's every call to a store in S3, the
+#:     uploads of WAL and of base backups among them. While the store is
+#:     away, a failed upload is reported that much later, and a stop of the
+#:     instance spends on its last segments the minute `pg_ctl` waits. The
+#:     data directory is shut down by then, and what was not archived waits
+#:     in it for the next start. A store in Google's cloud is asked by
+#:     another client, which reads neither variable and tries again for
+#:     about two minutes by itself.
+#:
+#: The layer is this constant, the `env` of `_sidecar` with the clause in its
+#: docstring, the two constants below, the clause on the sidecar in this
+#: module's docstring, `tests/test_cnpg_layers.py`, the two sentences on the
+#: asking again and the one on this layer in cluster/storage.md §5, and the
+#: time of a store that does not answer in operations.md §3.8 ("A recovery
+#: that gave up"). Removed once CloudNativePG stops a recovery on a fetch that
+#: failed, or tries it again itself.
+_STORE_RETRIES: Mapping[str, str] = {'AWS_RETRY_MODE': 'standard', 'AWS_MAX_ATTEMPTS': '30'}
+
+#: The releases `_STORE_RETRIES` was read at, each by the version of the chart
+#: that installs it, which `tests/test_cnpg_layers.py` holds the charts' pins
+#: to: CloudNativePG's, whose defect it answers, and the plugin's, whose
+#: sidecar carries the client and so decides how long the tries last.
+CNPG_READ: Mapping[str, str] = {'0.29.0': 'CloudNativePG v1.30.0'}
+BARMAN_PLUGIN_READ: Mapping[str, str] = {'0.7.1': 'plugin-barman-cloud v0.14.0'}
 
 
 class Refusal(StrEnum):
@@ -780,13 +829,17 @@ def _secret_ref(cls: Any, secret: str, key: str) -> Any:
 
 
 def _sidecar() -> crds.barmancloud.v1.ObjectStoreSpecInstanceSidecarConfigurationArgs:
-    """The plugin's sidecar in every pod that reads or writes a store: held to `SIDECAR_RESOURCES`."""
+    """The plugin's sidecar in every pod that reads or writes a store: held to `SIDECAR_RESOURCES`, and told `_STORE_RETRIES`."""
     b = crds.barmancloud.v1
     rendered = SIDECAR_RESOURCES.rendered()
     return b.ObjectStoreSpecInstanceSidecarConfigurationArgs(
+        env=[
+            b.ObjectStoreSpecInstanceSidecarConfigurationEnvArgs(name=name, value=value)
+            for name, value in _STORE_RETRIES.items()
+        ],
         resources=b.ObjectStoreSpecInstanceSidecarConfigurationResourcesArgs(
             requests=rendered['requests'], limits=rendered['limits']
-        )
+        ),
     )
 
 
