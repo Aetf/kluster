@@ -371,9 +371,17 @@ class Backed:
     """The ciphertext of the namespace's sealed writer key of the VolSync family, as the program read it."""
     restore_as_of: AsOf | None = None
     """The copy the claim starts from when it is next made, or `None` for the newest."""
+    may_be_empty: str | None = None
+    """Why the claim may hold no file, or `None` for one whose empty copy is a finding."""
 
 
-def backed(retention: conventions.RetentionClass, writer_key: Ciphertext, restore_as_of: AsOf | None = None) -> Backed:
+def backed(
+    retention: conventions.RetentionClass,
+    writer_key: Ciphertext,
+    restore_as_of: AsOf | None = None,
+    *,
+    may_be_empty: str | None = None,
+) -> Backed:
     """A backup under `retention`, written with `writer_key`, and the copy the claim starts from when it is made.
 
     `restore_as_of` is read at a claim's making and at no other time, so it
@@ -382,8 +390,15 @@ def backed(retention: conventions.RetentionClass, writer_key: Ciphertext, restor
     copy at every later making, a lost node's included: while a claim carries
     one, every run of the program warns, naming the claim and the copy
     (declarative/workloads.md §2).
+
+    Copies that stay empty raise an alert, since they are what a backup of the
+    wrong place makes (operations.md §12.1). `may_be_empty` is for a claim that
+    is empty in its ordinary course, and says why: no copy of it is judged by
+    what it holds. A blank reason is refused.
     """
-    return Backed(retention, writer_key, restore_as_of)
+    if may_be_empty is not None and not may_be_empty.strip():
+        raise ValueError('a claim that may be empty says why: `may_be_empty` takes a reason')
+    return Backed(retention, writer_key, restore_as_of, may_be_empty)
 
 
 def claim_name(name: str, generation: int) -> str:
@@ -724,7 +739,7 @@ def claim(
                     resource_name,
                     name,
                     generation - 1,
-                    backing.retention,
+                    backing,
                     namespace=namespace,
                     uid=uid,
                     cloned=restored,
@@ -738,7 +753,7 @@ def claim(
                 resource_name,
                 name,
                 generation,
-                backing.retention,
+                backing,
                 namespace=namespace,
                 uid=uid,
                 cloned=restored,
@@ -1110,7 +1125,7 @@ def _restic(
     resource_name: str,
     name: str,
     generation: int,
-    retention: conventions.RetentionClass,
+    backing: Backed,
     *,
     namespace: str,
     uid: int,
@@ -1118,17 +1133,21 @@ def _restic(
     affinity: crds.volsync.v1alpha1.ReplicationSourceSpecResticMoverAffinityArgs | None,
     opts: pulumi.ResourceOptions | None,
 ) -> crds.volsync.v1alpha1.ReplicationSource:
-    """A claim's restic source, scheduled by its class, to the repository of its base name.
+    """A claim's restic source, scheduled by its class, to the repository of its base name, and annotated where the claim may be empty.
 
     `cloned`, its mover mounts a clone of the claim, made for the sync and
     removed after it; otherwise it mounts the claim itself, held by
     `affinity`.
     """
     v = crds.volsync.v1alpha1
+    retention = backing.retention
     return v.ReplicationSource(
         f'{resource_name}-restic-g{generation}',
         metadata=k8s.meta.v1.ObjectMetaArgs(
-            name=claim_name(name, generation), namespace=namespace, labels={conventions.RETENTION_LABEL: retention.name}
+            name=claim_name(name, generation),
+            namespace=namespace,
+            labels={conventions.RETENTION_LABEL: retention.name},
+            annotations=None if backing.may_be_empty is None else {conventions.MAY_BE_EMPTY: backing.may_be_empty},
         ),
         spec=v.ReplicationSourceSpecArgs(
             source_pvc=claim_name(name, generation),

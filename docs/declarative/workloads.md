@@ -92,7 +92,7 @@ wave's gate judges them (cluster/migration.md §0 rule 6).
 | Interactive | a person waiting on a page, a sign-in or an app | the route answers at the front door without a spell of errors longer than 10 minutes, and without a second spell within 2 hours; a route of single requests and answers also answers within 1 s at the 99th percentile over 5 minutes, but for a spell past it of at most 10 minutes, at most once in any 2 hours |
 | Retrying client | a device or a server that retries on its own | reachable within its retry interval: no loss longer than an hour |
 | Scored by a third party | the network that scores the client | time online, with no outage longer than about an hour, and the network's test of its port answered while online |
-| Durability and freshness | a restore, and the person who needs one | a backup no older than its period allows, a copy that holds what its claim held, and a restore that works: the backup-freshness and scheduled-job families' bounds, a backup stale at one and a half periods (cluster/storage.md §5), and the backup-size family's, a copy under half of every non-empty size its claim had in the month before (operations.md §12.1) |
+| Durability and freshness | a restore, and the person who needs one | a backup no older than its period allows, a copy that is not empty, and a restore that works: the backup-freshness and scheduled-job families' bounds, a backup stale at one and a half periods (cluster/storage.md §5), and the backup-size family's, copies that read no file for longer than a day (operations.md §12.1) |
 | Mail | a person waiting for a message | an accepted message reaches its recipient within 5 minutes |
 | Alerting | the operator | an urgent alert reaches the phone within minutes |
 
@@ -251,6 +251,8 @@ claim, never at the claim's root.
     program warns, naming the claim and the copy. A value left set
     restores that old copy at every later making, a lost node's included.
     `claim` refuses it on `local-path`, where nothing would read it.
+-   **`may_be_empty='<reason>'`**, the other option of `backed`, declares a
+    claim whose empty copy is no finding (§3). An empty reason is refused.
 -   **`Claim.pod(*, volume, labels, containers, volumes,
     init_containers=None, group=None, …)`** is the template of the pod
     that mounts the claim, and **a backed claim's volume reaches a pod
@@ -366,18 +368,26 @@ per-app number:
     Its class is the label `claim` puts on the source
     (`conventions.RETENTION_LABEL`), since VolSync's own metrics carry
     neither, so a new claim is covered with nothing added.
--   **Size is monitored centrally too**: one family over the size each
-    source's mover read at its last sync, the files and bytes of
-    restic's summary of the copy, or zero where the mover found the
-    claim empty, which the backup-sizes reader in `monitoring` reads
-    off each source's status, since VolSync publishes no copy's size
-    (`kluster.components.monitoring.backup_sizes`). A copy whose size,
-    in files or in bytes, is under half of every non-empty size its
-    claim had in the month before is a finding, held while the claim
-    stays under half of that month's largest (operations.md §12.1). The
-    reader reads every source carrying the retention label, under the
-    claim's repository, its base name, so a new claim is covered with
-    nothing added, and its history runs across the claim's generations.
+-   **An empty copy is monitored centrally too**: one family over the
+    files each source's mover read at its last sync, restic's count or
+    zero where the mover found the claim empty, which the backup-sizes
+    reader in `monitoring` reads off each source's status, since VolSync
+    publishes no such count
+    (`kluster.components.monitoring.backup_sizes`). A claim whose last
+    copy has read no file for longer than a day is a finding, one that
+    never held a file included, since that is what a backup of the wrong
+    place makes (operations.md §12.1). The day passes over the copy
+    VolSync takes as soon as a source is made, ahead of what the
+    application first writes. It is the period of the daily classes, so
+    under a weekly one a single empty copy is a finding. The reader
+    reads every source carrying the retention label, under the claim's
+    repository, its base name, so a new claim is covered with nothing
+    added. **New rule:** a claim that is empty in its ordinary course says
+    so, and why, where it is declared, `backed(…, may_be_empty='<reason>')`,
+    and no copy of it is judged by what it holds. An application that lost
+    its data and wrote a fresh, small state is not seen by this: a copy is
+    not compared with the ones before it, and a claim of `local` restores
+    itself when it is made (storage.md §3.1).
 
 ## 4. Shaped patterns (the non-trivial apps)
 

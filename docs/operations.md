@@ -3790,7 +3790,7 @@ replacement: §3.6, and §3.7 where no member is left.
         `.status.latestMoverStatus.logs`, from a run after the restore,
         holds `snapshot <id> saved`, so that its newest copy is one of
         the restored data, its `processed` line reads the restored size,
-        and `BackupShrunk` is silent for the claim (§12.1).
+        and `BackupEmpty` is silent for the claim (§12.1).
     **Not established, and read by the first run that meets it:**
 
     -   `make-again` from `main`, with its own reading of the types, and its
@@ -3923,10 +3923,10 @@ addresses: a node's files until `physical`'s `up` has written its
 address, though its etcd is read by name as soon as the API server
 answers.
 
-**Rule: a backed claim's backup is judged by its freshness and its size,
-and nothing reads its copies on a clock.** Its freshness is
-`BackupStale`'s ([cluster/storage.md](cluster/storage.md) §5), and its
-size the backup-size family's (§12.1). Its restore is proven by the
+**Rule: a backed claim's backup is judged by its freshness and by not being
+empty, and nothing reads its copies on a clock.** Its freshness is
+`BackupStale`'s ([cluster/storage.md](cluster/storage.md) §5), and an empty
+copy is `BackupEmpty`'s (§12.1). Its restore is proven by the
 change that alters the restore's path, in that change's live proof, and
 by the whole-cluster rebuild drill, which holds each claim to the
 snapshot it took last (§3.5). This narrows the principle above for the
@@ -4023,7 +4023,7 @@ reads it from outside.
 | --- | --- | --- | --- |
 | etcd snapshot, hourly | The cluster: `siderolabs/talos-backup` as a CronJob in `etcd-backup`, a free pod (storage.md §5) | A certificate Talos issues for `os:etcd:backup` and renews itself; the `etcd` writer key, sealed | The family's rules (§7.1), then the cluster's check-in |
 | Age of the newest object under `etcd/` | No job of its own: the snapshot job's stale rule stands in for it, since a run that succeeded is an object uploaded, and the daily restore-verify reads the newest object's age off the bucket as a second, independent reading | None | The snapshot job's rules, and the restore-verify's (§7.2) |
-| VolSync backups, one `ReplicationSource` per backed claim | The cluster: VolSync's own schedule, the claim's retention class (`conventions.backup.RETENTION_CLASSES`, storage.md §5) | The namespace's writer key and each repository's password, sealed | The backup-freshness family, and the backup-size family over the size each source's mover read at its last sync (§12.1, declarative/workloads.md §3), then the cluster's check-in |
+| VolSync backups, one `ReplicationSource` per backed claim | The cluster: VolSync's own schedule, the claim's retention class (`conventions.backup.RETENTION_CLASSES`, storage.md §5) | The namespace's writer key and each repository's password, sealed | The backup-freshness family, and the backup-size family over the files each source's mover read at its last sync (§12.1, declarative/workloads.md §3), then the cluster's check-in |
 | CNPG barman backups, per database cluster | The cluster: the operator's own schedule, its retention class's, beside continuous WAL archiving (storage.md §5) | The namespace's writer key, sealed | The backup-freshness family, which reads each database's last successful base backup, as kube-state-metrics publishes it off the database's `ObjectStore` under its retention class (`components.monitoring.custom_resources`), and the store's creation where it holds none; then the cluster's check-in |
 | cert-manager's renewal of each certificate it issues, at its renewal time: two thirds of the way through the leaf's life, or `renewBefore` ahead of its expiry where the certificate sets one | The cluster: cert-manager's own controller, which renews every `Certificate` whatever declares it (declarative/cluster-infra.md §1, item 4) | For the `letsencrypt` issuer, the DNS-01 token, sealed, and the ACME account key, which cert-manager generates into a Secret of its own; none for an issuer of a chart's own | `CertificateRenewalOverdue` (§14.1), which reads each certificate's renewal time and `Ready` condition as kube-state-metrics publishes them off the `Certificate` (`components.monitoring.custom_resources`); then the cluster's check-in |
 | The metrics stores' backups, hourly | The cluster: a CronJob per store, in `monitoring` (storage.md §5) | The `vm` writer key, sealed | The family's rules (§6.2), then the cluster's check-in |
@@ -4451,7 +4451,7 @@ own document, which
 | §10.3 here, an entry each | `PortalServerErrors`; `PortalSignInFailures`; `PortalSecondFactorFailed` |
 | §10.4 here, an entry each | `HathOffline`; `HathStartFailed`; `HathServerUnreachable`; `HathNoTraffic` |
 | §11.1 here | `GpuCanaryStale`, `GpuCanaryFailed` |
-| §12.1 here, an entry each | `BackupShrunk`; `BackupSizeUnread` |
+| §12.1 here, an entry each | `BackupEmpty`; `BackupFilesUnread` |
 | §12.2 here | `ClaimPending` |
 | §12.3 here, an entry each | `PoolMissing`; `PoolFilling` |
 | §12.4 here | `ClaimFilling` |
@@ -4485,7 +4485,7 @@ The playbooks by family, the cluster's alerts and the rest:
 | The portal's own alerts (a server error, sign-ins failing past what regulation allows, a failed second factor; and a password changed because it leaked) | §10.3 here |
 | hath's own alerts (a client offline at the H@H network, a start the network refused, the network answering none of the client's calls, a client online that serves nothing) | §10.4 here |
 | The GPU canary (a run that was not handed the GPU or could not open its render node, or a canary gone stale) | §11 here |
-| The volumes (a copy far smaller than the copies before it, or one whose size went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up) | §12 here |
+| The volumes (an empty copy, or one whose files went unread; a claim that gets no volume, or that is filling up; a node's thin pool missing, or filling up) | §12 here |
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
@@ -6626,11 +6626,11 @@ start until this is answered.
 
 ## 12. The volumes' playbooks
 
-What to do when a backed claim's copies read far smaller than the copies
-before them, or when their size goes unread (§12.1); when a claim gets no
-volume (§12.2); when a node's thin pool is missing or fills (§12.3); and
-when a claim of `local` fills (§12.4). The commands below run from the root
-of the checkout, with `<namespace>` the claim's namespace.
+What to do when a backed claim's last copy is empty, or when what it read
+goes unread (§12.1); when a claim gets no volume (§12.2); when a node's
+thin pool is missing or fills (§12.3); and when a claim of `local` fills
+(§12.4). The commands below run from the root of the checkout, with
+`<namespace>` the claim's namespace.
 
 A backed claim is declared through `claim` on the application base under a
 retention class
@@ -6641,7 +6641,7 @@ at `volsync/<namespace>/<name>` in the backup bucket
 ([cluster/storage.md](cluster/storage.md) §5), and the repository's
 Secret `<name>`. Its backup is watched by two families: its freshness,
 `BackupStale` ([cluster/storage.md](cluster/storage.md) §5), and the
-size its source's mover read at each sync, which the backup-sizes reader
+files its source's mover read at each sync, which the backup-sizes reader
 in `monitoring` serves under the claim's namespace and repository, its
 base name
 (`kluster.components.monitoring.backup_sizes`). In §12.1, `<name>` is the
@@ -6679,90 +6679,107 @@ leave; a driver whose readings stopped, and its return with its pod; a
 volume no object names read, and removed; a pool's metadata grown; and a
 claim of `local` grown.
 
-### 12.1 A volume's copies, by their size
+### 12.1 A volume's empty copy
 
-**Trigger: `BackupShrunk`**, `routine`, one rule per retention class,
-one alert per claim, by its namespace and repository: a sync whose
-size, in files or in bytes, is under half of every non-empty size the
-claim had in the 31 days before the class's last period. It fires at
-that sync, and holds while the claim stays under half of the largest
-size of that window. Its reading is the size at the last sync, and the
-low and the high of the window, in files and bytes. A claim at zero at
-every sync never fires: it has no non-empty size to fall from.
+**Trigger: `BackupEmpty`**, `routine`, one alert per claim, by its
+namespace and repository: for a day and an hour, the last copy of a
+backed claim has read no file. Under a daily class that is two empty
+copies, so a source's first copy, which VolSync takes as soon as the
+source is made and mostly ahead of what the application first writes,
+raises nothing by itself. Under a weekly class it is one. The claim is
+empty, or its source copies another place than the application writes to.
+The alert resolves at the next copy that holds a file. A sync that fails
+takes it out as well, and starts the day over, and a failure that lasts
+raises `BackupStale`.
 
 1.  **Read the sync.** The alert's repository is its source's
-    `.spec.restic.repository`:
-    `mise x -- kubectl -n <namespace> get replicationsource -o custom-columns=NAME:.metadata.name,REPOSITORY:.spec.restic.repository`
-    names the source, and
+    `.spec.restic.repository`, and the claim it copies its
+    `.spec.sourcePVC`:
+    `mise x -- kubectl -n <namespace> get replicationsource -o custom-columns=NAME:.metadata.name,REPOSITORY:.spec.restic.repository,CLAIM:.spec.sourcePVC,COPY:.spec.restic.copyMethod`
+    names the source and the claim, and
     `mise x -- kubectl -n <namespace> get replicationsource <source> -o jsonpath='{.status.latestMoverStatus.logs}'`
-    prints its `processed` line, or the empty-claim line,
-    `Directory is empty skipping backup`.
-2.  **Which case:**
-    -   **The claim was emptied or started afresh.** A rebuild, a node's
-        loss or the claim made again leaves a claim of `local-path` empty.
-        One of `local` restores itself then, and is empty only where its
-        making read `No eligible snapshots found` (§3.8) or its
-        application emptied it. Hold the source now with the `patch` of
-        §3.8's step 1, which pauses a `Clone` source as it does a `Direct`
-        one, so no further copy pushes a real one out. Then restore by
-        §3.8. The deadline is §3.8's, counted from the first shrunk sync,
-        which the alert's start is.
+    prints `Directory is empty skipping backup`, where the mover took no
+    copy, or `processed 0 files`, where it copied directories that hold
+    no file.
+2.  **Read where the application writes, and what the claim holds.** This
+    prints each container that mounts the claim, and where:
 
-        The newest copy of a claim of `local` is by now one of the emptied
-        claim, so it is made again under a `restore_as_of`
-        ([declarative/workloads.md](declarative/workloads.md) §2) at any
-        time after the newest real copy and before the first copy of the
-        emptied claim. The alert's start is no such time, nor is a moment
-        ahead of it: a copy carries the time its sync began, and the alert
-        starts once that sync has ended. The making's log line,
+        mise x -- kubectl -n <namespace> get pods -o json | mise x -- jq -r --arg c <claim> '.items[] | .metadata.name as $pod | [.spec.volumes[]? | select(.persistentVolumeClaim.claimName == $c) | .name] as $volumes | .spec.containers[] | .name as $container | .volumeMounts[]? | select(.name | IN($volumes[])) | "\($pod) \($container) \(.mountPath)"'
+
+    The application's data path is in its component, its configuration or
+    its log. This lists the claim as it stands now, where the image has
+    `ls`:
+
+        mise x -- kubectl -n <namespace> exec <pod> -c <container> -- ls -lA <mountPath>
+
+    The most files a copy of the claim read in the last 31 days is in the
+    recent store, and nothing is printed where it holds none:
+
+        mise x -- kubectl get --raw "/api/v1/namespaces/monitoring/services/vmsingle-monitoring-victoria-metrics-k8s-stack:8428/proxy/api/v1/query?query=$(mise x -- jq -rn --arg q 'max by (namespace, repository) (max_over_time(backup_claim_files{namespace="<namespace>", repository="<name>"}[31d]))' '$q | @uri')"
+
+3.  **Which case:**
+    -   **The application writes somewhere other than its claim**: its
+        data path is under no path step 2 printed, or it runs and step 2
+        printed none of its containers. What it wrote is in no backup. On
+        its container's own filesystem or an `emptyDir` it goes with the
+        pod, so nothing restarts the pod until that data is copied out of
+        it. Then its component is repaired, and the data is put on the
+        claim.
+    -   **The claim was emptied**, or made again and not restored: the
+        data path is on the claim, and the recent store reads a count
+        above zero, whatever the claim holds by now. Hold the source first,
+        with the `patch` of §3.8's step 1, which pauses a `Clone` source as
+        it does a `Direct` one. **Then ask whether the files went on
+        purpose**, of the application's log or its user, since a restore
+        brings back what was deleted. Where they did, the source is resumed
+        with the `patch` of §3.8's step 6, and the last case below applies.
+
+        Where they did not, the claim is filled again by §3.8: a `Clone`
+        source's, which is a claim of `local`, by deleting it and running
+        `make-again`, and a `Direct` one's by steps 1 to 6.
+
+        The older copies stay for their class's retention, which is
+        §3.8's deadline. A run that skipped the empty claim removed none
+        of them. Each copy taken does, one of empty directories and one
+        of what the application writes afresh alike, and the second also
+        resolves the alert, so an alert that resolved by itself does not
+        say the data is back.
+
+        Where the source has taken such a copy, its newest copy is not
+        the one to restore, and a claim of `local` is made again under a
+        `restore_as_of` ([declarative/workloads.md](declarative/workloads.md)
+        §2) at any time after the newest real copy and before the first
+        copy of the emptied claim. Neither the alert's start nor a moment
+        ahead of it is such a time: the alert starts a day and an hour
+        after the first empty sync ended. The making's log line,
         `restoring snapshot <id> … at <time>`, says which copy it took.
-
         The source is resumed, with the `patch` of §3.8's step 6, only
-        once that line names a copy from before the first shrunk sync
-        began and the application has passed §3.8's judgment. A claim that
-        is bound may have started from a copy of the emptied one, or from
-        none, and its source, resumed, would copy that.
-    -   **A deletion that was meant**: the application's own
-        retention, an upgrade that rewrote its store in another form,
-        or its user. Confirm it with the application, then silence the
-        alert until the copies from before the fall leave the window.
-    -   **A restart made the store smaller and lost nothing.** The fall is
-        at the first sync after the application restarted. In the alert's
-        reading the files stayed and the bytes fell. An embedded `RocksDB`
-        can do this, as matrix's does: opening it replays its write-ahead
-        log into tables and drops the log. That the log is what went is
-        inferred, not seen, since matrix's image has no shell to list the
-        files with. What shows the data is there is the store's own
-        sequence, the number it counts its writes by. matrix writes it to
-        its log at every open and close:
+        once that line names a real copy and the application has passed
+        §3.8's judgment.
+    -   **The application first wrote after the last copy**: the data path
+        is on the claim, which holds files now, and the recent store reads
+        zero. The alert is left to the next copy.
+    -   **The claim is empty, and rightly so**: the data path is on the
+        claim, which holds no file, and the application has had nothing to
+        write there, or its user removed what there was. Where that is its
+        ordinary course, its declaration says so with its reason,
+        `backed(…, may_be_empty='<reason>')`
+        ([declarative/workloads.md](declarative/workloads.md) §3), and the
+        alert resolves within minutes of the apply. Where the first write
+        is only still to come, the alert is left to the copy after it.
+4.  **Done when** the alert resolves by a copy that read the
+    application's files, or by that declaration.
 
-            mise x -- kubectl get --raw "/api/v1/namespaces/monitoring/services/vlsingle-logs:9428/proxy/select/logsql/query?query=$(mise x -- jq -rn --arg q '_time:31d kubernetes.pod_namespace:="<namespace>" _msg:~"(Opened|Closing) database" | sort by (_time) | fields _time, _msg' '$q | @uri')"
-
-        The sequence has gone on without a break where each `Opened
-        database` reads the number of the `Closing database` before it, or,
-        after a stop that logged no close, no less than the last number
-        printed. An open at a lower number is a store started afresh, the
-        first case. Where the log does not reach back past the fall, it
-        shows nothing either way, and the source is held as in the first case
-        until the application has confirmed its data. Where the sequence goes
-        on, leave the alert to resolve by itself, or silence it as a deletion
-        that was meant. A silence also hides a real fall of the claim while
-        it lasts.
-    -   **The application writes somewhere other than its claim**,
-        because its configuration moved its data path. Repair its
-        component.
-3.  **Done when** the alert resolves: a sync at half of the window's
-    largest size or above, or the window passed.
-
-**Trigger: `BackupSizeUnread`**, `routine`, one alert per claim, by its
+**Trigger: `BackupFilesUnread`**, `routine`, one alert per claim, by its
 namespace and repository: the claim's last sync succeeded, and its
 source's status holds neither line the reader reads, restic's
-`processed` line or the mover's empty-claim line. Read the status as
-`BackupShrunk`'s step 1 does. What leaves a status so:
+`processed` line or the mover's empty-claim line. The copy may be empty,
+and `BackupEmpty` cannot say so while this stands. Read the status as
+`BackupEmpty`'s step 1 does. What leaves a status so:
 
 -   **A log VolSync could not read.** Where the mover's pod is gone, or
     its log does not read, VolSync records the sync as `Successful`
-    with an empty log. The size is lost for that sync alone, and the
+    with an empty log. The count is lost for that sync alone, and the
     alert resolves at the next sync, which is a week under `BULKY`.
 -   **A log cut short.** The status keeps the tail of VolSync's filter of
     the log, the last `MOVER_LOG_MAX_BYTES` of it, 1024 by default, cut
@@ -6777,10 +6794,10 @@ source's status holds neither line the reader reads, restic's
     (`kluster.components.monitoring.backup_size_reader`), whose
     tripwire, `tests/test_backup_sizes.py`, reads the pinned mover's
     script's output.
--   **VolSync publishing the size itself**, which is the reader's
+-   **VolSync publishing the count itself**, which is the reader's
     removal condition (`kluster.components.monitoring.backup_sizes`).
 
-Done when a sync's size is read and the alert resolves.
+Done when a sync's count is read and the alert resolves.
 
 ### 12.2 A claim that gets no volume
 

@@ -457,7 +457,11 @@ class SplitPro(Component, pulumi_type='kluster:apps:SplitPro'):
             f'{name}-receipts',
             _RECEIPTS,
             _RECEIPTS_GIB,
-            backed(conventions.PRECIOUS, receipts_writer_key),
+            backed(
+                conventions.PRECIOUS,
+                receipts_writer_key,
+                may_be_empty='it holds what people upload, and it is empty until someone uploads something',
+            ),
             namespace=NAMESPACE,
             uid=SPLITPRO_USER,
             constraints=self.constraints,

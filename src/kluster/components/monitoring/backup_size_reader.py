@@ -1,4 +1,4 @@
-"""The reader of each backed claim's size at its last sync, which serves them as series to vmagent's scrape.
+"""The reader of how many files each backed claim's last copy read, which serves them as series to vmagent's scrape.
 
 **A program of its own.** The monitoring component renders this file into a
 ConfigMap (`components.monitoring.backup_sizes`), and the `oci-sdk` image runs
@@ -6,30 +6,29 @@ it with the interpreter it carries. So it imports nothing of `kluster` and
 nothing beside the standard library, and a test holds the imports to that.
 
 **What it reads.** On each scrape it lists the VolSync `ReplicationSource`
-objects that carry the retention label it is given, in every namespace, from
-the API server, as the pod's service account, and nothing else. Each one's
-mover status holds the tail of VolSync's filter of its mover's log at the
-last sync, its last `MOVER_LOG_MAX_BYTES`, 1024 by default, and for a copy
-that succeeded that is restic's summary of the copy,
-`processed <n> files, <size> in <t>` (`PROCESSED`), or the mover's own line
-for a claim it found empty, which it skips (`EMPTY`). A copy that succeeded
-read every file of the claim, so those are the claim's files and bytes at
-that sync.
+objects that carry the label it is given, in every namespace, from the API
+server, as the pod's service account, and nothing else. Each one's mover
+status holds the tail of VolSync's filter of its mover's log at the last sync,
+its last `MOVER_LOG_MAX_BYTES`, 1024 by default, and for a sync that succeeded
+that is restic's summary of the copy, `processed <n> files, <size> in <t>`
+(`PROCESSED`), or the mover's own line for a claim it found empty, which it
+skips (`EMPTY`). Directories are not counted, so a claim that holds
+directories alone reads as zero too.
 
 **What it serves**, for each source it read, labelled with the source's
-namespace, its retention class, and its repository, the claim's base name,
-which every generation of the claim shares:
+namespace and its repository, the claim's base name, which every generation of
+the claim shares:
 
--   `FILES` and `BYTES`: the claim's size at its last sync where that sync
-    succeeded, zero and zero for the empty-claim line, and nothing where the
-    last sync failed or never ran: a failure is the freshness family's, and
-    the rules read the last size published.
+-   `FILES`: the files the claim's last copy read where the last sync
+    succeeded, zero for the empty-claim line, and nothing where the last sync
+    failed or never ran, which is the freshness family's.
 -   `UNREAD`: 1 where the last sync succeeded and its log holds neither line,
     0 otherwise.
 
-A source with no restic repository is not read, and is logged. Two sources of
-one label set, which one repository written by two generations would be, are
-read as the one whose last sync is the later.
+A source that carries the annotation the reader is given, which says its claim
+may be empty, is not read. Nor is one with no restic repository, which is
+logged. Two sources of one label set, which one repository written by two
+generations would be, are read as the one whose last sync is the later.
 
 A scrape whose listing fails is answered with an error, so vmagent records the
 target down, and nothing is served from an earlier listing.
@@ -44,7 +43,6 @@ import argparse
 import datetime as dt
 import json
 import logging
-import math
 import os
 import re
 import signal
@@ -61,38 +59,29 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 
 __all__ = (
-    'BYTES',
     'EMPTY',
     'FILES',
     'PROCESSED',
     'SUCCESSFUL',
-    'UNIT_BYTES',
     'UNREAD',
     'Cluster',
     'Reading',
-    'Size',
     'exposition',
+    'files_read',
     'main',
     'readings',
     'server',
-    'size',
 )
 
 log = logging.getLogger('backup-sizes')
 
 #: The series it serves.
 FILES = 'backup_claim_files'
-BYTES = 'backup_claim_bytes'
 UNREAD = 'backup_claim_unread'
 
 #: Restic's summary of a copy, as its backup command prints it: every file the
-#: copy read, and their bytes, `%d B` under a KiB and otherwise three decimals
-#: of the largest binary unit under the size (restic 0.18.1,
-#: `internal/ui/backup/text.go` and `internal/ui/format.go`).
-PROCESSED = re.compile(r'^\s*processed (\d+) files, (\d+(?:\.\d+)?) (B|KiB|MiB|GiB|TiB) in \S+\s*$', re.MULTILINE)
-
-#: Each unit of `PROCESSED`, in bytes.
-UNIT_BYTES: Mapping[str, int] = {'B': 1, 'KiB': 1 << 10, 'MiB': 1 << 20, 'GiB': 1 << 30, 'TiB': 1 << 40}
+#: copy read, then their size (restic 0.18.1, `internal/ui/backup/text.go`).
+PROCESSED = re.compile(r'^\s*processed (\d+) files, .+ in \S+\s*$', re.MULTILINE)
 
 #: The line VolSync's restic mover prints where it finds the claim empty, and
 #: takes no copy (`check_contents` in `mover-restic/entry.sh`, VolSync 0.16.0).
@@ -114,38 +103,28 @@ _TIMEOUT = 10
 _IO_ERRORS: tuple[type[Exception], ...] = (OSError, ValueError, KeyError)
 
 
-@dataclass(frozen=True)
-class Size:
-    """A claim's size at a sync: the files its copy read, and their bytes."""
-
-    files: int
-    bytes: float
-
-
-def size(logs: str) -> Size | None:
-    """The size a mover's log states: restic's summary, zero for the empty-claim line, and `None` for neither."""
-    found = list(PROCESSED.finditer(logs))
+def files_read(logs: str) -> int | None:
+    """The files a mover's log says its copy read: restic's summary, zero for the empty-claim line, and `None` for neither."""
+    found = PROCESSED.findall(logs)
     if found:
-        last = found[-1]
-        return Size(int(last[1]), float(last[2]) * UNIT_BYTES[last[3]])
+        return int(found[-1])
     if any(line.strip() == EMPTY for line in logs.splitlines()):
-        return Size(0, 0.0)
+        return 0
     return None
 
 
 @dataclass(frozen=True)
 class Reading:
-    """What is served of one source: its labels, its size at its last sync where that sync succeeded, and whether that size is unread."""
+    """What is served of one source: its labels, the files its last copy read where its last sync succeeded, and whether they went unread."""
 
     namespace: str
-    retention: str
     repository: str
-    size: Size | None
+    files: int | None
     unread: bool
 
     def labels(self) -> str:
         """Its labels, as the exposition writes them."""
-        pairs = (('namespace', self.namespace), ('class', self.retention), ('repository', self.repository))
+        pairs = (('namespace', self.namespace), ('repository', self.repository))
         return ','.join(f'{name}="{_escaped(value)}"' for name, value in pairs)
 
 
@@ -167,35 +146,33 @@ def _synced(source: Mapping[str, object]) -> dt.datetime:
     return dt.datetime.fromisoformat(value) if isinstance(value, str) else dt.datetime.min.replace(tzinfo=dt.UTC)
 
 
-def _reading(source: Mapping[str, object], label: str) -> Reading | None:
-    """The reading of one source, or `None` where it carries no `label` or names no repository."""
+def _reading(source: Mapping[str, object], may_be_empty: str) -> Reading | None:
+    """The reading of one source, or `None` where it is annotated `may_be_empty` or names no repository."""
     namespace, name = _field(source, 'metadata', 'namespace'), _field(source, 'metadata', 'name')
-    retention = _field(source, 'metadata', 'labels', label)
-    if not isinstance(retention, str):
+    if _field(source, 'metadata', 'annotations', may_be_empty) is not None:
         return None
     repository = _field(source, 'spec', 'restic', 'repository')
     if not isinstance(repository, str) or not repository:
-        log.warning('%s/%s names no restic repository, so its size is not read', namespace, name)
+        log.warning('%s/%s names no restic repository, so its copies are not read', namespace, name)
         return None
     result, logs = (
         _field(source, 'status', 'latestMoverStatus', 'result'),
         _field(source, 'status', 'latestMoverStatus', 'logs'),
     )
-    read = size(logs) if result == SUCCESSFUL and isinstance(logs, str) else None
+    files = files_read(logs) if result == SUCCESSFUL and isinstance(logs, str) else None
     return Reading(
         namespace=str(namespace),
-        retention=retention,
         repository=repository,
-        size=read,
-        unread=result == SUCCESSFUL and read is None,
+        files=files,
+        unread=result == SUCCESSFUL and files is None,
     )
 
 
-def readings(sources: Iterable[Mapping[str, object]], label: str) -> list[Reading]:
-    """What is served of `sources`: each that carries `label` and names a repository, one per label set, by its later last sync."""
+def readings(sources: Iterable[Mapping[str, object]], may_be_empty: str) -> list[Reading]:
+    """What is served of `sources`: each that names a repository and is not annotated `may_be_empty`, one per label set, by its later last sync."""
     newest: dict[str, tuple[dt.datetime, Reading]] = {}
     for source in sources:
-        reading = _reading(source, label)
+        reading = _reading(source, may_be_empty)
         if reading is None:
             continue
         synced = _synced(source)
@@ -205,21 +182,13 @@ def readings(sources: Iterable[Mapping[str, object]], label: str) -> list[Readin
     return [reading for _, reading in sorted(newest.values(), key=lambda it: it[1].labels())]
 
 
-def _number(value: float) -> str:
-    return str(int(value)) if math.isfinite(value) and value == int(value) else repr(value)
-
-
 def exposition(read: Sequence[Reading]) -> str:
-    """`read` in Prometheus' text format: the two sizes where a reading has one, and whether each is unread."""
-    sized = [(it, it.size) for it in read if it.size is not None]
+    """`read` in Prometheus' text format: the files where a reading has them, and whether each is unread."""
     lines = [
-        f'# HELP {FILES} Files the claim held at its last successful sync, as its mover read them.',
+        f"# HELP {FILES} Files the claim's last copy read, where its last sync succeeded.",
         f'# TYPE {FILES} gauge',
-        *(f'{FILES}{{{it.labels()}}} {size.files}' for it, size in sized),
-        f'# HELP {BYTES} Bytes the claim held at its last successful sync, as its mover read them.',
-        f'# TYPE {BYTES} gauge',
-        *(f'{BYTES}{{{it.labels()}}} {_number(size.bytes)}' for it, size in sized),
-        f'# HELP {UNREAD} 1 where the last sync succeeded and its log states no size, 0 otherwise.',
+        *(f'{FILES}{{{it.labels()}}} {it.files}' for it in read if it.files is not None),
+        f'# HELP {UNREAD} 1 where the last sync succeeded and its log does not say what it read, 0 otherwise.',
         f'# TYPE {UNREAD} gauge',
         *(f'{UNREAD}{{{it.labels()}}} {int(it.unread)}' for it in read),
     ]
@@ -270,13 +239,14 @@ class _Server(ThreadingHTTPServer):
 class _Handler(BaseHTTPRequestHandler):
     cluster: ClassVar[Cluster]
     label: ClassVar[str]
+    may_be_empty: ClassVar[str]
 
     def do_GET(self) -> None:
         if self.path != '/metrics':
             self.send_error(404)
             return
         try:
-            body = exposition(readings(self.cluster.sources(self.label), self.label)).encode()
+            body = exposition(readings(self.cluster.sources(self.label), self.may_be_empty)).encode()
         except _IO_ERRORS as exc:
             log.error('listing the sources failed, so this scrape is answered with an error: %r', exc)
             self.send_error(503, 'listing the sources failed')
@@ -291,26 +261,27 @@ class _Handler(BaseHTTPRequestHandler):
         log.debug(format, *args)
 
 
-def server(cluster: Cluster, label: str, port: int) -> ThreadingHTTPServer:
-    """A server on `port`, on every address of both families, answering `/metrics` with the sizes `cluster` lists under `label`."""
-    handler = type('Handler', (_Handler,), {'cluster': cluster, 'label': label})
+def server(cluster: Cluster, label: str, may_be_empty: str, port: int) -> ThreadingHTTPServer:
+    """A server on `port`, on every address of both families, answering `/metrics` with the readings of what `cluster` lists under `label`."""
+    handler = type('Handler', (_Handler,), {'cluster': cluster, 'label': label, 'may_be_empty': may_be_empty})
     return _Server(('::', port), handler)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Serves the sizes on the port named on the command line, read under the label named there, until SIGTERM."""
-    parser = argparse.ArgumentParser(description="Serve each backed claim's size at its last sync.")
+    """Serves the readings on the port named on the command line, of the sources under the label named there, until SIGTERM."""
+    parser = argparse.ArgumentParser(description="Serve how many files each backed claim's last copy read.")
     parser.add_argument('--port', type=int, required=True, help='the port the metrics are served on')
     parser.add_argument('--label', required=True, help='the retention label the read sources carry')
+    parser.add_argument('--may-be-empty', required=True, help='the annotation of a source that is not read')
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s', stream=sys.stderr)
     label, port = cast('str', args.label), cast('int', args.port)
-    serving = server(Cluster.in_cluster(), label, port)
+    serving = server(Cluster.in_cluster(), label, cast('str', args.may_be_empty), port)
     # The kernel drops a signal process 1 has no handler for. `shutdown` waits
     # for `serve_forever` to return, which the handler interrupts, so it is
     # called from a thread.
     _ = signal.signal(signal.SIGTERM, lambda _signum, _frame: threading.Thread(target=serving.shutdown).start())
-    log.info('serving the sizes of the sources labelled %s on port %d', label, port)
+    log.info('serving the files read of the sources labelled %s on port %d', label, port)
     serving.serve_forever()
     log.info('stopped by SIGTERM')
     return 0

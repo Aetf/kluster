@@ -2147,7 +2147,7 @@ def test_the_issue_receivers_series_carry_its_job_whatever_the_scrape_is_named(a
 
 
 def test_the_backup_sizes_readers_series_carry_its_job_and_the_sources_namespace(applied: Run) -> None:
-    """vmagent scrapes the reader's pods, and each claim's size is read under `backup_sizes.JOB` in the claim's namespace.
+    """vmagent scrapes the reader's pods, and what each claim's copy read is kept under `backup_sizes.JOB` in the claim's namespace.
 
     The scrape selects the pods the Deployment runs, on the container's port,
     and keeps the namespace the reader serves, the source's, over the
@@ -2160,7 +2160,7 @@ def test_the_backup_sizes_readers_series_carry_its_job_and_the_sources_namespace
     ]
     pod = _backup_sizes(applied)['spec']['template']
     ports = {it['name'] for it in _backup_sizes_container(applied)['ports']}
-    sample = {'__name__': rules.CLAIM_FILES, 'namespace': 'golinks', 'class': 'standard', 'repository': 'data'}
+    sample = {'__name__': rules.CLAIM_FILES, 'namespace': 'golinks', 'repository': 'data'}
 
     assert scrape.inputs['spec']['selector']['matchLabels'].items() <= pod['metadata']['labels'].items()
     for name in (scrape.name, 'another-name'):
