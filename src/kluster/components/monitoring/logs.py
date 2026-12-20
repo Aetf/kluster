@@ -6,12 +6,11 @@ after it is written, whatever became of its pod or its run, from one place
 and by time span. Both pieces are resources of the operator the stack chart
 installs.
 
-**The store** is a free pod on a `local-path` claim of `SIZE_GIB`, as the
-metrics stores are (`stores`): the claim binds on the node the store is first
-placed on and keeps it there, at the held priority, and the pod writes in
-the blockio class `conventions.ETCD_DISK_WRITER`, which caps what it writes
-to the disk etcd shares where that node is a control plane
-(cluster/nodes.md §1.2). It keeps each line for `RETENTION`, the recent
+**The store** is a free pod on a `local-path` claim of `SIZE_GIB`: the claim
+binds on the node the store is first placed on and keeps it there, at the
+held priority, and the pod writes in the blockio class
+`conventions.ETCD_DISK_WRITER`, which caps what it writes to the disk etcd
+shares where that node is a control plane (cluster/nodes.md §1.2). It keeps each line for `RETENTION`, the recent
 metrics store's retention, so a line is readable for as long as the
 full-resolution series beside it are.
 

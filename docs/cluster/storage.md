@@ -60,9 +60,9 @@ resort, object storage used directly where an app supports it.
 
 | Class | Backing | Access | Use for | Not for |
 | --- | --- | --- | --- | --- |
-| `local`, the default | a thin volume of the claim's declared size in its node's thin pool, with a filesystem of its own (§3.4) | RWO, node-pinned; placed by capacity | a claim that names no class, `claim`'s own default and the caches VolSync makes; stateful apps under a retention class, whose claims restore themselves (§3.1); databases (CNPG), which recover from their own archive (§5); the class the claims under `local-path` cross to | anything that may need to change nodes |
+| `local`, the default | a thin volume of the claim's declared size in its node's thin pool, with a filesystem of its own (§3.4) | RWO, node-pinned; placed by capacity | a claim that names no class, `claim`'s own default and the caches VolSync makes; stateful apps under a retention class, whose claims restore themselves (§3.1); databases (CNPG), which recover from their own archive (§5); the metrics history store, which restores itself from its own backup (§5); the class the claims under `local-path` cross to | anything that may need to change nodes |
 | `local-clone` | the same pools, bound at once rather than at the first mount | RWO, on its source's node | a volume made from another one: the clone a backup's mover reads (§3.1) | a claim with no source, which would bind before its pod has a node; a workload |
-| `local-path` | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | the metrics and log stores | anything that may need to change nodes |
+| `local-path` | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | the recent metrics store and the log store | anything that may need to change nodes |
 | `local-path` + VolSync | same local-path, plus a per-claim restic schedule to the backup bucket: `claim` under a retention class, its class named | RWO, node-pinned; **movable by copy** (§3.1) | a backed claim that has not crossed to `local` | a claim declared from now on |
 | ~~`longhorn`~~ (deferred, §3.2) | Longhorn v1 engine | RWO | — not in the initial build — | — |
 | NAS (`nas_claim`) | a static NFS PersistentVolume over a path of the host's one export, and its claim | RWX or read-only, the worker only | bulk media, large read-mostly sets | a pod that may not be held at home; databases |
@@ -887,7 +887,9 @@ Two choices shape how it is installed:
 claims of `local` that were on it, and `apps` makes them again on the
 first `up` after a refresh has dropped them from its state. A backed one
 restores itself from its newest copy (§3.1), so what was written since
-that copy is lost, and one under `off` comes back empty. So a rebuild
+that copy is lost, and one under `off` comes back empty. A metrics
+store's claim waits for no `up`: the VictoriaMetrics operator makes it
+again, and the store restores itself (§5). So a rebuild
 that keeps a pool keeps its `Node` (operations.md §3.2).
 
 **New rule: a claim declared from now on is of `local`.** A claim that
@@ -898,7 +900,10 @@ that copy is lost, so the crossing takes one first, with the workload
 stopped; its procedure is not written yet
 ([Aetf/kluster-ops#1203](https://github.com/Aetf/kluster-ops/issues/1203)).
 One under `off` crosses by §3.1's move.
-The metrics and log stores, which no `claim` makes, are on `local-path`.
+The metrics and log stores' claims are made by no `claim`, but by the
+VictoriaMetrics operator: the history store's is of `local`, and the
+other two are of `local-path`. A metrics store crosses when its claim is
+deleted and the operator makes it again (§5).
 A database's instance is of `local`, and one whose claim was made of
 `local-path` crosses when its `Cluster` is made again, from its own
 archive (§3.3, §5). **Evidence** that a claim's crossing should
@@ -1231,6 +1236,25 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
     path is `vmrestore` into an empty data directory before the store
     starts, and a backup that cannot be read keeps the store down rather
     than letting it start empty over a history that exists.
+    -   **A store's claim is the operator's to make, and making it again
+        is the whole restore.** The operator makes a claim where a
+        `VMSingle` has none, of the class and the size its spec names. Of
+        one that exists it changes the size alone, upward, where the
+        claim's class allows it: another class in the spec is neither
+        refused nor reported, and waits until the claim is deleted
+        (`factory/vmsingle/vmsingle.go`, `createStorage`, and
+        `factory/reconcile/statefulset_pvc_expand.go`, `modifyPVC`, at
+        operator v0.74.0). So a lost node's claim of `local`, deleted
+        with its `Node` (§3.4), and a claim deleted to change its class
+        come back the same way: the operator makes the claim when it next
+        reconciles the store, the store's pod is placed, and its restore
+        fills it.
+    -   **A restore's length depends on the node.** The store's
+        containers write in the `blockio` class `etcd-disk-writer`, which
+        on a control plane holds each to
+        `conventions.ETCD_DISK_WRITER`, 0.8 MB a second (nodes.md §1.2):
+        about 20 minutes for each GB the backup holds. The worker has no
+        such cap.
 5.  **NAS data**: stays under the NAS's own backup regime — out of
     cluster scope, but media moving onto NAS PVs must not silently drop
     out of that regime. (hath's cache is deliberately outside *every*

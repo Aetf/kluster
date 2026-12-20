@@ -30,11 +30,12 @@ long its control plane takes, for good, so that every period compares with
 every other. vmagent writes the history's class to it through a second
 remote write, and vmalert writes its recording rules through vmagent, so they
 reach both stores the same way. Grafana reads the history as a datasource of
-its own. Each store's volume is `local-path`, which binds on the node the
-store is first placed on and keeps the store there, at the held priority, and
-each store's pod runs in the blockio class `conventions.ETCD_DISK_WRITER`,
-which caps what it writes to the disk etcd shares where that node is a
-control plane (cluster/nodes.md §1.2). **Each metrics store is
+its own. The history store's volume is of `local`, and the recent store's of
+`local-path`. Either binds on the node the store is first placed on and keeps
+the store there, at the held priority, and each store's pod runs in the
+blockio class `conventions.ETCD_DISK_WRITER`, which caps what it writes to
+the disk etcd shares where that node is a control plane (cluster/nodes.md
+§1.2). **Each metrics store is
 backed up hourly to the backup bucket and restores itself before it starts**
 (`stores`), under the monitoring namespace's writer key on the bucket
 (`conventions.sealed.writer_key`), which `k8s-base` holds sealed. Each
@@ -493,10 +494,13 @@ AUTH_KEYS_SECRET = 'vmsingle-auth-keys'
 #: `secrets`, under the Secret's name.
 _SECRETS_DIR = '/etc/vm/secrets'
 
-#: The history store's claim, a budget line on its node's disk rather than
-#: a limit, which `local-path` does not enforce: the class grows by 3 to 6 GB a
-#: year (Aetf/kluster-ops#790), and this is about two years of it.
-HISTORY_SIZE = '10Gi'
+#: The history store's claim, its reservation in its node's pool and the size
+#: of its volume (cluster/storage.md §2). The store keeps every sample: on
+#: 2026-12-20 it held 0.81 GB after its first 33 days and took in 37 million
+#: samples a day at 0.89 bytes each, its index counted, 33 MB a day. So this
+#: is about half a year of it below the 85 % at which `ClaimFilling` asks for
+#: more, which the operator gives the claim in place once this is raised.
+HISTORY_SIZE = '8Gi'
 
 #: How long a store keeps a snapshot before deleting it: well past any backup
 #: run's deadline, so no run loses the snapshot it is copying.
@@ -521,21 +525,22 @@ ALERTMANAGER_CONSTRAINTS = at_home(
 )
 
 
-#: A store's constraints: no site, and its claim's hold, since a `local-path`
-#: claim keeps its store to the node it is bound on, so the store runs at the
-#: held priority.
-_STORE_CONSTRAINTS = kept(Keeper.VOLUME, 'its `local-path` claim is bound on the node it is first placed on')
+#: A store's constraints: no site, and its claim's hold, since a claim of
+#: `local` or `local-path` keeps its store to the node it is bound on, so the
+#: store runs at the held priority.
+_STORE_CONSTRAINTS = kept(Keeper.VOLUME, 'its claim is bound on the node it is first placed on')
 
 
-def _store_pod() -> dict[str, object]:
-    """What a store's pod carries: its claim's hold, its containers in `conventions.ETCD_DISK_WRITER`, since its claim is `local-path`, and its claim's group.
+def _store_pod(storage_class: str) -> dict[str, object]:
+    """What the pod of a store whose claim is of `storage_class` carries: its claim's hold, its blockio class, and its claim's group.
 
-    A `local-path` claim binds on the node its store is first placed on,
-    which may be a control plane, where the class caps what the store writes
-    to the disk etcd shares (cluster/nodes.md §1.2). The claim keeps the
-    store to that node, which the scheduler reads from the volume, so the
-    store states no affinity and runs at the held priority. The operator
-    puts `podMetadata`'s annotations on the store's pod template.
+    The claim binds on the node its store is first placed on, which may be a
+    control plane, where the blockio class of a claim on the node's shared
+    disk caps what the store writes to the disk etcd shares
+    (cluster/nodes.md §1.2). The claim keeps the store to that node, which
+    the scheduler reads from the volume, so the store states no affinity and
+    runs at the held priority. The operator puts `podMetadata`'s annotations
+    on the store's pod template.
 
     The claim's root opens to the pod's `fsGroup` alone (cluster/storage.md
     §2), and the restore's check reads the data directory as
@@ -549,7 +554,7 @@ def _store_pod() -> dict[str, object]:
     """
     return {
         **_STORE_CONSTRAINTS.pod_fields_json(),
-        'podMetadata': {'annotations': dict(writer_annotations(conventions.SC_LOCAL_PATH))},
+        'podMetadata': {'annotations': dict(writer_annotations(storage_class))},
         'securityContext': {'fsGroup': stores.BUCKET_USER, 'fsGroupChangePolicy': 'OnRootMismatch'},
     }
 
@@ -655,7 +660,7 @@ def _stack_values(release: str, chart: ChartPin, restore: Sequence[Mapping[str, 
         },
         'vmsingle': {
             'spec': {
-                **_store_pod(),
+                **_store_pod(conventions.SC_LOCAL_PATH),
                 # Stated rather than left to the cluster's default class: a
                 # claim made before any class is the default would be made with
                 # none, and never bind.
@@ -1455,10 +1460,10 @@ def history_store_spec(*, image: ImagePin, restore: Sequence[Mapping[str, Any]])
     return {
         'image': {'repository': image.repository, 'tag': f'{image.tag}@{image.digest}'},
         'retentionPeriod': stores.HISTORY_RETENTION,
-        **_store_pod(),
+        **_store_pod(conventions.SC_LOCAL),
         'resources': memory.HISTORY_STORE.resources.rendered(),
         'storage': {
-            'storageClassName': conventions.SC_LOCAL_PATH,
+            'storageClassName': conventions.SC_LOCAL,
             'accessModes': ['ReadWriteOnce'],
             'resources': {'requests': {'storage': HISTORY_SIZE}},
         },
