@@ -33,7 +33,7 @@ from kluster.scripts.dispatch import audit, brief, claim, cli, hooks, ledger, pr
 from kluster.scripts.dispatch.claim import Precondition, Refused
 from kluster.scripts.dispatch.forge import Bucket, Check, Comment, ForgeError, Milestone, PullRequest
 from kluster.scripts.dispatch.merge import ATTEMPTS, Jj, PastRefused, Stopped, Wait, merge
-from kluster.scripts.dispatch.products import NameRefused, Products
+from kluster.scripts.dispatch.products import NameRefused, NotRemoved, Products
 
 #: Each command's bound: a stop-loss, which nothing asserts on.
 TIMEOUT = 60
@@ -423,6 +423,26 @@ def test_a_merge_removes_the_directory_of_each_dispatch_it_ends(
 
     world.landed()
     assert not directory.exists()
+
+
+def test_a_merge_goes_on_past_a_directory_it_cannot_remove(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The directory is left with a warning that carries the reason, and the workspace goes all the same."""
+
+    class Refusing(Products):
+        def remove(self, workspace: str) -> None:
+            raise NotRemoved(f'{self.of(workspace)} is left')
+
+    world = _world(tmp_path, monkeypatch)
+    directory = _build(world, WORKSPACE)
+    world.built = Refusing(world.built.root)
+    world.review(world.reported)
+
+    _ = world.merge()
+
+    world.landed()
+    assert f'{directory} is left' in caplog.text
 
 
 @pytest.mark.parametrize('name', ['', '.', '..', 'a/b', '../outside', '/absolute'])

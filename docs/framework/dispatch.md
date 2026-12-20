@@ -262,9 +262,21 @@ No workspace outlives the dispatch that created it:
     stale is the state a merged branch's workspace is in once the
     dispatcher has fetched (below), so the two-command form is the one
     that works in every case. Its directory under the root goes with
-    it, by `chmod -R u+rwX` and then `rm -rf`: a test can leave a
-    directory without its owner's permission, which `rm -rf` alone
-    cannot empty. A reviewer is the exception (below).
+    it, by `rm -rf <dir>`. Where that is refused, the root of a rootless
+    container empties it, and `rmdir <dir>` then removes it:
+
+        podman run --rm --network none --volume <dir>:/dispatch:bind --entrypoint find <image> /dispatch -mindepth 1 -delete
+
+    `<image>` is what this prints:
+
+        mise x uv -- uv run python -c 'from kluster.scripts.dispatch.products import IMAGE; print(IMAGE)'
+
+    What refuses `rm -rf` is a directory
+    a test left without its owner's permission, or files a container
+    wrote as a user other than its root, such as PostgreSQL's data
+    directory. So a container given a directory of the dispatch keeps
+    data that nothing reads after it on a `--tmpfs`. A reviewer is the
+    exception (below).
 -   An agent that **opened** a pull request leaves the workspace
     standing and names its path in the report. Removing it is the
     merging dispatcher's closing step, beside the label, because each
@@ -275,7 +287,10 @@ No workspace outlives the dispatch that created it:
     already. It first gives every directory in it its owner's read,
     write and search permission back, which takes no `sudo` on a tree
     the operator owns, and logs each removal before it starts, since a
-    tree of several GiB takes a while to remove.
+    tree of several GiB takes a while to remove. Where that removal is
+    refused, it empties the directory by the command above, and where
+    that fails too it warns what is left, with the command, and goes on
+    to the workspace.
 -   An agent that **stops** to ask, for a path outside its brief or a
     ruling, has not finished: it leaves the workspace standing, with
     whatever it holds, and its report opens with `Stopped:` (§2.2). The
