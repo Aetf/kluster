@@ -1054,6 +1054,8 @@ clients, a prefix that holds nothing answers in 0.2 s where it sorts
 after the hidden versions under `vm/`, and in 10 s where it sorts before
 them. So a listing is taken to read on past its prefix, hidden versions
 included, until the page it asked for is full or the bucket ends.
+`rclone` here asks for shorter pages (`kluster.lib.bucket.LIST_CHUNK`),
+which fill sooner; barman, restic and `vmbackup` ask for their own.
 
 A family whose consumer lists once for each object it reads has a bucket
 of its own. A family added to the shared bucket states, at its member of

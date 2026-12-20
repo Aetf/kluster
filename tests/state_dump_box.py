@@ -292,7 +292,7 @@ class Bucket:
         server holds.
         """
         return {
-            **lib_bucket.remote(conventions.B2_ACCOUNT),
+            **lib_bucket.uploader(conventions.B2_ACCOUNT),
             'RCLONE_CONFIG_BUCKET_ENDPOINT': self.server.endpoint,
             lib_bucket.ACCESS_KEY_ID: self.server.key.id,
             lib_bucket.SECRET_ACCESS_KEY: self.server.key.secret if secret is None else secret,

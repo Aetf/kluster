@@ -2,12 +2,14 @@
 
 rclone builds a remote from `RCLONE_CONFIG_<NAME>_*` variables with no
 configuration file, and `RCLONE_CONFIG=/dev/null` keeps its configuration in
-memory only ("Config file" in rclone's documentation). Every caller uses the
-one remote `remote` describes, named `REMOTE`, and addresses an object as
+memory only ("Config file" in rclone's documentation). There is one remote,
+named `REMOTE`: `remote` describes it, and `uploader` describes it for a
+machine that lists nothing and is replaced when its configuration changes.
+An object is addressed as
 `<REMOTE>:<bucket>/<key>`. It speaks B2's S3-compatible API, at the account's
 endpoint (`conventions.B2Account.s3_endpoint`).
 
-**No credential is an argument.** `remote` returns the variables that are no
+**No credential is an argument.** Both return the variables that are no
 secret; the key's two halves go into the same environment under
 `ACCESS_KEY_ID` and `SECRET_ACCESS_KEY`, where only the process's own user
 reads them. A pod takes them by `secretKeyRef` from the Secret it mounts
@@ -67,12 +69,14 @@ from kluster import conventions
 __all__ = (
     'ACCESS_KEY_ID',
     'CONTIMEOUT',
+    'LIST_CHUNK',
     'LOW_LEVEL_RETRIES',
     'REMOTE',
     'RETRIES',
     'SECRET_ACCESS_KEY',
     'TIMEOUT',
     'remote',
+    'uploader',
 )
 
 #: The remote's name, which a script addresses an object under.
@@ -94,9 +98,22 @@ LOW_LEVEL_RETRIES = 3
 #: tried again already.
 RETRIES = 1
 
+#: How many names a listing asks for at a time. B2 fills a page by reading on
+#: past the prefix, hidden versions included, so a listing of few names waits
+#: for what sorts after them, and under rclone's default of 1,000 that wait
+#: takes a good part of `TIMEOUT` (cluster/storage.md §4, "which bucket a
+#: family belongs in"). A short page fills sooner. A prefix of thousands of
+#: names takes ten times the requests for it.
+LIST_CHUNK = 100
+
 
 def remote(account: conventions.B2Account) -> dict[str, str]:
     """The environment that configures `REMOTE` on `account`, every variable but the key's two halves."""
+    return {**uploader(account), 'RCLONE_CONFIG_BUCKET_LIST_CHUNK': str(LIST_CHUNK)}
+
+
+def uploader(account: conventions.B2Account) -> dict[str, str]:
+    """`remote` without `LIST_CHUNK`, for a machine that lists nothing and is replaced when its configuration changes."""
     return {
         'RCLONE_CONFIG': '/dev/null',
         'RCLONE_CONFIG_BUCKET_TYPE': 's3',
