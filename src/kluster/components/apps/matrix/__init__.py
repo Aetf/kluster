@@ -1,14 +1,14 @@
 """The Matrix homeserver: continuwuity, signing its users in through the portal (rfc-008 §5.3).
 
-One server, with its database and media store on one claim, `PRECIOUS`. It
-declares nothing that holds it to a site, so the scheduler places it
-(`kluster.lib.k8s.UNCONSTRAINED`); the claim keeps it to the claim's node once
-bound, and it writes in the claim's blockio class. An account comes into being
-only through the portal's sign-in: continuwuity provisions one for whoever the
-portal lets through, so the client's policy in `conventions.sso.CLIENTS` is the
-one gate on who has one. Its route carries no gate, since federation and the
-sign-in flow reach the server without the portal's session, which holds of
-every client's host (`conventions.sso`).
+One server, with its database and media store on one claim, `PRECIOUS` and
+protected. It declares nothing that holds it to a site, so the scheduler
+places it (`kluster.lib.k8s.UNCONSTRAINED`); the claim keeps it to the claim's
+node once bound, and it writes in the claim's blockio class. An account comes
+into being only through the portal's sign-in: continuwuity provisions one for
+whoever the portal lets through, so the client's policy in
+`conventions.sso.CLIENTS` is the one gate on who has one. Its route carries no
+gate, since federation and the sign-in flow reach the server without the
+portal's session, which holds of every client's host (`conventions.sso`).
 
 **The server name is the apex** (`SERVER_NAME`), and the homeserver answers at
 its client's host. The apex's `/.well-known/matrix/server` and
@@ -156,11 +156,25 @@ _SECRET_DIRECTORY = '/etc/continuwuity/oidc'
 #: Where the claim is mounted: the database and the media store.
 DATA = '/data'
 
-#: The claim's base name, and its size in GiB. The database and the media
-#: store share it, and the media store keeps a copy of what federated rooms
-#: post, which is what grows.
+#: The claim's base name, and its size in GiB, which its node's pool reserves
+#: whole. Three things share it:
+#:
+#: - The database's write-ahead logs, up to 1.5 GiB however small the database
+#:   is. continuwuity has RocksDB keep the logs it is done with, in `archive/`
+#:   beside its tables, until they pass 1 GiB, and flush what holds the live
+#:   ones once those pass 512 MiB.
+#: - The database's tables. RocksDB writes a compaction's new tables before it
+#:   drops the old: by itself some tens of MiB at a time, or a small column
+#:   whole. A release that rewrites every event leaves the old ones until a
+#:   compaction drops them. Either way the room it takes is at most the tables
+#:   once more.
+#: - The media store, which keeps a copy of what federated rooms post, and so
+#:   is what grows.
+#:
+#: So the claim holds the logs at their bound, and 3.5 GiB of media and of
+#: tables counted twice.
 _CLAIM = 'data'
-_CLAIM_GIB = 20
+_CLAIM_GIB = 5
 
 #: The file the configuration lands under in its ConfigMap.
 _CONFIG_FILE = 'continuwuity.toml'
@@ -287,7 +301,7 @@ def _server(
                     source='the start on the worker at 2026-12-10 13:33Z',
                 ),
                 note=(
-                    'its claim keeps it to the worker, where it was read. A claim made afresh binds where the pod '
+                    'it was read on the worker, where its claim held it. A claim made afresh binds where the pod '
                     'is next placed, which may be a control plane, where no reading covers its CPU and its 1000m '
                     'limit is half the two cores. It restarted twice in one pod over the window, each time exiting '
                     'with code 1, neither a kill for memory'
@@ -387,13 +401,8 @@ class Matrix(Component, pulumi_type='kluster:apps:Matrix'):
             namespace=NAMESPACE,
             uid=MATRIX_USER,
             constraints=self.constraints,
-            storage_class=conventions.SC_LOCAL_PATH,
-            # Off for the claim's crossing to `local` alone, which deletes the
-            # claim of this generation: Pulumi refuses that while its state holds
-            # the claim protected (cluster/storage.md §3.3). A precious claim is
-            # protected, so the change that declares generation 1 puts
-            # `protect=True` back.
-            protect=False,
+            generation=1,
+            protect=True,
             opts=behind,
         )
         self.deployment = k8s.apps.v1.Deployment(

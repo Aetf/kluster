@@ -36,6 +36,7 @@ import pytest
 import pytest_asyncio
 from apps_matrix import CIPHERTEXT, CIPHERTEXT_DATA, CLIENT, EXPOSURE, IMAGE, WRITER_KEY, WRITER_KEY_DATA
 from exposure_fronts import FRONTS
+from k8s_base_installation import VERSIONS_CONFIG
 from mock_monitor import AUTONAME_SUFFIX, Autonaming, Recorder, declaring, run_with
 from pinned_image import COMMAND_TIMEOUT, CONTAINER_TIMEOUT, pinned, pulled, require_podman
 from pulumi import runtime
@@ -92,6 +93,7 @@ def declare(*, exposure: Exposure = EXPOSURE, client: conventions.sso.Client = C
 async def homeserver() -> Recorder:
     """The homeserver, declared from the census's client with the test's route, pin and ciphertexts."""
     monitor = await run_with(Generating(), stack='apps')
+    runtime.set_all_config(VERSIONS_CONFIG)
     async with declaring():
         _ = declare()
     return monitor
@@ -202,15 +204,17 @@ def test_the_server_listens_on_the_port_its_service_and_probes_reach(homeserver:
 # -- the claim -------------------------------------------------------------------
 
 
-def test_the_database_is_on_the_claim_backed_up_as_precious(homeserver: Recorder) -> None:
-    """The database path is the claim's mount, and the claim is backed up under `PRECIOUS` (rfc-008 §4.2)."""
-    name = claim_name('data', 0)
+def test_the_database_is_on_the_claim_backed_up_as_precious_and_protected(homeserver: Recorder) -> None:
+    """The database path is the claim's mount, and the claim is backed up under `PRECIOUS` and protected (rfc-008 §4.2)."""
+    name = claim_name('data', 1)
+    (logical,) = [it.name for it in homeserver.of_type(CLAIM) if it.inputs['metadata']['name'] == name]
     _, volume = volume_at(homeserver, configuration(homeserver)['database_path'])
     (source,) = [it.inputs for it in homeserver.of_type(SOURCE)]
 
     assert volume['persistentVolumeClaim']['claimName'] == name
     assert source['spec']['sourcePVC'] == name
     assert source['metadata']['labels'][conventions.RETENTION_LABEL] == conventions.PRECIOUS.name
+    assert homeserver.options_of(logical, CLAIM).protect is True
 
 
 def test_the_claims_movers_run_as_the_server_so_they_read_and_write_its_files(homeserver: Recorder) -> None:
