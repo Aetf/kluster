@@ -3340,7 +3340,7 @@ replacement: §3.6, and §3.7 where no member is left.
         file is the application's data, and is removed once the database has
         been read whole.
 
-    Both repairs use these, defined now:
+    The repair of an archive ahead of its database uses these, defined now:
 
         gone() {
             stands=$(kub -n <namespace> get cluster <name> --ignore-not-found -o name) || { echo 'no reading: the cluster'; return 1; }
@@ -3367,36 +3367,47 @@ replacement: §3.6, and §3.7 where no member is left.
     `bases <timeline>` reads the archive's base backups from the newest
     down and prints those on that timeline or a later one. It fails where
     none from before it is left to recover from, or where one cannot be
-    read. Where a repair refuses, the `Cluster` stays deleted, what it
+    read. Where either repair refuses, the `Cluster` stays deleted, what it
     printed goes on the issue, which is a `blocker`, and "The release" is
     run.
 
-    **A recovery that stopped short** is taken back. Everything the
+    **A recovery that stopped short** is taken back, where nothing written
+    to the database since it was made is worth keeping. Everything the
     archive held is still in it, on the timeline that was left. But every
     later recovery follows the short one, for as long as the archive lists
     it, and one that starts from a base backup on it can do nothing else.
-    So "The making" runs from its first line to its `wait`, then `hide`,
-    and then its `up`:
+    So the `Cluster` goes, and then the timeline `short` names:
 
-        hide() (
-            gone || exit 1
-            names=$(archive lsf -R --files-only --fast-list @wals/) || { echo 'no reading: the archive'; exit 1; }
-            newest=$(awk -F/ '{ l = substr($NF, 1, 8) } l > n { n = l } END { print n }' <<<"$names")
-            [[ "$short" =~ ^[0-9A-F]{8}$ && "$newest" == "$short" ]] || { echo "refused: the short timeline is ${short:-not read}, and the newest the archive lists is ${newest:-none}"; exit 1; }
-            on=$(bases "$short") || { echo "refused: no base backup from before timeline $short is left, or one was not read"; exit 1; }
-            drop "$on" && archive delete --fast-list --include "$short*" @wals/ && names=$(archive lsf -R --files-only --fast-list @wals/) || { echo 'not hidden: run it again'; exit 1; }
-            awk -F/ -v t="$short" 'index($NF, t) == 1 { c++ } END { print c + 0, "names of timeline", t }' <<<"$names"
-        )
-        hide
+        U=($(mise x uv -- uv run ci-stack apps stack export | mise x -- jq -r --arg n <namespace> --arg c <name> '.deployment.resources[] | select((.type | split(":") | last) == "Cluster" and .outputs.metadata.namespace == $n and .outputs.metadata.name == $c) | .urn'))
+        [ ${#U[@]} -eq 1 ] && kub -n <namespace> delete cluster <name> --cascade=foreground
+        kub -n <namespace> wait --for=delete pvc/<name>-1 pod/<name>-1 --timeout=5m && mise x uv -- uv run backup-bucket hide <namespace> --database <name> --timeline "$short"
 
-    It ends in `0 names`. `hide` runs only with the `Cluster` gone, only
-    where the timeline read as short is the newest one the archive lists,
-    and only where a base backup from before it is left. It takes every
-    base backup on the short timeline as well, as a rebuild's chain has one
-    taken at once, and names it. What it takes is hidden rather than
-    deleted, and stays stored for `BACKUP_VERSION_RETENTION_DAYS`. After
-    the `up`, "How far it came" is read again, since the store can fail a
-    second recovery as it did the first.
+    Once that has ended in `hid timeline(s)`, the database is made again:
+
+        [ ${#U[@]} -eq 1 ] && mise x uv -- uv run ci-stack apps up --refresh "${U[@]/#/--target=}"
+
+    `backup-bucket hide --timeline` shows the timeline and every later
+    one, each with its base backups, its count of names, the times of
+    the first and the last, and its segments. Below them stand the base
+    backup the next recovery starts from and the newest timeline left,
+    with its names and its segments. It asks once. **A short timeline
+    begins before the last segment of the newest timeline left. Where
+    it does not, nothing is short, and the answer is `no`**, but for
+    two cases: `fork` printed that it left an older timeline than the
+    newest, or a run cut off has hidden some of its first segments
+    already.
+
+    The command refuses while the `Cluster` stands, where the archive
+    lists nothing of the timeline, and where no completed base backup
+    from before it is left. Cut off part way, it is run again with the
+    same arguments. Where a run again says that the archive lists
+    nothing of the timeline it had begun to hide, the hide is complete,
+    and only the `up` is left. What it takes is hidden rather than
+    deleted, and stays stored for `BACKUP_VERSION_RETENTION_DAYS`.
+
+    The preview of the `up` is read as under "The making". After it,
+    "How far it came" is read again, since the store can fail a second
+    recovery as it did the first.
 
     **A short timeline that is kept**: the database goes on as it is, and
     "Its application back" follows at once, with its `backup`. What the
@@ -3752,8 +3763,9 @@ replacement: §3.6, and §3.7 where no member is left.
         step 5 after a resume;
     -   a copy brought back from the bucket's hidden versions, past the
         deadline;
-    -   `archive`, `fork`, `backup`, `bases`, `hide` and `putback` as
-        written, against the cluster and the bucket;
+    -   `archive`, `fork`, `backup`, `bases` and `putback` as written, and
+        `backup-bucket hide --timeline`, against the cluster and the
+        bucket;
     -   a database made again where its claim went with a node or a pool
         disk: what `get pvc,pod` shows, and what the delete of its
         `Cluster` then waits for;

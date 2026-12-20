@@ -12,12 +12,19 @@ hide. It prints, per prefix, how many names it hid. A `--claim` or
 is read: an empty one would address every repository or archive of the
 namespace.
 
-What it reads, and from where: the namespace's writer key of each family it
-hides, and the cluster's kubeconfig, both out of the `physical` stack's
+`hide <namespace> --database <name> --timeline <T>` hides one timeline of
+that database's archive and each later one, which takes back a recovery that
+stopped short (`timeline`). It shows what it would hide, and where the next
+recovery would start, and asks once. It refuses while the database's
+`Cluster` stands, or when the cluster cannot be read, and `--live` does not
+go with it. It goes on where a run of it was cut off.
+
+What either reads, and from where: the namespace's writer key of each family
+it hides, and the cluster's kubeconfig, both out of the `physical` stack's
 state. The stack opens under its own passphrase, read from its workstation
 slot, and its state is reached through the client bundle. It lists and hides
 with the pinned `rclone`, the key in its environment, and reads the
-namespace with the pinned `kubectl`, so it runs under `mise x`. No key is
+cluster with the pinned `kubectl`, so it runs under `mise x`. No key is
 printed and nothing is minted.
 """
 
@@ -33,7 +40,7 @@ from kluster.lib import Refused
 from kluster.lib.state_backend import table
 from kluster.scripts.credentials import oci_recovery, sealing, workstation
 
-from . import hide, rclone
+from . import archive, hide, rclone, timeline
 
 log = logging.getLogger(__name__)
 
@@ -55,6 +62,19 @@ def object_name(value: str) -> str:
         raise argparse.ArgumentTypeError(
             f'{value!r} is no Kubernetes object name (an RFC 1123 subdomain of at most {OBJECT_NAME_MAX} '
             'characters), so it names no claim or database'
+        )
+    return value
+
+
+def timeline_name(value: str) -> str:
+    """`value`, refused unless it is a timeline as WAL files are named by it: eight hexadecimal digits.
+
+    The timeline PostgreSQL prints elsewhere is a decimal number, and `10` is
+    another timeline by each reading.
+    """
+    if not archive.TIMELINE.fullmatch(value):
+        raise argparse.ArgumentTypeError(
+            f'{value!r} is no timeline as a WAL file is named by it, eight hexadecimal digits such as 0000000A'
         )
     return value
 
@@ -88,6 +108,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="a database's name, whose barman archive is hidden; may be given more than once",
     )
     _ = hiding.add_argument(
+        '--timeline',
+        type=timeline_name,
+        metavar='T',
+        help="hide of the one --database's archive this timeline and every later one, and nothing else of it; "
+        'eight hexadecimal digits, as its WAL files are named',
+    )
+    _ = hiding.add_argument(
         '--live',
         action='store_true',
         help='hide while the namespace exists, for a source that cannot open what its prefix holds and so writes '
@@ -103,6 +130,41 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def arguments(argv: list[str] | None) -> argparse.Namespace:
+    """`argv`, refused where its arguments do not go together."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.claim and not args.database:
+        parser.error('hide takes at least one --claim or --database')
+    if args.timeline is not None and (args.claim or len(args.database) != 1 or args.live):
+        parser.error('--timeline is of the archive of one --database, with no --claim, and its guard has no --live')
+    return args
+
+
+def run_hide_timeline(args: argparse.Namespace) -> int:
+    namespace: str = args.namespace
+    (prefix,) = hide.prefixes(namespace, claims=(), databases=args.database)
+    (name,) = args.database
+    stack = oci_recovery.physical_stack(args.bundle)
+    log.info("reading the namespace's writer key out of the %s stack's state", stack.name)
+    environment = rclone.environment(rclone.scope_key(stack.outputs(), prefix.scope, stack=stack.name))
+    gone = hide.cluster_gone(namespace, name)
+    log.info('reading whether %s still exists, with the kubeconfig in %s', gone.what, stack.name)
+    hide.refuse_while_present(gone, hide.read_object(gone, sealing.cluster_kubeconfig(stack)))
+    log.info('reading what %s holds', prefix.address)
+    taken = timeline.later(archive.read(prefix, environment), args.timeline)
+    print(f'to hide under {prefix.address}:', *taken.lines(), sep='\n')
+    try:
+        answer = input('Hide them? Only `yes` does: ')
+    except EOFError:
+        answer = ''
+    if answer.strip() != 'yes':
+        raise Refused('not answered with `yes`, so nothing is hidden')
+    timeline.hide(prefix, taken, environment)
+    print(f'hid timeline(s) {", ".join(reversed(taken.timelines))} under {prefix.address}')
+    return 0
+
+
 def run_hide(args: argparse.Namespace) -> int:
     namespace: str = args.namespace
     prefixes = hide.prefixes(namespace, claims=args.claim, databases=args.database)
@@ -113,8 +175,9 @@ def run_hide(args: argparse.Namespace) -> int:
     if args.live:
         log.info('--live: hiding without reading whether the namespace %s exists', namespace)
     else:
-        log.info('reading whether the namespace %s still exists, with the kubeconfig in %s', namespace, stack.name)
-        hide.refuse_while_present(namespace, hide.read_namespace(namespace, sealing.cluster_kubeconfig(stack)))
+        gone = hide.namespace_gone(namespace)
+        log.info('reading whether %s still exists, with the kubeconfig in %s', gone.what, stack.name)
+        hide.refuse_while_present(gone, hide.read_object(gone, sealing.cluster_kubeconfig(stack)))
     for prefix in prefixes:
         hid = hide.hide(prefix, rclone.environment(keys[prefix.scope]))
         print(f'hid {hid} names under {prefix.address}' if hid else f'nothing listed under {prefix.address}')
@@ -123,14 +186,11 @@ def run_hide(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    if args.action == 'hide' and not args.claim and not args.database:
-        parser.error('hide takes at least one --claim or --database')
+    args = arguments(argv)
     try:
         match args.action:
             case 'hide':
-                return run_hide(args)
+                return run_hide(args) if args.timeline is None else run_hide_timeline(args)
             case _:  # pragma: no cover - argparse rejects everything else
                 raise ValueError(f'unhandled action {args.action}')
     except (Refused, table.StateError) as exc:

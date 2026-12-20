@@ -35,7 +35,8 @@ runs in it. `--live` skips the guard alone, for a namespace whose source
 cannot open what its prefix holds and so writes nothing there. For a database
 it hides the archive the running database writes to and starts from when it is
 made again, which is meant where the database returned to a volume from before
-a recovery (cluster/storage.md §5 item 3).
+a recovery (cluster/storage.md §5 item 3). One timeline of an archive is hidden
+by `timeline`, behind a guard of its own (`cluster_gone`).
 
 **After the hide the prefix is listed again**, and a name it still lists
 refuses the run: something writes there.
@@ -106,8 +107,49 @@ def prefixes(namespace: str, *, claims: Sequence[str], databases: Sequence[str])
     )
 
 
-def read_namespace(namespace: str, kubeconfig: str) -> subprocess.CompletedProcess[str]:
-    """`kubectl get namespace` of `namespace` under `kubeconfig`, its not being found no error; refused where it does not run.
+@dataclass(frozen=True)
+class Gone:
+    """An object of the cluster that must be gone before a hide, and what a refusal says where it stands."""
+
+    what: str
+    arguments: tuple[str, ...]
+    """What `kubectl get` reads it with."""
+    printed: str
+    """What `kubectl -o name` prints for it."""
+    standing: str
+    """Why a hide is refused while it stands, and what to do."""
+
+
+def namespace_gone(namespace: str) -> Gone:
+    """The guard of a whole prefix: what runs in the namespace writes to it."""
+    return Gone(
+        f'the namespace {namespace}',
+        ('namespace', namespace),
+        f'namespace/{namespace}',
+        'what runs in it writes to the prefixes this would hide; '
+        'hide once the apply that removes the application has deleted it. --live hides all the same, for a '
+        'source that cannot open what its prefix holds; for a database it hides the archive the running '
+        'database writes to and starts from when it is made again',
+    )
+
+
+def cluster_gone(namespace: str, name: str) -> Gone:
+    """The guard of a timeline: the database that stands archives on the newest one.
+
+    Its pod archives a last segment as it stops, and a delete in the
+    foreground keeps the `Cluster` until the pod is gone.
+    """
+    return Gone(
+        f'the Cluster {name} of {namespace}',
+        ('clusters.postgresql.cnpg.io', name, '--namespace', namespace),
+        f'cluster.postgresql.cnpg.io/{name}',
+        'the database archives to the timeline this would hide; hide once it is gone, deleted with '
+        '--cascade=foreground, which waits for its pod',
+    )
+
+
+def read_object(gone: Gone, kubeconfig: str) -> subprocess.CompletedProcess[str]:
+    """`kubectl get` of `gone`'s object under `kubeconfig`, its not being found no error; refused where it does not run.
 
     The kubeconfig is a credential, so it is written to a file of its own in
     a directory only this user can enter, for the length of the one call.
@@ -116,20 +158,19 @@ def read_namespace(namespace: str, kubeconfig: str) -> subprocess.CompletedProce
         path = Path(directory) / 'kubeconfig'
         _ = path.write_text(kubeconfig)
         path.chmod(0o600)
-        argv = [KUBECTL, '--kubeconfig', str(path), 'get', 'namespace', namespace, '--ignore-not-found', '-o', 'name']
+        argv = [KUBECTL, '--kubeconfig', str(path), 'get', *gone.arguments, '--ignore-not-found', '-o', 'name']
         try:
             return subprocess.run(argv, capture_output=True, text=True, timeout=KUBECTL_TIMEOUT, check=False)
         except FileNotFoundError as exc:
             raise Refused(f'{KUBECTL} is not on PATH: mise.toml pins it, so run this under `mise x`') from exc
         except subprocess.TimeoutExpired as exc:
             raise Refused(
-                f'{KUBECTL} did not read the namespace {namespace} within {KUBECTL_TIMEOUT} seconds, '
-                'so nothing says it is gone'
+                f'{KUBECTL} did not read {gone.what} within {KUBECTL_TIMEOUT} seconds, so nothing says it is gone'
             ) from exc
 
 
-def refuse_while_present(namespace: str, read: subprocess.CompletedProcess[str]) -> None:
-    """Refused unless `read`, `read_namespace`'s run, found no namespace `namespace`.
+def refuse_while_present(gone: Gone, read: subprocess.CompletedProcess[str]) -> None:
+    """Refused unless `read`, `read_object`'s run, found no object of `gone`.
 
     A run that failed is refused as well as one that found it: an unread
     cluster says nothing about what still writes to the bucket.
@@ -137,19 +178,14 @@ def refuse_while_present(namespace: str, read: subprocess.CompletedProcess[str])
     if read.returncode != 0:
         said = [line for line in read.stderr.splitlines() if line.strip()]
         raise Refused(
-            f'{KUBECTL} could not read the namespace {namespace}, so nothing says it is gone: '
+            f'{KUBECTL} could not read {gone.what}, so nothing says it is gone: '
             f'exit {read.returncode}: {said[-1] if said else "no output"}'
         )
     found = read.stdout.strip()
-    if found == f'namespace/{namespace}':
-        raise Refused(
-            f'the namespace {namespace} still exists, and what runs in it writes to the prefixes this would hide; '
-            'hide once the apply that removes the application has deleted it. --live hides all the same, for a '
-            'source that cannot open what its prefix holds; for a database it hides the archive the running '
-            'database writes to and starts from when it is made again'
-        )
+    if found == gone.printed:
+        raise Refused(f'{gone.what} still exists, and {gone.standing}')
     if found:
-        raise Refused(f'{KUBECTL} read the namespace {namespace} as {found!r}, so nothing says it is gone')
+        raise Refused(f'{KUBECTL} read {gone.what} as {found!r}, so nothing says it is gone')
 
 
 def _names(prefix: Prefix, environment: Mapping[str, str], *, what: str) -> tuple[str, ...]:
