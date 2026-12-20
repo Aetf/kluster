@@ -1025,7 +1025,7 @@ def _repository_url(namespace: str, name: str) -> str:
     """The repository of a claim's base name: the bucket's S3 endpoint, the bucket and the path."""
     endpoint = conventions.B2_ACCOUNT.s3_endpoint
     path = conventions.volsync_repo_path(namespace, name)
-    return f's3:{endpoint}/{conventions.BUCKET_BACKUP}/{path}'
+    return f's3:{endpoint}/{conventions.BackupFamily.VOLSYNC.bucket}/{path}'
 
 
 def _repository(

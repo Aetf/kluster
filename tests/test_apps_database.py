@@ -214,7 +214,7 @@ def test_the_archive_is_the_namespaces_barman_path_of_the_databases_name(declare
     (source,) = drill_manifest(declared, 'pair', database)['spec']['externalClusters']
 
     assert archive_path(declared, 'pair', archiver(cluster)) == (
-        f's3://{conventions.BUCKET_BACKUP}/{conventions.barman_repo_path("pair", database)}'
+        f's3://{conventions.BackupFamily.BARMAN.bucket}/{conventions.barman_repo_path("pair", database)}'
     )
     assert source['plugin']['parameters'] == archiver(cluster)
 
@@ -296,7 +296,9 @@ def test_a_migrated_database_recovers_from_the_store_it_is_handed_and_archives_t
     assert sealed['spec']['encryptedData'] == {LEGACY.key: LEGACY.ciphertext}
     assert credential['key'] == LEGACY.key
     assert recovery['database'] == recovery['owner'] == 'app'
-    assert written.startswith(f's3://{conventions.BUCKET_BACKUP}/{conventions.barman_repo_path("photos", "")}')
+    assert written.startswith(
+        f's3://{conventions.BackupFamily.BARMAN.bucket}/{conventions.barman_repo_path("photos", "")}'
+    )
     assert not written.startswith(LEGACY.destination_path)
 
 

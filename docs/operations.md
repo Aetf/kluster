@@ -1765,7 +1765,7 @@ replacement: §3.6, and §3.7 where no member is left.
     reserved public IP; the Talos secrets; the node volume; the cloud
     image with its archive and bucket; the guardrails; and the libvirt
     pool. Outside the cluster, the gateway, the overlay, the `dns`
-    zones, the backup bucket and the state backend take no write.
+    zones, the backup buckets and the state backend take no write.
 
     So every identity that a consumer outside the cluster holds
     survives:
@@ -1821,7 +1821,7 @@ replacement: §3.6, and §3.7 where no member is left.
     step 7), which gives the database back no archive.
     Step 8's chain makes each claim and each database again, empty, and
     the workloads start on them. Each claim's restic source and each
-    database's archive reach the backup bucket only through the
+    database's archive reach the backup buckets only through the
     namespace's writer key, which step 9's sitting seals, so neither
     copies anything until the chain that applies step 9's merge has
     applied the key. **Every source is held, and every database's
@@ -5521,7 +5521,7 @@ database is declared through `database` on the application base
 (`kluster.components.apps.database`,
 [declarative/workloads.md](declarative/workloads.md) §4), in its
 application's namespace: the CNPG `Cluster` named after it, its
-archive in the backup bucket under its server name, its own name,
+archive in the databases' bucket under its server name, its own name,
 `cnpg/<namespace>/<name>/` ([cluster/storage.md](cluster/storage.md)
 §5), and its drill, the CronJob `<name>-restore-drill` in the same
 namespace. The

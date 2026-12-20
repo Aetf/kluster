@@ -1,4 +1,4 @@
-"""The application base's database: one CNPG instance, its archive in the backup bucket, and its restore drill.
+"""The application base's database: one CNPG instance, its archive in the databases' bucket, and its restore drill.
 
 One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
 
@@ -21,10 +21,11 @@ One call, `database` (declarative/workloads.md §4, rfc-008 §4.3), which emits:
     would refuse every eviction of it and hang each drain of its node, and it
     protects nothing the archive does not.
 -   **Its archive**: the Barman Cloud plugin as its WAL archiver, to the
-    backup bucket at `conventions.barman_repo_path` of its namespace and its
-    server name, through an `ObjectStore` whose credential is the namespace's
-    sealed writer key of the barman family (`conventions.sealed.writer_key`),
-    and a `ScheduledBackup` on its retention class's schedule. **The
+    databases' bucket (`conventions.BackupFamily.bucket`) at
+    `conventions.barman_repo_path` of its namespace and its server name,
+    through an `ObjectStore` whose credential is the namespace's sealed writer
+    key of the barman family (`conventions.sealed.writer_key`), and a
+    `ScheduledBackup` on its retention class's schedule. **The
     backup-freshness family watches it**: the store carries its retention
     class as `conventions.RETENTION_LABEL`, and kube-state-metrics publishes
     the last successful base backup the plugin records on it under that
@@ -471,7 +472,7 @@ def database(
     parameters: Mapping[str, str] | None = None,
     opts: pulumi.ResourceOptions | None = None,
 ) -> None:
-    """One database instance, started from its origin, archived to the backup bucket by its class, and drilled.
+    """One database instance, started from its origin, archived to the databases' bucket by its class, and drilled.
 
     :param resource_name: The logical name, which carries the declaring
         component's name.
@@ -797,7 +798,7 @@ def _store(
     namespace: str,
     opts: pulumi.ResourceOptions | None,
 ) -> crds.barmancloud.v1.ObjectStore:
-    """The archive in the bucket: the namespace's path of the barman layout, kept by the class's window, labelled with the class.
+    """The archive in the databases' bucket: the namespace's path of the barman layout, kept by the class's window, labelled with the class.
 
     The label is what the backup-freshness family reads the class of the
     store's last base backup from (`components.monitoring.custom_resources`).
@@ -818,7 +819,7 @@ def _store(
         ),
         spec=b.ObjectStoreSpecArgs(
             configuration=b.ObjectStoreSpecConfigurationArgs(
-                destination_path=f's3://{conventions.BUCKET_BACKUP}/{namespace_path}',
+                destination_path=f's3://{conventions.BackupFamily.BARMAN.bucket}/{namespace_path}',
                 endpoint_url=conventions.B2_ACCOUNT.s3_endpoint,
                 s3_credentials=b.ObjectStoreSpecConfigurationS3CredentialsArgs(
                     access_key_id=_secret_ref(

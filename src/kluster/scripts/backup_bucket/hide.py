@@ -1,12 +1,13 @@
-"""A claim's restic repository or a database's barman archive hidden in the backup bucket, by name.
+"""A claim's restic repository or a database's barman archive hidden in its backup bucket, by name.
 
 **What is hidden** is every name under one prefix: a claim's
 `conventions.volsync_repo_path` or a database's
-`conventions.barman_repo_path` in its namespace, each addressed with its
-trailing `/` (`kluster.lib.bucket`), so a name that is the prefix without
-its `/` is never taken for it; rclone lists the prefix as a directory, which
-leaves out a name that extends its last part. Claims and databases are taken by name, never a whole namespace's
-prefix.
+`conventions.barman_repo_path` in its namespace, each in its family's bucket
+(`conventions.BackupFamily.bucket`) and addressed with its trailing `/`
+(`kluster.lib.bucket`), so a name that is the prefix without its `/` is never
+taken for it; rclone lists the prefix as a directory, which leaves out a name
+that extends its last part. Claims and databases are taken by name, never a
+whole namespace's prefix.
 
 **The key** is the namespace's writer key of the family that wrote the
 prefix, `conventions.writer_scope` of the namespace and the family: it
@@ -20,8 +21,8 @@ version stays stored until the bucket's lifecycle rule removes it,
 `BACKUP_VERSION_RETENTION_DAYS` later. Never `purge`, which on a versioned
 bucket lists every version and deletes each by its id, and never
 `--s3-versions`, which sends the version id a plain listing leaves out and
-turns the removal into the deletion of that version. The bucket is always
-versioned, and the writer key holds no `deleteFiles`, so B2 would refuse
+turns the removal into the deletion of that version. A B2 bucket is
+always versioned, and the writer key holds no `deleteFiles`, so B2 would refuse
 either; the hide still asks for the one operation it means.
 
 **The guard: the namespace is gone.** A source that still runs writes to
@@ -31,7 +32,10 @@ the history leaves the bucket with the lifecycle rule. So the hide is
 refused while `kubectl` reads the namespace in the cluster, and refused when
 `kubectl` cannot read it, since an unread cluster says nothing about what
 runs in it. `--live` skips the guard alone, for a namespace whose source
-cannot open what its prefix holds and so writes nothing there.
+cannot open what its prefix holds and so writes nothing there. For a database
+it hides the archive the running database writes to and starts from when it is
+made again, which is meant where the database returned to a volume from before
+a recovery (cluster/storage.md §5 item 3).
 
 **After the hide the prefix is listed again**, and a name it still lists
 refuses the run: something writes there.
@@ -65,29 +69,38 @@ KUBECTL_TIMEOUT = 60
 
 @dataclass(frozen=True)
 class Prefix:
-    """One prefix to hide: what it holds, its path with the trailing `/`, and the scope of the key that wrote it."""
+    """One prefix to hide: what it holds, its bucket, its path with the trailing `/`, and the scope of the key that wrote it."""
 
     what: str
+    bucket: str
     path: str
     scope: str
 
     @property
+    def address(self) -> str:
+        """The bucket and the path, which is how a line the command prints names the prefix: a path alone names no bucket."""
+        return f'{self.bucket}/{self.path}'
+
+    @property
     def source(self) -> str:
-        """The prefix as rclone addresses it: the bucket under the remote, and the trailing `/`."""
-        return f'{bucket.REMOTE}:{conventions.BUCKET_BACKUP}/{self.path}'
+        """The prefix as rclone addresses it: its address under the remote."""
+        return f'{bucket.REMOTE}:{self.address}'
 
 
 def prefixes(namespace: str, *, claims: Sequence[str], databases: Sequence[str]) -> tuple[Prefix, ...]:
     """The repository of each claim, by its base name, and the archive of each database, by its name, in `namespace`."""
-    volsync = conventions.writer_scope(namespace, conventions.BackupFamily.VOLSYNC)
-    barman = conventions.writer_scope(namespace, conventions.BackupFamily.BARMAN)
+
+    def prefix(what: str, path: str, family: conventions.BackupFamily) -> Prefix:
+        return Prefix(what, family.bucket, f'{path}/', conventions.writer_scope(namespace, family))
+
+    volsync, barman = conventions.BackupFamily.VOLSYNC, conventions.BackupFamily.BARMAN
     return (
         *(
-            Prefix(f'the repository of the claim {name}', f'{conventions.volsync_repo_path(namespace, name)}/', volsync)
+            prefix(f'the repository of the claim {name}', conventions.volsync_repo_path(namespace, name), volsync)
             for name in claims
         ),
         *(
-            Prefix(f'the archive of the database {name}', f'{conventions.barman_repo_path(namespace, name)}/', barman)
+            prefix(f'the archive of the database {name}', conventions.barman_repo_path(namespace, name), barman)
             for name in databases
         ),
     )
@@ -131,8 +144,9 @@ def refuse_while_present(namespace: str, read: subprocess.CompletedProcess[str])
     if found == f'namespace/{namespace}':
         raise Refused(
             f'the namespace {namespace} still exists, and what runs in it writes to the prefixes this would hide; '
-            'hide once the apply that removes the application has deleted it, or pass --live for a source that '
-            'cannot open what its prefix holds'
+            'hide once the apply that removes the application has deleted it. --live hides all the same, for a '
+            'source that cannot open what its prefix holds; for a database it hides the archive the running '
+            'database writes to and starts from when it is made again'
         )
     if found:
         raise Refused(f'{KUBECTL} read the namespace {namespace} as {found!r}, so nothing says it is gone')
@@ -152,22 +166,22 @@ def hide(prefix: Prefix, environment: Mapping[str, str]) -> int:
     `environment` is rclone's, with the key of `prefix.scope` in it
     (`rclone.environment`).
     """
-    log.info('listing the names under %s, %s', prefix.path, prefix.what)
-    held = _names(prefix, environment, what=f'the listing of {prefix.path}')
-    log.info('%s lists %d name(s)', prefix.path, len(held))
+    log.info('listing the names under %s, %s', prefix.address, prefix.what)
+    held = _names(prefix, environment, what=f'the listing of {prefix.address}')
+    log.info('%s lists %d name(s)', prefix.address, len(held))
     if held:
-        log.info('hiding the %d name(s) under %s', len(held), prefix.path)
+        log.info('hiding the %d name(s) under %s', len(held), prefix.address)
         _ = rclone.run(
             ['delete', '--fast-list', prefix.source],
             environment,
             scope=prefix.scope,
-            what=f'the hide of {prefix.path}',
+            what=f'the hide of {prefix.address}',
         )
-    log.info('listing %s again, which the hide leaves listing nothing', prefix.path)
-    left = _names(prefix, environment, what=f'the listing of {prefix.path} after the hide')
+    log.info('listing %s again, which the hide leaves listing nothing', prefix.address)
+    left = _names(prefix, environment, what=f'the listing of {prefix.address} after the hide')
     if left:
         shown = ', '.join(left[:5]) + (', …' if len(left) > 5 else '')
         raise Refused(
-            f'{prefix.path} still lists {len(left)} name(s) after the hide, so something writes there: {shown}'
+            f'{prefix.address} still lists {len(left)} name(s) after the hide, so something writes there: {shown}'
         )
     return len(held)

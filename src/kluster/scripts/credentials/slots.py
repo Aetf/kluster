@@ -1126,7 +1126,7 @@ ROWS: dict[str, Row] = {
         # stack its row names.
         targets=(
             Recorded(
-                'Pulumi state', f'{PHYSICAL_STACK}: one key per scope of the backup bucket, exported as `backup_keys`'
+                'Pulumi state', f'{PHYSICAL_STACK}: one key per scope of the backup buckets, exported as `backup_keys`'
             ),
             *(SealedSecret(value) for value in conventions.sealed.WRITER_KEYS_BY_SCOPE.values()),
         ),

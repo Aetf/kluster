@@ -187,7 +187,7 @@ class BackupFamily(StrEnum):
 
     @property
     def bucket(self) -> str:
-        """The bucket the family's writer keys (`writer_scope`) reach."""
+        """The bucket that holds the family's prefixes, which its writer keys (`writer_scope`) reach."""
         match self:
             case BackupFamily.BARMAN:
                 return BUCKET_DATABASES

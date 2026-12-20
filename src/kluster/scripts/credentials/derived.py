@@ -32,8 +32,8 @@ in the clear into the configuration of the stack that declares it
 (`sealing.py`): the DNS-01 token cert-manager answers challenges with, the
 OCI key the pull of OCI's volume and VNIC metrics reads with (`oci_metrics`), the
 OCI key the state backend's address is read with (`oci_address_reader`),
-and the backup bucket's writer keys, which `physical` mints and this side seals
-out of that stack's state into `apps`, or into `k8s-base` for a namespace
+and the backup buckets' writer keys, which `physical` mints and this side
+seals out of that stack's state into `apps`, or into `k8s-base` for a namespace
 the platform holds and for the etcd snapshots (`b2_writer_seal`), and the
 etcd snapshots' read-only key the same way into `k8s-base`
 (`b2_reader_seal`); Authelia's
@@ -550,7 +550,7 @@ def bucket_key(keys: object, scope: str, *, physical: str) -> dict[str, str]:
 def _seal_bucket_keys(
     values: Mapping[str, conventions.sealed.SealedValue], *, row: str, sealer: sealing.Sealer, only: str | None
 ) -> list[str]:
-    """Seal the backup bucket keys `values` names, by scope, out of `physical`'s state; returns what was written.
+    """Seal the backup keys `values` names, by scope, out of `physical`'s state; returns what was written.
 
     The one mechanism behind `b2_writer_seal` and `b2_reader_seal`, which
     differ in the rows they seal and nothing else. `only` names one row's
@@ -569,7 +569,7 @@ def _seal_bucket_keys(
     for value in {value.stack: value for _, value in rows}.values():
         _ = sealer.stack(value)
     physical = sealer.open_stack(PHYSICAL_STACK)
-    log.info("reading the backup bucket's keys for `%s` out of the %s stack's state", row, physical.name)
+    log.info("reading the backup buckets' keys for `%s` out of the %s stack's state", row, physical.name)
     keys = physical.outputs().get(conventions.PHYSICAL_OUTPUTS.backup_keys)
     held = [(value, bucket_key(keys, scope, physical=physical.name)) for scope, value in rows]
     sealed = [(value, sealer.seal(value, fields)) for value, fields in held]
@@ -577,7 +577,7 @@ def _seal_bucket_keys(
         sealer.write(value, ciphertext)
     for stack in sorted({value.stack for value, _ in sealed}):
         log.info(
-            'sealed %d backup bucket keys into the %s stack; commit its file, and the Secrets it declares carry '
+            'sealed %d backup keys into the %s stack; commit its file, and the Secrets it declares carry '
             'their key from its next apply',
             sum(1 for value, _ in sealed if value.stack == stack),
             stack,
@@ -586,15 +586,15 @@ def _seal_bucket_keys(
 
 
 def b2_writer_seal(*, sealer: sealing.Sealer, only: str | None = None) -> list[str]:
-    """Seal the backup bucket's writer keys out of `physical`'s state, each into its consumers' stack.
+    """Seal the backup buckets' writer keys out of `physical`'s state, each into its consumers' stack.
 
     Returns the names of the sealed values written: every row of
     `conventions.sealed.WRITER_KEYS_BY_SCOPE`, or the one named `only`, which a name of none of them
     refuses before anything is read.
 
-    `physical` mints each key from the B2 management key, one per scope on the
-    backup bucket, and exports them under `backup_keys` in its state, which
-    opens under its own passphrase (credentials.md §1). A StackReference
+    `physical` mints each key from the B2 management key, one per scope over
+    every backup bucket, and exports them under `backup_keys` in its state,
+    which opens under its own passphrase (credentials.md §1). A StackReference
     cannot carry them across, and a copy as a configuration secret of the
     stack that reads it would reach every pull request's preview; so each is
     sealed, the shape `derived sync` has for the kubeconfig with a seal in

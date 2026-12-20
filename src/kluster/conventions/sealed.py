@@ -446,7 +446,7 @@ WRITER_KEY_STACKS: Mapping[str, str] = MappingProxyType({MONITORING_NAMESPACE: S
 
 
 def writer_key(namespace: str, family: BackupFamily) -> SealedValue:
-    """One namespace's writer key of one family on the backup bucket, sealed for the stack its consumers are in.
+    """One namespace's writer key of one family, on the family's bucket, sealed for the stack its consumers are in.
 
     `physical` mints the key (`conventions.backup.BACKED_NAMESPACES`) and
     `credentials derived b2-writer seal` seals it out of that stack's state,

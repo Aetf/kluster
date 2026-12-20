@@ -1,7 +1,7 @@
 """SplitPro, the expense splitter, signing its users in through the portal (rfc-008 §5.3).
 
 One server, and beside it its database, one CNPG instance
-(`kluster.components.apps.database`), which archives to the backup bucket.
+(`kluster.components.apps.database`), which archives to the databases' bucket.
 Receipts are kept on a claim of their own, backed up as `PRECIOUS`
 (Aetf/kluster-ops#883). It declares nothing that holds it to a site, so the
 scheduler places the server on any node (`kluster.lib.k8s.UNCONSTRAINED`) and

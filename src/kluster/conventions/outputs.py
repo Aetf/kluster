@@ -85,11 +85,11 @@ class _PhysicalOutputs(Name):
     kubernetes_version = 'kubernetes_version'
     """The Kubernetes release tag every node's machine configuration names (`versions:kubernetes`)."""
     backup_bucket = 'backup_bucket'
-    """The backup bucket's name, on the account that is not the cloud's."""
+    """The shared backup bucket's name (storage.md §4), on the account that is not the cloud's."""
     backup_endpoint = 'backup_endpoint'
-    """The S3 endpoint a consumer of that bucket is configured with."""
+    """The S3 endpoint of that account, which serves every backup bucket."""
     backup_keys = 'backup_keys'
-    """Scope → the application key that scope's mover authenticates with."""
+    """Scope → the application key that scope's consumer authenticates with, over every backup bucket."""
     ci_zerotier_identity_physical = 'ci_zerotier_identity_physical'
     """The join credential of the `ci-physical` overlay member, secret; see `ci_identity`."""
     ci_zerotier_identity_dns = 'ci_zerotier_identity_dns'

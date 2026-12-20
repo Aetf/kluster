@@ -1499,9 +1499,9 @@ both declare through. (DNS — zones, base records, anchors — moved to the
 `backup_keys` is one map over both buckets, by scope. A database
 namespace's scope, `cnpg-<namespace>`, names its key on the databases'
 bucket, and `retiring-cnpg-<namespace>` its key on the shared bucket, which
-the databases archive with. The retiring keys are removed once no
-database writes to the shared bucket and the archives left there are
-hidden, with those keys.
+reads and hides the archives left there. The databases archive with the
+first. The retiring keys are removed once those archives are hidden, with
+those keys.
 
 ## 6. Bootstrap order & verification checklist
 
