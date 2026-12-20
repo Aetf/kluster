@@ -901,7 +901,7 @@ def _step_9_estate(drill: Drill) -> None:
     stand.answer('kubectl', 'get', 'daemonset', 'kube-proxy', reply=done(exit=1, err='Error from server (NotFound)'))
     drill.person.answers.update(
         {
-            '`fork`': [steps.READ],
+            'make-again': [steps.READ],
             'available memory': ['9 GiB'],
             'peak recorder': [''],
         }
@@ -982,7 +982,7 @@ def test_the_dispatched_run_is_waited_for_until_the_forge_lists_it(drill: Drill)
     assert _watched(drill) == ['2']
 
 
-@pytest.mark.parametrize(('step', 'next_question'), [('0', 'Type `go`'), (steps.STEP_9, '`fork`')])
+@pytest.mark.parametrize(('step', 'next_question'), [('0', 'Type `go`'), (steps.STEP_9, 'make-again')])
 def test_a_controller_serving_another_certificate_than_the_committed_one_stops_the_step(
     drill: Drill, step: str, next_question: str
 ) -> None:
@@ -1191,11 +1191,11 @@ def test_a_step_stopped_after_the_second_dispatch_resumes_on_the_run_it_created(
 def test_step_9_asks_for_the_reading_of_every_database(drill: Drill) -> None:
     _step_9_estate(drill)
     drill.stand.answer('kubectl', 'get', 'scheduledbackup', reply=done(_schedules('one/db', 'two/other')))
-    drill.person.answers['`fork`'] = ['']
+    drill.person.answers['make-again'] = ['']
 
     assert drill.run('9') == cli.STOPPED
 
-    (question,) = [each for each in drill.person.asked if '`fork`' in each]
+    (question,) = [each for each in drill.person.asked if 'make-again' in each]
     assert 'one/db' in question
     assert 'two/other' in question
 
