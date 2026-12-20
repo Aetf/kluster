@@ -141,18 +141,18 @@ owns sequencing, data movement, and teardown.
     What the gateway's retirement covered, piece by piece:
     physical/gateway-cutover.md §7.
 4.  **The worker is at its end-state size before the waves, and no
-    wave changes it** (nodes.md §4.2). It runs at 16 vCPU and 32 GiB,
-    `HOMELAB_VCPUS` and `HOMELAB_MEMORY_GIB` in
+    wave changes it** (nodes.md §4.2). It runs at 16 vCPU and 32 GiB of
+    memory, `HOMELAB_VCPUS` and `HOMELAB_MEMORY_GIB` in
     `kluster.conventions.homelab`, beside the legacy cluster's share of
     the host's memory, so no wave's head waits on memory the legacy
     cluster frees, and a rollback restarts a legacy application without
-    touching the worker. Its disk is created at 60 GiB
-    (`HOMELAB_DISK_GIB` in the same module) and grown on the host to
-    its target in Wave C's window, under the bound
-    physical/homelab-host.md §1 sets on the disk file's length; before
-    that window, the root filesystem is read as that section states and
-    recorded on the wave's issue as covering the disk file at its new
-    length, and where it does not, the wave waits.
+    touching the worker. Its two disks are sized the same way, for what
+    each holds at the end of the waves: the system disk for the images,
+    the logs, the agents' buffers and the `emptyDir`s (`HOMELAB_DISK_GIB`
+    in the same module, nodes.md §4.2), and the pool disk for the claims
+    (`HOMELAB_POOL_DISK_GIB`, physical/homelab-host.md §1). No window of a
+    wave grows either. Where a reading asks for more, the growth is that
+    section's, at any time.
 5.  **Sealing key first, then rotated last**: the legacy sealed-secrets
     key is carried into the new cluster before any legacy ciphertext
     is ported (§1 item 5); it is regenerated, and the legacy key
@@ -382,7 +382,7 @@ platform's values are [credentials.md](../credentials.md) §4.1, stages
     are added, and only after the flow-rules verification does CI's
     per-run overlay join become load-bearing (physical/gateway.md §2.5).
 2.  `physical` up: 3× A1 (A1 capacity confirmed at creation), worker VM
-    (its disk created at its ~60 GB bootstrap size,
+    (its system disk created at the size `HOMELAB_DISK_GIB` declares,
     physical/homelab-host.md §1), NLB, the UDM's BGP configuration and container services, B2. The gateway's share of this is
     **three applies, not one, and operator-local by construction** — CI
     reaches the site over ZeroTier and the gateway is not on ZeroTier
@@ -643,8 +643,7 @@ spends its way back (rfc-008 §5.9).
     (§2.1). The wave then opens with
     one drained window that runs the A380's vfio-pci cutover (drain →
     bind → hostdev → reboot, physical/homelab-host.md §3), which
-    replaces the worker's domain, and grows the worker's disk to its
-    target while the worker is drained (§0 rule 4). The cutover takes
+    replaces the worker's domain and none of its disks. The cutover takes
     the legacy cluster's GPU: since kluster-code#253 the legacy device
     plugin is limited to the A380, which every legacy GPU consumer
     holds. At the head, a kluster-code

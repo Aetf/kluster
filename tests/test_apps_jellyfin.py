@@ -879,15 +879,6 @@ def test_the_library_is_the_exports_media_mounted_read_only(declared: Recorder) 
     assert volume['spec']['nfs']['readOnly'] is True
 
 
-def test_the_cache_is_a_bounded_empty_dir_where_the_server_keeps_it(declared: Recorder) -> None:
-    """Transcodes are written there, which a restart loses nothing by; the bound evicts the pod before the node's disk fills."""
-    cache = mounts(pod_of(declared), jellyfin_app.NAME)[environment(declared)['JELLYFIN_CACHE_DIR']]['volume']
-    bound = re.fullmatch(r'(\d+)Gi', cache['emptyDir']['sizeLimit'])
-
-    assert bound is not None
-    assert 0 < int(bound[1]) < conventions.HOMELAB_DISK_GIB
-
-
 def test_custom_fonts_are_read_from_the_data_claim_where_fontconfig_scans(declared: Recorder) -> None:
     """Fonts kept beside the server's data, as the legacy server kept them, reach its subtitle rendering."""
     pod = pod_of(declared)

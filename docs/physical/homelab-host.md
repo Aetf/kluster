@@ -47,8 +47,8 @@ rational:
 -   **Raw, not qcow2**: with CoW disabled, qcow2's allocation layer
     buys nothing but indirection. The volume is created *from* the
     Talos image (declarative/physical.md §3) at the capacity
-    `HOMELAB_DISK_GIB` declares in `kluster.conventions.homelab`, the
-    ~60 GB bootstrap size, with an allocation of zero: libvirt makes a
+    `HOMELAB_DISK_GIB` declares in `kluster.conventions.homelab`, sized
+    by nodes.md §4.2's rule, with an allocation of zero: libvirt makes a
     sparse file of that length, and the provider uploads the image into
     its head. Talos creates STATE and EPHEMERAL past the image at first
     boot, EPHEMERAL across the rest of the disk, so the `physical up`
@@ -68,13 +68,12 @@ rational:
     new length, with a margin for the host's own writes. The reading is
     recorded on the issue of the window that grows the disk. It is held
     to no threshold figure: the filesystem's other writers change what
-    is free, and nothing would enforce one. The disk reaches its 100+ GB
-    target in Wave C's window, which replaces the domain and so already
-    pays the reboot a growth ends in (migration.md §0 rule 4). Nothing
-    but the reading and that reboot gates an earlier growth, so a worker
-    whose image filesystem nears its eviction threshold sooner is grown
-    then, the same way. The decommission sizes no disk: what the legacy
-    uninstall frees on the root filesystem stays with the host.
+    is free, and nothing would enforce one. No wave of the migration
+    plans a growth (migration.md §0 rule 4), and nothing but the reading
+    and the reboot it ends in gates one: a worker whose EPHEMERAL nears
+    the line nodes.md §4.2 sizes it under is grown then. The decommission
+    sizes no disk: what the legacy uninstall frees on the root filesystem
+    stays with the host.
 
     A `truncate` lengthens the file and writes nothing. Talos grows its
     EPHEMERAL partition into the new space on its own, but only at boot:
@@ -91,6 +90,12 @@ rational:
     the running disk, and the next replacement creates the disk at it.
     Where the two disagree, the `physical` run warns, naming both, as
     fresh as the last refresh.
+-   **A running disk does not shrink.** Talos makes no partition smaller,
+    and a shorter file would cut away EPHEMERAL's tail and the partition
+    table's copy at the disk's end. So a lowered `HOMELAB_DISK_GIB` waits,
+    under the same warning, for the disk's next replacement, which a
+    rebuild of the worker makes (operations.md §3.2) and a rebuild of the
+    cluster as well (operations.md §3.5).
 -   **virtio-blk with `discard=unmap`, `cache=none`**: in-guest TRIM
     punches holes back out of the sparse file, so NVMe space actually
     returns to the host when the guest deletes data. `cache=none`
@@ -307,10 +312,9 @@ cutover touches no OS image. There are two of them:
 
 The cutover itself — drain → host binds vfio-pci → domain gains
 the PCI hostdev → reboot → device plugin sees the GPU — is the
-migration window that opens migration.md Wave C, the same drained
-window that grows the worker's disk to its target (§1), whose reboot
-the domain's replacement already pays. It takes the A380 from the
-legacy cluster, whose device plugin kluster-code#253 limited to it, so
+drained migration window that opens migration.md Wave C. It takes the
+A380 from the legacy cluster, whose device plugin kluster-code#253
+limited to it, so
 a kluster-code change at the wave's head, before the window, has the
 legacy plugin advertise the iGPU instead. The head also stops every
 legacy GPU consumer (immich's transcoding and machine learning,

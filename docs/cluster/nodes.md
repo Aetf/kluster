@@ -867,12 +867,11 @@ cluster:
     `nodatacow` subvolume `/var/lib/libvirt/kluster`
     (physical/homelab-host.md §1). Every system partition Talos makes is
     in that file, EPHEMERAL carrying the worker's container images, its
-    logs and its `local-path` claims, and the file grows into this
-    filesystem's free space (§4.2). Every other
-    writer on the host shares the disk (builds, image pulls, block-group
-    relocation), and a DRAM-less drive's write latency climbs under that
-    load, so the legacy cluster's latency-sensitive state sits on
-    `fast` instead.
+    logs, its agents' buffers and its pods' `emptyDir`s, which §4.2 sizes
+    the file by. Every other writer on the host shares the disk (builds,
+    image pulls, block-group relocation), and a DRAM-less drive's write
+    latency climbs under that load, so the legacy cluster's
+    latency-sensitive state sits on `fast` instead.
 -   **`fast`**, a single-disk ZFS pool on an 860 GiB partition of a
     Samsung PM983 (960 GB, with DRAM and power-loss protection). The
     rest of that disk is a cache device (L2ARC) for `nas`. The pool's
@@ -974,14 +973,56 @@ migration.md Wave C the window).
     (id 7, `192.168.70.0/24`) rather than the host's untagged server
     LAN, at the static address **`192.168.70.10`** — the network shape
     and the reasons for it are physical/homelab-host.md §2.
--   **Disk**: target 100+ GB, a sparse file on the root btrfs
-    (concrete shape — raw, on a nodatacow subvolume, virtio-blk —
-    physical/homelab-host.md §1). It stays at the 60 GiB it is created
-    at until Wave C's window grows it to the target. Its length is
-    bounded by what the root filesystem can back in full: §4.1
-    inventories that filesystem, and physical/homelab-host.md §1 states
-    the reading a growth is checked against. (No etcd on this VM; its
-    disk constraint is ordinary workload I/O.)
+-   **System disk**: **40 GiB** (`HOMELAB_DISK_GIB`), a sparse file on
+    the root btrfs (concrete shape — raw, on a nodatacow subvolume,
+    virtio-blk — physical/homelab-host.md §1). Its EPHEMERAL carries the
+    images, the logs, the agents' buffers and the pods' `emptyDir`s. The
+    claims are on the pool disk (§4.1), and a cache that runs to
+    gigabytes, such as jellyfin's, is a volume there too. No etcd runs on
+    this VM, so what binds its disk is ordinary workload I/O.
+
+    **Rule: EPHEMERAL is sized so that its tenants at their peak stay
+    under 85 % of its filesystem**: the images, one rollout's images beside
+    the ones they supersede, the logs at the kubelet's rotation bound, the
+    agents' buffers at theirs, the `emptyDir`s and the containers' writable
+    layers, and what the filesystem holds back for itself. A rollout is
+    every image that one release moves. 85 % is where the kubelet collects
+    images, and on this node where it starts to evict too, since
+    `imagefs.available` is 15 % and the images and the pods' files share
+    one filesystem. There the node also reports `DiskPressure`, and takes
+    no new pod for five minutes.
+    Images superseded by earlier rollouts are no tenant: at that line the
+    kubelet deletes every image no container uses before it evicts a pod
+    ([`eviction_manager.go`, v1.36](https://github.com/kubernetes/kubernetes/blob/v1.36.0/pkg/kubelet/eviction/eviction_manager.go#L473)).
+
+    | What EPHEMERAL holds at its peak | GiB | Basis |
+    | --- | --- | --- |
+    | Images | 16.6 | 9.9 on the worker, superseded ones included (the kubelet, 2026-12-20), and 6.7 for the images the waves still bring: immich's server, machine learning, database and Redis exporter, jellyfin, shoko, qbittorrent and seedwatch. Those are the pinned layers unpacked, 2.7 times what their registries count, since Talos has containerd keep no layer it has unpacked |
+    | One rollout's images | 3.5 | the largest, a release of immich, which moves its server and its machine learning together |
+    | A pull under way | 0.6 | the compressed layers of immich's machine learning, which containerd keeps until the pull ends; the kubelet pulls one image at a time |
+    | Logs | 3.5 | the kubelet's rotation, which keeps five files of `10Mi` for each container, over about 70 containers; 54 of them held under 0.1 GiB (2026-12-13) |
+    | The log agent's buffer | 1.0 | its bound, `BUFFER_GIB` in `kluster.components.monitoring.logs`, reached only while the log store is away |
+    | vmagent's queues | 2.0 | 1 GiB for each of its two remote writes, the operator's default, in an `emptyDir` on the node it runs on, reached only while a metrics store is away |
+    | The kubelet's own image | 0.2 | Talos pulls it into a containerd namespace of its own, which the kubelet's image figure leaves out |
+    | Other `emptyDir`s and writable layers | 0.5 | 0.3 read on 2026-12-20 |
+    | The filesystem's own | 0.7 | what XFS holds back for its own trees, about 2 % |
+    | **Together** | **28.6** | |
+
+    **EPHEMERAL's filesystem is the disk less 4.1 GiB, at any length**: the
+    image's boot partitions, for UEFI and for BIOS alike, META, and the
+    filesystem's log. Talos deletes the boot partitions the machine does
+    not start from
+    ([`CleanupBootloader`, v1.13.9](https://github.com/siderolabs/talos/blob/v1.13.9/internal/app/machined/pkg/runtime/v1alpha1/bootloader/bootloader.go#L104))
+    and puts STATE in their gap, the smallest that holds it
+    ([`AllocatePartition`, v2.0.30](https://github.com/siderolabs/go-blockdevice/blob/v2.0.30/partitioning/gpt/gpt.go#L404)),
+    so EPHEMERAL gets none of that room. On a disk of 60 GiB that gives the
+    55.93 GiB the kubelet read (2026-12-20). On 40 GiB it leaves 35.9 GiB,
+    whose 85 % is 30.5, and the peak stands at 80 %.
+
+    The file's length is bounded by what the root filesystem can back in
+    full: §4.1 inventories that filesystem, and physical/homelab-host.md §1
+    states the reading a growth is checked against, and how a growth is
+    made.
 -   **Optional second worker VM** (2–4 vCPU / 8 GB): **not in the
     initial build**, deferred with criteria in §4.3. It waits on a use
     case (§4.3). The design must not assume it exists.

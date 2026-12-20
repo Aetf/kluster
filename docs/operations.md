@@ -7345,6 +7345,19 @@ claim never raises it, since its figures are its node's disk's.
         is raised, step 3, where it should keep more days than the bound
         leaves it. No alert says that it drops days short of its 31, and the
         reading that does is its oldest line (§8.7).
+    -   **A cache made with its pod**, whose claim is named for the pod, as
+        jellyfin's `<pod>-cache` is: transcodes fill it, whose segments
+        stay until their playback stops. One full-length title stays under
+        the alert's line, so there is a second one, or something left
+        behind. A player gets empty segments from a transcode whose volume
+        is full, and the server logs nothing of it. Stop a playback, and
+        the server deletes its segments and the alert resolves; where no
+        playback accounts for what is there, delete the pod. Where jellyfin
+        restarted beside the full cache and does not start, its log says
+        that the cache's path `has insufficient free space`: delete the pod,
+        and the next one is given an empty volume. Step 3 does not apply to
+        such a claim: its size is in the workload's pod, and raising it
+        replaces the pod.
 3.  **Raise the size** in the component that declares the claim, with the
     reason beside the number ([cluster/storage.md](cluster/storage.md) §2).
     The size is room the node's pool must have: the claim grows by the

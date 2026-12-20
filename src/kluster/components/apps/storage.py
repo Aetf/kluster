@@ -1,10 +1,12 @@
 """The application base's storage: a claim on a node, a claim on the NAS, and how a claim moves.
 
-Two calls make a claim, and a node volume takes a class rather than a call
-(declarative/workloads.md §2, rfc-008 §4.2):
+Two calls make a claim that outlives its pod, and a node volume takes a class
+rather than a call (declarative/workloads.md §2, rfc-008 §4.2). A cache that
+lives as long as its pod is the pod's own to declare, as a generic ephemeral
+volume (cluster/storage.md §2):
 
--   **`claim`** is the one claim on a node, of `local` unless it names
-    another class. Its `retention` is required:
+-   **`claim`** is the one call for a claim on a node, of `local` unless it
+    names another class. Its `retention` is required:
     `backed(<class>, <key>)`, a retention class (`conventions.backup`) with
     the namespace's writer key, which backs the claim up to the bucket on the
     class's schedule, or `off('<reason>')`, which emits the claim alone and
