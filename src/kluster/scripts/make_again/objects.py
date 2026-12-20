@@ -15,8 +15,8 @@ DEPLOYMENT = 'Deployment'
 STATEFUL_SET = 'StatefulSet'
 POD = 'Pod'
 
-#: The kinds a run reads, by the name `kubectl` takes each by. The program
-#: of `apps` spells a kind the same way, at the end of a resource's type.
+#: The kinds a run reads, by the name `kubectl` takes each by: its plural,
+#: and its API group where it has one.
 KINDS: Mapping[str, str] = {
     CLAIM: 'persistentvolumeclaims',
     DESTINATION: 'replicationdestinations.volsync.backube',
@@ -32,6 +32,10 @@ KINDS: Mapping[str, str] = {
 #: The kinds that run an application at a count.
 WORKLOADS = (DEPLOYMENT, STATEFUL_SET)
 
+#: The core API group as a resource's type spells it, which has no name in
+#: Kubernetes.
+CORE = 'core'
+
 Object = Mapping[str, object]
 
 
@@ -44,6 +48,19 @@ class Ref(NamedTuple):
 
     def __str__(self) -> str:
         return f'{self.kind} {self.namespace}/{self.name}'
+
+
+def kind_of(token: str) -> str:
+    """The kind of `KINDS` that a resource of the type `token` declares, or `token` itself where it declares none of them.
+
+    A type is `<package>:<group>/<version>:<kind>`. The group and the kind say
+    what the object is. The package says which SDK declares it, and the same
+    object can be declared through more than one.
+    """
+    _, _, declared = token.partition(':')
+    versioned, _, kind = declared.partition(':')
+    plural, _, group = KINDS.get(kind, '').partition('.')
+    return kind if plural and versioned.partition('/')[0] == (group or CORE) else token
 
 
 def at(value: object, *path: str) -> object:

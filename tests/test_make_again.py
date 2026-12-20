@@ -7,17 +7,23 @@ recoveries made to come out so, by an archive that did not answer for a file.
 The runs go over `_World`, a cluster of two applications that moves on by
 itself each time a run waits, as the controllers of the real one do. No case
 says what a run asks of it, only what has come of it.
+
+The type of everything it declares is the one the program of `apps` declares
+that kind by, read off a run of the program against the mocks (`types`).
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
+import apps_program
 import pytest
+import pytest_asyncio
+from mock_monitor import Declaration, Recorder
 
 from kluster import conventions
 from kluster.lib import Refused
@@ -254,13 +260,17 @@ MOUNTS = {APP: DATA, WEB: FILES}
 #: What an apply of the program makes, in the order it makes it.
 MADE = (DATA, FILES, RESTORE, RELEASE, DB)
 
-TYPES = {
-    CLAIM: 'kubernetes:core/v1:PersistentVolumeClaim',
-    DESTINATION: 'kubernetes:volsync.backube/v1alpha1:ReplicationDestination',
-    JOB: 'kubernetes:batch/v1:Job',
-    DATABASE: 'kubernetes:postgresql.cnpg.io/v1:Cluster',
-    DEPLOYMENT: 'kubernetes:apps/v1:Deployment',
-}
+
+@pytest_asyncio.fixture(scope='module', loop_scope='module')
+async def program() -> Recorder:
+    """The program of `apps`, as its stack file holds it."""
+    return await apps_program.declared()
+
+
+@pytest.fixture(scope='module')
+def types(program: Recorder) -> Mapping[str, str]:
+    """The type the program declares each kind by."""
+    return {it.inputs['kind']: it.typ for it in program.declared if 'kind' in it.inputs}
 
 
 def _metadata(ref: Ref, **more: object) -> dict[str, object]:
@@ -290,12 +300,6 @@ def _program(reads: str) -> dict[Ref, dict[str, object]]:
     }
 
 
-def _state(ref: Ref, inputs: Mapping[str, object]) -> dict[str, object]:
-    more = inputs.get('metadata', {})
-    assert isinstance(more, dict)
-    return {'type': TYPES[ref.kind], 'inputs': {**inputs, 'metadata': {**_metadata(ref), **more}}}
-
-
 def _urn(ref: Ref) -> str:
     return f'urn:{ref.namespace}:{ref.kind}:{ref.name}'
 
@@ -312,6 +316,8 @@ class _World:
     stopped once `stop_at` of them are done.
     """
 
+    types: Mapping[str, str]
+    """The type of each kind it declares."""
     objects: dict[Ref, dict[str, object]] = field(default_factory=dict)
     wal: list[str] = field(default_factory=lambda: [*FIRST])
     backups: list[BaseBackup] = field(default_factory=lambda: [_base(ONE)])
@@ -372,11 +378,17 @@ class _World:
     def names_at(self, database: Ref, timeline: str, moment: datetime) -> tuple[WalName, ...]:
         return _wal(*self.at_making)
 
+    def state(self, ref: Ref, inputs: Mapping[str, object]) -> dict[str, object]:
+        """The state of `ref`, declared with `inputs`."""
+        more = inputs.get('metadata', {})
+        assert isinstance(more, dict)
+        return {'type': self.types[ref.kind], 'inputs': {**inputs, 'metadata': {**_metadata(ref), **more}}}
+
     def preview(self, reads: str = 'db') -> dict[str, object]:
         """The document of a refreshed preview: a create for what the cluster lost and for what the state never held."""
         steps: list[dict[str, object]] = []
         for ref, inputs in _program(reads).items():
-            step, state = {'urn': _urn(ref)}, _state(ref, inputs)
+            step, state = {'urn': _urn(ref)}, self.state(ref, inputs)
             there = {'newState': state} if ref in self.objects else {}
             if ref in self.recorded:
                 steps.append({**step, 'op': 'refresh', 'oldState': state, **there})
@@ -541,9 +553,9 @@ class _Archives:
         return self.world.names_at(database, timeline, moment)
 
 
-def _world() -> _World:
+def _world(types: Mapping[str, str]) -> _World:
     """Both applications at their counts, every claim filled, and the database on its first timeline."""
-    world = _World()
+    world = _World(types)
     for workload, count in COUNTS.items():
         selector = {'matchLabels': {'app': workload.name}}
         volumes = [{'persistentVolumeClaim': {'claimName': MOUNTS[workload].name}}]
@@ -556,6 +568,11 @@ def _world() -> _World:
     world.answers(ONE)
     world.settle()
     return world
+
+
+@pytest.fixture
+def world(types: Mapping[str, str]) -> _World:
+    return _world(types)
 
 
 def _lose_everything(world: _World) -> None:
@@ -593,13 +610,13 @@ def _run(world: _World, *, keep: Mapping[Ref, str] | None = None, preview: Mappi
 @pytest.mark.parametrize('ends', ['killed', 'cancelled', 'refused'])
 @pytest.mark.parametrize('lose', [_lose_everything, _give_up_by_hand, _give_up_the_database])
 def test_a_run_again_finishes_what_was_lost_wherever_the_one_before_was_stopped(
-    lose: Callable[[_World], None], ends: str, waits: int
+    types: Mapping[str, str], lose: Callable[[_World], None], ends: str, waits: int
 ) -> None:
     """Every act and every wait of a run is a place to stop it, and what is left there, or becomes of it, is all a run again has."""
     cut = 0
     while True:
         cut += 1
-        world = _world()
+        world = _world(types)
         lose(world)
         world.stop_at, world.ends = cut, ends
         try:
@@ -643,9 +660,8 @@ def _not_read(world: _World) -> None:
 
 @pytest.mark.parametrize('comes_back', [_short, _behind, _not_read])
 def test_an_application_stays_stopped_behind_a_recovery_that_is_not_read_as_whole(
-    comes_back: Callable[[_World], None],
+    world: _World, comes_back: Callable[[_World], None]
 ) -> None:
-    world = _world()
     _lose_everything(world)
     comes_back(world)
 
@@ -661,8 +677,9 @@ def _kept(world: _World) -> dict[Ref, str]:
     return dict([cli.kept(printed.rpartition(' ')[2])])
 
 
-def test_a_database_is_kept_on_the_timeline_the_screen_named_and_a_later_short_recovery_is_asked_about() -> None:
-    world = _world()
+def test_a_database_is_kept_on_the_timeline_the_screen_named_and_a_later_short_recovery_is_asked_about(
+    world: _World,
+) -> None:
     _lose_everything(world)
     _short(world)
     assert _run(world) == 1
@@ -682,9 +699,8 @@ def test_a_database_is_kept_on_the_timeline_the_screen_named_and_a_later_short_r
     assert world.backups[-1].timeline == THREE
 
 
-def test_a_database_is_not_kept_on_a_timeline_it_has_not_reached() -> None:
+def test_a_database_is_not_kept_on_a_timeline_it_has_not_reached(world: _World) -> None:
     """That would be a yes to every short recovery to come."""
-    world = _world()
     _lose_everything(world)
     _short(world)
 
@@ -692,9 +708,8 @@ def test_a_database_is_not_kept_on_a_timeline_it_has_not_reached() -> None:
     assert live.Live(world.objects).count(APP) == 0
 
 
-def test_an_application_that_runs_is_not_stopped_for_a_recovery_that_came_short() -> None:
+def test_an_application_that_runs_is_not_stopped_for_a_recovery_that_came_short(world: _World) -> None:
     """A rebuild's chain has started it by then, and what it has written is its owner's to judge."""
-    world = _world()
     world.wal.append('00000002.history')
     del world.objects[INSTANCE]
     world.answers(TWO)
@@ -706,10 +721,9 @@ def test_an_application_that_runs_is_not_stopped_for_a_recovery_that_came_short(
 
 @pytest.mark.parametrize('earlier', [ONE, TWO])
 def test_the_delete_of_a_short_database_is_offered_only_where_a_base_backup_from_before_it_is_left(
-    earlier: str,
+    world: _World, earlier: str
 ) -> None:
     """With none left, the delete would lose what the database holds and bring back nothing more."""
-    world = _world()
     _lose_everything(world)
     _short(world)
     assert _run(world) == 1
@@ -728,9 +742,8 @@ def test_the_delete_of_a_short_database_is_offered_only_where_a_base_backup_from
     ],
 )
 def test_a_database_with_nothing_of_its_own_to_start_from_is_left_and_the_rest_is_made(
-    reads: str, backups: list[BaseBackup]
+    world: _World, reads: str, backups: list[BaseBackup]
 ) -> None:
-    world = _world()
     _lose_everything(world)
     world.scale(APP, 0)
     world.backups = backups
@@ -744,9 +757,8 @@ def test_a_database_with_nothing_of_its_own_to_start_from_is_left_and_the_rest_i
 
 
 @pytest.mark.parametrize('keeps_logs', [True, False])
-def test_a_recovery_that_gave_up_ends_the_run_with_its_application_at_zero(*, keeps_logs: bool) -> None:
+def test_a_recovery_that_gave_up_ends_the_run_with_its_application_at_zero(world: _World, *, keeps_logs: bool) -> None:
     """The rest of what was lost is made and spoken for, whether its log is read or not."""
-    world = _world()
     _lose_everything(world)
     world.gives_up, world.keeps_logs = True, keeps_logs
 
@@ -765,8 +777,9 @@ def test_a_recovery_that_gave_up_ends_the_run_with_its_application_at_zero(*, ke
         ),
     ],
 )
-def test_a_claim_that_comes_back_empty_is_finished_only_where_no_copy_was_expected(ran: str, ends: int) -> None:
-    world = _world()
+def test_a_claim_that_comes_back_empty_is_finished_only_where_no_copy_was_expected(
+    world: _World, ran: str, ends: int
+) -> None:
     _lose_everything(world)
     world.objects[SOURCED]['status'] = {'lastSyncTime': ran}
     world.copied = 'No eligible snapshots found'
@@ -774,9 +787,8 @@ def test_a_claim_that_comes_back_empty_is_finished_only_where_no_copy_was_expect
     assert _run(world) == ends
 
 
-def test_a_workload_apps_does_not_declare_keeps_its_database_from_being_made() -> None:
+def test_a_workload_apps_does_not_declare_keeps_its_database_from_being_made(world: _World) -> None:
     """Nothing would say what count to give it back, and a recovery under a running application hands it whatever came."""
-    world = _world()
     _lose_everything(world)
     stray = Ref(LEDGER, DEPLOYMENT, 'by-hand')
     world.put(stray, {'spec': {'replicas': 1}})
@@ -786,10 +798,9 @@ def test_a_workload_apps_does_not_declare_keeps_its_database_from_being_made() -
     assert (held.count(stray), held.count(APP), held.ready(DB)) == (1, COUNTS[APP], False)
 
 
-def test_a_claim_of_local_path_is_named_and_not_made() -> None:
-    world = _world()
+def test_a_claim_of_local_path_is_named_and_not_made(world: _World) -> None:
     by_hand = Ref(NOTES, CLAIM, 'old')
-    state = _state(by_hand, {'spec': {'storageClassName': conventions.SC_LOCAL_PATH}})
+    state = world.state(by_hand, {'spec': {'storageClassName': conventions.SC_LOCAL_PATH}})
     steps = [*items(world.preview(), 'steps'), {'urn': _urn(by_hand), 'op': 'create', 'newState': state}]
 
     assert _run(world, preview={'steps': steps}) == 1
@@ -797,10 +808,9 @@ def test_a_claim_of_local_path_is_named_and_not_made() -> None:
     assert any(str(by_hand) in it for it in world.said)
 
 
-def test_what_the_program_no_longer_declares_is_not_declared() -> None:
+def test_what_the_program_no_longer_declares_is_not_declared(world: _World) -> None:
     """Its refresh reads it as it stands, and the delete planned for it comes after."""
-    world = _world()
-    state = _state(Ref(NOTES, CLAIM, 'retired'), _program('db')[FILES])
+    state = world.state(Ref(NOTES, CLAIM, 'retired'), _program('db')[FILES])
     step = {'urn': 'retired', 'oldState': state}
     steps = [*items(world.preview(), 'steps'), {**step, 'op': 'refresh', 'newState': state}, {**step, 'op': 'delete'}]
 
@@ -809,16 +819,15 @@ def test_what_the_program_no_longer_declares_is_not_declared() -> None:
 
 def _renamed(world: _World) -> Mapping[str, object]:
     """The preview once the resource of `FILES` has another name in the program, with no alias."""
-    old, new = _state(FILES, _program('db')[FILES]), 'urn:renamed'
+    old, new = world.state(FILES, _program('db')[FILES]), 'urn:renamed'
     steps = [it for it in items(world.preview(), 'steps') if at(it, 'urn') != _urn(FILES)]
     renamed = [{'urn': new, 'op': 'create', 'newState': old}, {'urn': _urn(FILES), 'op': 'delete', 'oldState': old}]
     return {'steps': [*steps, *renamed]}
 
 
 @pytest.mark.parametrize('gone', [False, True])
-def test_a_claim_the_state_holds_under_another_name_is_not_taken_over(*, gone: bool) -> None:
+def test_a_claim_the_state_holds_under_another_name_is_not_taken_over(world: _World, *, gone: bool) -> None:
     """The next deploy deletes the old name, and the claim made or recorded under the new one with it."""
-    world = _world()
     if gone:
         _lose_everything(world)
 
@@ -827,13 +836,12 @@ def test_a_claim_the_state_holds_under_another_name_is_not_taken_over(*, gone: b
     assert world.acts == 0
 
 
-def test_what_is_made_with_a_claim_is_its_own_and_no_other_claim_s() -> None:
-    world = _world()
+def test_what_is_made_with_a_claim_is_its_own_and_no_other_claim_s(world: _World) -> None:
     other = Ref(LEDGER, CLAIM, 'media-g1')
     restore = other._replace(kind=DESTINATION)
     owner = {'ownerReferences': [{'kind': CLAIM, 'name': other.name, 'uid': None}]}
     more = [
-        {'urn': _urn(ref), 'op': 'create', 'newState': _state(ref, inputs)}
+        {'urn': _urn(ref), 'op': 'create', 'newState': world.state(ref, inputs)}
         for ref, inputs in {
             other: {'spec': {'storageClassName': conventions.SC_LOCAL}},
             restore: {'metadata': owner},
@@ -845,17 +853,75 @@ def test_what_is_made_with_a_claim_is_its_own_and_no_other_claim_s() -> None:
     assert made == {DATA: {DATA, RESTORE, RELEASE}, FILES: {FILES}, other: {other, restore}}
 
 
-def test_what_is_not_found_is_never_read_as_nothing_gone() -> None:
-    """A label, a type or a log's words that a release spells another way ends the run, or leaves it unfinished."""
-    world = _world()
+def test_what_is_not_found_is_never_read_as_nothing_gone(types: Mapping[str, str]) -> None:
+    """A label or a log's words that a release spells another way ends the run, or leaves it unfinished."""
+    world = _world(types)
     world.metadata(INSTANCE)['labels'] = {}
     with pytest.raises(Refused, match=live.DATABASE_LABEL):
         _ = _run(world)
 
+    workloads = [it for it in items(world.preview(), 'steps') if at(it, 'urn') in {_urn(APP), _urn(WEB)}]
     with pytest.raises(Refused, match='declares no claim'):
-        _ = declared.parse(json.dumps(world.preview()).replace('kubernetes:', 'k8s:'))
+        _ = declared.parse(json.dumps({'steps': workloads}))
 
-    world = _world()
+    world = _world(types)
     _lose_everything(world)
     world.copied = 'restored it'
     assert _run(world) == 1
+
+
+# What is read of the program.
+
+
+def _handed(program: Recorder, kind: str) -> dict[Ref, object]:
+    """What the program hands each object of `kind`, found by the kind it is handed and not by its type."""
+    return {
+        Ref(it.inputs['metadata']['namespace'], kind, it.inputs['metadata']['name']): it.inputs
+        for it in program.declared
+        if it.inputs.get('kind') == kind
+    }
+
+
+def _preview(declarations: Iterable[Declaration], *, held: bool, **types: str) -> str:
+    """The preview of a program that declares `declarations`, over a state that is `held` as declared or holds nothing, with each kind of `types` by the type given there."""
+    steps: list[dict[str, object]] = []
+    for it in declarations:
+        state = {'type': types.get(it.inputs.get('kind', ''), it.typ), 'inputs': it.inputs}
+        before = {'op': 'same', 'oldState': state} if held else {'op': 'create'}
+        steps.append({'urn': f'{it.typ}::{it.name}', **before, 'newState': state})
+    return json.dumps({'steps': steps})
+
+
+@pytest.mark.parametrize('held', [False, True])
+def test_every_claim_restore_and_database_the_program_declares_is_read(program: Recorder, *, held: bool) -> None:
+    local = conventions.SC_LOCAL
+    claims = {ref for ref, it in _handed(program, CLAIM).items() if at(it, 'spec', 'storageClassName') == local}
+    restores = {ref for ref, it in _handed(program, DESTINATION).items() if at(it, 'spec', 'restic')}
+    databases = set(_handed(program, DATABASE))
+    assert claims and restores and databases
+
+    found = declared.parse(_preview(program.declared, held=held))
+    assert {it.ref for it in found.claims} == claims
+    assert {it.restore for it in found.claims} - {None} == restores
+    assert {it.ref for it in found.databases} == databases
+
+
+@pytest.mark.parametrize('held', [False, True])
+@pytest.mark.parametrize('kind', [CLAIM, DESTINATION, DATABASE])
+def test_a_preview_without_what_the_program_declares_copies_of_is_refused(
+    program: Recorder, kind: str, *, held: bool
+) -> None:
+    """Each would be read as nothing lost: a claim, the restore that fills it, and a database."""
+    without = [it for it in program.declared if it.inputs.get('kind') != kind]
+    with pytest.raises(Refused, match=kind):
+        _ = declared.parse(_preview(without, held=held))
+
+
+@pytest.mark.parametrize('held', [False, True])
+@pytest.mark.parametrize('kind', [CLAIM, DESTINATION, JOB, DATABASE])
+def test_a_preview_that_declares_a_kind_by_a_type_of_another_group_is_refused(
+    program: Recorder, kind: str, *, held: bool
+) -> None:
+    """Its objects are none that a run reads, whatever their kind is called."""
+    with pytest.raises(Refused, match=kind):
+        _ = declared.parse(_preview(program.declared, held=held, **{kind: f'crds:example.com/v1:{kind}'}))

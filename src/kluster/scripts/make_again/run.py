@@ -127,7 +127,10 @@ class Run:
         for it in self.unfinished:
             self.say(f'UNFINISHED: {it}')
         if not self.unfinished:
-            self.say('everything `apps` declares stands, and every database is read as whole or kept')
+            self.say(
+                'every claim of `local` and every database `apps` declares stands, and each database is read as whole '
+                f'or kept (claims: {len(self.declared.claims)}, databases: {len(self.declared.databases)})'
+            )
         return 1 if self.unfinished else 0
 
     def _leave(self, what: str) -> None:
