@@ -73,8 +73,7 @@ NAS_EXPORT = '/mnt/nas'
 #: twice what the migration's workload set comes to with every peak at once,
 #: which leaves room for applications not yet sized, and about 90 GiB of the
 #: host for what runs beside the cluster (nodes.md §4.2). No wave of the migration changes it
-#: (migration.md §0 rule 4). The disk's size is the one its file has,
-#: `HOMELAB_DISK_GIB` below.
+#: (migration.md §0 rule 4).
 #: Changing *these two* is an edit here and a previewed apply: `vcpu` and
 #: `memory` replace the domain, which is a stop, an undefine, a define and a
 #: start with the disk — a separate resource — surviving, so the cost is a
@@ -82,10 +81,14 @@ NAS_EXPORT = '/mnt/nas'
 HOMELAB_VCPUS = 16
 HOMELAB_MEMORY_GIB = 32
 
-#: The worker disk's capacity, in GiB: the size the disk has when the program
-#: creates it, and the size the growth of a running disk keeps it at. The
-#: file is sparse, so this is a ceiling the guest can fill rather than space
-#: the host sets aside.
+#: The worker's system disk's capacity, in GiB: the size the disk has when the
+#: program creates it, and the size the growth of a running disk keeps it at.
+#: It is sized for what EPHEMERAL holds, the images, the logs, the agents'
+#: buffers and the pods' `emptyDir`s, by cluster/nodes.md §4.2's rule, which
+#: holds the figures; the claims are on the pool disk
+#: (`HOMELAB_POOL_DISK_GIB`). The file is sparse,
+#: so this is a ceiling the guest can fill rather than space the host sets
+#: aside.
 #:
 #: **Raising it is the second half of a growth, never the first.** A libvirt
 #: volume has no update path, so the running disk is grown on the host —
@@ -95,7 +98,10 @@ HOMELAB_MEMORY_GIB = 32
 #: plans nothing on the running disk: the disk ignores the stylesheet that
 #: carries the number, and the next replacement creates the disk at it. Where
 #: the two disagree, `HomelabHost` warns, naming both.
-HOMELAB_DISK_GIB = 60
+#:
+#: **Lowering it makes no running disk smaller**, since Talos makes no
+#: partition smaller: the disk's next replacement is what takes the lower size.
+HOMELAB_DISK_GIB = 40
 
 #: The host bridge the worker's tap joins, which bridges the cluster VLAN's
 #: tagged subinterface. A second bridge on purpose: the existing `kvmbr0`
@@ -127,7 +133,17 @@ HOMELAB_POOL_DISK_DIR = '/var/lib/libvirt/kluster-fast/volumes'
 #: migration at its declared size, each backed claim's size once more and its
 #: destination's cache, and the thin pool's metadata beside them, so that the
 #: disk is at its end-state size before the waves (physical/homelab-host.md
-#: §1; migration.md §0 rule 4). The file is sparse, and the dataset's reservation
+#: §1; migration.md §0 rule 4). With every claim of `local` the migration
+#: declares on the worker, the cloud nodes holding none, that comes to 171 GiB:
+#:
+#: - 29 for the backed claims, and 12 for the caches of their copies;
+#: - 16 for immich's models, 24 for jellyfin's cache;
+#: - 34 for the metrics stores and the log store;
+#: - 7 for the databases, and 7 for the ones their drills restore;
+#: - 29 for the backed claims once more, and 12 for the caches of the restores;
+#: - 1 for the thin pool's metadata.
+#:
+#: The file is sparse, and the dataset's reservation
 #: is what makes this length a promise the host keeps: it covers the whole
 #: length and 1 %, and is raised before this constant is
 #: (physical/homelab-host.md §1).

@@ -31,10 +31,21 @@ binds where the pod is placed. Its rollout is
     takes while its settings name no other, the previews at the one it
     always takes;
 -   the library, `LIBRARY` on the export, read-only;
--   its cache, transcodes among them, in an `emptyDir`, since a restart
-    loses nothing it needs. Its bound is a share of the worker's disk
-    (`conventions.homelab.HOMELAB_DISK_GIB`), so a transcode that outgrows
-    it evicts the pod rather than fill the disk.
+-   its cache, transcodes among them, in a volume of `local` made with the
+    pod and deleted with it (a generic ephemeral volume), since a new pod
+    loses nothing it needs. Its size is its own, so a transcode that
+    outgrows it fills that volume and nothing else on the node.
+
+**What a full cache costs is the playbacks that transcode.** The server runs
+on, and so does the transcode, which reports nothing: the player is handed
+empty segments from there on (the image's own `ffmpeg`, on a filesystem
+filled under it). Stopping the playback deletes its segments, and the room is
+back. The server starts only with 2 GiB free in its cache
+(`StorageHelper.TestCommonPathsForStorageCapacity`), and checks that before it
+deletes what transcodes left there. So a container that restarts in the same
+pod beside a fuller cache keeps failing to start, until the pod is deleted and
+the next one is given an empty volume. One full-length title leaves that room
+(`_CACHE_SIZE`).
 
 The data, cache and configuration directories are stated in the container's
 environment, which outranks the image's, so the mounts and the server agree
@@ -213,7 +224,8 @@ CONFIG_DIR = f'{DATA_DIR}/config'
 #: rendered one into.
 NETWORK_CONFIG = f'{CONFIG_DIR}/network.xml'
 
-#: The server's cache directory, transcodes among them, an `emptyDir`.
+#: The server's cache directory, transcodes among them, a volume that lives as
+#: long as its pod.
 CACHE_DIR = '/cache'
 
 #: Where the server keeps its metadata while its settings name no other path:
@@ -251,12 +263,16 @@ RENDERED_MOUNT = '/rendered'
 #: NAS, and the backups the server writes there itself.
 _DATA_SIZE = 4
 
-#: The bound on the cache, in GiB: a third of the worker's disk, which leaves
-#: the rest to the images, the claims and the node itself. A playback holds the
-#: segments of its transcode until it stops unless the server's encoding
-#: settings delete them as it goes, so the bound holds one full-length title
-#: transcoded at a television's bitrate with room beside it.
-_CACHE_GIB = conventions.HOMELAB_DISK_GIB // 3
+#: The size of the cache's volume, in GiB, set by one full-length transcode:
+#: three hours at 15 Mbit/s, which is 18.9 GiB. A playback holds the segments of
+#: its transcode until it stops unless the server's encoding settings delete
+#: them as it goes. Beside that title the volume keeps the 2 GiB the server
+#: starts with, so a container that restarts during it comes back, and the title
+#: stays under the share of a claim at which `ClaimFilling` fires
+#: (`monitoring.rules.CLAIM_FILLING_SHARE`), so that the alert means a second
+#: title or something left behind. The volume counts at this size in its node's
+#: pool, as a claim does (cluster/storage.md §2).
+_CACHE_SIZE = 24
 
 #: What the server asks for and is held to on the worker, beside the GPU: an
 #: estimate until its wave's soak reads it there (cluster/migration.md §0 rule
@@ -522,7 +538,18 @@ class Jellyfin(Component, pulumi_type='kluster:apps:Jellyfin'):
                     ),
                 ),
                 k8s.core.v1.VolumeArgs(
-                    name='cache', empty_dir=k8s.core.v1.EmptyDirVolumeSourceArgs(size_limit=f'{_CACHE_GIB}Gi')
+                    name='cache',
+                    ephemeral=k8s.core.v1.EphemeralVolumeSourceArgs(
+                        volume_claim_template=k8s.core.v1.PersistentVolumeClaimTemplateArgs(
+                            spec=k8s.core.v1.PersistentVolumeClaimSpecArgs(
+                                access_modes=['ReadWriteOnce'],
+                                storage_class_name=conventions.SC_LOCAL,
+                                resources=k8s.core.v1.VolumeResourceRequirementsArgs(
+                                    requests={'storage': f'{_CACHE_SIZE}Gi'}
+                                ),
+                            )
+                        )
+                    ),
                 ),
                 k8s.core.v1.VolumeArgs(
                     name='rendered',

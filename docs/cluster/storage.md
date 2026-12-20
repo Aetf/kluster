@@ -60,7 +60,7 @@ resort, object storage used directly where an app supports it.
 
 | Class | Backing | Access | Use for | Not for |
 | --- | --- | --- | --- | --- |
-| `local`, the default | a thin volume of the claim's declared size in its node's thin pool, with a filesystem of its own (§3.4) | RWO, node-pinned; placed by capacity | a claim that names no class, `claim`'s own default and the caches VolSync makes; stateful apps under a retention class, whose claims restore themselves (§3.1); databases (CNPG), which recover from their own archive (§5); the metrics stores, which restore themselves from their own backups (§5); the log store, which is backed up nowhere and starts empty; the class the claims under `local-path` cross to | anything that may need to change nodes |
+| `local`, the default | a thin volume of the claim's declared size in its node's thin pool, with a filesystem of its own (§3.4) | RWO, node-pinned; placed by capacity | a claim that names no class, `claim`'s own default and the caches VolSync makes; stateful apps under a retention class, whose claims restore themselves (§3.1); databases (CNPG), which recover from their own archive (§5); the metrics stores, which restore themselves from their own backups (§5); the log store, which is backed up nowhere and starts empty; a cache too large for an `emptyDir`, made with its pod; the class the claims under `local-path` cross to | anything that may need to change nodes |
 | `local-clone` | the same pools, bound at once rather than at the first mount | RWO, on its source's node | a volume made from another one: the clone a backup's mover reads (§3.1) | a claim with no source, which would bind before its pod has a node; a workload |
 | `local-path` | directories under `/var/mnt/storage`, a Talos user volume on each node's system disk | RWO, node-pinned | a claim under `off` that has not crossed to `local`; none is declared | a claim declared from now on |
 | `local-path` + VolSync | same local-path, plus a per-claim restic schedule to the backup bucket: `claim` under a retention class, its class named | RWO, node-pinned; **movable by copy** (§3.1) | a backed claim that has not crossed to `local` | a claim declared from now on |
@@ -70,8 +70,13 @@ resort, object storage used directly where an app supports it.
 | Object storage (direct) | S3-compatible bucket (§4) | app-native | apps with first-class S3 support; all backups | POSIX pretenders |
 | JuiceFS (quarantined, no CSI — §6) | object storage + per-app metadata, mounted in-pod | RWX | last resort only, one app at a time | everything else; it is not selectable by `storageClassName` |
 
-**Two calls claim them.** `claim` is the one claim on a node. It is of
-`local` unless its call names another class: a node volume's, or
+**Two calls claim them**, and a cache that lives as long as its pod takes
+a volume of `local` with no call: a generic ephemeral volume its pod
+declares, whose claim Kubernetes makes with the pod and deletes with it.
+It is for a cache too large for an `emptyDir`, which is on the disk of the
+node's images, and it counts in the node's pool as any claim of its size
+does. `claim` is the one call for a claim on a node that outlives its pod.
+It is of `local` unless its call names another class: a node volume's, or
 `local-path`, which marks a claim that has not yet crossed to `local`.
 Its retention is required: `backed(<class>, <key>)`, a retention class
 with the namespace's writer key (§4), which the claim's repository
@@ -191,8 +196,9 @@ decision framework with worked examples lives in
 [declarative/workloads.md](../declarative/workloads.md) §2; the short
 form:
 
-1.  Re-derivable → a **claim with `off('<reason>')`, or an
-    `emptyDir`** (the exemption declared explicitly).
+1.  Re-derivable → a **claim with `off('<reason>')`** (the exemption
+    declared explicitly), or, where it need not outlive its pod, an
+    **`emptyDir`** or a volume of `local` made with the pod.
 2.  Working state → **a claim of `local` under a retention class**,
     backed up by VolSync (§3.1); databases → **CNPG**, on `local` too,
     archived by barman (§5).
@@ -904,6 +910,10 @@ was written since that copy is lost, and one under `off` comes back empty.
 The claim of a metrics store or of the log store waits for no command: the
 VictoriaMetrics operator makes it again, and then a metrics store restores
 itself (§5) and the log store starts empty.
+
+A claim made with its pod (§2) is the exception: `make-again` has nothing
+to make, and the claim comes back empty, with the pod that replaces the one
+it was made with.
 
 **New rule: a `Node` lives as long as the pool its claims are on.** A
 rebuild that keeps the pool keeps the `Node`, and the claims with it. Where

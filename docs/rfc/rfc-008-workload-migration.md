@@ -518,6 +518,13 @@
     has immich's origin become its own archive in place of the recovery
     it deletes ([declarative/workloads.md](../declarative/workloads.md)
     §4).
+*   **Updated:** 2026-12-20. In §4.2, jellyfin's transcodes are in a
+    volume of `local` made with its pod, where its row had an
+    `emptyDir`, and `claim` is the one call for a claim that outlives
+    its pod, where it was the one claim on a node. Wave C's window
+    grows no disk: the worker's system disk is made at the size
+    [cluster/nodes.md](../cluster/nodes.md) §4.2's rule gives it ahead
+    of the waves, so the window binds the A380 alone.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules
@@ -1845,7 +1852,8 @@ canary cluster-infra.md §2 requires lands with Authelia's component
 
 *   **`claim(name, size, retention, *, uid, constraints, generation=0,
     moving_to=None, seeded_from=None, storage_class=local-path)`** is
-    the one claim on a node. `constraints` are the workload's node constraints
+    the one call for a claim on a node that outlives its pod.
+    `constraints` are the workload's node constraints
     (workloads.md §1), whose node affinity the claim's restic mover
     carries, so that a mover reaching the claim before the pod binds it
     on a node the workload may run on (storage.md §3.1).
@@ -1884,8 +1892,10 @@ canary cluster-infra.md §2 requires lands with Authelia's component
     boundary, so a component names its path at the call. No census is
     needed, and no export changes with a new path.
 *   **`cloud-block-<row>`** is a class `local-path` serves from a node
-    volume, below. Data that need not survive a restart takes an
-    `emptyDir` and no claim.
+    volume, below. Data that need not outlive its pod takes an
+    `emptyDir` and no claim, or, where it is too large for one, a generic
+    ephemeral volume of `local`, whose claim is made with the pod
+    ([cluster/storage.md](../cluster/storage.md) §2).
 
 **A move is asked for, and it backs nothing up.** VolSync 0.16.0 has no
 idle mover to leave standing. Every source syncs on its first reconcile,
@@ -1997,7 +2007,7 @@ today:
 | syncthing | 115 GiB on the NAS; 145 MB index and device key | `nas_claim('Sync')`; `claim`, `STANDARD`, for what holds the device key |
 | stdiscosrv | 2 MB | an `emptyDir`: it rebuilds in minutes |
 | immich | 1.5 GiB database; library, thumbnails and encoded video together on the NAS; 11 GiB model cache; 27 MB queue | the database (§4.3); `nas_claim('Immich')` whole; `claim`, `off`, for the models; a Redis with no claim, since a lost queue re-runs |
-| jellyfin | 21 GiB of configuration: 11 GiB its own backups, 7.9 GiB scrub previews, 2.6 GiB metadata; a 512 GiB claim holding 116 MB | `claim`, `STANDARD`, for the database and settings; `nas_claim` for scrub previews and metadata; its backups not copied; an `emptyDir` for transcodes |
+| jellyfin | 21 GiB of configuration: 11 GiB its own backups, 7.9 GiB scrub previews, 2.6 GiB metadata; a 512 GiB claim holding 116 MB | `claim`, `STANDARD`, for the database and settings; `nas_claim` for scrub previews and metadata; its backups not copied; a volume of `local` made with its pod, for transcodes |
 | shoko | 3.3 GiB of configuration | `claim`, `STANDARD`; `nas_claim('Media', read_only)` |
 | golinks, emailproxy, spoolman | 21 KB, 5 KB, 4.5 MB | `claim`, `STANDARD`, each |
 | qbittorrent | a 175 MB profile; payloads on the NAS | `claim`, `STANDARD`; `nas_claim('')`, the whole export, because hard links into `Media` need one mount, and a `Downloads` mount and a `Media` mount would fail them across the mount boundary |

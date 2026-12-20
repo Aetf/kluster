@@ -136,7 +136,8 @@ chooses. Ask, in order:
 
 **Axis 1 — does it need to persist?** State that is re-derivable
 (caches, transcode scratch, ML model downloads) gets **a claim with no
-backup, or an `emptyDir`** where it need not survive a restart — but the
+backup**, or, where it need not outlive its pod, **an `emptyDir` or a
+volume of `local` made with the pod** — but the
 exemption is explicit: `claim` requires its `retention`, and an unbacked
 claim takes `off('<reason>')`, which refuses an empty reason, so
 "unbacked" is always a decision on record, never an omission.
@@ -188,13 +189,15 @@ claim, never at the claim's root.
 
 -   **`claim(resource_name, name, size, retention, *, namespace, uid,
     constraints, generation=0, moving_to=None, stopped=None,
-    storage_class=local, protect=False)`** is the one claim on a node, of
-    `size` GiB. `storage_class` is named only for a node volume's claim,
-    and for a claim still on `local-path` (storage.md §3.4). `retention`
-    is `backed(<class>, <key>, restore_as_of=None)`, a retention class
-    (§3) with the namespace's writer key, or `off('<reason>')`, which
-    emits the claim alone and takes no key, since `off` has no writer
-    scope. The key is the ciphertext of the namespace's sealed writer
+    storage_class=local, protect=False)`** is the one call for a claim on
+    a node that outlives its pod, of `size` GiB. A cache that lives as
+    long as its pod and is too large for an `emptyDir` is a generic
+    ephemeral volume of `local` in the pod instead (storage.md §2).
+    `storage_class` is named only for a node volume's claim, and for a
+    claim still on `local-path` (storage.md §3.4). `retention` is
+    `backed(<class>, <key>, restore_as_of=None)`, a retention class (§3)
+    with the namespace's writer key, or `off('<reason>')`, which emits
+    the claim alone and takes no key, since `off` has no writer scope. The key is the ciphertext of the namespace's sealed writer
     key as the program read it, which a stack that does not hold it
     stops at (§3, `kluster.lib.k8s.sealed_ciphertext`). The class and
     the key are one value, so a claim under a class with no key, and one
