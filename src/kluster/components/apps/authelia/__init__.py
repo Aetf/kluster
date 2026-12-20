@@ -59,10 +59,11 @@ the server's pods carry, `conventions.MAIL_SENDER_LABEL`.
     `internal/authentication/cached.go`, at Authelia v4.39.4).
 
 **The users and the second factors live on one claim**, the users file and the
-SQLite database, `PRECIOUS`: the database's second factors and OpenID Connect
-data are encrypted with the storage key, which the escrow holds. One server
-owns the database at a time. **The sessions live in a Redis with no claim**: a
-restart of it signs everyone in again, which is all it costs (rfc-008 §4.2).
+SQLite database, `PRECIOUS` and protected: the database's second factors and
+OpenID Connect data are encrypted with the storage key, which the escrow
+holds. One server owns the database at a time. **The sessions live in a Redis
+with no claim**: a restart of it signs everyone in again, which is all it
+costs (rfc-008 §4.2).
 
 **The server's own metrics** are served on a listener of their own,
 `telemetry.metrics` at `METRICS`' port, plain HTTP with no authentication
@@ -124,8 +125,8 @@ has a home side on `lan`, which the component refuses an exposure without
 the `lan` VIP for a browser at home, and an OpenID Connect client's pod dials
 the name at the same address (`conventions.sso.issuer`). Each pod
 carries CPU and memory limits. The server's states the claim's
-constraints, which compose its hold in, and runs in its blockio class;
-the claim's movers bind it at home, where the pod runs.
+constraints, which compose its hold in, and runs in its blockio class, so
+the claim binds at home, and its movers run beside it (`claim`).
 The server's, Redis's and the curl image's users are stated as numbers
 (rfc-008 §10.2). Nothing here calls the Kubernetes API.
 """
@@ -273,8 +274,10 @@ DATA = '/storage'
 _USERS = f'{DATA}/users.yaml'
 _DATABASE = f'{DATA}/db.sqlite3'
 
-#: The claim's base name, and its size in GiB: the users file and the database
-#: it holds come to about a megabyte.
+#: The claim's base name, and its size in GiB, which its node's pool reserves
+#: whole: the least a claim takes. The users file and the database it holds
+#: come to about 2 MB. The database alone grows, by the rows each sign-in
+#: adds, which Authelia never deletes.
 _CLAIM = 'storage'
 _CLAIM_GIB = 1
 
@@ -1065,13 +1068,8 @@ class Authelia(Component, pulumi_type='kluster:apps:Authelia'):
             namespace=NAMESPACE,
             uid=AUTHELIA_USER,
             constraints=self.constraints,
-            storage_class=conventions.SC_LOCAL_PATH,
-            # Off for the claim's crossing to `local` alone, which deletes the
-            # claim of this generation: Pulumi refuses that while its state holds
-            # the claim protected (cluster/storage.md §3.3). A precious claim is
-            # protected, so the change that declares generation 1 puts
-            # `protect=True` back.
-            protect=False,
+            generation=1,
+            protect=True,
             opts=behind,
         )
         self.deployment = k8s.apps.v1.Deployment(
