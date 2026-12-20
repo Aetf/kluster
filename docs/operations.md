@@ -3042,9 +3042,18 @@ replacement: §3.6, and §3.7 where no member is left.
     gives the resource an alias to the name the state holds
     (`pulumi.Alias`), and the command is run again.
 
-    It ends 0 when everything declared stands and every database is read as
-    whole or kept. It ends 1 where anything is left, with a line
-    `UNFINISHED` for each. **A claim that stands is not checked for its
+    It refuses as well where the preview is `read short`: `apps` declares
+    copies of a claim or of a database that the command does not read, or of
+    a claim of `local` whose restore it does not read, or something made
+    with a claim is of a kind it does not read. What it misses it would
+    count as standing. That is a defect of the command, and goes on the
+    issue as a `blocker`.
+
+    It ends 0 when every claim of `local` and every database `apps` declares
+    stands, and each database is read as whole or kept. It ends 1 where
+    anything is left, with a line `UNFINISHED` for each. The last line of a
+    run that ends 0 counts both. It does not look at a claim of the NAS or
+    of a node volume. **A claim that stands is not checked for its
     volume**: one whose disk is lost reads `Bound` as before, so a lost
     disk is §3.2's, and what it held is given up there first.
 
@@ -3057,6 +3066,14 @@ replacement: §3.6, and §3.7 where no member is left.
     would otherwise start this one on an empty claim. A claim of `local`
     that nothing mounts, its workload being at zero for another reason, is
     made and not filled, and is named as unfinished.
+
+    **Done on 2026-12-20** (`kluster-ops#1203`) for golinks's claim and
+    splitpro's database, lost together and made again, by the command with
+    its filter of resource types corrected by hand in the checkout. The
+    applications were stopped from 08:08:09Z. The apply ran from 08:11:56Z
+    to 08:12:17Z, golinks's claim was filled within the next 15 s, and the
+    database was read as whole and its application given back by 08:13:26Z.
+    Every link and every row was as before.
 
     **What it says of a database, and what to do:**
 
@@ -3552,11 +3569,8 @@ replacement: §3.6, and §3.7 where no member is left.
         and `BackupShrunk` is silent for the claim (§12.1).
     **Not established, and read by the first run that meets it:**
 
-    -   `make-again` against the cluster and the bucket: its preview of
-        `apps` with nodes or claims gone, its one apply of a claim, its
-        destination and its release Job with their targets, the
-        line of a copy read off a destination, and the archive as it stood
-        when a database was made;
+    -   `make-again` from `main`, with its own reading of the types, and its
+        preview of `apps` with a node gone;
     -   step 5's destination whole: the restic mover's restore into a
         claim with `enableFileDeletion` and `previous`, placed by the
         affinity it copies, the cache claim VolSync makes for it, and its

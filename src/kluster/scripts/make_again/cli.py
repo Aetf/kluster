@@ -23,8 +23,9 @@ A recovery that stopped short leaves the application at zero, and the run
 prints the two ways on. `--keep` is one of them, and holds for the timeline it
 names: a recovery that stops short after it is asked about again.
 
-It ends 0 when everything stands and every database is read as whole or kept,
-and 1 otherwise, each thing left on a line of its own. It has no deadline.
+It ends 0 when every claim of `local` and every database stands and each
+database is read as whole or kept, and 1 otherwise, each thing left on a line
+of its own. It has no deadline.
 
 It runs from the checkout at the forge's main, under `mise x`: the apply is
 `ci-stack`'s. The kubeconfig and the writer keys of the archives come out of

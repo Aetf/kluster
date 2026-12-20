@@ -16,6 +16,13 @@ refused. It is a resource renamed with no alias and not deployed yet: made
 under its new name here, it would be deleted under the old one by the next
 deploy.
 
+**A preview that is read short is refused.** What is missed would be read as
+nothing lost. So what is copied is held to what was read: the restic source
+of a claim names the claim, and the schedule of a database's base backups
+names the database. Each has to be read, and a claim of `local` with the
+restore that fills it. What names a claim as its owner has to be of a kind
+that is read.
+
 A claim of `conventions.SC_LOCAL_PATH` is read for its name alone: it comes
 back by the steps of docs/operations.md §3.8, not by a run.
 """
@@ -28,7 +35,10 @@ from dataclasses import dataclass
 from kluster import conventions
 from kluster.lib import Refused, state_only
 
-from .objects import CLAIM, DATABASE, DESTINATION, KINDS, WORKLOADS, Ref, at, items
+from .objects import CLAIM, DATABASE, DESTINATION, KINDS, SOURCE, WORKLOADS, Ref, at, items, kind_of
+
+#: What has the base backups of a database taken.
+SCHEDULE = 'ScheduledBackup'
 
 
 @dataclass(frozen=True)
@@ -91,7 +101,7 @@ class Declared:
 
 
 def parse(printed: str) -> Declared:
-    """What `printed`, the document of a refreshed `pulumi preview --json --show-sames`, declares; refused where it does not say, or a count is not read."""
+    """What `printed`, the document of a refreshed `pulumi preview --json --show-sames`, declares; refused where it does not say, is read short, or a count is not read."""
     # A resource has a step for its refresh and then the one the program plans for it. A delete has no state after it.
     read = state_only.read_steps(printed)
     steps = {it.urn: it for it in read}
@@ -119,6 +129,7 @@ def parse(printed: str) -> Declared:
             databases.append(Database(resource, _own_archive(inputs)))
         elif ref.kind in WORKLOADS:
             counts[ref] = _count(ref, at(inputs, 'spec', 'replicas'))
+    _refuse_short(found, claims, by_hand, databases)
     if not claims and not databases:
         raise Refused('the preview of `apps` declares no claim of `local` and no database')
     held = [(_ref(it.old), it.urn) for it in read]
@@ -137,21 +148,51 @@ def parse(printed: str) -> Declared:
     )
 
 
+def _refuse_short(
+    found: list[tuple[Resource, object]], claims: list[Claim], by_hand: list[Ref], databases: list[Database]
+) -> None:
+    """Refuse a preview that declares copies of what was not read, or of a claim of `local` whose restore was not.
+
+    What declares the copies is found by the `kind` it is declared with and
+    not by its type, so a type that is read wrong cannot hide what names it.
+    """
+    handed = [(it.ref, at(state, 'inputs')) for it, state in found]
+    backed = {
+        ref._replace(kind=CLAIM, name=str(at(it, 'spec', 'sourcePVC')))
+        for ref, it in handed
+        if at(it, 'kind') == SOURCE and at(it, 'spec', 'restic') is not None
+    }
+    archived = {
+        ref._replace(kind=DATABASE, name=str(at(it, 'spec', 'cluster', 'name')))
+        for ref, it in handed
+        if at(it, 'kind') == SCHEDULE
+    }
+    read = {*(it.ref for it in claims), *by_hand, *(it.ref for it in databases)}
+    if unread := sorted((backed | archived) - read):
+        raise Refused(f'the preview of `apps` is read short: it declares copies of {unread[0]}, which is not read')
+    if bare := sorted(it.ref for it in claims if it.ref in backed and it.restore is None):
+        raise Refused(
+            f'the preview of `apps` is read short: it declares copies of {bare[0]}, and no {DESTINATION} of it is read'
+        )
+
+
 def _ref(resource: object) -> Ref | None:
     """The object `resource` declares, or None where it is no namespaced object of Kubernetes."""
-    kind = str(at(resource, 'type'))
     metadata = at(resource, 'inputs', 'metadata')
     namespace, name = at(metadata, 'namespace'), at(metadata, 'name')
-    if not kind.startswith('kubernetes:') or not isinstance(namespace, str) or not isinstance(name, str):
+    if not isinstance(namespace, str) or not isinstance(name, str):
         return None
-    return Ref(namespace, kind.rpartition(':')[2], name)
+    return Ref(namespace, kind_of(str(at(resource, 'type'))), name)
 
 
 def _claim(resource: Resource, found: list[tuple[Resource, object]]) -> Claim:
     """The claim of `resource`, with what of `found` names it as its owner."""
     owned = [(it, at(state, 'inputs')) for it, state in found if _owns(resource.ref, it.ref, at(state, 'inputs'))]
     if unread := [it.ref for it, _ in owned if it.ref.kind not in KINDS]:
-        raise Refused(f'{resource.ref} owns {unread[0]}, of a kind that is not read from the cluster (objects.KINDS)')
+        raise Refused(
+            f'the preview of `apps` is read short: {resource.ref} owns {unread[0]}, of a kind that is not read '
+            '(objects.KINDS)'
+        )
     restic: object = next((at(it, 'spec', 'restic') for found, it in owned if found.ref.kind == DESTINATION), None)
     moment, previous = at(restic, 'restoreAsOf'), at(restic, 'previous')
     named = [f'the newest copy at or before {moment}'] if moment is not None else []
