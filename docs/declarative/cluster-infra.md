@@ -212,12 +212,12 @@ classes its objects fall into (§1.2):
     recorded beside the backup, and backs up nothing where the store
     holds fewer, since a store that keeps every row and holds fewer
     started without its history and would overwrite it. **Each metrics
-    store restores itself before it starts**: a container its pod runs first restores the
-    backup into an empty data directory, starts an empty store only
-    where the bucket holds no backup, which is the first install, and
-    fails where the backup cannot be read, so a metrics store never starts empty
-    over a history that exists. What `vmbackup` and `vmrestore` do not
-    do themselves, whether a prefix holds a backup at all and the
+    store restores itself before it starts**: a container its pod runs
+    first restores the backup into an empty data directory, starts an
+    empty store only where the bucket holds no backup, which is the first
+    install, and fails where the backup cannot be read, so a metrics
+    store never starts empty over a history that exists. What `vmbackup`
+    and `vmrestore` do not do themselves, whether a prefix holds a backup at all and the
     history's row count beside its backup, is `rclone`'s
     (`kluster.lib.bucket`), called from containers of their own in
     `rclone`'s image: shell, since the images carry no other interpreter.

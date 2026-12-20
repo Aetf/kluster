@@ -1249,6 +1249,15 @@ Per nodes.md §5, durability = declarative rebuild + backups + drills:
         come back the same way: the operator makes the claim when it next
         reconciles the store, the store's pod is placed, and its restore
         fills it.
+    -   **A claim goes only once no pod that names it is left**, a
+        finished one included: a backup run's pod mounts the store's
+        claim and stands as long as its Job does, so it holds the claim
+        as the store's own pod does (`podUsesPVCForDeletion`,
+        `pkg/controller/volume/pvcprotection/pvc_protection_controller.go`,
+        Kubernetes v1.36.3). A claim deleted by hand therefore stays in
+        `Terminating` until those pods are deleted too. A lost node's
+        claim needs nothing by hand, since the pod garbage collector
+        deletes every pod of a `Node` that is gone.
     -   **A restore's length depends on the node.** The store's
         containers write in the `blockio` class `etcd-disk-writer`, which
         on a control plane holds each to
