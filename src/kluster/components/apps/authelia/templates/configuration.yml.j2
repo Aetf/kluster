@@ -65,6 +65,11 @@ authentication_backend:
   password_reset:
     disable: false
   file:
+    # Where Authelia finds no users file, it writes an example one, whose
+    # administrator's password it publishes, and serves it from its next start.
+    # `fileContent` fails where the file is absent, and so does the reading of
+    # this configuration: the server exits at each start, and makes nothing.
+    {{ '{{ $users := fileContent ' ~ (users | tojson) ~ ' }}' }}
     path: {{ users | tojson }}
     watch: true
     search:

@@ -65,6 +65,17 @@ holds. One server owns the database at a time. **The sessions live in a Redis
 with no claim**: a restart of it signs everyone in again, which is all it
 costs (rfc-008 §4.2).
 
+**The server does not start without its users file**, so a claim that came
+back empty serves nobody. Left to itself, Authelia writes an example file
+where it finds none, with one administrator whose password it publishes, and
+serves it from its next start (`checkDatabase` in
+`internal/authentication/file_user_provider.go`, at v4.39.4). So the
+configuration reads the file as Authelia renders it, and an absent one fails
+the rendering, ahead of both the database and the example. The file is the
+portal's own state, not configuration: a person resets a password through the
+portal, which writes it there. The first one of an installation is written by
+hand (operations.md §10.3).
+
 **The server's own metrics** are served on a listener of their own,
 `telemetry.metrics` at `METRICS`' port, plain HTTP with no authentication
 (`internal/configuration/schema/telemetry.go` L24-25 at v4.39.4), which
