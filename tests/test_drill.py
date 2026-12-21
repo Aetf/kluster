@@ -38,9 +38,10 @@ from mock_monitor import declaring
 from physical_installation import install
 
 from kluster import conventions
+from kluster.components.monitoring import stores as monitoring_stores
 from kluster.conventions import schedule
 from kluster.lib import workstation
-from kluster.lib.monitoring.vmsingle import vmsingle_workload
+from kluster.lib.monitoring.vmsingle import STACK_CHART, STACK_RELEASE
 from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
 from kluster.scripts.credentials import escrow, oci_recovery, sealing
@@ -423,6 +424,10 @@ UPLOADS, DB, LEDGER = (
 BLOG = Ref('blog', DEPLOYMENT, 'blog')
 COUNTS = {WEB: 2, LEDGER: 1, BLOG: 1}
 STORES = {'web/files', 'ledger/uploads', 'ledger/db', *schedule.METRICS_BACKUPS}
+
+#: Each metrics store's Deployment, by the store's name, as the monitoring
+#: component declares it at the stack's release.
+DECLARED_STORES = {it.name: it.workload for it in monitoring_stores.stores(STACK_RELEASE, STACK_CHART)}
 METRICS_NAMESPACE = steps.HISTORY_BACKUP.namespace
 
 
@@ -482,6 +487,7 @@ class Stores:
             ('create', '-f', '-'): self._create_backup,
             ('exec',): self._query,
             ('logs',): self._log,
+            ('rollout', 'status'): self._rollout,
         }
         for words, reply in answers.items():
             self.stand.answer('kubectl', *words, reply=reply)
@@ -590,9 +596,16 @@ class Stores:
             return done(self.position)
         return done()
 
+    def _rollout(self, argv: tuple[str, ...]) -> Completed:
+        """A metrics store's Deployment comes out of its restore; any other Deployment does not exist."""
+        (name,) = [word.removeprefix('deployment/') for word in argv if word.startswith('deployment/')]
+        if name in DECLARED_STORES.values():
+            return done(f'deployment "{name}" successfully rolled out\n')
+        return done(exit=1, err=f'Error from server (NotFound): deployments.apps "{name}" not found\n')
+
     def _log(self, argv: tuple[str, ...]) -> Completed:
-        for store in schedule.METRICS_BACKUPS:
-            if f'deployments.apps/{vmsingle_workload(store)}' in argv:
+        for store, workload in DECLARED_STORES.items():
+            if f'deployments.apps/{workload}' in argv:
                 size = self.restored.get(store)
                 said = 'the store starts without a restore' if size is None else f'restored {size} bytes from backup in'
                 return done(f'{said} 84.0 seconds; deleted 0 bytes; downloaded 7 bytes\n')

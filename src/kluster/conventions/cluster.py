@@ -313,11 +313,14 @@ SNAPSHOT_CONTROLLER_NAMESPACE = 'snapshot-controller'
 #: node with a thin pool: its upstream's default.
 TOPOLVM_NAMESPACE = 'topolvm-system'
 
-#: The metrics history store, by the name of its vmsingle object
-#: (`components.monitoring.stores`), which the monitoring component declares
-#: it under and anything reading the store from outside the program addresses
-#: it by, through the Service the operator names after it
-#: (`kluster.lib.monitoring.vmsingle`).
+#: The metrics recent store, by its name in the bucket and in its backup's
+#: row. Its vmsingle object is the stack chart's own, which the chart names
+#: after its release and itself (`kluster.lib.monitoring.vmsingle.METRICS_STORES`).
+RECENT_STORE = 'recent'
+
+#: The metrics history store, by its name in the bucket and in its backup's
+#: row. Its vmsingle object is one the monitoring component declares
+#: (`kluster.lib.monitoring.vmsingle.METRICS_STORES`).
 HISTORY_STORE = 'history'
 
 
