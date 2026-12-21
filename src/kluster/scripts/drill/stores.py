@@ -25,7 +25,7 @@ from typing import Protocol, override
 from kluster import conventions
 from kluster.conventions.schedule import METRICS_BACKUPS
 from kluster.lib import Refused
-from kluster.lib.monitoring.vmsingle import vmsingle_workload
+from kluster.lib.monitoring.vmsingle import store_workload
 from kluster.scripts.backup_bucket import hide, rclone
 from kluster.scripts.drill.record import Verdict
 from kluster.scripts.drill.tools import Completed
@@ -519,6 +519,6 @@ def database_back(cluster: Kubectl, held: Live, database: str, last: Mapping[str
 
 def metrics_restored(cluster: Kubectl, store: str) -> int | None:
     """The bytes the metrics store `store` says it restored before it started, or None where its pod's log names none."""
-    workload = Ref(METRICS_BACKUPS[store].namespace, DEPLOYMENT, vmsingle_workload(store))
+    workload = Ref(METRICS_BACKUPS[store].namespace, DEPLOYMENT, store_workload(store))
     size = RESTORED.search(cluster.said(workload, RESTORE_CONTAINER))
     return int(size['bytes']) if size else None

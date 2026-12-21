@@ -41,7 +41,7 @@ from typing import Protocol
 
 from kluster import conventions
 from kluster.lib import Refused, pulumi_cli, stack_addresses, stack_environment
-from kluster.lib.monitoring.vmsingle import VMSINGLE_PORT, vmsingle_workload
+from kluster.lib.monitoring.vmsingle import VMSINGLE_PORT, store_workload
 from kluster.scripts import manual_run
 from kluster.scripts.credentials import oci_recovery
 
@@ -251,7 +251,7 @@ def etcd_metrics(node: str) -> str:
 
 def history(path: str) -> str:
     """The path of `path` on the history store, through the API server's service proxy."""
-    service = f'{vmsingle_workload(conventions.HISTORY_STORE)}:{VMSINGLE_PORT}'
+    service = f'{store_workload(conventions.HISTORY_STORE)}:{VMSINGLE_PORT}'
     return f'/api/v1/namespaces/{conventions.MONITORING_NAMESPACE}/services/{service}/proxy{path}'
 
 

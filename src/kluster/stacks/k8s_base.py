@@ -111,6 +111,7 @@ from kluster.components.state_upkeep import StateUpkeep
 from kluster.components.topolvm import TopoLvm
 from kluster.lib import etcd_backup, stack_addresses, stack_vnics, stack_volumes, stacks
 from kluster.lib.k8s import KUBECONFIG_KEY, client_certificate_expiry, kubeconfig_from, sealed_ciphertext
+from kluster.lib.monitoring.vmsingle import STACK_CHART, STACK_RELEASE
 from kluster.lib.release_assets import fetch_manifest
 from kluster.lib.source_files import fetch_source_files
 from kluster.lib.state_backend import committed
@@ -257,8 +258,8 @@ async def main() -> None:
     )
     grafana_fronts, zones = _grafana_fronts(config, internet=internet_pool, worker_gua=worker_gua)
     _ = Monitoring(
-        'monitoring',
-        stack_chart=versions.chart['victoria-metrics-k8s-stack'],
+        STACK_RELEASE,
+        stack_chart=versions.chart[STACK_CHART],
         metrics_server_chart=versions.chart['metrics-server'],
         after=[cilium, sealing, held],
         alert_webhook=sealed_ciphertext(conventions.sealed.ALERT_WEBHOOK, sealed),

@@ -26,6 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from kluster.lib.k8s import Cpu, Estimate, Measured, Memory, NodeClass, Resources, Start, Unprobed
+from kluster.lib.monitoring.vmsingle import STACK_CHART
 
 __all__ = (
     'BACKUP_SIZES',
@@ -42,7 +43,6 @@ __all__ = (
     'METRICS_SERVER_CHART',
     'OCI_PULL',
     'SNAPSHOT_STEP',
-    'STACK_CHART',
     'STATE_BACKEND_CERTIFICATE',
     'STATE_BACKEND_CHECKPOINT',
     'STATE_BACKEND_DUMPS',
@@ -53,9 +53,8 @@ __all__ = (
     'merged',
 )
 
-#: The names of the two charts the component installs, as their pins name
-#: them (`versions.chart`).
-STACK_CHART = 'victoria-metrics-k8s-stack'
+#: The name of the metrics-server chart the component installs, as its pin
+#: names it (`versions.chart`). The stack chart's is `STACK_CHART`.
 METRICS_SERVER_CHART = 'metrics-server'
 
 #: Grafana's `GOGC`: the percentage of its live heap its heap grows by before

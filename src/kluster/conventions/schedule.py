@@ -27,7 +27,13 @@ from types import MappingProxyType
 
 from kluster.conventions.alert import Playbook
 from kluster.conventions.backup import max_age
-from kluster.conventions.cluster import ETCD_BACKUP_NAMESPACE, MONITORING_NAMESPACE, STATE_UPKEEP_NAMESPACE
+from kluster.conventions.cluster import (
+    ETCD_BACKUP_NAMESPACE,
+    HISTORY_STORE,
+    MONITORING_NAMESPACE,
+    RECENT_STORE,
+    STATE_UPKEEP_NAMESPACE,
+)
 
 #: How long a change of a CronJob's status takes to reach the family's rules:
 #: kube-state-metrics publishes it at the next scrape, and vmalert reads it at
@@ -111,7 +117,7 @@ METRICS_BACKUPS: Mapping[str, ScheduledJob] = MappingProxyType(
             deadline=dt.timedelta(minutes=25),
             playbook=Playbook('docs/operations.md', '6.2'),
         )
-        for store in ('recent', 'history')
+        for store in (RECENT_STORE, HISTORY_STORE)
     }
 )
 

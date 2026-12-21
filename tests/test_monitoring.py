@@ -109,6 +109,7 @@ from kluster.lib.monitoring.jobs import (
     TOPOLVM_NODE_JOB,
 )
 from kluster.lib.monitoring.selectors import JOB_LABEL, Selector, selectors
+from kluster.lib.monitoring.vmsingle import STACK_CHART
 from kluster.lib.state_backend import settings as backend_settings
 from kluster.lib.versions import ImagePin, versions
 from putils import Component
@@ -627,7 +628,7 @@ def test_the_stack_chart_still_installs_the_grafana_the_token_filter_answers() -
     """
     from kluster.lib.versions import Versions, read_project
 
-    pinned = Versions(read_project(ROOT / 'Pulumi.yaml')).chart[memory.STACK_CHART].version
+    pinned = Versions(read_project(ROOT / 'Pulumi.yaml')).chart[STACK_CHART].version
 
     assert pinned.split('.')[:2] == grafana.TOKEN_FILTER_CHART_LINE.split('.'), (
         f'the stack chart moves to {pinned}, off {grafana.TOKEN_FILTER_CHART_LINE}: where the Grafana it installs is '
@@ -1095,7 +1096,7 @@ def test_each_mutating_endpoint_of_the_store_takes_a_generated_key_no_rendered_o
 # -- Resources ----------------------------------------------------------------------
 
 #: The logical name of the chart each pin installs, as the program declares it.
-INSTALLED_AS = {memory.STACK_CHART: STACK, memory.METRICS_SERVER_CHART: METRICS_SERVER}
+INSTALLED_AS = {STACK_CHART: STACK, memory.METRICS_SERVER_CHART: METRICS_SERVER}
 
 
 def _mib(quantity: str) -> int:
@@ -1671,9 +1672,6 @@ def test_every_reading_has_a_panel_computing_it_and_an_earlier_period_from_the_h
 
 #: The scrape-target family's two alerts, by name.
 TARGET_DOWN = target_down('a-job').alert
-
-#: The stack chart's name.
-STACK_CHART = 'victoria-metrics-k8s-stack'
 
 
 def _scrape_jobs() -> tuple[ScrapeJob, ...]:
@@ -3013,7 +3011,7 @@ class Pod:
                     _ = (directory / item['path']).write_text(SNAPSHOT_KEY)
                 self.local[mount['mountPath']] = str(directory)
         self.stand = stand
-        self.stores = {store.url for store in stores.stores(STACK, memory.STACK_CHART)}
+        self.stores = {store.url for store in stores.stores(STACK, STACK_CHART)}
         self.containers = containers
         self.endpoint = stand.server.endpoint
         self.store = stand.store.url

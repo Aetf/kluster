@@ -87,7 +87,7 @@ ROLES: tuple[tuple[str, str], ...] = (
     ('grafana-users', 'Editor'),
 )
 
-#: The release line of the stack chart (`memory.STACK_CHART`) whose Grafana,
+#: The release line of the stack chart (`kluster.lib.monitoring.vmsingle.STACK_CHART`) whose Grafana,
 #: v13.1.1, prints the portal's access token in its generic OAuth logger's warn
 #: lines: the line the token filter of `sign_in_values` was read against.
 TOKEN_FILTER_CHART_LINE = '0.91'

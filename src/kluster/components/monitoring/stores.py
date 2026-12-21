@@ -66,7 +66,7 @@ from kluster.conventions.schedule import METRICS_BACKUPS, ScheduledJob
 from kluster.lib import bucket, templates
 from kluster.lib.k8s import Resources
 from kluster.lib.monitoring.jobs import APISERVER_JOB, AUTHELIA_JOB, CILIUM_ENVOY_JOB, ETCD_JOB
-from kluster.lib.monitoring.vmsingle import VMSINGLE_PORT, vmsingle_workload
+from kluster.lib.monitoring.vmsingle import METRICS_STORES, VMSINGLE_PORT, stack_fullname, vmsingle_workload
 
 __all__ = (
     'BUCKET_USER',
@@ -94,7 +94,6 @@ __all__ = (
     'restore_containers',
     'restore_volumes',
     'shell_volume',
-    'stack_fullname',
     'stores',
     'vmagent_service',
     'vmagent_url',
@@ -177,18 +176,6 @@ def vmagent_url(release: str, chart: str) -> str:
     return f'http://{vmagent_service(release, chart)}.{conventions.MONITORING_NAMESPACE}.svc:{VMAGENT_PORT}'
 
 
-def stack_fullname(release: str, chart: str) -> str:
-    """The name the stack chart gives its objects at this release: `vm.fullname`, with no override set.
-
-    victoria-metrics-common's `_helpers.tpl` L51-73 at stack chart 0.91.2: the
-    release's name where it already holds the chart's, the two joined
-    otherwise, cut to 63 characters with a trailing hyphen dropped. The
-    recent store's vmsingle carries it.
-    """
-    fullname = release if chart in release else f'{release}-{chart}'
-    return fullname[:63].removesuffix('-')
-
-
 @dataclass(frozen=True)
 class Store:
     """One VictoriaMetrics store: its object, its place in the bucket, and its backup's minute."""
@@ -241,8 +228,8 @@ class Store:
 def stores(release: str, chart: str) -> tuple[Store, Store]:
     """The recent store, the chart's vmsingle at this release, and the history store, backed up half an hour apart."""
     return (
-        Store('recent', stack_fullname(release, chart), minute=15, keeps_every_row=False),
-        Store('history', conventions.HISTORY_STORE, minute=45, keeps_every_row=True),
+        Store(conventions.RECENT_STORE, stack_fullname(release, chart), minute=15, keeps_every_row=False),
+        Store(conventions.HISTORY_STORE, METRICS_STORES[conventions.HISTORY_STORE], minute=45, keeps_every_row=True),
     )
 
 

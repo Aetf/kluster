@@ -258,7 +258,7 @@ from kluster.components.monitoring import (
 )
 from kluster.components.monitoring.operator_objects import operator_object
 from kluster.components.monitoring.operator_updates import marked_spec, marked_values
-from kluster.components.monitoring.stores import Store, stack_fullname
+from kluster.components.monitoring.stores import Store
 from kluster.conventions import schedule
 from kluster.conventions.alert import Tier
 from kluster.conventions.routes import ROUTE_LABEL, Exposure
@@ -285,6 +285,7 @@ from kluster.lib.monitoring.jobs import (
     SCRAPE_INTERVAL,
     TOPOLVM_NODE_JOB,
 )
+from kluster.lib.monitoring.vmsingle import STACK_CHART, stack_fullname
 from kluster.lib.versions import ChartPin, ImagePin
 from putils import Component
 
@@ -320,7 +321,6 @@ __all__ = (
     'metrics_server_values',
     'receiver_spec',
     'scrape_jobs',
-    'stack_fullname',
     'stack_values',
     'webhook_url',
 )
@@ -612,7 +612,7 @@ def stack_values(
     values = _stack_values(release, chart, restore)
     if grafana_values:
         values = memory.merged(values, {'grafana': grafana_values})
-    values = memory.merged(values, memory.chart_values(memory.STACK_CHART))
+    values = memory.merged(values, memory.chart_values(STACK_CHART))
     return marked_values(chart, values)
 
 

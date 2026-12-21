@@ -46,7 +46,7 @@ from typing import Any, cast
 from kluster import conventions
 from kluster.conventions import schedule
 from kluster.lib import Refused, stack_addresses, versions, workstation
-from kluster.lib.monitoring.vmsingle import vmsingle_workload
+from kluster.lib.monitoring.vmsingle import store_workload
 from kluster.scripts import manual_run
 from kluster.scripts.backup_bucket import hide
 from kluster.scripts.credentials import derived, escrow, oci_recovery, pulumi_config, sealing
@@ -2067,7 +2067,7 @@ def _stores(ctx: Context) -> Verdict:
             namespace,
             'rollout',
             'status',
-            f'deployment/{vmsingle_workload(store)}',
+            f'deployment/{store_workload(store)}',
             '--timeout=30m',
             mode=Mode.SHOWN,
         ).ok

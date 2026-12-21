@@ -60,6 +60,7 @@ from kluster.components.monitoring import history_store_spec, memory, stack_valu
 from kluster.components.monitoring.operator_objects import GROUP
 from kluster.components.monitoring.operator_updates import RENDERED_FROM, marked_spec, marked_values
 from kluster.lib.k8s import at_home
+from kluster.lib.monitoring.vmsingle import STACK_CHART
 from kluster.lib.versions import CHART as CHART_PIN
 from kluster.lib.versions import NAMESPACE as PIN_NAMESPACE
 from kluster.lib.versions import ChartPin, ImagePin, Versions, read_project
@@ -113,7 +114,7 @@ REQUIRED: dict[str, dict[str, Any]] = {
 
 def stack_chart() -> ChartPin:
     """The stack chart as `Pulumi.yaml` pins it, which installs the operator."""
-    return Versions(read_project(ROOT / 'Pulumi.yaml')).chart[memory.STACK_CHART]
+    return Versions(read_project(ROOT / 'Pulumi.yaml')).chart[STACK_CHART]
 
 
 def definitions() -> list[dict[str, Any]]:
@@ -270,7 +271,7 @@ RELEASE = 'monitoring'
 
 def pinned(version: str) -> ChartPin:
     return ChartPin(
-        name=memory.STACK_CHART,
+        name=STACK_CHART,
         repository='oci://registry.example/charts',
         version=version,
         digest=f'sha256:{version}',
@@ -421,7 +422,7 @@ def test_a_resource_the_values_switch_on_unmarked_is_found() -> None:
 def record_paths() -> set[str]:
     """The paths the record `update_crds` keeps of the pinned stack chart's values."""
     written = sources.bundle_path(ROOT / 'Pulumi.yaml').parent / record.CHART_VALUES_FILE_NAME
-    entry = json.loads(written.read_text())[f'{PIN_NAMESPACE}:{CHART_PIN}-{memory.STACK_CHART}']
+    entry = json.loads(written.read_text())[f'{PIN_NAMESPACE}:{CHART_PIN}-{STACK_CHART}']
     return set(cast('list[str]', entry['paths']))
 
 
