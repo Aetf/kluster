@@ -41,16 +41,15 @@ from pathlib import Path
 from typing import Any, NamedTuple, cast
 from urllib.parse import parse_qs, urlsplit
 
+import apps_program
 import process_sessions
 import pytest
 import yaml
 from credentials_command_tree import tree
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
-from fences import prose
 from gateway_services import caddy, served
 from renovate_text import Json5Object, as_python_spells_it, custom_manager, renovate_config
-from section_numbers import sections
 from workflow_files import (
     GITHUB,
     github_name,
@@ -2220,8 +2219,6 @@ INPUT_IN_ENV = re.compile(r'^\$\{\{\s*inputs\.(\w+)\s*\}\}$')
 SECRET_IN_AN_EXPRESSION = re.compile(r'\bsecrets\.([A-Za-z0-9_-]+)')
 #: A repository variable as the mint's `client-id` reads it, whole.
 CLIENT_ID_VARIABLE = re.compile(r'^\$\{\{\s*vars\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}$')
-#: A playbook reference: a document of this repository and a numbered section.
-PLAYBOOK_REFERENCE = re.compile(r'^(docs/[\w./-]+\.md) §(\d+(?:\.\d+)*)$')
 #: The permissions a mint asks for, as `actions/create-github-app-token`
 #: spells them: one input per permission, and none at all means every
 #: permission the installation has.
@@ -2703,28 +2700,44 @@ def test_every_tier_a_caller_passes_is_the_one_the_producer_writes() -> None:
     assert refused == [], refused
 
 
-def test_every_playbook_a_caller_passes_is_a_section_that_exists() -> None:
-    """An alert whose playbook does not resolve is an alert shipped without one.
+def _alerts_as_written() -> dict[str, dict[str, str]]:
+    """The alert each caller raises, as `<file>: <job>`, with every field the producer's step gives it.
 
-    The discipline is that no alert ships without its written procedure
-    (cluster/architecture.md §4.3), and the issue names it as a document and a
-    section of this repository: a file that moved or a section renumbered is a
-    reference to nothing at the moment somebody needs it.
+    The step's own reading of its environment fills the fields
+    (`kluster.scripts.alert.fields`), so an alert whose caller passes no `key`
+    is keyed here as its issue is.
     """
-    callers = _producer_callers()
+    from kluster.scripts import alert
 
-    assert 'drift.yml: alert' in callers
-    dangling: list[str] = []
-    for name, job in sorted(callers.items()):
-        playbook = str(mapping(job.get('with'), f'{name} with:').get('playbook'))
-        reference = PLAYBOOK_REFERENCE.match(playbook)
-        if reference is None:
-            dangling.append(f'{name}: {playbook!r} is not `docs/<file>.md §N`')
-            continue
-        document = ROOT / reference.group(1)
-        if not document.is_file() or reference.group(2) not in sections(prose(document.read_text())):
-            dangling.append(f'{name}: {playbook} is no section of this repository')
-    assert dangling == [], dangling
+    written: dict[str, dict[str, str]] = {}
+    for name, job in _producer_callers().items():
+        file, _, _ = name.partition(':')
+        workflow = f'{conventions.forge.DEPLOYMENT.full_name}/.github/workflows/{file}@refs/heads/main'
+        passed = {field.upper(): str(value) for field, value in mapping(job.get('with'), f'{name} with:').items()}
+        written[name] = alert.fields({**RUN_ENVIRONMENT, 'GITHUB_WORKFLOW_REF': workflow, **passed})
+    return written
+
+
+def test_every_alert_a_workflow_raises_has_an_entry_named_for_it() -> None:
+    """The playbook rule as a gate, for the alerts the workflows raise: the one the cluster's rules are held to.
+
+    An alert is named by its `key`, which its issue's title opens with, so
+    whoever reads the issue finds under that name what to do. Each alert is
+    handed to the cluster's gate (`apps_program.assert_playbooks_resolve`) in
+    the shape of a rule, its key in the place of the rule's name.
+    """
+    alerts = _alerts_as_written()
+
+    # A read that stopped finding callers would pass the gate on nothing.
+    assert alerts['drift.yml: alert']['key'] == 'kluster/drift'
+    apps_program.assert_playbooks_resolve(
+        {
+            'alert': alert['key'],
+            'labels': {'tier': alert['tier']},
+            'annotations': {'summary': alert['summary'], 'playbook': alert['playbook']},
+        }
+        for alert in alerts.values()
+    )
 
 
 def test_the_secret_the_producer_is_handed_is_the_one_the_map_fills() -> None:

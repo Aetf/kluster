@@ -4202,12 +4202,14 @@ The unified alert channel requires every alert to name its playbook
 (architecture.md §4.3); this index is where the names resolve.
 Owning docs keep the content — the index only locates it.
 
-**An alert the cluster raises of either delivered tier, `urgent` or
-`routine`, has an entry named for it**: every alert but a `heartbeat`.
-Its `playbook` names a document and a section, and that section holds
-the entry: a heading, or a bold label opening a paragraph or a list
-item, that holds the alert's name in a code span, and under it what
-the alert means, its first readings and where to go next. One entry
+**An alert of either delivered tier, `urgent` or `routine`, has an
+entry named for it**, whether the cluster raises it or a workflow
+does: every alert but a `heartbeat`. The name of a workflow's alert is
+its `key`, which its issue's title opens with (§4).
+An alert's `playbook` names a document and a section, and that section
+holds the entry: a heading, or a bold label opening a paragraph or a
+list item, that holds the alert's name in a code span, and under it
+what the alert means, its first readings and where to go next. One entry
 may name several alerts where one response answers them. A family of
 alerts raised per row is named by each of its alert names, and each
 alert's summary opens with its row, its subject, from the labels that
@@ -4216,13 +4218,12 @@ scheduled-job family's two alerts on each CronJob, `<Job>Stale` and
 `<Job>Failed`, name its namespace and its CronJob (§4). `EtcdNoLeader`
 is raised at two tiers, told apart by its `tier`, and its `routine` one
 names the member's `node`. A `heartbeat` names a section that says
-what it means. The alerts a workflow raises name a section of their
-own document, which
-`tests/test_conventions.py` holds to one that exists.
+what it means.
 
-| Entry | The cluster's alerts it answers |
+| Entry | The alerts it answers |
 | --- | --- |
 | §2.5 here | `KubeconfigCopyExpiring` |
+| §2.9 here | `kubernetes` |
 | §3 here, ahead of §3.1 | `NodeNotReady` |
 | §4 here, in the alert contract | `AlertNotificationsFailing` |
 | §6.1 here | `MetricsDropped` |
@@ -4255,6 +4256,9 @@ own document, which
 | cluster/storage.md §5 | `BackupStale` |
 | physical/state-backend.md §6, an entry each | `StateBackendCertificateStale`, `StateBackendCertificateFailed`; `StateBackendDumpsStale`, `StateBackendDumpsFailed`; `StateBackendCheckpointStale`, `StateBackendCheckpointFailed` |
 | physical/state-backend.md §7.6 | `StateUpkeepStale`, `StateUpkeepFailed` |
+| framework/ci.md §3.1 | `kluster/checks`, `kluster/images` |
+| framework/ci.md §3.2, an entry each | `kluster/drift`; `kluster-ops/drift-trigger` |
+| framework/ci.md §3.4 | `kluster/deploy` |
 
 The playbooks by family, the cluster's alerts and the rest:
 
@@ -4277,8 +4281,8 @@ The playbooks by family, the cluster's alerts and the rest:
 | The workloads (a container that keeps restarting, or one killed for its memory; a Deployment, StatefulSet or DaemonSet short of its ready replicas; the gate's check failing to reach the portal, or answering slowly; a route at the front door answering errors, or slowly) | §13 here |
 | The certificates (a certificate cert-manager issues that is overdue for renewal, or that has stayed not ready) | §14 here |
 | The log store (lines lost on their way into it; its claim at a node's replacement) | §15 here |
-| Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | architecture.md §4.3; the contract, the dead-man and the entry for alertmanager's failing notifications are §4 here |
-| CI alerts (a red `checks` or `images` run; a drift diff) | framework/ci.md §3.1 and §3.2 |
+| Alert-channel failure (HA push down → meta-alert; GitHub leg down; a scheduled ops-repo workflow that stopped checking in) | §4 here, with the alert contract; the channel's design is architecture.md §4.3 |
+| CI alerts (a red `checks` or `images` run; a drift run that failed, or its trigger; a failed deploy chain) | framework/ci.md §3.1, §3.2 and §3.4 |
 | The metrics stores (rows a store ignores; a backup run that failed, a backup gone stale or refused, or a store that does not restore; a pull of OCI's volume and VNIC series that failed or went stale; a scrape job that reports nothing, or no scrape job at all) | §6 here |
 | The etcd snapshots (a snapshot run that failed, or snapshots gone stale; a restore-verify that failed or went stale) | §7 here |
 | The control planes (etcd slow or stalled, its leader changed or gone, a control plane under CPU or I/O pressure, a boot volume throttled) | §8 here |
@@ -4297,6 +4301,10 @@ to a row that names the alert beside its section. The gate is written
 once, in `tests/apps_program.py`, and `tests/test_gpu_canary.py` holds
 the GPU canary's rules to it, over the `apps` program with a component
 wired whose pods use the GPU, which is when the program declares them.
+`tests/test_conventions.py` holds to it every alert a workflow of this
+repository raises, read as the producer builds it from what each caller
+passes (framework/ci.md §3); an alert of the ops repository's workflows
+is held to the rule in review.
 
 ## 6. Metrics store playbooks
 

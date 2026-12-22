@@ -52,10 +52,11 @@ class Tier(StrEnum):
 class Playbook:
     """Where an alert's response procedure is written: a document, from the repository's root, and a section.
 
-    For an alert the cluster raises of either delivered tier, `URGENT` or
-    `ROUTINE`, the section holds an entry named for the alert, whose name
-    `tests/test_monitoring.py` finds there (operations.md §5), so the alert's
-    name and its playbook together lead to the response.
+    For an alert of either delivered tier, `URGENT` or `ROUTINE`, whether the
+    cluster raises it or a workflow does, the section holds an entry named for
+    the alert (operations.md §5), so the alert's name and its playbook
+    together lead to the response. A workflow's alert is named by its `key`
+    (`FIELDS`).
     """
 
     document: str
@@ -76,8 +77,9 @@ class Playbook:
 #:   unless the workflow raises several distinct alerts and names each.
 #: - `summary`: one line, static, authored with the alert.
 #: - `playbook`: where the response procedure is written, as a document and
-#:   a section -- `docs/framework/ci.md §3.1`. An alert without one is not
-#:   shipped (cluster/architecture.md §4.3).
+#:   a section -- `docs/framework/ci.md §3.1` -- which holds an entry named
+#:   for the `key` (`Playbook`). An alert without one is not shipped
+#:   (cluster/architecture.md §4.3).
 #: - `run`: the URL of the run that raised it.
 #: - `details`: free text, possibly empty -- a commit subject, a probe's
 #:   verdicts. Never a credential, a token or a secret-bearing URL: the issue

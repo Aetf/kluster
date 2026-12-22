@@ -1222,16 +1222,17 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     caller. A missing key fails the mint by name, and a failed call
     fails the step, so the alert job goes red rather than passing with
     a warning. Every alert these callers raise is `routine`, keyed by
-    its workflow, and names its playbook: §3.1 for `checks` and
+    its workflow, and its playbook is the section that holds the entry
+    named for its key (operations.md §5): §3.1 for `checks` and
     `images`, §3.2 for `drift`, §3.4 for `deploy`. `deploy.yml`'s
     `kubernetes-issue` and `kubernetes-report` call the producer too,
     each keyed `kubernetes`: the issue a cluster behind its pin waits on,
     whose playbook is operations.md §2.9.
--   **§3.1 A `checks` or `images` alert is fixed forward.** Read the
-    run. A `checks` failure on `main` is a merged change the gate now
-    refuses, or a step that failed on something outside the
-    repository (a tool download, the registry); re-run it for the
-    second, and open a pull request that fixes the tree for the first.
+-   **§3.1 `kluster/checks` and `kluster/images`: a red run is fixed
+    forward.** Read the run. A `checks` failure on `main` is a merged
+    change the gate now refuses, or a step that failed on something
+    outside the repository (a tool download, the registry); re-run it for
+    the second, and open a pull request that fixes the tree for the first.
     An `images` failure leaves a tag missing or half stitched until the
     next run on `main`: every one selects every image and builds and
     publishes whichever tag is missing (§4), but a push triggers it only
@@ -1291,14 +1292,13 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     files that only the program writes, which a fresh runner lacks
     (physical/homelab-host.md §6). Every other stack's providers are
     built from values their inputs in state carry whole.
--   **§3.2 A drift alert.** An alert keyed `kluster/drift` is the
-    drift run's. The matrix entry that failed names the
-    stack. Its log ends either in `--expect-no-changes` refusing the
-    changes the refreshed preview found — a diff — or in an error
-    before the comparison (the ZeroTier join, the state backend, a
-    provider credential; the credential partition below says how a
-    blank secret shows), which is
-    re-run once its cause is gone and is not drift. A diff means
+-   **§3.2 `kluster/drift`: the drift run failed.** The matrix entry
+    that failed names the stack. Its log ends either in
+    `--expect-no-changes` refusing the changes the refreshed preview
+    found — a diff — or in an error before the comparison (the ZeroTier
+    join, the state backend, a provider credential; the credential
+    partition below says how a blank secret shows), which is re-run once
+    its cause is gone and is not drift. A diff means
     something changed behind Pulumi's back, the device files and the
     OCI console being the realistic sources. Review it by hand, then
     either change the code to what reality should be and merge it,
@@ -1324,9 +1324,9 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     previews and never applies, so a gap it finds reaches `up-physical`
     by a run of the chain.
 
-    An alert keyed `kluster-ops/drift-trigger` is the trigger's: no
-    drift run started that week, and the step that failed in the ops
-    repo's run says why. *The client id and the key are in place*
+    **`kluster-ops/drift-trigger`: the trigger failed.** No drift run
+    started that week, and the step that failed in the ops repo's run
+    says why. *The client id and the key are in place*
     names the empty slot: `operator-stack github up` writes the
     variable, and `credentials derived sync --only github-trigger-key`
     refills the secret. A failed mint is a client id or a key that is
@@ -1475,14 +1475,14 @@ weekly  drift.yml:          drift (physical | dns | k8s-base | apps)
     signal's number. A killed apply never tried its own delete, may have
     stopped where the next one would stop again, and finding where is
     the first thing this procedure does.
--   **§3.4 A deploy alert.** An alert keyed `kluster/deploy` is a
-    run of the merge chain that failed in one of its jobs, so `main`
-    is not what is deployed: the stacks the failed job and every job
-    after it would have applied still run the code of the last chain
-    that reached them. A repeat is a comment on the open issue, so
-    several failed runs are one issue, which is closed once a run of
-    the chain on `main` is green. Read the run: the failed job names
-    the stack, and its failed step what stopped it.
+-   **§3.4 `kluster/deploy`: the merge chain failed.** A run of the
+    chain failed in one of its jobs, so `main` is not what is deployed:
+    the stacks the failed job and every job after it would have applied
+    still run the code of the last chain that reached them. A repeat is
+    a comment on the open issue, so several failed runs are one issue,
+    which is closed once a run of the chain on `main` is green. Read the
+    run: the failed job names the stack, and its failed step what
+    stopped it.
     -   **A step that timed out**, an `Up` among them, is §3.3, which
         also covers a lock a step left.
     -   **`plan-physical` failed, or `up-physical-state` refused** a
