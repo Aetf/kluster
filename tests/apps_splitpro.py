@@ -15,7 +15,7 @@ from kluster.lib.versions import ImagePin
 from putils import Component
 
 #: The census's client, which the program hands the server.
-(CLIENT,) = [client for client in conventions.sso.CLIENTS if client.name == 'splitpro']
+CLIENT = conventions.sso.client_of('splitpro')
 
 #: The route row the server is declared with: its client's host, behind the
 #: proxy, held, so it publishes no record.
