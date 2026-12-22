@@ -20,17 +20,11 @@ DNS controller (architecture.md §6.4); the standalone DNSControl repo
 > over the custom provider in `src/kluster/providers/adguard/`). The
 > route rows themselves are a convention,
 > `src/kluster/conventions/routes.py`, because `apps` and `dns` both
-> read them (README.md §2). **This stack writes the
-> zones**, from its first `up` on, the zones' cutover
-> (physical/gateway-cutover.md §8.2). Their state came in by import and
-> the cutover's `up` applied it, deleting each record the import took
-> that the declaration leaves out. Aetf/dns, the DNSControl program it
-> replaces, is retired and archived. Row R1 of
-> [sources-of-truth.md](../sources-of-truth.md) holds the readings and
-> how a change is applied, and its note N1 holds the records the
-> cutover deleted. The resolvers' configuration is applied by the
-> deploy chain: its first write was the merge of Aetf/kluster#454, row
-> R2's flip.
+> read them (README.md §2). **A merge applies this stack**, the zones
+> and the resolvers' configuration alike, through the deploy chain
+> ([framework/ci.md](../framework/ci.md) §3). Rows R1 and R2 of
+> [sources-of-truth.md](../sources-of-truth.md) hold the readings, and
+> its note N1 the records the zones' cutover deleted.
 
 ## 1. Why a fourth stack
 
