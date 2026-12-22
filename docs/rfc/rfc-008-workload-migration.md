@@ -525,6 +525,13 @@
     grows no disk: the worker's system disk is made at the size
     [cluster/nodes.md](../cluster/nodes.md) §4.2's rule gives it ahead
     of the waves, so the window binds the A380 alone.
+*   **Updated:** 2026-12-22. The served apexes' zones derive from the
+    census's `Apex` rows (`conventions.routes.apex_zones`;
+    declarative/dns.md §2 and §5): adding the row is what moves the apex
+    to the balancer. So the apex's record is no exception to §4.1's
+    "derives from the row", §4.1's invariant that holds an `Apex` zone to
+    its address record is gone, and with it the census's refusal that the
+    line of 2026-12-13 on what Wave B's build overtook names.
 *   **Authority:** AGENTS.md,
     [framework/dispatch.md](../framework/dispatch.md),
     [framework/rfc.md](../framework/rfc.md) and the style rules

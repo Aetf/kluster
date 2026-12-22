@@ -23,6 +23,9 @@ program reads each:
     certificate for: `k8s-base` declares one certificate per zone, and the
     `credentials` command scopes the DNS-01 token to the same set (rfc-007
     §5.2).
+-   **The served apexes** (`apex_zones`), the zones whose apex the cluster
+    answers: `dns` addresses each at the balancer, where `k8s-base` gives each
+    a listener.
 -   **The public names** (`public_names`), each name the census publishes a
     record for and whether that record is proxied, which the stack that
     declares each application publishes and the `dns` stack's records are
@@ -87,6 +90,7 @@ __all__ = (
     'RouteRow',
     'SiteForward',
     'Vip',
+    'apex_zones',
     'bare_names',
     'ports',
     'public_names',
@@ -675,6 +679,18 @@ def served_zones(exposures: Iterable[Exposure] | None = None) -> tuple[str, ...]
                 if zone not in zones:
                     zones.append(zone)
     return tuple(zones)
+
+
+def apex_zones(exposures: Iterable[Exposure] | None = None) -> tuple[str, ...]:
+    """The zones an `Apex` names, once each, in census order: the zones whose apex the cluster answers."""
+    zones = (
+        zone
+        for exposure in _census(exposures)
+        for row in exposure.routes
+        if isinstance(row, Apex)
+        for zone in row.zones
+    )
+    return tuple(dict.fromkeys(zones))
 
 
 @dataclass(frozen=True)
