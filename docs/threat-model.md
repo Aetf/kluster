@@ -197,8 +197,14 @@ Today:
     `chart-node-feature-discovery`, `chart-reloader`,
     `chart-sealed-secrets`, `chart-intel-device-plugins-operator` and
     `chart-intel-device-plugins-gpu`;
--   a manifest fetched as a release asset, by its sha256, which the fetch
-    checks: `manifest-gateway-api`, the Gateway API definitions;
+-   a manifest the cluster installs from files rather than from a chart,
+    by the sha256 its pin in the `versions:` block records for each file,
+    which the fetch checks before anything reads the file
+    (`kluster.lib.source_files`). A file is fetched as a release's asset
+    or, where its publisher ships it only in a source tree, at the commit
+    the pin records. Today these are `manifest-gateway-api`, the Gateway
+    API definitions, and `source-external-snapshotter`, the volume
+    snapshot definitions;
 -   the state backend's Postgres image, by the digest
     `settings.POSTGRES_IMAGE` names beside its tag, which the box pulls and
     runs and nothing on the box moves;
@@ -217,8 +223,9 @@ Each of these carries its reason, and these are accepted residuals:
     under its name, but a release can gain a new file; versions without
     hashes are the operator's ruling (Aetf/kluster-ops#619);
 -   a Helm chart served only from an HTTP repository, which offers
-    nothing to check a download against: `chart-volsync` and
-    `chart-metrics-server` (`Pulumi.yaml` says why beside them);
+    nothing to check a download against: today `chart-volsync`,
+    `chart-metrics-server` and `chart-topolvm` (`Pulumi.yaml` says why
+    beside them);
 -   the Pulumi provider plugins, the bridge and the providers it fetches
     (`Pulumi.yaml` says why beside its `packages:` block);
 -   every Talos image fetched from the Image Factory, by schematic and
