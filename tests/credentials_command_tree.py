@@ -130,13 +130,22 @@ def quoted_commands(message: str) -> list[list[str]]:
     return [command.split() for command in QUOTED.findall(message)]
 
 
-class NamedCommand(NamedTuple):
-    """One command a message names: its words, and what the CLI's parser reads them as."""
+#: The words that reach a leaf's parser, options and their values left out:
+#: `('derived', 'oci-physical', 'mint')`, `('kit', 'bootstrap')`.
+Leaf = tuple[str, ...]
 
-    #: The words after the program name, as the message spells them.
-    argv: list[str]
-    #: The parsed namespace, by `dest`: `subject`, `member`, `action` and each option.
+
+class NamedCommand(NamedTuple):
+    """One command a message names: the leaf it runs, and what the CLI's parser reads its arguments as."""
+
+    leaf: Leaf
+    #: The parsed namespace, by `dest`: each argument, and what the leaf sets by default.
     args: dict[str, Any]
+
+
+#: The key the words of a parser are kept under while it reads. Not an
+#: identifier, so no argument's `dest` is spelled the same.
+_WORDS = 'words that reach the parser'
 
 
 def parse(argv: list[str], parser: argparse.ArgumentParser | None = None) -> NamedCommand:
@@ -152,10 +161,15 @@ def parse(argv: list[str], parser: argparse.ArgumentParser | None = None) -> Nam
     for `--only` fails here. The CLI itself accepts such a prefix, until a
     sibling option makes it ambiguous and a message that named it stops
     working.
+
+    The leaf's words are the ones `tree` reaches its parser by, set as a
+    default on every parser of the tree: a subcommand's defaults replace its
+    parent's, so what the namespace holds is the innermost parser's.
     """
     parser = parser or cli.build_parser()
-    for _, node in tree(parser):
+    for words, node in tree(parser):
         node.allow_abbrev = False
+        node.set_defaults(**{_WORDS: words})
     complaint = io.StringIO()
     try:
         with contextlib.redirect_stderr(complaint), contextlib.redirect_stdout(io.StringIO()):
@@ -164,7 +178,8 @@ def parse(argv: list[str], parser: argparse.ArgumentParser | None = None) -> Nam
         lines = complaint.getvalue().strip().splitlines()
         error = lines[-1] if lines else f'it exits with status {exited.code}'
         pytest.fail(f'`credentials {" ".join(argv)}` is not a command the parser carries: {error}')
-    return NamedCommand(argv, vars(parsed))
+    args = vars(parsed)
+    return NamedCommand(args.pop(_WORDS), args)
 
 
 def named_commands(message: str) -> list[NamedCommand]:
@@ -178,12 +193,6 @@ def named_commands(message: str) -> list[NamedCommand]:
     return [parse(argv, parser) for argv in quoted_commands(message)]
 
 
-#: A leaf as the parser reads it: the subject, the member under it and the
-#: action. A leaf one level up -- `kit bootstrap`, `derived sync` -- carries its
-#: own name as the action, as every leaf does (`cli._leaf`).
-Leaf = tuple[str, str, str]
-
-
 def named_leaves(message: str) -> list[Leaf]:
     """The leaf each `credentials …` command `message` names runs, in order, as `named_commands` parses it.
 
@@ -191,4 +200,4 @@ def named_leaves(message: str) -> list[Leaf]:
     as an option's value (`derived sync --only <row>`) is not taken for the
     row the command runs.
     """
-    return [(args['subject'], args['member'], args['action']) for _, args in named_commands(message)]
+    return [leaf for leaf, _ in named_commands(message)]

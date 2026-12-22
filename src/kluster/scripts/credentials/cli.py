@@ -277,12 +277,10 @@ def _leaf(verbs: _Verbs, name: str, run: Handler, *, help: str, description: str
 
     The handler is bound where the leaf is built, from the same register row,
     so what a command runs is read beside its help rather than recovered
-    from its name. Every leaf's action is its own name, as it is for a verb
-    under a row, so a leaf one level up -- `kit bootstrap`, `derived sync` --
-    is addressed the same way.
+    from its name.
     """
     leaf = verbs.add_parser(name, help=help, description=description)
-    leaf.set_defaults(run=run, action=name)
+    leaf.set_defaults(run=run)
     return leaf
 
 
@@ -314,7 +312,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=f'where the escrowed ciphertexts are filed (default: {escrow.DIRECTORY}/ in this checkout)',
     )
-    subjects = parser.add_subparsers(dest='subject', required=True, metavar='<subject>')
+    subjects = parser.add_subparsers(required=True, metavar='<subject>')
 
     # The account roots are not in the kit and not in any database this
     # repository opens: each is looked up through one chain -- desktop secret
@@ -338,7 +336,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=_see_also('§2'),
     )
-    roots = root_subject.add_subparsers(dest='member', required=True, metavar='<root>')
+    roots = root_subject.add_subparsers(required=True, metavar='<root>')
 
     def list_roots(_args: argparse.Namespace, _context: _Context) -> None:
         for account in masters.ROOTS.values():
@@ -378,7 +376,7 @@ def build_parser() -> argparse.ArgumentParser:
                 'of it.'
             ),
         )
-        root_verbs = root_cmd.add_subparsers(dest='action', required=True, metavar='<verb>')
+        root_verbs = root_cmd.add_subparsers(required=True, metavar='<verb>')
         _ = _leaf(
             root_verbs,
             'remember',
@@ -423,7 +421,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=_see_also('§2'),
     )
-    members = seed_subject.add_subparsers(dest='member', required=True, metavar='<member>')
+    members = seed_subject.add_subparsers(required=True, metavar='<member>')
 
     # One row at a time, through the same entrypoint `kit bootstrap` walks: a
     # single-row repair and a whole-kit fill must not be able to write a row
@@ -476,7 +474,7 @@ def build_parser() -> argparse.ArgumentParser:
         _ = member.add_argument(
             '--entry', default=seed.entry, help=f'the kit entry to read or write instead (default: {seed.entry})'
         )
-        seed_verbs = member.add_subparsers(dest='action', required=True, metavar='<verb>')
+        seed_verbs = member.add_subparsers(required=True, metavar='<verb>')
         _ = _leaf(
             seed_verbs,
             'create',
@@ -492,7 +490,7 @@ def build_parser() -> argparse.ArgumentParser:
             _ = _leaf(
                 seed_verbs,
                 'rotate',
-                rotations.get(seed.member, _unwritten),
+                rotations.get(seed.member, functools.partial(_unwritten, seed, 'rotate')),
                 help='have the seed mint and install its successor',
                 description=(
                     'Sign as the seed itself to mint its replacement, write the replacement into the kit, '
@@ -506,7 +504,7 @@ def build_parser() -> argparse.ArgumentParser:
             _ = _leaf(
                 seed_verbs,
                 seed.repair.verb,
-                repairs.get(seed.member, _unwritten),
+                repairs.get(seed.member, functools.partial(_unwritten, seed, seed.repair.verb)),
                 help=seed.repair.summary,
                 description=seed.repair.detail,
             )
@@ -522,9 +520,12 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             'The kit is one KeePassXC database, kept offline, holding every seed and the recovery key the '
             'escrowed secrets are encrypted to -- and nothing a running cluster, a `pulumi` run or a CI job '
-            'reads, so none of those opens it. Every `credentials` command but `root`, `derived ls` and '
-            '`derived check` looks for it, and one that mints from a seed or recovers an escrowed value '
-            'unlocks it; so do the `state-backend` commands that reach the CA or the backup identities. '
+            'reads, so none of those opens it. A `credentials` command looks for it when it acts on the kit '
+            'itself, reads or writes a seed, opens the escrow with the recovery key, or delivers a derived '
+            'credential into its slot, since the delivery may open a stack whose passphrase only the kit '
+            'recovers; it is unlocked only once something in it is needed, and a command that does none of these runs on a '
+            'machine with no kit. The `state-backend` commands that reach the CA or the backup identities '
+            'unlock it too. '
             "It is one file in the operator's synced folder, which $KLUSTER_KDBX names; `--kdbx` names "
             'another for one run, and a command that looks for it with neither is refused. The verbs here act '
             'on the whole of it: `bootstrap` fills one, `rotate` writes a successor, `rewrap` re-encrypts '
@@ -534,10 +535,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=_see_also('§2.1', '§4'),
     )
-    kit_verbs = kit_subject.add_subparsers(dest='member', required=True, metavar='<verb>')
+    kit_verbs = kit_subject.add_subparsers(required=True, metavar='<verb>')
 
-    # The one command that may start from no kit: every other needs it to
-    # exist already (`_Context.kit`).
+    # The one command that may start from no kit: every other that looks for
+    # it needs it to exist already (`_Context.kit`).
     def bootstrap(args: argparse.Namespace, context: _Context) -> None:
         path = context.kit_path
         if path.exists():
@@ -700,7 +701,7 @@ def build_parser() -> argparse.ArgumentParser:
             'machine alone -- neither verb changes the password the database is encrypted with.'
         ),
     )
-    password_verbs = password.add_subparsers(dest='action', required=True, metavar='<verb>')
+    password_verbs = password.add_subparsers(required=True, metavar='<verb>')
 
     # Proven to open the database before it is stored: a remembered password
     # that does not work is worse than none.
@@ -773,7 +774,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=_see_also('§3'),
     )
-    rows = derived_subject.add_subparsers(dest='member', required=True, metavar='<row>')
+    rows = derived_subject.add_subparsers(required=True, metavar='<row>')
 
     # Three verbs about the whole map rather than about one row of it.
     def list_map(_args: argparse.Namespace, _context: _Context) -> None:
@@ -812,7 +813,7 @@ def build_parser() -> argparse.ArgumentParser:
     # The slot map's sink: one row at a time or every row whose value lives
     # elsewhere, each resolved, pushed and verified in the same run.
     def sync(args: argparse.Namespace, context: _Context) -> None:
-        filled = slots.sync(_sync_context(args, context.kit, context.registry), only=args.only)
+        filled = slots.sync(_sync_context(context), only=args.only)
         log.info('pushed %s', ', '.join(filled) if filled else 'nothing')
 
     syncing = _leaf(
@@ -858,7 +859,7 @@ def build_parser() -> argparse.ArgumentParser:
             "stack's committed configuration like every other stack's."
         ),
     )
-    appliance_verbs = appliance_key.add_subparsers(dest='action', required=True, metavar='<verb>')
+    appliance_verbs = appliance_key.add_subparsers(required=True, metavar='<verb>')
 
     def mint_oci_state_backend(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.oci_state_backend(
@@ -897,7 +898,7 @@ def build_parser() -> argparse.ArgumentParser:
             "installation's list and running the mint again."
         ),
     )
-    zones_verbs = zones_row.add_subparsers(dest='action', required=True, metavar='<verb>')
+    zones_verbs = zones_row.add_subparsers(required=True, metavar='<verb>')
 
     def mint_zones(args: argparse.Namespace, context: _Context) -> None:
         derived.cloudflare_zones(
@@ -943,7 +944,7 @@ def build_parser() -> argparse.ArgumentParser:
             'that name.'
         ),
     )
-    gateway_acme_verbs = gateway_acme.add_subparsers(dest='action', required=True, metavar='<verb>')
+    gateway_acme_verbs = gateway_acme.add_subparsers(required=True, metavar='<verb>')
 
     def mint_gateway_acme(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.cloudflare_gateway_acme(
@@ -985,7 +986,7 @@ def build_parser() -> argparse.ArgumentParser:
             "cluster's certificate rather than written as a stack secret."
         ),
     )
-    dns01_verbs = dns01.add_subparsers(dest='action', required=True, metavar='<verb>')
+    dns01_verbs = dns01.add_subparsers(required=True, metavar='<verb>')
 
     def mint_dns01(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.cloudflare_dns01(context.kit, sealer=context.sealer, seed_entry=args.entry)
@@ -1025,7 +1026,7 @@ def build_parser() -> argparse.ArgumentParser:
             'and minting retires every other key of that name.'
         ),
     )
-    metrics_verbs = metrics.add_subparsers(dest='action', required=True, metavar='<verb>')
+    metrics_verbs = metrics.add_subparsers(required=True, metavar='<verb>')
 
     def mint_metrics(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.oci_metrics(context.kit, sealer=context.sealer, seed_entry=args.entry)
@@ -1068,7 +1069,7 @@ def build_parser() -> argparse.ArgumentParser:
             'minting retires every other key of that name.'
         ),
     )
-    address_verbs = address.add_subparsers(dest='action', required=True, metavar='<verb>')
+    address_verbs = address.add_subparsers(required=True, metavar='<verb>')
 
     def mint_address(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.oci_address_reader(context.kit, sealer=context.sealer, seed_entry=args.entry)
@@ -1109,7 +1110,7 @@ def build_parser() -> argparse.ArgumentParser:
             'sealed.'
         ),
     )
-    writer_verbs = writer.add_subparsers(dest='action', required=True, metavar='<verb>')
+    writer_verbs = writer.add_subparsers(required=True, metavar='<verb>')
 
     # Out of `physical`'s state rather than minted here, for the writer and
     # the reader keys alike: the stack's apply mints the keys.
@@ -1154,7 +1155,7 @@ def build_parser() -> argparse.ArgumentParser:
             'consumer is in the cluster, so it reaches it sealed.'
         ),
     )
-    reader_verbs = reader.add_subparsers(dest='action', required=True, metavar='<verb>')
+    reader_verbs = reader.add_subparsers(required=True, metavar='<verb>')
 
     def seal_readers(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.b2_reader_seal(sealer=context.sealer, only=args.only)
@@ -1166,7 +1167,7 @@ def build_parser() -> argparse.ArgumentParser:
         help='seal every read-only key physical holds into the config of the stack that reads it',
         description=(
             "Read each read-only key out of the physical stack's state, under that stack's "
-            'own passphrase, with no kit; seal each with kubeseal, strict, for the one Secret that reads it; and '
+            'own passphrase; seal each with kubeseal, strict, for the one Secret that reads it; and '
             'write the ciphertext in the clear into the config of the stack that declares that Secret, k8s-base, '
             'reading it back. A key physical does not hold yet refuses the run before anything is written. Then '
             'commit the config. Every run writes fresh ciphertext.'
@@ -1191,7 +1192,7 @@ def build_parser() -> argparse.ArgumentParser:
             'named after this row, and minting retires every other key of that name.'
         ),
     )
-    physical_verbs = physical_key.add_subparsers(dest='action', required=True, metavar='<verb>')
+    physical_verbs = physical_key.add_subparsers(required=True, metavar='<verb>')
 
     def mint_oci_physical(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.oci_physical(
@@ -1326,7 +1327,7 @@ def build_parser() -> argparse.ArgumentParser:
             'out of them.'
         ),
     )
-    management_verbs = management_key.add_subparsers(dest='action', required=True, metavar='<verb>')
+    management_verbs = management_key.add_subparsers(required=True, metavar='<verb>')
 
     def mint_b2_management(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.b2_management(context.kit, stack=context.stack(derived.PHYSICAL_STACK), seed_entry=args.entry)
@@ -1366,7 +1367,7 @@ def build_parser() -> argparse.ArgumentParser:
             "each stack's mint revoke the other's key."
         ),
     )
-    appliance_management_verbs = appliance_management.add_subparsers(dest='action', required=True, metavar='<verb>')
+    appliance_management_verbs = appliance_management.add_subparsers(required=True, metavar='<verb>')
 
     def mint_b2_state_backend_management(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.b2_state_backend_management(
@@ -1401,7 +1402,7 @@ def build_parser() -> argparse.ArgumentParser:
             'state-backend CA for the address clients dial, and the CA certificate beside them.'
         ),
     )
-    appliance_server_verbs = appliance_server.add_subparsers(dest='action', required=True, metavar='<verb>')
+    appliance_server_verbs = appliance_server.add_subparsers(required=True, metavar='<verb>')
 
     # Under the CA the escrow holds, which is why this one opens the kit.
     def issue_state_backend_server(_args: argparse.Namespace, context: _Context) -> None:
@@ -1430,7 +1431,7 @@ def build_parser() -> argparse.ArgumentParser:
             'so it is the same across replacements and its pin is known before a box boots with it.'
         ),
     )
-    appliance_host_key_verbs = appliance_host_key.add_subparsers(dest='action', required=True, metavar='<verb>')
+    appliance_host_key_verbs = appliance_host_key.add_subparsers(required=True, metavar='<verb>')
 
     # The public half goes to a file to commit, whose target is checked before
     # anything is drawn.
@@ -1466,7 +1467,7 @@ def build_parser() -> argparse.ArgumentParser:
             "cluster, so it is sealed to the cluster's certificate rather than written into a slot."
         ),
     )
-    appliance_upkeep_verbs = appliance_upkeep.add_subparsers(dest='action', required=True, metavar='<verb>')
+    appliance_upkeep_verbs = appliance_upkeep.add_subparsers(required=True, metavar='<verb>')
 
     # Sealed rather than filled: the escrow is opened -- the kit's prompt --
     # only once the seal has found `k8s-base`, so a stack that is not there
@@ -1506,7 +1507,7 @@ def build_parser() -> argparse.ArgumentParser:
             'it costs a fresh key and a replacement of the box rather than a byte of data.'
         ),
     )
-    drill_identity_verbs = drill_identity.add_subparsers(dest='action', required=True, metavar='<verb>')
+    drill_identity_verbs = drill_identity.add_subparsers(required=True, metavar='<verb>')
 
     # Drawn here, pushed through the GitHub sink as the admin token -- read
     # out of the `github` stack's config, which is why this opens that stack
@@ -1559,7 +1560,7 @@ def build_parser() -> argparse.ArgumentParser:
             'every state dump besides.'
         ),
     )
-    etcd_drill_identity_verbs = etcd_drill_identity.add_subparsers(dest='action', required=True, metavar='<verb>')
+    etcd_drill_identity_verbs = etcd_drill_identity.add_subparsers(required=True, metavar='<verb>')
 
     # Drawn here, sealed to the cluster and escrowed nowhere; the public half
     # is written into `conventions` for the operator to commit with the stack
@@ -1604,7 +1605,7 @@ def build_parser() -> argparse.ArgumentParser:
             '`conventions` names for the drill, created on the first run, and no flag points it elsewhere.'
         ),
     )
-    drill_credentials_verbs = drill_credentials.add_subparsers(dest='action', required=True, metavar='<verb>')
+    drill_credentials_verbs = drill_credentials.add_subparsers(required=True, metavar='<verb>')
 
     def mint_drill_credentials(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.drill_credentials(
@@ -1664,7 +1665,7 @@ def build_parser() -> argparse.ArgumentParser:
             'it is re-running this.'
         ),
     )
-    freshness_verbs = freshness_key.add_subparsers(dest='action', required=True, metavar='<verb>')
+    freshness_verbs = freshness_key.add_subparsers(required=True, metavar='<verb>')
 
     def mint_freshness(args: argparse.Namespace, context: _Context) -> None:
         _ = derived.b2_freshness_dumps(context.kit, sealer=context.sealer, seed_entry=args.entry)
@@ -1722,7 +1723,7 @@ def build_parser() -> argparse.ArgumentParser:
                 f"this side of the system only delivers it, into the {device.stack} stack's config."
             ),
         )
-        device_verbs = device_row.add_subparsers(dest='action', required=True, metavar='<verb>')
+        device_verbs = device_row.add_subparsers(required=True, metavar='<verb>')
         sealed = (
             ''
             if device.sealed is None
@@ -1792,7 +1793,7 @@ def build_parser() -> argparse.ArgumentParser:
                 f'{sealed_record.sealed.stack} stack reads it.'
             ),
         )
-        sealed_verbs = sealed_row.add_subparsers(dest='action', required=True, metavar='<verb>')
+        sealed_verbs = sealed_row.add_subparsers(required=True, metavar='<verb>')
         sealed_take = _leaf(
             sealed_verbs,
             sealed_record.verb,
@@ -1834,7 +1835,7 @@ def build_parser() -> argparse.ArgumentParser:
                 f'{sealed_draw.kept}'
             ),
         )
-        drawn_verbs = drawn_row.add_subparsers(dest='action', required=True, metavar='<verb>')
+        drawn_verbs = drawn_row.add_subparsers(required=True, metavar='<verb>')
         drawing = _leaf(
             drawn_verbs,
             sealed_draw.verb,
@@ -1975,7 +1976,7 @@ def build_parser() -> argparse.ArgumentParser:
             ),
         )
         escrowed.set_defaults(label=label.name)
-        escrow_verbs = escrowed.add_subparsers(dest='action', required=True, metavar='<verb>')
+        escrow_verbs = escrowed.add_subparsers(required=True, metavar='<verb>')
         if drawn:
             _ = _leaf(
                 escrow_verbs,
@@ -2245,9 +2246,9 @@ def _layers(held: dict[str, str | None]) -> str:
     return ', '.join(f'{name} in {layer}' for name, layer in held.items() if layer is not None)
 
 
-def _unwritten(args: argparse.Namespace, _context: _Context) -> None:
+def _unwritten(seed: entries.Seed, verb: str, _args: argparse.Namespace, _context: _Context) -> None:
     """A verb the register offers for a seed whose implementation is not written: refused by name."""
-    raise KdbxError(f'`seed {args.member} {args.action}` is in the register (§2) but not yet implemented')
+    raise KdbxError(f'`seed {seed.member} {verb}` is in the register (§2) but not yet implemented')
 
 
 def _config_stacks(row: str) -> tuple[str, ...]:
@@ -2275,27 +2276,30 @@ def _forge(open_stack: Callable[[str], pulumi_config.Stack]) -> github_secrets.F
     )
 
 
-def _sync_context(args: argparse.Namespace, store: KdbxStore, registry: escrow.Registry) -> slots.Context:
+def _sync_context(context: _Context) -> slots.Context:
     """What `derived sync` may reach for, with everything slow left unopened.
 
     Each is an opener rather than a value: the admin token, read out of the
     `github` stack under the operator passphrase, only for a row with a GitHub
     slot, so copying the kubeconfig into two stacks' configuration needs
     neither; the kit's escrow only for a row recovered from it; and the
-    backend only for a row that reads or writes a stack.
+    backend only for a row that reads or writes a stack. The kit alone is
+    found first, not unlocked, so a run with none is refused once, rather
+    than at each row that comes to need it.
 
-    The `github` stack the token is read from is the context's own
-    (`Context.stack`), under the one environment every other run of the walk
-    is started with, so the read is one of the runs the context answers for: a
-    backend already stopped at the runner's bound earlier in the walk refuses
-    it unstarted rather than being waited out again.
+    The `github` stack the token is read from is the slot context's own
+    (`slots.Context.stack`) and not the command's (`_Context.stack`), so the
+    read is one of the runs the slot context answers for: a backend already
+    stopped at the runner's bound earlier in the walk refuses it unstarted
+    rather than being waited out again.
     """
-    context = slots.Context(
-        open_forge=lambda: _forge(context.stack),
-        open_vault=lambda: escrow.Vault.open(store, registry),
-        open_environment=lambda: lifecycle.environment(store, args.bundle_dir, registry),
+    _ = context.kit
+    walk = slots.Context(
+        open_forge=lambda: _forge(walk.stack),
+        open_vault=lambda: context.vault,
+        open_environment=lambda: context.environment,
     )
-    return context
+    return walk
 
 
 def _check(_args: argparse.Namespace, context: _Context) -> int:

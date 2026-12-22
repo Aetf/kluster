@@ -514,7 +514,7 @@ def _commands_named(refusal: BaseException) -> list[list[str]]:
     """
     named = named_commands(str(refusal))
     assert named, f'{refusal} names no `credentials` command'
-    return [['credentials', parsed['subject'], parsed['member'], parsed['action']] for _, parsed in named]
+    return [['credentials', *leaf] for leaf, _ in named]
 
 
 def _command_named(refusal: BaseException) -> list[str]:

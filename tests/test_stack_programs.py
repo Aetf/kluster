@@ -145,8 +145,8 @@ UNUSABLE: dict[str, tuple[str, str]] = {
 FILLED_BY = ('derived', 'sync', KUBECONFIG_KEY)
 
 
-def filled_by(message: str) -> list[tuple[str, str, str | None]]:
-    """Each `credentials` command `message` names, as the parser reads it: subject, row, and the row `--only` names.
+def filled_by(message: str) -> list[tuple[str | None, ...]]:
+    """Each `credentials` command `message` names, as the parser reads it: its leaf's words, and the row `--only` names.
 
     The `--only` value is held as well as the leaf: `derived sync` alone
     copies every row it can, which reads the admin token, and the copy this
@@ -154,7 +154,7 @@ def filled_by(message: str) -> list[tuple[str, str, str | None]]:
     """
     from credentials_command_tree import named_commands
 
-    return [(args['subject'], args['member'], args.get('only')) for _, args in named_commands(message)]
+    return [(*leaf, args.get('only')) for leaf, args in named_commands(message)]
 
 
 #: What `physical` publishes as its kubeconfig in this suite: a string no other

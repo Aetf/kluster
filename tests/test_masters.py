@@ -151,8 +151,8 @@ def test_the_fallback_prompt_says_where_the_credential_comes_from(
     root = masters.ROOTS[masters.B2]
     for line in root.console.splitlines():
         assert line in caplog.text
-    ((_, parsed),) = named_commands(caplog.text)
-    assert (parsed['subject'], parsed['member'], parsed['action']) == ('root', root.member, 'remember')
+    ((leaf, _),) = named_commands(caplog.text)
+    assert leaf == ('root', root.member, 'remember')
 
 
 def test_a_half_remembered_root_asks_only_for_the_rest(store: MemoryKeyring, monkeypatch: pytest.MonkeyPatch) -> None:
